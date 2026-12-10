@@ -14,7 +14,7 @@ function ownerFunction(source, name, indent = '  ') {
   return source.slice(start, end + indent.length + 2);
 }
 const calls = []; // Captures fishing exits without activating combat or placement systems.
-const input = { window: { Fishing: { state: null, close: () => calls.push('close') } },
+const input = { areaLoadingGeneration: () => 0, window: { Fishing: { state: null, close: () => calls.push('close') } },
   heldOverflowSelection:null, dispatchWorldInputClaim: () => false, heldChargeInputId: null, heldWorldInputSource: null, actionHeldDown: false,
   campfireActionPresses: new Set(), flaskActionPresses: new Set(), visibleWeaponContextPresses: new Set(),
   heldItemActionPresses: new Set(), torchThrowActionPresses: new Set(), furniturePlacementActionPresses: new Set(),

@@ -52,6 +52,7 @@
   let activeMode = 'none';
   let activeDepth = 0; // Actual snow/slush cap thickness in the latest built mesh; used by projections, camera and rebuild decisions.
   let root = null;
+  const parkedSurfaces = new Map(); // Only fully resident wilderness maps retain their inactive seasonal cap; cleared with map disposal.
   let cameraSurfaceState = null; // Built tile vertex heights used only by the camera's terrain solver.
   let lastFrameAt = 0;
   let lastInactiveCheckAt = -Infinity; // Last dormant surface poll, allowing cheap in-between frames.
@@ -942,6 +943,7 @@
   // Called by both terrain-edit owners, never by the frame scheduler. A trench
   // has no seasonal cap at its bottom; its dirt terrain and real water stay visible.
   function notifyTileChanged(area, col, row) {
+    if(area!==activeArea&&parkedSurfaces.has(area))dropParkedSurface(area); // A remote tile mutation invalidates only its cached cap.
     const state = cameraSurfaceState;
     if (!root || !state || area !== activeArea || area !== currentArea() || root.parent !== currentScene() || state.grid !== currentGrid() ||
         !Number.isInteger(col) || !Number.isInteger(row) || col < state.minCol || col >= state.cols || row < 0 || row >= state.rows) return false;
@@ -1030,9 +1032,42 @@
     lastSnowDepthUpdateMs = lastDepthEndMs - started;
   }
 
+  function dropParkedSurface(area) {
+    const saved=parkedSurfaces.get(area);
+    if(!saved)return;
+    parkedSurfaces.delete(area);
+    saved.root.parent?.remove(saved.root);
+    saved.root.traverse?.(node=>node.geometry?.dispose?.());
+    if(saved.grassScene)setGrassHidden(saved.grassScene,false);
+  }
+  function releaseScene(area,scene) {
+    if(parkedSurfaces.get(area)?.scene===scene)dropParkedSurface(area);
+    if(activeScene===scene&&activeArea===area){
+      if(grassHiddenScene)setGrassHidden(grassHiddenScene,false);
+      grassHiddenScene=null;disposeRoot();activeScene=null;activeArea=null;activeMode='none';
+    }
+  }
+  function parkActiveSurface() {
+    if(!root||!cameraSurfaceState||window.WildernessChunks?.isFullyResident?.(activeArea)!==true)return false;
+    dropParkedSurface(activeArea);
+    parkedSurfaces.set(activeArea,{scene:activeScene,mode:activeMode,depth:activeDepth,root,state:cameraSurfaceState,grassScene:grassHiddenScene,counts:[builtTiles,compactTiles,detailedTiles,triangleCount,exposedEdges,chunkCount]});
+    root=null;cameraSurfaceState=null;grassHiddenScene=null;
+    return true;
+  }
+  function restoreParkedSurface(scene,area,mode) {
+    const saved=parkedSurfaces.get(area);
+    if(!saved)return false;
+    if(saved.scene!==scene||saved.mode!==mode||saved.state.grid!==currentGrid()||window.WildernessChunks?.isFullyResident?.(area)!==true){dropParkedSurface(area);return false;}
+    parkedSurfaces.delete(area);
+    root=saved.root;cameraSurfaceState=saved.state;activeDepth=saved.depth;grassHiddenScene=saved.grassScene;
+    [builtTiles,compactTiles,detailedTiles,triangleCount,exposedEdges,chunkCount]=saved.counts;
+    lastReason='reused resident seasonal surface';
+    return true;
+  }
   function resetForScene(scene, area, mode) {
     const sameSurface = scene === activeScene && area === activeArea && mode === activeMode
       && (!root || cameraSurfaceState?.grid === currentGrid()); // A replaced terrain grid may bring new grass groups that need immediate snow hiding.
+    if(scene!==activeScene)parkActiveSurface(); // Do not retain a stale same-scene edit or a seasonal mode change.
     if (!sameSurface && grassHiddenScene) {
       setGrassHidden(grassHiddenScene, false);
       grassHiddenScene = null;
@@ -1049,6 +1084,8 @@
     exposedEdges = 0;
     chunkCount = 0;
     lastReason = 'waiting for grid data';
+    if(mode!=='none')restoreParkedSurface(scene,area,mode);
+    else dropParkedSurface(area);
   }
 
   function tick(timestamp) {
@@ -1064,6 +1101,7 @@
     }
     const mode = resolveMode();
     if (mode === 'none') {
+      dropParkedSurface(area); // A season change while away must not reveal the former cap.
       if (root) resetForScene(scene, area, mode);
       else { activeScene = scene; activeArea = area; activeMode = mode; }
       lastInactiveCheckAt = timestamp;
@@ -1091,6 +1129,25 @@
     const grid = currentGrid(), minCol = currentMinCol(area), cols = currentCols(), rows = currentRows();
     if (!grid || cols <= minCol || !rows) return;
     buildZoneSurface(scene, grid, minCol, cols, rows, mode, farmBounds);
+  }
+
+  let lastArrivalGrassGeneration = ''; // One final grass reconciliation after resident terrain publishes its last chunk.
+  function prepareArrival(area, generation) {
+    const scene = currentScene();
+    if (!scene || area !== currentArea() || !window.THREE || !window.GridTileAccessors) return false;
+    const mode = resolveMode(area);
+    const stamp = Math.max(now(), lastFrameAt + 16);
+    tick(stamp); // Reuse the canonical all-zone snow/slush owner, even while simulation is suspended.
+    if (mode === 'none') return !root;
+    if (!root || activeArea !== area || activeScene !== scene || activeMode !== mode || cameraSurfaceState?.grid !== currentGrid()) return false;
+    const grassGeneration=generation+':'+area; // Each prebuilt area needs its own final reconciliation.
+    if (lastArrivalGrassGeneration !== grassGeneration) {
+      setGrassHidden(scene, true); // Includes grass/foliage built after the original cap.
+      lastGrassHideCheckAt = stamp;
+      lastArrivalGrassGeneration = grassGeneration;
+    }
+    if (!root.children.length) return true; // No covered tiles means no material or texture is needed.
+    return textureState !== 'loading' && textureState !== 'not-requested' && (mode !== 'slush' || slushTextureState !== 'waiting');
   }
 
   function forceRebuild() {
@@ -1212,6 +1269,7 @@
       installed: true,
       version: 14,
       active: Boolean(root),
+      parkedSurfaces: [...parkedSurfaces.keys()],
       area: currentArea() || null,
       mode,
       thickness: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
@@ -1258,7 +1316,7 @@
     return candidate === root && root?.userData?.environmentSurfaceMode === 'slush'
       ? root.userData.slushXZRevision : null;
   }
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, prepareArrival, releaseScene, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

@@ -17011,7 +17011,7 @@
         const loader = window.LoadingScreenRuntime;
         let ownLoader = null; // A direct cached-zone entry also needs cover; a cold build gets the full loader.
         try {
-          if ((needsBuild || (!loader?.coversWorld?.() && sceneTransAlpha < 1 && currentArea !== mapId)) && loader?.show) {
+          if ((needsBuild || (!window.WildernessChunks?.isFullyResident?.(mapId) && !loader?.coversWorld?.() && sceneTransAlpha < 1 && currentArea !== mapId)) && loader?.show) {
             const shown = loader.show({reason:needsBuild?'map-change':'npc-area-placement'});
             ownLoader = loader.getDebug?.().generation ?? null;
             await shown;
@@ -17252,6 +17252,7 @@
       // wilderness terrain. Only disposes geometries; tileMats/houseWallBuilder
       // materials are shared across every map and must outlive this.
       function _disposeZoneScene(mapId) {
+        window.EnvironmentSurfaceMicroPlateau?.releaseScene?.(mapId,_zoneScenes.get(mapId)?.scene); // Retire cached seasonal caps with their scene.
         window.FoliageFurnitureRuntime?.disposeMap(mapId);
         window.WildTreasure?.releaseZone?.(mapId); // Exposed chest declarations must die before their old scene.
         window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
@@ -17453,6 +17454,7 @@
       const _zoneCacheHistory = []; // QA record of recent trim decisions, newest last (window.__zoneCacheDebug.history).
       function trimZoneCache() {
         _zoneCacheTrimTimer = null;
+        if(window.LoadingScreenRuntime?.coversWorld?.()){scheduleZoneCacheTrim();return;} // Avoid competing with covered residency construction.
         const entry = { at: Date.now(), current: currentArea, order: [..._zoneVisitOrder], built: [..._zoneScenes.keys()], skipped: null, kept: [], evicted: [], blocked: [] };
         _zoneCacheHistory.push(entry);
         if (_zoneCacheHistory.length > 40) _zoneCacheHistory.shift();
@@ -17463,7 +17465,7 @@
         const inactive = _zoneVisitOrder.filter(id => id !== currentArea && !occupied.has(id) && _zoneScenes.has(id));
         const keep = new Set(inactive.slice(Math.max(0, inactive.length - zoneCacheMaxInactive())));
         for (const mapId of [..._zoneScenes.keys()]) {
-          if (mapId === currentArea || occupied.has(mapId) || keep.has(mapId)) { entry.kept.push(mapId); continue; }
+          if (mapId === currentArea || occupied.has(mapId) || keep.has(mapId) || window.WildernessChunks?.isFullyResident?.(mapId)) { entry.kept.push(mapId); continue; }
           if (window.HarlyaoNightMarch?.pinsShelterZone?.(mapId)) { entry.blocked.push(`${mapId}: march shelter`); continue; }
           releaseResidentRigs(mapId);
           let blocker = zoneEvictionBlocker(mapId);
@@ -18137,14 +18139,16 @@
       const HOUSE_STARTER_ROW = 2;
 
       // ── Scene transition fade ─────────────────────────────────────
-      function startSceneTransition(callback) {
+      function startSceneTransition(callback, options = {}) {
         window.BandageSystem?.cancel?.('scene-transition'); // Direct scene transitions may bypass contextual action routing.
         window.AlchemyFlasks?.cancelQuickFlask?.('scene-transition');
         // Reuse the authored loader for cached doors and map changes as well.
         // The existing fade provides a second opaque boundary for synchronous placement.
         const loader = window.LoadingScreenRuntime;
         const previousLoader = loader?.getDebug?.();
-        if (loader?.show && (!loader.coversWorld?.() || (sceneTransDir === 0 && previousLoader?.reason === 'npc-area-ready'))) {
+        const preparedDestination=options?.preparedDestination; // Only explicit navigation to a still-clean fully resident map skips the extra loader.
+        const preparedTravel=!!preparedDestination&&window.WildernessChunks?.isFullyResident?.(preparedDestination)&&!_dirtyZoneScenes.has(preparedDestination);
+        if (!preparedTravel && loader?.show && (!loader.coversWorld?.() || (sceneTransDir === 0 && previousLoader?.reason === 'npc-area-ready'))) {
           void loader.show({ reason: 'npc-area-placement' }).catch(error => debugLog('area loader: ' + error.message, 'warn'));
           npcAreaLoaderGeneration = loader.getDebug?.().generation ?? null;
         }
@@ -20093,7 +20097,9 @@
       // Co-op: every UI hold that sets `paused` (menus, the appearance editor, town proposals, the pause button) holds only
       // the LOCAL player; the world keeps running for everyone else. `paused` therefore means "the local player is held";
       // worldPaused() means "the whole world is stopped", which only happens in single-player. World-simulation readers use it.
-      const worldPaused = () => paused && window.TimeConsensus?.shouldGate() !== true;
+      const areaLoadingGeneration = () => window.__hobunjiGameStarted === true && window.TimeConsensus?.shouldGate?.() !== true
+        ? (window.LoadingScreenRuntime?.areaPreparationGeneration?.() || 0) : 0; // Opaque local area transitions; never freeze a co-op world.
+      const worldPaused = () => (paused || !!areaLoadingGeneration()) && window.TimeConsensus?.shouldGate() !== true;
 
       // Area scope (co-op, stage 1 of ticking more than one area; see MULTIPLAYER.md "Ticking more than one area").
       // The active grid/scene lookups are pure functions of `currentArea`, so a simulation tick for an area nobody local is in
@@ -27994,6 +28000,92 @@
         updateCameraPosition();
       });
 
+      let cancelledLoadingInputGeneration = 0; // Cancel pre-existing physical holds once per opaque local loading generation.
+      let fullBootRequested = false; // A new save/world asks for one explicit full startup preparation.
+      let bootResidencyPending = false; // One-shot saved-wilderness resume, after the normal onboarding foreground releases.
+      let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
+      function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
+        updateSceneTransition(elapsedFrameDt); // Wall-time transition work continues while gameplay is stopped.
+        const loader = window.LoadingScreenRuntime;
+        if (generation !== areaLoadingGeneration() || !loader?.areaDestinationReady?.(generation) || sceneTransDir !== 0 || sceneTransPending) return;
+        if (fullBootRequested && window.FullPreloadRuntime && window.WildernessChunks?.isFullMode?.()) {
+          fullBootRequested=false;
+          window.FullPreloadRuntime.start(generation,{
+            zoneIds:Object.keys(EXTERIOR_ZONES).filter(id=>!EXTERIOR_ZONES[id].temporary&&!id.startsWith('map_dev_')&&id!=='map_wilderness_lab'),
+            async prepareWorld(){
+              await initialWorkspaceLoad; // Never build placeholder wilderness while authored workspace/generation is still pending.
+              if(_tothalShiftPromise)await _tothalShiftPromise;
+              if(!window.FullPreloadRuntime.isActive(generation))return;
+              if(!_townSceneBuilt)buildTownScene();
+            },
+            prepareZone(id) {
+              const state=window.AreaScope.stepScene(id);
+              if(state===false)throw Error('unbuildable zone '+id);
+              if(state!=='ready')return false; // Same phased builder used by remote area preparation.
+              const z=EXTERIOR_ZONES[id], info=_zoneScenes.get(id);
+              if(!info)throw Error('zone scene unavailable: '+id);
+              return window.WildernessChunks.prepareArrival(id,generation,z.entryCol??0,z.entryRow??0,renderer);
+            },
+            zoneStatus:id=>window.WildernessChunks.arrivalStatus(id,generation),
+            prepareZoneExtras(id,first) {
+              if(!window.WildernessChunks.isFullyResident(id))return true;
+              if(first)noteZoneVisited(id); // Normal cache ownership is retained across later visits.
+              return withAreaScope(id,()=>{
+                if(first&&!window.DevTestingSwitchbox?.flags?.noNpcBehavior)window.WildlifeSpawn?.populateZone?.(); // Existing population policy, no clock/AI tick or player teleport.
+                return window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(id,generation)!==false;
+              });
+            },
+            async prepareArt(){
+              await initialNpcLoad; // The established three-worker NPC avatar owner must finish its actual composites under cover.
+              await Promise.allSettled([...npcSpawnPromises.values()]);
+              return prepareFullBootCreatureArt(generation);
+            },
+            activeScene:()=>window.GridTileAccessors.getActiveScene(),
+            camera,renderer,
+          });
+        }
+        const fullJob=window.FullPreloadRuntime?.snapshot?.();
+        if(fullJob?.generation===generation&&fullJob.status==='preparing')return; // No covered renderer or ordinary game work competes with startup prep.
+        if (_isBuildingArea(currentArea) && !_buildingScenes.get(currentArea)) return;
+        const staticReady = window.WildernessChunks?.prepareArrival?.(currentArea,generation,player.x/TILE,player.y/TILE,renderer) !== false;
+        if(window.WildernessChunks?.gpuWarmupActive?.(currentArea,generation))return; // No world render can race native attribute initialization/error scopes.
+        if (now - _lastCoveredWorldRenderAt < COVERED_WORLD_RENDER_INTERVAL_MS) return;
+        _lastCoveredWorldRenderAt = now;
+        if (preparedLoadingGeneration !== generation || preparedLoadingArea !== currentArea) {
+          syncCompanionFromWhistle(); // No companion AI tick.
+          releasePreviousAreaCreatureTextures(); // Free old wildlife art and schedule normal zone cache maintenance.
+          if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior)
+            window.WildlifeSpawn?.prepareArrival?.();
+          preparedLoadingGeneration = generation;
+          preparedLoadingArea = currentArea;
+        }
+        window.WildlifeVisualLod.beginFrame();
+        window.OffscreenRigLod.beginFrame(camera);
+        const nearby = []; // Loading-only nearest-first rig promotion.
+        const radius = window.WildlifeVisualLod.wakeRadius() * TILE;
+        for (const c of hostileObjects) {
+          if (c.areaId !== currentArea || c.health <= 0 || !c.streamVisuals || c._denHidden) continue;
+          const dx=c.x-player.x,dy=c.y-player.y,d2=dx*dx+dy*dy;
+          if (d2 < radius*radius) nearby.push({c,d2});
+        }
+        nearby.sort((a,b)=>a.d2-b.d2);
+        let rigsPending = false;
+        for (const {c,d2} of nearby) {
+          const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
+          if (hidden && c._wildlifeVisualsReleased) rigsPending=true;
+          if (!hidden && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        }
+        let shoulder = null;
+        for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && (c.master||player)===player) { shoulder=c; break; }
+        updatePetLayering(!!shoulder,shoulder);
+        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && (c.master||player)===player && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        updatePlayerMesh(0); // Arrival pose without advancing animation time.
+        updateCameraPosition();
+        window.RuntimeFrameScheduler.checkpoint('pre-render');
+        renderWorldPasses(now);
+        if (!rigsPending && staticReady) loader.markAreaPrepared?.(generation);
+      }
+
       function gameLoop(now) {
         if (window.MobileRenderBudget?.shouldSuspend()) { lastTime = now; return; }
         // Brackets the ENTIRE function so 'frame ms' (measured independently by
@@ -28014,6 +28106,33 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        if(bootResidencyPending&&gameStarted){
+          const loader=window.LoadingScreenRuntime;
+          const foreground=document.documentElement?.classList;
+          if((!fullBootRequested&&!window.WildernessChunks?.wantsFullArrival?.(currentArea))||window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive){bootResidencyPending=false;fullBootRequested=false;}
+          else if(!foreground?.contains('hobunji-preworld-sky-active')&&!foreground?.contains('hobunji-onboarding-foreground')){
+            if(areaLoadingGeneration())bootResidencyPending=false; // Existing arrival loader owns preparation.
+            else if(loader&&!loader.isVisible?.()){
+              bootResidencyPending=false;
+              void loader.show({reason:'map-change'}).catch(error=>debugLog('resume loader: '+error.message,'warn'));
+              void loader.hide('map-ready'); // Destination already placed by spawnPlayerAvatar.
+            }
+          }
+        }
+        const loadingGeneration = areaLoadingGeneration(); // Dedicated path, independent of menu pause.
+        if (gameStarted && loadingGeneration) {
+          try {
+            if(cancelledLoadingInputGeneration!==loadingGeneration){
+              cancelledLoadingInputGeneration=loadingGeneration;
+              window.GameplayInputRouter?.cancelPhysical?.();
+              actionHeldDown=false;
+              abortHeldDrinkAnimation();
+            }
+            prepareCoveredAreaFrame(now,elapsedFrameDt,loadingGeneration);
+          }
+          finally { window.PerfProfiler?.end(gameLoopTotalPerf); }
+          return;
+        }
         window.FestivalSystem?.update?.();
         window.CombatTutorial?.update?.(); // Simulation and scene cleanup share the existing gameLoop cadence.
 
@@ -28841,7 +28960,7 @@
       }
       function areaNavigationBlockReason() {
         if (menuOpen || dialogueOpen || paused || farmEditMode) return 'game-menu-or-pause';
-        if (sceneTransDir !== 0) return 'scene-transition';
+        if (areaLoadingGeneration() || sceneTransDir !== 0) return 'scene-transition';
         if (window.ControllerUI?.isActive?.()) return 'controller-panel';
         if (sitInteraction || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)) return 'player-pose';
         if (window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')) return 'headtaker';
@@ -28902,7 +29021,7 @@
         if (button.action === 'use_spot') {
           const transition = button.transition; // Capture before the scene fade changes pending state.
           if (window.DevZoneGate?.allowTransition?.(transition) === false) return; // All devices share the same Enter / Travel policy.
-          startSceneTransition(() => performTravel(transition));
+          startSceneTransition(() => performTravel(transition),{preparedDestination:transition.target==='zone'?transition.targetMapId:null});
         } else if (button.action === 'obj_exit_house') {
           exitInterior();
           showToast('Stepped outside.', true);
@@ -29684,6 +29803,7 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
+              if(areaLoadingGeneration())return;
               if (sitInteraction) return; // Seated gestures are dispatched by their captured physical executor, never generic tool fire.
               if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
@@ -30612,6 +30732,7 @@
         executeActionButton(btn, inputActionId);
       }
       function executeActionButton(btn, inputActionId) {
+        if(areaLoadingGeneration())return false;
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
           if (window.AdventuringTools?.beginThrow?.(inputActionId)) torchThrowActionPresses.add(inputActionId);
@@ -30698,6 +30819,7 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
 
       function prepareWorldInput(actionId) {
+        if(areaLoadingGeneration())return null;
         if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
         if (actionId === 'enterTravel') {
           if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
@@ -30923,14 +31045,17 @@
         return executePhysicalGameplayAction;
       }
       function routeGameplayInput(actionId, phase, source, event = null) {
+        if(phase==='press'&&areaLoadingGeneration())return true; // Consume new edges; still allow physical cancellation/release.
         return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, phase==='press'?physicalGameplayExecutor(actionId,source):undefined);
       }
 
       function tapGameplayInput(actionId, source, event = null) {
+        if(areaLoadingGeneration())return true;
         return window.GameplayInputRouter.tapPhysical(actionId, {source,event,exclusive:true}, physicalGameplayExecutor(actionId,source));
       }
 
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
+        if(phase==='press'&&areaLoadingGeneration())return;
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
@@ -31190,6 +31315,7 @@
         return window.InputBindings?.resolveActionForButton?.(device, button, heldShift) || null;
       }
       function routeBoundGameplayPress(device, button, source, event, heldShift = null, worldOnly = false) {
+        if(areaLoadingGeneration())return true;
         if (window.GameplayInputRouter.hasPhysical(source)) return true; // A controller selector may already have offered this edge.
         if(heldOverflowSelection)return window.GameplayInputRouter.routePhysical('overflowBlocked','press',{source,event},()=>true);
         let target; // The same candidate used for precedence owns the press.
@@ -31534,6 +31660,7 @@
       let _shiftDownAt = null;
       let _shiftDragged = false;
       window.addEventListener('keydown', (event) => {
+        if(areaLoadingGeneration()){event.preventDefault();return;}
         if (window.__mapEditorGizmoActive) { event.preventDefault(); return; }
         const key = event.key.toLowerCase();
         if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) {
@@ -35536,7 +35663,8 @@
       }
       // Load town layout from workspace config (authoritative source)
       window.Music?.loadAudioCueIndexes().then(() => window.Music?.resetAmbientCueTimer()).catch(() => window.Music?.resetAmbientCueTimer());
-      _loadTownFromWorkspace().catch(() => {}).then(() => spawnScheduledNpcs()).catch(e => console.warn('spawnScheduledNpcs failed:', e));
+      const initialWorkspaceLoad=_loadTownFromWorkspace().catch(() => {}); // Shared by normal startup and full-preload terrain gate.
+      const initialNpcLoad=initialWorkspaceLoad.then(() => spawnScheduledNpcs()).catch(e => console.warn('spawnScheduledNpcs failed:', e)); // Full preload awaits the existing authored NPC pipeline.
       debugLog('canvas resized, split wide-screen layout active, controls bound, animation loop requested');
 
       // ── Onboarding gate ────────────────────────────────────────────
@@ -35894,6 +36022,8 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        fullBootRequested = !window.__hobunjiCutscenePreview && window.WildernessChunks?.isFullMode?.() === true;
+        bootResidencyPending = !window.__hobunjiCutscenePreview && (fullBootRequested || _isZoneArea(currentArea));
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 
@@ -35992,6 +36122,36 @@
         TILE, TileType, isSolid, npcSurfaceY, sceneForNpcArea, npcGridForArea,
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
+
+      const fullBootArtPins=new Map(); // Holds actual generated texture cache entries, not a second composition cache.
+      async function prepareFullBootCreatureArt(generation) {
+        const api=window.CreatureGeneticsRender;
+        const stats={prepared:0,failed:0,skipped:0,budgetBytes:384*1024*1024}; // Estimated canvas plus paired GPU texture budget.
+        if(!api)return stats;
+        for(const pin of fullBootArtPins.values())_genotypeTextureResidency.release(pin);
+        fullBootArtPins.clear();
+        const actors=[...shoulderPetObjects,...companionObjects,...hostileObjects]; // Prioritize already-owned pets over distant existing wildlife.
+        const seen=new Set();
+        for(const c of actors){
+          if(window.FullPreloadRuntime?.isActive?.(generation)!==true)break;
+          const kind=c&&(window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey]||c.creatureKey);
+          if(!c?.genotype||!api.SPECIES?.[kind])continue;
+          const signature=api.genotypeSignature(kind,c.genotype);
+          for(const frame of ['idle',...(c.def?.sprites?.run||[]).map((_,i)=>'run'+(i+1))])for(const blink of api.eyeStatesForKind(kind)){
+            if(window.FullPreloadRuntime?.isActive?.(generation)!==true)return stats;
+            const key=kind+'|'+frame+'|'+signature+'|'+api.eyeStateKey(blink);
+            if(seen.has(key))continue;
+            seen.add(key);
+            if(_genotypeTextureResidency.snapshot().estimatedBytes>=stats.budgetBytes){stats.skipped++;continue;}
+            const pin={};_genotypeTextureResidency.retain(pin,key);
+            _getGenotypeTextures(kind,frame,c.genotype,blink);
+            await Promise.resolve(_genotypeTexPending.get(key));
+            if(_genotypeTexCache.front.has(key)&&window.FullPreloadRuntime?.isActive?.(generation)===true){fullBootArtPins.set(key,pin);stats.prepared++;}
+            else{_genotypeTextureResidency.release(pin);stats.failed++;}
+          }
+        }
+        return stats;
+      }
 
       async function prepareCutsceneAssets(entities, targetScene) {
         const preloadPins = []; // Holds each cast frame until shader/texture preparation completes, including setup failures.

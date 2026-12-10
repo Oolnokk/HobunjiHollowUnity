@@ -160,7 +160,7 @@
     const resolved = absoluteUrl(url);
     if (!resolved) return Promise.reject(new Error('Environmental reverb URL is empty'));
     if (decodedByUrl.has(resolved)) return decodedByUrl.get(resolved);
-    const pending = fetch(resolved)
+    const pending = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(response => {
         if (!response.ok) throw new Error(`Environmental reverb fetch ${response.status}: ${resolved}`);
         return response.arrayBuffer();

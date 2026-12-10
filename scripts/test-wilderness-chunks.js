@@ -380,3 +380,138 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   context.WildernessChunks.setLungePriorityEnabled(true);
   context.WildernessChunks.destroyZone('lunge-route');
 }
+
+{
+  const api=context.WildernessChunks;
+  const area='residency-test';
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:48,rows:48,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('prebuilt');
+  for(let i=0;i<20&&!api.prepareArrival(area,99,4,4,null);i++){}
+  assert.equal(ctl.loaded.size,9,'all finite chunks prepared');
+  assert.equal(api.arrivalStatus(area,99).status,'ready');
+  const builds=ctl.builds;
+  ctl.updateActive(40,40,1);
+  assert.equal(ctl.loaded.size,9,'movement retains far chunks');
+  assert.equal(ctl.builds,builds,'movement needs no new terrain');
+  api.rebuildZone(area,40,40);
+  assert.equal(ctl.loaded.size,9,'resident edit restores all affected chunks even on low memory mode');
+  api.setResidencyMode('streamed');
+  api.prepareArrival(area,100,4,4,null);
+  assert.equal(ctl.residencyMode,'streamed','next entry restores legacy streaming');
+  api.destroyZone(area);
+  const big=api.createZone({mapId:area,scene:new Group(),cols:80,rows:80,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('prebuilt');api.prepareArrival(area,101,4,4,null);
+  api.cancelArrival(area,101,'test timeout');
+  assert.equal(big.residencyMode,'streamed');
+  assert.equal(api.arrivalStatus(area,101).status,'fallback');
+  assert.equal(api.prepareArrival(area,101,4,4,null),true,'failed generation does not restart');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+}
+console.log('PASS whole-zone residency, edit, next-entry rollback and cancellation');
+
+{
+  const api=context.WildernessChunks;
+  api.setResidencyMode('full');
+  const ids=['boot-map-a','boot-map-b'];
+  const controllers=ids.map(mapId=>api.createZone({mapId,scene:new Group(),cols:48,rows:48,focusCol:4,focusRow:4,buildChunk:()=>({})}));
+  for(const id of ids){for(let i=0;i<20&&!api.prepareArrival(id,120,4,4,null);i++){}assert.ok(api.isFullyResident(id));}
+  assert.equal(controllers[0].loaded.size,9,'second boot map must not evict first');
+  controllers[0].updateInactive(1000);
+  assert.equal(controllers[0].loaded.size,9,'fully resident inactive map must not unload');
+  api.cancelGeneration(120,'boot complete');
+  const builds=controllers[0].builds;
+  assert.equal(api.prepareArrival(ids[0],121,30,30,null),true,'later gate arrival needs no preparation');
+  assert.equal(api.arrivalStatus(ids[0],121).status,'ready');
+  assert.equal(controllers[0].builds,builds);
+  for(const id of ids)api.destroyZone(id);
+  api.setResidencyMode('streamed');
+  console.log('PASS full startup retains multiple maps across inactivity and later arrivals');
+}
+
+{
+  const api=context.WildernessChunks, area='residency-gpu-test';
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:32,rows:32,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('gpu');
+  for(let i=0;i<20&&!api.prepareArrival(area,102,4,4,null);i++){}
+  assert.equal(ctl.loaded.size,4,'unsupported GPU warmup preserves complete CPU geometry');
+  assert.equal(ctl.residencyMode,'prebuilt');
+  assert.equal(api.arrivalStatus(area,102).status,'partial');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+}
+
+{
+  // URL overrides are session-local, validated, and take precedence over stored settings.
+  const source=fs.readFileSync('docs/js/wilderness-chunks.js','utf8');
+  for(const [search,stored,expected] of [
+    ['?residency=prebuilt','streamed','prebuilt'],
+    ['?renderer=webgpu&residency=gpu','prebuilt','gpu'],
+    ['?residency=streamed','gpu','streamed'],
+    ['?residency=full','streamed','full'],
+    ['?residency=invalid','prebuilt','prebuilt'],
+    ['','gpu','gpu'],
+    ['?residency=invalid',null,'streamed']
+  ]){
+    let writes=0;
+    const launch={...context,URLSearchParams,location:{search},localStorage:{getItem:()=>stored,setItem:()=>writes++}};
+    launch.window=launch;vm.createContext(launch);vm.runInContext(source,launch);
+    assert.equal(launch.WildernessChunks.snapshot().requestedResidency,expected);
+    assert.equal(writes,0,'launch link must not overwrite saved preference');
+  }
+  console.log('PASS launch URL residency overrides');
+}
+
+{
+  const api=context.WildernessChunks, area='residency-cancel-generation-test';
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:80,rows:80,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('prebuilt');api.prepareArrival(area,103,4,4,null);
+  api.cancelGeneration(102,'stale close');
+  assert.equal(api.arrivalStatus(area,103).status,'preparing','stale loader cannot cancel newer residency');
+  api.cancelGeneration(103,'superseded');
+  assert.equal(api.arrivalStatus(area,103).status,'fallback');
+  assert.equal(api.prepareArrival(area,103,4,4,null),true,'terminal generation never restarts');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+}
+
+(async ()=>{
+  // The warmup adapter must use Three's native cache, skip shared buffers,
+  // wait for error scopes, and never delete a replacement entry after reset.
+  const source=fs.readFileSync('docs/js/renderer-backend.js','utf8');
+  const sb={console,THREE:{REVISION:'187'},Float32Array,Uint16Array,Uint32Array,performance:{now:()=>0}};
+  sb.window=sb;vm.createContext(sb);vm.runInContext(source,sb);
+  const attr=()=>({isBufferAttribute:true,array:new Float32Array(12)});
+  const geometry=a=>({isBufferGeometry:true,attributes:{position:a},index:null});
+  const registered=new Set(),data=new Map(),deleted=[],submitted=[],scopes=[];
+  let error=null;
+  const device={pushErrorScope:()=>{},popErrorScope:()=>new Promise(resolve=>scopes.push(resolve))};
+  const backend={device,isWebGPUBackend:true,getBufferAttribute:a=>a,has:()=>false,get:()=>null,delete:()=>{}};
+  const attrs={data,has:a=>data.has(a),get:a=>data.get(a),update:a=>{submitted.push(a);data.set(a,{version:0});},
+    delete:a=>{deleted.push(a);data.delete(a);}};
+  const renderer={isWebGPURenderer:true,_initialized:true,backend,_attributes:attrs,
+    _geometries:{has:g=>registered.has(g),initGeometry:g=>registered.add(g)}};
+  const flush=async()=>{for(const resolve of scopes.splice(0))resolve(error);for(let i=0;i<10;i++)await Promise.resolve();};
+  const shared=attr(),a=geometry(shared),b=geometry(shared),owned=attr(),g=geometry(owned);
+  const iterator=sb.HobunjiRenderer.warmStaticGeometry(renderer,new Set([a,g]),new Set([a,b,g]));
+  const first=iterator.next();
+  assert.ok(first.value.includes('skipped'),'shared geometry must not be registered for native warmup');
+  assert.equal(registered.has(a),false);
+  assert.equal(submitted.length,1);
+  assert.equal(submitted[0],owned);
+  assert.equal(iterator.next().done,false,'unresolved GPU error scopes hold completion');
+  assert.equal(submitted.length,1,'pending submission must not repeat');
+  await flush();
+  const completed=iterator.next();
+  assert.ok(completed.value.includes('uploaded'));
+  assert.equal(iterator.next().done,true);
+  assert.equal(data.has(owned),true,'native cache retains warmed buffer');
+  const failing=attr(),bad=geometry(failing),job=sb.HobunjiRenderer.warmStaticGeometry(renderer,new Set([bad]));
+  job.next();
+  error={message:'test GPU failure'};
+  const replacement={version:1};
+  data.set(failing,replacement); // Another owner replaced this native entry before the error settled.
+  await flush();
+  assert.equal(data.get(failing),replacement,'stale error cannot delete replacement entry');
+  assert.equal(deleted.includes(failing),false);
+  let caught=false;try{job.next();}catch(e){caught=/test GPU failure/.test(e.message);}
+  assert.ok(caught,'GPU scope failure is observable by residency fallback');
+  console.log('PASS native GPU cache ownership, shared attribute exclusion, scope wait and stale-error protection');
+})().catch(error=>{console.error(error);process.exitCode=1;});

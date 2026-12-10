@@ -58,6 +58,7 @@ const travelWindow = { Combat: { attach: { attachersOf: () => attackers } } };
 const travelAvailable = new Function('window', 'player', 'furniturePlacementModeArmed', `
   const menuOpen = false, dialogueOpen = false, paused = false, farmEditMode = false;
   const sceneTransDir = 0, sitInteraction = null;
+  const areaLoadingGeneration = () => 0;
   ${game.slice(navigationStart, navigationEnd)}
   return areaNavigationAvailable();
 `);

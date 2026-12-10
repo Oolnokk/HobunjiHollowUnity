@@ -2254,6 +2254,7 @@
     chestObjectAt,
     makeCorpseWorldObject: makeBanditCorpseWorldObject,
     markZoneEntered: (zoneId) => _banditZoneEntryPending.add(zoneId),
+    isZonePreparing: zoneId => _banditZoneWorkInFlight.has(zoneId), // Includes awaited initial guard portrait work.
     get tentInteractionDebug() { return { focus: { ..._lastTentFocus } }; },
     get lastEnemyLootMs() { return lastEnemyLootMs; }, // Exposed for mobile performance reports.
     get campInstances() { return _banditCampInstances; },

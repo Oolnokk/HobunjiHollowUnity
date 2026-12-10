@@ -117,7 +117,7 @@
     if (!ctx || typeof fetch !== 'function') return;
     debug.state = 'loading';
     debug.loadAttempts++;
-    loading = Promise.resolve().then(() => fetch(AUDIO_URL))
+    loading = Promise.resolve().then(() => (window.FullPreloadRuntime?.fetchAsset || fetch)(AUDIO_URL))
       .then(response => {
         if (!response.ok) throw new Error('Honeyfuzzle buzz HTTP ' + response.status);
         return response.arrayBuffer();
@@ -319,7 +319,7 @@
   }
 
   function updateNow() {
-    if (disposed) return;
+    if (disposed || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const deps = runtime();
     const now = performance.now();
     const area = deps?.getCurrentArea?.() || '';
@@ -369,6 +369,7 @@
   }
 
   function unlock() {
+    if (window.HobunjiAudioMix?.isAreaLoading?.()) return;
     if (disposed || !context || context.state === 'running' || context.state === 'closed') return;
     try { context.resume?.().then?.(updateNow).catch?.(error => { debug.error = String(error); }); }
     catch (error) { debug.error = String(error); }
