@@ -7,16 +7,23 @@ const vm = require('node:vm'); // Used to run browser modules with deterministic
 function fixture(roll = 0.14, poolReady = true) {
   const callbacks = new Map(); // Used to drive the real fishing frame owner.
   const grants = []; // Used to observe the authoritative persistent gift handoff.
+  const saves = []; // Captures canonical member flush after each successful Gullet reward.
+  let townValue = 0;
+  let reticle = {col:2,row:3};
+  const ring = {appendChild(node){node.isConnected=true;}}; // Minimal SVG host; gameplay uses actual spawn eligibility and tier roll.
+  function element(){return {isConnected:false,setAttribute(){},append(){},appendChild(){},remove(){this.isConnected=false;}};}
   const completed = new Set(); // Used to model durable completion across casts.
   const inventory = {}; // Used to verify the ordinary treasure still reaches inventory.
   const sandbox = { // Used as the minimal browser environment for the shipped load order.
     console, URLSearchParams, performance: { now: () => 0 },
     Math: Object.assign(Object.create(Math), { random: () => roll }),
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
-    document: { getElementById: () => null, dispatchEvent() {} },
+    document: { getElementById: id => id === 'fishRingWrap' ? {querySelector:()=>ring} : null, createElementNS:element, dispatchEvent() {} },
     location: { pathname: '/', search: '' }, setInterval() {},
     RuntimeFrameScheduler: { register(id, fn) { callbacks.set(id, fn); } },
     InventoryStacks: { MAX_TOTAL: 999 },
+    TownMine: {getTownValue:()=>townValue},
+    HobunjiRuntimeSave: {flushNow(opts){saves.push(opts.reason);return {ok:true,captured:true};}},
     WEAPON_TRUST_VISIT_CONFIG: { gifts: [] },
     WeaponTrustVisits: {
       giftCompleted: gate => completed.has(gate.id),
@@ -31,37 +38,47 @@ function fixture(roll = 0.14, poolReady = true) {
   load('docs/config/weapon-discovery-rewards.js');
   load('docs/js/weapon-discovery-rewards.js');
   load('docs/js/fish-catalog.js');
+  load('docs/js/enemy-tier-progression.js');
   load('docs/js/wild-treasure.js'); // Real shared bundle/grant authority, not a duplicated Gullet test stub.
   // Expose only encounter state to arrange a surfaced fish without graphics.
-  load('docs/js/fishing-events.js', text => text.replace('  hookFishingAssignment();', '  window.testGulletState = gulletState;\n  hookFishingAssignment();'));
-  sandbox.Fishing = { init() {}, state: { phase: 'active' }, refreshCatchRewards() {} };
-  sandbox.Fishing.init({ getCurrentArea: () => null }); // No toast dependency: display is optional.
+  load('docs/js/fishing-events.js', text => text.replace('  hookFishingAssignment();', '  window.testGulletState = gulletState; window.testFrenzyState = frenzyState; window.testStartGullet = startGulletEncounter;\n  hookFishingAssignment();'));
+  sandbox.Fishing = { init() {}, state: null, beginCast(){this.state={phase:'cast',biteAt:4};}, refreshCatchRewards() {} };
+  sandbox.Fishing.init({ getCurrentArea: () => 'map_northern_cliffs', getReticleTile:()=>reticle });
+  sandbox.testFrenzyState.event = {area:'map_northern_cliffs',remainingHours:2,tiles:[{col:2,row:3,key:'map_northern_cliffs:2,3'}]};
   if (poolReady) sandbox.WildTreasure.init({
     inventory, rnd: () => 0.99,
     getLootPools: () => ({ treasureChest: { entries: ['metalBars', 'mysteryDye', 'gold', 'potion', 'combatManual', 'clothing'].map(id => ({ id, chance: 0 })) } }),
   });
   const tick = callbacks.get('fishing-events-feature-loop'); // Used to execute the real active-to-caught transition.
+  function startCast(frenzy=true){
+    reticle=frenzy?{col:2,row:3}:{col:3,row:3};
+    sandbox.FishingFeatureDebug.forceGullet();
+    sandbox.Fishing.beginCast();
+    sandbox.Fishing.state.phase='active';
+    return sandbox.testStartGullet();
+  }
   function catchGullet(mode = 'surface') {
-    sandbox.Fishing.state.phase = 'active';
-    sandbox.testGulletState.mode = 'none';
-    sandbox.testGulletState.treasureGranted = false;
-    tick({ timestamp: 10 });
+    assert.equal(startCast(),true,'actual frenzy cast creates one Gullet');
+    const cast=sandbox.Fishing.state;
     sandbox.testGulletState.mode = mode;
     sandbox.testGulletState.surfaceElapsed = 0;
-    sandbox.Fishing.state.phase = 'caught';
-    tick({ timestamp: 20 });
-    tick({ timestamp: 30 });
+    sandbox.FishingEvents.onMainCatch(cast);
+    sandbox.FishingEvents.onMainCatch(cast); // Reentrant catch cannot pay again.
+    cast.phase='caught';
+    sandbox.Fishing.state=null; // Close immediately, before any scheduler tick.
+    return cast;
   }
-  return { sandbox, grants, catchGullet };
+  return { sandbox, grants, catchGullet, startCast, saves, setTownValue:value=>townValue=value };
 }
 
 const success = fixture(); // Used to cover a winning 15% roll after FishCatalog replaces the Fishing accessor.
-success.catchGullet();
+const caught=success.catchGullet();
 assert.equal(success.grants.length, 1);
 assert.equal(success.grants[0].shapeKey, 'fishingmace');
 assert.equal(success.grants[0].giftMetalKey, 'nativeCopper');
-assert.deepEqual(Array.from(success.sandbox.Fishing.state.gulletRewards), ['Fishing Mace']);
+assert.deepEqual(Array.from(caught.gulletRewards), ['Fishing Mace']);
 assert.match(success.sandbox.FishingFeatureDebug.status().lastGulletDiscovery, /Received Fishing Mace/);
+assert.deepEqual(success.saves,['gullet-fish-retrieved'],'save is captured before the catch screen can be dismissed');
 success.catchGullet();
 assert.equal(success.grants.length, 1, 'a completed discovery cannot grant twice');
 
@@ -74,4 +91,13 @@ assert.equal(escaped.grants.length, 0);
 const unavailable = fixture(0, false); // Used to ensure failed treasure retrieval does not award a weapon.
 unavailable.catchGullet();
 assert.equal(unavailable.grants.length, 0);
-console.log('Gullet discovery survives shipped loader order, grants once, reports catch rewards, and respects odds/escape/failure');
+const tiered=fixture(.50);
+assert.equal(tiered.startCast(false),false,'force cannot spawn on non-frenzy water');
+assert.equal(tiered.startCast(),true);
+assert.equal(tiered.sandbox.FishingFeatureDebug.status().gulletTier,1);
+tiered.setTownValue(12);
+assert.equal(tiered.sandbox.FishingFeatureDebug.status().gulletTier,1,'live encounter never rerolls');
+assert.equal(tiered.startCast(),true);
+assert.equal(tiered.sandbox.FishingFeatureDebug.status().gulletTier,2,'new encounter uses the new Town Value');
+assert.equal(escaped.saves.length,0);assert.equal(unavailable.saves.length,0);
+console.log('Gullet frenzy-only spawning, stable tiers, synchronous catch, canonical save and discovery regression passed');
