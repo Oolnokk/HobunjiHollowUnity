@@ -1,6 +1,6 @@
 // Wilderness fishing frenzies + Gullet Fish treasure encounters.
-// Loaded before fishing-minigame.js; wraps the existing public Fishing/WildTreasure
-// seams instead of duplicating either subsystem's core state.
+// Loaded before fishing-minigame.js; uses the public Fishing and WildTreasure
+// APIs instead of duplicating either subsystem's core state.
 (() => {
   'use strict';
 
@@ -42,11 +42,9 @@
   const PERMANENT_WATER_TYPES = new Set(['river', 'stream', 'waterfall']); // Used to identify wilderness body-of-water edge tiles.
 
   let fishingDeps = null; // Used by frenzy scanning and Fishing dependency decorators after game.js injects the dependency bag.
-  let treasureDeps = null; // Used to roll/grant the live buried-treasure chest pool for Gullet rewards.
   let currentCastFrenzy = false; // Used by the rarity/quality decorators for the cast currently in progress.
   let lastGulletDiscovery = 'No retrieval this session'; // Used by the mobile debug panel to report the most recent special weapon roll.
   let forceNextGullet = false; // Used by the mobile-safe debug panel to guarantee the next Gullet encounter.
-  let previousFishingPhase = null; // Used to detect the main fish transitioning from active play into the caught view.
   let previousFishingState = null; // Used to detect minigame teardown and clean Gullet presentation reliably.
 
   const frenzyState = { // Used to persist the one nearby frenzy event across render frames.
@@ -58,6 +56,8 @@
   };
   const gulletState = { // Used to track the optional secondary fish independently of the main fish.
     pendingForCast: false,
+    tier: null, // The encounter's frozen treasure rarity; independent of later Town Value changes.
+    ownerCast: null, // Reject stale retrievals after cancellation or replacement of the fishing state.
     mode: 'none',
     angleDeg: 0,
     orbitSpeedDegPerSec: 0,
@@ -435,6 +435,8 @@
     removeGulletRingDom();
     removeSurfaceSprite();
     gulletState.pendingForCast = false;
+    gulletState.tier = null;
+    gulletState.ownerCast = null;
     gulletState.mode = 'none';
     gulletState.orbitDirection = 1;
     gulletState.locomotionPhase = 'sprint';
@@ -449,7 +451,14 @@
   }
 
   function startGulletEncounter() {
-    if (gulletState.mode !== 'none' || !ensureGulletRingDom()) return false;
+    const cast = window.Fishing?.state; // Real active cast, not a lingering flag on an old encounter.
+    if (!currentCastFrenzy || !cast?.frenzyActive || cast.phase !== 'active' || gulletState.mode !== 'none') return false;
+    if (!ensureGulletRingDom()) return false;
+    gulletState.tier = window.WildTreasure?.rollTreasureTier?.(Math.random) ?? 1;
+    gulletState.ownerCast = cast;
+    const label = gulletTierLabel(); // Announce the tier once, not on animation frames.
+    gulletState.ringGroup?.setAttribute?.('aria-label', label);
+    fishingDeps?.showToast?.(label + ' appeared!', true);
     gulletState.mode = 'orbit';
     gulletState.pendingForCast = false;
     gulletState.angleDeg = Math.random() * 360;
@@ -522,151 +531,53 @@
     gulletState.surfaceSprite.style.transform = `translate(-50%,-50%) scaleX(${flip})`;
   }
 
-  function treasureEntry(id) {
-    return (treasureDeps?.getLootPools?.().treasureChest?.entries || []).find(entry => entry.id === id) || null;
-  }
-
-  function rollTreasureChance(id, fallbackChance) {
-    const entry = treasureEntry(id); // Used as the live Loot & Shop Editor entry for this buried-chest reward component.
-    if (entry && window.ConditionRegistry?.entryEligible && !window.ConditionRegistry.entryEligible(entry, treasureDeps.lootShopWorldState())) return false;
-    const chance = entry?.chance != null ? entry.chance : fallbackChance; // Used to preserve buried-chest defaults when a configured entry is absent.
-    return treasureDeps.rnd() < chance;
-  }
-
-  function rollTreasureMetalKeys() {
-    const count = 1 + Math.floor(treasureDeps.rnd() * 3); // Used to match buried chests' 1-3 metal bars.
-    const eligibleMetalKeys = treasureDeps.VERDIGRIS_METAL_KEYS || []; // Every structural metal; MetalRarity weights them exactly as buried chests do.
-    const keys = []; // Used as the rolled metal-key bundle.
-    for (let i = 0; i < count; i++) {
-      const key = window.MetalRarity?.pick(treasureDeps.rnd, eligibleMetalKeys)
-        ?? eligibleMetalKeys[Math.min(eligibleMetalKeys.length - 1, Math.floor(Math.pow(treasureDeps.rnd(), 2.2) * eligibleMetalKeys.length))];
-      if (key) keys.push(key);
-    }
-    return keys;
-  }
-
-  function rollTreasureDyeItemKeys() {
-    const poolKeys = Object.keys(treasureDeps.MYSTERY_DYE_ITEM_KEY_BY_POOL || {}); // Used as the same mystery-dye pool keys as buried chests.
-    if (!poolKeys.length) return [];
-    const count = 1 + Math.floor(treasureDeps.rnd() * 3); // Used to match buried chests' 1-3 mystery dyes.
-    const keys = []; // Used as the rolled mystery-dye item keys.
-    for (let i = 0; i < count; i++) keys.push(treasureDeps.MYSTERY_DYE_ITEM_KEY_BY_POOL[poolKeys[Math.floor(treasureDeps.rnd() * poolKeys.length)]]);
-    return keys;
-  }
-
-  function rollTreasureBundle() {
-    if (!treasureDeps?.getLootPools || !treasureDeps?.rnd) return null;
-    const bundle = { metalKeys: [], dyeItemKeys: [], gold: 0, potionKey: null, recipeItemKey: null, combatManualKey: null, clothing: null }; // Used as the exact buried-chest-shaped reward bundle granted by Gullet retrieval.
-    if (rollTreasureChance('metalBars', 1)) bundle.metalKeys = rollTreasureMetalKeys();
-    if (rollTreasureChance('mysteryDye', 1)) bundle.dyeItemKeys = rollTreasureDyeItemKeys();
-    if (rollTreasureChance('gold', 0.7)) {
-      const entry = treasureEntry('gold'); // Used to read the live buried-chest gold min/max/step settings.
-      const min = entry?.min ?? 10; // Used as the minimum gold reward.
-      const max = entry?.max ?? 42; // Used as the maximum gold reward.
-      const step = entry?.step ?? 8; // Used as the configured gold increment.
-      const steps = Math.floor((max - min) / step) + 1; // Used to count legal stepped gold values.
-      bundle.gold = min + Math.floor(treasureDeps.rnd() * steps) * step;
-    }
-    if (rollTreasureChance('potion', 0.35) && window.AlchemySystem?.RECIPE_DEFS) {
-      const recipes = Object.values(window.AlchemySystem.RECIPE_DEFS); // Used as the same authored-valid alchemy reactions available to buried chests.
-      const chosen = recipes[Math.floor(treasureDeps.rnd() * recipes.length)]; // Used as the treasure's random authored reaction.
-      if (chosen && treasureDeps.rnd() < 0.25) bundle.recipeItemKey = window.AlchemySystem.ensureRecipeScrollItemDef(chosen.id);
-      else if (chosen) bundle.potionKey = window.AlchemySystem.ensureRecipeItemDef(chosen.id, Math.floor(treasureDeps.rnd() * 3));
-    }
-    if (rollTreasureChance('combatManual', 0.08)) {
-      bundle.combatManualKey = window.TechniqueScrolls?.rollManualKey?.({ random: treasureDeps.rnd }) || null; // Used as the same rare manual roll as buried chests.
-    }
-    if (rollTreasureChance('clothing', 0.25) && window.DyeSystem?.getCatalog) {
-      const catalog = window.DyeSystem.getCatalog(); // Used as the same live dye catalog as buried chest clothing.
-      const pieces = treasureDeps.getStoreClothingPieces?.() || []; // Used as the same clothing-piece source as buried chests and the General Store.
-      if (catalog.length && pieces.length) {
-        const piece = pieces[Math.floor(treasureDeps.rnd() * pieces.length)]; // Used as the random treasure clothing base piece.
-        const dyeA = catalog[Math.floor(treasureDeps.rnd() * catalog.length)]; // Used as the primary random clothing dye.
-        const dyeB = piece.usesB ? catalog[Math.floor(treasureDeps.rnd() * catalog.length)] : null; // Used as the optional secondary random clothing dye.
-        const dyeLabel = piece.usesB && dyeB ? `${dyeA.label} & ${dyeB.label}` : dyeA.label; // Used to label the generated dyed garment.
-        bundle.clothing = {
-          uid: `citem_gullet_${Date.now()}_${Math.floor(treasureDeps.rnd() * 1e6)}`,
-          cosmeticId: piece.id,
-          slot: piece.category,
-          label: `${dyeLabel} ${piece.label}`,
-          baseLabel: piece.label,
-          colorA: window.DyeSystem.toClothingColor(dyeA),
-          colorB: window.DyeSystem.toClothingColor(dyeB),
-          price: piece.price,
-          sellPrice: Math.floor(piece.price * 0.4),
-          sprite: treasureDeps.clothingSpriteForCosmetic(piece.id),
-        };
-      }
-    }
-    return bundle;
-  }
-
-  function grantTreasureBundle(bundle) {
-    if (!bundle || !treasureDeps?.inventory) return null;
-    const parts = []; // Used to build the player-facing Gullet treasure summary.
-    for (const metalKey of bundle.metalKeys || []) {
-      const key = treasureDeps.metalBarItemKey(metalKey); // Used as the inventory item key for the rolled metal bar.
-      treasureDeps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (treasureDeps.inventory[key] || 0) + 1);
-      parts.push(`${treasureDeps.ITEM_DEFS?.[key]?.icon || '🔶'} ${treasureDeps.METAL_DEFS?.[metalKey]?.label || metalKey} Bar`);
-    }
-    for (const dyeItemKey of bundle.dyeItemKeys || []) {
-      treasureDeps.inventory[dyeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (treasureDeps.inventory[dyeItemKey] || 0) + 1);
-      parts.push(`${treasureDeps.ITEM_DEFS?.[dyeItemKey]?.icon || '🎨'} ${treasureDeps.ITEM_DEFS?.[dyeItemKey]?.label || 'Mystery Dye'}`);
-    }
-    if (bundle.gold > 0) {
-      treasureDeps.inventory.gold = (treasureDeps.inventory.gold || 0) + bundle.gold;
-      parts.push(`💰${bundle.gold}g`);
-    }
-    if (bundle.potionKey) {
-      const priorPotion = Math.max(0, Number(treasureDeps.inventory[bundle.potionKey]) || 0); // Use actual accepted Gullet reward quantity.
-      treasureDeps.inventory[bundle.potionKey] = Math.min(window.InventoryStacks.MAX_TOTAL, priorPotion + 1);
-      window.AlchemySystem?.recordPotionAcquisition?.(bundle.potionKey, treasureDeps.inventory[bundle.potionKey] - priorPotion); // Recovered potions use the authored standard trio.
-      parts.push(`${treasureDeps.ITEM_DEFS?.[bundle.potionKey]?.icon || '🧪'} ${treasureDeps.ITEM_DEFS?.[bundle.potionKey]?.label || 'Potion'}`);
-    }
-    if (bundle.recipeItemKey) {
-      treasureDeps.inventory[bundle.recipeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (treasureDeps.inventory[bundle.recipeItemKey] || 0) + 1);
-      parts.push(`${treasureDeps.ITEM_DEFS?.[bundle.recipeItemKey]?.icon || '📜'} ${treasureDeps.ITEM_DEFS?.[bundle.recipeItemKey]?.label || 'Alchemy Recipe'}`);
-    }
-    if (bundle.combatManualKey) {
-      treasureDeps.inventory[bundle.combatManualKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (treasureDeps.inventory[bundle.combatManualKey] || 0) + 1);
-      parts.push(`${treasureDeps.ITEM_DEFS?.[bundle.combatManualKey]?.icon || '📕'} ${treasureDeps.ITEM_DEFS?.[bundle.combatManualKey]?.label || 'Combat Manual'}`);
-    }
-    if (bundle.clothing) {
-      const packClothing = treasureDeps.getPackClothing?.(); // Used as the existing clothing inventory target for rolled treasure garments.
-      if (packClothing) packClothing.push({ ...bundle.clothing });
-      parts.push(`👘 ${bundle.clothing.label}`);
-    }
-    treasureDeps.refreshItemScroll?.();
-    treasureDeps.buildInventoryGrid?.();
-    treasureDeps.buildPackClothingSection?.();
-    return parts;
+  function gulletTierLabel() {
+    const tier = gulletState.tier || 1;
+    const name = window.WildTreasure?.TREASURE_TIERS?.[tier]?.label;
+    return name ? `Tier ${tier} Gullet Fish (${name} treasure)` : `Tier ${tier} Gullet Fish`;
   }
 
   function grantGulletTreasure() {
-    if (gulletState.treasureGranted) return;
-    const bundle = rollTreasureBundle(); // Used to roll directly from the live treasureChest pool/configuration.
+    if (gulletState.treasureGranted) return false;
+    const treasure = window.WildTreasure; // Same tier table, MetalRarity, combat manuals and rich bundle as buried chests.
+    const bundle = treasure?.rollTreasureBundle?.(gulletState.tier || 1);
     if (!bundle) {
       fishingDeps?.showToast?.('The Gullet Fish had treasure, but the treasure pool was unavailable.', false);
       window.__farmLog?.('[fishing-events] Gullet treasure grant failed: WildTreasure deps unavailable', 'fish');
-      return;
+      return false;
     }
-    const parts = grantTreasureBundle(bundle) || []; // Used as the exact list of granted treasure for UI feedback.
+    // Set the receipt before any mutation: a reentrant reward callback must not pay twice.
     gulletState.treasureGranted = true;
+    const parts = treasure?.grantTreasureBundle?.(bundle, 'gulletFish');
+    if (!parts) return false;
+    treasure.refreshTreasureInventory?.();
     // Roll at the retrieval owner: FishCatalog replaces early Fishing accessors,
     // and display text must not determine whether a weapon is awarded.
     const discovery = window.WeaponDiscoveryRewards; // Used to grant through the shared persistent weapon/bronzeworks path.
     const reward = discovery?.rollSource?.('gulletFish'); // Used to append a successfully granted weapon to the catch summary.
     if (reward) parts.push(reward.label || reward.shapeKey);
     lastGulletDiscovery = reward ? `Received ${reward.label || reward.shapeKey}` : discovery ? 'No new weapon (already owned or roll missed)' : 'Weapon reward system unavailable';
-    if (window.Fishing?.state) window.Fishing.state.gulletRewards = parts.length ? parts.slice() : ['Nothing this time'];
-    window.Fishing?.refreshCatchRewards?.(); // A late surface retrieval also updates an already-open catch view.
-    fishingDeps?.showToast?.(`Gullet Fish treasure: ${parts.length ? parts.join(', ') : 'nothing this time'}`, true);
+    if (window.Fishing?.state) {
+      window.Fishing.state.gulletRewards = parts.length ? parts.slice() : ['Nothing this time'];
+      window.Fishing.state.gulletTierLabel = gulletTierLabel(); // Catch screen retains the tier after encounter teardown.
+    }
+    // The core catch view reads this cast's rewards when it opens; no second UI rebuild is needed.
+    fishingDeps?.showToast?.(`${gulletTierLabel()}: ${parts.length ? parts.join(', ') : 'nothing this time'}`, true);
     window.__farmLog?.(`[fishing-events] Gullet treasure granted: ${parts.join(', ')}`, 'fish');
+    // Ordinary catch XP can save before the Gullet bundle exists. Capture the complete
+    // reward once, including clothes and bound relics, rather than saving per item.
+    const saved = window.HobunjiRuntimeSave?.flushNow?.({ reason: 'gullet-fish-retrieved' });
+    if (saved && (saved.ok === false || saved.captured === false)) {
+      fishingDeps?.showToast?.('Gullet treasure received, but saving was not confirmed. Check Save Diagnostics.', false);
+      window.__farmLog?.('[fishing-events] Gullet reward save unconfirmed', 'warn');
+    }
+    return true;
   }
 
   function playGulletHandRetrieval() {
+    const granted = grantGulletTreasure(); // Grant first; the optional pickup visual cannot prevent receipt of earned loot.
     const sprite = gulletState.surfaceSprite; // Used as the visual pickup target for the placeholder hand animation.
-    if (!sprite) { grantGulletTreasure(); return; }
+    if (!sprite) return granted;
     const canvasWrap = document.getElementById('canvasWrap'); // Used as the parent for the temporary placeholder hand.
     const hand = document.createElement('div'); // Used as the explicitly temporary hand-retrieval animation placeholder.
     hand.textContent = '🤚';
@@ -687,15 +598,25 @@
       sprite.remove();
       hand.remove();
     }
-    grantGulletTreasure();
+    return granted;
   }
 
-  function retrieveGulletAfterMainCatch() {
-    if (gulletState.mode !== 'surface' || gulletState.surfaceElapsed >= GULLET_CONFIG.escapeSeconds) return false;
+  function retrieveGulletAfterMainCatch(cast) {
+    // Called synchronously from the successful catch owner, before the catch view opens.
+    if (!cast || cast !== window.Fishing?.state || cast !== gulletState.ownerCast || !cast.frenzyActive || !currentCastFrenzy || cast.phase !== 'active') return false;
+    if (gulletState.mode !== 'surface' || gulletState.surfaceElapsed >= GULLET_CONFIG.escapeSeconds) {
+      removeGulletRingDom();removeSurfaceSprite();gulletState.pendingForCast=false;gulletState.mode='escaped';
+      return false;
+    }
     gulletState.mode = 'retrieved';
-    playGulletHandRetrieval();
-    fishingDeps?.showToast?.('You grabbed the Gullet Fish before it escaped!', true);
-    return true;
+    try { return !!playGulletHandRetrieval(); }
+    catch (error) {
+      // Keep the ordinary caught fish and its view usable even if an optional
+      // treasure callback or presentation asset is broken. Do not retry a partial grant.
+      window.__farmLog?.('[fishing-events] Gullet retrieval failed: ' + String(error?.message || error), 'warn');
+      fishingDeps?.showToast?.('Gullet retrieval encountered an error. Check Fishing Diagnostics.', false);
+      return false;
+    }
   }
 
   function updateGullet(dt, fishingState) {
@@ -777,17 +698,20 @@
     };
     if (typeof originalBeginCast === 'function') {
       api.beginCast = (...args) => {
+        resetGulletEncounter(); // A new cast cannot inherit an escaped or pending previous Gullet.
+        const priorState = api.state;
         currentCastFrenzy = frenzyAtReticle();
         const gulletSpawnChance = Math.min(0.9, GULLET_CONFIG.spawnChance * (1 + (window.PerkSystem?.rank('fishing', 'increaseGulletSpawnRate') || 0) * 0.35)); // Increase Gullet Fish Spawn Rate perk.
-        gulletState.pendingForCast = forceNextGullet || Math.random() < gulletSpawnChance;
-        forceNextGullet = false;
         const result = originalBeginCast.apply(api, args); // Used to run the untouched fish selection/cast setup after Frenzy state is known.
         const state = api.state; // Used to shorten only this cast's existing bite timer when the target is a Frenzy tile.
-        if (state && currentCastFrenzy) {
+        if (state && state !== priorState && currentCastFrenzy) {
+          gulletState.pendingForCast = forceNextGullet || Math.random() < gulletSpawnChance;
+          forceNextGullet = false;
           state.biteAt = Math.max(0.15, Number(state.biteAt || 0) * FRENZY_CONFIG.biteTimeMultiplier);
           state.frenzyActive = true;
           fishingDeps?.showToast?.('Fishing Frenzy: faster bites, rarer fish, better quality!', true);
         }
+        if (!state || state === priorState) currentCastFrenzy = false;
         return result;
       };
     }
@@ -813,17 +737,6 @@
     if (window.Fishing) wrapFishingApi(window.Fishing);
   }
 
-  function hookWildTreasureInit() {
-    const api = window.WildTreasure; // Used to capture the already-existing treasure subsystem's dependency bag before game.js initializes it.
-    if (!api?.init || api.__gulletTreasureWrapped) return;
-    const originalInit = api.init; // Used to preserve WildTreasure's normal initialization unchanged.
-    api.init = injectedDeps => {
-      treasureDeps = injectedDeps;
-      return originalInit.call(api, injectedDeps);
-    };
-    Object.defineProperty(api, '__gulletTreasureWrapped', { value: true, configurable: true });
-  }
-
   function debugEnabled() {
     const query = new URLSearchParams(window.location?.search || ''); // Used to let mobile testers enable the panel with ?fishingDebug=1.
     let stored = false; // Used as the safe localStorage fallback for persistent mobile debugging.
@@ -846,10 +759,10 @@
     debugPanel.querySelector('[data-force-gullet]')?.addEventListener('click', () => {
       forceNextGullet = true;
       const state = window.Fishing?.state; // Used to spawn immediately if the spear ring is already active, otherwise arm the next cast.
-      if (state?.phase === 'active' && gulletState.mode === 'none') {
+      if (state?.phase === 'active' && state.frenzyActive && currentCastFrenzy && gulletState.mode === 'none') {
         gulletState.pendingForCast = true;
-        startGulletEncounter();
-      } else fishingDeps?.showToast?.('Gullet Fish armed for the next cast.', true);
+        if (startGulletEncounter()) forceNextGullet = false;
+      } else fishingDeps?.showToast?.('Gullet Fish armed for the next frenzy cast.', true);
     });
     document.body.appendChild(debugPanel);
   }
@@ -860,10 +773,10 @@
     const status = debugPanel.querySelector('[data-status]'); // Used as the single compact status text target.
     if (!status) return;
     const gulletMotion = gulletState.mode === 'orbit' ? `/${gulletState.locomotionPhase} ${Math.max(0, gulletState.locomotionPhaseRemaining).toFixed(1)}s` : ''; // Used to expose the current sprint/recovery bout without requiring devtools.
-    const discoveryStatus = ` | weapon=${lastGulletDiscovery} | latest change=Rarity patrols; frequent short dives (8s ceiling); half-speed surface drift; water-locked head`; // Used to expose the reward hookup and latest change without devtools.
+    const discoveryStatus = ` | weapon=${lastGulletDiscovery} | latest change=Frenzy-only tiered Gullet; same-catch reward + save`; // Used to expose the reward hookup and latest change without devtools.
     const fish = window.Fishing?.state; // Current rarity and dive timing are visible in the existing mobile debug panel.
     const motionStatus = fish?.fish ? ` | fish=${fish.fishDef?.rarity || 'common'}/${fish.fish.patrol?.locomotionPhase || fish.fishClass} | dive=${fish.dive?.active ? fish.dive.timer.toFixed(2) + '/' + fish.dive.lastDuration.toFixed(2) + 's' : 'surface'}` : '';
-    const text = `Fishing events | area=${fishingDeps?.getCurrentArea?.() || '—'} | frenzy=${event ? `${event.tiles.map(t => `${t.col},${t.row}`).join(';')} ${event.remainingHours.toFixed(2)}h` : `none (${frenzyState.spawnDelayHours.toFixed(2)}h)`} | castFrenzy=${currentCastFrenzy ? 'yes' : 'no'} | gullet=${gulletState.mode}${gulletMotion}${gulletState.mode === 'surface' ? ` ${Math.max(0, GULLET_CONFIG.escapeSeconds - gulletState.surfaceElapsed).toFixed(1)}s` : ''}${discoveryStatus}${motionStatus}`;
+    const text = `Fishing events | area=${fishingDeps?.getCurrentArea?.() || '—'} | frenzy=${event ? `${event.tiles.map(t => `${t.col},${t.row}`).join(';')} ${event.remainingHours.toFixed(2)}h` : `none (${frenzyState.spawnDelayHours.toFixed(2)}h)`} | castFrenzy=${currentCastFrenzy ? 'yes' : 'no'} | gullet=${gulletState.mode}${gulletState.tier ? '/T'+gulletState.tier : ''}${gulletMotion}${gulletState.mode === 'surface' ? ` ${Math.max(0, GULLET_CONFIG.escapeSeconds - gulletState.surfaceElapsed).toFixed(1)}s` : ''}${discoveryStatus}${motionStatus}`;
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -874,13 +787,11 @@
       updateFrenzyClock(dt);
       animateFrenzyMarkers();
       const state = window.Fishing?.state || null; // Used as the live main-fishing state observed by the independent Gullet state machine.
-      if (state) updateGullet(dt, state);
-      if (previousFishingPhase === 'active' && state?.phase === 'caught') retrieveGulletAfterMainCatch();
-      if (previousFishingState && !state) {
+      if (state?.phase === 'active') updateGullet(dt, state); // A caught/closed cast cannot gain another hit or run down the escape clock.
+      if (!state && (previousFishingState || gulletState.ownerCast || currentCastFrenzy)) {
         currentCastFrenzy = false;
         resetGulletEncounter();
       }
-      previousFishingPhase = state?.phase || null;
       previousFishingState = state;
       ensureDebugPanel();
       updateDebugPanel();
@@ -893,6 +804,8 @@
       frenzy: frenzyState.event ? { area: frenzyState.event.area, remainingHours: frenzyState.event.remainingHours, tiles: frenzyState.event.tiles.map(tile => ({ col: tile.col, row: tile.row })) } : null,
       currentCastFrenzy,
       gulletMode: gulletState.mode,
+      gulletTier: gulletState.tier,
+      gulletPending: gulletState.pendingForCast,
       lastGulletDiscovery,
       baseEscapeSeconds: GULLET_CONFIG.baseEscapeSeconds,
       escapeSeconds: GULLET_CONFIG.escapeSeconds,
@@ -906,7 +819,7 @@
     clearFrenzy: () => clearFrenzyEvent(),
   };
 
-  hookWildTreasureInit();
+  window.FishingEvents = Object.freeze({ onMainCatch: retrieveGulletAfterMainCatch }); // Synchronous main-fish resolution seam.
   hookFishingAssignment();
   window.RuntimeFrameScheduler.register('fishing-events-feature-loop', frameContext => {
     featureLoop(Number(frameContext?.timestamp) || performance.now());

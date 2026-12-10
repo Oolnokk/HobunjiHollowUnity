@@ -39,9 +39,10 @@ for (const k of metals) assert(counts[k] > 0, `${k} sampled at least once in a f
 assert(Math.abs(counts.nativeCopper / 20000 - 0.45) < 0.02, 'sampler matches weights');
 
 // ── Sources all route through MetalRarity (no Town Value ceiling for weapon metals) ──
-for (const file of ['docs/js/wild-treasure.js', 'docs/js/fishing-events.js', 'docs/js/slagothim-traders.js', 'docs/js/combat/combat-bandit.js']) {
+for (const file of ['docs/js/wild-treasure.js', 'docs/js/slagothim-traders.js', 'docs/js/combat/combat-bandit.js']) {
   assert(/MetalRarity/.test(read(file)), `${file} uses the shared rarity authority`);
 }
+assert(/rollTreasureBundle/.test(read('docs/js/fishing-events.js')), 'Gullet delegates to the shared buried-chest MetalRarity authority');
 assert(!/filterMetalKeysForTownValue/.test(read('docs/js/wild-treasure.js') + read('docs/js/fishing-events.js')), 'treasure sources dropped the metal ceiling');
 // Execute the production bandit roll: a tier-0 grunt can carry leaded bronze.
 const bandit = read('docs/js/combat/combat-bandit.js');

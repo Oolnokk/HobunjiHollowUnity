@@ -1133,6 +1133,7 @@
       fm.messageType = 'good';
       deps.setLastActionMessage(fm.message);
       deps.awardToolUseMasteryXp('harpoon');
+      window.FishingEvents?.onMainCatch?.(fm); // Award a surfaced Gullet in the exact successful-catch transaction, before the view can be dismissed.
       beginFishCatchView(fm, stars);
       window.Music?.playGameplayCue?.('fishCaught'); // Starts the authored sting only once the catch-showoff view owns the screen.
       return;
@@ -1214,7 +1215,7 @@
   function refreshCatchRewards() {
     if (!fishCatchViewEls?.rewards) return;
     const rewards = fishingMinigame?.gulletRewards || []; // Granted reward labels persist on this cast through the caught phase.
-    fishCatchViewEls.rewards.textContent = rewards.length ? `Gullet Fish treasure:\n${rewards.join('\n')}` : '';
+    fishCatchViewEls.rewards.textContent = rewards.length ? `${fishingMinigame?.gulletTierLabel || 'Gullet Fish treasure'}:\n${rewards.join('\n')}` : '';
     fishCatchViewEls.rewards.hidden = rewards.length === 0;
   }
 

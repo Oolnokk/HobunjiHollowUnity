@@ -722,6 +722,18 @@
     mapData.caveBanditSpawns = clone(plan.banditSpawns);
   }
 
+  function puzzleDifficultyFor(profile, part, roll) {
+    const safeRoll = Math.max(0, Math.min(.999999999, Number(roll) || 0)); // Clamp invalid editor/test inputs.
+    const fallback = 1 + Math.floor(safeRoll * 5);
+    if (!profile?.signature || typeof window.EnemyTierProgression?.rollPuzzleDifficulty !== 'function') return fallback;
+    const state = stateFor(profile);
+    const field = part === 'exterior' ? 'outdoorPuzzleDifficulty' : 'puzzleDifficulty'; // Separate locks for independent exterior and interior challenges.
+    if (Number.isInteger(state[field]) && state[field] >= 1 && state[field] <= 5) return state[field];
+    state[field] = window.EnemyTierProgression.rollPuzzleDifficulty(() => safeRoll);
+    persistState(true, profile.signature); // Snapshot just this changed site, avoiding repeated full cave-state clones while preloading portals.
+    return state[field];
+  }
+
   function addPuzzleCaveLayer(mapData, candidates, blockedKeys, plan, rng) {
     // One compact, carved chamber is reserved before cave sculpting, rather than
     // placing a gate against unknown collision or accidentally clipping the rim.
@@ -747,8 +759,10 @@
     mapData.cavernPuzzleCeilingScale = Math.max(shape.full, shape.base * 2.5); // Extra headroom plus a raised minimum roof facet guarantees physical clearance, not just nominal volume height.
     const exteriorMusic = exteriorPuzzleKind(plan.profile) === 'timedMelody'; // A musical cliff gate never leads into a second music challenge.
     const prefersFire = rng() < .43; // Consume the original seeded puzzle-choice draw, preserving the downstream difficulty and reward layout.
+    const difficulty = puzzleDifficultyFor(plan.profile, 'interior', rng()); // Preserve the existing layout RNG draw, even on reload.
     plan.puzzleCave = {id:'puzzle-cave:'+String(mapData.id || plan.profile.mapId),
-      col:center.col,row:center.row,room,kind:!preferredCenter ? 'cavePressurePlate' : (exteriorMusic || prefersFire ? 'fireSconces' : 'timedMelody'),difficulty:1+Math.floor(rng()*5)}; // Tiny caves use one simple plate; normal chambers retain their seeded challenge variety.
+      col:center.col,row:center.row,room,kind:!preferredCenter ? 'cavePressurePlate' : (exteriorMusic || prefersFire ? 'fireSconces' : 'timedMelody'),difficulty,
+      sconceCount: window.EnemyTierProgression?.rollPuzzleDifficulty ? 2 + Math.floor((difficulty - 1) / 2) : 2}; // Tiny caves use one simple plate; normal chambers retain their seeded challenge variety.
     plan.puzzleTreasure={id:'puzzle-cave-reward:'+String(mapData.id||plan.profile.mapId),
       col:center.col,row:center.row+3,tier:2}; // The bronze chest occupies the deep reward alcove, with real walking space behind the unbreakable, puzzle-locked wall.
     mapData.cavePuzzleTreasure=clone(plan.puzzleTreasure); // The chest has a real tile, a visible model and a separately claimable persistent reward.
@@ -780,6 +794,8 @@
       plate:before.has(tileKey(puzzle.col,puzzle.row-2)),
       leftFixture:before.has(tileKey(puzzle.col-3,puzzle.row+1)),
       rightFixture:before.has(tileKey(puzzle.col+3,puzzle.row+1)),
+      extraFixturesReachable:puzzle.kind!=='fireSconces'||(puzzle.sconceCount||2)<3||
+        (before.has(tileKey(puzzle.col-3,puzzle.row))&&((puzzle.sconceCount||2)<4||before.has(tileKey(puzzle.col+3,puzzle.row)))), // Additional side-aisle targets use the same closed-gate reachability check.
       treasureLocked:!before.has(chestKey),
       treasureReachable:after.has(chestKey),
       suppliesReachable:charges.every(charge=>before.has(tileKey(charge.col,charge.row))),
@@ -1434,11 +1450,13 @@
           return Number.isFinite(tileY)?tileY:Number.isFinite(caveFloorY)?caveFloorY:0;
         },
         caveRoofHeight:Math.max(9,Number(mapData.mesh?.vaultCeiling?.topY)||0), // Seals the sculpted wall up to the new vaulted ceiling instead of leaving a jumpable gap.
-        songOptions:{difficulty:puzzle.difficulty}, // Deterministic 1–2-measure challenge range, not a universal easy one-measure song.
+        songOptions:{difficulty:puzzle.difficulty}, // Deterministic 1–4-measure challenge range.
+        sconceCount:puzzle.sconceCount || 2, // Higher world difficulty requires additional reachable fire targets and matching supplies.
         isActive:()=>String(wildlifeDeps?.getCurrentArea?.()||'')===key && puzzleChallengesByMapId.get(key)?.scene===scene,
         onSolved:()=>{
           state.puzzleSolved=true;
-          state.puzzleRewardTier=Math.max(Number(state.outdoorPuzzleTier)||1,challenge.song?.rewardTier||2); // Outside song difficulty also influences the exclusive cave reward.
+          const earnedTier = challenge.song?.rewardTier || (challenge.kind === 'fireSconces' ? Math.max(2, 2 * (challenge.sconces?.length || 2) - 3) : 1); // Reward the actual solved mechanism, including a safe fallback plate.
+          state.puzzleRewardTier=Math.max(Number(state.outdoorPuzzleTier)||1,earnedTier); // Outside song difficulty also influences the exclusive cave reward.
           persistState();
           syncPuzzleTreasureVisual(key); // The gated chest appears where the slab just opened, rather than granting invisible loot.
           wildlifeDeps?.showToast?.('Stone door opened! Claim the chest beyond it.',true);
@@ -1647,7 +1665,7 @@
       && !plan.shattercasks.some(charge => Math.hypot(charge.col-tile.col,charge.row-tile.row)<4));
     if (contents===TYPES.PUZZLE_CAVE && plan.puzzleCave?.kind==='fireSconces'){
       // A single charge can ignite only one distant sconce if the player misses the
-      // midpoint. Provide two expendable charges on guaranteed navigable chamber
+      // midpoint. Provide one expendable charge per target on guaranteed navigable chamber
       // floor, so Fire Flasks are an alternative rather than a softlock requirement.
       const chamber=plan.puzzleCave; // Authoritative carved room and entrance-side supply center.
       const floorKeys=new Set(allTiles.map(tile=>tileKey(tile.col,tile.row))); // New floor after CavernGenerator expanded the room.
@@ -1655,12 +1673,13 @@
       const rockKeys=new Set((mapData.oreRocks||[]).map(rock=>tileKey(rock.col,rock.row))); // Avoid pre-existing cave ore.
       const supplyCandidates=[
         {col:chamber.col-2,row:chamber.row-2},{col:chamber.col+2,row:chamber.row-2},
+        {col:chamber.col-2,row:chamber.row-4},{col:chamber.col+2,row:chamber.row-4}, // Four spaced supply positions, all on the entrance side and clear of the sconces.
         {col:chamber.col-2,row:chamber.row-1},{col:chamber.col+2,row:chamber.row-1},
         {col:chamber.col-1,row:chamber.row-3},{col:chamber.col+1,row:chamber.row-3},
         ...sortTilesByDistance(freeChargeTiles,chamber.col,chamber.row,false),
       ]; // Spawn in front of the southern stone gate; fall back to existing unreserved cave tiles.
       for(const tile of supplyCandidates){
-        if(plan.shattercasks.length>=2)break;
+        if(plan.shattercasks.length >= (chamber.sconceCount || 2))break;
         const key=tileKey(tile.col,tile.row);
         if(!approachKeys.has(key)||rockKeys.has(key)||
           (mapData.exits||[]).some(exit=>(exit.tiles||[]).some(pair=>tileKey(pair[0],pair[1])===key))||
@@ -1669,8 +1688,10 @@
           col:tile.col,row:tile.row,kind:'flameShattercask',guaranteed:true});
         blockedKeys.add(key); // Occupies actual cave floor; never spawned within a wall or cave exit.
       }
-      if(plan.shattercasks.length<2)window.__farmLog?.(
-        '[puzzle-cave] not enough clear floor for both flame charges; crafted Fire Flasks remain usable','warn');
+      if(plan.shattercasks.length<2){
+        chamber.kind='cavePressurePlate';chamber.sconceCount=0; // A player with no fire items must still be able to finish this cave.
+        window.__farmLog?.('[puzzle-cave] insufficient reachable flame supplies; using pressure plate','warn');
+      } else chamber.sconceCount = Math.min(chamber.sconceCount || 2, plan.shattercasks.length); // Match actual usable supplies, never demand more targets.
     }
     if (contents!==TYPES.PUZZLE_CAVE && (profile.inhabitant === TYPES.BANDIT_HIDEOUT || rng()<.38) && freeChargeTiles.length) {
       const tile = freeChargeTiles[Math.floor(rng()*freeChargeTiles.length)];
@@ -1783,17 +1804,20 @@
     }
   }
 
-  function persistState(deferWorldSave = false) {
+  function persistState(deferWorldSave = false, changedSignature = null) {
     ensureStateLoaded();
     if (!stateIdentity || stateIdentity.startsWith('session|')) return;
-    savedCaveState = { version: CAVE_SAVE_VERSION, identity: stateIdentity, sites: clone(Object.fromEntries(runtimeStateBySignature)) };
+    if (changedSignature && savedCaveState?.identity === stateIdentity && savedCaveState.version === CAVE_SAVE_VERSION) {
+      savedCaveState.sites[changedSignature] = clone(runtimeStateBySignature.get(changedSignature)); // New difficulty records are independent; normal state mutations still snapshot the complete map.
+    } else savedCaveState = { version: CAVE_SAVE_VERSION, identity: stateIdentity, sites: clone(Object.fromEntries(runtimeStateBySignature)) };
     if (!deferWorldSave) { saveCaveStateToWorld(); return; }
     if (deferredSaveQueued) return;
     deferredSaveQueued = true;
     const generation = deferredSaveGeneration; // Used to reject a queued callback when a different world is restored.
     const flush = () => {
+      if (generation !== deferredSaveGeneration) return; // An obsolete callback cannot clear another world's queued save.
       deferredSaveQueued = false;
-      if (generation === deferredSaveGeneration) saveCaveStateToWorld();
+      saveCaveStateToWorld();
     };
     // Save the small cave-state snapshot now, but serialize the whole world
     // only during browser idle time so harvesting never blocks the pickup frame.
@@ -2882,7 +2906,7 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
+    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,puzzleDifficultyFor,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,stoneRuinTargets,
     hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
     invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.

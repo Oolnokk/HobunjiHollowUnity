@@ -48,6 +48,31 @@ vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cave-tripwire-traps.js'
 vm.runInContext(source, context, { filename: 'cave-site-system.js' });
 const Cave = context.CaveSiteSystem;
 assert(Cave, 'CaveSiteSystem exports');
+{
+  const progSource = fs.readFileSync(path.join(root,'docs/js/enemy-tier-progression.js'),'utf8');
+  let townValue=0; context.TownMine={getTownValue:()=>townValue};
+  vm.runInContext(progSource,context);
+  const fresh={signature:'world-level-fresh-cave'}, late={signature:'world-level-late-cave'};
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'interior',.52),2);
+  townValue=12;
+  assert.equal(Cave.puzzleDifficultyFor(late,'interior',.52),4);
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'interior',.52),2,'cached cave difficulty cannot change on re-entry');
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'exterior',.52),4,'exterior and interior are separately fixed');
+  const persisted = {window:null,__hobunjiPlayerProfile:{worldId:'difficulty-save-test'},TownMine:{getTownValue:()=>townValue},setTimeout:()=>0,console};
+  persisted.window=persisted; vm.createContext(persisted);vm.runInContext(progSource,persisted);vm.runInContext(source,persisted);
+  townValue=0;
+  const live=persisted.CaveSiteSystem;
+  assert.equal(live.puzzleDifficultyFor(fresh,'interior',.52),2);
+  assert.equal(live.puzzleDifficultyFor(fresh,'exterior',.999),5);
+  const saved=live.serialize();
+  assert.equal(saved.sites[fresh.signature].puzzleDifficulty,2);
+  assert.equal(saved.sites[fresh.signature].outdoorPuzzleDifficulty,5);
+  townValue=12;live.restore(saved);
+  assert.equal(live.puzzleDifficultyFor(fresh,'interior',.52),2,'world reload retains the original difficulty even after progression');
+  assert.equal(live.puzzleDifficultyFor(late,'interior',.52),4);
+  assert.equal(live.serialize().sites[fresh.signature].outdoorPuzzleDifficulty,5,'adding a new site preserves other saved fields');
+  delete context.EnemyTierProgression; delete context.TownMine; // Preserve legacy geometry fixtures below.
+}
 
 // Exercise the production roof sampler on a sloping vault and a raised floor.
 function pillarFixture(withRoof = true) {
@@ -274,6 +299,22 @@ for(const map of puzzleCaves){
     assert(Math.hypot(charges[0].col-charges[1].col,charges[0].row-charges[1].row)>=2,
       'two charges do not overlap');
   }
+}
+
+// Generate actual late-world chambers, not just synthetic composer records.
+{
+  context.TownMine={getTownValue:()=>12};
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/enemy-tier-progression.js'),'utf8'),context);
+  let high=null;
+  for(let i=0;i<80&&!high;i++){
+    const map=decorate(profile('map_i_test_late_fire_'+i,'puzzle_cave'));
+    if(map.cavePuzzle?.kind==='fireSconces'&&map.cavePuzzle.difficulty===5)high=map;
+  }
+  assert(high,'high Town Value produces expert fire chambers');
+  assert.equal(high.cavePuzzle.sconceCount,4,'expert chamber fits all four sconces');
+  assert.equal(high.caveShattercasks.filter(c=>c.kind==='flameShattercask'&&c.guaranteed).length,4,'all four expert sconces have reachable supplies');
+  assert(Object.values(high.cavePuzzle.gateReachability).every(Boolean),'expert chamber retains closed/open reachability');
+  delete context.EnemyTierProgression;delete context.TownMine;
 }
 
 // Reproduce a cave whose entrance is on the high-row side of the old chamber:

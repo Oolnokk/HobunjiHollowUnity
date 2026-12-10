@@ -39,6 +39,16 @@
     const progress = townProgress(townValue);
     return earlyWeights.map((weight, index) => weight + (lateWeights[index] - weight) * progress);
   }
+  function rollPuzzleDifficulty(random = Math.random, townValue) {
+    const progress = townProgress(townValue); // Five authored melody/trinket tiers, separate from eight combat danger tiers.
+    const early = [0.48, 0.32, 0.14, 0.05, 0.01], late = [0.08, 0.17, 0.25, 0.30, 0.20];
+    let roll = Math.max(0, Math.min(0.999999999, Number(random()) || 0));
+    for (let i = 0; i < early.length; i++) {
+      roll -= early[i] + (late[i] - early[i]) * progress;
+      if (roll < 0) return i + 1;
+    }
+    return 5;
+  }
   function rewardProgress(encounterTier, townValue) {
     const prosperity = townProgress(townValue); // Used for non-encounter sources such as unguarded chests.
     if (!Number.isFinite(encounterTier)) return prosperity;
@@ -60,5 +70,5 @@
     if (typeof global.MetalReinforcement?.multiplierAtRank !== 'function') return null;
     return global.MetalReinforcement.multiplierAtRank(reforgeRank(tier));
   }
-  global.EnemyTierProgression = Object.freeze({ MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
+  global.EnemyTierProgression = Object.freeze({ MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
 })(window);
