@@ -1214,7 +1214,7 @@
   function refreshCatchRewards() {
     if (!fishCatchViewEls?.rewards) return;
     const rewards = fishingMinigame?.gulletRewards || []; // Granted reward labels persist on this cast through the caught phase.
-    fishCatchViewEls.rewards.textContent = rewards.length ? `Gullet Fish treasure:\n${rewards.join('\n')}` : '';
+    fishCatchViewEls.rewards.textContent = rewards.length ? `${fishingMinigame?.gulletTierLabel || 'Gullet Fish treasure'}:\n${rewards.join('\n')}` : '';
     fishCatchViewEls.rewards.hidden = rewards.length === 0;
   }
 
