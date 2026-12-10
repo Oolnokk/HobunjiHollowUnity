@@ -220,6 +220,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 #hlsLoreBlock{position:absolute;left:50%;bottom:max(5.5vh,28px);transform:translateX(-50%);width:min(78vw,980px);text-align:center;color:#fff;font-family:"KhymeryyanRoman",serif;text-shadow:0 2px 8px rgba(0,0,0,.9)}
 #hlsLoreHeader{margin:0 0 .42em;font-size:15px;line-height:1.05;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8fd0ff;text-wrap:balance}
 #hlsLore{line-height:1.24;text-wrap:balance}
+#hlsPreloadStatus{display:none;margin-top:.45em;font-size:.68em;line-height:1.25;font-weight:400;color:#ddd;text-wrap:balance}
 #hlsPercent{position:absolute;right:max(4vw,24px);bottom:max(5.5vh,28px);color:#fff;font-family:"KhymeryyanRoman",serif;font-size:18px;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,.9);pointer-events:auto;user-select:none}
 #hlsDebug{display:none;position:absolute;right:max(4vw,24px);bottom:max(9vh,58px);max-width:min(84vw,440px);padding:9px 11px;border:1px solid rgba(255,255,255,.35);border-radius:7px;background:rgba(0,0,0,.82);color:#eee;font:11px/1.35 monospace;white-space:pre-wrap;text-align:left;text-shadow:none}
 #hlsDebug.visible{display:block}
@@ -246,7 +247,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 <img id="hlsImage" alt="" />
 <div id="hlsScriptViewport"><div id="hlsScriptFloat"><div id="hlsScriptWords"></div></div></div>
 <div id="hlsContext"></div>
-<div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div></div>
+<div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div><div id="hlsPreloadStatus"></div></div>
 <div id="hlsPercent"></div>
 <div id="hlsDebug"></div>
 `;
@@ -263,6 +264,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       loreBlock: root.querySelector('#hlsLoreBlock'),
       loreHeader: root.querySelector('#hlsLoreHeader'),
       lore: root.querySelector('#hlsLore'),
+      preloadStatus: root.querySelector('#hlsPreloadStatus'), // Secondary startup progress immediately below the rotating tip.
       percent: root.querySelector('#hlsPercent'),
       debug: root.querySelector('#hlsDebug'),
     };
@@ -529,7 +531,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     const hasImage = !!entry.image;
     els.image.style.display = hasImage ? '' : 'none';
     if (hasImage && els.image.src !== entry.image) els.image.src = entry.image;
-    els.lore.style.fontSize = `${settings.loreSize}px`;
+    els.loreBlock.style.fontSize = `${settings.loreSize}px`;
     renderActiveTip(els, state.activeTip || pickTip());
     renderScript(els, settings, entry.script || 'HOBUNJI HOLLOW');
     els.scriptViewport.style.left = settings.scriptSide === 'right' ? '75%' : '25%';
@@ -688,7 +690,9 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     renderScript(els, DEFAULT_SETTINGS, 'HOBUNJI HOLLOW');
     els.scriptViewport.style.left = '25%';
     els.scriptViewport.style.top = '46%';
-    els.lore.style.fontSize = `${DEFAULT_SETTINGS.loreSize}px`;
+    els.loreBlock.style.fontSize = `${DEFAULT_SETTINGS.loreSize}px`;
+    els.preloadStatus.textContent = '';
+    els.preloadStatus.style.display = 'none';
     renderActiveTip(els, pickTip());
     startTipRotation(myGeneration);
     setProgress(0, 'session-start', true);
@@ -769,10 +773,13 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
           state.settle.fullPreload=fullJob;
           quietSince=null;
           setProgress(25+65*Math.max(0,Math.min(1,fullJob.fraction||0)),fullJob.stage||'full-preload',true);
-          if(state.els?.context){state.els.context.style.display='block';state.els.context.textContent=`Full preload: ${String(fullJob.stage||'starting').replace(/[-_]/g,' ')} · assets ${fullJob.completed||0}/${fullJob.total||0}${fullJob.shortAudio?' · sound effects '+fullJob.shortAudio.ready+'/'+fullJob.shortAudio.total:''}`;}
+          if(state.els?.preloadStatus){state.els.preloadStatus.style.display='block';state.els.preloadStatus.textContent=`Full preload: ${String(fullJob.stage||'starting').replace(/[-_]/g,' ')} · assets ${fullJob.completed||0}/${fullJob.total||0}${fullJob.shortAudio?' · sound effects '+fullJob.shortAudio.ready+'/'+fullJob.shortAudio.total:''}`;}
           setTimeout(poll,SETTLE_POLL_MS);return; // Runtime owns its longer bounded startup deadline.
         }
-        if(fullJob?.generation===generation&&state.settle.fullPreload?.status==='preparing')residencyFinishedAt=t; // A lengthy boot gets a fresh post-preload settling window.
+        if(fullJob?.generation===generation&&state.settle.fullPreload?.status==='preparing'){
+          residencyFinishedAt=t;
+          if(state.els?.preloadStatus)state.els.preloadStatus.textContent='Finishing startup preparation…';
+        } // A lengthy boot gets a fresh post-preload settling window.
         if(fullJob?.generation===generation)state.settle.fullPreload=fullJob;
         const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
