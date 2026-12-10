@@ -697,7 +697,7 @@
     let _tPtId = null, _tHeld = false, _tTimer = null, _tDx = 0, _tDy = 0, _tMoved = false, _tShatterPickup = false;
     window.GameplayInputRouter.bindPointerGesture(deps.toolBtn,'toolSelect','touch-tool',{
       press: ev => {
-      if (_tPtId !== null) return false;
+      if (_entryControllerStick || _tPtId !== null) return false;
       _tPtId = ev.pointerId; _tHeld = false; _tMoved = false;
       _tShatterPickup = window.Shattercasks?.toolArchAction?.()==='pickup';
       _tDx = ev.clientX; _tDy = ev.clientY;
@@ -707,7 +707,7 @@
       // leave _tPtId stuck non-null, permanently blocking this button via
       // the pointerdown guard above.
       try { deps.toolBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-      if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; _openToolArc(); }, 350);
+      if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; if (!_entryControllerStick) _openToolArc(); }, 350);
       ev.preventDefault();
       },
       move: ev => {
@@ -719,6 +719,7 @@
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
+      if (_entryControllerStick) { _tHeld = false; _tMoved = false; _tShatterPickup = false; return; }
       if (_tShatterPickup){
         window.Shattercasks?.toolArchTap?.();
       }else if (_arcOpen === 'tool') _arcUp();
@@ -737,7 +738,7 @@
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
-      _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
+      if (!_entryControllerStick) _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
       },
     });
 
@@ -745,12 +746,12 @@
       let _iPtId = null, _iHeld = false, _iTimer = null, _iDx = 0, _iDy = 0, _iMoved = false;
       window.GameplayInputRouter.bindPointerGesture(_itemBtn,'itemSelect','touch-item',{
         press: ev => {
-        if (_iPtId !== null) return false;
+        if (_entryControllerStick || _iPtId !== null) return false;
         _iPtId = ev.pointerId; _iHeld = false; _iMoved = false;
         _iDx = ev.clientX; _iDy = ev.clientY;
         // See handleJoystickPointerDown's comment.
         try { _itemBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _iTimer = setTimeout(() => { _iHeld = true; _openItemArc(); }, 350);
+        _iTimer = setTimeout(() => { _iHeld = true; if (!_entryControllerStick) _openItemArc(); }, 350);
         ev.preventDefault();
         },
         move: ev => {
@@ -762,6 +763,7 @@
         if (ev.pointerId !== _iPtId) return;
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
+        if (_entryControllerStick) { _iHeld = false; _iMoved = false; return; }
         if (_arcOpen === 'item') _arcUp();
         else if (!_iHeld && !_iMoved) {
           window.Spyglass?.stow?.('item selector tapped');
@@ -785,7 +787,7 @@
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
         if (_iScrollT) { clearInterval(_iScrollT); _iScrollT = null; }
-        _clearArc(); _iHeld = false; _iMoved = false;
+        if (!_entryControllerStick) _clearArc(); _iHeld = false; _iMoved = false;
         },
       });
     }
@@ -802,10 +804,10 @@
       let _uPtId = null, _uHeld = false, _uTimer = null;
       window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
         press: ev => {
-        if (_uPtId !== null) return false;
+        if (_entryControllerStick || _uPtId !== null) return false;
         _uPtId = ev.pointerId; _uHeld = false;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _uTimer = setTimeout(() => { _uHeld = true; _openUtilitiesArc(); }, 350);
+        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, 350);
         ev.preventDefault();
         },
         move: ev => {
@@ -823,7 +825,7 @@
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        _clearArc(); _uHeld = false;
+        if (!_entryControllerStick) _clearArc(); _uHeld = false;
         },
       });
     }
