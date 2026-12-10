@@ -79,7 +79,7 @@
   "ladderUpgrades": [
     {
       "tier": 1,
-      "targetFloor": 11,
+      "targetFloor": 10,
       "gold": 500,
       "stone": 55,
       "wood": 60,
@@ -87,7 +87,7 @@
     },
     {
       "tier": 2,
-      "targetFloor": 21,
+      "targetFloor": 20,
       "gold": 1000,
       "stone": 60,
       "wood": 75,
@@ -95,7 +95,7 @@
     },
     {
       "tier": 3,
-      "targetFloor": 31,
+      "targetFloor": 30,
       "gold": 2000,
       "stone": 65,
       "wood": 90,
@@ -103,7 +103,7 @@
     },
     {
       "tier": 4,
-      "targetFloor": 41,
+      "targetFloor": 40,
       "gold": 4000,
       "stone": 70,
       "wood": 105,
@@ -111,7 +111,7 @@
     },
     {
       "tier": 5,
-      "targetFloor": 51,
+      "targetFloor": 50,
       "gold": 6500,
       "stone": 75,
       "wood": 120,
@@ -119,7 +119,7 @@
     },
     {
       "tier": 6,
-      "targetFloor": 61,
+      "targetFloor": 60,
       "gold": 10000,
       "stone": 80,
       "wood": 135,
@@ -127,7 +127,7 @@
     },
     {
       "tier": 7,
-      "targetFloor": 71,
+      "targetFloor": 70,
       "gold": 14500,
       "stone": 85,
       "wood": 150,
@@ -135,7 +135,7 @@
     },
     {
       "tier": 8,
-      "targetFloor": 81,
+      "targetFloor": 80,
       "gold": 19500,
       "stone": 90,
       "wood": 165,
@@ -143,7 +143,7 @@
     },
     {
       "tier": 9,
-      "targetFloor": 91,
+      "targetFloor": 90,
       "gold": 25000,
       "stone": 95,
       "wood": 180,

@@ -97,7 +97,11 @@ vm.runInContext(fs.readFileSync('docs/js/town-mine.js', 'utf8'), context);
   assert.ok(floorTwoB, 'A repeat visit should synthesize a complete replacement floor');
 
   mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [1], townValue: 1 });
-  const shortcutFloor = await mine.synthesizeFloorMapData(mine.mapIdForFloor(11));
+  const shortcutDestination = (await mine.ladderRows())[0].targetFloor; // Exercise the actual purchased destination, not the former Floor 11.
+  const shortcutFloor = await mine.synthesizeFloorMapData(mine.mapIdForFloor(shortcutDestination));
+  assert.strictEqual(shortcutFloor.mineFloor, 10);
+  assert.ok(shortcutFloor.mineKeystoneChamber, 'A shortcut destination must contain its Great Door chamber');
+  assert.strictEqual(shortcutFloor.mineCanDescend, false, 'The shortcut cannot bypass the Great Door via a descent hole');
   assert.strictEqual(shortcutFloor.exits.length, 0, 'A shortcut destination should not provide a return exit');
   assert.strictEqual(shortcutFloor.mineReturnLadder, null, 'Shortcut destinations should rely on the utility-menu escape');
   const shortcutRockTiles = new Set(shortcutFloor.oreRocks.map(rock => `${rock.col},${rock.row}`)); // Used to guard the shared geometry-safe placement pool against rock/enemy overlap.
@@ -213,15 +217,19 @@ vm.runInContext(fs.readFileSync('docs/js/town-mine.js', 'utf8'), context);
   const ladderInventory = { gold: firstUpgrade.gold, stone: firstUpgrade.stone, woodLog: firstUpgrade.wood, bar_nativeCopper: firstUpgrade.metalBars }; // Exact costs exercise both the UI affordability check and resource subtraction.
   mine.init({ inventory: ladderInventory, woodItemKeys: ['woodLog'], metalBarItemKey: key => 'bar_' + key,
     metalLabel: key => key, refreshInventory() {}, save() {} });
-  mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [], townValue: 0, unlockedMineTier: 1 });
-  assert.strictEqual((await mine.buildLadderTier(1)).ok, false, 'Reaching Floor 10 is not enough: tier 2 must be opened with its keystone first');
-  mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [], townValue: 0, unlockedMineTier: 2 });
+  mine.restore({ deepestFloor: 9, unlockedShortcutTiers: [], townValue: 0, unlockedMineTier: 1 });
+  assert.strictEqual((await mine.buildLadderTier(1)).ok, false, 'Floor 9 is too shallow for the first ladder extension');
+  assert.strictEqual(ladderInventory.bar_nativeCopper, firstUpgrade.metalBars, 'a rejected build does not charge materials');
+  mine.recordFloorReached(10);
   const ladderOptions = await mine.ladderRows(); // Used to prove ladderRows applies the new config costs and Tier 7 alloy.
   assert.strictEqual(ladderOptions[0].metalBars, firstUpgrade.metalBars);
   assert.strictEqual(ladderOptions[0].affordable, true);
   assert.strictEqual(ladderOptions[6].metalKey, 'arsenicalBronze', 'Tier 7 must use the metal produced from copper + arsenic');
   assert.strictEqual((await mine.buildLadderTier(1)).ok, true, 'A full Tier 1 ore harvest should finance its metal share');
   assert.strictEqual(ladderInventory.bar_nativeCopper, 0, 'The ladder should consume only the revised bar count');
+  assert.strictEqual(mine.unlockedMineTier(), 1, 'building the shortcut does not open the Great Door');
+  assert.strictEqual(mine.canEnterFloor(11), false, 'the next tier remains locked');
+  assert.strictEqual((await mine.ladderRows())[0].targetFloor, 10, 'the purchased shortcut returns to the key floor');
   assert.strictEqual((await mine.buildLadderTier(1)).ok, false, 'An already built tier cannot charge again');
 
   console.log('Town mine descent/regeneration checks passed.');

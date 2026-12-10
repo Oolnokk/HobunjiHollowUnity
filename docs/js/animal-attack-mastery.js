@@ -11,7 +11,7 @@
     ['frostbittenStamina', .65, 'Freezing secretion'], ['burningHealth', .42, 'Scalding secretion'],
   ].map(([id,power,label])=>({effectId:'bio_'+id,label,desc:'Adds '+id.replace(/([A-Z])/g,' $1').toLowerCase()+' buildup on contact.',afflictions:{[id]:power}})); // Existing ResourceSystem statuses, no new magical affliction registry.
   function typeFor(kind,id,def={}) {
-    const species = String(kind || '').toLowerCase(); // Use the same species identity for Stable entries and live attacks.
+    const species = String(window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind || '').toLowerCase(); // Mother variants use their real species' damage family.
     if (id === 'guardCharge' && (species === 'dabinggi-hound' || species === 'pingdort')) return 'biological';
     if (id === 'flyingCompanionDive' && species === 'pingdort') return 'biological';
     if (id === 'guardCharge' || id === 'pounce') {
@@ -70,32 +70,61 @@
     return row(type,id,rank).filter((o,i)=>i<2||window.CombatProgression?.hasEffectUnlock?.(lessonType(type),rank,o.effectId));
   }
   function attackIds(actor){
-    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(['guardCharge']);
+    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(); // Only real wild specials: Guard Charge is authored or inserted by wildlifeDefinition.
     for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
-    if(/grehlr/i.test(kind))ids.add('grehlrStink');
-    if (kind === 'pingdort' || kind === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
+    if(/grehlr/i.test(kind)&&ids.has('grehlrBurrow'))ids.add('grehlrStink');
+    const species=window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind; // Match the underlying flying species for mother variants as well.
+    if (species === 'pingdort' || species === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
   }
   function configureWild(actor,random=Math.random){
-    if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole))return;
-    const town=Number(window.TownMine?.getTownValue?.()||0);
-    const cap=actor.veteranMasteryCap|| (actor.isDenMother?4:Math.min(3,Math.floor(town/3)));
+    if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole&&!Number.isFinite(actor.wildlifeTier)))return;
+    const mother=!!(actor.isDenMother||actor.isHerdMother)&&!actor.veteran;
+    const tier=Number.isFinite(actor.wildlifeTier)?actor.wildlifeTier:0;
+    const cap=actor.veteranMasteryCap||(mother?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,true)??Math.min(3,1+Math.floor(tier/2))):Number.isFinite(actor.wildlifeTier)?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,false)??Math.min(3,Math.floor(tier/2))):Math.min(3,Math.floor(Number(window.TownMine?.getTownValue?.()||0)/3)));
     if(!cap)return;
     const choices={}; // Roll once at spawn; never reroll while attacking.
     for(const id of attackIds(actor)){
       const type=typeFor(actor.creatureKey,id,actor.def),build={};
-      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);if(options.length)build[rank]=options[Math.floor(random()*options.length)]?.effectId;}
+      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const teachable=(mother||(actor.veteran&&rank>=4))?new Set(lessonOptions(type,rank).map(o=>o.effectId)):null;const learnable=teachable?options.filter(o=>teachable.has(o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers and veteran-exclusive ranks use teachable effects when available.
+        if(pool.length)build[rank]=pool[Math.floor(random()*pool.length)]?.effectId;}
       choices[id]=build;
     }
     actor._animalMasteries=choices;actor._animalMasteryRank=cap;
   }
   function rollLoot(actor,random=Math.random){
     const cap=actor?._animalMasteryRank||0;
-    if(!cap||actor.isCompanion||(!actor.veteran&&!actor.isDenMother&&random()>=.12))return null;
-    const ids=attackIds(actor),id=ids[Math.floor(random()*ids.length)],type=typeFor(actor.creatureKey,id,actor.def);
-    const rank=actor.veteran||actor.isDenMother?cap:1+Math.floor(random()*cap),options=lessonOptions(type,rank);
+    if(!cap||actor.isCompanion)return null;
+    if(actor.veteran||actor.isDenMother||actor.isHerdMother)return rollLootItems(actor,random)[0]||null; // Legacy single-item consumers cannot bypass the actual elite build.
+    if(random()>=.12)return null;
+    const ids=attackIds(actor);if(!ids.length)return null; // Passive species cannot roll a fictitious lesson.
+    const id=ids[Math.floor(random()*ids.length)],type=typeFor(actor.creatureKey,id,actor.def);
+    const rank=1+Math.floor(random()*cap),options=lessonOptions(type,rank);
     const option=options[Math.floor(random()*options.length)];
     return option?itemKey(type,rank,option.effectId):null;
+  }
+  function rollLootItems(actor,random=Math.random){
+    if(!actor||actor.isCompanion)return [];
+    if(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother){
+      const item=rollLoot(actor,random); // Ordinary wildlife keeps its existing rare lesson roll.
+      return item?[item]:[];
+    }
+    const firstRank=actor.veteran?4:1; // Veteran rewards are reserved for their unique advanced ranks.
+    const lastRank=Math.min(actor.veteran?5:3,actor._animalMasteryRank||0);
+    const candidates=new Set(); // Only distinct, registered lesson identities from this defeated elite's own build.
+    for(const id of attackIds(actor)){
+      const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
+      for(let rank=1;rank<=lastRank;rank++){
+        const effectId=build[rank]; // Match effects(): later ranks cannot teach an inactive build behind a missing choice.
+        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(retired(effectId))continue;break;}
+        if(rank>=firstRank&&validLesson(lessonType(type),rank,effectId))candidates.add(itemKey(type,rank,effectId));
+      }
+    }
+    const pool=[...candidates],drops=[];
+    const count=Math.min(pool.length,1+Math.floor(random()*3)); // No duplicates or unrelated fallback rewards.
+    for(let i=0;i<count;i++)drops.push(pool.splice(Math.floor(random()*pool.length),1)[0]);
+    window.__farmLog?.('[wildlife mastery loot] '+(actor.name||actor.creatureKey)+' rank '+lastRank+' — '+(drops.join(', ')||'no valid teachable choices'),'wildlife'); // Mobile combat provenance, emitted only on an actual elite corpse roll.
+    return drops;
   }
   const cache=new WeakMap(); // Rebuild only when the chosen attack or saved build changes.
   const empty={stats:{},afflictions:{},quick:{},debuffs:[],instant:[]};
@@ -205,5 +234,5 @@
     panel.append(box);
     return box;
   }
-  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
+  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
 })();
