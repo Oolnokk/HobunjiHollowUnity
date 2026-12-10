@@ -464,6 +464,11 @@ function hiveWorld({ night = false } = {}) {
   const { H } = hiveWorld();
   for (let i = 0; i <= 100; i++) { const r = H.rollHarvest(() => i / 100 * 0.999999); assert(r.queens === 1 && r.honey >= H.HONEY_MIN && r.honey <= H.HONEY_MAX); }
   // A full queen inventory refuses rather than eating the stump.
+  const stale = hiveWorld(); stale.state.area = 'map_other';
+  assert.equal(stale.H.harvest('map_test', 5, 4).ok, false, 'stale area cannot harvest the current grid');
+  stale.state.area = 'map_test'; stale.player.x = 9999;
+  assert.equal(stale.H.harvest('map_test', 5, 4).ok, false, 'out-of-reach hive cannot commit');
+  assert.equal(stale.grid[4][5].type, TileType.SHRUB);
   const full = hiveWorld(); full.state.inventory.honeyfuzzleQueen = full.context.InventoryStacks.MAX_TOTAL;
   assert.equal(full.H.harvest('map_test', 5, 4).ok, false); assert.equal(full.grid[4][5].type, TileType.SHRUB, 'a refused harvest leaves the stump standing');
 }
@@ -496,6 +501,7 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(H.debugSnapshot().activeRespawns, 0, 'old corpse cannot restart a timer while a living replacement exists');
   state.nowMs = 20000; H.ensureCurrentZone();
   assert.equal(H.debugSnapshot().activeRespawns, 0, 'stale corpse remains harmless across later spawn checks');
+  assert.equal(H.recordDefeat(state.created[0]), false, 'a duplicate lethal event from an old corpse cannot reset the replacement clock');
   state.created[1].health = 0; H.recordDefeat(state.created[1]);
   H.harvest('map_test', 5, 4); // Removes the hive permanently until regrowth.
   state.nowMs = 31000; H.ensureCurrentZone();
@@ -510,10 +516,18 @@ function hiveWorld({ night = false } = {}) {
   const originalHoldStart = target.onHoldStart;
   target.onHoldStart = () => { holdStarts++; return originalHoldStart(); };
   load(context, 'docs/js/corpse-hold-loot.js');
+  load(context, 'docs/js/world-action-input-claims.js');
+  const router = context.GameplayInputRouter;
+  let held = true, aimed = target;
   context.CorpseHoldLoot.init({
-    getActionHeldDown: () => true, getActiveAction: () => 'corpse_hold_loot',
-    getAimedHoldCorpse: () => target, showToast() {},
+    getActionHeldDown: () => held, getActiveAction: () => 'hive_harvest',
+    getAimedHoldHive: () => aimed, getAimedHoldCorpse: () => { throw Error('Hive hold must not search corpses'); }, showToast() {},
   });
+  router.beginContextPress('wrong-input', 'action1', 'hive_harvest');
+  context.CorpseHoldLoot.update(6);
+  assert.equal(state.created.length, 0, 'ordinary Action 1 cannot start a hive hold even with stale activeAction');
+  router.endContextPress('wrong-input');
+  router.beginContextPress('world-input', 'interactA', 'hive_harvest');
   context.CorpseHoldLoot.update(0.1); context.CorpseHoldLoot.update(0.1);
   assert.equal(holdStarts, 1, 'night harvest provokes exactly once when the hold begins');
   assert.equal(state.created.length, 1, 'the night harvest attempt spawns a defending swarm before any honey is taken');
@@ -524,7 +538,13 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(defender.avatarRef.group.visible, true, 'night defender remains visible');
   target.onHoldStart(); // Repeat attempts use the existing swarm.
   assert.equal(state.created.length, 1);
+  aimed = null; context.CorpseHoldLoot.update(0.1);
+  aimed = target; context.CorpseHoldLoot.update(6);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'losing aim cancels the hold until release');
+  router.endContextPress('world-input'); held = false; context.CorpseHoldLoot.update(0);
   defender.health = 0; H.recordDefeat(defender);
+  assert.equal(target.onHoldStart(), false, 'night retry cannot bypass a defeated defender cooldown');
+  assert.equal(state.created.length, 1);
   state.nowMs = 15000; H.ensureCurrentZone();
   assert.equal(state.created.length, 2, 'a defeated nighttime defender also respawns after 15 seconds');
   assert.equal(state.created[1]._hiveNightProvoked, true);

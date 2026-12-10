@@ -21259,10 +21259,15 @@
         return tile.rockKind === 'diggableRockOre';
       }
 
+      // Hive stumps are harvest-only world resources, not generic destructible shrubs.
+      function isProtectedHiveStump(tile) {
+        return tile?.type === TileType.SHRUB && tile.floraKind === 'beehive';
+      }
+
       function isDigRemovableVegetation(tile, col, row) {
         // Used by shovel dig so day-one overgrowth can be destroyed by digging underneath it.
         // Real trees (see isChoppableTreeTile) are excluded — they require a proper axe chop, not a free dig-through.
-        if (tile.crop) return false;
+        if (tile.crop || isProtectedHiveStump(tile)) return false;
         if (tile.type === TileType.WEEDS) return true;
         if (tile.type !== TileType.SHRUB) return false;
         return !(col != null && row != null && isChoppableTreeTile(col, row));
@@ -21270,7 +21275,7 @@
 
       function blocksDiggingUnder(tile) {
         // Used by shovel dig to protect solid blockers and planted crops from accidental terrain edits.
-        return tile.type === TileType.ROCK || Boolean(tile.crop);
+        return tile.type === TileType.ROCK || Boolean(tile.crop) || isProtectedHiveStump(tile);
       }
 
       function canUseAction(tool, action, col, row) {
@@ -21319,7 +21324,7 @@
           const tgrid = window.GridTileAccessors.getActiveGrid();
           return targets.some(t => {
             const targetTile = tgrid[t.row]?.[t.col];
-            return targetTile && !targetTile.crop && (targetTile.type === TileType.WEEDS || targetTile.type === TileType.SHRUB);
+            return targetTile && !targetTile.crop && !isProtectedHiveStump(targetTile) && (targetTile.type === TileType.WEEDS || targetTile.type === TileType.SHRUB);
           });
         }
         if (tool === 'seeds') {
@@ -21367,6 +21372,7 @@
           if (!tile.crop && (tile.type === TileType.WEEDS || tile.type === TileType.SHRUB)) {
             // A real tree needs a proper held axe chop (see CHOP_TREE_STAGES) —
             // a wide hack/slash cone shouldn't fell one for free mulch.
+            if (isProtectedHiveStump(tile)) continue;
             if (tile.type === TileType.SHRUB && isChoppableTreeTile(t.col, t.row)) continue;
             const previousType = tile.type; // Used to choose the targeted zone visual replacement below.
             tile.type = TileType.GRASS;
@@ -21409,6 +21415,7 @@
           for (let col = minCol; col <= maxCol; col++) {
             const tile = tgrid[row]?.[col];
             if (!tile || tile.crop || (tile.type !== TileType.WEEDS && tile.type !== TileType.SHRUB)) continue;
+            if (isProtectedHiveStump(tile)) continue;
             const tileX = (col + 0.5) * TILE, tileY = (row + 0.5) * TILE;
             if (!inCone(fromX, fromY, facingAngle, tileX, tileY, rangePx, halfConeRad)) continue;
             if (tile.type === TileType.SHRUB && isChoppableTreeTile(col, row)) continue;
@@ -22406,7 +22413,7 @@
         // the same physical Action 1 press fall through into a weapon swing.
         if (activeAction === 'nest_take') return;
         // Same again for hold-to-loot bodies (js/corpse-hold-loot.js owns the timer).
-        if (activeAction === 'corpse_hold_loot') return;
+        if (activeAction === 'corpse_hold_loot' || activeAction === 'hive_harvest') return;
         // Climb is no longer an Action 1/tool action. The dodge input owns
         // the forward-dodge climb context; keep this legacy branch inert for
         // saved bindings or stale UI events from older sessions.
@@ -29439,10 +29446,10 @@
         }
 
         // A standing honeyfuzzle hive stump under the reticle: one long hold
-        // (js/corpse-hold-loot.js owns the timer) takes its eggs and honey.
-        const aimedHive = _isZoneArea(currentArea) && window.GameplayInputRouter?.canOfferWorldAction?.('corpse_hold_loot') !== false
+        // (js/corpse-hold-loot.js owns the timer) takes its queen and honey.
+        const aimedHive = _isZoneArea(currentArea) && window.GameplayInputRouter?.canOfferWorldAction?.('hive_harvest') !== false
           ? window.HoneyfuzzleHives?.getAimedHive(reticle.col, reticle.row) : null;
-        if (aimedHive) return [{ icon: '🍯', label: 'Hold to Harvest Hive', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: aimedHive.promptRoot }];
+        if (aimedHive) return [{ icon: '🍯', label: 'Hold to Harvest Hive', action: 'hive_harvest', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, promptRoot: aimedHive.promptRoot }];
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
@@ -29689,6 +29696,7 @@
           || button?.action === 'nest_take'
           || button?.action === 'bandit_tent_interact'
           || button?.action === 'corpse_hold_loot'
+          || button?.action === 'hive_harvest'
           || button?.action === 'climb_branch'
           || button?.action?.startsWith('obj_'));
         const archInteractionButton = btns.find(isWorldInteraction) || null;
@@ -29971,7 +29979,7 @@
               // Continuous world interactions use the same press-time selected
               // action contract as Drenkirra nests, so their frame timers can
               // begin immediately instead of waiting for pointer release.
-              if (act === 'nest_take' || act === 'corpse_hold_loot') activeAction = act;
+              if (act === 'nest_take' || act === 'corpse_hold_loot' || act === 'hive_harvest') activeAction = act;
               _flaskGesture = act === 'alchemy_flask_primary';
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
@@ -34652,6 +34660,11 @@
       window.CorpseHoldLoot?.init({
         getActiveAction: () => activeAction,
         getActionHeldDown: () => actionHeldDown,
+        getAimedHoldHive: () => {
+          if (window.PlayerDowned?.isDowned?.()) return null;
+          const reticle = getReticleTile();
+          return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || null;
+        },
         getAimedHoldCorpse: () => {
           if (window.PlayerDowned?.isDowned?.()) return null; // A downed player cannot loot, harvest or revive.
           const reticle = getReticleTile(); // Same aimed/sticky corpse lookup the Loot button uses.
@@ -34662,7 +34675,7 @@
           }
           const obj = getCorpseObjectForAction('obj_loot_corpse', reticle.col, reticle.row);
           if (obj?.holdSeconds > 0) return obj;
-          return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row) || null; // Hive stumps and downed companions / Root Totems reuse the same hold contract.
+          return window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row) || null; // Downed companions / Root Totems reuse the corpse hold contract; hives have a separate routed action.
         },
         showToast,
       });

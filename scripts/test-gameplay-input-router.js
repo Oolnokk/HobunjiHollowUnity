@@ -183,13 +183,19 @@ assert.equal(router.isAttackBlocked(), true, 'other device contextual press rema
 assert.equal(router.endContextPress('mouse:2'), true);
 assert.equal(router.isAttackBlocked(), false, 'last physical release restores attack permission');
 assert.equal(router.endContextPress('touch:17'), false, 'duplicate release has no effect');
+router.beginContextPress('hive-attack', 'action1', 'hive_harvest');
+assert.equal(router.hasWorldContextPress('hive_harvest'), false);
+router.beginContextPress('hive-world', 'interactB', 'hive_harvest');
+assert.equal(router.hasWorldContextPress('hive_harvest'), true);
+router.endContextPress('hive-world'); router.endContextPress('hive-attack');
+assert.equal(router.hasWorldContextPress('hive_harvest'), false);
 
 router.beginContextPress('keyboard:action1', 'action1', 'Inspect statue');
 for (const listener of listenerMap.get('blur') || []) listener();
 assert.equal(router.isAttackBlocked(), false, 'blur clears stale contextual ownership');
 assert.equal(router.snapshot().contextPresses.length, 0);
 
-for (const action of ['bandit_tent_interact', 'corpse_hold_loot', 'nest_take']) {
+for (const action of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take']) {
   combatActive = true;
   assert.equal(router.canOfferWorldAction(action), false, action + ' cannot override weapon buttons during combat');
   combatActive = false;
@@ -233,7 +239,7 @@ assert.equal(context.eligibleWorldButtons(combatButtons).map(button => button.ac
 combatActive = false;
 assert.equal(context.eligibleWorldButtons(combatButtons).length, combatButtons.length, 'hold interactions return outside combat');
 
-for (const kind of ['bandit_tent_interact', 'corpse_hold_loot', 'nest_take', 'other_hold_interaction']) {
+for (const kind of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take', 'other_hold_interaction']) {
   combatActive = true;
   assert.equal(router.canContinueHold(kind, true), false, kind + ' cannot start in combat');
   combatActive = false;
