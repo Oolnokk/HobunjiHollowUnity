@@ -87,4 +87,23 @@ assert.equal(M.assetKey('assets/a/b.png'),'a/b.png');
 // Euclidean alpha distance remains independent: GPU distance-field generation uses this API.
 const alpha=new Uint8Array(w*h).fill(255);alpha[3*w+3]=0;
 const hd=M.distanceSquared(alpha,w,h);assert.equal(hd[3*w+3],0);assert.equal(hd[2*w+2],2);
+
+// Mao'ao-style thick outline with dark antialias fringe: zero direct opaque ink/alpha-zero contacts.
+const aw=24,ah=30,arm=new Uint8ClampedArray(aw*ah*4);
+function ap(x,y,r,g,b,a=255){arm.set([r,g,b,a],(y*aw+x)*4);}
+for(let y=3;y<27;y++)for(let x=4;x<20;x++)ap(x,y,153,191,153);
+for(let y=7;y<23;y++){
+ for(const x of [3,20])ap(x,y,0,0,0,24);
+ for(const x of [4,5,6,7,16,17,18,19])ap(x,y,0,0,0);
+}
+for(let x=4;x<20;x++){ap(x,2,153,191,153,32);ap(x,27,153,191,153,32);}
+const at=M.prepareAutomatic(arm,aw,ah);
+assert(at.seedCount>0);
+assert.equal(at.distance[15*aw+7],0);
+assert.equal(at.distance[15*aw+8],1);
+assert.equal(at.distance[15*aw+15],1);
+const am=M.buildMask(arm,aw,ah,{...M.defaultRecord(aw,ah),radius:128},at);
+for(let y of [3,4,5,24,25,26])for(let x=9;x<15;x++)assert.equal(am[y*aw+x],255,'antialiased colored join remains fixed');
+assert.equal(am[15*aw+8],0);
+
 console.log('Portrait wind color origins, expansion, hardness defaults and manual overrides passed');

@@ -4,7 +4,7 @@
   'use strict';
   const MAX_PIXELS=4194304, MAX_RADIUS=128, ALPHA_THRESHOLD=12;
   const OPAQUE_THRESHOLD=230, INK_LIGHTNESS_MAX=0.12, UNREACHED=65535; // Near-black HSL lightness and nearly opaque eligibility.
-  const SEAM_WIDTH=3, INK_DEPTH=2; // Native-pixel attachment guard (including edge) and extra connected outline thickness.
+  const SEAM_WIDTH=3, INK_DEPTH=16; // Native-pixel attachment guard and bounded thick/antialiased outline traversal.
   function assetKey(path){
     const key=String(path||'').replace(/^\.\//,'').replace(/^assets\//,'');
     return key&&!/^(?:[a-z]+:|\/)/i.test(key)&&!key.split('/').includes('..')?key:'';
@@ -102,7 +102,7 @@
     let tail=0,opaque=0,seamCount=0;
     for(let i=0;i<n;i++){
       if(alpha[i]>ALPHA_THRESHOLD)opaque++;
-      if(alpha[i]<OPAQUE_THRESHOLD)continue;
+      if(alpha[i]===0)continue; // Transparent RGB is meaningless; retain dark antialias pixels.
       const p=i*4,r=rgba[p],g=rgba[p+1],b=rgba[p+2];
       if(Math.max(r,g,b)+Math.min(r,g,b)<=INK_LIGHTNESS_MAX*510)ink[i]=1;
     }
@@ -118,9 +118,25 @@
       // colored joins use cardinal contact to avoid false diagonal seams.
       return diagonal&&(alpha[i-width-1]===0||alpha[i-width+1]===0||alpha[i+width-1]===0||alpha[i+width+1]===0);
     }
+    // Trace the colored antialias fringe before anchoring the opaque join.
+    // A low-alpha colored fringe may be traversed, but it never originates softness.
+    const fringe=new Uint8Array(n); // Marks only exterior-connected translucent non-ink pixels.
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
       const i=y*width+x;
-      if(alpha[i]<OPAQUE_THRESHOLD||ink[i]||!boundary(i,x,y))continue;
+      if(alpha[i]>0&&alpha[i]<OPAQUE_THRESHOLD&&!ink[i]&&boundary(i,x,y)){
+        fringe[i]=1;queue[tail++]=i;
+      }
+    }
+    function visitFringe(i){
+      if(!fringe[i]&&alpha[i]>0&&alpha[i]<OPAQUE_THRESHOLD&&!ink[i]){fringe[i]=1;queue[tail++]=i;}
+    }
+    for(let head=0;head<tail;head++)neighbors(queue[head],visitFringe);
+    tail=0;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const i=y*width+x;
+      if(alpha[i]<OPAQUE_THRESHOLD||ink[i])continue;
+      const join=boundary(i,x,y)||(x>0&&fringe[i-1])||(x+1<width&&fringe[i+1])||(y>0&&fringe[i-width])||(y+1<height&&fringe[i+width]);
+      if(!join)continue;
       seams[i]=1;queue[tail++]=i;seamCount++;
     }
     let seamStep=0; // Reused by the join flood's neighbor visitor; no per-pixel closures.
@@ -138,9 +154,10 @@
       const i=y*width+x;
       if(ink[i]&&boundary(i,x,y,true)){distance[i]=0;queue[tail++]=i;}
     }
-    const seedCount=tail;
-    // A bounded inward pass over contiguous ink reaches the inner side of
-    // thick outlines. It cannot consume arbitrarily long connected internal lines.
+    const seedCount=tail; // Includes antialiased dark edge pixels, even below the visible-alpha cutoff.
+    // A bounded inward pass over contiguous dark ink (including antialias)
+    // reaches the inner side of the thick Mao'ao outlines. It cannot jump
+    // across colored pixels or consume arbitrarily long internal lines.
     let inkHead=0;
     function visitInk(i){
       if(!ink[i]||distance[i]!==UNREACHED)return;
@@ -151,7 +168,8 @@
       while(inkHead<end)neighbors(queue[inkHead++],visitInk);
       if(end===tail)break;
     }
-    rings[0]=tail;
+    // Count only visible pixels for the same denominator used by the hardness display.
+    for(let i=0;i<tail;i++)if(alpha[queue[i]]>ALPHA_THRESHOLD)rings[0]++;
     let next=0; // Reused by the material flood's neighbor visitor.
     function visitMaterial(i){
       if(distance[i]!==UNREACHED||seams[i]||ink[i]||alpha[i]<OPAQUE_THRESHOLD)return;
