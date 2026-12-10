@@ -476,3 +476,52 @@ console.log('performance debug scheduler migration passed');
   assert.equal(getTimingObserver(),null);
   assert.equal(api.begin('off'),null);
 }
+
+/* Every accepted player lunge records the exact input edge, even at steady FPS,
+ * before baseline warmup, and without the relative-hitch cooldown. */
+{
+  const {registered,windowObject,setClock,getTimingObserver}=buildFixture();
+  const recorder=windowObject.GameplayHitchRecorder,player=windowObject.Combat.deps.player;
+  recorder.setMode('lunge');
+  const pre=registered.get('performance-debug-lag-watch');
+  let frameId=0;
+  function frame(t,move){
+    setClock(t);const observer=getTimingObserver(),id=++frameId;
+    observer?.beginFrame(t,id);
+    pre.fn({timestamp:t,deltaMs:20,frameId:id});
+    if(move)move();
+    setClock(t+5);observer?.driver(4,true);observer?.endFrame();
+  }
+  frame(1000);frame(1020);frame(1040);
+  setClock(1051);
+  const token=recorder.beginActivity('input: keyboard:KeyQ press -> action1',1049);
+  player.lunging=true;player.lungeOriginMs=1052;player.lungeDistancePx=64;player._lungeSerial=1;
+  setClock(1053);recorder.notePlayerLunge(player);
+  setClock(1054);recorder.endActivity(token);
+  frame(1060,()=>{player.x=32;});
+  frame(1080,()=>{player.x=64;player.lunging=false;});
+  let first=recorder.history()[0];
+  assert.equal(first.kind,'player-lunge');
+  assert.equal(first.lunge.input.atMs,1049);
+  assert.equal(first.lunge.input.dispatchAtMs,1051);
+  assert.equal(first.lunge.inputToCommitMs,3);
+  assert.equal(first.lunge.input.before.x,0);
+  assert.equal(first.lunge.serial,1);
+  assert.equal(first.lunge.inputMatch,'same physical callback');
+  assert.ok(first.timeline.inputPreFrames.length>0);
+  assert.ok(first.timeline.recoveryFrames.some(f=>f.after?.x===64));
+  // A second lunge inside five seconds must not supersede the first report.
+  setClock(1091);
+  const second=recorder.beginActivity('input: controller:X press -> action2');
+  player.lunging=true;player.lungeOriginMs=1092;player._lungeSerial=2;
+  setClock(1093);recorder.notePlayerLunge(player);recorder.endActivity(second);
+  frame(1100,()=>{player.x=128;player.lunging=false;});
+  for(let t=1120;t<=1260;t+=20)frame(t);
+  const history=recorder.history();
+  assert.equal(history.length,2);
+  assert.ok(history.every(r=>r.timeline.recoveryEnded==='complete'));
+  assert.equal(history[1].lunge.input.source,'controller:X');
+  assert.ok(history[1].timeline.recoveryFrames.some(f=>f.after?.x===128));
+  recorder.setMode('off');assert.equal(recorder.isEnabled(),false);
+  console.log('PASS input-anchored lunge recorder, overlapping recovery and no cooldown');
+}

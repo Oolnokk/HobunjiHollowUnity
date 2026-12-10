@@ -37,8 +37,8 @@
   const RESIDENCY_CPU_MIB = LOW_MEMORY_STREAMING ? 384 : 768; // Desktop-first experiment; low-memory devices retain a smaller guard.
   const FULL_WORLD_CPU_BYTES = (LOW_MEMORY_STREAMING ? 384 : 1536) * 1024 * 1024; // Aggregate unique chunk-buffer estimate, separate from per-map and texture budgets.
   const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.
-  let requestedResidency = 'streamed';
-  try { const saved = localStorage.getItem('hobunjiWildernessResidency'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
+  let requestedResidency = 'full'; // Dedicated desktop diagnostic branch defaults to full startup preparation.
+  try { const saved = localStorage.getItem('hobunjiWildernessResidencyLungeTest'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
   // Launch-link override wins over the stored preference for this page only.
   try {
     const mode = new URLSearchParams(window.location.search).get('residency');
@@ -648,7 +648,7 @@
   function setResidencyMode(mode) {
     if (!RESIDENCY_MODES.includes(mode)) return requestedResidency;
     requestedResidency=mode;
-    try { localStorage.setItem('hobunjiWildernessResidency',mode); } catch (_) {}
+    try { localStorage.setItem('hobunjiWildernessResidencyLungeTest',mode); } catch (_) {}
     refreshDebugText(true);
     return mode;
   }

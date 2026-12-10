@@ -449,7 +449,7 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
     ['?residency=full','streamed','full'],
     ['?residency=invalid','prebuilt','prebuilt'],
     ['','gpu','gpu'],
-    ['?residency=invalid',null,'streamed']
+    ['?residency=invalid',null,'full']
   ]){
     let writes=0;
     const launch={...context,URLSearchParams,location:{search},localStorage:{getItem:()=>stored,setItem:()=>writes++}};
