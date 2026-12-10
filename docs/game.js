@@ -16189,7 +16189,7 @@
           }
           // Cavern mouth geometry and shared daylight aperture live in js/cavern-entrance-light.js.
           if (mapData.wallStyle === 'cavern') {
-            window.CavernEntranceLight?.build?.({
+            await window.CavernEntranceLight?.build?.({ ensureCurrent: ensureCurrentBuildingLoad,
               THREE, scene: bScene, entranceTiles: entranceLightTileSet, mapData,
               surfaceYAt: (col, row) => tileSurfaceYInArea(bGrid?.[row]?.[col], mapId),
             });
