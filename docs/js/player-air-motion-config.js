@@ -1,10 +1,10 @@
 // Shared unbuffed player air-motion parameters and optional future buff multipliers.
 // Geometry generators must read BASE only; gameplay reads effective values.
 (function(root,factory){
-  const api=factory();
+  const api=factory(root);
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.PlayerAirMotionConfig=api;
-})(typeof self!=='undefined'?self:globalThis,function(){
+})(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
   const BASE=Object.freeze({
     jumpLaunchSpeed:6.25/Math.SQRT2,
@@ -23,6 +23,9 @@
   // Presentation hint only: caller owns scratch; collision remains authoritative.
   function remainingLungePath(actor,tileSize,out){
     if(!actor?.lunging||!out||!(tileSize>0)||!Number.isFinite(tileSize))return false;
+    // A curved or wind-assisted path cannot be certified by the straight native endpoint.
+    // Keep the ordinary nearest-request ordering rather than falsely prioritizing a chunk.
+    if(actor._windLungeIntegrated || root.ResourceSystem?.hasWindblown?.(actor) || root.FeyIllusions?.hasRuntime?.(actor))return false;
     const {x,y,lungeStartX,lungeStartY,lungeDirX,lungeDirY,lungeDistancePx,lungeT}=actor;
     if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(lungeStartX)||!Number.isFinite(lungeStartY)||
        !Number.isFinite(lungeDirX)||!Number.isFinite(lungeDirY)||!Number.isFinite(lungeDistancePx)||

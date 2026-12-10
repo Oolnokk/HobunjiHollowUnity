@@ -928,11 +928,27 @@
       const startY = deps.player.y; // Used with startX to derive the actual collision-clamped hop displacement for the frozen afterimage burst.
       const rs = window.ResourceSystem; // The hop's input already carries Demented steering; compose its dodge distance exactly once.
       const mobility = rs?.movementMultiplier?.(deps.player, 'dodge') ?? 1;
-      const motion = rs?.composeMovement?.(deps.player, input.x * zipDistancePx * mobility, input.y * zipDistancePx * mobility, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: zipDistancePx * mobility, dt: .2 }); // Instant hop uses a nominal 0.2-second exertion for Footing, independent of frame time.
-      const desiredX = deps.player.x + (motion?.x ?? input.x * zipDistancePx * mobility);
-      const desiredY = deps.player.y + (motion?.y ?? input.y * zipDistancePx * mobility);
-      if (deps.canPlayerOccupy(desiredX, deps.player.y)) deps.player.x = desiredX;
-      if (deps.canPlayerOccupy(deps.player.x, desiredY)) deps.player.y = desiredY;
+      const payment = rs?.spendStamina(deps.player, ZIP_COST * (1 + (stats.zipCostMul || 0)), 'Blink Dodge hop', { actionKind: 'combatDodge', abilityId: 'blinkDodge' }); // Pay once before computing the actual instant dodge budget.
+      const panicMul = payment?.panicSpent > 0 ? (window.FeyIllusions?.dodgeTravelMultiplier?.(deps.player) || 1) : 1;
+      const travelPx = zipDistancePx * mobility * panicMul; // One scalar; no additional movement loop.
+      const motion = rs?.composeMovement?.(deps.player, input.x * travelPx, input.y * travelPx, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: travelPx, dt: .2 }); // Instant hop uses a nominal 0.2-second exertion for Footing, independent of frame time.
+      const desiredX = deps.player.x + (motion?.x ?? input.x * travelPx);
+      const desiredY = deps.player.y + (motion?.y ?? input.y * travelPx);
+      const panic = panicMul > 1 ? window.FeyIllusions : null; // Ordinary Blink keeps its authored endpoint behavior.
+      if (panic && window.SweptMove?.sweptMove) {
+        const swept = window.SweptMove.sweptMove(startX,startY,desiredX,desiredY,deps.canPlayerOccupy,true);
+        deps.player.x=swept.x; deps.player.y=swept.y;
+        panic.onDodgeStep?.(deps.player,startX,startY,swept.x,swept.y);
+        if (swept.blockedX || swept.blockedY) {
+          const collision=deps.describeFeyDodgeCollision?.(deps.player,swept,(Number(deps.TILE)||64)*.32,input.x,input.y)||{};
+          panic.onDodgeBlocked?.(deps.player,{...collision,remainingPx:Math.hypot(desiredX-swept.x,desiredY-swept.y)});
+        }
+      } else {
+        if (deps.canPlayerOccupy(desiredX, deps.player.y)) deps.player.x = desiredX;
+        if (deps.canPlayerOccupy(deps.player.x, desiredY)) deps.player.y = desiredY;
+        panic?.onDodgeStep?.(deps.player,startX,startY,deps.player.x,deps.player.y);
+      }
+      if (panic) panic.endDodge?.(deps.player); // Instant contact sequence has no frame-owned roll state.
       if (motion?.wind) rs.commitMovement?.(deps.player, motion, Math.min(1, Math.hypot(deps.player.x - startX, deps.player.y - startY) / Math.max(.00001, Math.hypot(motion.x, motion.y))));
       const tilePx = Math.max(1, Number(deps.TILE) || 64); // Converts the player's pixel-space hop displacement into the Three.js world-space X/Z used by the portrait mesh.
       spawnHopAfterimages((deps.player.x - startX) / tilePx, (deps.player.y - startY) / tilePx);
@@ -943,7 +959,7 @@
       // Never refuses for lack of stamina — overspending pushes into
       // Exhausted instead (see resource-system.js's spendStamina), same as
       // this game's base dodge (game.js's performDodge).
-      window.ResourceSystem?.spendStamina(deps.player, ZIP_COST * (1 + (stats.zipCostMul || 0)), 'Blink Dodge hop', { actionKind: 'combatDodge', abilityId: 'blinkDodge' });
+      // Stamina was committed before the native hop above.
       const invulnMs = ZIP_INVULN_S * (1 + (stats.invulnMul || 0)) * 1000; // Used to extend the player's shared iframe deadline for this hop.
       deps.player.invulnUntil = Math.max(deps.player.invulnUntil || 0, performance.now() + invulnMs);
       nextZipAt = t + ZIP_COOLDOWN_S * (1 + (stats.zipCooldownMul || 0));

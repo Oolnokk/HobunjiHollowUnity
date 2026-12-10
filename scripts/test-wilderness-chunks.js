@@ -363,6 +363,15 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   const other={...actor,lunging:true,lungeDirX:1,lungeDistancePx:2*TILE};
   assert.strictEqual(motion.remainingLungePath(other,TILE,path),true);
   assert.strictEqual(path.endX,57,'independent actor uses its own shorter distance');
+  other._windLungeIntegrated=true;
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),false,'curved or drifted travel cannot claim a straight-line chunk route');
+  delete other._windLungeIntegrated;
+  context.FeyIllusions={hasRuntime:a=>a===other};
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),false,'pending steering changes invalidate straight-line prediction before first movement');
+  delete context.FeyIllusions;
+  context.ResourceSystem={hasWindblown:a=>a===other};
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),false,'wind invalidates straight-line prediction before first movement');
+  delete context.ResourceSystem;
   other.lungeT=NaN;
   assert.strictEqual(motion.remainingLungePath(other,TILE,path),false,'unknown active timer fails back to normal ordering');
 
