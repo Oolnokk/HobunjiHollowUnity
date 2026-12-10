@@ -834,10 +834,10 @@ assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngl
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /legacy-shoulder-target/, 'older animations without elbows must retain the old shoulder target instead of calculating a runtime midpoint');
 assert.doesNotMatch(shoulderAimSource, /copy\(shoulder\)\.add\(socket\.position\)\.multiplyScalar\(0\.5\)/, 'runtime must never synthesize the authoring midpoint');
-assert.match(shoulderAimSource, /upperArmLength/, 'arm length must remain diagnostic rather than constraining the elbow');
-assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics must expose the actual authored forearm length');
-assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics must retain the rigger-derived species arm length for comparison only');
-assert.doesNotMatch(shoulderAimSource, /Math\.sqrt\(Math\.max\(0, segmentLength|bendRadius|overreach/, 'elbow pose must not be projected onto an IK solution or reach limit');
+assert.match(shoulderAimSource, /upperArmLength/, 'diagnostics retain the resolved upper arm length');
+assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics expose the resolved forearm length');
+assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics retain per-side rigger-derived reach');
+assert.match(shoulderAimSource, /limitAuthoredElbow\(target,shoulder,socket\.position,diagnosticArmLength\)/, 'only an overlong authored elbow path is limited at runtime');
 assert.doesNotMatch(shoulderAimSource, /authored \* \(modelHeight \/ 0\.9\)/, 'concrete arm reach must not be scaled by model height a second time');
 
 assert.match(shoulderControlsSource, /const PHASES = \['neutral', 'windup', 'strike'\]/, 'Attack Editor must expose all three pose phases');
@@ -866,7 +866,7 @@ assert.match(shoulderControlsSource, /authorMidpointElbow/, 'editor hand control
 // sits on that same ray), so the helper must bend off that line or the button is a
 // silent no-op. See docs/js/attack-editor-hand-shoulder-controls.js's authorMidpointElbow.
 assert.match(shoulderControlsSource, /bendAmount/, 'midpoint helper must bend the elbow off the straight shoulder/wrist line so the button is not a silent no-op');
-assert.match(shoulderControlsSource, /Runtime never recalculates, clamps, or\s*\n\s*\/\/ otherwise owns this point/, 'hand controls must document that runtime does not recalculate midpoint elbows');
+assert.match(shoulderControlsSource, /Runtime never rewrites this keyframe/, 'the reach solve must not mutate authored midpoint elbow data');
 assert.match(shoulderControlsSource, /poseRuntime\.weightsAt/, 'Attack Editor preview must use the same smooth pose interpolation');
 assert.match(shoulderControlsSource, /handHideArmSpritesPreview/, 'Attack Editor must retain preview-only arm hiding');
 assert.match(shoulderControlsSource, /handShowPaperArmGuide/, 'Attack Editor must expose the optional paper upper-arm\/elbow\/forearm guide');
@@ -985,6 +985,27 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
   rig.shoulderPositionLocal('left',out);near(out.x,.2);near(out.y,.7);near(out.z,.05);
   root.userData.neckRig.available=false;
   rig.shoulderPositionLocal('right',out);near(out.x,-.2);near(out.y,.7);near(out.z,0);
+}
+
+// Reach limits apply to the actual two-segment arm path, not just its wrist.
+{
+  const host={ProceduralHandAttachments:{attach(){return null;}}};
+  vm.runInNewContext(shoulderAimSource,{window:host,console,Math,Number,Object});
+  const limit=host.ProceduralHandShoulderAim.limitAuthoredElbow;
+  const point=(x,y,z)=>({x,y,z,set(a,b,c){Object.assign(this,{x:a,y:b,z:c});return this;}});
+  const shoulder=point(0,0,0),wrist=point(.6,0,0);
+  const path=p=>Math.hypot(p.x,p.y,p.z)+Math.hypot(p.x-.6,p.y,p.z);
+  const valid=point(.3,.1,0);
+  assert.equal(limit(valid,shoulder,wrist,1),false);assert.equal(valid.y,.1);
+  const excessive=point(.3,2,.1);
+  assert.equal(limit(excessive,shoulder,wrist,1),true);
+  assert(Math.abs(path(excessive)-1)<1e-9);
+  const straight=point(.8,1,0);
+  assert.equal(limit(straight,shoulder,wrist,.6),true);
+  assert(Math.abs(path(straight)-.6)<1e-9);
+  const impossible=point(.2,2,0);
+  assert.equal(limit(impossible,shoulder,wrist,.4),true);
+  assert(Math.abs(path(impossible)-.6)<1e-9,'impossible wrist span is not hidden as a valid fit');
 }
 
 // Hand shoulder targets are ordinary attachment-rig coordinates and therefore use
