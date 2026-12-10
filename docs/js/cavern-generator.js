@@ -204,7 +204,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261207arenaAudit1'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261210exitLocale1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -302,7 +302,16 @@
     }
     const primaryKey = primaryTile?.join(','); // Prefer the actual spawn/connector's run when possible.
     const mouth = runs.find(run => run.some(tile => tile.join(',') === primaryKey)) || runs.sort((a,b) => b.length-a.length)[0] || [];
-    const exteriorMouth = { tiles: mouth, side, rockReturns: 0 }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
+    // Bind the authored exit locale to the actual non-walkable carve, never to a fixed world tile.
+    const footprint = [], visited = new Set();
+    const pending = mouth.map(([c,r]) => [c+dx,r+dz]);
+    for (let i=0; i<pending.length; i++) {
+      const [c,r] = pending[i], key = c+','+r;
+      if (!recess.has(key) || visited.has(key)) continue;
+      visited.add(key); footprint.push([c,r]);
+      for (const [dc,dr] of MOUTH_NEIGHBORS) pending.push([c+dc,r+dr]);
+    }
+    const exteriorMouth = { tiles: mouth, side, rockReturns: 0, footprint, localeId: 'locale_cavern_exit' }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
     if (!mouth.length || !mesh?.positions?.length) return { ...mesh, exteriorMouth };
 
     // Use a local vertical rock envelope, not the height of a distant tall
