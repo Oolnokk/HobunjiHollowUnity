@@ -11082,6 +11082,7 @@
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
         player.dodgeT = DODGE_DUR_S;
         window.FeyIllusions?.onDodgeStarted?.(player); // Panic multiplies the full authored roll time before the first swept movement step.
+        player._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Input already includes the current steering offset.
         player.dodgeDirX = dirX;
         player.dodgeDirY = dirY;
         player.dodgeCooldownT = DODGE_COOLDOWN_S;
@@ -11169,7 +11170,8 @@
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
-        player._windLungeIntegrated = false; // Once wind perturbs a lunge, use incremental native sweeps for the rest of that lunge.
+        player._windLungeIntegrated = false; // Preserve accepted incremental travel once any modifier bends the path.
+        player._lungeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Reticle already inherits camera yaw.
         player.lungeStartX = player.x;
         player.lungeStartY = player.y;
         player.lungeOriginX = player.x; // Immutable record of where this attack's lunge began (lungeStartX/Y are re-seated when a flight freezes); read by hanging ropes to turn lunge distance into swing force.
@@ -20597,7 +20599,7 @@
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy reduces dodge travel over the unchanged dodge duration/iframe window.
           const dodgeSpeedPx = DODGE_SPEED_PX * heavyDistanceMul;
-          const dodgeMotion = window.ResourceSystem?.composeMovement?.(player, player.dodgeDirX * dodgeSpeedPx * travelDt, player.dodgeDirY * dodgeSpeedPx * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: dodgeSpeedPx * travelDt, dt: travelDt }); // Input direction was already resolved by the compositor.
+          const dodgeMotion = window.ResourceSystem?.composeMovement?.(player, player.dodgeDirX * dodgeSpeedPx * travelDt, player.dodgeDirY * dodgeSpeedPx * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._dodgeRotationBaseline, reference: dodgeSpeedPx * travelDt, dt: travelDt }); // Input direction was already resolved by the compositor.
           const dodgeDx = dodgeMotion?.x ?? player.dodgeDirX * dodgeSpeedPx * travelDt, dodgeDy = dodgeMotion?.y ?? player.dodgeDirY * dodgeSpeedPx * travelDt;
           const dodgeStartX = player.x, dodgeStartY = player.y; // Report and charge the accepted sweep, not unrelated earlier frame movement.
           const desiredX = window.FormatUtils.clamp(player.x + dodgeDx, minX, maxX);
@@ -20689,8 +20691,8 @@
           const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const lungeStep = player.lungeDistancePx * Math.max(0, eased - priorProgress);
-          const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
-          if (lungeMotion?.wind) player._windLungeIntegrated = true;
+          const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._lungeRotationBaseline, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
+          if (lungeMotion?.wind || lungeMotion?.rotated) player._windLungeIntegrated = true;
           const desiredX = window.FormatUtils.clamp(player._windLungeIntegrated ? player.x + (lungeMotion?.x ?? player.lungeDirX * lungeStep) : player.lungeStartX + player.lungeDirX * player.lungeDistancePx * eased, minX, maxX);
           const desiredY = window.FormatUtils.clamp(player._windLungeIntegrated ? player.y + (lungeMotion?.y ?? player.lungeDirY * lungeStep) : player.lungeStartY + player.lungeDirY * player.lungeDistancePx * eased, minY, maxY);
           // Swept, not a single endpoint check — this recomputes an absolute
@@ -28193,6 +28195,7 @@
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
         const localPaused = paused;
         if (!worldPaused()) {
+          window.ResourceSystem?.advanceMovementClock?.(dt); // Advance the shared timeline once, not once per affected actor.
           updateCalendar(dt);
           _layoutCheckAccumS += dt;
           if (_layoutCheckAccumS >= 2) { _layoutCheckAccumS = 0; checkMapLayoutChanges(); }

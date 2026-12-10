@@ -37,9 +37,9 @@
   const panicReach = points => Math.min(MAX_PANIC_REACH, 1 + PANIC_REACH_PER_POINT * points);
   const DEFAULT_ACTION_S = 0.22; // Easing fallback for stamina spends with no authored action duration.
   const heldChargeSigns = new WeakMap(); // A continuously paid charge turns consistently instead of cancelling itself with random per-frame signs.
-  const activeTurns = new WeakMap(); // Actor -> uncommitted angular drift, advanced by ResourceSystem.tick.
-  const perceivedYaw = new WeakMap(); // Player -> accumulated camera and movement-basis offset without rewriting the user's own camera controls.
-  const falseBearing = new WeakMap(); // Actor -> briefly sustained half-turn so the next steering update cannot erase the illusion.
+  const activeTurns = new WeakMap(); // Analytic angular envelopes, evaluated by the shared movement compositor.
+  const falseBearing = new WeakMap(); // Expiration on the shared simulation timeline.
+  const clock = () => rs()?.movementClockSeconds?.() ?? 0; // One paused/hit-stop-aware world clock.
   const panicRolls = new WeakMap(); // Actor -> one in-flight roll, including its collision/ally hit deduplication.
   let registered = false; // Prevents multiple providers in tool previews.
   let lastEffect = null; // Most recent actual illusion or triggered response for mobile diagnostics.
@@ -65,13 +65,38 @@
 
   function turnTargetAround(target) {
     if (!target || target.health <= 0) return false;
-    const base = finite(target.facing, finite(target.angle, 0)); // Existing enemy AI reads facing; the player movement owner reads angle.
-    const angle = Math.atan2(Math.sin(base + Math.PI), Math.cos(base + Math.PI));
-    target.facing = angle;
-    if ('angle' in target) target.angle = angle;
-    if (target === player()) window.Combat?.deps?.setFacingAngle?.(angle);
-    falseBearing.set(target, .6); // A half-second reversed movement basis makes the instant turn perceptible.
+    falseBearing.set(target, clock() + .6); // Reverse steering, then release over .2 seconds, without overwriting native aim.
     return true;
+  }
+
+  function turnProgress(state, now) {
+    return Math.max(0, Math.min(1, (now - state.start) / Math.max(.001, state.end - state.start)));
+  }
+
+  function dementedYaw(state, now) {
+    if (!state) return 0;
+    const yaw = state.base + state.delta * turnProgress(state, now);
+    const fadeS = state.clearAt == null ? 0 : Math.max(0, now - Math.max(state.clearAt, state.end));
+    const result = fadeS ? yaw * Math.exp(-5 * fadeS) : yaw;
+    return Math.abs(result) <= .00001 ? 0 : result;
+  }
+
+  function rebaseTurn(entity, extra, duration, now = clock()) {
+    const previous = activeTurns.get(entity);
+    const pending = previous ? previous.delta * (1 - turnProgress(previous, now)) : 0; // Keep unearned angular travel on a subsequent payment.
+    const base = dementedYaw(previous, now);
+    const remaining = previous ? Math.max(0, previous.end - now) : 0;
+    activeTurns.set(entity, { base, delta: pending + extra, start: now,
+      end: now + Math.max(.001, duration, remaining),
+      clearAt: rs()?.getAffliction?.(entity, 'dementedStamina') > 0 ? null : now });
+  }
+
+  function onDementedChanged(entity, before, after) {
+    const state = activeTurns.get(entity);
+    if (!state || (before > 0) === (after > 0)) return;
+    const now = clock();
+    if (after > 0) rebaseTurn(entity, 0, Math.max(.001, state.end - now), now);
+    else state.clearAt = now; // Capture the clear event, not a per-frame countdown.
   }
 
   function apply(id, target, options = {}) {
@@ -110,10 +135,7 @@
         if (transaction.actionKind === 'offensiveHeldCharge') heldChargeSigns.set(entity, sign);
       }
       const drift = used * DEMENTED_DEG_PER_POINT * DEG_TO_RAD * sign;
-      const state = activeTurns.get(entity) || { remainingRad: 0, remainingS: 0 };
-      state.remainingRad += drift; // Stamina points add signed angles even when an earlier rotation is still lerping.
-      state.remainingS = Math.max(state.remainingS, finite(transaction.durationS, DEFAULT_ACTION_S), 0.001);
-      activeTurns.set(entity, state);
+      rebaseTurn(entity, drift, finite(transaction.durationS, DEFAULT_ACTION_S)); // One event adds signed angular travel.
     }
     window.FeyHypedAttacks?.onStaminaSpent?.(entity, payment, transaction); // Dedicated staged-attack owner consumes Hyped only for actually completed weapon actions.
     if (transaction.dodge) panicRolls.delete(entity); // Each accepted dodge owns its own reserve and contact ledger; abandoned rolls cannot leak.
@@ -155,7 +177,12 @@
     const turn = entity && activeTurns.get(entity); // Only active hallucinated rotation needs its actual combat action timeline.
     const actualS = finite(durationS);
     if (!turn || !(actualS > 0)) return false;
-    turn.remainingS = Math.max(0.001, actualS); // Replaces the .22s fallback with the exact authored windup/strike duration.
+    const now = clock(); // Retiming preserves the already earned portion.
+    const pending = turn.delta * (1 - turnProgress(turn, now));
+    turn.base = dementedYaw(turn, now);
+    turn.delta = pending;
+    turn.start = now;
+    turn.end = now + Math.max(.001, actualS);
     return true;
   }
 
@@ -233,43 +260,12 @@
     return true;
   }
 
-  function update(dt, entity = player()) {
-    const deltaS = Math.max(0, Math.min(0.25, finite(dt))); // A long tab pause must not teleport facing or create false collision ticks.
-    if (!entity || !(deltaS > 0)) return;
-    const state = activeTurns.get(entity);
-    if (state) {
-      const fraction = Math.min(1, deltaS / Math.max(0.001, state.remainingS));
-      const delta = state.remainingRad * fraction; // Linear interpolation distributes each earned degree across the action.
-      state.remainingRad -= delta;
-      state.remainingS = Math.max(0, state.remainingS - deltaS);
-      if (entity === player()) {
-        perceivedYaw.set(entity, finite(perceivedYaw.get(entity)) + delta); // Camera and compositor consume the same perceived steering yaw.
-      } else {
-        perceivedYaw.set(entity, finite(perceivedYaw.get(entity)) + delta); // AI navigation intent is world-space; the shared compositor applies this yaw once.
-        const angle = finite(entity.angle, finite(entity.facing, 0)) + delta;
-        entity.angle = angle;
-        if ('facing' in entity) entity.facing = angle;
-      }
-      if (state.remainingS <= 0.001) activeTurns.delete(entity);
-    }
-    // Perceptual distortion fades smoothly after the hallucination clears;
-    // it never changes or permanently overwrites the player's camera setting.
-    if (!activeTurns.has(entity) && !(finite(rs()?.getAffliction?.(entity, 'dementedStamina')) > 0)) {
-      const currentYaw = finite(perceivedYaw.get(entity));
-      if (Math.abs(currentYaw) > 0.00001) {
-        const nextYaw = currentYaw * Math.exp(-deltaS * 5);
-        if (Math.abs(nextYaw) <= 0.00001) perceivedYaw.delete(entity);
-        else perceivedYaw.set(entity, nextYaw);
-      }
-    }
-    const reversedS = falseBearing.get(entity) || 0; // Decays only on simulated time, never during a tab pause.
-    if (reversedS > deltaS) falseBearing.set(entity, reversedS - deltaS);
-    else if (reversedS) falseBearing.delete(entity);
-    // Physical contacts are now owned by native movement sweeps, never resource ticks.
-  }
-
   function movementRotationRad(entity) {
-    return finite(perceivedYaw.get(entity)) + Math.PI * Math.min(1, (falseBearing.get(entity) || 0) / .2); // Shared compositor rotates player and AI world-space steering; committed attack rays retain their aim.
+    const state = activeTurns.get(entity);
+    const until = falseBearing.get(entity);
+    if (!state && until == null) return 0; // No clock sampling or trigonometry for unaffected actors.
+    const now = clock();
+    return dementedYaw(state, now) + Math.PI * Math.max(0, Math.min(1, ((until ?? now) - now) / .2));
   }
 
   function cameraYawDeg(entity) {
@@ -300,18 +296,17 @@
 
   window.FeyIllusions = Object.freeze({
     EFFECTS, apply, potency, playerSymptoms, ensureBuffProvider,
-    onStaminaSpent, onDodgeStarted, setActionDuration, onDodgeBlocked, onDodgeStep, update,
+    onStaminaSpent, onDementedChanged, onDodgeStarted, setActionDuration, onDodgeBlocked, onDodgeStep,
     dodgeTravelMultiplier: entity => panicRolls.get(entity)?.multiplier || 1, // One-shot movement budget for instant dodges.
     endDodge: entity => panicRolls.delete(entity),
     clearHeldCharge: entity => heldChargeSigns.delete(entity), // Hold owner resets this at each start/release/cancellation.
-    clearRuntime(entity) { activeTurns.delete(entity); perceivedYaw.delete(entity); panicRolls.delete(entity); falseBearing.delete(entity); heldChargeSigns.delete(entity); window.FeyHypedAttacks?.resetActor?.(entity); },
+    clearRuntime(entity) { activeTurns.delete(entity); panicRolls.delete(entity); falseBearing.delete(entity); heldChargeSigns.delete(entity); window.FeyHypedAttacks?.resetActor?.(entity); },
     movementRotationRad, cameraYawDeg,
     isPanickedRolling: entity => !!entity?.dodging && panicRolls.get(entity)?.boosted === true, // Allows game.js to skip obstacle classification during entirely ordinary dodges.
-    hasRuntime: entity => !!entity && (activeTurns.has(entity) || falseBearing.has(entity)
-      || (Math.abs(finite(perceivedYaw.get(entity))) > 0.00001 && !(rs()?.getAffliction?.(entity,'dementedStamina') > 0))), // Used by ResourceSystem.tick to skip unmodified actors.
+    hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock()), // Diagnostic only.
     debugSnapshot: () => ({
       registered, lastEffect, hype: window.FeyHypedAttacks?.debugSnapshot?.() || null,
-      playerTurnRadiansRemaining: activeTurns.get(player())?.remainingRad || 0,
+      playerTurnRadiansRemaining: (() => { const state = activeTurns.get(player()); return state ? state.delta * (1 - turnProgress(state, clock())) : 0; })(),
       cameraMovementYawDeg: cameraYawDeg(player()), // Mobile probe confirms the actual additive gameplay-camera and locomotion basis.
       activePanicRoll: panicRolls.get(player()) ? {
         spent: panicRolls.get(player()).spent, multiplier: panicRolls.get(player()).multiplier,

@@ -500,11 +500,17 @@
   const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
   const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
 
-  function movementIntent(entity, x, y, alreadyRotated = false) {
-    const yaw = alreadyRotated ? 0 : (Number(window.FeyIllusions?.movementRotationRad?.(entity)) || 0); // Shoulder-camera input has already inherited Demented yaw.
-    if (!yaw) return { x, y };
+  let movementClockS = 0; // Advanced once by the native world update; shared by all movement and camera samples.
+  function advanceMovementClock(dt) { if (Number.isFinite(dt) && dt > 0) movementClockS += dt; }
+  function movementClockSeconds() { return movementClockS; }
+  function movementRotationRad(entity) { return Number(window.FeyIllusions?.movementRotationRad?.(entity)) || 0; }
+
+  function movementIntent(entity, x, y, alreadyRotated = false, rotationBaseline) {
+    const yaw = Number.isFinite(rotationBaseline) ? movementRotationRad(entity) - rotationBaseline
+      : alreadyRotated ? 0 : movementRotationRad(entity); // Captured steering receives only subsequent changes.
+    if (Math.abs(yaw) <= 1e-8) return { x, y, rotated: false };
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
-    return { x: x * cos - y * sin, y: x * sin + y * cos };
+    return { x: x * cos - y * sin, y: x * sin + y * cos, rotated: true };
   }
 
   function windblownDirection(entity) {
@@ -535,10 +541,10 @@
   function composeMovement(entity, x, y, options = {}) {
     const mode = options.mode || "walk"; // Used to select the existing scalar mobility budget.
     const scalar = options.scalarApplied ? 1 : movementMultiplier(entity, mode);
-    const intended = movementIntent(entity, Number(x) || 0, Number(y) || 0, options.rotationApplied === true);
+    const intended = movementIntent(entity, Number(x) || 0, Number(y) || 0, options.rotationApplied === true, options.rotationBaseline);
     const baseX = intended.x * scalar, baseY = intended.y * scalar;
     const amount = Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina")));
-    if (!amount || !entity || options.wind === false) return { x: baseX, y: baseY, footingCost: 0, wind: false };
+    if (!amount || !entity || options.wind === false) return { x: baseX, y: baseY, footingCost: 0, wind: false, rotated: intended.rotated };
     const direction = windblownDirection(entity); // Shared world-space wind, never camera-relative.
     const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
     const reference = Math.max(0, Number.isFinite(suppliedReference) ? suppliedReference : Math.hypot(baseX, baseY)); // In the same units as the caller's vector (velocity or displacement).
@@ -549,7 +555,7 @@
     const alignment = Math.max(0, Math.min(1, dot));
     const duration = Math.max(0, Number(options.dt) || 0);
     return { x: baseX + direction.x * strength, y: baseY + direction.y * strength,
-      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, windX: direction.x, windY: direction.y };
+      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y };
   }
 
   // A mounted pair shares one physical trajectory, not two successive moves.
@@ -775,6 +781,7 @@
       const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
       entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
     } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
+    if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === "windblownStamina" && entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // Direct clears, cleansing and expenditure all reset the same runtime state.
@@ -1755,7 +1762,6 @@
     const puked = maybeTriggerPuke(entity, dt, cfg);
 
     enforceCaps(entity);
-    if (window.FeyIllusions?.hasRuntime?.(entity)) window.FeyIllusions.update(dt, entity); // Only live angular interpolation/recovery uses the existing resource tick; panic contacts are movement events.
     const healthDelta = round1(entity.health - healthBeforeTick);
     if (healthDelta) window.dispatchEvent(new CustomEvent('hobunji-resource-change', { detail: { entity, delta: healthDelta, reason: 'resource-tick', immediate: false } }));
     return { puked };
@@ -1884,6 +1890,7 @@
     getProneAttackMultiplier,
     timedDebuffModifier,
     movementMultiplier,
+    advanceMovementClock, movementClockSeconds, movementRotationRad,
     movementIntent,
     composeMovement,
     commitMovement,

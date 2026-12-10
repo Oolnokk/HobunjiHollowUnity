@@ -142,6 +142,7 @@
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
     entity.dodgeT = durationS;
+    entity._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(entity) ?? 0; // Preview already applied yaw.
     entity.dodgeDirX = direction.x;
     entity.dodgeDirY = direction.y;
     entity.invulnUntil = performance.now() + tuning.iframeMs * efficacy;
@@ -197,7 +198,7 @@
     entity.dodgeT = state.remainingS;
     const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(entity, 'dodgeLungeDistance') ?? 1; // Same Heavy distance percentage used when this dodge direction was chosen.
     const dodgeSpeedPxS = tuning.speedPxS * heavyDistanceMul; // Reduced speed over the unchanged dodge duration produces the intended shorter total dodge.
-    const motion = window.ResourceSystem?.composeMovement?.(entity, entity.dodgeDirX * dodgeSpeedPxS * travelDt, entity.dodgeDirY * dodgeSpeedPxS * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: dodgeSpeedPxS * travelDt, dt: travelDt });
+    const motion = window.ResourceSystem?.composeMovement?.(entity, entity.dodgeDirX * dodgeSpeedPxS * travelDt, entity.dodgeDirY * dodgeSpeedPxS * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: entity._dodgeRotationBaseline, reference: dodgeSpeedPxS * travelDt, dt: travelDt });
     const dx = motion?.x ?? entity.dodgeDirX * dodgeSpeedPxS * travelDt, dy = motion?.y ?? entity.dodgeDirY * dodgeSpeedPxS * travelDt;
     const desiredX = entity.x + dx, desiredY = entity.y + dy;
     const swept = deps.sweptMove(entity.x, entity.y, desiredX, desiredY, (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32));
