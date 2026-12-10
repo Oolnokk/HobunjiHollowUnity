@@ -14,7 +14,7 @@
   }
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('sprite-pixel-worker.js?v=20261208petLatency2',document.currentScript.src).href : null;
+    ? new URL('sprite-pixel-worker.js?v=20261210sw01d1',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let worker=null, workerDisabled=false, nextId=0;
   const canvasQueue=[]; // Unstarted raster jobs; a running job is never interrupted.
