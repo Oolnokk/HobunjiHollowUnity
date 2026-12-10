@@ -99,12 +99,13 @@
     const ink=new Uint8Array(n),distance=new Uint16Array(n).fill(UNREACHED),queue=new Int32Array(n);
     const seams=new Uint8Array(n); // 0 = not a join; 1..SEAM_WIDTH = depth from unoutlined boundary.
     const rings=new Uint32Array(MAX_RADIUS+1); // Whole-ring populations select a stable default radius.
-    let tail=0,opaque=0,seamCount=0;
+    let tail=0,opaque=0,materialCount=0,seamCount=0;
     for(let i=0;i<n;i++){
       if(alpha[i]>ALPHA_THRESHOLD)opaque++;
       if(alpha[i]===0)continue; // Transparent RGB is meaningless; retain dark antialias pixels.
       const p=i*4,r=rgba[p],g=rgba[p+1],b=rgba[p+2];
       if(Math.max(r,g,b)+Math.min(r,g,b)<=INK_LIGHTNESS_MAX*510)ink[i]=1;
+      else if(alpha[i]>=OPAQUE_THRESHOLD)materialCount++;
     }
     function neighbors(i,visit){
       const x=i%width;
@@ -148,29 +149,36 @@
       const i=queue[head];seamStep=seams[i]+1;
       if(seamStep<=SEAM_WIDTH)neighbors(i,visitSeam);
     }
-    // Reset the scratch queue, seed only ink touching full transparency.
+    // Identify exterior-connected ink, not interior decoration. The outline
+    // is classified separately from the slider's actual color-space origin.
+    const outline=new Uint8Array(n);
     tail=0;
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
       const i=y*width+x;
-      if(ink[i]&&boundary(i,x,y,true)){distance[i]=0;queue[tail++]=i;}
+      if(ink[i]&&boundary(i,x,y,true)){outline[i]=1;queue[tail++]=i;}
     }
-    const seedCount=tail; // Includes antialiased dark edge pixels, even below the visible-alpha cutoff.
-    // A bounded inward pass over contiguous dark ink (including antialias)
-    // reaches the inner side of the thick Mao'ao outlines. It cannot jump
-    // across colored pixels or consume arbitrarily long internal lines.
     let inkHead=0;
     function visitInk(i){
-      if(!ink[i]||distance[i]!==UNREACHED)return;
-      distance[i]=0;queue[tail++]=i;
+      if(!ink[i]||outline[i])return;
+      outline[i]=1;queue[tail++]=i;
     }
     for(let depth=0;depth<INK_DEPTH;depth++){
       const end=tail;
       while(inkHead<end)neighbors(queue[inkHead++],visitInk);
       if(end===tail)break;
     }
-    // Count only visible pixels for the same denominator used by the hardness display.
-    for(let i=0;i<tail;i++)if(alpha[queue[i]]>ALPHA_THRESHOLD)rings[0]++;
-    let next=0; // Reused by the material flood's neighbor visitor.
+    // The actual origin is the colored side of the inner ink contour.
+    // First ring = one native pixel of colored material, not one pixel of ink.
+    tail=0;
+    let touchesOutline=false;
+    function checkOutline(i){if(outline[i])touchesOutline=true;}
+    for(let i=0;i<n;i++){
+      if(alpha[i]<OPAQUE_THRESHOLD||ink[i]||seams[i])continue;
+      touchesOutline=false;neighbors(i,checkOutline);
+      if(touchesOutline){distance[i]=1;queue[tail++]=i;rings[1]++;}
+    }
+    const seedCount=tail;
+    let next=0;
     function visitMaterial(i){
       if(distance[i]!==UNREACHED||seams[i]||ink[i]||alpha[i]<OPAQUE_THRESHOLD)return;
       distance[i]=next;queue[tail++]=i;rings[next]++;
@@ -179,12 +187,35 @@
       const i=queue[head];next=distance[i]+1;
       if(next<=MAX_RADIUS)neighbors(i,visitMaterial);
     }
-    return {alpha,distance,rings,opaque,seedCount,seams,seamCount};
+    // Assign each outline pixel to its nearest inner-contour owner. Rigid
+    // attachment/interior owners are queued first to win equal-distance ties.
+    // Only ink attached to an active colored ring moves; ink never moves alone.
+    const owners=new Uint8Array(n); // 1 = rigid owner, 2 = flexible owner.
+    tail=0;
+    let owner=0;
+    function visitOwner(i){
+      if(!outline[i]||owners[i])return;
+      owners[i]=owner;queue[tail++]=i;
+    }
+    for(const wanted of [1,2]){
+      owner=wanted;
+      for(let i=0;i<n;i++){
+        if(alpha[i]<OPAQUE_THRESHOLD||ink[i])continue;
+        if((distance[i]===1?2:1)===wanted)neighbors(i,visitOwner);
+      }
+    }
+    for(let head=0;head<tail;head++){
+      const i=queue[head];owner=owners[i];
+      if(owner===2)distance[i]=1;
+      neighbors(i,visitOwner);
+    }
+    return {alpha,distance,rings,opaque,materialCount,ink,seedCount,seams,seamCount};
   }
   function resolveRadius(record,prepared){
     if(record.radius!==null)return radius(record.radius);
     if(record.hardness===100||!prepared.seedCount)return -1; // -1 means no automatic soft origin.
-    const target=prepared.opaque*(1-(record.hardness||95)/100);
+    // Hardness measures non-ink material. Attached ink follows it without spending the softness budget.
+    const target=prepared.materialCount*(1-(record.hardness||95)/100);
     let best=0,count=prepared.rings[0],error=Math.abs(count-target);
     for(let r=1;r<=MAX_RADIUS;r++){
       if(!prepared.rings[r])break;

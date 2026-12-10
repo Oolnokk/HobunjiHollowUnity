@@ -45,7 +45,10 @@ function mount(options){
     if(record.automatic){const r=API.resolveRadius(record,current.prepared);range.value=String(Math.max(0,r));rangeValue.textContent=r<0?'No soft origin':r+' px';}
     let rigid=0,visible=0;for(let i=0;i<mask.length;i++){if(alpha[i]>API.ALPHA_THRESHOLD)visible++;if(mask[i])rigid++;}
     const hardness=visible?(100*rigid/visible).toFixed(1):'—';
-    $('windMaskCount').textContent=hardness+'% rigid · '+rigid+'/'+visible+' visible pixels · '+(current.prepared?.seedCount??0)+' ink origins · '+(current.prepared?.seamCount??0)+' join pixels'+(record.radius===null?' · default '+record.hardness+'%':' · custom radius');
+    let materialRigid=0,materialCount=0;
+    if(current.prepared)for(let i=0;i<mask.length;i++)if(alpha[i]>=API.OPAQUE_THRESHOLD&&!current.prepared.ink[i]){materialCount++;if(mask[i])materialRigid++;}
+    const materialHardness=materialCount?(100*materialRigid/materialCount).toFixed(1):'—';
+    $('windMaskCount').textContent=materialHardness+'% material rigid · '+hardness+'% total rigid (including ink) · '+(current.prepared?.seedCount??0)+' inner-contour origins · '+(current.prepared?.seamCount??0)+' join pixels'+(record.radius===null?' · default '+record.hardness+'%':' · custom radius');
     if(sim?.isEnabled())sim.setSource(image,mask);
     if(!overlay.checked)return;
     const tint=current.tint; // Reuse the overlay buffer instead of allocating an RGBA array on each brush movement.

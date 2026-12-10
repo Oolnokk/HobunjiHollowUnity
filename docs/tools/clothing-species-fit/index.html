@@ -219,7 +219,7 @@
       <section data-fit-tabs="wind" id="windMaskSection">
         <details id="windMaskDetails">
           <summary><b>Wind rigidity masks</b></summary>
-          <div class="small">Automatic softness starts at near-black outlines, grows inward through nearly opaque non-ink material, and stops at unoutlined attachment edges. The first three pixels of those joins stay rigid at any reach. Body and cloth target 95% rigidity; hats and metal default to 100%. Manual paint remains independent.</div>
+          <div class="small">Softness starts on the colored side of the black outline, follows the inner contour, and carries its attached ink along. Unoutlined joins stay rigid for three pixels. The default 95% target measures colored material, not outline thickness. Hats and metal default to 100%. Manual paint remains independent.</div>
           <div class="field"><label for="windMaskSprite">Sprite layer</label><select id="windMaskSprite"></select></div>
           <div class="row"><label><input id="windMaskAutomatic" type="checkbox" checked> Automatic ink-based mask</label><label><input id="windMaskOverlay" type="checkbox" checked> Show mask</label></div>
           <div class="field"><label for="windMaskRadius">Soft edge reach <span id="windMaskRadiusValue">4 px</span></label><input id="windMaskRadius" type="range" min="0" max="128" step="1" value="4"></div>
@@ -332,10 +332,10 @@ setTimeout(()=>{
   }
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
-<script src="../../js/portrait-wind-mask.js?v=20261210windArmInk"></script>
+<script src="../../js/portrait-wind-mask.js?v=20261210innerWindContour"></script>
 <script src="../../js/portrait-wind-shader.js?v=20261210inkMask"></script>
 <script src="wind-simulation-preview.js?v=20261210portraitWind1"></script>
-<script src="wind-mask-editor.js?v=20261210windArmInk"></script>
+<script src="wind-mask-editor.js?v=20261210innerWindContour"></script>
 <script src="workspace-tabs.js?v=20261210workspaceTabs2"></script>
 <script src="loader.js?v=20261210workspaceTabs2" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>

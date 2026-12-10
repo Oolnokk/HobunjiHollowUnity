@@ -10,20 +10,20 @@ pixel(3,8,25,30,35); // Near-black inner outline, connected to the actual bounda
 pixel(7,8,12,15,18); // Unrelated interior black mark.
 pixel(8,8,156,209,159,200); // Translucent material is ineligible.
 const P=M.prepareAutomatic(rgba,w,h);
-assert.equal(P.seedCount,26);
-assert.equal(P.distance[8*w+2],0);
-assert.equal(P.distance[8*w+3],0);
+assert(P.seedCount>0);
+assert.equal(P.distance[8*w+2],1);
+assert.equal(P.distance[8*w+3],1);
 assert.equal(P.distance[8*w+4],1);
 assert.equal(P.distance[8*w+5],2);
 assert.equal(P.distance[8*w+7],65535);
 assert.equal(P.distance[8*w+8],65535);
 const record={...M.defaultRecord(w,h),radius:0};
 const first=M.buildMask(rgba,w,h,record,P);
-assert.equal(first[8*w+2],0);assert.equal(first[8*w+3],0);assert.equal(first[8*w+4],255);
+assert.equal(first[8*w+2],255);assert.equal(first[8*w+3],255);assert.equal(first[8*w+4],255);
 assert.equal(first[0],0);
 record.radius=2;
 const second=M.buildMask(rgba,w,h,record,P);
-assert.equal(second[8*w+4],0);assert.equal(second[8*w+5],0);assert.equal(second[8*w+10],0);assert.equal(second[8*w+7],255);assert.equal(second[8*w+8],255);
+assert.equal(second[8*w+2],0);assert.equal(second[8*w+3],0);assert.equal(second[8*w+4],0);assert.equal(second[8*w+5],0);assert.equal(second[8*w+10],0);assert.equal(second[8*w+7],255);assert.equal(second[8*w+8],255);
 for(const r of [0,1,2,128]){
  record.radius=r;const mask=M.buildMask(rgba,w,h,record,P);
  for(const y of [1,2,3,13,14,15])for(const x of [6,7,8])assert.equal(mask[y*w+x],255,'attachment remains fixed at every reach');
@@ -59,8 +59,8 @@ for(let y=1;y<=20;y++)for(let x=1;x<=20;x++)data.set([120,80,60,255],(y*n+x)*4);
 for(let y=7;y<=14;y++)data.set([0,0,0,255],(y*n+1)*4);
 const prep=M.prepareAutomatic(data,n,n),def=M.defaultRecord(n,n);
 const mask=M.buildMask(data,n,n,def,prep);
-let count=0;for(const v of mask)if(v)count++;
-const expected=400*.95;assert(Math.abs(count-expected)<=5,'default selects the nearest full expansion ring');
+let count=0;for(let i=0;i<mask.length;i++)if(mask[i]&&!prep.ink[i])count++;
+const expected=prep.materialCount*.95;assert(Math.abs(count-expected)<=5,'default selects the nearest full material ring');
 const noInk=new Uint8ClampedArray(3*3*4);
 for(let i=0;i<9;i++)noInk.set([200,120,60,255],i*4);
 assert.equal(M.prepareAutomatic(noInk,3,3).seedCount,0);
@@ -99,7 +99,8 @@ for(let y=7;y<23;y++){
 for(let x=4;x<20;x++){ap(x,2,153,191,153,32);ap(x,27,153,191,153,32);}
 const at=M.prepareAutomatic(arm,aw,ah);
 assert(at.seedCount>0);
-assert.equal(at.distance[15*aw+7],0);
+assert.equal(at.distance[15*aw+7],1);
+assert.equal(at.distance[15*aw+3],1); // Whole outline cross-section follows the inner contour.
 assert.equal(at.distance[15*aw+8],1);
 assert.equal(at.distance[15*aw+15],1);
 const am=M.buildMask(arm,aw,ah,{...M.defaultRecord(aw,ah),radius:128},at);
