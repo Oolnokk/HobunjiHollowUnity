@@ -730,7 +730,7 @@
     const field = part === 'exterior' ? 'outdoorPuzzleDifficulty' : 'puzzleDifficulty'; // Separate locks for independent exterior and interior challenges.
     if (Number.isInteger(state[field]) && state[field] >= 1 && state[field] <= 5) return state[field];
     state[field] = window.EnemyTierProgression.rollPuzzleDifficulty(() => safeRoll);
-    persistState(true); // Snapshot now, coalesce the actual save outside the generation frame.
+    persistState(true, profile.signature); // Snapshot just this changed site, avoiding repeated full cave-state clones while preloading portals.
     return state[field];
   }
 
@@ -794,6 +794,8 @@
       plate:before.has(tileKey(puzzle.col,puzzle.row-2)),
       leftFixture:before.has(tileKey(puzzle.col-3,puzzle.row+1)),
       rightFixture:before.has(tileKey(puzzle.col+3,puzzle.row+1)),
+      extraFixturesReachable:puzzle.kind!=='fireSconces'||(puzzle.sconceCount||2)<3||
+        (before.has(tileKey(puzzle.col-3,puzzle.row))&&((puzzle.sconceCount||2)<4||before.has(tileKey(puzzle.col+3,puzzle.row)))), // Additional side-aisle targets use the same closed-gate reachability check.
       treasureLocked:!before.has(chestKey),
       treasureReachable:after.has(chestKey),
       suppliesReachable:charges.every(charge=>before.has(tileKey(charge.col,charge.row))),
@@ -1671,6 +1673,7 @@
       const rockKeys=new Set((mapData.oreRocks||[]).map(rock=>tileKey(rock.col,rock.row))); // Avoid pre-existing cave ore.
       const supplyCandidates=[
         {col:chamber.col-2,row:chamber.row-2},{col:chamber.col+2,row:chamber.row-2},
+        {col:chamber.col-2,row:chamber.row-4},{col:chamber.col+2,row:chamber.row-4}, // Four spaced supply positions, all on the entrance side and clear of the sconces.
         {col:chamber.col-2,row:chamber.row-1},{col:chamber.col+2,row:chamber.row-1},
         {col:chamber.col-1,row:chamber.row-3},{col:chamber.col+1,row:chamber.row-3},
         ...sortTilesByDistance(freeChargeTiles,chamber.col,chamber.row,false),
@@ -1685,9 +1688,10 @@
           col:tile.col,row:tile.row,kind:'flameShattercask',guaranteed:true});
         blockedKeys.add(key); // Occupies actual cave floor; never spawned within a wall or cave exit.
       }
-      chamber.sconceCount = Math.max(2, Math.min(chamber.sconceCount || 2, plan.shattercasks.length)); // Never demand extra targets without accessible charges.
-      if(plan.shattercasks.length<2)window.__farmLog?.(
-        '[puzzle-cave] not enough clear floor for both flame charges; crafted Fire Flasks remain usable','warn');
+      if(plan.shattercasks.length<2){
+        chamber.kind='cavePressurePlate';chamber.sconceCount=0; // A player with no fire items must still be able to finish this cave.
+        window.__farmLog?.('[puzzle-cave] insufficient reachable flame supplies; using pressure plate','warn');
+      } else chamber.sconceCount = Math.min(chamber.sconceCount || 2, plan.shattercasks.length); // Match actual usable supplies, never demand more targets.
     }
     if (contents!==TYPES.PUZZLE_CAVE && (profile.inhabitant === TYPES.BANDIT_HIDEOUT || rng()<.38) && freeChargeTiles.length) {
       const tile = freeChargeTiles[Math.floor(rng()*freeChargeTiles.length)];
@@ -1800,17 +1804,20 @@
     }
   }
 
-  function persistState(deferWorldSave = false) {
+  function persistState(deferWorldSave = false, changedSignature = null) {
     ensureStateLoaded();
     if (!stateIdentity || stateIdentity.startsWith('session|')) return;
-    savedCaveState = { version: CAVE_SAVE_VERSION, identity: stateIdentity, sites: clone(Object.fromEntries(runtimeStateBySignature)) };
+    if (changedSignature && savedCaveState?.identity === stateIdentity && savedCaveState.version === CAVE_SAVE_VERSION) {
+      savedCaveState.sites[changedSignature] = clone(runtimeStateBySignature.get(changedSignature)); // New difficulty records are independent; normal state mutations still snapshot the complete map.
+    } else savedCaveState = { version: CAVE_SAVE_VERSION, identity: stateIdentity, sites: clone(Object.fromEntries(runtimeStateBySignature)) };
     if (!deferWorldSave) { saveCaveStateToWorld(); return; }
     if (deferredSaveQueued) return;
     deferredSaveQueued = true;
     const generation = deferredSaveGeneration; // Used to reject a queued callback when a different world is restored.
     const flush = () => {
+      if (generation !== deferredSaveGeneration) return; // An obsolete callback cannot clear another world's queued save.
       deferredSaveQueued = false;
-      if (generation === deferredSaveGeneration) saveCaveStateToWorld();
+      saveCaveStateToWorld();
     };
     // Save the small cave-state snapshot now, but serialize the whole world
     // only during browser idle time so harvesting never blocks the pickup frame.
