@@ -419,3 +419,23 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
   assert.equal(api.arrivalStatus(area,102).status,'partial');
   api.destroyZone(area);api.setResidencyMode('streamed');
 }
+
+{
+  // URL overrides are session-local, validated, and take precedence over stored settings.
+  const source=fs.readFileSync('docs/js/wilderness-chunks.js','utf8');
+  for(const [search,stored,expected] of [
+    ['?residency=prebuilt','streamed','prebuilt'],
+    ['?renderer=webgpu&residency=gpu','prebuilt','gpu'],
+    ['?residency=streamed','gpu','streamed'],
+    ['?residency=invalid','prebuilt','prebuilt'],
+    ['','gpu','gpu'],
+    ['?residency=invalid',null,'streamed']
+  ]){
+    let writes=0;
+    const launch={...context,URLSearchParams,location:{search},localStorage:{getItem:()=>stored,setItem:()=>writes++}};
+    launch.window=launch;vm.createContext(launch);vm.runInContext(source,launch);
+    assert.equal(launch.WildernessChunks.snapshot().requestedResidency,expected);
+    assert.equal(writes,0,'launch link must not overwrite saved preference');
+  }
+  console.log('PASS launch URL residency overrides');
+}
