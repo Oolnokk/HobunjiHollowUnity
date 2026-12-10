@@ -452,17 +452,21 @@ const priorCancel = context.Combat.cancelAllStaged;
 const priorRagdoll = context.ImpactRagdollPlayback;
 const priorKnockdown = context.HobunjiKnockdown;
 context.Combat.cancelAllStaged = () => gustOrder.push('cancel');
-context.ImpactRagdollPlayback = { trigger: bank => gustOrder.push(bank) };
+const classifyGustDirection = new Function(extractGustSource(gameSource, 'function hitDirectionRelativeToFacing(', '// Splits an incoming hit') + '\nreturn hitDirectionRelativeToFacing;')(); // Real hit-pole classifier; front/back are named for the source, not the fall.
+assert.equal(classifyGustDirection(0, 0, 0), 'front', 'ordinary source-less knockdown keeps its old direction');
+context.ImpactRagdollPlayback = { trigger: (bank, direction) => gustOrder.push(bank + ':' + direction) };
 context.HobunjiKnockdown = { enter: new Function('window', 'player', 'beginProneAirFall', 'startProneThrow', 'hitDirectionRelativeToFacing',
   'let _nestHoldT = 0;\n' +
   extractGustSource(gameSource, 'function enterPronePose(', '// Normal 0-Footing hits') +
   extractGustSource(gameSource, 'function enterTimedKnockdown(', 'window.HobunjiKnockdown =') +
   '\nreturn enterTimedKnockdown;'
-)(context, player, () => false, () => gustOrder.push('throw'), () => 'front') };
+)(context, player, () => false, (_actor, _isPlayer, _facing, direction) => gustOrder.push('throw:' + direction), classifyGustDirection) };
 const fireGustStrike = new Function('window', 'deps',
   extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
 )(context, context.Combat.deps);
 Object.assign(player, { lunging: true, lungeT: .2, lungeHopCurrent: .1, lungeFlightWorldY: 0, lungeHitTest: {}, midairLungeWindowUntilMs: 2000, _lungeHitConfirmEligibleUntilMs: 2000 });
+const priorGustFacing = player.angle; // Restore facing after the directional regression so later tests retain their original setup.
+player.angle = Math.PI * 0.73; // Non-cardinal world bearing: the fall must be forward relative to the wielder.
 const action = { attackContext: proneCtx, onStrike() {
   assert.equal(ES.beginLivingGustImpact(proneCtx), true);
   assert.equal(player.footing, 0);
@@ -487,7 +491,8 @@ assert.equal(player._temporaryKnockdownProne, false, 'self-toppling requires gen
 assert.equal(player.lunging, false, 'grounded lunge cannot resume after recovery');
 for (const field of ['lungeT','lungeHopCurrent','midairLungeWindowUntilMs','_lungeHitConfirmEligibleUntilMs']) assert.equal(player[field], 0, field + ' retired');
 assert.equal(player.lungeHitTest, null);
-same(gustOrder, ['strike', 'throw', 'cancel', 'breakThrow'], 'impact precedes the self-knockdown and interruption');
+same(gustOrder, ['strike', 'throw:back', 'cancel', 'breakThrow:back'], 'impact precedes the forward self-knockdown and interruption');
+player.angle = priorGustFacing;
 assert.equal(ES.finishLivingGustImpact(proneCtx), false, 'duplicate completion cannot replay the fall');
 assert.match(log(), /Living Gust prone bonus ×3/);
 assert.match(log(), /Living Gust self-knockdown: prone/);
@@ -514,6 +519,7 @@ assert.equal(player.prone, false);
 const missStage = stageFactory({ attackContext: missedGust, onStrike() { assert.equal(ES.beginLivingGustImpact(missedGust), true); } });
 assert.equal(missStage.strikeFired, true);
 assert.equal(player.prone, true, 'a miss still topples the wielder');
+assert.equal(gustOrder.at(-1), 'breakThrow:back', 'a missed strike still uses the forward-fall clip');
 assert.equal(player.footing, 0);
 context.Combat.cancelAllStaged = priorCancel;
 context.ImpactRagdollPlayback = priorRagdoll;
