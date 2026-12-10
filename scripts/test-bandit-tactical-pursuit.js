@@ -185,6 +185,10 @@ assert.equal(carrier._banditTactic,'demolitionist-delivery');
 const deliveryX=carrier.x; // Once in range, the encounter owns planting rather than the ordinary melee AI.
 updateMelee(carrier,.1,deliveryTarget,0);
 assert.equal(carrier.x,deliveryX);
+carrier.x=0;carrier.prone=true;
+updateMelee(carrier,.1,deliveryTarget,660);
+assert.equal(carrier.x,0,'a knocked-down carrier cannot advance');
+carrier.prone=false;
 assert.equal(quickFires+comboFires,0,'delivery never attacks the statue proxy');
 hasSlot=true;
 meleeMoves.length=0;

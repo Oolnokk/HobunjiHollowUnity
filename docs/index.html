@@ -296,7 +296,7 @@
   <script src="js/game-feel.js?v=20261129h013ebd8"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261130lockOnSet1"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261114posobj1754"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
-  <script src="js/furniture-puzzle-runtime.js?v=20261129jailAudit2"></script>
+  <script src="js/furniture-puzzle-runtime.js?v=20261210pedestalAudit2"></script>
   <script src="js/interior-door-tiles.js?v=20261207jailOwnerAudit2"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
@@ -636,7 +636,7 @@
   <script src="js/dev-ruin-single-room-trial.js?v=20261122airrope2"></script> <!-- One-room developer puzzle chooser and normal-plan weighted odds. -->
   <script src="js/dev-ruin-find-blocks.js?v=20261130spikeDepth1"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
   <script src="js/ruin-shaft-corridor.js?v=20261104directVestibule1"></script>
-  <script src="js/ruin-layer-defense.js?v=20261210pedestalPressure1"></script>
+  <script src="js/ruin-layer-defense.js?v=20261210pedestalAudit2"></script>
   <!-- Timed melodies, ruin challenges, V50 floors, shaft connections and checkpoint travel. Edit js/bootstrap/classic-groups/ruin-puzzles.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="ruin-puzzles"></script> <!-- Automatically lit white shaft and checkpoint braziers; teleports through the shared action claims. -->
   <!-- Wilderness fog-of-war, discovered-locale tracking, and map rendering
@@ -942,7 +942,7 @@
   <script src="js/targetables.js?v=1"></script>
   <script src="js/shattercasks.js?v=20261210sw03a1"></script>
   <script src="js/crate-piles.js?v=20261202consolidation1"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261207quickFinish10"></script>
+  <script src="js/hronal-witch-bombs.js?v=20261210pedestalAudit2"></script>
   <script src="js/pingdort-flocks.js?v=20261207quickFinish10"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
@@ -956,8 +956,8 @@
   <script src="js/ruin-solver.js?v=20261210pedestalPressure1"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
   <script src="js/room-plan.js?v=1"></script>
   <script src="js/ruin-composer.js?v=20261210pedestalPressure1"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
-  <script src="js/ruin-encounters.js?v=20261203h068b8a1"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
-  <script src="js/ruin-composer-playable.js?v=20261210pedestalPressure1"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
+  <script src="js/ruin-encounters.js?v=20261210pedestalAudit2"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
+  <script src="js/ruin-composer-playable.js?v=20261210pedestalAudit2"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261122keyghostAudit2"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261122keyghostAudit2"></script>
   <script src="js/dungeon-fire.js?v=20261128kanthicTorchesCeilings1"></script>

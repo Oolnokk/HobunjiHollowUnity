@@ -147,7 +147,7 @@
         if (group.userData?.furniturePuzzle) {
           const puzzleOverride = record.piece==='plinth' ? {channel:'Trial-Plinth-'+record.id,completionChannel:'Trial-Done-'+record.id,motion:{...(group.userData.furniturePuzzle.motion||{}),durationSeconds:record.params.pressSeconds}}
             :record.piece==='bombDispenser'?{channel:'Trial-Bomb-'+record.id}:undefined; // Keeps this room's signals isolated from native V50 mechanisms.
-          if (!P.registerNode(mapId,{id:record.id,key:record.key,puzzle:puzzleOverride},group,{
+          if (!P.registerNode(mapId,{id:record.id,key:record.key,puzzle:puzzleOverride,encounterDrivenPress:record.piece==='plinth'},group,{
             setBlocked:(_puzzleRecord,blocked)=>{if(record.piece==='crackedPillar')setPieceBlocked(record,blocked);},
           })) throw new Error('Could not register authored mechanism: '+record.id);
         }

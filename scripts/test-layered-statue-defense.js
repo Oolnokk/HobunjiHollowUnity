@@ -55,6 +55,7 @@ function harness(id,overrides={}){
       assert.equal(mapId,'map_i_dev_random_ruin');
       nodes.set(record.id,group);
       group.userData.__puzzleOverride=record.puzzle;
+       group.userData.__encounterDrivenPress=record.encounterDrivenPress;
       return true;
     },
     getNode:(mapId,name)=>nodes.get(name)||null,
@@ -107,6 +108,7 @@ async function flush(){
     'the skeleton fight, not unrelated statue dispensers, opts into the carved Ghost Army soldier');
   assert.equal(one.nodes.get(rec.plinthId).userData.__puzzleOverride.motion.durationSeconds,Defense.PRESS_SECONDS,
     'authored plinth and combat waves use the exact same 60-second objective clock');
+  assert.equal(one.nodes.get(rec.plinthId).userData.__encounterDrivenPress,true,'native plinth opts into the encounter clock');
   assert.equal(one.encounters.length,1,'one real combat encounter per defence chamber');
   const combat=one.encounters[0];
   assert.equal(combat.objective.plinthId,rec.plinthId);

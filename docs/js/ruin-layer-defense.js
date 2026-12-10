@@ -132,7 +132,7 @@
               channel:'Layer-Statue-'+id,completionChannel:'Layer-Statue-Done-'+id,
               motion:{...(inherited.motion||{}),durationSeconds:PRESS_SECONDS},
             }:undefined;
-            if(!puzzles.registerNode(mapId,{id:uid,key:entry.key,puzzle:override},node))
+            if(!puzzles.registerNode(mapId,{id:uid,key:entry.key,puzzle:override,encounterDrivenPress:entry.piece==='plinth'},node))
               throw new Error('Could not register authored '+entry.piece+' instance '+uid);
             placedIds.push(uid);
           }

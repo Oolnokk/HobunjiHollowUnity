@@ -2717,6 +2717,18 @@
     const def = c.def, loadout = def.banditAbilityLoadout;
     _updateBanditLookAtTarget(c, dt, targetPlayer);
     const towardAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
+    // Bomb delivery bypasses ranged, melee, retreat and standoff decisions, not the shared movement/collision owner.
+    if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
+      releaseBanditApproach(c);
+      const plantRange = (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4) * deps.TILE; // Existing planting threshold.
+      const speed = (window.RuinSolver?.ENEMY?.demolitionistSpeed ?? 4.5) * deps.TILE; // Running pace in the actual tile scale.
+      const canAdvance = !c.prone && !(c.knockbackT > 0) && !c.dodging && !c._enemyDodge && !window.Combat?.isStaggered?.(c); // Player interruptions still stop the carrier.
+      const moving = canAdvance && distToPlayer > plantRange
+        ? deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, speed, dt) : false;
+      if (!moving) c.vx = c.vy = 0;
+      c._banditTactic = 'demolitionist-delivery';
+      return { aimAngle: towardAngle, moving };
+    }
     if (c.mineWyrmWitchType) {
       let witchApi = ghoulWyrmApiByActor.get(c); // Stable callback reused for this witch; ordinary humanoids do not allocate spell state per frame.
       if (!witchApi) {
@@ -2800,17 +2812,6 @@
         moving = deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, def.chaseSpeed, dt); // A retreating opponent cannot strand a ready charge out of range.
       }
       c._banditTactic = prep.t >= prep.duration ? 'charged-ready' : 'charging';
-      return { aimAngle: towardAngle, moving };
-    }
-    // A ruin bomb carrier is transporting a burden, not duelling the statue.
-    // Use the shared collision/status-aware mover directly, without melee slots, standoff rings or staged swings.
-    if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
-      releaseBanditApproach(c);
-      const plantRange = (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4) * deps.TILE; // Stop within the encounter's existing bomb planting range.
-      const speed = (window.RuinSolver?.ENEMY?.demolitionistSpeed ?? 4.5) * deps.TILE; // Tile-scaled running pace, shared with the ruin solver's tuning.
-      const moving = !c.prone && distToPlayer > plantRange
-        ? deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, speed, dt) : false;
-      c._banditTactic = 'demolitionist-delivery'; // Existing mobile combat diagnostics expose the objective pursuit.
       return { aimAngle: towardAngle, moving };
     }
     // A fight the player is not part of only has to look like combat:
