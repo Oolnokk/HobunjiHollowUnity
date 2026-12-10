@@ -737,6 +737,7 @@
       col: Number(object.col),
       row: Number(object.row),
       rotY: Number(object.rot ?? object.rotY) || 0,
+      ...(object.groundContact === true ? { groundContact: true } : {}), // Opt-in floor seating survives locale synthesis.
     }));
 
     return {
