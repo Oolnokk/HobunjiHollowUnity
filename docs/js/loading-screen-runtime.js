@@ -766,7 +766,11 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
-        setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
+        if(residencyPending){
+          const fraction=residency?.total?Math.min(1,residency.loaded/residency.total):0; // Actual completed chunks; GPU warmup retains the final progress band.
+          const gpuFraction=residency?.gpuGeometryTotal?Math.min(1,(residency.gpuGeometryCount+residency.gpuSkipped)/residency.gpuGeometryTotal):0;
+          setProgress(84+10*fraction+4*gpuFraction,'preparing-static-residency');
+        }else setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
         if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
         if(residencyPending){
@@ -1154,6 +1158,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       return () => hiddenListeners.delete(listener);
     }, // Completed-loading event for HUD arrivals, rather than a guessed delay.
     coversWorld,
+    isVisible:()=>state.visible, // Existing consumers need the actual overlay state, including non-area loaders.
     areaPreparationGeneration,
     areaDestinationReady: generation => generation === areaPreparationGeneration() && generation !== 0 && state.destinationReady,
     markAreaPrepared,
