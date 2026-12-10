@@ -939,12 +939,12 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
   const parent = { updateWorldMatrix() {}, worldToLocal(p) { return p.set((p.z-30)/2,(p.y-20)/3,-(p.x-10)/2); } };
   const rig = { parent, avatarRoot:root, speciesId:'fixture', gender:'male', group:{getObjectByName(){return null;}} };
   const profile = { anchors:{ leftHandShoulder:{position:{x:.2,y:.7,z:0}}, rightHandShoulder:{position:{x:-.2,y:.7,z:0}} } };
-  let calls=0, factories=0, direct=0, mirror=false, pose=0, profileReads=0;
+  let calls=0, factories=0, direct=0, mirror=true, pose=0, profileReads=0; // Production defaults to flipped portrait textures.
   const host = {
     ProceduralHandAttachments:{attach(){return rig;}},
     HOBUNJI_ATTACHMENT_RIG_PROFILES:{characters:{'fixture::male':profile}},
     HobunjiCharacterPortraitAnchorSpace:{metricsForAvatarRoot(){return {};},resolveAnchor(p,name){profileReads++;return p.anchors[name].position;}},
-    PNGPlaneAvatar:{resolveSkinnedPixelWorldPosition(_root,pixel,out){direct++;return out.set(10+pixel.x,20+pixel.y,30);}},
+    PNGPlaneAvatar:{getPortraitsFlipped:()=>mirror,resolveSkinnedPixelWorldPosition(_root,pixel,out){direct++;const x=mirror?200-pixel.x:pixel.x;return out.set(10+x/10,20+pixel.y/10,30+pose+x/20);}},
     ShoulderPetAttachmentRuntime:{createPerchSampler(){factories++;return (owner,pixel,out)=>{
       assert.equal(owner,root);
       calls++;
@@ -970,15 +970,18 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
   rig.shoulderPositionLocal('left',out);near(out.x,3.75);near(out.y,5);near(out.z,-7.5);
   rig.shoulderPositionLocal('right',out);near(out.x,1.25);near(out.y,5);near(out.z,-2.5);
   assert.equal(profileReads,readCount+2,'reach queries resolve the same instance portrait binding as hand placement');
-  pose=4;mirror=true;
-  rig.shoulderPositionLocal('left',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
-  assert.equal(calls,3);
+  pose=4;mirror=false;
+  rig.shoulderPositionLocal('left',out);near(out.x,5.75);near(out.y,5);near(out.z,-7.5);
+  rig.shoulderPositionLocal('right',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
+  assert.equal(calls,4);
   assert.equal(factories,2,'one cached skin sampler per independently authored shoulder');
   assert.equal(direct,0,'prefer the existing compiled shoulder-pet sampler');
   // Non-uniform age width changes must retain the same source pixel.
   root.userData.childBodyAxes={width:1.5,height:1};
   root.userData.portraitModelWidth=1.2;
-  rig.shoulderPositionLocal('left',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
+  mirror=true;
+  rig.shoulderPositionLocal('left',out);near(out.x,5.75);near(out.y,5);near(out.z,-7.5);
+  rig.shoulderPositionLocal('right',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
   // Explicit depth-authoring and rigid portraits keep the old fallback.
   root.userData.hobunjiSpine=null;
   profile.anchors.leftHandShoulder.position.z=.05;
