@@ -21067,7 +21067,7 @@
       // of solid terrain / map edges), shared by the player and by creature
       // attacks that need to know when a forced movement (e.g. a pounce leap)
       // has run into something.
-      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null) {
+      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null, liquidSourceTile = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
         if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
@@ -21084,10 +21084,10 @@
           if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
         }
         const tileWorldY = Number.isFinite(worldY) ? worldY - radius / TILE : worldY; // Include the projectile underside when testing finite tile cover.
-        return tileSpeedAt(wx - radius, wy - radius, tileWorldY, channel, true) !== null
-            && tileSpeedAt(wx + radius, wy - radius, tileWorldY, channel, true) !== null
-            && tileSpeedAt(wx - radius, wy + radius, tileWorldY, channel, true) !== null
-            && tileSpeedAt(wx + radius, wy + radius, tileWorldY, channel, true) !== null;
+        return tileSpeedAt(wx - radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileSpeedAt(wx + radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileSpeedAt(wx - radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileSpeedAt(wx + radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null;
       }
 
       function canPlayerOccupyAtHeight(wx, wy, feetY) {
@@ -22991,7 +22991,7 @@
 
       // Projectile tile-cover heights (projectileTileCoverBase/Top) now live in js/projectile-tile-cover.js.
 
-      function tileSpeedAt(wx, wy, worldY = null, channel = 'body', occupancyChecked = false) {
+      function tileSpeedAt(wx, wy, worldY = null, channel = 'body', occupancyChecked = false, liquidSourceTile = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return null;
         const col  = Math.floor(wx / TILE);
@@ -23010,7 +23010,10 @@
         if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
-          if (coverTopY != null && worldY <= coverTopY + 0.01) return null;
+          // An explicitly aimed jug refill can enter only its own checkpoint's coarse rock marker.
+          // Other footprint, cliff, building, door and terrain checks still run.
+          const ownBasinMarker = channel === 'projectile' && liquidSourceTile?.x === col && liquidSourceTile?.z === row && tile.rockKind === 'rootTotem';
+          if (!ownBasinMarker && coverTopY != null && worldY <= coverTopY + 0.01) return null;
         }
         // Auto-reserved plateau cliff-face ring — impassable except where a
         // ramp tile explicitly cuts through it (which never sets `incline`).
@@ -32937,6 +32940,10 @@
           return avatarGroup;
         },
         projectileGridGround: true, // Combat worldSurfaceY below is tile-constant unless an area floor provider overrides it.
+        liquidSourceGroundY: (x, z) => { // Continuous hill/floor height for the explicitly aimed basin refill sweep only.
+          const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, z / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, z / TILE);
+          return Number.isFinite(exact) ? exact : activeSurfaceYAtWorld(x / TILE, z / TILE);
+        },
         worldSurfaceY: (x, y) => {
           const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, y / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
           if (Number.isFinite(exact)) return exact;
