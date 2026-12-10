@@ -170,6 +170,14 @@
     const gender = avatar?.userData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male';
     const modelHeight = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const scaler = window.HobunjiSpeciesPoseScale;
+    const offhandInputScale = holder.userData?.npcWatchmanWeapon ? (state.offhandInputScale ||= { x: 1, y: 1, z: 1 }) : null; // Watchmen reconstruct an authored free-hand pose after this world-space mapping.
+    if (offhandInputScale) {
+      const e = sourceParent.matrixWorld.elements;
+      offhandInputScale.x = Math.hypot(e[0], e[1], e[2]);
+      offhandInputScale.y = Math.hypot(e[4], e[5], e[6]);
+      offhandInputScale.z = Math.hypot(e[8], e[9], e[10]);
+      scaler?.recordPoseDisplacementAxes?.(holder.position, offhandInputScale.x, offhandInputScale.y, offhandInputScale.z); // Identity-orbit path still carries the actual parent scale.
+    }
     const orbitAxes = scaler?.axesForPose?.(poseOrbitScale, armLength) ?? { x: 1, y: 1, z: 1 };
     // sourceParent already contains any CharacterRigScale parent scale. Passing
     // rigScaleY=1 below avoids applying that body scale twice; the world-space
@@ -201,6 +209,8 @@
             cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
             speciesId, gender, modelHeight, rigScaleY: 1,
             armLength, poseOrbitScale, yawRad: poseYawRad,
+            displacementTarget: offhandInputScale ? holder.position : false,
+            displacementInputScale: offhandInputScale,
             orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(new three.Vector3(1, 0, 0)).sub(floorWorld).length(), sourceParent.localToWorld(new three.Vector3(0, 1, 0)).y - floorWorld.y) || null : null, // sourceParent already carries the body scale, so measure its world X and Y units.
           });
         } else {
