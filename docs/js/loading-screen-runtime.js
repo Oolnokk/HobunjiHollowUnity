@@ -294,6 +294,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       `areaPreparation=${!!state.areaPreparation} destinationReady=${!!state.destinationReady} firstWarmup=${!!state.areaPrepared}`,
       `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
       `residency=${JSON.stringify(state.settle?.residency||null)}`,
+      `fullPreload=${JSON.stringify(window.FullPreloadRuntime?.snapshot?.()||null)}`,
       `surfaceReady=${state.settle?.surfaceReady ?? '-'} audio=${JSON.stringify(window.HobunjiAudioMix?.debug?.()||null)}`,
       `context=${state.contextText || '(none)'}`,
       `progress=${Math.round(state.progress)} source=${state.progressSource}`,
@@ -657,6 +658,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     stopTipRotation();
     if (previousGeneration) {
       window.WildernessChunks?.cancelGeneration?.(previousGeneration,'loader superseded');
+      window.FullPreloadRuntime?.cancel?.(previousGeneration);
       resolveHideWaiters(previousGeneration);
     }
 
@@ -664,7 +666,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     state.finalHiddenGeneration = 0;
     state.visible = true;
     state.visibleSince = nowMs();
-    state.minimumVisibleMs = reason === 'npc-area-placement' ? 350 : MIN_VISIBLE_MS;
+    state.minimumVisibleMs = reason === 'npc-area-placement' || (window.WildernessChunks?.isFullMode?.() && window.FullPreloadRuntime?.snapshot?.()?.status==='ready') ? 350 : MIN_VISIBLE_MS;
     state.requestStarted = 0;
     state.requestCompleted = 0;
     state.reason = reason;
@@ -725,6 +727,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     window.WildernessChunks?.cancelGeneration?.(generation,'loader closed'); // Only cancels unfinished preparation.
     state.finalHiddenGeneration = generation;
     state.visible = false;
+    window.FullPreloadRuntime?.cancel?.(generation); // Stop abandoned startup work before uncovering gameplay.
     window.HobunjiAudioMix?.setAreaLoading?.(0); // Only the winning loader generation may wake gameplay audio.
     stopTipRotation();
     if (state.motionRaf) { cancelAnimationFrame(state.motionRaf); state.motionRaf = null; }
@@ -758,6 +761,14 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         if (generation !== state.generation || state.finalHiddenGeneration === generation || state.introduction) { finish('superseded'); return; }
         const t = nowMs(), pending = backgroundWorkPending(), nextCompiles = shaderCompileCount();
         const needsWarmup = areaPreparationGeneration() === generation && window.__hobunjiGameStarted === true && window.TimeConsensus?.shouldGate?.() !== true; // No dedicated driver dependency during boot or co-op.
+        const fullJob = window.FullPreloadRuntime?.snapshot?.(); // Explicit boot task, not merely a quiet background queue.
+        const fullPending = needsWarmup && fullJob?.generation===generation && fullJob.status==='preparing';
+        if(fullPending){
+          state.settle.fullPreload=fullJob;
+          quietSince=null;
+          setProgress(25+65*Math.max(0,Math.min(1,fullJob.fraction||0)),fullJob.stage||'full-preload');
+          setTimeout(poll,SETTLE_POLL_MS);return; // Runtime owns its longer bounded startup deadline.
+        }
         const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
         const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;

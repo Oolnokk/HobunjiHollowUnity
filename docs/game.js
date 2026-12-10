@@ -17011,7 +17011,7 @@
         const loader = window.LoadingScreenRuntime;
         let ownLoader = null; // A direct cached-zone entry also needs cover; a cold build gets the full loader.
         try {
-          if ((needsBuild || (!loader?.coversWorld?.() && sceneTransAlpha < 1 && currentArea !== mapId)) && loader?.show) {
+          if ((needsBuild || (!window.WildernessChunks?.isFullyResident?.(mapId) && !loader?.coversWorld?.() && sceneTransAlpha < 1 && currentArea !== mapId)) && loader?.show) {
             const shown = loader.show({reason:needsBuild?'map-change':'npc-area-placement'});
             ownLoader = loader.getDebug?.().generation ?? null;
             await shown;
@@ -17464,7 +17464,7 @@
         const inactive = _zoneVisitOrder.filter(id => id !== currentArea && !occupied.has(id) && _zoneScenes.has(id));
         const keep = new Set(inactive.slice(Math.max(0, inactive.length - zoneCacheMaxInactive())));
         for (const mapId of [..._zoneScenes.keys()]) {
-          if (mapId === currentArea || occupied.has(mapId) || keep.has(mapId)) { entry.kept.push(mapId); continue; }
+          if (mapId === currentArea || occupied.has(mapId) || keep.has(mapId) || window.WildernessChunks?.isFullyResident?.(mapId)) { entry.kept.push(mapId); continue; }
           if (window.HarlyaoNightMarch?.pinsShelterZone?.(mapId)) { entry.blocked.push(`${mapId}: march shelter`); continue; }
           releaseResidentRigs(mapId);
           let blocker = zoneEvictionBlocker(mapId);
@@ -27998,12 +27998,36 @@
       });
 
       let cancelledLoadingInputGeneration = 0; // Cancel pre-existing physical holds once per opaque local loading generation.
+      let fullBootRequested = false; // A new save/world asks for one explicit full startup preparation.
       let bootResidencyPending = false; // One-shot saved-wilderness resume, after the normal onboarding foreground releases.
       let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
       function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
         updateSceneTransition(elapsedFrameDt); // Wall-time transition work continues while gameplay is stopped.
         const loader = window.LoadingScreenRuntime;
         if (generation !== areaLoadingGeneration() || !loader?.areaDestinationReady?.(generation) || sceneTransDir !== 0 || sceneTransPending) return;
+        if (fullBootRequested && window.FullPreloadRuntime && window.WildernessChunks?.isFullMode?.()) {
+          fullBootRequested=false;
+          window.FullPreloadRuntime.start(generation,{
+            zoneIds:Object.keys(EXTERIOR_ZONES).filter(id=>!EXTERIOR_ZONES[id].temporary&&!id.startsWith('map_dev_')&&id!=='map_wilderness_lab'),
+            prepareZone(id) {
+              if(window.AreaScope.stepScene(id)!=='ready')return false; // Same phased builder used by remote area preparation.
+              const z=EXTERIOR_ZONES[id], info=_zoneScenes.get(id);
+              if(!info)throw Error('zone scene unavailable: '+id);
+              return window.WildernessChunks.prepareArrival(id,generation,z.entryCol??0,z.entryRow??0,renderer);
+            },
+            zoneStatus:id=>window.WildernessChunks.arrivalStatus(id,generation),
+            prepareZoneExtras(id) {
+              if(!window.WildernessChunks.isFullyResident(id))return;
+              noteZoneVisited(id); // Normal cache ownership is retained across later visits.
+              withAreaScope(id,()=>window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(id,generation));
+            },
+            prepareArt:()=>prepareFullBootCreatureArt(generation),
+            activeScene:()=>window.GridTileAccessors.getActiveScene(),
+            camera,renderer,
+          });
+        }
+        const fullJob=window.FullPreloadRuntime?.snapshot?.();
+        if(fullJob?.generation===generation&&fullJob.status==='preparing')return; // No covered renderer or ordinary game work competes with startup prep.
         if (_isBuildingArea(currentArea) && !_buildingScenes.get(currentArea)) return;
         const staticReady = window.WildernessChunks?.prepareArrival?.(currentArea,generation,player.x/TILE,player.y/TILE,renderer) !== false;
         if(window.WildernessChunks?.gpuWarmupActive?.(currentArea,generation))return; // No world render can race native attribute initialization/error scopes.
@@ -28067,7 +28091,7 @@
         if(bootResidencyPending&&gameStarted){
           const loader=window.LoadingScreenRuntime;
           const foreground=document.documentElement?.classList;
-          if(!window.WildernessChunks?.wantsFullArrival?.(currentArea)||window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive)bootResidencyPending=false;
+          if((!fullBootRequested&&!window.WildernessChunks?.wantsFullArrival?.(currentArea))||window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive){bootResidencyPending=false;fullBootRequested=false;}
           else if(!foreground?.contains('hobunji-preworld-sky-active')&&!foreground?.contains('hobunji-onboarding-foreground')){
             if(areaLoadingGeneration())bootResidencyPending=false; // Existing arrival loader owns preparation.
             else if(loader&&!loader.isVisible?.()){
@@ -35979,7 +36003,8 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
-        bootResidencyPending = !window.__hobunjiCutscenePreview && _isZoneArea(currentArea);
+        fullBootRequested = !window.__hobunjiCutscenePreview && window.WildernessChunks?.isFullMode?.() === true;
+        bootResidencyPending = !window.__hobunjiCutscenePreview && (fullBootRequested || _isZoneArea(currentArea));
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 
@@ -36078,6 +36103,36 @@
         TILE, TileType, isSolid, npcSurfaceY, sceneForNpcArea, npcGridForArea,
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
+
+      const fullBootArtPins=new Map(); // Holds actual generated texture cache entries, not a second composition cache.
+      async function prepareFullBootCreatureArt(generation) {
+        const api=window.CreatureGeneticsRender;
+        const stats={prepared:0,failed:0,skipped:0,budgetBytes:384*1024*1024}; // Estimated canvas plus paired GPU texture budget.
+        if(!api)return stats;
+        for(const pin of fullBootArtPins.values())_genotypeTextureResidency.release(pin);
+        fullBootArtPins.clear();
+        const actors=[...shoulderPetObjects,...companionObjects,...hostileObjects]; // Prioritize already-owned pets over distant existing wildlife.
+        const seen=new Set();
+        for(const c of actors){
+          if(window.FullPreloadRuntime?.isActive?.(generation)!==true)break;
+          const kind=c&&(window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey]||c.creatureKey);
+          if(!c?.genotype||!api.SPECIES?.[kind])continue;
+          const signature=api.genotypeSignature(kind,c.genotype);
+          for(const frame of ['idle',...(c.def?.sprites?.run||[]).map((_,i)=>'run'+(i+1))])for(const blink of api.eyeStatesForKind(kind)){
+            if(window.FullPreloadRuntime?.isActive?.(generation)!==true)return stats;
+            const key=kind+'|'+frame+'|'+signature+'|'+api.eyeStateKey(blink);
+            if(seen.has(key))continue;
+            seen.add(key);
+            if(_genotypeTextureResidency.snapshot().estimatedBytes>=stats.budgetBytes){stats.skipped++;continue;}
+            const pin={};_genotypeTextureResidency.retain(pin,key);
+            _getGenotypeTextures(kind,frame,c.genotype,blink);
+            await Promise.resolve(_genotypeTexPending.get(key));
+            if(_genotypeTexCache.front.has(key)&&window.FullPreloadRuntime?.isActive?.(generation)===true){fullBootArtPins.set(key,pin);stats.prepared++;}
+            else{_genotypeTextureResidency.release(pin);stats.failed++;}
+          }
+        }
+        return stats;
+      }
 
       async function prepareCutsceneAssets(entities, targetScene) {
         const preloadPins = []; // Holds each cast frame until shader/texture preparation completes, including setup failures.

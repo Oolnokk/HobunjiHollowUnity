@@ -32,9 +32,10 @@
   let lastDebugRefreshAt = 0; // Throttles DOM diagnostic updates.
   let lungePriorityEnabled = true; // Device-local switch for ordering existing paced requests.
   const lungePath = { x: 0, z: 0, endX: 0, endZ: 0 }; // Synchronous active-view scratch.
-  const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu']; // Developer-only, applied during the next covered wilderness entry.
+  const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu', 'full']; // Developer-only, applied during the next covered wilderness entry.
   const RESIDENCY_MAX_MS = 120000; // Bounded experiment; return to normal streaming on failure or timeout.
   const RESIDENCY_CPU_MIB = LOW_MEMORY_STREAMING ? 384 : 768; // Desktop-first experiment; low-memory devices retain a smaller guard.
+  const FULL_WORLD_CPU_BYTES = (LOW_MEMORY_STREAMING ? 384 : 1536) * 1024 * 1024; // Aggregate unique chunk-buffer estimate, separate from per-map and texture budgets.
   const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.
   let requestedResidency = 'streamed';
   try { const saved = localStorage.getItem('hobunjiWildernessResidency'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
@@ -525,6 +526,7 @@
     }
 
     updateInactive(dt) {
+      if (requestedResidency==='full' && this.residencyMode==='full' && this.preparation?.status==='ready') return; // Initial world preload retains inactive chunks without ticking them.
       const start=performance.now();
       if(this.preparation?.status==='preparing')abandonPreparation(this,'area left');
       this.inactiveSeconds += Math.max(0, Number(dt) || 0);
@@ -689,6 +691,7 @@
     if(!controller || !generation || cinematicRegions.has(mapId)) return true;
     if(!Number.isFinite(col)||!Number.isFinite(row))return false; // Do not derive invalid chunk keys from an unfinished destination.
     let job=controller.preparation;
+    if(requestedResidency==='full' && isFullyResident(mapId)) return true; // A later visit reuses the boot-built map without another geometry scan.
     if(!job || job.generation!==generation){
       if(job?.status==='preparing')abandonPreparation(controller,'superseded');
       if(requestedResidency==='streamed'){
@@ -700,7 +703,7 @@
       }
       // Do not accumulate two fully resident wilderness maps during a long
       // loading pause. Retire old chunks through the existing ownership path.
-      for(const other of zones.values())if(other!==controller&&other.residencyMode!=='streamed'){
+      for(const other of zones.values())if(other!==controller&&other.residencyMode!=='streamed'&&requestedResidency!=='full'){
         if(other.preparation?.status==='preparing')abandonPreparation(other,'area replaced');
         other.unloadAll(true);
       }
@@ -732,6 +735,7 @@
         job.measuredVersion=version;
       }
       if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded '+RESIDENCY_CPU_MIB+' MiB');
+      if(job.mode==='full' && job.bytes + [...zones.values()].reduce((sum,other)=>sum+(other!==controller&&other.residencyMode==='full'&&other.preparation?.status==='ready'?other.preparation.bytes:0),0)>FULL_WORLD_CPU_BYTES) throw Error('aggregate full-world geometry budget exceeded');
       if(controller.loaded.size<job.total){
         if(!controller.staged){
           let next=null;
@@ -781,6 +785,7 @@
   function arrivalStatus(mapId,generation) {
     const job=zones.get(mapId)?.preparation;
     if(job?.generation===generation)return preparationSummary(job);
+    if(requestedResidency==='full' && isFullyResident(mapId))return {...preparationSummary(job),generation};
     if(lastPreparation?.mapId===mapId&&lastPreparation.generation===generation)return {...lastPreparation};
     return null;
   }
@@ -790,6 +795,8 @@
   function cancelGeneration(generation,reason){
     for(const c of zones.values())if(c.preparation?.generation===generation)abandonPreparation(c,reason);
   }
+  function isFullyResident(mapId){const c=zones.get(mapId);return requestedResidency==='full'&&c?.residencyMode==='full'&&c.preparation?.status==='ready'&&c.loaded.size===c.preparation.total&&!c.failedUntil.size;}
+  function isFullMode(){return requestedResidency==='full';}
   function wantsFullArrival(mapId){return requestedResidency!=='streamed'&&zones.has(mapId)&&!cinematicRegions.has(mapId);}
   function gpuWarmupActive(mapId,generation){const job=zones.get(mapId)?.preparation;return job?.generation===generation&&job.status==='preparing'&&!!job.gpuIterator;}
 
@@ -1118,7 +1125,7 @@
     createZone,
     destroyZone,
     primeZone,
-    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,cancelGeneration,wantsFullArrival,gpuWarmupActive,
+    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,cancelGeneration,wantsFullArrival,gpuWarmupActive,isFullMode,isFullyResident,
     pinCinematicRegion,
     rebuildZone,
     rebuildZoneTiles,
