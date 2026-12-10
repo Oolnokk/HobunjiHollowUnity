@@ -17,9 +17,10 @@
   const RESTED_BENEFIT = Object.freeze({ label: 'Rested', durationHours: RESTED_DURATION_HOURS, description: RESTED_DESCRIPTION, previewDescription: RESTED_PREVIEW_DESCRIPTION }); // Both the UI and HUD read one source of rest-tier values.
   const WELL_RESTED_BENEFIT = Object.freeze({ label: 'Well Rested', durationHours: WELL_RESTED_DURATION_HOURS, description: WELL_RESTED_DESCRIPTION, previewDescription: WELL_RESTED_PREVIEW_DESCRIPTION }); // Bed-exclusive buff details stay with their gameplay owner.
   const ACTION_ID = 'temple_pray'; // Used by Action 3 while the player is seated in a temple pew on Anan.
+  const PEW_KEYS = new Set(['bench', 'benchFurniture', 'benchLong', 'benchLongFurniture']); // Used for ordinary seats and canonicalized transformed NPC handoffs.
   const ACTION_BUTTON_ID = 'btnAction3'; // Leaves Action 1 Stand and Action 2 Wait untouched while seated.
   const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'poisonedHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
-  const CHANGE_SUMMARY = 'Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
+  const CHANGE_SUMMARY = 'Temple Pray recognizes transformed bench keys after NPC seat handoffs. Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
 
   const PRAYERS = Object.freeze({
     naoine: Object.freeze({ id: 'naoine', name: "Nao'ine Prayer", icon: '🌿', healingMultiplier: 1.20, skillStacks: Object.freeze({ foraging: 3, farming: 3 }), description: '+20% healing; +3 Foraging and Farming.' }),
@@ -136,7 +137,8 @@
 
   function seatedInTemplePew() {
     const sit = window.__hobunjiFurnitureDebug?.sitState; // Shared player seat state includes the exact furniture key and sit phase.
-    return !!sit && sit.phase !== 'out' && (['bench', 'benchFurniture', 'benchLong', 'benchLongFurniture'].includes(sit.furnitureKey)) && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
+    const baseKey = window.SeatSurfacePlacementTransform?.baseKeyFor?.(sit?.furnitureKey) || sit?.furnitureKey; // NPC handoffs can retain a transformed station key rather than the bench's base key.
+    return !!sit && sit.phase !== 'out' && PEW_KEYS.has(baseKey) && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
   }
 
   function promptEligible() {
@@ -513,7 +515,7 @@
       characterId: stateCharacterId,
       gameHour: currentGameHour(), prayerWeekday: lastPrayerWeekday, promptEligible: lastPromptEligible,
       seated: seatedInTemplePew(), actionInjected,
-      area, seat: seat ? { furnitureKey: seat.furnitureKey, phase: seat.phase, col: seat.col, row: seat.row, seatIndex: seat.seatIndex } : null,
+      area, seat: seat ? { furnitureKey: seat.furnitureKey, baseFurnitureKey: window.SeatSurfacePlacementTransform?.baseKeyFor?.(seat.furnitureKey) || seat.furnitureKey, furnitureId: seat.furnitureId || null, phase: seat.phase, col: seat.col, row: seat.row, seatIndex: seat.seatIndex } : null,
       unavailableReason,
       actionButton: button ? { action: button.dataset.action || null, hidden: button.classList.contains('abt-hidden') } : null,
       prayer: state.prayer ? { ...state.prayer, name: PRAYERS[state.prayer.id]?.name || state.prayer.id, remainingHours: Math.max(0, state.prayer.expiresAtGameHour - currentGameHour()) } : null,
