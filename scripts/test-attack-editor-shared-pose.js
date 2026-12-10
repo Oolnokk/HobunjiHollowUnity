@@ -24,6 +24,8 @@ ${slice('function defaultPose(', '\n') }
 ${slice('const STYLE_NEUTRAL_POSE', 'function neutralPoseFor')}
 ${wholeFunction('flipPose')}
 ${wholeFunction('sinkPctForPhase')}
+const editorTimelineSample = SharedAttackPose.createSample();
+const editorPoseDefaults = {};
 var anim;
 `, sandbox);
 // Extract only the two pure timeline helpers, not the editor's unrelated Three.js ground-fit scratch objects.
@@ -66,4 +68,59 @@ assert.equal(editor.poseAt(0.5).phase, 'hold');
 const flipped = editor.flipPose({ x: 1, y: 2, z: 3, pitch: 4, yaw: 5, bodyYaw: 6, roll: 7 });
 for (const key of SAP.POSE_KEYS) assert.equal(flipped[key], SAP.MIRRORED_POSE_KEYS[key] ? -({ x: 1, y: 2, z: 3, pitch: 4, yaw: 5, bodyYaw: 6, roll: 7 })[key] : ({ x: 1, y: 2, z: 3, pitch: 4, yaw: 5, bodyYaw: 6, roll: 7 })[key], `flip ${key}`);
 
+// Verify missing channels and zero windup now use the native sampler.
+const sparse={neutral:{x:.17,y:.14,scale:1.3,bodySink:4},windup:{x:.5},strike:{z:.6}};
+editor.setAnim({style:'sweep',sequence:'attack',windupFrac:0,strikeFrac:.4,holdFrac:.6,poses:sparse});
+for(const progress of [0,.1,.4,.5,.8,1]){
+  SAP.samplePose(out,sparse,SAP.STYLE_NEUTRAL_POSE.sweep,progress,0,.4,.6,1,1,'attack');
+  const p=editor.poseAt(progress).pose;
+  assert.ok(Math.abs(p.y-out.y)<1e-9 && Math.abs(p.x-out.x)<1e-9 && Math.abs(p.z-out.z)<1e-9);
+  assert.equal(p.scale,out.scale);
+  assert.equal(p.bodySink,out.bodySink);
+}
+assert.match(html,/window\.addEventListener\('keydown', handlePreviewSpaceKey, true\)/);
+let clicks=0;
+sandbox.$=()=>({click(){clicks++;}});
+vm.runInContext(wholeFunction('handlePreviewSpaceKey'),sandbox);
+function key(target,extra={}){
+  const evt={code:'Space',key:' ',target,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;},...extra};
+  sandbox.handlePreviewSpaceKey(evt);return evt;
+}
+for(const tagName of ['BUTTON','INPUT','SELECT','TEXTAREA','DIV']){
+  const ev=key({tagName});
+  assert.ok(ev.prevented&&ev.stopped,tagName+' must not consume playback');
+}
+assert.equal(clicks,5);
+assert.ok(key({}, {repeat:true}).prevented);assert.equal(clicks,5);
+assert.ok(!key({}, {ctrlKey:true}).prevented);assert.equal(clicks,5);
+assert.ok(!key({}, {code:'KeyA',key:'a'}).prevented);assert.equal(clicks,5);
+
+// Real native compositor, explicitly in editor mode. The standing hand
+// anchor stays unchanged and its world pose inherits the body drop once.
+let THREE;
+try{THREE=require('three');}catch(err){if(err.code!=='MODULE_NOT_FOUND')throw err;}
+if(THREE){
+  const win={THREE,HobunjiPoseComposerPreviewMode:true,ProceduralLegAnimation:{attach(){}}};
+  const context=vm.createContext({window:win,performance:{now:()=>100},console});
+  vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js','utf8'),context);
+  vm.runInContext(fs.readFileSync('docs/js/player-body-transform-composer.js','utf8'),context);
+  const composer=win.PlayerBodyTransformComposer;
+  assert.equal(win.ProceduralLegAnimation.__playerBodyTransformComposerWrapped,undefined);
+  assert.equal(composer.getPlayerMesh(),null);
+  const scene=new THREE.Scene(),root=new THREE.Group(),body=new THREE.Group(),weapon=new THREE.Group();
+  root.rotation.order='YXZ';scene.add(root);root.add(body,weapon);
+  body.scale.set(.8,1.6,.9);weapon.position.set(.4,.7,.2);
+  const standing=weapon.position.clone();
+  for(const yaw of [2.4,-2.4,.7,0])for(const sink of [.21,0,.13]){
+    root.position.set(0,0,0);root.rotation.set(0,0,0,'YXZ');
+    composer.setChannel('weapon-stance-drop',{priority:4,translation:{y:-sink}});
+    composer.setChannel('weapon-idle-stance-body-yaw',{priority:5,rotation:{yaw}});
+    assert.equal(composer.applyPreviewChannels(root,.5),true);
+    const expected=standing.clone().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);expected.y-=sink;
+    assert.ok(weapon.getWorldPosition(new THREE.Vector3()).distanceTo(expected)<1e-8,'weapon inherits sink and yaw exactly once');
+    assert.ok(Math.abs(body.getWorldPosition(new THREE.Vector3()).y+sink)<1e-8,'body scale must not multiply the world drop');
+    assert.ok(Math.abs(root.rotation.y-yaw)<1e-8,'large yaw remains the authored Euler heading');
+    assert.ok(weapon.position.equals(standing),'standing hand anchor is unchanged');
+  }
+}
 console.log('attack editor shared pose tests passed');
