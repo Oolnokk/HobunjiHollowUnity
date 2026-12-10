@@ -474,6 +474,7 @@
     installed: true,
     debugSnapshot,
     transformEffectiveMap,
+    baseKeyFor(key) { return aliasByKey.get(key)?.baseKey || key; }, // Resolves runtime seat aliases for type-specific interactions such as temple prayer.
   });
   window.__seatSurfacePlacementDebug = debugSnapshot;
 })();

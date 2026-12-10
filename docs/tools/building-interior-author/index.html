@@ -53,7 +53,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261210h4bd2922"></script>
+<script src="../../js/panel-ui.js?v=20261210h5b30d12"></script>
 <script src="../../js/map-live-preview.js?v=20260910a"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 </head>
@@ -423,7 +423,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/pattern-authoring.js?v=20261124patternNestAudit5"></script>
 <script src="../../js/clothing-weaving-system.js?v=20261210sw01e1"></script>
 <script src="../../js/furniture-pattern-surfaces.js?v=20261206h002a15d"></script>
-<script src="../../js/procedural-furniture.js?v=20261210hf0d4c43"></script>
+<script src="../../js/procedural-furniture.js?v=20261210h31c603d"></script>
 <!-- Use the game\'s authored furniture meshes and live fallback upgrade for rug/pattern parity. -->
 <script>window.__hobunjiFurnitureConfigBase = "../../config/furniture-authored/";</script>
 <script src="../../js/furniture-tile-span.js?v=20261114vertical1"></script>
@@ -432,7 +432,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/live-root-growth.js?v=20261130wovenNests2"></script>
 <script src="../../js/furniture-vessel-runtime.js?v=20261207arenaAudit1"></script>
 <script src="../../js/interior-door-tiles.js?v=20261207jailOwnerAudit2"></script>
-<script src="../../js/interior-furniture-grid.js?v=20261210h4b17fd3"></script>
+<script src="../../js/interior-furniture-grid.js?v=20261210hb3fceb2"></script>
 <!-- These sidecars require Three.js and the editor's furniture builders above.
      Static order avoids the old map-live-preview injection race and gives
      nested tool pages the same wall/window runtime as the game. -->
@@ -505,6 +505,7 @@ var CATALOG = [
   { key:'doubleBedFurniture',     label:'Double Bed',        modelFile:'basicbed_double_refined.glb',   fw:2, fd:2, col:0x8b6540 },
   { key:'bedrollFurniture',       label:'Bedroll',           modelFile:'bedroll_folded.glb',            fw:1, fd:2, col:0x6b8c5e },
   { key:'benchFurniture',         label:'Short Bench',       modelFile:'bench_short.glb',               fw:2, fd:1, col:0x7a5c3a },
+  { key:'benchLongFurniture',     label:'Long Bench',        fw:3, fd:1, col:0x7a5c3a },
   { key:'bookshelfFurniture',     label:'Bookshelf',         modelFile:'bookshelf_low.glb',             fw:2, fd:1, col:0x6b4a28 },
   { key:'bucketFurniture',        label:'Tin Bucket',        modelFile:'bucket_tin.glb',                fw:1, fd:1, col:0x888888 },
   { key:'candleTableFurniture',   label:'Candle Table',      modelFile:'candle_table.glb',              fw:1, fd:1, col:0x5a4020 },

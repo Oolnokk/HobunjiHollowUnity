@@ -51,3 +51,37 @@ assert.equal(t.registerFromPack(id).reason,'collection-full');
 assert.equal(gear.trinkets.filter(entry=>entry.id===id).length,6);
 assert.equal(t.pickWeighted([id,'wanderersAnklet'],x=>x,x=>x===id?0:1,()=>.999999),'wanderersAnklet');
 console.log('Trinket Pack, caps, legacy excess, loot bias and rollback passed');
+
+(async () => {
+  // Exercise the shipped loot roller, not a duplicate weighted-selection algorithm.
+  const missing = 'wanderersAnklet'; // This type has an incomplete collection.
+  const incompleteKey = 'trinket_' + missing;
+  const config = {pools:{
+    exclusiveTest:{kind:'exclusive',entries:[{itemKey:key,weight:1},{itemKey:incompleteKey,weight:1}]},
+    independentTest:{entries:[{itemKey:key,chance:.8,min:1,max:1},{itemKey:incompleteKey,chance:.8,min:1,max:1},{itemKey:'gold',chance:.4,min:1,max:1}]},
+  }};
+  let captured; // Inspect the actual chances handed to the existing condition/roll authority.
+  Object.assign(window,{
+    LocalDBOverrides:{loadDatabase:async id=>id==='lootPools'?config:{shops:{}}},
+    CalendarSystem:{currentWeekdayName:()=> 'test',currentSeason:()=>({name:'test'})},
+    GameRandom:{random:()=>0},
+    ConditionRegistry:{entryEligible:()=>true,rollIndependentEligible(entries){captured=entries;return [];}},
+  });
+  vm.runInContext(fs.readFileSync('docs/js/loot-rolling.js','utf8'),ctx);
+  window.LootRolling.init({applyLoadedShopStock(){},getCurrentArea:()=> 'test',getPlayerData:()=>({}),calendar:{weather:'sun'}});
+  await window.LootRolling.loadLootShopConfig();
+  const counts = {}; // Exact stratified 1,000-draw histogram is deterministic.
+  for(let i=0;i<1000;i++){
+    const reward=window.LootRolling.rollLootPool('exclusiveTest',{random:()=> (i+.5)/1000});
+    const rewardKey=Object.keys(reward)[0];
+    counts[rewardKey]=(counts[rewardKey]||0)+1;
+  }
+  assert.deepEqual(counts,{[key]:200,[incompleteKey]:800});
+  window.LootRolling.rollLootPool('independentTest');
+  assert.ok(Math.abs(captured[0].chance-.6)<1e-12,'chance mass conserved after saturation');
+  assert.equal(captured[1].chance,1);
+  assert.equal(captured[2].chance,.4,'ordinary loot unaffected');
+  bag[incompleteKey]=t.collectionLimit(missing);
+  assert.equal(t.lootWeight(missing),1,'unregistered Pack copies also satisfy the loot preference');
+  console.log('Exclusive and independent trinket loot weighting passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});

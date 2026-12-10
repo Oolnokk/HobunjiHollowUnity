@@ -2628,6 +2628,7 @@
         doubleBed:     { itemKey: 'doubleBedFurniture',     icon: '🛏️', name: 'Double Bed',           modelFile: 'basicbed_double_refined.glb',  price: 55, fw: 2, fd: 2, color: 0x8b6540, area: 'interior', desc: 'A spacious double bed.' },
         bedroll:       { itemKey: 'bedrollFurniture',       icon: '🛌', name: 'Bedroll',              modelFile: 'bedroll_folded.glb',            price: 12, fw: 1, fd: 2, color: 0x6b8c5e, area: 'interior', desc: 'A simple folded bedroll for sleeping rough.' },
         bench:         { itemKey: 'benchFurniture',         icon: '🪑', name: 'Short Bench',          modelFile: 'bench_short.glb',              price: 18, fw: 2, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'A short wooden bench.', sit: true },
+        benchLong:     { itemKey: 'benchLongFurniture',     icon: '🪑', name: 'Long Bench',           price: 27, fw: 3, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'A long wooden bench with three seats.', sit: true },
         bookshelf:     { itemKey: 'bookshelfFurniture',     icon: '📚', name: 'Bookshelf',            modelFile: 'bookshelf_low.glb',            price: 28, fw: 2, fd: 1, color: 0x6b4a28, area: 'interior', desc: 'A low bookshelf.' },
         babyBasket:    { itemKey: 'babyBasketFurniture',    icon: '🧺', name: 'Baby Basket',          price: 0,  fw: 1, fd: 1, color: 0xb08a4e, area: 'interior', desc: 'A woven basket where your newborn sleeps for their first month.', fixture: true },
         bucket:        { itemKey: 'bucketFurniture',        icon: '🪣', name: 'Tin Bucket',           modelFile: 'bucket_tin.glb',               price: 8,  fw: 1, fd: 1, color: 0x888888, area: 'any',      desc: 'A utilitarian tin bucket.' },
@@ -2796,6 +2797,7 @@
         doubleBedFurniture: { wood: 9, puktukWool: 8 },
         bedrollFurniture: { puktukWool: 3 },
         benchFurniture: { wood: 3 },
+        benchLongFurniture: { wood: 5 },
         bookshelfFurniture: { wood: 5 },
         groomingKitFurniture: { wood: 3, bar_tin: 1 },
         bucketFurniture: { bar_tin: 2 },
@@ -5224,7 +5226,7 @@
       // Interactable used by both getInteriorInteractableAt (interior scene)
       // and the farm's worldObjects registration (see placeDecorativeFurniture/
       // registerSitWorldObject) — same onAction shape either call site expects.
-      function makeSitInteractable(furnitureKey, col, row, fw, fd, rotYDeg, furnitureId = null) {
+      function makeSitInteractable(furnitureKey, col, row, fw, fd, rotYDeg, furnitureId = null, seatIndex = 0) {
         return {
           interactIcon: '💺',
           interactLabel: 'Sit',
@@ -5233,7 +5235,7 @@
           },
           onAction(action) {
             if (action !== 'obj_sit' && action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
-            return beginSitInteraction(furnitureKey, col, row, fw, fd, rotYDeg, 0, furnitureId);
+            return beginSitInteraction(furnitureKey, col, row, fw, fd, rotYDeg, seatIndex, furnitureId);
           },
         };
       }
@@ -16377,7 +16379,7 @@
               // Highland House interior instead goes through
               // getInteriorInteractableAt, so this only matters here.
               const seatFurnitureKey = f.seatSurfaceFurnitureKey || furnitureKey; // Runtime-only transformed seat metadata must not replace the real furniture key used to render the chair/bench.
-              _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0));
+              _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null));
             }
           }
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
@@ -21084,7 +21086,7 @@
       // of solid terrain / map edges), shared by the player and by creature
       // attacks that need to know when a forced movement (e.g. a pounce leap)
       // has run into something.
-      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null) {
+      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null, liquidSourceTile = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
         if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
@@ -21101,10 +21103,10 @@
           if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
         }
         const tileWorldY = Number.isFinite(worldY) ? worldY - radius / TILE : worldY; // Include the projectile underside when testing finite tile cover.
-        return tileSpeedAt(wx - radius, wy - radius, tileWorldY, channel, true) !== null
-            && tileSpeedAt(wx + radius, wy - radius, tileWorldY, channel, true) !== null
-            && tileSpeedAt(wx - radius, wy + radius, tileWorldY, channel, true) !== null
-            && tileSpeedAt(wx + radius, wy + radius, tileWorldY, channel, true) !== null;
+        return tileSpeedAt(wx - radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileSpeedAt(wx + radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileSpeedAt(wx - radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileSpeedAt(wx + radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null;
       }
 
       function canPlayerOccupyAtHeight(wx, wy, feetY) {
@@ -23008,7 +23010,7 @@
 
       // Projectile tile-cover heights (projectileTileCoverBase/Top) now live in js/projectile-tile-cover.js.
 
-      function tileSpeedAt(wx, wy, worldY = null, channel = 'body', occupancyChecked = false) {
+      function tileSpeedAt(wx, wy, worldY = null, channel = 'body', occupancyChecked = false, liquidSourceTile = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return null;
         const col  = Math.floor(wx / TILE);
@@ -23027,7 +23029,10 @@
         if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
-          if (coverTopY != null && worldY <= coverTopY + 0.01) return null;
+          // An explicitly aimed jug refill can enter only its own checkpoint's coarse rock marker.
+          // Other footprint, cliff, building, door and terrain checks still run.
+          const ownBasinMarker = channel === 'projectile' && liquidSourceTile?.x === col && liquidSourceTile?.z === row && tile.rockKind === 'rootTotem';
+          if (!ownBasinMarker && coverTopY != null && worldY <= coverTopY + 0.01) return null;
         }
         // Auto-reserved plateau cliff-face ring — impassable except where a
         // ramp tile explicitly cuts through it (which never sets `incline`).
@@ -32954,6 +32959,10 @@
           return avatarGroup;
         },
         projectileGridGround: true, // Combat worldSurfaceY below is tile-constant unless an area floor provider overrides it.
+        liquidSourceGroundY: (x, z) => { // Continuous hill/floor height for the explicitly aimed basin refill sweep only.
+          const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, z / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, z / TILE);
+          return Number.isFinite(exact) ? exact : activeSurfaceYAtWorld(x / TILE, z / TILE);
+        },
         worldSurfaceY: (x, y) => {
           const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, y / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
           if (Number.isFinite(exact)) return exact;

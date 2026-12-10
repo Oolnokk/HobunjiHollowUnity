@@ -35,7 +35,7 @@ const communion = (temple.layouts || []).find(layout => layout.id === 'spirit_co
 assert(communion, 'temple retains the Spirit Communion alternate layout');
 assert((communion.conditions || []).some(condition => condition.from === '00:00' && condition.to === '03:00' && (condition.days || []).includes('Anan')), 'Spirit Communion is authored on Anan from midnight to 03:00');
 const communionPrayerBench = (communion.furniture || []).find(piece => piece.id === 'sc_bench_w1');
-assert.equal(communionPrayerBench?.itemKey, 'benchFurniture', 'a known moved Spirit Communion pew retains its inventory item key');
+assert.equal(communionPrayerBench?.itemKey, 'benchLongFurniture', 'a known moved Spirit Communion pew retains its inventory item key');
 
 for (const prayer of ["Nao'ine Prayer", 'Krurenic Prayer', 'Narshangetic Prayer']) {
   assert(core.includes(prayer), `${prayer} is authored in the prayer chooser`);
@@ -132,6 +132,15 @@ assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.inputActio
 assert.equal(clockWindow.TemplePrayerRestBlessings.debugSnapshot().unavailableReason, null);
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'benchFurniture';
 assert.equal(clockWindow.TemplePrayerRestBlessings._test.promptEligible(), true, 'legacy inventory-key seats remain compatible');
+clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'benchLong';
+assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.action, 'temple_pray', 'long bench supports prayer');
+clockWindow.SeatSurfacePlacementTransform = { baseKeyFor: key => ({ '__seat_surface_xform_test': 'bench', '__seat_surface_xform_long': 'benchLong', '__seat_surface_xform_chair': 'chairSimple' })[key] || key };
+for (const key of ['__seat_surface_xform_test','__seat_surface_xform_long']) {
+  clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = key;
+  assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.action, 'temple_pray', 'NPC handoff using a transformed bench key supports prayer');
+}
+clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = '__seat_surface_xform_chair';
+assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction(), null, 'a transformed chair is not a temple pew');
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'chairSimple';
 assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction(), null, 'an ordinary chair is not a temple pew');
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = bench.key;
