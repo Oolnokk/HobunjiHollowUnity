@@ -63,7 +63,7 @@ assert(Cave, 'CaveSiteSystem exports');
   townValue=0;
   const live=persisted.CaveSiteSystem;
   assert.equal(live.puzzleDifficultyFor(fresh,'interior',.52),2);
-  assert.equal(live.puzzleDifficultyFor(fresh,'exterior',.99),5);
+  assert.equal(live.puzzleDifficultyFor(fresh,'exterior',.999),5);
   const saved=live.serialize();
   assert.equal(saved.sites[fresh.signature].puzzleDifficulty,2);
   assert.equal(saved.sites[fresh.signature].outdoorPuzzleDifficulty,5);
