@@ -805,6 +805,9 @@
     leg(-.68, .18, .27, .12, .75), leg(.68, .18, .27, .12, .75),
   ];
 
+  // Fallback only; the authored long bench supplies the normal visual and seat anchors.
+  CATALOG.benchLong = CATALOG.bench.map(part => ({ ...part, transform: { ...part.transform, x: part.transform.x * 1.5, sx: part.kind === 'box' ? part.transform.sx * 1.5 : part.transform.sx } }));
+
   CATALOG.bookshelf = cabinetRecipe(2, 1, 1.5, 3);
 
   CATALOG.bucket = [
