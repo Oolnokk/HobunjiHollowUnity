@@ -291,7 +291,7 @@
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261206he5da70a"></script>
+  <script src="js/procedural-furniture.js?v=20261210exitLocale1"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
   <script src="js/game-feel.js?v=20261129h013ebd8"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261130lockOnSet1"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
@@ -571,7 +571,7 @@
   <script src="js/festival-calendar.js?v=20261204hachutukaraStageAudit4"></script>
   <script src="js/map-layout-system.js?v=20261129jailAudit2"></script>
   <!-- Gives interior furniture an authored tile footprint/quarter-turn transform and derives occupied-tile collision before the scene consumes the effective layout. -->
-  <script src="js/interior-furniture-grid.js?v=20261207jailOwnerAudit2"></script>
+  <script src="js/interior-furniture-grid.js?v=20261210exitLocale1"></script>
   <!-- Keeps authored seat anchors/surfaces on the same post-placement transform as interior-editor furniture visuals. -->
   <script src="js/seat-surface-placement-transform.js?v=20260915seat1"></script>
   <!-- Relationships menu tab render (window.RelationshipsPanel) —
@@ -702,7 +702,7 @@
   <!-- Banubu Color Pools: max-level Stable animal paint UI + cave pool visuals.
        Uses PatternAuthoring/PatternLibrary now; the shared weaving compositor
        is resolved at interaction/render time after combat-config-loader loads it. -->
-  <script src="js/color-pools-system.js?v=20261129perchedAudit1"></script>
+  <script src="js/color-pools-system.js?v=20261210exitLocale1"></script>
   <!-- Sloomi/Kzubug's smithing counter (window.MetalCraftShop) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -894,7 +894,7 @@
   <!-- Cave height tuning (window.HobunjiCaveShapeConfig), read by cavern-generator.js at carve time. -->
   <script src="config/cave-shape.js?v=20261013caveshape1"></script>
   <script src="js/cavern-sculptor.js?v=20261202height1"></script>
-  <script src="js/cavern-generator.js?v=20261207arenaAudit1"></script>
+  <script src="js/cavern-generator.js?v=20261210exitLocale1"></script>
   <script src="js/tzatzul-nest-interior.js?v=20261108tzflightnest2"></script> <!-- Author four high-vault boss rooms using the existing cavern mesh and stone stalagmite generator. -->
   <script src="js/ore-rock-textures.js?v=20261128compositorMaterials1"></script> <!-- Shared metal-bodied ore and verdigris materials: mine, wilderness, caves. -->
   <script src="js/faceted-rocks.js?v=20261120h4dacd76"></script> <!-- Low-poly ore rocks: flat faces each wearing the stretched rock PNG (its drawn border is the outline). -->
@@ -962,7 +962,7 @@
   <script src="js/key-statues.js?v=20261122keyghostAudit2"></script>
   <script src="js/dungeon-fire.js?v=20261128kanthicTorchesCeilings1"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
-  <script src="js/zone-den-totem-features.js?v=20261207arenaLighting1"></script>
+  <script src="js/zone-den-totem-features.js?v=20261210exitLocale1"></script>
   <script src="js/transition-markers.js?v=20261004h46d3bfb"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
        (window.ZoneGrassBillboards) — pure scene-graph generation, no
@@ -3055,7 +3055,7 @@
        quality mode, and owns no requestAnimationFrame loop. -->
   <script src="js/painterly-postprocess.js?v=20261205h8560db9"></script>
   <script src="js/banubu-cave-clouds.js?v=20261015hf69d7ce"></script>
-  <script src="js/cavern-entrance-light.js?v=20261130sealedRecess4"></script> <!-- Cavern exterior aperture, built from game.js. -->
+  <script src="js/cavern-entrance-light.js?v=20261210exitLocale1"></script> <!-- Cavern exterior aperture, built from game.js. -->
   <!-- Shoulder Cam / Character View Pointer Lock (window.ShoulderCamPointerLock); game.js calls init(...) during setup. -->
   <script src="js/shoulder-cam-pointer-lock.js?v=20261106hed5723a"></script>
   <!-- Shared character-scoped hobunjiSaveMeta update step used by game.js's save* helpers. -->
@@ -3094,7 +3094,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210tileCadence1"></script>
+  <script src="game.js?v=20261210exitLocale1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
