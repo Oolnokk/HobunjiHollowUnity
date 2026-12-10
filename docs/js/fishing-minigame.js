@@ -1133,6 +1133,7 @@
       fm.messageType = 'good';
       deps.setLastActionMessage(fm.message);
       deps.awardToolUseMasteryXp('harpoon');
+      window.FishingEvents?.onMainCatch?.(fm); // Award a surfaced Gullet in the exact successful-catch transaction, before the view can be dismissed.
       beginFishCatchView(fm, stars);
       window.Music?.playGameplayCue?.('fishCaught'); // Starts the authored sting only once the catch-showoff view owns the screen.
       return;
