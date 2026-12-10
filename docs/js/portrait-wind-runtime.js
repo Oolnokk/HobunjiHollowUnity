@@ -6,10 +6,11 @@ const M=root.HobunjiPortraitWindMask;
 if(!M)return;
 let catalog={version:1,sprites:Object.create(null)},generation=0,request=0,loadedUrl='',pending=null;
 let sourceMasks=new WeakMap(),sourceIds=new WeakMap(),nextId=1;
+const appearances=new Map();let appearancePixels=0;const MAX_APPEARANCE_PIXELS=2000000; // Bounded cross-canvas reuse for detached blinking/expression bakes.
 const stats={catalogRecords:0,composed:0,cacheHits:0,sourceBakes:0,dimensionMismatches:0,error:null}; // Readable in mobile diagnostics and tests.
 function setCatalog(raw){
   catalog=M.normalizeCatalog(raw);
-  generation++;sourceMasks=new WeakMap();
+  generation++;sourceMasks=new WeakMap();appearances.clear();appearancePixels=0;
   stats.catalogRecords=Object.keys(catalog.sprites).length;stats.error=null;
 }
 function loadCatalog(url,fetcher){
@@ -59,6 +60,8 @@ function compose(target,layers,logicalWidth,logicalHeight,poseKey,project){
   const signature=JSON.stringify([generation,target.width,target.height,logicalWidth,logicalHeight,poseKey,layers.map(layer=>[layer.path,id(layer.image),layer.xform,layer.warp,layer.clip])]);
   const existing=target.hobunjiPortraitWindRigidity;
   if(existing?.signature===signature){stats.cacheHits++;return existing.canvas;}
+  const shared=appearances.get(signature);
+  if(shared){appearances.delete(signature);appearances.set(signature,shared);target.hobunjiPortraitWindRigidity=shared;stats.cacheHits++;return shared.canvas;}
     const logical=canvas(logicalWidth,logicalHeight),ctx=logical.getContext('2d');
     ctx.imageSmoothingEnabled=false;
     for(const layer of layers){
@@ -71,9 +74,18 @@ function compose(target,layers,logicalWidth,logicalHeight,poseKey,project){
     }
     const output=canvas(target.width,target.height),out=output.getContext('2d');
     out.imageSmoothingEnabled=false;out.drawImage(logical,0,0,output.width,output.height);
-    target.hobunjiPortraitWindRigidity={canvas:output,signature,layerCount:layers.length};
+    const metadata={canvas:output,logicalCanvas:logical,signature,layerCount:layers.length};
+    target.hobunjiPortraitWindRigidity=metadata;
+    const pixels=output.width*output.height+logical.width*logical.height;
+    if(pixels<=MAX_APPEARANCE_PIXELS){
+      appearances.set(signature,metadata);appearancePixels+=pixels;
+      while(appearancePixels>MAX_APPEARANCE_PIXELS){
+        const first=appearances.keys().next().value,entry=appearances.get(first);
+        appearances.delete(first);appearancePixels-=entry.canvas.width*entry.canvas.height+entry.logicalCanvas.width*entry.logicalCanvas.height;
+      }
+    }
     stats.composed++;stats.error=null;return output;
   }catch(error){clear(target);stats.error=String(error?.message||error);return null;}
 }
-root.HobunjiPortraitWindRuntime=Object.freeze({setCatalog,loadCatalog,hasAny,hasRecords:()=>stats.catalogRecords>0,compose,clear,getDebugState:()=>({...stats})});
+root.HobunjiPortraitWindRuntime=Object.freeze({setCatalog,loadCatalog,hasAny,hasRecords:()=>stats.catalogRecords>0,compose,clear,getDebugState:()=>({...stats,appearanceCache:appearances.size,appearancePixels})});
 })(typeof globalThis==='object'?globalThis:this);
