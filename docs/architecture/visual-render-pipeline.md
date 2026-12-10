@@ -155,7 +155,7 @@ Registered hooks, in order (lower runs first, its restore runs last):
 | 600 | `heftroot-billboard` | frame | heftroot-billboard-bridge.js | heftroot planes face the camera |
 | 700 | `crop-sprite-art` | frame | crop-sprite-art.js | crop billboards face the camera |
 | 750 | `crop-billboard-batches` | frame | crop-billboard-batches.js | after the crop hooks above: visible crop billboard planes (cluster plants, heftroot) hidden and drawn as one `InstancedMesh` per texture/colour/alpha/depth state, layers and render order (transparent groups back to front, bounds via `InstancedMeshBounds`); planes restored at `endWorldFrame` |
-| 800 | `player-body-composer` | frame | player-body-transform-composer.js | composed player body, deadzone, head aim, neck limit, pants re-skin |
+| 800 | `player-body-composer` | frame | player-body-transform-composer.js | composed player body, deadzone, head aim, neck limit, pants re-skin; additive Windblown for live characters through the shared actor draw ledger |
 | 900 | `npc-performance-reaction-lock` | frame | npc-performance-reaction-lock-runtime.js | hides social targets of instrument-locked NPCs |
 | 950 | `family-baby-limbs` | frame | family-baby-limbs.js | carried baby's cloned 3D hands/feet wave and kick; rest pose restored |
 | 1000 | `npc-social-inhibition` | frame | npc-social-inhibition-runtime.js | NPC social facing / dance sway |

@@ -747,7 +747,10 @@
     if (!player || player.prone || !(player.health > 0) || player._downed) return false;
     // The normal knockdown owner uses a genuine full-recovery prone pose when
     // Footing is zero. No artificial damage, timed debuff, or direct pose flag.
-    const entered = window.HobunjiKnockdown?.enter?.(player) === true;
+    const facing = Number(player.angle ?? player.facing) || 0; // Rear hit bearing selects the existing forward-falling breakThrow clip.
+    const entered = window.HobunjiKnockdown?.enter?.(player, {
+      fromX: player.x - Math.cos(facing), fromY: player.y - Math.sin(facing),
+    }) === true;
     if (entered) {
       // The native owner has already handed any airborne height to its fall
       // integrator. Retire unfinished horizontal lunge motion, including a
