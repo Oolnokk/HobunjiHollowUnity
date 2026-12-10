@@ -343,6 +343,14 @@
         Number.isFinite(placement) ? placement : .5, Number(canvas.naturalWidth || canvas.width),
         Number(canvas.naturalHeight || canvas.height), shoulderPixels[side]);
       if (!pixel) return null;
+      // Rig Coordinates stores the hand anchors in the displayed character's
+      // floor-relative visual frame (+X left hand, -X right hand). Unlike the
+      // perch's sourcePixel, these coordinates already include the display
+      // convention. Undo the UV flip before asking the source-pixel sampler,
+      // which applies it again. Do not swap side identities or their lengths.
+      if (fromProfile && api.getPortraitsFlipped?.() === true) {
+        pixel.x = Number(canvas.naturalWidth || canvas.width) - pixel.x;
+      }
       // Reuse the shoulder-pet runtime's compiled barycentric sampler in the
       // hot path; it touches only the contributing bones. Legacy editors with
       // no sampler loaded use the exact same canonical CPU skinning resolver.
