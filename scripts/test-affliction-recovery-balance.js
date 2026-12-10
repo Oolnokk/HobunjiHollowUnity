@@ -148,6 +148,25 @@ approx(rs.timedDebuffModifier(stacking, 'dotDepletionRate'), 2, .00001);
 rs.clearTimedDebuff(stacking, 'lingering');
 assert.equal(rs.timedDebuffModifier(stacking, 'afflictionRecoveryRate'), 1);
 
+// No affliction is created and direct damage is unchanged by Aggravated.
+const cleanTarget = actor();
+rs.applyTimedDebuff(cleanTarget, 'aggravated', 12, { stacks: 40 });
+rs.tick(cleanTarget, 1, { healthRegenPerSec: 0 });
+assert.equal(cleanTarget.health, 100);
+approx(rs.applyDamage(cleanTarget, 5), 5, .00001);
+const enhanced = actor();
+rs.applyTimedDebuff(enhanced, 'lingering', 12, { stacks: 40 });
+rs.addAffliction(enhanced, 'weightlessStamina', 20);
+rs.tick(enhanced, 1, { healthRegenPerSec: 0 });
+approx(20 - rs.getAffliction(enhanced, 'weightlessStamina'), 4.5, .11);
+const expiring = actor();
+rs.applyTimedDebuff(expiring, 'lingering', 1, { stacks: 40 });
+rs.applyTimedDebuff(expiring, 'aggravated', 1, { stacks: 40 });
+ctx.performance.now = () => 1001;
+assert.equal(rs.timedDebuffModifier(expiring, 'afflictionRecoveryRate'), 1);
+assert.equal(rs.timedDebuffModifier(expiring, 'dotDepletionRate'), 1);
+ctx.performance.now = () => 0;
+
 // A cleanse or reinitialization cannot transfer old sub-tenth progress to a fresh affliction.
 for (const reset of [
   target => { rs.removeAffliction(target, 'poisonedHealth', 99); rs.addAffliction(target, 'poisonedHealth', 1); },

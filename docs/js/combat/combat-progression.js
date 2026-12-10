@@ -309,7 +309,7 @@
       // Append only after legacy expansion, preserving every historical selection index.
       if (options.some(option => option.quickBonusDebuff?.id === 'exposed')) {
         const isCombo = tree === TREES.swingComboFinisher || tree === TREES.pokeComboFinisher; // Combo grants half of the ordinary stack package.
-        const prefix = isCombo ? 'Adds four stacks of' : 'Adds condition-weighted stacks of'; // The existing condition/finisher resolver determines actual stack counts.
+        const prefix = isCombo ? 'Adds eight stacks of' : 'Adds condition-weighted stacks of'; // The existing condition/finisher resolver determines actual stack counts.
         const additions = [
           quickDebuff('lingering', 'Lingering Wounds', prefix + ' Lingering: harmful non-DoT afflictions recover more slowly. Stacks up to 40 for 12 seconds.'),
           quickDebuff('aggravated', 'Aggravate Wounds', prefix + ' Aggravated: existing damaging Health afflictions deplete faster. Stacks up to 40 for 12 seconds.'),

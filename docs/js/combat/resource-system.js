@@ -712,8 +712,9 @@
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
   function harmfulRecoveryModifier(entity, id) {
-    const def = AFFLICTIONS[id]; // Used to keep enhanced reserves and permanent afflictions out of Lingering.
-    if (!entity?._timedCombatDebuffs?.lingering || !def || def.enhanced || def.immutable) return 1;
+    if (!entity?._timedCombatDebuffs?.lingering) return 1; // No status lookup, clock read or definition read for the usual actor.
+    const def = AFFLICTIONS[id]; // Used to keep enhanced reserves, permanent afflictions and DoTs out of Lingering.
+    if (!def || def.enhanced || def.immutable || BRUISED_DOT_IDS.has(id)) return 1;
     return timedDebuffModifier(entity, "afflictionRecoveryRate");
   }
 
@@ -1513,7 +1514,7 @@
   }
 
   // Only buildup that actually ticks into lethal Health damage is eligible.
-  const BRUISED_DOT_IDS = new Set(["bleedingHealth", "poisonedHealth", "burningHealth", "kindlingHealth"]); // Used only during qualifying hit transactions.
+  const BRUISED_DOT_IDS = new Set(["bleedingHealth", "poisonedHealth", "burningHealth", "kindlingHealth"]); // Shared damaging Health classification for Bruising conversion and Lingering exclusion.
 
   function recordBruisedDotBuildup(entity, id, added, beforeFire, buildup) {
     if (!BRUISED_DOT_IDS.has(id) || !(added > 0)) return;
