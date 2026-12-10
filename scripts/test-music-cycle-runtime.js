@@ -281,6 +281,28 @@ async function run() {
   music.syncWindblownSource(enemy);
   music.unregisterFurnitureSfxSourcesForArea(enemy.areaId);
   assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'area teardown removes the actor lease');
+  music.syncWindblownSource(enemy);
+  const resumedLoop = windy.live.media.at(-1);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  assert(resumedLoop._musicTarget > 0, 'autoplay unlock can see the desired audible target');
+  resumedLoop.currentTime = 12;
+  music.restartWindblownSource(enemy);
+  windy.live.now += 150;
+  music.updateFurnitureSfxSources();
+  assert(resumedLoop.volume > 0 && resumedLoop.currentTime === 12, 'a low-FPS frame cannot skip directly to the silent seek');
+  windy.live.now += 150;
+  music.updateFurnitureSfxSources();
+  assert.equal(resumedLoop.currentTime, 0, 'second slow frame completes the fade before the seek');
+  assert.equal(resumedLoop.volume, 0);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  const endLoading = music.beginQuietLoading({ areaLoad: true });
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'travel removes actor sources before collecting resume transports');
+  assert(resumedLoop.paused && resumedLoop._musicRetired);
+  endLoading();
+  assert(resumedLoop.paused, 'the loading resume closure cannot resurrect retired sources');
+
 
   console.log('music-cycle-runtime: event ordering, real config/manifests, HTTP recovery, playback reporting, ruin vault BGM handoff, and Western Slope day/night passed');
 }
