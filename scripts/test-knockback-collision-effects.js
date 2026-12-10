@@ -35,7 +35,7 @@ assert.match(gameSource, /function sweepKnockbackMotion[\s\S]{0,1800}tryStartKno
 const airborneOccupancy = gameSource.slice(gameSource.indexOf('function knockbackAirborneCanOccupyAt'), gameSource.indexOf('function tryStartKnockbackLedgeTransit'));
 assert.match(airborneOccupancy, /obstacleSurfaceY >= originSurfaceY/,
   'airborne ledge knockback ignores lower terrain but still collides with same/higher obstructions');
-assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyAt\(x, y, radiusPx\)/,
+assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyCreatureGround\(x, y, radiusPx\)/,
   'ledge falls require a strict safe lower landing tile on the far side of the cliff');
 assert.match(gameSource, /knockbackDescriptorOverride = \{ kind: 'fallback', label: 'Unsafe cliff edge' \}/,
   'a cliff with no safe far-side landing uses the ordinary fallback collision profile');

@@ -283,7 +283,7 @@
        (game.js) and farm livestock (farm-animals.js). -->
   <script src="js/creature-blink.js?v=20261126pingdortHead1"></script>
   <!-- Species-driven food sources and retaliatory/guard rules share one existing wildlife AI tick. -->
-  <script src="js/wildlife-threat-response.js?v=20261123h48936ff"></script> <!-- Shared predator panic, close-range herd defense and alerted nest adults; consulted by WildlifeFoodWeb. -->
+  <script src="js/wildlife-threat-response.js?v=20261210h17805e5"></script> <!-- Shared predator panic, close-range herd defense and alerted nest adults; consulted by WildlifeFoodWeb. -->
   <script src="js/wildlife-food-web.js?v=20261208ambientHunt2"></script>
   <!-- Procedural foliage / crop geometry -->
   <script src="js/ice-stalagmite-coverage.js?v=20261130spikeDepth1"></script>
@@ -723,7 +723,7 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/wildlife-spawn.js?v=20261210wildGuardAudit3"></script>
+  <script src="js/wildlife-spawn.js?v=20261210h0f56846"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -909,7 +909,7 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261208localDig8"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261210hce7f20b"></script>
   <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
@@ -3090,7 +3090,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210wildGuardAudit3"></script>
+  <script src="game.js?v=20261210h5637f69"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

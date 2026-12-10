@@ -16,6 +16,7 @@
   const NEST_DEFENSE_MS = 14000; // Temporary defensive hostility, restored when the intruder leaves or time expires.
   const PREDATOR_PURSUIT_SPEED_TILES_S = 10.2; // Hunting predators are slightly faster than panicked 9.5-tile/s prey, so pursuit remains dangerous.
   const WILDLIFE_FLIGHT_SPEED_TILES_S = 8.8; // Injured wildlife sprints instead of slowly walking home while pursued.
+  const CORNERED_RETRY_MS = 1200; // Let combat commit before retrying the escape bearings.
   const POST_KICK_ESCAPE_MS = 2300; // A Voorg-Ass runs away from its kicker's target after the rear-kick pose finishes.
   const debug = { panic: 0, approaches: 0, postKickEscapes: 0, nestAlerts: 0, nestDefenders: 0, predatorSprints: 0, preySprints: 0, last: '' }; // Lightweight wildlife panel/console-free diagnostics.
 
@@ -56,7 +57,11 @@
     }
     return nearest;
   }
-  function beginPanic(c, state, predator, tile) {
+  function activeThreat(c, threat) {
+    const area = window.ActorRegistry?.areaOf?.(threat) ?? threat?.areaId;
+    return threat?.health > 0 && area === c.areaId;
+  }
+  function beginPanic(c, state, predator) {
     if (c.state !== 'herd-panic') {
       window.Combat?.animalAttacks?.cancel?.(c); // A predator sighting interrupts even a telegraphed kick/charge.
       window.Combat?.telegraph?.cancel?.(c);
@@ -70,6 +75,8 @@
       debug.last = speciesOf(c) + ' fled ' + speciesOf(predator);
       window.__farmLog?.('[wildlife-threat] ' + debug.last, 'wildlife');
     }
+    state.corneredUntil = 0;
+    state.threat = predator;
     state.predatorX = predator.x; state.predatorY = predator.y;
     state.panicUntilMs = nowMs() + PANIC_GRACE_MS;
   }
@@ -131,6 +138,7 @@
     }
     const state = herdState(c);
     if (kind === 'voorg-ass' && c._voorgRearKickThreat) {
+      state.kickTarget = c._voorgRearKickThreat;
       state.kickArmed = true; // Capture the attacker before rearKick.finish clears its combat target.
       state.kickThreatX = c._voorgRearKickThreat.x;
       state.kickThreatY = c._voorgRearKickThreat.y;
@@ -139,11 +147,16 @@
     if (state.nextScanS <= 0) {
       state.nextScanS = PREDATOR_SCAN_S;
       const predator = closestPredator(c, actors, ctx.tile);
-      if (predator) beginPanic(c, state, predator, ctx.tile);
+      if (state.corneredUntil && (c.state === 'patrol-chase' || c.state === 'chase') &&
+          activeThreat(c, state.threat)) {
+        if (nowMs() < state.corneredUntil || window.Combat?.animalAttacks?.isBusy?.(c)) return;
+        beginPanic(c, state, predator || state.threat);
+      } else if (predator) beginPanic(c, state, predator);
     }
     if (kind === 'voorg-ass' && c.state === 'fleeing-low-health' && c._voorgRearKickSpent && state.kickArmed) {
       state.kickArmed = false;
       state.engaged = false;
+      state.threat = state.kickTarget;
       state.predatorX = state.kickThreatX; state.predatorY = state.kickThreatY;
       state.panicUntilMs = nowMs() + POST_KICK_ESCAPE_MS;
       c.state = 'herd-panic'; // Reuse collision-safe high-speed away movement, rather than retreating toward a possibly dangerous home tile.
@@ -154,11 +167,13 @@
     }
     if (c.state === 'herd-panic') {
       if (nowMs() < state.panicUntilMs) return;
+      state.threat = null; state.kickTarget = null;
       c.state = 'return'; // Ordinary herd movement takes over after the danger has passed.
       c._fleeCooldownUntil = nowMs() + 1400;
       c._voorgRearKickSpent = false;
       return;
     }
+    if (state.corneredUntil && (c.state === 'chase' || c.state === 'patrol-chase')) return;
     if (updateNestDefense(c)) return; // Maternal defense outranks ordinary visitor wariness, but never predator flight.
     if (c._denHidden || c.prone || c.knockbackT > 0 || c.state === 'fleeing-low-health' ||
         c.state === 'return' || c._fleeCooldownUntil > nowMs()) return;
@@ -185,13 +200,13 @@
     debug.last = kind + (kind === 'moot' ? ' charged approaching player' : ' prepared defensive rear kick');
     window.__farmLog?.('[wildlife-threat] ' + debug.last, 'wildlife');
   }
+  const escapeBearings = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
   function tickPanic(c, dt, ctx) {
     if (c?.state !== 'herd-panic' || !herdSpecies(c)) return null;
     const state = herdState(c), tile = ctx.tile;
     const awayAngle = Math.atan2(c.y - state.predatorY, c.x - state.predatorX); // Run directly away from the last seen predator, not toward the herd's sleeping tile.
-    const directions = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, Math.PI]; // Nearby fallback bearings avoid running straight into a cliff or map edge.
     let moving = false, angle = awayAngle;
-    for (const offset of directions) {
+    for (const offset of escapeBearings) {
       angle = awayAngle + offset;
       const vx = Math.cos(angle), vy = Math.sin(angle); // One bearing drives both the nearby terrain check and the distant escape goal.
       const x = c.x + vx * tile * 3, y = c.y + vy * tile * 3;
@@ -207,6 +222,16 @@
       }
       moving = !!ctx.moveCreatureToward?.(c, x, y, Math.max(tile * PANIC_SPEED_TILES_S, Number(c.def?.chaseSpeed) || 0), dt);
       if (moving) break;
+    }
+    const threat = state.threat;
+    if (!moving && dt > 0 && activeThreat(c, threat) &&
+        Math.hypot(c.x - threat.x, c.y - threat.y) <= THREAT_RELEASE_TILES * tile) {
+      const playerThreat = window.ActorRegistry?.isPlayer?.(threat);
+      c.state = playerThreat ? 'chase' : 'patrol-chase';
+      c.targetPlayer = playerThreat ? threat : null;
+      c.targetCreature = playerThreat ? null : threat;
+      if (herdSpecies(c) === 'voorg-ass') c._voorgRearKickThreat = threat;
+      state.corneredUntil = nowMs() + CORNERED_RETRY_MS;
     }
     return { handled: true, moving, aimAngle: moving ? angle : (c.facing || 0) };
   }
@@ -266,9 +291,15 @@
     }
     return awakened;
   }
+  function fleeAttacker(c, attacker) {
+    if (!herdSpecies(c) || !activeThreat(c, attacker)) return false;
+    const state = herdState(c);
+    if (!(state.corneredUntil > nowMs() && state.threat === attacker)) beginPanic(c, state, attacker);
+    return true;
+  }
   window.HobunjiActivityEvents?.on?.(onNestStolen); // Subscribe once, rather than searching for nest theft on every wildlife frame.
   window.WildlifeThreatResponse = Object.freeze({
-    update, tickPanic, onNestStolen, isPredator, speciesOf,
+    update, tickPanic, fleeAttacker, onNestStolen, isPredator, speciesOf,
     getDebug: () => ({ ...debug }),
     tuning: Object.freeze({ PREDATOR_SIGHT_TILES, PANIC_SPEED_TILES_S, NEST_DEFENSE_TILES, NEST_DEFENSE_MS }),
   });
