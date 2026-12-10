@@ -3,98 +3,98 @@
   "furniture": [
     {
       "id": "fmqfjfluf99kb",
-      "itemKey": "benchFurniture",
+      "itemKey": "benchLongFurniture",
       "col": 11,
       "row": 7,
       "rotY": 0,
-      "postX": 0,
-      "postY": -0.057,
+      "postX": 0.5,
+      "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
       "postSZ": 0.75,
       "gridRot": 180,
-      "gridW": 4,
+      "gridW": 3,
       "gridD": 1
     },
     {
       "id": "fmqfjgeyytvdu",
-      "itemKey": "benchFurniture",
+      "itemKey": "benchLongFurniture",
       "col": 5,
       "row": 7,
       "rotY": 0,
-      "postX": 0,
+      "postX": 0.5,
       "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
       "postSZ": 0.75,
       "gridRot": 180,
-      "gridW": 4,
+      "gridW": 3,
       "gridD": 1
     },
     {
       "id": "fmqfjgh7aku78",
-      "itemKey": "benchFurniture",
+      "itemKey": "benchLongFurniture",
       "col": 5,
       "row": 9,
       "rotY": 0,
-      "postX": 0,
+      "postX": 0.5,
       "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
       "postSZ": 0.75,
       "gridRot": 180,
-      "gridW": 4,
+      "gridW": 3,
       "gridD": 1
     },
     {
       "id": "fmqfjgi7o27h4",
-      "itemKey": "benchFurniture",
+      "itemKey": "benchLongFurniture",
       "col": 11,
       "row": 9,
       "rotY": 0,
-      "postX": 0,
+      "postX": 0.5,
       "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
       "postSZ": 0.75,
       "gridRot": 180,
-      "gridW": 4,
+      "gridW": 3,
       "gridD": 1
     },
     {
       "id": "fmqfjgk2u7h4w",
-      "itemKey": "benchFurniture",
+      "itemKey": "benchLongFurniture",
       "col": 5,
       "row": 11,
       "rotY": 0,
-      "postX": 0,
+      "postX": 0.5,
       "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
       "postSZ": 0.75,
       "gridRot": 180,
-      "gridW": 4,
+      "gridW": 3,
       "gridD": 1
     },
     {
       "id": "fmqfjgqzda8mc",
-      "itemKey": "benchFurniture",
+      "itemKey": "benchLongFurniture",
       "col": 11,
       "row": 11,
       "rotY": 0,
-      "postX": 0,
+      "postX": 0.5,
       "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
       "postSZ": 0.75,
       "gridRot": 180,
-      "gridW": 4,
+      "gridW": 3,
       "gridD": 1
     },
     {
@@ -759,6 +759,38 @@
           }
         ]
       }
+    },
+    {
+      "id": "temple_long_pew_5_13",
+      "itemKey": "benchLongFurniture",
+      "col": 5,
+      "row": 13,
+      "rotY": 0,
+      "postX": 0.5,
+      "postY": 0,
+      "postZ": 0,
+      "postSX": 1,
+      "postSY": 1,
+      "postSZ": 0.75,
+      "gridRot": 180,
+      "gridW": 3,
+      "gridD": 1
+    },
+    {
+      "id": "temple_long_pew_11_13",
+      "itemKey": "benchLongFurniture",
+      "col": 11,
+      "row": 13,
+      "rotY": 0,
+      "postX": 0.5,
+      "postY": 0,
+      "postZ": 0,
+      "postSX": 1,
+      "postSY": 1,
+      "postSZ": 0.75,
+      "gridRot": 180,
+      "gridW": 3,
+      "gridD": 1
     }
   ],
   "id": "hh_temple_F1",
@@ -1365,7 +1397,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w1",
           "furnitureId": "sc_bench_w1",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1382,7 +1414,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w1",
           "furnitureId": "sc_bench_w1",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
           "roles": [
             "sit",
@@ -1399,7 +1431,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w2",
           "furnitureId": "sc_bench_w2",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1416,7 +1448,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w2",
           "furnitureId": "sc_bench_w2",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
           "roles": [
             "sit",
@@ -1433,7 +1465,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w3",
           "furnitureId": "sc_bench_w3",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1450,7 +1482,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w3",
           "furnitureId": "sc_bench_w3",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
           "roles": [
             "sit",
@@ -1467,7 +1499,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w4",
           "furnitureId": "sc_bench_w4",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1484,7 +1516,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_w4",
           "furnitureId": "sc_bench_w4",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
           "roles": [
             "sit",
@@ -1501,7 +1533,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_e1",
           "furnitureId": "sc_bench_e1",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1518,7 +1550,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_e1",
           "furnitureId": "sc_bench_e1",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
           "roles": [
             "sit",
@@ -1535,7 +1567,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_e2",
           "furnitureId": "sc_bench_e2",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1552,7 +1584,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_e2",
           "furnitureId": "sc_bench_e2",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
           "roles": [
             "sit",
@@ -1569,7 +1601,7 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_e3",
           "furnitureId": "sc_bench_e3",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 0,
           "roles": [
             "sit",
@@ -1586,8 +1618,127 @@
           "pose": "sit",
           "sourceFurnitureId": "sc_bench_e3",
           "furnitureId": "sc_bench_e3",
-          "sourceFurnitureKey": "benchFurniture",
+          "sourceFurnitureKey": "benchLongFurniture",
           "seatIndex": 1,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_w1_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_w1",
+          "furnitureId": "sc_bench_w1",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_w2_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_w2",
+          "furnitureId": "sc_bench_w2",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_w3_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_w3",
+          "furnitureId": "sc_bench_w3",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_w4_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_w4",
+          "furnitureId": "sc_bench_w4",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_e1_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_e1",
+          "furnitureId": "sc_bench_e1",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_e2_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_e2",
+          "furnitureId": "sc_bench_e2",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
+          "roles": [
+            "sit",
+            "spirit_communion"
+          ],
+          "lookAt": {
+            "col": 9,
+            "row": 9
+          }
+        },
+        {
+          "id": "station_temple_communion_sc_bench_e3_2",
+          "label": "Seated for Spirit Communion",
+          "pose": "sit",
+          "sourceFurnitureId": "sc_bench_e3",
+          "furnitureId": "sc_bench_e3",
+          "sourceFurnitureKey": "benchLongFurniture",
+          "seatIndex": 2,
           "roles": [
             "sit",
             "spirit_communion"
@@ -1601,11 +1752,11 @@
       "furniture": [
         {
           "id": "sc_bench_w1",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 8,
           "row": 4,
           "rotY": 0,
-          "postX": 0,
+          "postX": 0.5,
           "postY": 0,
           "postZ": 0,
           "postSX": 1,
@@ -1616,19 +1767,19 @@
             "row": 9
           },
           "gridRot": 0,
-          "gridW": 4,
+          "gridW": 3,
           "gridD": 1
         },
         {
           "id": "sc_bench_w2",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 6,
           "row": 5,
           "rotY": 45,
-          "postX": 0,
+          "postX": -0.5,
           "postY": 0,
           "postZ": 0,
-          "postSX": 2,
+          "postSX": 1,
           "postSY": 1,
           "postSZ": 0.75,
           "lookAt": {
@@ -1638,13 +1789,13 @@
         },
         {
           "id": "sc_bench_w3",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 6,
           "row": 7,
           "rotY": 0,
           "postX": -0.5,
           "postY": 0,
-          "postZ": -0.5,
+          "postZ": 0,
           "postSX": 1,
           "postSY": 1,
           "postSZ": 0.75,
@@ -1654,18 +1805,18 @@
           },
           "gridRot": 90,
           "gridW": 1,
-          "gridD": 4
+          "gridD": 3
         },
         {
           "id": "sc_bench_w4",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 6,
           "row": 11,
           "rotY": 135,
-          "postX": 0.005,
+          "postX": -0.495,
           "postY": 0.001,
           "postZ": 0,
-          "postSX": 2,
+          "postSX": 1,
           "postSY": 1,
           "postSZ": 0.75,
           "lookAt": {
@@ -1675,14 +1826,14 @@
         },
         {
           "id": "sc_bench_e1",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 12,
           "row": 5,
           "rotY": 315,
-          "postX": 0,
+          "postX": -0.5,
           "postY": 0,
           "postZ": 0,
-          "postSX": 2,
+          "postSX": 1,
           "postSY": 1,
           "postSZ": 0.75,
           "lookAt": {
@@ -1692,13 +1843,13 @@
         },
         {
           "id": "sc_bench_e2",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 14,
           "row": 7,
           "rotY": 0,
           "postX": -0.5,
           "postY": 0,
-          "postZ": -0.5,
+          "postZ": 0,
           "postSX": 1,
           "postSY": 1,
           "postSZ": 0.75,
@@ -1708,18 +1859,18 @@
           },
           "gridRot": 270,
           "gridW": 1,
-          "gridD": 4
+          "gridD": 3
         },
         {
           "id": "sc_bench_e3",
-          "itemKey": "benchFurniture",
+          "itemKey": "benchLongFurniture",
           "col": 12,
           "row": 11,
           "rotY": 225,
-          "postX": 0,
+          "postX": -0.5,
           "postY": 0,
           "postZ": 0,
-          "postSX": 2,
+          "postSX": 1,
           "postSY": 1,
           "postSZ": 0.75,
           "lookAt": {
@@ -3422,13 +3573,18 @@
       "row": 7,
       "rotY": 270,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
       "seatIndex": 1,
       "toolKey": "",
       "toolIntervalSec": 0,
       "toolAnimStyle": "",
       "sourceFurnitureId": "fmqfjgeyytvdu",
-      "sourceFurnitureKey": "benchFurniture"
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureId": "fmqfjgeyytvdu",
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
     },
     {
       "id": "station_temple_pew_7",
@@ -3437,13 +3593,18 @@
       "row": 7,
       "rotY": 90,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
       "seatIndex": 0,
       "toolKey": "",
       "toolIntervalSec": 0,
       "toolAnimStyle": "",
       "sourceFurnitureId": "fmqfjfluf99kb",
-      "sourceFurnitureKey": "benchFurniture"
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureId": "fmqfjfluf99kb",
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
     },
     {
       "id": "station_temple_pew_8",
@@ -3452,13 +3613,18 @@
       "row": 9,
       "rotY": 270,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
       "seatIndex": 1,
       "toolKey": "",
       "toolIntervalSec": 0,
       "toolAnimStyle": "",
       "sourceFurnitureId": "fmqfjgh7aku78",
-      "sourceFurnitureKey": "benchFurniture"
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureId": "fmqfjgh7aku78",
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
     },
     {
       "id": "station_temple_pew_9",
@@ -3467,13 +3633,18 @@
       "row": 9,
       "rotY": 90,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
       "seatIndex": 0,
       "toolKey": "",
       "toolIntervalSec": 0,
       "toolAnimStyle": "",
       "sourceFurnitureId": "fmqfjgi7o27h4",
-      "sourceFurnitureKey": "benchFurniture"
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureId": "fmqfjgi7o27h4",
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
     },
     {
       "id": "station_temple_pew_10",
@@ -3482,13 +3653,18 @@
       "row": 11,
       "rotY": 270,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
       "seatIndex": 1,
       "toolKey": "",
       "toolIntervalSec": 0,
       "toolAnimStyle": "",
       "sourceFurnitureId": "fmqfjgk2u7h4w",
-      "sourceFurnitureKey": "benchFurniture"
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureId": "fmqfjgk2u7h4w",
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
     },
     {
       "id": "station_temple_pew_11",
@@ -3497,13 +3673,18 @@
       "row": 11,
       "rotY": 90,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
       "seatIndex": 0,
       "toolKey": "",
       "toolIntervalSec": 0,
       "toolAnimStyle": "",
       "sourceFurnitureId": "fmqfjgqzda8mc",
-      "sourceFurnitureKey": "benchFurniture"
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureId": "fmqfjgqzda8mc",
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
     },
     {
       "id": "station_temple_pew_1",
@@ -3512,14 +3693,15 @@
       "row": 7,
       "rotY": 0,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
-      "sourceFurnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "sourceFurnitureKey": "benchLongFurniture",
       "sourceFurnitureId": "fmqfjfluf99kb",
       "seatIndex": 1,
       "roles": [
         "sit",
         "temple_service"
-      ]
+      ],
+      "furnitureId": "fmqfjfluf99kb"
     },
     {
       "id": "station_temple_pew_2",
@@ -3528,14 +3710,15 @@
       "row": 9,
       "rotY": 0,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
-      "sourceFurnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "sourceFurnitureKey": "benchLongFurniture",
       "sourceFurnitureId": "fmqfjgh7aku78",
       "seatIndex": 0,
       "roles": [
         "sit",
         "temple_service"
-      ]
+      ],
+      "furnitureId": "fmqfjgh7aku78"
     },
     {
       "id": "station_temple_pew_3",
@@ -3544,14 +3727,15 @@
       "row": 9,
       "rotY": 0,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
-      "sourceFurnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "sourceFurnitureKey": "benchLongFurniture",
       "sourceFurnitureId": "fmqfjgi7o27h4",
       "seatIndex": 1,
       "roles": [
         "sit",
         "temple_service"
-      ]
+      ],
+      "furnitureId": "fmqfjgi7o27h4"
     },
     {
       "id": "station_temple_pew_4",
@@ -3560,14 +3744,15 @@
       "row": 11,
       "rotY": 0,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
-      "sourceFurnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "sourceFurnitureKey": "benchLongFurniture",
       "sourceFurnitureId": "fmqfjgk2u7h4w",
       "seatIndex": 0,
       "roles": [
         "sit",
         "temple_service"
-      ]
+      ],
+      "furnitureId": "fmqfjgk2u7h4w"
     },
     {
       "id": "station_temple_pew_5",
@@ -3576,10 +3761,232 @@
       "row": 11,
       "rotY": 0,
       "pose": "sit",
-      "furnitureKey": "benchFurniture",
-      "sourceFurnitureKey": "benchFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "sourceFurnitureKey": "benchLongFurniture",
       "sourceFurnitureId": "fmqfjgqzda8mc",
       "seatIndex": 1,
+      "roles": [
+        "sit",
+        "temple_service"
+      ],
+      "furnitureId": "fmqfjgqzda8mc"
+    },
+    {
+      "id": "station_temple_pew_12",
+      "label": "Seated for Temple Service",
+      "col": 11,
+      "row": 7,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjfluf99kb",
+      "furnitureId": "fmqfjfluf99kb",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_13",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 7,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjgeyytvdu",
+      "furnitureId": "fmqfjgeyytvdu",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 0,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_14",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 7,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjgeyytvdu",
+      "furnitureId": "fmqfjgeyytvdu",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_15",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 9,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjgh7aku78",
+      "furnitureId": "fmqfjgh7aku78",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_16",
+      "label": "Seated for Temple Service",
+      "col": 11,
+      "row": 9,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjgi7o27h4",
+      "furnitureId": "fmqfjgi7o27h4",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_17",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 11,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjgk2u7h4w",
+      "furnitureId": "fmqfjgk2u7h4w",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_18",
+      "label": "Seated for Temple Service",
+      "col": 11,
+      "row": 11,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "fmqfjgqzda8mc",
+      "furnitureId": "fmqfjgqzda8mc",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_19",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 13,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "temple_long_pew_5_13",
+      "furnitureId": "temple_long_pew_5_13",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 0,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_20",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 13,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "temple_long_pew_5_13",
+      "furnitureId": "temple_long_pew_5_13",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 1,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_21",
+      "label": "Seated for Temple Service",
+      "col": 5,
+      "row": 13,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "temple_long_pew_5_13",
+      "furnitureId": "temple_long_pew_5_13",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_22",
+      "label": "Seated for Temple Service",
+      "col": 11,
+      "row": 13,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "temple_long_pew_11_13",
+      "furnitureId": "temple_long_pew_11_13",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 0,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_23",
+      "label": "Seated for Temple Service",
+      "col": 11,
+      "row": 13,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "temple_long_pew_11_13",
+      "furnitureId": "temple_long_pew_11_13",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 1,
+      "roles": [
+        "sit",
+        "temple_service"
+      ]
+    },
+    {
+      "id": "station_temple_pew_24",
+      "label": "Seated for Temple Service",
+      "col": 11,
+      "row": 13,
+      "rotY": 180,
+      "pose": "sit",
+      "sourceFurnitureId": "temple_long_pew_11_13",
+      "furnitureId": "temple_long_pew_11_13",
+      "sourceFurnitureKey": "benchLongFurniture",
+      "furnitureKey": "benchLongFurniture",
+      "seatIndex": 2,
       "roles": [
         "sit",
         "temple_service"
