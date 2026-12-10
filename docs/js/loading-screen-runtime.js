@@ -293,6 +293,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       `reason=${state.reason} area=${area ?? 'unknown'}`,
       `areaPreparation=${!!state.areaPreparation} destinationReady=${!!state.destinationReady} firstWarmup=${!!state.areaPrepared}`,
       `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
+      `residency=${JSON.stringify(state.settle?.residency||null)}`,
       `context=${state.contextText || '(none)'}`,
       `progress=${Math.round(state.progress)} source=${state.progressSource}`,
       `requests=${state.requestCompleted}/${state.requestStarted}`,
@@ -752,13 +753,18 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
         const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
-        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;
+        const residency = needsWarmup ? window.WildernessChunks?.arrivalStatus?.(safeCurrentArea(),generation) : null; // Explicit static readiness, not just background quiet.
+        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;state.settle.residency=residency;
         if (pending || initialArt || campPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
         setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
+        if(residency?.status==='preparing'){
+          if(elapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
+          window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
+        }
         if (elapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
         setTimeout(poll, SETTLE_POLL_MS);
       };
