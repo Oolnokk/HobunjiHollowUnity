@@ -116,7 +116,7 @@
       result.attackCooldownS = Math.max(.1, Number(result.attackCooldownS) || 1.3);
       // Wild Guard Charge deals real damage in addition to its normal knockback.
       // A native positive value (e.g. Moot) remains authoritative; rear kick stays Footing-focused.
-      result.guardChargeDamage = Math.max(Number(result.guardChargeDamage) || 0, Math.max(1, Math.round(result.attackDamage * .65)));
+      if (!(Number(result.guardChargeDamage) > 0)) result.guardChargeDamage = Math.max(1, Math.round(result.attackDamage * .65)); // Only synthesize damage for a newly enabled or previously damage-less charge.
       if (mother && opts.isDenMother) {
         result.hostile = true; // The cave guardian must defend its clutch, even when its ordinary species is passive.
         result.aggroRangePx = Math.max(Number(result.aggroRangePx) || 0, tile * 4.5);
