@@ -237,7 +237,6 @@
   // Three r187's native geometry/attribute managers own these GPU buffers.
   // Register disposal before uploading anything; never allocate a parallel
   // buffer or fake a render pass. Restrict to the audited genuine WebGPU backend.
-  const PROP_UPLOAD_MIN_BYTES = 0; // Arrival experiment also warms small geometry.
   function createArrivalGeometryUpload(renderer, geometry) {
     const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
     const device = backend?.device; // A job is tied to this exact device and native manager generation.
@@ -256,7 +255,6 @@
       || (type===1 ? !(attr.array instanceof Float32Array) : !(attr.array instanceof Uint16Array || attr.array instanceof Uint32Array))
       || !attr.array.byteLength)) return null;
     const bytes = entries.reduce((sum,e)=>sum+e.attr.array.byteLength,0);
-    if(bytes<PROP_UPLOAD_MIN_BYTES) return null;
     const current = () => renderer._initialized===true && !renderer._isDeviceLost && !renderer.hobunjiDisposed
       && renderer.backend===backend && backend.device===device && renderer._geometries===geometries && renderer._attributes===attributes
       && (!renderer.hobunjiDeviceState || renderer.hobunjiDeviceState.status==='ok');
@@ -306,15 +304,24 @@
   function* warmStaticGeometry(renderer, geometries) {
     if (backendOf(renderer)!=='webgpu' || String(THREE?.REVISION)!=='187')
       throw Error('GPU warmup requires native Three r187 WebGPU');
-    for (const geometry of geometries) {
-      const upload=createArrivalGeometryUpload(renderer,geometry);
-      if (!upload) { yield 'skipped'; continue; }
-      for (;;) {
-        const result=upload.step();
-        if(result.cancelled)throw Error('renderer changed during GPU warmup');
-        if(result.done){yield 'uploaded';break;}
-        yield 'pending'; // Error scopes resolve before the next submission.
+    const iterator=geometries.values(), active=[]; // Bounded parallel error-scope waits; at most one step per job per browser frame.
+    let exhausted=false;
+    while(!exhausted||active.length){
+      const start=performance.now(), completed=[];
+      while(!exhausted&&active.length<12&&performance.now()-start<8){
+        const next=iterator.next();
+        if(next.done){exhausted=true;break;}
+        const upload=createArrivalGeometryUpload(renderer,next.value);
+        if(!upload){completed.push('skipped');continue;}
+        active.push(upload);
       }
+      for(let i=active.length-1;i>=0;i--){
+        if(performance.now()-start>=8)break;
+        const result=active[i].step();
+        if(result.cancelled)throw Error('renderer changed during GPU warmup');
+        if(result.done){active.splice(i,1);completed.push('uploaded');}
+      }
+      yield completed; // Caller's frame driver waits before any further submissions.
     }
   }
 
