@@ -3832,3 +3832,8 @@ The previous desktop budget measured only the preloader's references and left ge
 #### Residency compatibility regression
 
 The first full regression run passed 1,614 of 1,615 tests. Animation Author's commit-pinned bounded image-request shim matches the raw transport function verbatim. Moved shared image lookup to the existing mirror selection callback instead of changing that transport block; uses optional globalThis access for standalone tools and extracted fixtures. Extended the editor fixture to cover a shared-source hit without any mirror request or timeout, preserving the real timeout/fallback test. Cache-version references advanced with portrait-utils. Full CI pending.
+
+
+#### Desktop full-residency default
+
+The dd086da lunge capture reported fullResidency=false because the actual requested-mode initializer still defaulted to streamed. Desktop now defaults to full, while the existing low-memory/coarse-pointer guard retains streaming. Versioned explicit preferences override the adaptive default; legacy non-streamed modes are preserved, while legacy streamed is treated as unset (old default and old explicit streamed choices cannot be distinguished). Launch overrides remain session-local. Added initialization/reload tests covering both device classes, saved settings, denied storage, and diagnostic/boot gate agreement. Updated stale startup asset-path assertion to require sequential fallback with the shared source lookup; the previous CI run passed 1,614/1,615 including Animation Author.

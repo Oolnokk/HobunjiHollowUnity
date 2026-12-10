@@ -37,8 +37,17 @@
   const RESIDENCY_CPU_MIB = LOW_MEMORY_STREAMING ? 384 : 768; // Desktop-first experiment; low-memory devices retain a smaller guard.
   const FULL_WORLD_CPU_BYTES = (LOW_MEMORY_STREAMING ? 384 : 1536) * 1024 * 1024; // Aggregate unique chunk-buffer estimate, separate from per-map and texture budgets.
   const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.
-  let requestedResidency = 'streamed';
-  try { const saved = localStorage.getItem('hobunjiWildernessResidency'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
+  const RESIDENCY_PREFERENCE_KEY = 'hobunjiWildernessResidencyV2'; // Records explicit selections under the new adaptive-default policy.
+  const DEFAULT_RESIDENCY = LOW_MEMORY_STREAMING ? 'streamed' : 'full'; // Keep small/coarse-pointer devices streaming; desktop (including 8 GB) preloads at login.
+  let requestedResidency = DEFAULT_RESIDENCY;
+  try {
+    const explicit = localStorage.getItem(RESIDENCY_PREFERENCE_KEY);
+    const legacy = localStorage.getItem('hobunjiWildernessResidency');
+    if (RESIDENCY_MODES.includes(explicit)) requestedResidency = explicit;
+    else if (legacy !== 'streamed' && RESIDENCY_MODES.includes(legacy)) requestedResidency = legacy;
+    // Legacy streamed was the old default and cannot be distinguished from an old explicit selection.
+    // Treat it as unset; only a new explicit choice overrides the adaptive default.
+  } catch (_) {}
   // Launch-link override wins over the stored preference for this page only.
   try {
     const mode = new URLSearchParams(window.location.search).get('residency');
@@ -662,7 +671,7 @@
   function setResidencyMode(mode) {
     if (!RESIDENCY_MODES.includes(mode)) return requestedResidency;
     requestedResidency=mode;
-    try { localStorage.setItem('hobunjiWildernessResidency',mode); } catch (_) {}
+    try { localStorage.setItem(RESIDENCY_PREFERENCE_KEY,mode); } catch (_) {}
     refreshDebugText(true);
     return mode;
   }

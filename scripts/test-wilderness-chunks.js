@@ -449,24 +449,49 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
 }
 
 {
-  // URL overrides are session-local, validated, and take precedence over stored settings.
+  // Actual initialization: adaptive defaults, legacy migration and explicit mode persistence.
   const source=fs.readFileSync('docs/js/wilderness-chunks.js','utf8');
-  for(const [search,stored,expected] of [
-    ['?residency=prebuilt','streamed','prebuilt'],
-    ['?renderer=webgpu&residency=gpu','prebuilt','gpu'],
-    ['?residency=streamed','gpu','streamed'],
-    ['?residency=full','streamed','full'],
-    ['?residency=invalid','prebuilt','prebuilt'],
-    ['','gpu','gpu'],
-    ['?residency=invalid',null,'streamed']
-  ]){
-    let writes=0;
-    const launch={...context,URLSearchParams,location:{search},localStorage:{getItem:()=>stored,setItem:()=>writes++}};
+  const legacyKey='hobunjiWildernessResidency', explicitKey='hobunjiWildernessResidencyV2'; // Keys for old and new policy.
+  const cases=[
+    [8,false,'',null,null,'full'],
+    [undefined,false,'',null,null,'full'],
+    [4,false,'',null,null,'streamed'],
+    [8,true,'',null,null,'streamed'],
+    [8,false,'','streamed',null,'full'],
+    [4,false,'','streamed',null,'streamed'],
+    [8,false,'','gpu',null,'gpu'],
+    [8,false,'','prebuilt',null,'prebuilt'],
+    [4,true,'','full',null,'full'],
+    [8,false,'','gpu','streamed','streamed'],
+    [8,false,'','streamed','prebuilt','prebuilt'],
+    [8,false,'','streamed','invalid','full'],
+    [8,false,'?residency=streamed','streamed',null,'streamed'],
+    [4,true,'?renderer=webgpu&residency=full','streamed',null,'full'],
+    [8,false,'?residency=invalid','streamed',null,'full'],
+    [8,false,'?residency=prebuilt','gpu','streamed','prebuilt'],
+  ]; // RAM, pointer, URL, legacy choice, explicit choice, expected.
+  const boot=(memory,coarse,search,storage)=>{
+    const launch={...context,navigator:{deviceMemory:memory},matchMedia:()=>({matches:coarse}),URLSearchParams,location:{search},localStorage:storage};
     launch.window=launch;vm.createContext(launch);vm.runInContext(source,launch);
-    assert.equal(launch.WildernessChunks.snapshot().requestedResidency,expected);
-    assert.equal(writes,0,'launch link must not overwrite saved preference');
+    return launch.WildernessChunks;
+  };
+  for(const [memory,coarse,search,legacy,explicit,expected] of cases){
+    const saved=new Map([[legacyKey,legacy],[explicitKey,explicit]]); // Mock persisted browser settings.
+    let writes=0;
+    const storage={getItem:key=>saved.get(key),setItem:(key,value)=>{writes++;saved.set(key,value);}};
+    const api=boot(memory,coarse,search,storage);
+    assert.equal(api.snapshot().requestedResidency,expected,JSON.stringify([memory,coarse,search,legacy,explicit]));
+    assert.equal(api.isFullMode(),expected==='full','boot gate must agree with diagnostics');
+    assert.equal(writes,0,'initialization and launch links must not overwrite preferences');
+    api.setResidencyMode('streamed');
+    assert.equal(saved.get(explicitKey),'streamed','new explicit streamed selection is persisted');
+    assert.equal(boot(memory,coarse,'',storage).snapshot().requestedResidency,'streamed','explicit choice survives reload');
   }
-  console.log('PASS launch URL residency overrides');
+  const blocked={getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}}; // Private mode or quota failures.
+  assert.equal(boot(8,false,'',blocked).isFullMode(),true);
+  assert.equal(boot(4,false,'',blocked).isFullMode(),false);
+  assert.equal(boot(8,false,'?residency=streamed',blocked).isFullMode(),false);
+  console.log('PASS adaptive residency defaults, legacy migration, explicit persistence and URL precedence');
 }
 
 {
