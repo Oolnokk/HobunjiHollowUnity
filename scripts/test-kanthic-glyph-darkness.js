@@ -41,6 +41,26 @@ const win={THREE:{Vector3:Vec,Box3:Box,Plane,Scene,Mesh,Points,Sprite,CanvasText
   PngPlaneOutlineOccluder:{renderDepth(){depthCount++;}}};
 vm.runInNewContext(fog,{window:win,performance:{now:()=>2000},console});
 const api=win.CloudForestFog,canvas={width:500,height:500,style:{visibility:''}};
+// Compare the production ghoul-mine profile with both original endpoints.
+{
+  const p=api.__test, ghoul='map_i_town_mine_f_011', shallow='map_i_town_mine_f_010';
+  win.UndergroundEnvironment={traditionOf:id=>id==='map_i_town_mine_f_081'?'kanthic':null};
+  const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-10,`${actual} != ${expected}`);
+  assert(p.isGhoulMineArea(ghoul));
+  assert(!p.isGhoulMineArea(shallow));
+  assert(!p.isGhoulMineArea('map_i_town_mine_safe'));
+  assert(!p.isGhoulMineArea('map_i_town_mine_f_081'));
+  assert(!p.isGhoulMineArea('map_i_den_test'));
+  [3.85,3.85,10.3125].forEach((v,i)=>close(p.ghoulMineMistRadius(i),v));
+  [.28,.52,.73].forEach((v,i)=>close(p.ghoulMineMistOpacity(i),v));
+  close(p.undergroundLightingForArea(ghoul).a,.875);
+  close(p.enclosedDarknessOverlayAlpha(ghoul),.995);
+  close(p.carriedLanternRadiusScale(ghoul)*2.4,2.2);
+  close(p.carriedLanternRadiusScale(shallow)*2.4,2.4);
+  close(p.carriedLanternRadiusScale('map_i_town_mine_f_081')*2.4,2);
+  close(p.undergroundLightingForArea(shallow).a,.8);
+  win.UndergroundEnvironment=null;
+}
 const deps={lctx:{canvas},getCurrentArea:()=>area,getPlayerWorldY:()=>0,getSceneTransAlpha:()=>fade};
 win.__glyphTest(deps,()=>paintCount++);
 function glyph(x,y=1,halfWidth=1,halfHeight=1){

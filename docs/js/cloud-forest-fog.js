@@ -461,6 +461,7 @@
     const ruinMist = underground && currentArea === 'map_i_dev_random_ruin'; // Same three meshes as the Cloud Forest.
     const tradition = ruinMist ? activeRuinTradition() : null;
     const kanthicMist = ruinMist && tradition === 'kanthic';
+    const ghoulMineMist = underground && isGhoulMineArea(currentArea); // Reuse the three existing textured cave layers.
     const dungeonProfile = ruinMist ? dungeonMistProfile(tradition) : null; // Cached HSV conversion and opacity values.
     const editedDungeonProfile = ruinMist && !!dungeonMistOverrides[dungeonMistKey(tradition)]; // Dev sliders directly control actual opacity, without hidden multiplication by global mist settings.
     if (snowy) {
@@ -534,14 +535,14 @@
       const useVoid = !!(kanthicMist && voidMaterial);
       const effectiveMaterial = useVoid ? voidMaterial : material; // Shared by the base and outline redraw, with no new draw calls.
       mesh.material = redrawMesh.material = effectiveMaterial;
-      const opacity = ruinMist
+      const opacity = ghoulMineMist ? ghoulMineMistOpacity(i) : ruinMist
         ? Math.min(clamp01(!kanthicMist || editedDungeonProfile ? dungeonProfile.opacity[i] : live.opacity * dungeonProfile.opacity[i] / config.defaultOpacity), kanthicMist?1:.45) // Ordinary haze cannot become opaque, even with global sliders.
         : clamp01(clamp01(live.opacity) * strengthScale * shiftOpacityBoost);
       effectiveMaterial.opacity = opacity;
       mesh.visible = opacity > 0.002;
       if (!mesh.visible) continue;
 
-      const radius = Math.max(0.1, ruinMist&&!kanthicMist?radiusDefault:live.radiusTiles * radiusDefault / config.defaultRadiusTiles);
+      const radius = ghoulMineMist ? ghoulMineMistRadius(i) : Math.max(0.1, ruinMist&&!kanthicMist?radiusDefault:live.radiusTiles * radiusDefault / config.defaultRadiusTiles);
       const height = useVoid ? KANTHIC_VOID_HEIGHT : config.height; // Tall outer shell prevents the abyss showing through the open shaft sides.
       mesh.position.set(px, useVoid ? groundY : groundY + height * 0.5, pz);
       mesh.scale.set(radius, height, radius);
@@ -608,8 +609,32 @@
     return String(area || '').toLowerCase().startsWith('map_i_den_tzatzul_'); // Only the four authored Tzatzul abduction caves use the brighter encounter profile.
   }
 
+  function isGhoulMineArea(area) {
+    const id = String(area || '').toLowerCase();
+    const floor = window.UndergroundEnvironment?.mineFloorOf?.(id) ?? (id.startsWith('map_i_town_mine_f_') ? Number(id.slice('map_i_town_mine_f_'.length)) : null);
+    return Number.isInteger(floor) && floor >= 11 && !planarTradition(id); // Same non-planar encounter bands that plan ghoul spawns.
+  }
+
+  const GHOUL_MINE_FOG_LIGHTING = Object.freeze({
+    r: UNDERGROUND_NIGHT_LIGHTING.r / 2, g: UNDERGROUND_NIGHT_LIGHTING.g / 2, b: UNDERGROUND_NIGHT_LIGHTING.b / 2,
+    a: (UNDERGROUND_NIGHT_LIGHTING.a + KANTHIC_STANDARD_DARKNESS_ALPHA) / 2,
+  }); // Midpoint between the actual mist-backed mine overlay and default black Kanthic overlay.
+  function carriedLanternRadiusScale(area, tradition = planarTradition(area)) {
+    return tradition === 'kanthic' ? KANTHIC_LANTERN_RADIUS_SCALE : isGhoulMineArea(area) ? (1 + KANTHIC_LANTERN_RADIUS_SCALE) / 2 : 1;
+  }
+  function ghoulMineMistRadius(i) {
+    const config = LAYER_CONFIG[i], live = layerLive[i];
+    const kanthicRadius = Math.max(.1, KANTHIC_MIST_PROFILE[i].radius * live.radiusTiles / config.defaultRadiusTiles);
+    return (Math.max(.1, live.radiusTiles) + kanthicRadius) / 2; // Actual live radius endpoints, including slider clamping.
+  }
+  function ghoulMineMistOpacity(i) {
+    const config = LAYER_CONFIG[i], live = layerLive[i], profile = dungeonMistProfile('kanthic');
+    const kanthicOpacity = clamp01(dungeonMistOverrides.kanthic ? profile.opacity[i] : live.opacity * profile.opacity[i] / config.defaultOpacity);
+    return (clamp01(live.opacity) + kanthicOpacity) / 2; // Existing textured shells; no additional geometry or passes.
+  }
+
   function undergroundLightingForArea(area) {
-    return isTzatzulNestArea(area) ? TZATZUL_NEST_LIGHTING : UNDERGROUND_NIGHT_LIGHTING; // Shared by physical cave mist and the overlaid nighttime tint.
+    return isGhoulMineArea(area) ? GHOUL_MINE_FOG_LIGHTING : isTzatzulNestArea(area) ? TZATZUL_NEST_LIGHTING : UNDERGROUND_NIGHT_LIGHTING; // Shared by physical cave mist and the overlaid nighttime tint.
   }
 
   function enclosedDarknessOverlayAlpha(area) {
@@ -626,6 +651,7 @@
       const tradition = planarTradition(area);
       return tradition==='kanthic'||dungeonMistEnabled ? dungeonMistProfile(tradition).overlay : tradition==='hronal' ? .91 : .73;
     }
+    if (isGhoulMineArea(area)) return (MINE_DARKNESS_OVERLAY_ALPHA + dungeonMistProfile('kanthic').overlay) / 2; // Flat-overlay fallback uses the same midpoint rule.
     if (isMineArea(area)) return MINE_DARKNESS_OVERLAY_ALPHA;
     if (isTzatzulNestArea(area)) return TZATZUL_NEST_LIGHTING.a; // Same brightness whether Cloud Forest Mist is enabled or disabled.
     if (isDenArea(area)) return DEN_DARKNESS_OVERLAY_ALPHA;
@@ -966,7 +992,7 @@
     const currentArea = lightingDeps.getCurrentArea(); // Use the same carried-lantern gradient in every room; Tothal alone suppresses it.
     const ruinTradition = planarTradition(currentArea); // Ruins and planar mine bands share the tradition lantern policy.
     if (ruinTradition === 'tothal') return; // Even an equipped lantern cannot lift Tothal's blue overcast.
-    const ruinLanternScale = ruinTradition === 'kanthic' ? KANTHIC_LANTERN_RADIUS_SCALE : 1; // Default 2.4 tiles contracts to 2 in Kanthic, with the same smooth falloff.
+    const ruinLanternScale = carriedLanternRadiusScale(currentArea, ruinTradition); // Ordinary 2.4, ghoul mine 2.2, Kanthic 2; same smooth falloff and shadow radius.
     const ctx = lightingDeps.lctx;
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.(); // The player farmhouse's special base-light rule uses its active scene identity.
     const farmhouseSceneActive = activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true; // Unlike mines, the farmhouse has no permanently lit player torch.
@@ -2254,7 +2280,7 @@
     window.WeatherFX?.drawLightingOverlay?.();
   }
   window.CloudForestFog = {
-    __test: Object.freeze({ undergroundLightingForArea, enclosedDarknessOverlayAlpha, westernSlopeSnowOpacity }), // Pure policy checks; the production overlay and mobile diagnostics use these same functions.
+    __test: Object.freeze({ undergroundLightingForArea, enclosedDarknessOverlayAlpha, westernSlopeSnowOpacity, isGhoulMineArea, carriedLanternRadiusScale, ghoulMineMistRadius, ghoulMineMistOpacity }), // Pure policy checks; the production overlay and mobile diagnostics use these same functions.
     init,
     update,
     renderOutlineMist,
@@ -2307,7 +2333,7 @@
         fogColor: fogResultColor ? `#${fogResultColor.getHexString()}` : null,
         skydomeSuppressed: !!isNoSkyArea(debugArea),
         undergroundLanternArea: isUndergroundLanternArea(debugArea),
-        latestChange: 'Dungeon mist uses three textured tinted rings; wall and ceiling glyphs pierce with distance fade. Kanthic retains the solid void and its own fire policy.',
+        latestChange: 'Ghoul mine fog and carried light use the midpoint to Kanthic ruins; ordinary ghoul portraits use the shared fake-light overlay.',
         dungeonMistEnabled,
         dungeonMistActive:isDungeonMistActive(),
         dungeonMistProfile: debugArea==='map_i_dev_random_ruin'?dungeonMistSnapshot(activeRuinTradition()):null,
@@ -2318,6 +2344,7 @@
         kanthicFirelight: { ...ruinFireMaskStats, ...(window.RuinMultifloorV50Style?.lightDebug?.()||{}) }, // Both emitted/visible mask counts and actual ignited brazier counts are readable without devtools.
         interiorLightRadiusMultiplier: INTERIOR_LIGHT_RADIUS_MULTIPLIER,
         interiorLightFalloff: 'ease-out',
+        ghoulMineMidpoint: isGhoulMineArea(debugArea) ? { lanternRadiusTiles: tuning.lantern.radiusTiles * carriedLanternRadiusScale(debugArea), mistOverlayAlpha: GHOUL_MINE_FOG_LIGHTING.a, fallbackOverlayAlpha: enclosedDarknessOverlayAlpha(debugArea) } : null, // Phone-readable effective ghoul mine lighting.
         undergroundDarknessKind: enclosedDarknessKind(debugArea),
         undergroundDarknessOverlayAlpha: enclosedDarknessOverlayAlpha(debugArea),
         undergroundFogLighting: { ...undergroundLightingForArea(debugArea) }, // Mobile Pixel Probe distinguishes the more legible Tzatzul nest fog from ordinary den darkness.

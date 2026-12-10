@@ -303,51 +303,6 @@
 
   // ── Avatar ────────────────────────────────────────────────────────
 
-  function makeGhoulAvatarMineLit(avatarRef) {
-    if (!avatarRef?.group) return avatarRef;
-    avatarRef.group.traverse(object => {
-      if (!object?.isMesh || !object.material) return;
-      if (object.userData?.hobunjiPantsGarment && object.geometry?.computeVertexNormals) {
-        object.geometry.computeVertexNormals(); // The deformable pants have positions/UVs but no normals; Lambert lighting otherwise makes them black.
-        object.userData.hobunjiPantsLitNormals = true; // PantsGarmentRenderer refreshes normals only when the lit ghoul's legs deform.
-      }
-      const sourceMaterials = Array.isArray(object.material) ? object.material : [object.material];
-      let changed = false;
-      const litMaterials = sourceMaterials.map(source => {
-        if (!source?.isMeshBasicMaterial || !source.map) return source;
-        changed = true;
-        const lit = new THREE.MeshLambertMaterial({
-          name: `${source.name || 'ghoul_sprite'}_mine_lit`,
-          map: source.map,
-          alphaMap: source.alphaMap || null,
-          color: source.color?.clone?.() || new THREE.Color(0xffffff),
-          transparent: source.transparent,
-          opacity: source.opacity,
-          alphaTest: source.alphaTest,
-          side: source.side,
-          depthTest: source.depthTest,
-          depthWrite: source.depthWrite,
-          blending: source.blending,
-          vertexColors: source.vertexColors,
-        });
-        lit.premultipliedAlpha = source.premultipliedAlpha;
-        lit.polygonOffset = source.polygonOffset;
-        lit.polygonOffsetFactor = source.polygonOffsetFactor;
-        lit.polygonOffsetUnits = source.polygonOffsetUnits;
-        lit.toneMapped = source.toneMapped;
-        lit.onBeforeCompile = source.onBeforeCompile;
-        lit.customProgramCacheKey = source.customProgramCacheKey;
-        window.HobunjiNodePorts?.copy(source, lit); // WebGPURenderer: carry the TSL twins of those patches too.
-        lit.userData = { ...(source.userData || {}), hobunjiMineLitGhoul: true };
-        source.dispose?.();
-        return lit;
-      });
-      if (changed) object.material = Array.isArray(object.material) ? litMaterials : litMaterials[0];
-    });
-    avatarRef.group.userData = { ...(avatarRef.group.userData || {}), mineLitGhoul: true };
-    return avatarRef;
-  }
-
   function applyRosterDyesToProfile(profile, roster) {
     if (!profile || !roster) return {}; // Shared hostile portrait guard; callers still retain the untinted profile if no roster exists.
     const accountCatalog = window.ScratchbonesAccount?.getDyeCatalog?.() || []; // Preferred live account catalog when it has finished initializing.
@@ -3643,7 +3598,7 @@
       characterScale.offsetY = (Number(characterScale.offsetY) || 0) - avatarRef.spine.neckDrop;
     }
     if (avatarRef && characterScale) applyAuthoredHostileRigScale(avatarRef, characterScale); // Scale wood puppets before stats, hitboxes, ground offset and weapon mounts are constructed.
-    if (roster?.appearance?.speciesId === 'ghoul') makeGhoulAvatarMineLit(avatarRef); // Ghoul PNGs obey the cave's actual light level instead of glowing at full unlit brightness.
+    // Ghouls retain the shared unlit portrait and garment materials; the cave overlay supplies their lighting.
     if (!avatarRef) {
       window.__farmLog?.(`[bandits] portrait avatar build failed for a ${rank} (${roster.appearance.speciesId}/${roster.appearance.gender}) -- skipping this gang member.`, 'wildlife');
       return null;
