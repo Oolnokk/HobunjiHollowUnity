@@ -5481,12 +5481,13 @@
       const creaturePlaneGroundOffset = window.CreatureGroundAnchor.planeOffset;
 
       function makeCreatureEntity(creatureKey, x, y, opts = {}) {
-        const originalDef = CREATURE_DB[creatureKey]; // Per-instance veteran tuning never mutates the species catalog.
-        const def = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
+        const originalDef = opts.def || CREATURE_DB[creatureKey]; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
+        const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
+        const def = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
-        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, ...restOpts } = opts;
+        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
         const targetScene = optScene || window.GridTileAccessors.getActiveScene();
         const targetGrid  = optGrid  || window.GridTileAccessors.getActiveGrid();
         const gridCols = optCols || window.GridTileAccessors.getActiveCols();
@@ -5723,8 +5724,8 @@
           onAction(action) {
             if (action !== 'obj_loot_corpse') return { ok: false, message: 'Unknown action.' };
             const gained = window.LootRolling.rollLootPool(c.def.lootPool, { entity: c });
-            const lesson = window.AnimalAttackMastery?.rollLoot(c, rnd); // Found lessons belong to the actual defeated animal's attack family and rank.
-            if (lesson && ITEM_DEFS[lesson]) gained[lesson] = (gained[lesson] || 0) + 1;
+            const lessons = window.AnimalAttackMastery?.rollLootItems(c, rnd) || []; // Elite lessons are sampled from the actual defeated animal's build.
+            for (const lesson of lessons) if (ITEM_DEFS[lesson]) gained[lesson] = (gained[lesson] || 0) + 1;
             const parts = [];
             Object.entries(gained).forEach(([key, qty]) => {
               const previousCount = Math.max(0, Number(inventory[key]) || 0); // The accepted amount, not the rolled amount, determines how many hides retain provenance.
@@ -8284,9 +8285,11 @@
                   return false;
                 }
                 c.facing = alignment.desiredFacing;
-                const creatureSpecialId = def.attacks?.length ? def.attacks[Math.floor(rnd() * def.attacks.length)] : null; // Selection precedes payment so ordinary bites cannot burn Hyped.
-                const attackCtx = creatureSpecialId ? window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},def.attackStaminaCost) : null; // One shared funding plan for both debits.
-                if (!attackCtx) window.ResourceSystem?.spendStamina(c,def.attackStaminaCost,'creature attack');
+                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, dist, rnd); // Charge only within its grounded range; species specials keep their original reach.
+                if (!creatureSpecialId) return false;
+                const specialCost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1); // The selected wild mastery governs the same base payment as a companion.
+                if (c.stamina < specialCost) { c.attackCooldownT = .1; return false; } // Never pay an unaffordable committed charge.
+                const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},specialCost); // One shared funding plan for both debits.
                 c.attackCooldownT = def.attackCooldownS;
                 const startedCreatureSpecial = !!(creatureSpecialId && window.Combat?.animalAttacks?.start(
                   c, creatureSpecialId, attackCtx
@@ -8310,8 +8313,12 @@
                 } else {
                 c.facing = alignment.desiredFacing;
                 const hadNamedAttack = !!def.attacks?.length;
-                const creatureSpecialId = hadNamedAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : null; // Keep the original random selection, now committed before paying its cost.
-                const attackCtx = creatureSpecialId ? window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},def.attackStaminaCost) : null; // One shared funding plan for both debits.
+                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd); // Shared commit-time selection includes the animal's actual Guard Charge.
+                const specialCost = def.attackStaminaCost * (creatureSpecialId ? (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1) : 1); // Wild named attacks use the real selected mastery cost.
+                if (c.stamina < specialCost || (hadNamedAttack && !creatureSpecialId)) {
+                  c.attackCooldownT = .1; // Avoid rerolling an unavailable attack every frame.
+                } else {
+                const attackCtx = creatureSpecialId ? window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},specialCost) : null; // One shared funding plan for both debits.
                 if (!attackCtx) window.ResourceSystem?.spendStamina(c,def.attackStaminaCost,'creature attack');
                 c.attackCooldownT = def.attackCooldownS;
                 const startedModular = creatureSpecialId && window.Combat?.animalAttacks?.start(
@@ -8352,6 +8359,7 @@
                       c.retreatT = JUMP_BACK_DUR_S;
                     },
                   });
+                }
                 }
                 }
               }
@@ -16388,6 +16396,7 @@
                   scene: bScene, grid: bGrid, cols, rows,
                   areaId: mapId, homeX, homeY, state: 'idle',
                   isDenMother: true, genotype: denGenotype,
+                  wildlifeTier: window.WildlifeSpawn.getOrMakeDenDangerTier?.(mapId, motherFamily || motherKey, denGenotype),
                   visualSizeClass: residentSpecies === 'nelk' ? 'large' : null, // Wild Nelk remain large without altering their inheritable Size allele.
                 });
                 if (mother) hostileObjects.add(mother);
@@ -16469,6 +16478,7 @@
                 scene: bScene, grid: bGrid, cols, rows,
                 areaId: mapId, homeX: sx, homeY: sy, state: 'idle',
                 isDenMother: false, genotype: spawnGenotype,
+                ...(exteriorDenKey ? { wildlifeTier: window.WildlifeSpawn.getOrMakeDenDangerTier?.(mapId, spawnFamily || spawn.kind, spawnGenotype) } : {}),
                 ...(defOverride ? { def: defOverride } : {}),
               });
               if (creature) hostileObjects.add(creature);
