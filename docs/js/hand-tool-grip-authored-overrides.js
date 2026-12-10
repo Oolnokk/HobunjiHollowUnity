@@ -20,8 +20,8 @@
     }),
     fishingspear: Object.freeze({
       primaryGrip: Object.freeze({ position: Object.freeze({ x: -0.04, y: -0.04, z: 0 }), rotationDeg: Object.freeze({ pitch: 90, yaw: -90, roll: 0 }) }),
-      primaryGripSpan: Object.freeze({ enabled: true, startZ: -0.3522, endZ: -0.2322 }),
-      secondaryGripSpan: Object.freeze({ enabled: true, startZ: -0.0722, endZ: 0.0478 }),
+      primaryGripSpan: Object.freeze({ enabled: true, startZ: -0.0722, endZ: 0.0478 }),
+      secondaryGripSpan: Object.freeze({ enabled: true, startZ: -0.3522, endZ: -0.2322 }),
       rangedPrimaryGrip: Object.freeze({ position: Object.freeze({ x: 0.04, y: -0.04, z: 0.1522 }), rotationDeg: Object.freeze({ pitch: 90, yaw: -90, roll: 0 }) }),
       rangedSecondaryGripSpan: Object.freeze({ enabled: false, startZ: 0, endZ: 0 }),
     }),
