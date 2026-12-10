@@ -277,13 +277,12 @@
       return entries;
     }
     function holdAction(record,onTap,onHold){
-      let pressedAt=null,timer=null,wheelOpen=false,openerSource=null; // Per-fixture input ownership protects against stale release after a reroll.
+      let pressedAt=null,timer=null,wheelOpen=false,openerSource=null,wheelBlocked=false; // Per-fixture input ownership protects against stale release after a reroll.
       function openTravelWheel(){
         timer=null;
         if(pressedAt===null||disposed||record.kind!=='shaft'||!unlockedShaftIds.has(record.id)
           ||!closeEnough(player(),record.at,2.1)||typeof root._desktopSelectionArc?.openEntries!=='function')return;
-        if(activeTravelWheel&&activeTravelWheel!==record.id)return;
-        if(root._desktopSelectionArc?.currentMode?.() || (root.ControllerInput?.owner && root.ControllerInput.owner!=='gameplay'))return; // A delayed hold cannot replace a selector or modal opened meanwhile.
+        if((activeTravelWheel&&activeTravelWheel!==record.id)||root._desktopSelectionArc?.currentMode?.() || (root.ControllerInput?.owner && root.ControllerInput.owner!=='gameplay')){wheelBlocked=true;return;} // A delayed hold cannot replace a selector or modal opened meanwhile.
         root._desktopSelectionArc.openEntries('ruin-shaft-travel',travelEntries(record),{openerSource}); // Reuse keyboard/controller/touch held-selection arch, not a second radial menu.
         wheelOpen=true;activeTravelWheel=record.id;
         const doc=root.document; // Pointer events from mobile Action 1 remain captured by its original button after the arch opens.
@@ -306,7 +305,7 @@
           if(record.doorGated&&(!record.lit||!root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.()))return;
           pressedAt=now();openerSource=detail?.source??null; // Capture the actual remapped physical press before the hold timer runs.
           if(timer!==null)clearTimeout(timer);
-          wheelOpen=false;
+          wheelOpen=false;wheelBlocked=false; // A new physical press starts a new gesture.
           if(record.kind==='shaft'&&unlockedShaftIds.has(record.id)&&root._desktopSelectionArc?.openEntries)
             timer=setTimeout(openTravelWheel,root.InputHoldTiming?.thresholdMs?.(350) ?? 350); // Honor the player setting for this early-opening selection wheel.
         },
@@ -323,7 +322,7 @@
             else root._desktopSelectionArc?.close?.(); // Canceled input/movement cannot commit a destination.
             return;
           }
-          if(!valid)return;
+          if(!valid||wheelBlocked)return; // A refused delayed wheel must not become an accidental checkpoint tap.
           if(held>=(root.InputHoldTiming?.thresholdMs?.(HOLD_MS) ?? HOLD_MS)){
             if(record.kind==='shaft'&&root._desktopSelectionArc?.openEntries)showToast?.('Hold and select a destination to travel.',false);
             else onHold?.(); // Standalone authoring previews without the game's wheel retain the old entrance hold.
