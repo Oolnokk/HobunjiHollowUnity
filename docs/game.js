@@ -17453,6 +17453,7 @@
       const _zoneCacheHistory = []; // QA record of recent trim decisions, newest last (window.__zoneCacheDebug.history).
       function trimZoneCache() {
         _zoneCacheTrimTimer = null;
+        if(window.LoadingScreenRuntime?.coversWorld?.()){scheduleZoneCacheTrim();return;} // Avoid competing with covered residency construction.
         const entry = { at: Date.now(), current: currentArea, order: [..._zoneVisitOrder], built: [..._zoneScenes.keys()], skipped: null, kept: [], evicted: [], blocked: [] };
         _zoneCacheHistory.push(entry);
         if (_zoneCacheHistory.length > 40) _zoneCacheHistory.shift();
@@ -27996,6 +27997,7 @@
         updateCameraPosition();
       });
 
+      let cancelledLoadingInputGeneration = 0; // Cancel pre-existing physical holds once per opaque local loading generation.
       let bootResidencyPending = false; // One-shot saved-wilderness resume, after the normal onboarding foreground releases.
       let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
       function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
@@ -28077,7 +28079,15 @@
         }
         const loadingGeneration = areaLoadingGeneration(); // Dedicated path, independent of menu pause.
         if (gameStarted && loadingGeneration) {
-          try { prepareCoveredAreaFrame(now,elapsedFrameDt,loadingGeneration); }
+          try {
+            if(cancelledLoadingInputGeneration!==loadingGeneration){
+              cancelledLoadingInputGeneration=loadingGeneration;
+              window.GameplayInputRouter?.cancelPhysical?.();
+              actionHeldDown=false;
+              abortHeldDrinkAnimation();
+            }
+            prepareCoveredAreaFrame(now,elapsedFrameDt,loadingGeneration);
+          }
           finally { window.PerfProfiler?.end(gameLoopTotalPerf); }
           return;
         }
@@ -28908,7 +28918,7 @@
       }
       function areaNavigationBlockReason() {
         if (menuOpen || dialogueOpen || paused || farmEditMode) return 'game-menu-or-pause';
-        if (sceneTransDir !== 0) return 'scene-transition';
+        if (areaLoadingGeneration() || sceneTransDir !== 0) return 'scene-transition';
         if (window.ControllerUI?.isActive?.()) return 'controller-panel';
         if (sitInteraction || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)) return 'player-pose';
         if (window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')) return 'headtaker';
@@ -29751,6 +29761,7 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
+              if(areaLoadingGeneration())return;
               if (sitInteraction) return; // Seated gestures are dispatched by their captured physical executor, never generic tool fire.
               if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
@@ -30679,6 +30690,7 @@
         executeActionButton(btn, inputActionId);
       }
       function executeActionButton(btn, inputActionId) {
+        if(areaLoadingGeneration())return false;
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
           if (window.AdventuringTools?.beginThrow?.(inputActionId)) torchThrowActionPresses.add(inputActionId);
@@ -30765,6 +30777,7 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
 
       function prepareWorldInput(actionId) {
+        if(areaLoadingGeneration())return null;
         if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
         if (actionId === 'enterTravel') {
           if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
@@ -30990,14 +31003,17 @@
         return executePhysicalGameplayAction;
       }
       function routeGameplayInput(actionId, phase, source, event = null) {
+        if(phase==='press'&&areaLoadingGeneration())return true; // Consume new edges; still allow physical cancellation/release.
         return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, phase==='press'?physicalGameplayExecutor(actionId,source):undefined);
       }
 
       function tapGameplayInput(actionId, source, event = null) {
+        if(areaLoadingGeneration())return true;
         return window.GameplayInputRouter.tapPhysical(actionId, {source,event,exclusive:true}, physicalGameplayExecutor(actionId,source));
       }
 
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
+        if(phase==='press'&&areaLoadingGeneration())return;
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
@@ -31257,6 +31273,7 @@
         return window.InputBindings?.resolveActionForButton?.(device, button, heldShift) || null;
       }
       function routeBoundGameplayPress(device, button, source, event, heldShift = null, worldOnly = false) {
+        if(areaLoadingGeneration())return true;
         if (window.GameplayInputRouter.hasPhysical(source)) return true; // A controller selector may already have offered this edge.
         if(heldOverflowSelection)return window.GameplayInputRouter.routePhysical('overflowBlocked','press',{source,event},()=>true);
         let target; // The same candidate used for precedence owns the press.
@@ -31601,6 +31618,7 @@
       let _shiftDownAt = null;
       let _shiftDragged = false;
       window.addEventListener('keydown', (event) => {
+        if(areaLoadingGeneration()){event.preventDefault();return;}
         if (window.__mapEditorGizmoActive) { event.preventDefault(); return; }
         const key = event.key.toLowerCase();
         if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) {
