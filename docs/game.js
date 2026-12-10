@@ -7801,6 +7801,7 @@
       });
 
       function updateHostiles(dt) {
+        if (_areaScopeDepth === 0) window.RuinEncounters?.tick?.(dt); // Local defense waves and the press use exactly the hostile AI's simulation step, including pause/hit-stop.
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.

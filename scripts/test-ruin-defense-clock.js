@@ -4,6 +4,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const read=p=>fs.readFileSync(p,'utf8');
+const game=read('docs/game.js');
+assert.match(game,/function updateHostiles\(dt\)\s*\{\s*if \(_areaScopeDepth === 0\) window\.RuinEncounters\?\.tick\?\.\(dt\)/,'the real hostile simulation supplies the encounter step');
+assert(!read('docs/js/ruin-encounters.js').includes("RuntimeFrameScheduler.register('ruin-encounters'"),'there must not be a second raw-frame clock');
 class Vec {
   constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
   clone(){return new Vec(this.x,this.y,this.z);}

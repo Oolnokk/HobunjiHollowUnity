@@ -16,7 +16,7 @@
 //
 // Everything is data: the layout solver (RuinSolver) produces { spawners, schedule } and a composer hands them
 // in. Behaviors are registered by kind (registerEnemyKind), so new enemies take part without changing this file.
-// Time is the encounter's own clock (dt from the frame scheduler), never wall time.
+// Time is the encounter's own clock (dt from the local hostile simulation), never wall time.
 //
 // Events (WorldEvents, scoped to the map): 'encounter:armed', 'encounter:start', 'encounter:spawn',
 // 'encounter:plant', 'encounter:statue-destroyed', 'encounter:success', 'encounter:failed'.
@@ -34,7 +34,7 @@
   };
   const encounters = new Map();
   const kinds = new Map();   // enemy kind -> { spawn(encounter, entry, spawner), update?(encounter, enemy, dt), dispose? }
-  let serial = 0, schedulerUnsub = null;
+  let serial = 0;
 
   const deps = () => window.Combat?.deps || null;
   const TILE = () => Number(deps()?.TILE) || 64;
@@ -136,7 +136,7 @@
     enc.reserveCarrierSlot = enc.schedule.some(entry => entry.kind === 'demolitionist'); // Mixed defense waves cannot fill every slot with distractors.
     encounters.set(id, enc);
     emit('encounter:armed', { scope: enc.mapId, encounterId: id });
-    ensureScheduler(); ensureBlastListener();
+    ensureBlastListener();
     return enc;
   }
   function remove(id) { const enc = typeof id === 'string' ? encounters.get(id) : id; if (!enc) return false; clearEnemies(enc, 'removed'); encounters.delete(enc.id); return true; }
@@ -226,7 +226,7 @@
   function tick(dt = 0) {
     if (!encounters.size) return;
     if (window.DevInspectTools?.enemiesFrozen?.()) return; // Developer "Enemies off" pauses waves and demolitionists.
-    const step = Math.min(0.1, Math.max(0, Number(dt) || 0)), mapId = String(window.GridTileAccessors?.getCurrentArea?.() || '');
+    const step = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.1, Math.max(0, Number(dt) || 0)), mapId = String(window.GridTileAccessors?.getCurrentArea?.() || ''); // The game driver already caps/scales dt; standalone tests retain a bounded fallback.
     for (const enc of encounters.values()) {
       if(enc.mapId!==mapId)continue;
       if(enc.roomId&&window.RuinRoomSystem?.isRoomActive&&!window.RuinRoomSystem.isRoomActive(enc.roomId)){
@@ -257,13 +257,19 @@
       }
     });
   }
-  function ensureScheduler() {
-    if (schedulerUnsub || !window.RuntimeFrameScheduler?.register) return;
-    schedulerUnsub = window.RuntimeFrameScheduler.register('ruin-encounters', ({ deltaMs }) => tick((Number(deltaMs) || 0) / 1000), { phase: 'pre-game', owner: 'RuinEncounters', description: 'Spawns and steers encounter enemies and watches the objective.' });
-  }
 
   const debugSnapshot = () => ({ encounters: [...encounters.values()].map(e => ({ id: e.id, mapId: e.mapId, state: e.state, attempt: e.attempt, pending: e.pending, clock: +e.clock.toFixed(1), next: e.next, waves: e.schedule.length, alive: e.enemies.length, stats: { ...e.stats }, demolitionists: e.enemies.filter(enemy => enemy.kind === 'demolitionist').map(enemy => ({ state: enemy.entity?.state, tactic: enemy.entity?._banditTactic || null, released: enemy.released, planted: enemy.planted, distanceTiles: + (dist(enemy.entity.x, enemy.entity.y, e.proxy.x, e.proxy.y) / TILE()).toFixed(2) })) })) });
   const configure = o => { Object.assign(CONFIG, o || {}); return { ...CONFIG }; };
 
+  // Mobile diagnostics are rendered only when the existing Pixel Probe is tapped.
+  window.PixelProbeReports?.register('Ruin pedestal defense', () => {
+    const area = String(window.GridTileAccessors?.getCurrentArea?.() || '');
+    const reports = debugSnapshot().encounters.filter(e => e.mapId === area && e.state === 'running');
+    if (!reports.length) return [];
+    return reports.flatMap(e => [
+      `[Ruin defense] ${e.id} elapsed=${e.clock}s wave=${e.next}/${e.waves} alive=${e.alive} pending=${e.pending} planted=${e.stats.planted} capSkipped=${e.stats.skippedForCap}`,
+      ...e.demolitionists.map(d => `  demolitionist state=${d.state} tactic=${d.tactic || '-'} distance=${d.distanceTiles} tiles released=${d.released} planted=${d.planted}`),
+    ]);
+  }, { atClick: true });
   window.RuinEncounters = Object.freeze({ installed: true, CONFIG, create, remove, clearScope, tick, registerEnemyKind, configure, debugSnapshot, get encounters() { return [...encounters.values()]; } });
 })();

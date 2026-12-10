@@ -475,8 +475,6 @@
     clearEnemyGrip(bomb);
     bomb.group.updateWorldMatrix?.(true,true);
     const p=bomb.group.getWorldPosition(new THREE.Vector3());
-    const q=bomb.group.getWorldQuaternion(new THREE.Quaternion());
-    const scale=bomb.group.getWorldScale(new THREE.Vector3());
     scene.add(bomb.group);
     bomb.group.position.copy(p);
     bomb.group.quaternion.identity();

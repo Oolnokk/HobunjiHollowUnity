@@ -111,12 +111,13 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
   constructor(x=0,y=0,z=0){this.set(x,y,z);}
   set(x,y,z){Object.assign(this,{x,y,z});return this;}
   add(other){this.x+=other.x;this.y+=other.y;this.z+=other.z;return this;}
+  copy(other){return this.set(other.x,other.y,other.z);}
   normalize(){return this;}
  }
  class RuntimeGroup {
   constructor(geometry,material){
    this.isObject3D=true;this.position=new RuntimeVector3();this.userData={};this.parent=null;this.children=[];
-   this.scale={setScalar(){}};this.quaternion={setFromUnitVectors(){}};
+   this.scale={setScalar(){}};this.quaternion={setFromUnitVectors(){},identity(){}};
    this.geometry=geometry;this.material=material;this.instanceMatrix={};
   }
   add(child){child.parent=this;this.children.push(child);}
@@ -175,6 +176,19 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  vm.runInNewContext(read('docs/js/hronal-witch-bombs.js'),{
   window:runtimeWindow,performance:{now:()=>clock},console:{warn(){}},queueMicrotask,
  });
+ // A carrier on a stacked ruin floor must plant at its own support, not the global ground.
+ const bombGroup=new RuntimeGroup();
+ scene.add(bombGroup);bombGroup.position.set(2,13,4);
+ const handRoot={userData:{proceduralHeldItemTarget:{holder:bombGroup}}};
+ const carrier={scene,surfaceYOverride:()=>12,avatarRef:{handRigAvatarRoot:handRoot}};
+ const carried={group:bombGroup,enemyCarrier:carrier,carried:true,mapId:testArea};
+ runtimeWindow.Combat={deps:{TILE:64,getGroundYAtWorld:()=>0}};
+ assert(runtimeWindow.HronalWitchBombs.dropEnemyBomb(carried));
+ assert.equal(bombGroup.position.y,12.45,'planted bomb remains on the demolitionist’s actual ruin floor');
+ assert.equal(carried.carried,false);
+ assert.equal(handRoot.userData.proceduralHeldItemTarget,null);
+ delete runtimeWindow.Combat;
+ playedSfx.length=0;positionedSfx.length=0; // Independent existing tube/audio cases begin with fresh diagnostics.
  runtimeWindow.HronalWitchBombs.registerDispenser('map_witch_bomb_runtime','tube-fixture',tube,{bombFuseSeconds:7});
  const first=await runtimeWindow.HronalWitchBombs.dispenseFromMechanism(tube);
  assert(first,'ceiling tube releases a physical Witch-bomb');
