@@ -8,7 +8,7 @@
     "js/ruin-melody-glyph-decal.js?v=20261205h16c4c49",
     "js/ruin-layer-challenges.js?v=20261210scatteredRuinAudit2",
     "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit4",
-    "js/ruin-hidden-secrets.js?v=20261210scatteredRuinAudit2",
+    "js/ruin-hidden-secrets.js?v=20261210scatteredRuinAudit3",
     "js/ruin-room-system.js?v=20261128kanthicOrientation1",
     "js/ruin-layer-playable.js?v=20261202h2b6daec",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
