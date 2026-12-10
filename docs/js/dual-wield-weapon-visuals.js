@@ -257,6 +257,7 @@
       mirrorWristLocal: q(), mirrorWristInverse: q(), mirrorWristRightBasis: q(), mirrorWristLeftBasis: q(), // Reused calibrated frame reflection scratch.
       reflection: m(), mirrorLocal: m(), mirrorX: m().makeScale(-1,1,1), // Reused by the reflected weapon and socket.
       currentPose: { position: v(), quaternion: q() },
+      primaryGripLocal: v(), reflectedGrip: v(), offShoulder: v(), offhandOffset: v(), // Anatomical translation only; no clone-scale or wrist change.
     };
     return current.frameScratch;
   }
@@ -356,6 +357,14 @@
   // Places the hand opposite the one whose pose the holder currently carries. In play and
   // pair preview the holder carries MAIN and this yields the offhand. While authoring the
   // offhand stance the holder carries OFFHAND, so the roles swap and this yields main.
+  function scaledPoseOffset(out, pose, axes, basis) {
+    return out.set(
+      (Number(pose.x) || 0) * (axes?.x ?? 1),
+      (Number(pose.y) || 0) * (axes?.y ?? 1),
+      (Number(pose.z) || 0) * (axes?.z ?? 1)
+    ).applyQuaternion(basis);
+  }
+
   function idleCounterpartTransform(current, sourcePose, derivedPose) {
     if (!sourcePose || !derivedPose || !current.holder?.matrixWorld || !current.plane?.matrixWorld || !current.bodyRoot) return null;
     const poses = { main: sourcePose, offhand: derivedPose };
@@ -374,11 +383,8 @@
     const holderQuaternion = s.holderQuaternion;
     holderWorld.decompose(holderPosition, holderQuaternion, s.ignoredScale);
     const baseQuaternion = s.baseQuaternion.copy(mainQ).invert().premultiply(holderQuaternion).normalize(); // holder * inverse(main)
-    const mainPoseOffset = s.mainPoseOffset.set(
-      Number(poses.main.x) || 0,
-      Number(poses.main.y) || 0,
-      Number(poses.main.z) || 0,
-    ).applyQuaternion(baseQuaternion);
+    const displacementAxes = global.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(current.holder.position); // Same derivative used to place this holder, including its measured arm reach.
+    const mainPoseOffset = scaledPoseOffset(s.mainPoseOffset, poses.main, displacementAxes, baseQuaternion);
     const basePosition = s.basePosition.copy(holderPosition).sub(mainPoseOffset);
 
     // Mirror that anchor across the character's left/right midline. Because the
@@ -396,11 +402,7 @@
     // The offhand pose itself is explicitly authored. Its DEFAULT is generated
     // with the same channel mirror as the editor button (X/Yaw/Roll negate;
     // Y/Z/Pitch stay; Body Yaw stays shared), but artists can change it afterward.
-    const offPoseOffset = s.offPoseOffset.set(
-      Number(poses.offhand.x) || 0,
-      Number(poses.offhand.y) || 0,
-      Number(poses.offhand.z) || 0,
-    ).applyQuaternion(baseQuaternion);
+    const offPoseOffset = scaledPoseOffset(s.offPoseOffset, poses.offhand, displacementAxes, baseQuaternion);
     const targetHolderPosition = mirroredBasePosition.add(offPoseOffset);
     const targetHolderQuaternion = s.targetHolderQuaternion.copy(baseQuaternion).multiply(offQ).normalize();
     const targetHolderWorld = s.targetHolderWorld.compose(targetHolderPosition, targetHolderQuaternion, s.unitScale);
@@ -425,6 +427,37 @@
       ? 2*Math.atan2(quaternion.y,quaternion.w) : 0;
   }
 
+  // The source holder already uses the character's mean measured arm reach.
+  // Only correct the residual left-arm difference; scaling the reflected
+  // weapon again by the species orbit would double-apply its anatomy.
+  function offhandReachRatio(anatomy) {
+    const left = Number(anatomy?.armLengthBySide?.left);
+    const right = Number(anatomy?.armLengthBySide?.right);
+    if (!Number.isFinite(left) || !Number.isFinite(right) || left <= 0 || right <= 0) return 1;
+    return left / ((left + right) * 0.5);
+  }
+
+  function offsetReflectedGrip(out, reflectedGrip, shoulder, ratio, influence) {
+    // Translate the whole weapon by the grip's reach delta, not its mesh
+    // origin. This leaves its blade dimensions and hand socket rigid.
+    return out.copy(reflectedGrip).sub(shoulder).multiplyScalar((ratio - 1) * influence);
+  }
+
+  function applyOffhandReachOffset(current, s) {
+    const rig = current.record?.rig;
+    const ratio = offhandReachRatio(rig?.avatarRoot?.userData);
+    current.offhandReachRatio = 1;
+    s.offhandOffset.set(0, 0, 0);
+    if (Math.abs(ratio - 1) < 1e-8 || !current.primaryGripReady || !rig?.parent || !rig.shoulderPositionLocal?.('left', s.offShoulder)) return;
+    rig.parent.updateWorldMatrix?.(true, false);
+    s.offShoulder.applyMatrix4(rig.parent.matrixWorld);
+    s.reflectedGrip.copy(s.primaryGripLocal).applyMatrix4(current.mainMesh.matrixWorld).applyMatrix4(s.reflection);
+    offsetReflectedGrip(s.offhandOffset, s.reflectedGrip, s.offShoulder, ratio, current.influence);
+    const e = s.reflection.elements; // World-space translation is added before conversion back to the hidden plane.
+    e[12] += s.offhandOffset.x; e[13] += s.offhandOffset.y; e[14] += s.offhandOffset.z;
+    current.offhandReachRatio = ratio;
+  }
+
   function mirrorSolvedWeapon(current) {
     const s=frameScratch(current); // Reflect in the portrait's body frame, including its current facing.
     current.bodyRoot.updateWorldMatrix?.(true,false); // Read the current body, not last frame's lean.
@@ -440,6 +473,7 @@
     }
     s.targetHolderWorld.compose(s.bodyPosition,s.bodyQuaternion,s.unitScale);
     s.reflection.copy(s.targetHolderWorld).multiply(s.mirrorX).multiply(s.inverseHolderWorld.copy(s.targetHolderWorld).invert());
+    applyOffhandReachOffset(current, s);
     const root=current.offRoot;
     current.offMesh.updateMatrix();
     root.matrix.copy(s.inversePlaneWorld.copy(current.plane.matrixWorld).invert())
@@ -568,7 +602,7 @@
     }
   }
 
-  function syncNow(record = null) {
+  function syncNow(record = null, sourceGripWorld = null) {
     stats.syncs++;
     const key = keyFor(record);
     const context = key === PLAYER_KEY ? currentContext() : actorContext(record);
@@ -586,6 +620,7 @@
     if (!found && dual.influence <= ACTIVE_EPSILON && !invisible) return null;
     const current = found || buildState(context, key, record);
     if (!current) return null;
+    if (record?.rig) current.record = record; // Retain the live rig for the pre-render pass, including the local player/editor.
     current.invisible = invisible;
     current.offhandPoseOverride = invisible ? dual.offhandPose : null;
     current.influence = invisible ? dual.offhandIdle : dual.influence;
@@ -610,6 +645,10 @@
       try { current.holder?.updateMatrixWorld?.(true); } finally { holderPassSkipsCopies = false; }
     } else current.holder?.updateMatrixWorld?.(true);
     const scratch = frameScratch(current);
+    if (sourceGripWorld) {
+      scratch.primaryGripLocal.copy(sourceGripWorld).applyMatrix4(scratch.inversePlaneWorld.copy(current.plane.matrixWorld).invert());
+      current.primaryGripReady = true; // Reuse the canonical plane-local socket on scheduler syncs between hand solves.
+    }
     // Authoring the offhand stance: the gizmo/Neutral sliders move the offhand weapon directly (it stays
     // on the holder), and the main-hand copy is placed from its saved stance instead.
     const authoringOffhand = editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON;
@@ -677,7 +716,7 @@
       current = solve.dualWieldState;
       stats.solveReuses++;
     } else {
-      current = syncNow(record);
+      current = syncNow(record, side === 'right' ? socketFrame?.position : null);
       if (solve) { solve.dualWieldSynced = true; solve.dualWieldRecord = record; solve.dualWieldState = current; }
     }
     if (!current || current.influence <= ACTIVE_EPSILON || !socketFrame?.position || !socketFrame?.quaternion) return socketFrame;
@@ -787,6 +826,9 @@
       duplicateZGap: DUPLICATE_Z_GAP,
       halfZSeparation: HALF_Z_SEPARATION,
       mainHandLagMs: MAIN_HAND_LAG_MS,
+      offhandReachRatio: state?.mirrorOffhand ? state.offhandReachRatio ?? 1 : 1,
+      offhandAnatomicalOffsetWorld: state?.mirrorOffhand ? state.frameScratch?.offhandOffset?.toArray?.() || null : null,
+      offhandDisplacementAxes: state?.holder ? global.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(state.holder.position) || null : null, // Pixel Probe: the original holder's exact linear anatomy mapping.
       historySamples: state?.history?.length || 0,
       originalPlaneName: state?.plane?.name || null,
       originalMaterialHidden: !!state && !state.invisible && state.influence > ACTIVE_EPSILON, // The invisible offhand tool leaves the real weapon untouched and visible.
