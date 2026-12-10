@@ -378,13 +378,34 @@
       },
     };
   }
+  function availableChairSeat(area, entry) {
+    const count = entry.root?.userData?.tribalSeatAnchor ? 1 : window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture?.peek?.(entry.record.key)) || 1; // Only enumerate the targeted bench's authored anchors.
+    const aim = count > 1 ? deps?.getAim?.() : null; // Prefer the vacant seat nearest the reticle.
+    const player = count > 1 && (!Number.isFinite(aim?.c) || !Number.isFinite(aim?.r)) ? deps?.getPlayerPosition?.() : null;
+    const x = Number.isFinite(aim?.c) ? aim.c : player?.x;
+    const z = Number.isFinite(aim?.r) ? aim.r : player?.z;
+    let best = null, bestDistance = Infinity;
+    for (let seatIndex = 0; seatIndex < count; seatIndex++) {
+      const target = { furnitureId: entry.id, seatIndex }; // Exact instance and slot identify reservations.
+      if (isSeatTaken(area, target, 'player')) continue;
+      if (count === 1 || !Number.isFinite(x) || !Number.isFinite(z)) return seatIndex;
+      const pose = seatTransform(area, target);
+      const distance = pose ? (pose.x-x)**2 + (pose.z-z)**2 : Infinity;
+      if (best === null || distance < bestDistance) { best = seatIndex; bestDistance = distance; }
+    }
+    return best;
+  }
   function chairObject(area, entry) {
-    const interactable=deps?.makeSitInteractable?.(entry.record.key,entry.record.col,entry.record.row,entry.def.fw||1,entry.def.fd||1,entry.record.rotY ?? entry.record.rotYDeg ?? 0, entry.id);
-    if(!interactable)return null;
-    const occupied=()=>isSeatTaken(area,{...entry.record,seatIndex:0},'player'); // Recheck reservations on press as well as prompt generation.
-    return {...interactable, getButtons:()=>occupied() ? [{icon:'🪑',label:'Occupied',action:'obj_sit',allowed:false,showWhenUnavailable:true,worldInteraction:true,promptRoot:entry.root}]
+    const interactableFor = index => deps?.makeSitInteractable?.(entry.record.key,entry.record.col,entry.record.row,entry.def.fw||1,entry.def.fd||1,entry.record.rotY ?? entry.record.rotYDeg ?? 0, entry.id, index);
+    const interactable = interactableFor(0);
+    if (!interactable) return null;
+    return {...interactable, getButtons:() => availableChairSeat(area,entry) === null
+      ? [{icon:'🪑',label:'Occupied',action:'obj_sit',allowed:false,showWhenUnavailable:true,worldInteraction:true,promptRoot:entry.root}]
       : interactable.getButtons().map(button=>({...button,worldInteraction:true,promptRoot:entry.root})),
-      onAction:action=>occupied()?{ok:false,message:'Someone has already taken this seat.'}:interactable.onAction(action)};
+      onAction:action=>{
+        const index = availableChairSeat(area,entry); // Recheck occupancy on the input edge.
+        return index === null ? {ok:false,message:'Someone has already taken this seat.'} : interactableFor(index).onAction(action);
+      }};
   }
   function puzzleObject(area, entry) {
     const puzzle = entry.root?.userData?.furniturePuzzle;

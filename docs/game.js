@@ -5223,7 +5223,7 @@
       // Interactable used by both getInteriorInteractableAt (interior scene)
       // and the farm's worldObjects registration (see placeDecorativeFurniture/
       // registerSitWorldObject) — same onAction shape either call site expects.
-      function makeSitInteractable(furnitureKey, col, row, fw, fd, rotYDeg, furnitureId = null) {
+      function makeSitInteractable(furnitureKey, col, row, fw, fd, rotYDeg, furnitureId = null, seatIndex = 0) {
         return {
           interactIcon: '💺',
           interactLabel: 'Sit',
@@ -5232,7 +5232,7 @@
           },
           onAction(action) {
             if (action !== 'obj_sit' && action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
-            return beginSitInteraction(furnitureKey, col, row, fw, fd, rotYDeg, 0, furnitureId);
+            return beginSitInteraction(furnitureKey, col, row, fw, fd, rotYDeg, seatIndex, furnitureId);
           },
         };
       }
@@ -16369,7 +16369,7 @@
               // Highland House interior instead goes through
               // getInteriorInteractableAt, so this only matters here.
               const seatFurnitureKey = f.seatSurfaceFurnitureKey || furnitureKey; // Runtime-only transformed seat metadata must not replace the real furniture key used to render the chair/bench.
-              _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0));
+              _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null));
             }
           }
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
