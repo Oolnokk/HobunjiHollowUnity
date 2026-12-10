@@ -65,6 +65,7 @@
 
   let _arcEls = [], _arcBd = null, _arcOpen = null, _arcSlots = [], _arcActive = -1;
   let _lastAdventuringToolId = null; // Last confirmed equipment choice in the Adventuring Tools sub-arch (session only).
+  let _entryControllerSource = null; // Original physical controller input, used to reject navigation on its release frame.
   let _entryControllerStick = null; // Physical opener's assigned stick for a special held entry arch; cleared with the arch.
   let _heldEntrySelectorKind = null; // Shared by keyboard/controller/pointer adapters so wheel input knows which held selector owns it.
   let _fadingEls = [];
@@ -78,7 +79,7 @@
     if (_arcBd && !keepBackdrop) { _arcBd.remove(); _arcBd = null; }
     _arcEls.forEach(e => e.remove()); _arcEls = [];
     _fadingEls.forEach(e => e.remove()); _fadingEls = [];
-    _arcSlots = []; _arcActive = -1; _arcOpen = null; _entryControllerStick = null;
+    _arcSlots = []; _arcActive = -1; _arcOpen = null; _entryControllerStick = null; _entryControllerSource = null;
     deps.toolBtn.style.visibility = '';
     if (_itemBtn) _itemBtn.style.visibility = '';
   }
@@ -255,15 +256,15 @@
       _arcBd.className = 'arc-backdrop';
       let pointerId = null; // One pointer owns general entry-arch navigation until commit/cancel.
       _arcBd.addEventListener('pointerdown', event => {
-        if (_arcOpen === 'entries:action-overflow') { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
+        if (_arcOpen === 'entries:action-overflow' || _entryControllerStick) { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
         pointerId = event.pointerId;
         try { _arcBd.setPointerCapture(pointerId); } catch (error) { /* Pointer capture is an optional enhancement. */ }
         _arcMove(event.clientX, event.clientY);
         event.preventDefault();
       });
-      _arcBd.addEventListener('pointermove', event => { if (event.pointerId === pointerId) _arcMove(event.clientX, event.clientY); });
-      _arcBd.addEventListener('pointerup', event => { if (event.pointerId === pointerId) { pointerId = null; _arcUp(); } });
-      _arcBd.addEventListener('pointercancel', event => { if (event.pointerId === pointerId) { pointerId = null; _clearArc(); } });
+      _arcBd.addEventListener('pointermove', event => { if (!_entryControllerStick && event.pointerId === pointerId) _arcMove(event.clientX, event.clientY); });
+      _arcBd.addEventListener('pointerup', event => { if (event.pointerId === pointerId) { pointerId = null; if (!_entryControllerStick) _arcUp(); } });
+      _arcBd.addEventListener('pointercancel', event => { if (event.pointerId === pointerId) { pointerId = null; if (!_entryControllerStick) _clearArc(); } });
       document.body.appendChild(_arcBd);
     }
     const n = entries.length, step = n > 1 ? (ARC_S - ARC_E) / (n - 1) : 0;
@@ -589,9 +590,11 @@
       openEntries(mode, entries, options = {}) {
         _openEntries(mode, entries, options.radius || _outerR());
         if (typeof options.openerSource === 'string' && options.openerSource.startsWith('controller:')) {
+          _entryControllerSource = options.openerSource;
           _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(options.openerSource) || 'right';
         }
       },
+      entryControllerSource() { return _entryControllerSource; }, // Original physical opener, not a mutable binding.
       entryControllerStick() { return _entryControllerStick; }, // Shared gameplay poll reads the hand captured from this arch's original press.
       rememberedTool() {
         const fallback = deps.WHEEL_SLOTS.find(slot => deps.equipmentSlots[slot]) || deps.WHEEL_SLOTS[0]; // Used when the selected tool was removed from its gear slot.
@@ -669,8 +672,8 @@
         }
         return true;
       },
-      movePointer(x, y) { _arcMove(x, y); },
-      commit() { _arcUp(); },
+      movePointer(x, y) { if (!_entryControllerStick) _arcMove(x, y); }, // Mouse/touch movement cannot steer a controller-owned hold.
+      commit() { if (!_entryControllerStick) _arcUp(); }, // Controller-held world entries commit via their paired releaseSelection, not unrelated confirm.
       releaseSelection() {
         if (_arcOpen?.startsWith('entries:potion-') && !_arcOpen.startsWith('entries:potion-items-')) _clearArc();
         else _arcUp();
