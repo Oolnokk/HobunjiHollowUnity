@@ -26,8 +26,8 @@ assert.deepEqual(JSON.parse(JSON.stringify(data.tools.bshuakauitl.primaryGripSpa
 assert.deepEqual(JSON.parse(JSON.stringify(data.tools.bshuakauitl.secondaryGripSpan)), { enabled: true, startZ: -0.1606, endZ: -0.0406 });
 assert.deepEqual(JSON.parse(JSON.stringify(data.tools.bshuakauitl.rangedPrimaryGrip.position)), { x: -0.04, y: 0.02, z: 0.24 });
 assert.deepEqual(JSON.parse(JSON.stringify(data.tools.fishingspear.primaryGrip.position)), { x: -0.04, y: -0.04, z: 0 });
-assert.deepEqual(JSON.parse(JSON.stringify(data.tools.fishingspear.primaryGripSpan)), { enabled: true, startZ: -0.3522, endZ: -0.2322 });
-assert.deepEqual(JSON.parse(JSON.stringify(data.tools.fishingspear.secondaryGripSpan)), { enabled: true, startZ: -0.0722, endZ: 0.0478 });
+assert.deepEqual(JSON.parse(JSON.stringify(data.tools.fishingspear.primaryGripSpan)), { enabled: true, startZ: -0.0722, endZ: 0.0478 });
+assert.deepEqual(JSON.parse(JSON.stringify(data.tools.fishingspear.secondaryGripSpan)), { enabled: true, startZ: -0.3522, endZ: -0.2322 });
 assert.deepEqual(JSON.parse(JSON.stringify(data.tools.fishingspear.rangedPrimaryGrip.position)), { x: 0.04, y: -0.04, z: 0.1522 });
 assert.equal(data.authoredGripRevision, 'bshuakauitl-ranged-head-20261022-v4');
 assert.deepEqual(JSON.parse(JSON.stringify(data.tools.bshuakauitl.rangedPrimaryGrip.rotationDeg)), { pitch: -90, yaw: 90, roll: 0 });
