@@ -179,11 +179,18 @@
     return true;
   }
 
+  // Runs every frame (syncCurrentZoneClutter). Prefer the runtime's direct id
+  // list: debugSnapshot() builds a full diagnostic object for every camp, hunter
+  // and party in every zone, which was a steady source of per-frame garbage.
   function activeCampIdsForZone(zoneId) {
-    let debug = null;
     const ids = new Set();
     for (const runtime of (window.TribeCamps?.list?.() || [window.PorakanekiCamps])) {
-      try { debug = runtime?.debugSnapshot?.() || null; } catch (_) { debug = null; }
+      if (typeof runtime?.activeCampIds === 'function') {
+        try { for (const id of runtime.activeCampIds(zoneId) || []) if (id) ids.add(id); } catch (_) {}
+        continue;
+      }
+      let debug = null;
+      try { debug = runtime?.debugSnapshot?.() || null; } catch (_) { debug = null; } // Older runtimes without activeCampIds.
       for (const camp of (debug?.zones?.[zoneId]?.camps || [])) if (camp?.id) ids.add(camp.id);
     }
     return ids;

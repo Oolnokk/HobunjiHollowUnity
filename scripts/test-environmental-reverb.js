@@ -34,6 +34,7 @@ vm.runInNewContext(reverbSource, {
   Map,
   WeakMap,
   Set,
+  WeakRef,
   Promise,
   URL,
   fetch: wetFetch,
@@ -128,5 +129,31 @@ const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve()
   await flush();
   assert.equal(starts.length, 1);
   assert.equal(R.debugSnapshot().activeWetSources, 0);
-  console.log('environmental reverb checks passed, including delayed native wingflap ownership');
+
+  // Room switches reuse buses and impulses instead of re-running the convolver
+  // FFT inside a sound call; a second context shares the impulse buffer.
+  const convolvers = () => graphNodes.filter(node => node.kind === 'convolver');
+  const gainNode = () => ctx.createGain();
+  const before = R.debugSnapshot();
+  R.connectWetNode(ctx, gainNode(), { area: 'cloud-forest-wilderness' });
+  R.connectWetNode(ctx, gainNode(), { area: 'wilderness_cavern_01' });
+  R.connectWetNode(ctx, gainNode(), { area: 'cloud-forest-wilderness' });
+  const afterSwitches = R.debugSnapshot();
+  assert.equal(afterSwitches.busBuilds - before.busBuilds, 1, 'returning to a room reuses its bus');
+  assert.equal(convolvers().filter(node => node.buffer).length, convolvers().length, 'every bus got its impulse once');
+  const ctx2 = { ...ctx, destination: makeNode('destination') };
+  R.connectWetNode(ctx2, gainNode(), { area: 'wilderness_cavern_01' });
+  const shared = convolvers().filter(node => node.buffer === bus.buffer);
+  assert.equal(shared.length, 2, 'a second context reuses the cached cavern impulse buffer');
+  assert.equal(R.debugSnapshot().impulseBuilds, afterSwitches.impulseBuilds, 'no new impulse for an already-built room shape');
+  // Entering a new area prewarms its bus for every known context in idle time.
+  const builtBeforePrewarm = R.debugSnapshot().busBuilds;
+  R.setArea('map_i_temple');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const prewarmed = R.debugSnapshot();
+  assert.equal(prewarmed.busBuilds - builtBeforePrewarm, 2, 'both contexts got the temple bus before any temple sound');
+  assert.equal(prewarmed.prewarmedBuses, 2);
+  R.connectWetNode(ctx, gainNode(), {});
+  assert.equal(R.debugSnapshot().busBuilds, prewarmed.busBuilds, 'the first temple sound finds its prewarmed bus');
+  console.log('environmental reverb checks passed, including delayed native wingflap ownership and bus reuse');
 })().catch(error => { console.error(error); process.exitCode = 1; });

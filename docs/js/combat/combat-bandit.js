@@ -1776,7 +1776,7 @@
           if (!comboStepHit) c._banditComboLandCount = (c._banditComboLandCount || 0) + 1; // A Hyped second hit is still the same combo step, not a phantom extra chain point.
           comboStepHit = true;
           damageBanditCombatTarget(c, targetPlayer, damage, c.x, c.y, knockbackPxS, { tag: def.attackTag, stagedDuel: true, enchantmentSlot: 'tap1', comboFinisher: isFinalStep, perkHeavy: !!step.heavy });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, c.x, c.y, c.areaId, sfxPitch, ['small', 'medium', 'large'][comboStep]);
+          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, sfxPitch, ['small', 'medium', 'large'][comboStep], false, targetPlayer);
         } else if (landed) {
           if (!comboStepHit) c._banditComboLandCount = (c._banditComboLandCount || 0) + 1; // A Hyped second hit is still the same combo step, not a phantom extra chain point.
           comboStepHit = true;
@@ -1787,7 +1787,7 @@
           // swing by combo family (sweep=blunt/thrust=sharp) regardless
           // of the equipped weapon's real material.
           damageBanditCombatTarget(c, targetPlayer, damage, c.x, c.y, knockbackPxS, { tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep, perkHeavy: !!step.heavy, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap1) });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, c.x, c.y, c.areaId, sfxPitch, ['small', 'medium', 'large'][comboStep]);
+          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, sfxPitch, ['small', 'medium', 'large'][comboStep], false, targetPlayer);
         }
       },
       onComplete: () => {
@@ -1826,7 +1826,7 @@
     c.facing = aimAngle;
     c._banditAimPitch = window.Combat?.meleeAimSolution?.(c, targetPlayer, aimAngle, 0)?.pitch || 0; // Used by this enemy's leap, 3D hit cone, and pitched trail.
     c.telegraphState = 'windup';
-    c._banditSwingAnim = 'thrust'; c._banditSwingPose = qa.quickAttackPose?.() || null; // The player's Quick Attack jab.
+    c._banditSwingAnim = 'thrust'; c._banditSwingPose = qa.quickAttackPose?.(loadout.tap2) || null; // The player and NPC share this base technique's authored pose.
     c._banditSwingDirSign = 1; c._banditSwingPower = 1;
     c._banditSwingPoseScale = 1; c._banditSwingWindupCurve = null;
     c._banditSwingHoldS = (qa.HOLD_S || 0) / shapeStats.speed; c._banditSwingReturnS = 0; // Same post-strike pause the player's quick attack swing visual gets.
@@ -1849,10 +1849,10 @@
           const impactDamage = Math.max(1, Math.round(base.damage * impactTech.damageMul * namedMasteryScale(def,loadout.tap2,'damageMul')));
           const impactKnockback = base.knockbackPxS * impactTech.knockbackMul * shapeStats.power * namedMasteryScale(def,loadout.tap2,'knockbackMul');
           damageBanditCombatTarget(c, targetPlayer, impactDamage, c.x, c.y, impactKnockback, { tag: def.attackTag, enchantmentSlot: 'tap2', quickBonusEffectProc: impactTech.bonusActive, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap2,impactTech.bonusActive) });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, c.x, c.y, c.areaId, undefined, impactTech.bonusActive ? 'huge' : 'small');
+          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, undefined, impactTech.bonusActive ? 'huge' : 'small', false, targetPlayer);
           if (impactTech.bonusActive) {
             qa.beginBonusEffectCooldown?.(targetPlayer, techDef); // NPC versus player, NPC or animal shares the same target-owned bonus gate.
-            window.AudioSystem?.playQuickAttackBonusSfx?.(targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId);
+            window.AudioSystem?.playQuickAttackBonusSfx?.(targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, targetPlayer);
           }
         }
       },
@@ -1929,7 +1929,7 @@
             heavy: true, enchantmentSlot: 'hold1',
             afflictionBonuses: namedMasteryAfflictions(def,'chargedBreaker'),
           });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, c.x, c.y, c.areaId, undefined, 'huge');
+          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, undefined, 'huge', false, targetPlayer);
         }
       },
       onComplete: () => {
@@ -1984,7 +1984,7 @@
         spawnBanditTrailArc(c, rangePx, halfConeRad, aimAngle, aimPitch);
         if (window.Combat?.meleeHit?.(c, targetPlayer, { rangePx, halfConeRad, yaw: aimAngle, pitch: aimPitch })) {
           damageBanditCombatTarget(c, targetPlayer, damage, c.x, c.y, knockbackPxS, { tag: def.attackTag, enchantmentSlot: 'hold2', afflictionBonuses: namedMasteryAfflictions(def,'counterShield') });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, c.x, c.y, c.areaId, undefined, 'large');
+          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, undefined, 'large', false, targetPlayer);
         }
       },
     };
@@ -2717,6 +2717,18 @@
     const def = c.def, loadout = def.banditAbilityLoadout;
     _updateBanditLookAtTarget(c, dt, targetPlayer);
     const towardAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
+    // Bomb delivery bypasses ranged, melee, retreat and standoff decisions, not the shared movement/collision owner.
+    if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
+      releaseBanditApproach(c);
+      const plantRange = (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4) * deps.TILE; // Existing planting threshold.
+      const speed = (window.RuinSolver?.ENEMY?.demolitionistSpeed ?? 4.5) * deps.TILE; // Running pace in the actual tile scale.
+      const canAdvance = !c.prone && !(c.knockbackT > 0) && !c.dodging && !c._enemyDodge && !window.Combat?.isStaggered?.(c); // Player interruptions still stop the carrier.
+      const moving = canAdvance && distToPlayer > plantRange
+        ? deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, speed, dt) : false;
+      if (!moving) c.vx = c.vy = 0;
+      c._banditTactic = 'demolitionist-delivery';
+      return { aimAngle: towardAngle, moving };
+    }
     if (c.mineWyrmWitchType) {
       let witchApi = ghoulWyrmApiByActor.get(c); // Stable callback reused for this witch; ordinary humanoids do not allocate spell state per frame.
       if (!witchApi) {

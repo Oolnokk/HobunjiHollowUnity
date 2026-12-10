@@ -387,10 +387,10 @@
       let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
 
-      // All quick attacks are aimed jabs — mirror the shovel's straight thrust.
+      // Technique selects the animation; condition results still affect only gameplay.
       deps.triggerWeaponSwingVisual(windupS + strikeS, {
         anim: 'thrust',
-        pose: quickAttackPose(), // The editor's Quick Attack template.
+        pose: quickAttackPose(id), // Matching editor/NPC template for this base technique.
         windupFrac: windupS / (windupS + strikeS),
         strikeFrac: 1,
         holdS: HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
@@ -532,8 +532,8 @@
               quickBonusEffectScale: bonusScale, // Exposed to diagnostics/listeners without changing the existing boolean proc contract.
               quickBonusEffectProc: conditionBonusUsed, // Cross-cutting effects such as Flourishes follow the same cooldown gate as the Quick Attack bonus package.
             });
-            deps.playWeaponHitSfx?.(deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, conditionBonusUsed ? 'huge' : 'small');
-            if (masteryProc) window.AudioSystem?.playQuickAttackBonusSfx?.(c.x, c.y, c.areaId); // Each cooldown-ready qualifying hit gets its anime slash, in addition to the weapon's ordinary impact.
+            deps.playWeaponHitSfx?.(deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, conditionBonusUsed ? 'huge' : 'small', false, c);
+            if (masteryProc) window.AudioSystem?.playQuickAttackBonusSfx?.(c.x, c.y, c.areaId, c); // Each cooldown-ready qualifying hit gets its anime slash, in addition to the weapon's ordinary impact.
             hits++;
             lastName = c.def.label;
             if (hitTech.conditionMatched) conditionalHits++;
@@ -612,7 +612,10 @@
   // Every quick attack is the editor's pickshovel_swing jab. Shared with
   // BanditCombat so an enemy's quick attack swings exactly like the player's.
   // Allocates a fresh pose: call once per swing.
-  function quickAttackPose() { return window.AttackPoseTemplates?.poseFor('pickshovel_swing') || null; }
+  function quickAttackPose(id) {
+    const templates = window.AttackPoseTemplates;
+    return (id && templates?.poseFor('quick:' + id)) || templates?.poseFor('pickshovel_swing') || null;
+  }
 
   // Read-only data export for game.js's bandit AI and diagnostics.
   window.Combat.quickAttackData = {

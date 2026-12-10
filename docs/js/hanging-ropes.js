@@ -233,9 +233,11 @@
       rope.lastSafeBob = RC.clonePoint(rope.bob);
       if (!window.PlayerJump.beginRopeRide(rope)) return false;
       rope.attached = true;
+      rope.rideEpoch = (rope.rideEpoch || 0) + 1; // The held brake captures this particular attachment.
+      rope.braking = false;
       playerRope = rope;
       updateVisual(rope);
-      window.Combat?.deps?.showToast?.('Caught the rope — move to swing; Jump to let go.', true);
+      window.Combat?.deps?.showToast?.('Caught the rope — move to swing; Dodge to let go.', true);
       return true;
     }
     return false;
@@ -251,11 +253,21 @@
     playerRope = null;
     return true;
   }
+  function getRidingRope() {
+    const player=window.Combat?.deps?.player; // Validate the shared airborne owner before exposing controls.
+    return playerRope?.attached && playerRope.mapId===area() && player?._freeJump?.phase==='rope' && player._freeJump.ropeId===playerRope.id ? playerRope : null;
+  }
+  function setRiderBrake(rope, held) {
+    if (!rope || getRidingRope()!==rope) return false;
+    rope.braking=!!held; // RopeCore already implements stop, yaw and length adjustment.
+    return true;
+  }
   function tickPlayerRope(rope, dt) {
     const player = window.Combat?.deps?.player;
     if (rope.mapId !== area() || player?._freeJump?.phase !== 'rope' ||
         player._freeJump.ropeId !== rope.id) {
       rope.attached = false;
+      rope.braking = false;
       playerRope = null;
       return;
     }
@@ -348,7 +360,7 @@
       }
     }
     if (playerRope && playerRope.mapId !== mapId) {
-      playerRope.attached = false; playerRope = null;
+      playerRope.attached = false; playerRope.braking = false; playerRope = null;
     }
   }
 
@@ -358,5 +370,5 @@
     ropes: [...ropes.values()].map(r => ({ id: r.id, mapId: r.mapId, external: !!r.external, burden: r.burden?.id || null, armed: r.armed, angle: +r.angle.toFixed(3), omega: +r.omega.toFixed(3) })),
   });
 
-  window.HangingRopes = Object.freeze({ installed: true, CONFIG, strikeSpeed, registerRope, adoptRope, removeRope, clearScope, attach, detach, canAttach, findHook, tryHang, onStruck, applyStrike, catchAirborneRope, releaseActiveRope, tick, configure, debugSnapshot, get ropes() { return [...ropes.values()]; } });
+  window.HangingRopes = Object.freeze({ installed: true, CONFIG, strikeSpeed, registerRope, adoptRope, removeRope, clearScope, attach, detach, canAttach, findHook, tryHang, onStruck, applyStrike, catchAirborneRope, releaseActiveRope, getRidingRope, setRiderBrake, tick, configure, debugSnapshot, get ropes() { return [...ropes.values()]; } });
 })();

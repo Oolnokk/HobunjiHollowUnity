@@ -220,7 +220,21 @@ function makeScene(initialChildren = []) {
   const caveSource = read('docs/js/cavern-entrance-light.js');
   const caveWindow = {};
   vm.runInNewContext(caveSource, { window: caveWindow }, { filename: 'cavern-entrance-light.js' });
-  const { mouthBounds } = caveWindow.CavernEntranceLight.__test;
+  const { mouthBounds, exitPlan } = caveWindow.CavernEntranceLight.__test;
+  const exitLocale = JSON.parse(read('docs/config/locales/locale_cavern_exit.json'));
+  assert(exitLocale.placement.runtimeBound && exitLocale.placement.terrainNeutral);
+  assert.equal(exitLocale.objects[0].key,'cave_small');
+  assert(caveSource.includes('new THREE.SphereGeometry') && !caveSource.includes('new THREE.PlaneGeometry'));
+  for (const [side,x,z] of [['south',4.5,10],['north',4.5,7],['east',6,8.5],['west',3,8.5]]) {
+    const plan = exitPlan(new Set(['4,8']), {exits:[{tiles:[[4,8]],side}],floor:[[4,8]]},()=>.2);
+    assert(plan && plan.x===x && plan.z===z && plan.depth===2 && plan.width===1);
+  }
+  assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]],targetMap:'map_i_other'}]},()=>0),null);
+  const lopsided = exitPlan(new Set(['4,8','5,8']),{exits:[{tiles:[[4,8],[5,8]]}],floor:[[4,8],[5,8]],mesh:{exteriorMouth:{
+    side:'south',tiles:[[4,8],[5,8]],footprint:[[4,9],[5,9],[4,10],[5,10],[6,10],[7,10]]
+  }}},()=>.2);
+  assert(lopsided.x===5 && lopsided.z===10 && lopsided.footprint.length===4,'exit center follows the throat, not an off-axis recess extension');
+  assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]]}],floor:[[4,8]],mesh:{exteriorMouth:{side:'south',tiles:[[4,8]],footprint:[]}}},()=>0),null,'explicitly missing carve is not replaced by an invented visual recess');
   const tiles = new Set(['4,8','5,8']);
   const mapData = { exits: [{ tiles: [[4,8],[5,8]] }], mesh: { positions: [4,0.2,9,5,3,9,6,0.2,9] } };
   const mouth = mouthBounds(tiles, mapData, () => .2);
