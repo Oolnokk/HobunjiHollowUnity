@@ -56,6 +56,7 @@ function mount(api){
    }
  }
  root.addEventListener('hobunji-clothing-fit-patch-ready',()=>{movePatch();sync();});
+ movePatch();
  activate(initialTab(api.getMode()),true);
  return Object.freeze({activate,sync,getActive:()=>active});
 }

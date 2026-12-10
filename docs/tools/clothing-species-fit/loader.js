@@ -54,7 +54,7 @@
     (0,eval)(behind);
     const behindPanel=document.getElementById('behindSpritePatchSection');
     if(behindPanel)behindPanel.hidden=document.getElementById('fitRegion')?.value==='headwear';
-    window.dispatchEvent(new Event('hobunji-clothing-fit-patch-ready'));
+    window.dispatchEvent?.(new Event('hobunji-clothing-fit-patch-ready'));
     banner.remove();
   }catch(error){
     failed=true;
