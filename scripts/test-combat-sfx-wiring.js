@@ -32,7 +32,7 @@ for (const file of expectedAssets) {
 }
 assert(fs.existsSync('docs/assets/audio/sfx/sfx_load_dart.m4a'), 'blowgun dart load asset must be committed');
 assert.match(config, /"blowgunLoad": \{ "url": "assets\/audio\/sfx\/sfx_load_dart\.m4a"/, 'blowguns must have their own dart loading cue');
-assert.match(ranged, /playRangedImpactSfx\?\.\(x, y, p\.areaId, p\.def\?\.rangedType === 'blowgun' \? 2 : 1\)/, 'only blowgun projectiles may double the arrow impact pitch');
+assert.match(ranged, /playRangedImpactSfx\?\.\(x, y, p\.areaId, p\.def\?\.rangedType === 'blowgun' \? 2 : 1, worldY\)/, 'only blowgun projectiles may double the arrow impact pitch');
 assert.match(config, /"bandageStart": \{[^\n]*"gainBoost": 2/, 'bandage start must use true 2x WebAudio gain');
 assert.match(config, /"bandageLoop": \{[^\n]*"preload": true, "overlapMs": 120/, 'bandage loop must preload and overlap each pass by 120 ms');
 
@@ -50,7 +50,7 @@ assert(charged.includes("undefined, 'huge'"), 'charged heavy attacks should use 
 assert(counter.includes('playCounterShieldBlockSfx'), 'Counter Shield absorption should play its block cue');
 assert(flurry.includes("strikeIndex <= 2 ? 'small' : strikeIndex <= 5 ? 'medium' : 'large'"), 'flurry impacts should grow without using huge');
 assert(bandit.includes("['small', 'medium', 'large'][comboStep]"), 'bandit combos need the same ordinary impact sequence');
-assert(game.includes('playCounterShieldBlockSfx(c.x, c.y, c.areaId)'), 'guarding bandits should emit the block cue at their position');
+assert(game.includes('playCounterShieldBlockSfx(c.x, c.y, c.areaId, c)'), 'guarding bandits should emit the block cue at their position');
 
 class FakeAudio {
   static loads = 0;

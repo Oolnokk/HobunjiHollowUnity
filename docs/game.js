@@ -5830,7 +5830,7 @@
       const BANDIT_COUNTER_COOLDOWN_S = 0.6;
       function banditTryGuard(c, amount, targetPlayer) {
         if (!c.isBandit || !(c._banditGuardUntil > performance.now())) return amount;
-        window.AudioSystem?.playCounterShieldBlockSfx(c.x, c.y, c.areaId);
+        window.AudioSystem?.playCounterShieldBlockSfx(c.x, c.y, c.areaId, c);
         const t = performance.now() / 1000;
         if (t - (c._banditLastCounterAt || -99) >= BANDIT_COUNTER_COOLDOWN_S) {
           c._banditLastCounterAt = t;
@@ -6265,8 +6265,9 @@
             yaw: player.angle,
             pitch: currentPlayerMeleeAimPitch(),
           })) continue;
-          damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts);
-          window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize);
+          const impactHeight = window.AudioSystem?.captureImpactHeight?.(c); // Snapshot the contact before lethal damage can remove the rig.
+          if (damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts) === false) continue;
+          window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize, false, impactHeight ?? c);
           hits++;
           lastName = c.def.label;
         }

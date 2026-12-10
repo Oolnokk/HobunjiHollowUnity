@@ -2187,8 +2187,10 @@
   // Impact positions are static, but their elevation must come from the struck actor
   // or projectile contact rather than the terrain underneath a stacked ruin floor.
   function impactSpatial(x, y, areaId, origin = null) {
-    const worldY = Number.isFinite(origin) ? origin : origin && typeof origin === 'object' ? audioActorWorldY(origin) : null; // Snapshot contact height for the one-shot.
-    return combatAudioSpatial({ x, y, areaId, worldY }, { earshotTiles: 9 });
+    const source = { x, y, areaId }; // Static world position retained for the lifetime of this one-shot.
+    const authoredY = Number.isFinite(origin) ? origin : origin && typeof origin === 'object' ? audioActorWorldY(origin) : null; // Prefer the actual contact height.
+    source.worldY = authoredY ?? audioActorWorldY(source); // Snapshot the legacy terrain fallback once too, avoiding repeated surface sampling.
+    return combatAudioSpatial(source, { earshotTiles: 9 });
   }
 
   function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium', transposeNative = false, origin = null) {
@@ -2203,7 +2205,7 @@
     if (!cfgEntry?.url) { report.status = 'missing-cue'; return; }
     const spatial = impactSpatial(x, y, areaId, origin);
     report.gain = spatial.gain;
-    report.worldY = audioActorWorldY(spatial.sourceActor);
+    report.worldY = spatial.sourceActor?.worldY ?? null;
     report.verticalTiles = spatial.verticalDistancePx / (deps.TILE || 64);
     if (spatial.gain <= 0.002) { report.status = 'out-of-earshot'; return; }
     if (areaAudioSleeping()) { report.status = 'area-loading'; return; }
