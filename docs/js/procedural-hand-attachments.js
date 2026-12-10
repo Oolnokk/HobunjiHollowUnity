@@ -992,6 +992,7 @@
         const reach = Number(anatomy?.armLengthBySide?.[side] ?? anatomy?.scaledArmLength); // Already in the sockets' local units; never multiply by portrait height again.
         return Number.isFinite(reach) && reach > 0 ? reach : modelHeight * 0.29;
       },
+      placeHandWorld,
       copyWristOffsetLocal,
       copyNeutralWristOffsetLocal(side,out) {
         return copyWristOffsetLocal(side,out,idleQuaternion,null); // The reference pose is the authored relaxed hand, not any live combat rotation.
@@ -1006,7 +1007,6 @@
         if(side==='right')out.multiply(rightWristBasis);
         return out;
       },
-      placeHandWorld,
       placeCalibrationPreviewWorld,
       setSideIdle,
       setSideVisible,
