@@ -10,7 +10,7 @@
   const meshCache = new WeakMap(); // Resolve only changed portrait rigs; no full-scene walk.
   const undo = [], touched = [], seen = new Set(); // Reused render transaction and duplicate-face guard.
   const stats = { frames: 0, animated: 0, distant: 0, offscreen: 0, hidden: 0, unsupported: 0, conflicts: 0, resourceSamples: 0 }; // Last rendered frame, visible in Pixel Probe.
-  let deps = null, frustum, projection, sphere, origin, center, displacement; // Lazily created reusable Three primitives.
+  let deps = null, frustum, projection, sphere, origin, displacement; // Lazily created reusable Three primitives.
   let frameId = 0, now = 0, scene = null, active = false, config = DEFAULTS, playerTile = null;
   let textureSource = null, textureFacade = null, enabled = true; // Independent A/B switch and shared expression-only canvas adapter.
   const clamp01 = n => Math.min(1, Math.max(0, n));
@@ -47,6 +47,7 @@
       stats.resourceSamples++;
       return s;
     }
+    if (s.frame === id) return s; // Multiple passes of the same frame must not advance or resample breathing.
     const consecutive = s.frame === id - 1;
     const dt = consecutive ? Math.min(.25, Math.max(0, (time - s.last) / 1000)) : 0;
     if (!consecutive || time >= s.nextSample) {
@@ -93,8 +94,9 @@
     function addFace(node) {
       if (!node || !belongs(node, group)) return;
       if (node.isMesh) { if (!meshes.includes(node)) meshes.push(node); return; } // Explicit builder-owned face, not a general textured prop.
+      const count = meshes.length; // Each explicit face gets its own fallback resolution.
       node.traverse?.(add);
-      if (!meshes.length) for (const child of node.children || []) if (child.isMesh && child.material?.map && !meshes.includes(child)) meshes.push(child);
+      if (meshes.length === count) for (const child of node.children || []) if (child.isMesh && child.material?.map && !meshes.includes(child)) meshes.push(child);
     }
     if (front || back) { addFace(front); addFace(back); }
     if (!meshes.length) {
@@ -115,7 +117,7 @@
     const T = window.THREE;
     if (!T?.Frustum || !T.Matrix4 || !T.Sphere || !T.Vector3) return false;
     frustum = new T.Frustum(); projection = new T.Matrix4(); sphere = new T.Sphere();
-    origin = new T.Vector3(); center = new T.Vector3(); displacement = new T.Vector3();
+    origin = new T.Vector3(); displacement = new T.Vector3();
     return true;
   }
 
@@ -129,7 +131,7 @@
   }
 
   function visit(kind, root, entity) {
-    if (kind === 'corpse' || !entity || (Number.isFinite(entity.health) && entity.health <= 0 && kind !== 'shoulderPet') || entity._denHidden || entity._wildlifeVisualLodHidden) return;
+    if (kind === 'corpse' || !entity || (Number.isFinite(entity.health) && entity.health <= 0) || entity._denHidden || entity._wildlifeVisualLodHidden) return;
     if (!visibleInScene(root)) { stats.hidden++; return; }
     const p = root.parent === scene ? root.position : root.getWorldPosition?.(origin);
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return;
@@ -142,7 +144,8 @@
       if (!Number.isFinite(mesh.geometry.boundingBox?.min?.y)) { stats.unsupported++; return; }
     }
     const rig = window.ActorRigCompositor;
-    if (!rig?.captureRenderTransforms?.(meshes, OWNER, undo, true, ['position', 'scale'])) { stats.conflicts++; return; }
+    // A partial visual claim must not advertise an actor placement or suppress inherited pose solvers.
+    if (!rig?.captureRenderTransforms?.(meshes, OWNER, undo, false, ['position', 'scale'])) { stats.conflicts++; return; }
     const state = phaseFor(entity, frameId, now, config);
     const inhale = (1 - Math.cos(state.phase * Math.PI * 2)) * .5;
     const sx = 1 + config.width * inhale, sy = 1 + config.height * inhale;
@@ -165,7 +168,9 @@
       for (let i = undo.length - 1; i >= 0; --i) {
         try { undo[i](); } catch (_) { /* Release the rest of the shared rig claims even on one failed restore. */ }
       }
-      for (const mesh of touched) mesh.updateMatrixWorld?.(true);
+      for (const mesh of touched) {
+        try { mesh.updateMatrixWorld?.(true); } catch (_) { /* Continue refreshing the other restored faces. */ }
+      }
     } finally {
       undo.length = 0; touched.length = 0; seen.clear();
       active = false; scene = null; playerTile = null;
