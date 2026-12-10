@@ -575,8 +575,9 @@
   }
 
   function playGulletHandRetrieval() {
+    const granted = grantGulletTreasure(); // Grant first; the optional pickup visual cannot prevent receipt of earned loot.
     const sprite = gulletState.surfaceSprite; // Used as the visual pickup target for the placeholder hand animation.
-    if (!sprite) return grantGulletTreasure();
+    if (!sprite) return granted;
     const canvasWrap = document.getElementById('canvasWrap'); // Used as the parent for the temporary placeholder hand.
     const hand = document.createElement('div'); // Used as the explicitly temporary hand-retrieval animation placeholder.
     hand.textContent = '🤚';
@@ -597,7 +598,7 @@
       sprite.remove();
       hand.remove();
     }
-    return grantGulletTreasure();
+    return granted;
   }
 
   function retrieveGulletAfterMainCatch(cast) {
@@ -762,7 +763,7 @@
     const status = debugPanel.querySelector('[data-status]'); // Used as the single compact status text target.
     if (!status) return;
     const gulletMotion = gulletState.mode === 'orbit' ? `/${gulletState.locomotionPhase} ${Math.max(0, gulletState.locomotionPhaseRemaining).toFixed(1)}s` : ''; // Used to expose the current sprint/recovery bout without requiring devtools.
-    const discoveryStatus = ` | weapon=${lastGulletDiscovery} | latest change=Rarity patrols; frequent short dives (8s ceiling); half-speed surface drift; water-locked head`; // Used to expose the reward hookup and latest change without devtools.
+    const discoveryStatus = ` | weapon=${lastGulletDiscovery} | latest change=Frenzy-only tiered Gullet; same-catch reward + save`; // Used to expose the reward hookup and latest change without devtools.
     const fish = window.Fishing?.state; // Current rarity and dive timing are visible in the existing mobile debug panel.
     const motionStatus = fish?.fish ? ` | fish=${fish.fishDef?.rarity || 'common'}/${fish.fish.patrol?.locomotionPhase || fish.fishClass} | dive=${fish.dive?.active ? fish.dive.timer.toFixed(2) + '/' + fish.dive.lastDuration.toFixed(2) + 's' : 'surface'}` : '';
     const text = `Fishing events | area=${fishingDeps?.getCurrentArea?.() || '—'} | frenzy=${event ? `${event.tiles.map(t => `${t.col},${t.row}`).join(';')} ${event.remainingHours.toFixed(2)}h` : `none (${frenzyState.spawnDelayHours.toFixed(2)}h)`} | castFrenzy=${currentCastFrenzy ? 'yes' : 'no'} | gullet=${gulletState.mode}${gulletState.tier ? '/T'+gulletState.tier : ''}${gulletMotion}${gulletState.mode === 'surface' ? ` ${Math.max(0, GULLET_CONFIG.escapeSeconds - gulletState.surfaceElapsed).toFixed(1)}s` : ''}${discoveryStatus}${motionStatus}`;
@@ -777,7 +778,7 @@
       animateFrenzyMarkers();
       const state = window.Fishing?.state || null; // Used as the live main-fishing state observed by the independent Gullet state machine.
       if (state?.phase === 'active') updateGullet(dt, state); // A caught/closed cast cannot gain another hit or run down the escape clock.
-      if (previousFishingState && !state) {
+      if (!state && (previousFishingState || gulletState.ownerCast || currentCastFrenzy)) {
         currentCastFrenzy = false;
         resetGulletEncounter();
       }
