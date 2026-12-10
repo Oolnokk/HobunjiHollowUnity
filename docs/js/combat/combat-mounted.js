@@ -99,7 +99,7 @@
             afflictionBonuses: afflictions, comboStep: 1, comboFinisher: false,
             metadata: { feyPrimaryDamage: damage, feyPrimaryKnockback: knockback }, // Echo uses the actually mounted, momentum-scaled first hit.
           });
-          deps.playWeaponHitSfx?.(deps.currentWeaponDamageType(), target.x, target.y, target.areaId, undefined, 'medium');
+          deps.playWeaponHitSfx?.(deps.currentWeaponDamageType(), target.x, target.y, target.areaId, undefined, 'medium', false, target);
           hits++;
         }
         window.EnchantmentSystem?.applyPeripheralGust?.(attackContext, landed);

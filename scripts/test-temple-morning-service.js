@@ -97,7 +97,7 @@ for (let i=0;i<22;i++) {
 assert.equal(allocated.size,24);
 assert.equal(window.NpcActivityPlanner.resolveNpcTarget({id:'overflow',tags:['villager']}, {}).activity,'ordinary routine','full service does not stack attendees');
 // A handed-over pew is no longer available to the displaced NPC.
-window.FurnitureTableSystem = { isPlayerSeatTaken: (area, target) => target.stationId === enghTarget.stationId };
+window.FurnitureTableSystem = { isPlayerSeatTaken: (area, target) => area === 'map_i_temple' && target.stationId === enghTarget.stationId };
 assert.equal(window.NpcActivityPlanner.resolveNpcTarget(enghSho, {}).activity,'ordinary routine','full temple does not reclaim the player seat');
 clock.rawDay++;
 const blockedId=enghTarget.stationId;

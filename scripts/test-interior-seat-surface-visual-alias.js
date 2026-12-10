@@ -49,7 +49,7 @@ window.ProceduralFurniture.buildFurnitureGroup(renderKey);
 assert.deepStrictEqual(visualCalls, ['chairSimple'], 'synthetic seat alias must never enter the furniture visual builder');
 
 assert(gameSource.includes('const seatFurnitureKey = f.seatSurfaceFurnitureKey || furnitureKey;'), 'building interaction registration must opt into the metadata-only transformed seat key');
-assert(gameSource.includes('makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0)'), 'building sit action must use the transformed metadata key');
+assert(gameSource.includes('makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null)'), 'building sit action must use the transformed metadata key');
 assert(!adapterSource.includes('\n  installVisualAliasBridge();'), 'seat adapter must not install a renderer wrapper now that visual and interaction keys are separated');
 
 console.log('Interior transformed-seat visual-key separation regression passed.');

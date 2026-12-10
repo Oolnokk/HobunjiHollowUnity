@@ -744,7 +744,7 @@
         || { afflictions: {}, stats: {} };
       const staminaCost = (Math.max(MIN_STAMINA_TO_RAISE, amount * 0.5) * (1 + (effects.stats.absorbMul || 0)) / (window.WeaponShapeStats?.current?.()?.efficiency || 1));
       window.ResourceSystem?.spendStamina(deps.player, staminaCost, 'Counter Shield block');
-      deps.playCounterShieldBlockSfx?.(deps.player.x, deps.player.y, deps.getCurrentArea());
+      deps.playCounterShieldBlockSfx?.(deps.player.x, deps.player.y, deps.getCurrentArea(), deps.player);
       deps.showToast(`Blocked! (-${Math.round(staminaCost)} stamina)`, true);
       window.CombatTutorial?.observe?.('block', { abilityId: 'counterShield' });
       window.CombatAttackEvents?.defensive?.({
@@ -846,7 +846,7 @@
               afflictionBonuses: attackAfflictions,
             });
             deps.playWeaponHitSfx?.(
-              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'large'
+              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'large', false, c
             );
             hits++;
             lastName = c.def.label;
