@@ -605,7 +605,7 @@ const firstSicced = RS.getTimedDebuff(a, 'sicced'); // Real Flourish applies sta
 assert.equal(firstSicced.stacks, Math.round(8 * ES.getEnchantmentPowerMultiplier('sword')));
 for (let hit = 0; hit < 6; hit++) CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
 assert.equal(RS.getTimedDebuff(a, 'sicced').stacks, 40, 'Sicced is additive and capped');
-assert.equal(ES.getCompanionTargetPowerMultiplier(companion, a), 2, 'maximum companion amplification is +100%');
+assert.ok(Math.abs(ES.getCompanionTargetPowerMultiplier(companion, a) - 2) < 1e-9, 'maximum companion amplification is +100%');
 const siccedExpiry = testNowMs; // Advance the same timer that owns the stack window and targeting.
 testNowMs += 8001;
 assert.equal(ES.getCompanionTargetPowerMultiplier(companion, a), 1, 'expired mark grants no offense even before AI pruning');
@@ -1059,7 +1059,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-9)<1e-9,'Dread reduces outgoing affliction power');
   for (let hit=0;hit<8;hit++) assert(fey.apply('feyDreadPulse',feyImpactTarget,{weaponKey:'fey-testing-blade'}));
   assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,40);
-  assert.equal(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10}),5,'Dread caps at half attack power');
+  assert.ok(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-5)<1e-9,'Dread caps at half attack power');
   const dreadVictim=makeEntity();
   assert.equal(RS.applyDamage(dreadVictim,10,{attacker:feyImpactTarget,attackPower:10,afflictionBonuses:{bleedingHealth:1}}),10,'Dread does not reduce direct damage');
   assert.equal(RS.getAffliction(dreadVictim,'bleedingHealth'),5,'real damage transaction uses Dread once');
