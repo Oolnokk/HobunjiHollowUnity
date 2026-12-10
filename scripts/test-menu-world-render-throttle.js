@@ -37,7 +37,7 @@ assert.equal(count(2160, 2320, 16), 10, 'A/B switch restores per-frame rendering
 sb.__snap.setEnabled(true); sb.mainMenuOpen = sb.menuOpen = sb.paused = false;
 assert.equal(count(2320, 2480, 16), 10, 'closing the menu renders on the very next frame');
 console.log('PASS menu world render throttle: closed full rate, open ~10 Hz, modal gates unaffected, A/B switch, immediate resume');
-const prepStart=game.indexOf('let preparedLoadingGeneration =');
+const prepStart=game.indexOf('let fullBootRequested =');
 const prepEnd=game.indexOf('function gameLoop(now)',prepStart);
 const prep=game.slice(prepStart,prepEnd);
 const calls=[];
@@ -62,3 +62,16 @@ assert.equal(calls.filter(x=>x==='ready:2').length,1,'unfinished static preparat
 w.window.WildernessChunks.prepareArrival=()=>true;
 w.prepare(1900,.016,2);
 assert.equal(calls.filter(x=>x==='ready:2').length,2,'complete static preparation publishes readiness');
+
+// Full startup owns covered preparation until its generation reaches a terminal state.
+let bootStarts=0, bootStatus='preparing';
+w.window.WildernessChunks.isFullMode=()=>true;
+w.window.FullPreloadRuntime={start(g,hooks){bootStarts++;assert.equal(g,2);assert.ok(Array.isArray(hooks.zoneIds));},snapshot:()=>({generation:2,status:bootStatus})};
+w.EXTERIOR_ZONES={map_a:{},map_dev_test:{},map_temp:{temporary:true}};
+vm.runInContext('fullBootRequested=true',w);
+const beforeBoot=calls.filter(x=>x==='render').length;
+w.prepare(2200,.016,2);w.prepare(2500,.016,2);
+assert.equal(bootStarts,1,'full boot starts once');
+assert.equal(calls.filter(x=>x==='render').length,beforeBoot,'full boot does not compete with covered rendering');
+bootStatus='ready';w.prepare(2800,.016,2);
+assert.equal(calls.filter(x=>x==='render').length,beforeBoot+1,'normal covered preparation resumes after full boot');

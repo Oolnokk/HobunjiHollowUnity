@@ -567,7 +567,10 @@ const vm = require('node:vm');
   assert.match(gameSource, /const elapsedFrameDt = Math\.max\(0, \(now - lastTime\) \/ 1000\)/, 'transition clock uses uncapped real frame time');
   assert.match(gameSource, /updateSceneTransition\(elapsedFrameDt\)/, 'slow rendering cannot strand a transition behind the simulation timestep cap');
   assert.match(gameSource, /const rawFrameDt = Math\.min\(window\.GameFeel\?\.maxFrameDt\?\.\(\) \?\? 0\.04, elapsedFrameDt\)/, 'gameplay physics retains its capped timestep');
-  const transitionSource = gameSource.slice(gameSource.indexOf('      function startSceneTransition(callback)'), gameSource.indexOf('      // ── Enter / exit the interior'));
+  const transitionStart = gameSource.indexOf('      function startSceneTransition('); // Match the function regardless of optional parameters.
+  const transitionEnd = gameSource.indexOf('      // ── Enter / exit the interior', transitionStart);
+  assert.ok(transitionStart >= 0 && transitionEnd > transitionStart, 'transition source is available');
+  const transitionSource = gameSource.slice(transitionStart, transitionEnd);
   const travelCalls = []; // Captures completed transitions without needing the WebGL game.
   const transitionContext = vm.createContext({ window: { HobunjiSaveCheckpoints: { saveMapChange: entry => travelCalls.push(entry) } }, travelCalls });
   vm.runInContext(`let sceneTransAlpha = 0, sceneTransDir = 0, sceneTransCb = null, sceneTransFromArea = null, currentArea = 'farm';
