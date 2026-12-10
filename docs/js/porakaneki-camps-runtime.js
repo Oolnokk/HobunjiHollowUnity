@@ -1396,8 +1396,34 @@
     const shapes = combatDeps?.HELD_SHAPE_DEFS ? authored.filter(shape => { const def = combatDeps.HELD_SHAPE_DEFS[shape]; return !!def && (!Array.isArray(def.slots) || def.slots.includes('weapon')); }) : authored; // Active actors require a registered weapon; test/data-only catalog entries may omit optional slot metadata.
     return shapes[Math.floor(rng() * shapes.length)] || 'fishingspear';
   }
-  function weaponDef(shapeKey) {
-    const metalKey = cfg?.equipment?.weaponMetalKey || 'nativeCopper';
+  // Like bandit camps, danger uses distance from the wilderness entrance and
+  // the shared Town Value distribution. Roll once per resident lifetime, not
+  // on rig creation/retirement or a frame tick.
+  function hunterCombatTier(hunter, base) {
+    if (Number.isInteger(hunter.combatTier)) return hunter.combatTier;
+    const progression = window.EnemyTierProgression; // Same eight danger tiers as bandits.
+    const avengerBias = isAvenger(hunter) ? Math.max(0, Math.floor(num(avengerCfg()?.tier, 1))) : 0; // Preserve Avengers' relative advantage as a geographic bias, not a fixed tier.
+    const entry = hunter.camp?.zoneState?.view?.entry;
+    const center = hunter.camp?.center;
+    const per = num(base?.difficultyTiers?.tierDistanceTiles, 12);
+    const maxTier = num(base?.difficultyTiers?.maxTier, 7);
+    const geographic = entry && center && per > 0
+      ? clamp(Math.floor(Math.hypot(center.col - entry.x, center.row - entry.y) / per) + avengerBias, 0, maxTier)
+      : avengerBias;
+    const rng = seededRng(`${generationYear()}:${hunter.id}:${hunter.combatGeneration || 0}:danger`); // Independent of pathing, weapon shapes and async materialization order.
+    hunter.combatTier = progression?.rollDangerTier?.(geographic, rng) ?? avengerBias;
+    return hunter.combatTier;
+  }
+  function hunterCombatMetal(hunter, tier) {
+    if (hunter.combatMetalKey) return hunter.combatMetalKey;
+    const keys = combatDeps?.VERDIGRIS_METAL_KEYS;
+    const rng = seededRng(`${generationYear()}:${hunter.id}:${hunter.combatGeneration || 0}:metal`); // Stable weapon alloy for this resident's lifetime.
+    const maxTier = window.EnemyTierProgression?.MAX_TIER || 7;
+    hunter.combatMetalKey = (keys?.length && window.MetalRarity?.pick?.(rng, keys, { progress: tier / maxTier, bonus: false }))
+      || cfg?.equipment?.weaponMetalKey || 'nativeCopper';
+    return hunter.combatMetalKey;
+  }
+  function weaponDef(shapeKey, metalKey) {
     const shape = combatDeps?.HELD_SHAPE_DEFS?.[shapeKey] || {};
     return {
       shapeKey,
@@ -2201,7 +2227,8 @@
       const base = await loadGangConfig();
       if (!base) { state.materializationFailures++; return null; }
       if (!hunterCanMaterialize(hunter, generation, lifeRevision)) { state.materializationCancelledBeforeBuild++; return null; }
-      const weapon = weaponDef(hunter.weaponShape);
+      const tier = hunterCombatTier(hunter, base); // Shared bandit stats, mastery, weapon grade and equipment rules.
+      const weapon = weaponDef(hunter.weaponShape, hunterCombatMetal(hunter, tier));
       window.HobunjiRangedWeaponArchetypes?.patchGeneratedDefinitions?.({ npcOnly: true, keys: [weapon.rangedWeaponKey] }); // Ensure only this hunter's ranged definition.
       const avenger = isAvenger(hunter);
       const title = `${LABEL} ${avenger ? 'Avenger' : 'Hunter'}`;
@@ -2211,7 +2238,7 @@
         weaponShapePool: [weapon.shapeKey], // The common bandit factory rolls the actual tribal weapon so damage, cooldown, reach and combo share its shape.
         weaponMetalKey: weapon.metalKey, // Melee stat calculations match the generated weapon rather than a random material.
         rangedWeaponChanceByRank: { grunt: 0, lieutenant: 0, captain: 0 },
-      }, 'grunt', avenger ? Math.max(0, Math.floor(num(avengerCfg()?.tier, 1))) : 0, hunter.x * combatDeps.TILE, hunter.y * combatDeps.TILE, {
+      }, 'grunt', tier, hunter.x * combatDeps.TILE, hunter.y * combatDeps.TILE, {
         zoneId: camp.zoneId,
         nameOverride: title,
         mountSpecies: hunter.mountSpecies || null, // Avengers ride a Nazgraku (compound rider + mount avatar).
@@ -2440,7 +2467,7 @@
       if (!hunter.slain || gameDay() - num(hunter.slainDay, 0) < days) continue;
       const spawn = randomCampPoint(camp);
       wakeNightHunter(hunter);hunter.nightSleepHealth=null; // New resident must not inherit the deceased resident's shelter or health fraction.
-      Object.assign(hunter, { slain: false, slainDay: null, activity: 'camp', target: null, x: spawn.col, y: spawn.row, decisionT: 0, lastHealth: null, combatGeneration: (hunter.combatGeneration || 0) + 1 }); // A genuinely new resident gets a new build seed.
+      Object.assign(hunter, { slain: false, slainDay: null, activity: 'camp', target: null, x: spawn.col, y: spawn.row, decisionT: 0, lastHealth: null, combatTier: null, combatMetalKey: null, combatGeneration: (hunter.combatGeneration || 0) + 1 }); // A genuinely new resident gets a new build seed.
     }
   }
   function updateCampHunters(camp, dt, coarseDt) {
@@ -2695,6 +2722,8 @@
           role: hunter.role || 'resident',
           mount: hunter.mountSpecies || null,
           weapon: hunter.weaponShape,
+          dangerTier: hunter.combatTier ?? null, // Mobile inspection of the resident's persistent combat roll.
+          weaponMetal: hunter.combatMetalKey ?? null,
           activity: hunter.activity,
           nightCampId:hunter.nightCamp?.id||null,sleepingInTent:!!hunter.nightSheltered,
           huntPartyId: hunter.huntPartyId || null,
@@ -2827,7 +2856,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
+    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
   });
 
   tribeRuntimes.push(api);
