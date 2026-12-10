@@ -32,6 +32,12 @@
   let lastDebugRefreshAt = 0; // Throttles DOM diagnostic updates.
   let lungePriorityEnabled = true; // Device-local switch for ordering existing paced requests.
   const lungePath = { x: 0, z: 0, endX: 0, endZ: 0 }; // Synchronous active-view scratch.
+  const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu']; // Developer-only, applied during the next covered wilderness entry.
+  const RESIDENCY_MAX_MS = 120000; // Bounded experiment; return to normal streaming on failure or timeout.
+  const RESIDENCY_CPU_BYTES = 384 * 1024 * 1024; // Estimate of unique chunk buffer storage, not a total process/VRAM limit.
+  let requestedResidency = 'streamed';
+  try { const saved = localStorage.getItem('hobunjiWildernessResidency'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
+  let lastPreparation = null; // Mobile-visible completed/failed experiment, retained across area exits.
   let lastResidencyAudit = null; // Stores the latest button-driven orphan/out-of-radius chunk scan for mobile copy/reporting.
 
   function init(injectedDeps) {
@@ -143,6 +149,8 @@
       this.rows = config.rows;
       this.buildChunk = config.buildChunk;
       this.buildChunkStages = typeof config.buildChunkStages === 'function' ? config.buildChunkStages : null; // Optional generator form of buildChunk used for paced streaming.
+      this.residencyMode = 'streamed'; // Effective mode for this visit, never a global pin of cached scenes.
+      this.preparation = null; // Generation-scoped covered preparation.
       this.staged = null; // At most one in-progress staged build: { key, cx, cz, bounds, group, ctx, iterator, startedAt, workMs, steps }.
       this.stagedCancels = 0;
       this.lastStageCancelReason = null; // Distinguish movement from terrain edits in mobile diagnostics.
@@ -364,6 +372,7 @@
     }
 
     unloadOutside(centerCx, centerCz, deferRetire=false) {
+      if (this.residencyMode !== 'streamed') return; // Resident chunks are retained while this zone is active.
       // Map iteration is safe to delete the current entry from mid-loop (per
       // spec, only entries not yet visited could be affected, and unload()
       // only ever removes the key currently being visited), so this no
@@ -384,6 +393,7 @@
     unloadAll(deferRetire=false) {
       if(!deferRetire)this.stepRetiring(Infinity); // Explicit scene destruction must leave no orphaned resources.
       this.cancelStaged('explicit',deferRetire);
+      this.residencyMode = 'streamed'; this.preparation = null;
       this.queue.clear();
       this.failedUntil.clear();
       for (const key of [...this.loaded.keys()]) this.unload(key,deferRetire);
@@ -412,6 +422,10 @@
       this.centerCx = centerCx;
       this.centerCz = centerCz;
       this.centerChanges++;
+      if (this.residencyMode !== 'streamed') { // No all-map queue scans or debug cage scans in the normal movement hot path.
+        if (debugVisible) for (const record of this.loaded.values()) updateDebugCage(record, record.cx === centerCx && record.cz === centerCz);
+        return;
+      }
       this.unloadOutside(centerCx, centerCz, deferRetire); // Drop stale jobs before adding the destination neighborhood.
       this.enqueueNeighborhood(centerCx, centerCz);
       for (const record of this.loaded.values()) {
@@ -535,7 +549,7 @@
       if (staged && (affected === null || affected.has(staged.key))) {
         const distance = chebyshev(staged.cx, staged.cz, this.centerCx, this.centerCz);
         this.cancelStaged('terrain-edit');
-        if (this.centerCx != null && distance <= LOAD_RADIUS) this.enqueue(staged.cx, staged.cz, distance);
+        if (this.centerCx != null && (this.residencyMode !== 'streamed' || distance <= LOAD_RADIUS)) this.enqueue(staged.cx, staged.cz, distance);
       }
       this.rebuildBatches++;
       this.lastRebuild = { reason: String(reason).slice(0, 80), full: affected === null, edits: tiles?.length ?? null, chunks: keys.length, atMs: performance.now() };
@@ -549,7 +563,7 @@
       // Keep explicit desktop edits atomic as before: removing every affected
       // chunk then pacing replacements exposes holes and stale collision cover.
       // Only the existing low-memory mode accepts that residency trade-off.
-      if (LOW_MEMORY_STREAMING) {
+      if (LOW_MEMORY_STREAMING && this.residencyMode === 'streamed') {
         const immediate = coords.shift(); // Used to restore the nearest edited chunk immediately while the seam halo returns through the paced queue.
         if (immediate) this.load(immediate.cx, immediate.cz);
         for (const coord of coords) {
@@ -579,6 +593,8 @@
         chunkTiles: CHUNK_TILES,
         center: this.centerCx == null ? null : { x: this.centerCx, z: this.centerCz },
         loaded: this.loaded.size,
+        residencyMode: this.residencyMode, totalChunks: (this.maxCx+1)*(this.maxCz+1),
+        preparation: preparationSummary(this.preparation),
         queued: this.queue.size,
         builds: this.builds,
         unloads: this.unloads,
@@ -605,6 +621,126 @@
         stagedFrameBudgetMs: this.buildChunkStages ? STAGED_BUILD_FRAME_BUDGET_MS : null,
       };
     }
+  }
+
+  function preparationSummary(job) {
+    if (!job) return null;
+    return { mapId:job.mapId, generation:job.generation, mode:job.mode, status:job.status, reason:job.reason||null,
+      loaded:job.loaded, total:job.total, geometryBytes:job.bytes, gpuGeometryCount:job.gpuDone, gpuGeometryTotal:job.gpuTotal,
+      gpuSkipped:job.gpuSkipped, elapsedMs:Math.round((job.endedAt ?? performance.now())-job.startedAt) };
+  }
+  function setResidencyMode(mode) {
+    if (!RESIDENCY_MODES.includes(mode)) return requestedResidency;
+    requestedResidency=mode;
+    try { localStorage.setItem('hobunjiWildernessResidency',mode); } catch (_) {}
+    refreshDebugText(true);
+    return mode;
+  }
+  function countChunkBuffers(record, job) {
+    if (job.measured.has(record)) return;
+    job.measured.add(record);
+    record.group.traverse(object=>{
+      if (object.userData?.wildernessChunkDebug) return;
+      const geometry=object.geometry;
+      if (geometry && !job.geometries.has(geometry)) {
+        job.geometries.add(geometry);
+        for (const attr of [geometry.index,...Object.values(geometry.attributes||{}),...Object.values(geometry.morphAttributes||{}).flat()]) {
+          const array=attr?.data?.array||attr?.array;
+          const buffer=array?.buffer;
+          if (buffer&&!job.buffers.has(buffer)) { job.buffers.add(buffer);job.bytes+=buffer.byteLength; }
+        }
+      }
+      for (const attr of [object.instanceMatrix,object.instanceColor]) {
+        const buffer=attr?.array?.buffer;
+        if (buffer&&!job.buffers.has(buffer)) {job.buffers.add(buffer);job.bytes+=buffer.byteLength;}
+      }
+    });
+  }
+  function abandonPreparation(controller, reason) {
+    const job=controller.preparation;
+    if (!job || job.status!=='preparing') return;
+    job.status='fallback';job.reason=reason;job.endedAt=performance.now();
+    lastPreparation=preparationSummary(job);
+    job.gpuIterator?.return?.();job.geometries.clear();
+    controller.preparation=null;controller.residencyMode='streamed';
+    controller.cancelStaged('residency-fallback',true);
+    controller.unloadOutside(controller.centerCx,controller.centerCz,true);
+    controller.enqueueNeighborhood(controller.centerCx,controller.centerCz);
+    window.__farmLog?.('[wilderness residency] '+reason+'; returned to streaming','warn','chunks');
+  }
+  // Only called by the covered frame driver, never by ordinary simulation.
+  function prepareArrival(mapId,generation,col,row,renderer) {
+    const controller=zones.get(mapId);
+    if(!controller || !generation || cinematicRegions.has(mapId)) return true;
+    let job=controller.preparation;
+    if(lastPreparation?.mapId===mapId&&lastPreparation.generation===generation&&lastPreparation.status==='fallback')return true;
+    if(!job || job.generation!==generation){
+      if(job?.status==='preparing')abandonPreparation(controller,'superseded');
+      if(requestedResidency==='streamed'){
+        controller.residencyMode='streamed';controller.preparation=null;
+        controller.setCenter(col,row,true);controller.unloadOutside(controller.centerCx,controller.centerCz,true);
+        controller.enqueueNeighborhood(controller.centerCx,controller.centerCz);
+        return true;
+      }
+      controller.residencyMode=requestedResidency;
+      controller.setCenter(col,row);
+      controller.stepRetiring(Infinity);
+      job=controller.preparation={mapId,generation,mode:requestedResidency,status:'preparing',startedAt:performance.now(),
+        total:(controller.maxCx+1)*(controller.maxCz+1),loaded:controller.loaded.size,bytes:0,
+        buffers:new WeakSet(),measured:new WeakSet(),geometries:new Set(),gpuDone:0,gpuTotal:0,gpuSkipped:0,gpuIterator:null};
+      for(let cz=0;cz<=controller.maxCz;cz++)for(let cx=0;cx<=controller.maxCx;cx++)
+        controller.enqueue(cx,cz,chebyshev(cx,cz,controller.centerCx,controller.centerCz));
+    }
+    if(job.status!=='preparing')return true;
+    try{
+      if(performance.now()-job.startedAt>=RESIDENCY_MAX_MS)throw Error('preparation time limit');
+      if(controller.failedUntil.size)throw Error('chunk build failed');
+      const start=performance.now();
+      for(const record of controller.loaded.values())countChunkBuffers(record,job);
+      if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded 384 MiB');
+      if(controller.loaded.size<job.total){
+        if(!controller.staged){
+          let next=null;
+          for(const request of controller.queue.values())if(comesFirst(request,next))next=request;
+          if(!next)throw Error('missing chunk request');
+          if(controller.buildChunkStages)controller.beginStaged(next.cx,next.cz);
+          else controller.load(next.cx,next.cz);
+        }
+        if(controller.staged)controller.stepStaged(Math.max(0,12-(performance.now()-start)));
+        job.loaded=controller.loaded.size;
+        return false;
+      }
+      job.loaded=controller.loaded.size;
+      if(job.mode==='gpu'){
+        if(!job.gpuIterator){
+          const warm=window.HobunjiRenderer?.warmStaticGeometry;
+          if(!warm)throw Error('GPU warmup unavailable');
+          // Include static prop batch geometry already published by the normal renderer.
+          for(const root of controller.scene.children||[])if(root.userData?.hobunjiZonePropBatchHolder)countChunkBuffers({group:root},job);
+          if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded 384 MiB');
+          job.gpuTotal=job.geometries.size;
+          job.gpuIterator=warm(renderer,job.geometries);
+        }
+        const result=job.gpuIterator.next();
+        if(!result.done){
+          if(result.value==='skipped')job.gpuSkipped++; else if(result.value==='uploaded')job.gpuDone++;
+          return false;
+        }
+      }
+      job.status='ready';job.endedAt=performance.now();lastPreparation=preparationSummary(job);
+      // Drop measurement references; scene and chunk controller remain the sole geometry owners.
+      job.geometries.clear();job.gpuIterator=null;
+      return true;
+    }catch(error){abandonPreparation(controller,String(error.message||error));return true;}
+  }
+  function arrivalStatus(mapId,generation) {
+    const job=zones.get(mapId)?.preparation;
+    if(job?.generation===generation)return preparationSummary(job);
+    if(lastPreparation?.mapId===mapId&&lastPreparation.generation===generation)return {...lastPreparation};
+    return null;
+  }
+  function cancelArrival(mapId,generation,reason) {
+    const c=zones.get(mapId);if(c?.preparation?.generation===generation)abandonPreparation(c,reason);
   }
 
   function createZone(config) {
@@ -695,6 +831,7 @@
       lowMemoryStreaming: LOW_MEMORY_STREAMING,
       streamBuildIntervalMs: Math.round(STREAM_BUILD_INTERVAL_S * 1000),
       debugVisible,
+      requestedResidency,lastPreparation,
       lungePriorityEnabled,
       activeArea: deps?.getCurrentArea?.() || null,
       lastResidencyAudit,
@@ -732,10 +869,10 @@
         if (!expectedGroups.has(parent)) escapedSpatialObjects.push(object.name || '(unnamed spatial object)');
       });
       const detachedRecords = [...controller.loaded.values()].filter(record => record.group.parent !== controller.scene);
-      const outOfRadius = controller.centerCx == null ? [] : [...controller.loaded.values()].filter(record =>
+      const outOfRadius = controller.centerCx == null || controller.residencyMode !== 'streamed' ? [] : [...controller.loaded.values()].filter(record =>
         chebyshev(record.cx, record.cz, controller.centerCx, controller.centerCz) > UNLOAD_RADIUS
       );
-      const queuedOutOfRadius = controller.centerCx == null ? [] : [...controller.queue.values()].filter(request =>
+      const queuedOutOfRadius = controller.centerCx == null || controller.residencyMode !== 'streamed' ? [] : [...controller.queue.values()].filter(request =>
         chebyshev(request.cx, request.cz, controller.centerCx, controller.centerCz) > LOAD_RADIUS
       );
       const duplicateKeys = [];
@@ -815,6 +952,9 @@
         ' load=' + LOAD_RADIUS + ' unload=' + UNLOAD_RADIUS +
         ' pace=' + data.streamBuildIntervalMs + 'ms',
     ];
+    lines.push('next entry: '+data.requestedResidency+'; last: '+JSON.stringify(data.lastPreparation));
+    const activePrep=data.zones.find(z=>z.mapId===data.activeArea)?.preparation;
+    if(activePrep)lines.push('preparation: '+JSON.stringify(activePrep));
     const distance = window.WildernessDistanceCull?.snapshot?.(); // Copyable A/B counts from the render-only non-vegetation distance culler.
     if (distance) lines.push('non-veg distance: ' + (distance.enabled ? distance.distanceTiles + ' tiles' : 'OFF')
       + ' hidden=' + distance.hidden + ' (chunk ' + distance.hiddenChunk + ', batch ' + distance.hiddenBatch
@@ -828,7 +968,7 @@
       const center = zone.center ? zone.center.x + ',' + zone.center.z : '-';
       lines.push(
         zone.mapId + ': center=' + center +
-        ' loaded=' + zone.loaded + ' queued=' + zone.queued +
+        ' '+zone.residencyMode+' loaded=' + zone.loaded + '/'+zone.totalChunks+' queued=' + zone.queued +
         ' last=' + zone.lastBuildMs + 'ms avg=' + zone.averageBuildMs + 'ms' +
         ' crossings=' + zone.centerChanges + ' lunge-priority=' + zone.lungePrioritizedBuilds + ' dropped=' + zone.queueDrops + ' cancelled=' + zone.stagedCancels +
         ' rebuilds=' + zone.rebuilds + (zone.lastRebuild ? ' (' + zone.lastRebuild.reason + ': ' + zone.lastRebuild.chunks + ')' : '')
@@ -889,6 +1029,11 @@
   }
 
   function wireDebugUi() {
+    const residency=document.getElementById('wildernessResidencyMode');
+    if(residency&&!residency.dataset.bound){
+      residency.dataset.bound='true';residency.value=requestedResidency;
+      residency.addEventListener('change',()=>setResidencyMode(residency.value));
+    }
     const button = document.getElementById('wildernessChunkDebugBtn');
     if (button && !button.dataset.wildernessChunksBound) {
       button.dataset.wildernessChunksBound = 'true';
@@ -920,6 +1065,7 @@
     createZone,
     destroyZone,
     primeZone,
+    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,
     pinCinematicRegion,
     rebuildZone,
     rebuildZoneTiles,
