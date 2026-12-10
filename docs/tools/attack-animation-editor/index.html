@@ -318,7 +318,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261124hatOverflow1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261208paintedAimAudit3"></script>
-<script src="../../js/species-pose-scaling.js?v=20261210offhandPose1"></script>
+<script src="../../js/species-pose-scaling.js?v=20261210gripOrbit2"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -334,7 +334,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210offhandPose1"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261210liveShoulderPixels1"></script>
+<script src="../../js/held-action-animations.js?v=20261210gripOrbit2"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -1842,6 +1842,7 @@ function applyPreset(preset) {
     $('durationS').value = anim.durationS;
   }
   anim.style = preset.style;
+  anim.weaponIdle = preset.id === 'light_weapon_idle' || preset.id === 'heavy_weapon_idle'; // True resting poses have no attack sweep twist or phase interpolation.
   const gripContextSelect = $('handGripContextSelect'); // Loaded blowgun previews must use its ranged grip, never its melee calibration.
   const gripContext = anim.style === 'ranged' ? 'ranged' : 'melee'; // Action style selects the matching authored grip family.
   if (gripContextSelect && gripContextSelect.value !== gripContext) {
@@ -1907,6 +1908,7 @@ function poseAt(t) {
   return poseChannelsAt(t);
 }
 function poseChannelsAt(t) {
+  if(anim.weaponIdle)return {pose:{...anim.poses.neutral},phase:'neutral'}; // Keep the exact authored shared stance at every scrub position.
   const wf = anim.windupFrac, sf = anim.strikeFrac, hf = anim.holdFrac;
   const phase = anim.sequence === 'load' ? (t <= wf ? 'load windup' : 'load return')
     : anim.sequence === 'fire' ? (t <= sf ? 'fire' : (t <= hf ? 'recoil hold' : 'fire return'))
@@ -2067,7 +2069,8 @@ function applyPoseToRig(pose, sampleT = previewT) {
     const weaponSlotSprite = TOOL_SPRITE_DEFS[currentToolKey]?.usesWeaponStanceBasis === true;
     let neutralWeight = 0;
     if (weaponSlotSprite && anim.style === 'sweep') {
-      if (sampleT <= anim.windupFrac) neutralWeight = anim.windupFrac > 0.000001 ? 1 - sampleT / anim.windupFrac : 0;
+      if(anim.weaponIdle) neutralWeight=1;
+      else if (sampleT <= anim.windupFrac) neutralWeight = anim.windupFrac > 0.000001 ? 1 - sampleT / anim.windupFrac : 0;
       else if (sampleT > anim.holdFrac) neutralWeight = Math.max(0, Math.min(1, (sampleT - anim.holdFrac) / Math.max(0.000001, 1 - anim.holdFrac)));
     }
     const sweepBasisZ = anim.style === 'sweep' ? -Math.PI / 2 + Math.PI / 2 * neutralWeight : 0;
@@ -2117,6 +2120,8 @@ function applyPoseToRig(pose, sampleT = previewT) {
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, editorToolGrip(), toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
   applyWeaponGroundPreview(sampleT);
+  if(gizmoMode==='off'&&!handCalibrationPresentationActive&&TOOL_SPRITE_DEFS[currentToolKey]?.usesWeaponStanceBasis)
+    window.ProceduralHandFrameDriver?.fitWeaponReach?.(toolHolder,currentToolKey,true); // Same live grip fit as the player's temporary stance bake; raw gizmo stays editable.
 }
 
 // ── Unified gameplay Action registry + practical effects ─────────────────
