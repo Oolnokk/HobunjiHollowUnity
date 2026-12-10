@@ -36,12 +36,22 @@
   function buildDescentStoneRim(col, row) {
     const { stoneGeo, grassGeo } = window.TerrainGeometry.buildRockTileGeo(col, row); // Same irregular mound and UVs as full-size mine ore rocks.
     grassGeo?.dispose(); // The decorative rim has no grass component.
-    const material = window.OreRockTextures.materialFor(THREE, 'stone', {}); // Reuse the mine's plain stone texture.
+    const textures = window.OreRockTextures; // Same material choices as the full-size town-mine rock builder.
+    const faceted = window.FacetedRocks; // Honor the existing rock appearance toggle, including the default faceted surface.
+    const useFacets = faceted?.enabled?.() === true;
+    const template = new THREE.Mesh(stoneGeo, useFacets
+      ? textures.facetedMaterialFor(THREE, 'stone', {})
+      : textures.materialFor(THREE, 'stone', {})); // Surface a normal mesh before copying its final geometry and material into the batch.
+    if (useFacets) faceted.surfaceStone(template, { tint: textures.rockTintFor('stone', {}), label: 'mine_descent_stone_rim' });
+    else textures.fitRockMesh(template);
     const count = 12; // One complete ring, rendered in a single draw call.
-    const rim = new THREE.InstancedMesh(stoneGeo, material, count);
+    const rim = new THREE.InstancedMesh(template.geometry, template.material, count);
     rim.name = 'mine_descent_stone_rim';
+    rim.userData = { ...template.userData };
+    if (rim.layers && template.layers) rim.layers.mask = template.layers.mask;
     rim.frustumCulled = false; // The r128 compatibility sphere ignores instance offsets; avoid angle-dependent disappearance.
-    window.OreRockTextures.fitRockMesh(rim);
+    // Generated mine teardown disposes geometry, not InstancedMesh objects. Release the instance buffer too.
+    rim.geometry.addEventListener?.('dispose', () => rim.dispose?.());
     const pose = new THREE.Object3D(); // Scratch transform reused for the static ring.
     for (let i = 0; i < count; i++) {
       const angle = i * Math.PI * 2 / count; // Even distribution around the open center.
