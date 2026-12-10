@@ -404,6 +404,8 @@ async function ensureRigRuntime(){
       'js/color-fill.js',
       'config/attachment-rig-profiles.js',
       'js/GLTFLoader.js',
+      'js/beard-hood-cutout.js',
+      'js/portrait-wind-runtime.js',
       'js/portrait-utils.js',
       'js/npc-avatar-preview-utils.js',
       'js/png-plane-avatar.js',

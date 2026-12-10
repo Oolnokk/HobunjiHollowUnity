@@ -13,6 +13,7 @@ function mount(options){
   }); // The same GPU warp as gameplay, with a separate authoring-only wind vector.
   const auto=$('windMaskAutomatic'),range=$('windMaskRadius'),rangeValue=$('windMaskRadiusValue'),brush=$('windMaskBrush'),tool=$('windMaskTool'),overlay=$('windMaskOverlay');
   let catalog={version:1,sprites:Object.create(null)},repository='',assets=[],current=null,generation=0,stroke=null,undo=[];
+  let randomMode=false,randomResult=null,randomTicket=0; // Separate preview never writes source artwork or changes selection.
   let catalogRequest=null,catalogReady=false,mismatch=null; // Repo-level fetch survives sprite changes; mismatch allows explicit re-authoring.
   // Separate storage: changing a fitting grid, source species, or radius cannot overwrite painted rigidity.
   const storageKey=()=> 'hobunji_wind_masks_v1:'+repository;
@@ -26,16 +27,20 @@ function mount(options){
     catch(error){message('Local save failed; export the mask catalog before leaving: '+error.message);return false;}
   }
   function sync(){
-    auto.disabled=range.disabled=brush.disabled=tool.disabled=overlay.disabled=!current;
-    $('windMaskClear').disabled=$('windMaskUndo').disabled=$('windMaskSave').disabled=!current;
-    $('windMaskUndo').disabled=!current||!undo.length;
+    auto.disabled=range.disabled=brush.disabled=tool.disabled=overlay.disabled=!current||randomMode;
+    $('windReturnSprite').hidden=!randomMode;
+    $('windRandomCharacter').disabled=!catalogReady;
+    select.disabled=randomMode;
+    $('windMaskClear').disabled=$('windMaskUndo').disabled=$('windMaskSave').disabled=!current||randomMode;
+    $('windMaskUndo').disabled=!current||!undo.length||randomMode;
     $('windMaskResetChanged').hidden=!mismatch;
     $('windMaskExport').disabled=!catalogReady;
     $('windMaskImport').disabled=!catalogReady;
-    $('windMaskDefault').disabled=!current;
+    $('windMaskDefault').disabled=!current||randomMode;
     if(current){auto.checked=current.record.automatic;const r=current.record.radius??(current.prepared?API.resolveRadius(current.record,current.prepared):0);range.value=String(Math.max(0,r));rangeValue.textContent=r<0?'No soft origin':r+' px';}
   }
   function draw(){
+    if(randomMode){if(randomResult){const {canvas,mask}=randomResult;ctx.clearRect(0,0,stage.width,stage.height);ctx.drawImage(canvas,0,0);if(sim?.isEnabled())sim.setSource(canvas,mask);}return;}
     if(!current)return;
     const {image,alpha,rgba,record,manual}=current;
     const w=record.width,h=record.height;
@@ -68,6 +73,7 @@ function mount(options){
   }
   function refresh(){
     if(!panel.open)return;
+    randomMode=false;randomResult=null;randomTicket++;
     sim?.setActive(true);sim?.setSource(null,null);
     persist();const request=++generation;
     current=null;stroke=null;undo=[];mismatch=null;ctx.clearRect(0,0,stage.width,stage.height);
@@ -138,7 +144,7 @@ function mount(options){
     current.dirty=true;draw();
   }
   stage.addEventListener('pointerdown',event=>{
-    if(!current||stroke||event.button>0)return;
+    if(randomMode||!current||stroke||event.button>0)return;
     event.preventDefault();remember();const point=position(event);stroke={id:event.pointerId,point};stage.setPointerCapture(event.pointerId);paint(point,point);
   });
   stage.addEventListener('pointermove',event=>{
@@ -153,13 +159,29 @@ function mount(options){
   $('windMaskDefault').addEventListener('click',()=>{if(current){current.record.automatic=true;current.record.radius=null;current.record.hardness=current.defaultHardness;current.dirty=true;persist();sync();draw();}});
   overlay.addEventListener('change',draw);
   $('windSimEnabled')?.addEventListener('change',draw);
+  $('windRandomCharacter').addEventListener('click',async()=>{
+    if(!catalogReady||!options.randomPortrait)return;
+    persist();const ticket=++randomTicket;randomMode=true;randomResult=null;sim?.setSource(null,null);sync();
+    $('windRandomCharacter').disabled=true;message('Generating player-legal portrait…');
+    try{
+      const result=await options.randomPortrait(API.normalizeCatalog(catalog));
+      if(ticket!==randomTicket||!panel.open)return;
+      randomResult=result;stage.width=result.canvas.width;stage.height=result.canvas.height;
+      stage.style.setProperty('--wind-ar',String(stage.width/stage.height));
+      $('windSimEnabled').checked=true;draw();
+      message('Random player: '+result.label);
+      $('windMaskCount').textContent='Combined game portrait mask · source editing paused';
+    }catch(error){if(ticket===randomTicket)message('Random portrait: '+error.message);}
+    finally{if(ticket===randomTicket)sync();}
+  });
+  $('windReturnSprite').addEventListener('click',()=>{randomMode=false;randomResult=null;randomTicket++;loadSelected();});
   $('windMaskClear').addEventListener('click',()=>{if(current){remember();current.manual.fill(0);current.dirty=true;persist();draw();}});
   $('windMaskUndo').addEventListener('click',()=>{if(current&&undo.length){current.manual=undo.pop();current.dirty=true;persist();sync();draw();}});
   select.addEventListener('change',loadSelected);
-  panel.addEventListener('toggle',()=>{if(panel.open)refresh();else{sim?.setActive(false);sim?.setSource(null,null);persist();generation++;current=null;stroke=null;sync();}});
+  panel.addEventListener('toggle',()=>{if(panel.open)refresh();else{randomMode=false;randomResult=null;randomTicket++;sim?.setActive(false);sim?.setSource(null,null);persist();generation++;current=null;stroke=null;sync();}});
   window.addEventListener('hobunji-clothing-fit-assets-refreshed',refresh);
   // Invalidate immediately when a selection changes; a pending image must never paint into the new selection.
-  options.selectionControls.forEach(control=>control?.addEventListener('change',()=>{sim?.setSource(null,null);persist();generation++;current=null;stroke=null;mismatch=null;sync();message('Waiting for selected sprite artwork…');}));
+  options.selectionControls.forEach(control=>control?.addEventListener('change',()=>{randomMode=false;randomResult=null;randomTicket++;sim?.setSource(null,null);persist();generation++;current=null;stroke=null;mismatch=null;sync();message('Waiting for selected sprite artwork…');}));
   $('windMaskResetChanged').addEventListener('click',()=>{
     if(!mismatch||!window.confirm('Replace this incompatible mask? Export a backup first if you need the original paint.'))return;
     delete catalog.sprites[mismatch.key];mismatch=null;

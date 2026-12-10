@@ -14,15 +14,17 @@ function projectWind(x,z,rightX,rightY,rightZ,repeatX=1){
 // A bounded flutter travels through the whole composite, rather than restarting on every garment.
 function offset(u,v,time,signedWind,flex){
   const wind=clamp(signedWind,-MAX_WIND,MAX_WIND),amount=Math.sign(wind)*MAX_UV_SHIFT*Math.min(Math.abs(wind),MAX_WIND*clamp(flex,0,1));
-  const wave=0.74+0.26*Math.sin(time*5.3+v*16+u*5);
-  return [amount*wave,Math.abs(amount)*0.16*Math.sin(time*7.1+u*13-v*8)];
+  const gust=.54+.28*Math.sin(time*1.45)+.18*Math.sin(time*.63+1.7);
+  const wave=.78+.17*Math.sin(time*2.2+v*8+u*3)+.05*Math.sin(time*9.1+v*19-u*7);
+  return [amount*gust*wave,Math.abs(amount)*gust*.13*Math.sin(time*2.8+u*7-v*4)];
 }
 // The identical equations used by the runtime WebGL shader and the authoring preview.
 const GLSL_OFFSET=`
 vec2 hobunjiWindOffset(vec2 p,float t,float w,float flexibility){
   float amount=0.028*sign(w)*min(min(abs(w),2.0),2.0*clamp(flexibility,0.0,1.0));
-  float wave=0.74+0.26*sin(t*5.3+p.y*16.0+p.x*5.0);
-  return vec2(amount*wave,abs(amount)*0.16*sin(t*7.1+p.x*13.0-p.y*8.0));
+  float gust=0.54+0.28*sin(t*1.45)+0.18*sin(t*0.63+1.7);
+  float wave=0.78+0.17*sin(t*2.2+p.y*8.0+p.x*3.0)+0.05*sin(t*9.1+p.y*19.0-p.x*7.0);
+  return vec2(amount*gust*wave,abs(amount)*gust*0.13*sin(t*2.8+p.x*7.0-p.y*4.0));
 }
 vec2 hobunjiWindUV(sampler2D field,vec2 p,float t,float w){
   float flexibility=texture2D(field,p).a;
@@ -149,8 +151,9 @@ function install(THREE,material){
     const time=ports.fromDrawn(0,()=>frame.time);
     const move=(coord,flex)=>{
       const amount=sign(wind).mul(.028).mul(min(min(abs(wind),2),flex.mul(2)));
-      const wave=sin(time.mul(5.3).add(coord.y.mul(16)).add(coord.x.mul(5))).mul(.26).add(.74);
-      return vec2(amount.mul(wave),abs(amount).mul(.16).mul(sin(time.mul(7.1).add(coord.x.mul(13)).sub(coord.y.mul(8)))));
+      const gust=sin(time.mul(1.45)).mul(.28).add(sin(time.mul(.63).add(1.7)).mul(.18)).add(.54);
+      const wave=sin(time.mul(2.2).add(coord.y.mul(8)).add(coord.x.mul(3))).mul(.17).add(sin(time.mul(9.1).add(coord.y.mul(19)).sub(coord.x.mul(7))).mul(.05)).add(.78);
+      return vec2(amount.mul(gust).mul(wave),abs(amount).mul(gust).mul(.13).mul(sin(time.mul(2.8).add(coord.x.mul(7)).sub(coord.y.mul(4)))));
     };
     this.colorNode=Fn(()=>{
       const coord=p.toVar(),sampleUV=coord.toVar();

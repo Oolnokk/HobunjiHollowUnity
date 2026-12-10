@@ -740,6 +740,20 @@ window.HobunjiWindMaskEditor?.mount({
   repoBase:base,
   fetchCatalog:()=>fetchJson('config/portrait-wind-masks.json'),
   loadAsset:path=>loadImage(assetUrl(path)),
+  randomPortrait:async catalog=>{
+    await ensureRigRuntime();
+    if(!window.HobunjiOnboarding?.randomPlayerPortrait)await executeRuntimeScript('onboarding-core.js',1,1);
+    const result=window.HobunjiOnboarding.randomPlayerPortrait(R.three.cosmetics);
+    window.HobunjiPortraitWindRuntime.setCatalog(catalog); // Local authored overrides belong in this isolated editor preview.
+    const canvas=Object.assign(document.createElement('canvas'),{width:200,height:200});
+    await window.NpcAvatarPreview.renderProfileToCanvas(canvas,result.profile,{seatId:'wind-random-preview',forceEyesOpen:true});
+    const mask=canvas.hobunjiPortraitWindRigidity?.canvas;
+    if(!mask)throw Error('Combined portrait mask unavailable');
+    const rgba=mask.getContext('2d').getImageData(0,0,mask.width,mask.height).data;
+    const values=window.HobunjiPortraitWindMask.alphaFromRGBA(rgba,mask.width,mask.height);
+    if(mask.width!==canvas.width||mask.height!==canvas.height)throw Error('Combined mask dimensions do not match portrait');
+    return {canvas,mask:values,label:result.appearance.speciesId+' '+result.appearance.gender+' · '+result.equippedCosmetics.join(', ')};
+  },
   selectionControls:[E.species,E.gender,E.sourceSpecies,E.sourceGender,E.garment,E.fitRegion,E.repo],
   getAssets:()=>{
     const assets=[],maskAPI=window.HobunjiPortraitWindMask;

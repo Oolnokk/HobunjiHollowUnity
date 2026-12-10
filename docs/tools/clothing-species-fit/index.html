@@ -229,7 +229,8 @@
 
           <div id="windMaskCount" class="small"></div>
           <h2 style="margin-top:10px">GPU wind simulation</h2>
-          <label class="small"><input id="windSimEnabled" type="checkbox"> Simulate selected sprite</label>
+          <div class="row"><button type="button" id="windRandomCharacter">Random player portrait</button><button type="button" id="windReturnSprite" hidden>Return to sprite</button></div>
+          <label class="small"><input id="windSimEnabled" type="checkbox"> Simulate wind</label>
           <div class="field"><label for="windSimDirection">World wind direction <span id="windSimDirectionValue">45°</span></label><input id="windSimDirection" type="range" min="0" max="360" step="1" value="45"></div>
           <div class="field"><label for="windSimYaw">Character rotation <span id="windSimYawValue">0°</span></label><input id="windSimYaw" type="range" min="0" max="360" step="1" value="0"></div>
           <div class="field"><label for="windSimStrength">Wind strength <span id="windSimStrengthValue">1.00</span></label><input id="windSimStrength" type="range" min="0" max="2" step=".05" value="1"></div>
@@ -333,9 +334,9 @@ setTimeout(()=>{
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
 <script src="../../js/portrait-wind-mask.js?v=20261210innerWindContour"></script>
-<script src="../../js/portrait-wind-shader.js?v=20261210inkMask"></script>
+<script src="../../js/portrait-wind-shader.js?v=20261210windGust"></script>
 <script src="wind-simulation-preview.js?v=20261210portraitWind1"></script>
-<script src="wind-mask-editor.js?v=20261210innerWindContour"></script>
+<script src="wind-mask-editor.js?v=20261210windGust"></script>
 <script src="workspace-tabs.js?v=20261210workspaceTabs2"></script>
 <script src="loader.js?v=20261210workspaceTabs2" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>

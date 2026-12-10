@@ -736,10 +736,9 @@
 
   // Build a portrait profile from current _state using the same approach as
   // the ScratchbonesGame NPC portrait editor's buildPreviewProfile().
-  function buildPreviewProfile() {
-    const cosm = _cosmetics;
+  function buildPreviewProfile(state = _state, cosm = _cosmetics, dyes = null) {
     if (!cosm || !window.getPortraitFighters || !window.randomPortraitProfileSeeded) return null;
-    const ap = _state.appearance;
+    const ap = state.appearance;
     const { speciesId, gender, cosmetics: saved, bodyColors } = ap;
     const {
       optionCache, hairFrontOptions, hairBackOptions, hairSideOptions, hairSideLOptions,
@@ -799,7 +798,7 @@
 
     // Apply equipped clothing (collections tab)
     const catalog    = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
-    const equipped   = _state.equippedCosmetics.map(id => window.canonicalRiverlandKasaId?.(id) || id); // Render old Kenkari kasa saves with the canonical hat.
+    const equipped   = state.equippedCosmetics.map(id => window.canonicalRiverlandKasaId?.(id) || id); // Render old Kenkari kasa saves with the canonical hat.
     const none       = { id: 'none', tintSlot: null, layers: [] };
     const resolveVar = (cat, eqId) => {
       if (!eqId) return null;
@@ -838,7 +837,7 @@
     }
 
     const dyeCatalog = window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || [];
-    for (const [tintKey, dyeId] of Object.entries(_state.appliedDyes || {})) {
+    for (const [tintKey, dyeId] of Object.entries(state.appliedDyes || {})) {
       if (!dyeId) continue;
       const dye = dyeCatalog.find(d => d.id === dyeId);
       if (dye) {
@@ -854,8 +853,8 @@
     // namespace (see clothingTintKeysForSlot/applyGearClothingToPlayerData in
     // game.js, the real in-game equivalent of this preview-only step) so
     // picking a dye here never touches profile.bodyColors.A/B/C.
-    const clothDyeA = selectedClothDye('A');
-    const clothDyeB = selectedClothDye('B');
+    const clothDyeA = dyes ? dyes.A : selectedClothDye('A');
+    const clothDyeB = dyes ? dyes.B : selectedClothDye('B');
     const clothDyeColor = (dye) => ({ ...(dye.color || {}), ...(dye.hex ? { hex: dye.hex, tintMode: 'hexShadeFill' } : {}) });
     if (clothDyeA) {
       profile.bodyColors = {
@@ -2192,5 +2191,55 @@
     _saveFlowStep = null;
   }
 
-  window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo };
+  // Read-only authoring sampler using the same creator species, appearance and collections sources.
+  // Does not mount the creator, write saves, or change the current creator session.
+  function randomPlayerPortrait(cosm, rng = Math.random) {
+    if (!cosm?.optionCache) throw new Error('Player portrait cosmetics not loaded');
+    const game = window.SCRATCHBONES_CONFIG?.game || {};
+    const configured = game.appearanceEditor?.species || {};
+    const pick = list => list.length ? list[Math.min(list.length-1, Math.max(0, Math.floor(rng()*list.length)))] : null;
+    // Hydrate the creator's existing table, and include configured player-selectable species.
+    creatorSpeciesData('mao-ao');
+    const choices = [];
+    for (const id of new Set([...Object.keys(SPECIES_DATA), ...Object.keys(configured).filter(id=>configured[id]?.playerSelectable===true)])) {
+      if(configured[id]?.npcOnly || configured[id]?.playerSelectable===false) continue;
+      const spec = creatorSpeciesData(id);
+      for(const gender of spec?.genders || []) {
+        if(!creatorGenderData(id,gender)) continue;
+        if(!window.getPortraitFighters?.().some(f=>(f.speciesId===id||f.speciesId===id.replace(/-/g,'_'))&&(f.gender??(f.id==='M'?'male':f.id==='F'?'female':null))===gender)) continue;
+        choices.push({id,gender});
+      }
+    }
+    const identity=pick(choices);
+    if(!identity) throw new Error('No player-selectable portrait identities available');
+    const {id,gender}=identity, state=makeDefaultState(id,gender), ap=state.appearance, data=creatorGenderData(id,gender);
+    const palette=data.colorOptions||[], a=pick(palette), b=pick(palette.filter(c=>c!==a))||a;
+    if(a){ap.bodyColors.A={h:a.h,s:a.s,v:a.v};ap.bodyColors.B={h:b.h,s:b.s,v:b.v};ap.bodyColors.C=deriveCFromA(a);}
+    for(const {slot,options} of data.slots||[]){
+      const choice=pick((options||[]).filter(x=>!x.id||cosm.optionCache.has(x.id)));
+      ap.cosmetics[slot]=choice?.id||null;
+    }
+    const catalog=game.account?.shopCatalog||[];
+    for(const {category} of CLOTHING_SLOTS){
+      const dedup=new Map();
+      for(const item of catalog){
+        if(item.category!==category||item.smithOnly||item.npcOnly||item.playerSelectable===false||!cosm.optionCache.has(item.id))continue;
+        if(item.species&&item.species!==id&&item.species!==id.replace(/-/g,'_'))continue;
+        if(item.gender&&item.gender!==gender)continue;
+        const name=(item.id+' '+item.label).toLowerCase();
+        if(name.includes('kasa')&&(gender!=='male'||(/bowl[-_\s]?kasa|bowlkasa/.test(name)?id!=='kenkari':!['tletingan','nuhongan','longoran','mao-ao'].includes(id))))continue;
+        dedup.set(item.label+'::'+(item.material||''),item);
+      }
+      const pool=[...dedup.values()],chosen=pick(category==='torso'&&pool.length?pool:[null,...pool]);
+      if(chosen)state.equippedCosmetics.push(chosen.id);
+    }
+    let dyePool=starterClothDyes();
+    if(state.equippedCosmetics.some(id=>/kasa/i.test(id)))dyePool=dyePool.filter(d=>/^(brown|dusty yellow|dusty orange)$/i.test(d.label||''));
+    const dyes={A:pick(dyePool),B:pick(dyePool)};
+    const profile=buildPreviewProfile(state,cosm,dyes);
+    if(!profile)throw new Error('Could not render randomized player profile');
+    return {profile,appearance:ap,equippedCosmetics:state.equippedCosmetics};
+  }
+
+  window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo, randomPlayerPortrait };
 })();
