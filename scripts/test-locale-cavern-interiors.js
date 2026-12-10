@@ -69,7 +69,13 @@ for (const pool of pools) {
   for (const [c, r] of pool.tiles) assert(colorFloor.has(c + ',' + r), pool.id + ' pool tiles must lie inside the authored cave footprint');
 }
 const altar = colorPools.objects.find(object => object.id === 'color_pools_altar');
-assert(altar && altar.col === 7 && altar.row === 7, 'Color Pools altar remains authored at the room center');
+assert(altar && altar.col === 5 && altar.row === 5, 'Color Pools altar remains authored at the compact room center');
+assert(Object.keys(colorPools.tiles).length < Object.keys(banubu.tiles).length, 'Color Pools uses a smaller painted footprint');
+assert.deepStrictEqual(colorPools.cavern.generation, banubu.cavern.generation, 'Both caves share proven carve clearance and resolution');
+const basins = pools.map(pool => colorPools.objects.find(o => o.id === pool.objectId));
+assert(basins.every(o => o && o.kind === 'furniture' && o.w === 2 && o.h === 2));
+assert(basins[0].col+2 <= altar.col && basins[1].row+2 <= altar.row && basins[2].col > altar.col);
+assert(basins.every((o,i) => pools[i].tiles.every(([c,r]) => c>=o.col && c<o.col+2 && r>=o.row && r<o.row+2)));
 
 // Fast integration test: mock only the expensive SDF call and exercise the real
 // locale -> building-map synthesis, proving authored footprint/connectors survive.
