@@ -310,10 +310,11 @@
     let remaining = Math.min(Math.max(0, Number(dt) || 0), 0.2) * state.lungeSpeedPxS;
     remaining = Math.min(remaining, Math.max(0, state.lungeMaxDistancePx - state.lungeTraveledPx));
     const maxStep = Math.max(1, (deps.TILE || 32) * 0.2); // Substeps prevent skipping thin targets or running through walls on slow frames.
+    let rotationOffsetS = 0; // Offset of each native substep in this update's trajectory.
     while (remaining > 0.0001) {
       const step = Math.min(remaining, maxStep);
       const rs = window.ResourceSystem; // Composes each bounded terrain substep, preserving contact tests along the actual drifted route.
-      const motion = rs?.composeMovement?.(c, Math.cos(state.lungeAngle) * step, Math.sin(state.lungeAngle) * step, { mode: 'lunge', scalarApplied: true, reference: step, airborne: state.airborne === true, dt: step / Math.max(.001, state.lungeSpeedPxS) });
+      const motion = rs?.composeMovement?.(c, Math.cos(state.lungeAngle) * step, Math.sin(state.lungeAngle) * step, { mode: 'lunge', scalarApplied: true, rotationIntervalS: step / Math.max(.001, state.lungeSpeedPxS), rotationStartOffsetS: rotationOffsetS, reference: step, airborne: state.airborne === true, dt: step / Math.max(.001, state.lungeSpeedPxS) });
       const dx = motion?.x ?? Math.cos(state.lungeAngle) * step, dy = motion?.y ?? Math.sin(state.lungeAngle) * step;
       // Wind can enlarge an airborne substep by up to three quarters; subdivide the composed path
       // again so the original maximum collision interval remains authoritative.
@@ -337,6 +338,7 @@
       if (motion?.wind) rs.commitMovement?.(c, motion, 1, window.Combat?.deps?.movementFootingDepleted);
       if (c.prone) return 'range';
       remaining -= step;
+      rotationOffsetS += step / Math.max(.001, state.lungeSpeedPxS);
       const contact = coneLungeContact(c, state, deps);
       if (contact) { state.lungeContact = contact; return 'target'; }
     }

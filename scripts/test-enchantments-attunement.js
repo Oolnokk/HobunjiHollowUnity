@@ -935,6 +935,26 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   RS.advanceMovementClock(10);
   assert.equal(RS.movementRotationRad(combinedActor),0,'expired steering becomes exactly zero');
   assert.equal(fey.hasRuntime(combinedActor),false,'expired steering has no pending update');
+  const endpoints=[];
+  for(const fps of [15,30,60,120]){
+    const actor=makeEntity();
+    RS.addAffliction(actor,'dementedStamina',25);
+    randomQueue=[.99];
+    RS.spendStamina(actor,10,'lunge',{durationS:.2});
+    const rotationBaseline=RS.movementRotationRad(actor);
+    randomQueue=[.25];
+    RS.addAffliction(actor,'windblownStamina',20);
+    let remaining=.2;
+    while(remaining>1e-9){
+      const dt=Math.min(remaining,1/fps);
+      const step=100*((remaining/.2)**3-((remaining-dt)/.2)**3);
+      const motion=RS.composeMovement(actor,step,0,{mode:'lunge',scalarApplied:true,rotationApplied:true,rotationBaseline,rotationIntervalS:dt,rotationEaseRemainingS:remaining,reference:step,dt});
+      actor.x+=motion.x;actor.y+=motion.y;
+      remaining-=dt;RS.advanceMovementClock(dt);
+    }
+    endpoints.push(actor);
+  }
+  for(const actor of endpoints) assert(Math.hypot(actor.x-endpoints[3].x,actor.y-endpoints[3].y)<.15,'one composed lunge stays consistent from 15–120 FPS');
   randomQueue=[.99];
   assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),false,'50% proc miss does nothing');
   const originalES=context.EnchantmentSystem;

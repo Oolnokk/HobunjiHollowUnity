@@ -20603,7 +20603,7 @@
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy reduces dodge travel over the unchanged dodge duration/iframe window.
           const dodgeSpeedPx = DODGE_SPEED_PX * heavyDistanceMul;
-          const dodgeMotion = window.ResourceSystem?.composeMovement?.(player, player.dodgeDirX * dodgeSpeedPx * travelDt, player.dodgeDirY * dodgeSpeedPx * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._dodgeRotationBaseline, reference: dodgeSpeedPx * travelDt, dt: travelDt }); // Input direction was already resolved by the compositor.
+          const dodgeMotion = window.ResourceSystem?.composeMovement?.(player, player.dodgeDirX * dodgeSpeedPx * travelDt, player.dodgeDirY * dodgeSpeedPx * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._dodgeRotationBaseline, rotationIntervalS: travelDt, reference: dodgeSpeedPx * travelDt, dt: travelDt }); // Input direction was already resolved by the compositor.
           const dodgeDx = dodgeMotion?.x ?? player.dodgeDirX * dodgeSpeedPx * travelDt, dodgeDy = dodgeMotion?.y ?? player.dodgeDirY * dodgeSpeedPx * travelDt;
           const dodgeStartX = player.x, dodgeStartY = player.y; // Report and charge the accepted sweep, not unrelated earlier frame movement.
           const desiredX = window.FormatUtils.clamp(player.x + dodgeDx, minX, maxX);
@@ -20680,9 +20680,8 @@
               return;
             }
           }
-          // Lunge direction is intentionally locked to the 3D reticle vector captured by beginCombatLunge.
-          // Targets may stop the attack when its collider reaches them, but neither focused-hostile auto-targeting
-          // nor later camera motion is allowed to bend the displacement away from that committed straight line.
+          // Native aim stays locked to the captured reticle. Only shared movement effects may bend travel;
+          // auto-targeting and ordinary camera movement cannot re-aim the committed attack.
           const committedLungeAngle = Math.atan2(player.lungeDirY, player.lungeDirX);
           facingAngle = committedLungeAngle;
           player.angle = committedLungeAngle;
@@ -20695,7 +20694,7 @@
           const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const lungeStep = player.lungeDistancePx * Math.max(0, eased - priorProgress);
-          const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._lungeRotationBaseline, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
+          const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._lungeRotationBaseline, rotationIntervalS: travelDt, rotationEaseRemainingS: player.lungeT + travelDt, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
           if (lungeMotion?.wind || lungeMotion?.rotated) player._windLungeIntegrated = true;
           const desiredX = window.FormatUtils.clamp(player._windLungeIntegrated ? player.x + (lungeMotion?.x ?? player.lungeDirX * lungeStep) : player.lungeStartX + player.lungeDirX * player.lungeDistancePx * eased, minX, maxX);
           const desiredY = window.FormatUtils.clamp(player._windLungeIntegrated ? player.y + (lungeMotion?.y ?? player.lungeDirY * lungeStep) : player.lungeStartY + player.lungeDirY * player.lungeDistancePx * eased, minY, maxY);
@@ -28199,7 +28198,6 @@
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
         const localPaused = paused;
         if (!worldPaused()) {
-          window.ResourceSystem?.advanceMovementClock?.(dt); // Advance the shared timeline once, not once per affected actor.
           updateCalendar(dt);
           _layoutCheckAccumS += dt;
           if (_layoutCheckAccumS >= 2) { _layoutCheckAccumS = 0; checkMapLayoutChanges(); }
@@ -28358,6 +28356,7 @@
           });
           window.PerfProfiler?.end(miscWaterPerf);
           window.PerfProfiler?.end(miscGameplayPerf);
+          window.ResourceSystem?.advanceMovementClock?.(dt); // Integrate forward from frame start, then publish the shared time once.
         }
 
         window.BandageSystem?.update?.(dt, paused); // Heal after gameplay damage using the same clock/pause state as combat.

@@ -262,14 +262,15 @@
     return true;
   }
 
-  function movementRotationRad(entity) {
+  function movementRotationRad(entity, sampleTime) {
     const state = activeTurns.get(entity);
     const until = falseBearing.get(entity);
     if (!state && until == null) return 0; // No clock sampling or trigonometry for unaffected actors.
-    const now = clock();
+    const futureSample = Number.isFinite(sampleTime); // Integration samples never mutate effect lifetimes.
+    const now = futureSample ? sampleTime : clock();
     const yaw = dementedYaw(state, now);
-    if (state && state.clearAt != null && now >= state.end && yaw === 0) activeTurns.delete(entity); // Expired records leave the hot path on the next actual sample.
-    if (until != null && now >= until) falseBearing.delete(entity);
+    if (!futureSample && state && state.clearAt != null && now >= state.end && yaw === 0) activeTurns.delete(entity);
+    if (!futureSample && until != null && now >= until) falseBearing.delete(entity);
     return yaw + Math.PI * Math.max(0, Math.min(1, ((until ?? now) - now) / .2));
   }
 
@@ -307,6 +308,7 @@
     clearHeldCharge: entity => heldChargeSigns.delete(entity), // Hold owner resets this at each start/release/cancellation.
     clearRuntime(entity) { activeTurns.delete(entity); panicRolls.delete(entity); falseBearing.delete(entity); heldChargeSigns.delete(entity); window.FeyHypedAttacks?.resetActor?.(entity); },
     movementRotationRad, cameraYawDeg,
+    hasRotationEnvelope: entity => !!entity && (activeTurns.has(entity) || falseBearing.has(entity)), // Fast gate for integrated travel.
     isPanickedRolling: entity => !!entity?.dodging && panicRolls.get(entity)?.boosted === true, // Allows game.js to skip obstacle classification during entirely ordinary dodges.
     hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock() || (falseBearing.get(entity) ?? 0) > clock()), // Prediction and diagnostics; no actor update.
     debugSnapshot: () => ({

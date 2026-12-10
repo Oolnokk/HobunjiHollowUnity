@@ -503,14 +503,37 @@
   let movementClockS = 0; // Advanced once by the native world update; shared by all movement and camera samples.
   function advanceMovementClock(dt) { if (Number.isFinite(dt) && dt > 0) movementClockS += dt; }
   function movementClockSeconds() { return movementClockS; }
-  function movementRotationRad(entity) { return Number(window.FeyIllusions?.movementRotationRad?.(entity)) || 0; }
+  function movementRotationRad(entity, sampleTime) { return Number(window.FeyIllusions?.movementRotationRad?.(entity, sampleTime)) || 0; }
 
-  function movementIntent(entity, x, y, alreadyRotated = false, rotationBaseline) {
-    const yaw = Number.isFinite(rotationBaseline) ? movementRotationRad(entity) - rotationBaseline
-      : alreadyRotated ? 0 : movementRotationRad(entity); // Captured steering receives only subsequent changes.
+  function movementIntent(entity, x, y, alreadyRotated = false, rotationBaseline, sampleTime) {
+    const yaw = Number.isFinite(rotationBaseline) ? movementRotationRad(entity, sampleTime) - rotationBaseline
+      : alreadyRotated ? 0 : movementRotationRad(entity, sampleTime); // Captured steering receives only subsequent changes.
     if (Math.abs(yaw) <= 1e-8) return { x, y, rotated: false };
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     return { x: x * cos - y * sin, y: x * sin + y * cos, rotated: true };
+  }
+
+  // Integrate curved steering in native distance-space; two Gaussian nodes
+  // avoid assigning the frame's entire distance to its final heading.
+  function composedSteering(entity, x, y, options) {
+    const baseline = options.rotationBaseline;
+    const applied = options.rotationApplied === true;
+    const interval = Math.max(0, Number(options.rotationIntervalS) || 0);
+    if ((!x && !y) || !interval || (applied && !Number.isFinite(baseline)) ||
+        !window.FeyIllusions?.hasRotationEnvelope?.(entity)) return movementIntent(entity, x, y, applied, baseline);
+    const start = movementClockS + Math.max(0, Number(options.rotationStartOffsetS) || 0); // Native substeps may begin later in the frame.
+    const remaining = Number(options.rotationEaseRemainingS); // Invert the cubic distance curve for time samples.
+    const ease = Number.isFinite(remaining) && remaining + 1e-9 >= interval && remaining > 0;
+    const timeAt = q => {
+      if (!ease) return start + interval * q;
+      const end = Math.max(0, remaining - interval);
+      return start + remaining - Math.cbrt((1 - q) * remaining ** 3 + q * end ** 3);
+    };
+    movementRotationRad(entity); // Cleanup against the actual clock, not future samples.
+    if (!window.FeyIllusions.hasRotationEnvelope(entity)) return movementIntent(entity, x, y, applied, baseline);
+    const first = movementIntent(entity, x, y, applied, baseline, timeAt(.21132486540518713));
+    const second = movementIntent(entity, x, y, applied, baseline, timeAt(.7886751345948129));
+    return { x: (first.x + second.x) * .5, y: (first.y + second.y) * .5, rotated: first.rotated || second.rotated };
   }
 
   function windblownDirection(entity) {
@@ -541,7 +564,7 @@
   function composeMovement(entity, x, y, options = {}) {
     const mode = options.mode || "walk"; // Used to select the existing scalar mobility budget.
     const scalar = options.scalarApplied ? 1 : movementMultiplier(entity, mode);
-    const intended = movementIntent(entity, Number(x) || 0, Number(y) || 0, options.rotationApplied === true, options.rotationBaseline);
+    const intended = composedSteering(entity, Number(x) || 0, Number(y) || 0, options);
     const baseX = intended.x * scalar, baseY = intended.y * scalar;
     const amount = Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina")));
     if (!amount || !entity || options.wind === false) return { x: baseX, y: baseY, footingCost: 0, wind: false, rotated: intended.rotated };
