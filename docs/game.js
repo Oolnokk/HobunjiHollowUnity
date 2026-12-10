@@ -28420,9 +28420,10 @@
           : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY());
         const dialogueFollowAlpha = updateDialogueCameraFraming(dt); // Orbits the dialogue camera onto the NPC's face side before this frame's updateCameraPosition().
         const camLerp = dialogueFollowAlpha ?? cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
-        camTargetX += (wx - camTargetX) * camLerp;
-        camTargetZ += (wz - camTargetZ) * camLerp;
-        camTargetY += (wy - camTargetY) * camLerp;
+        const movementABCamera = window.BaseCostAB?.movementCameraSample?.(player.lunging); // Only an explicitly running diagnostic can override the camera.
+        camTargetX = movementABCamera ? movementABCamera.tx : camTargetX + (wx - camTargetX) * camLerp;
+        camTargetZ = movementABCamera ? movementABCamera.tz : camTargetZ + (wz - camTargetZ) * camLerp;
+        camTargetY = movementABCamera ? movementABCamera.ty : camTargetY + (wy - camTargetY) * camLerp;
         // Safety net: some camera-mode transitions (fishing, the music
         // minigame, NPC dialogue, harvest interactions...) assign
         // activeCameraMode directly rather than through
@@ -28485,6 +28486,12 @@
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
+          if (movementABCamera) { // The benchmark preserves the native camera calculation, then pins/replays its actual world pose before culling and aim.
+            camera.position.set(movementABCamera.x, movementABCamera.y, movementABCamera.z);
+            camera.quaternion.set(movementABCamera.qx, movementABCamera.qy, movementABCamera.qz, movementABCamera.qw);
+            _lastCameraLookPoint.set(movementABCamera.lx, movementABCamera.ly, movementABCamera.lz);
+            camera.near = movementABCamera.near; camera.fov = movementABCamera.fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+          }
           window.PerfProfiler?.end(cameraPerf);
         }
         // Refreshes the shared head/body/reticle aim point every frame
@@ -32351,6 +32358,15 @@
         get sitState() { return sitInteraction; },
         bedPose: () => ({ passage: window.CalendarSystem?.timeDebugSnapshot?.() || null, npcs: window.BedLiePose?.npcDebug?.(npcWalkers) || [] }), // Current time passage and NPC mattress presentation for mobile diagnostics.
         get playerState() { return { x: player.x, y: player.y, angle: player.angle }; },
+        movementABState() { // Called only by the bounded movement benchmark; no gameplay state is written here.
+          const p = camera.position, q = camera.quaternion, look = _lastCameraLookPoint;
+          return {
+            valid: gameStarted && !paused && !areaLoadingGeneration() && !sceneTransPending && sceneTransDir === 0 && !cutscenePreviewActive && !activeCameraTarget && !dialogueOpen && !sitInteraction && !player.prone && !player.dodging && !(player.knockbackT > 0) && !player.climbing && !player.onClimbSurface && !player.onBranch && !player.tzatzulCapturedBy && window.Mounts?.rideState !== 'mounted' && !window.Fishing?.state?.active && !window.MusicMinigame?.state?.active && !window.CinematicCameraRuntime?.isActive?.() && !window.FestivalWheelDanceRuntime?.isActive?.() && !window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.() && !window.MobileRenderBudget?.shouldSuspend?.(),
+            area: currentArea, mode: activeCameraMode, tileSize: TILE, x: player.x, y: player.y, lunging: !!player.lunging,
+            attack: window.Combat?.currentPlayerMeleeThreat?.()?.source || null, lungeRemainingS: Number(player.lungeT) || 0,
+            camera: { tx: camTargetX, ty: camTargetY, tz: camTargetZ, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, lx: look.x, ly: look.y, lz: look.z, near: camera.near, fov: camera.fov },
+          };
+        },
         get camState() { return { mode: activeCameraMode, azimuthOffsetDeg: cameraAzimuthOffsetDeg, mountFollow: window.MountedCameraFollow?.debug?.() || null, position: { x: camera.position.x, y: camera.position.y, z: camera.position.z } }; },
         foliageFurniture: (mapId = currentArea) => window.FoliageFurnitureRuntime?.debugState(mapId) || [],
         worldObjectAt: getWorldObjectAt,
