@@ -219,7 +219,7 @@
       <section data-fit-tabs="wind" id="windMaskSection">
         <details id="windMaskDetails">
           <summary><b>Wind rigidity masks</b></summary>
-          <div class="small">Automatic softness starts at near-black ink touching fully transparent pixels, and expands only through nearly opaque non-ink material. Body and cloth target 95% rigidity; hats and metal default to 100%. Manual paint remains independent.</div>
+          <div class="small">Automatic softness starts at near-black outlines, grows inward through nearly opaque non-ink material, and stops at unoutlined attachment edges. The first three pixels of those joins stay rigid at any reach. Body and cloth target 95% rigidity; hats and metal default to 100%. Manual paint remains independent.</div>
           <div class="field"><label for="windMaskSprite">Sprite layer</label><select id="windMaskSprite"></select></div>
           <div class="row"><label><input id="windMaskAutomatic" type="checkbox" checked> Automatic ink-based mask</label><label><input id="windMaskOverlay" type="checkbox" checked> Show mask</label></div>
           <div class="field"><label for="windMaskRadius">Soft edge reach <span id="windMaskRadiusValue">4 px</span></label><input id="windMaskRadius" type="range" min="0" max="128" step="1" value="4"></div>
@@ -315,7 +315,7 @@
       </div>
       <div id="threeHost" class="threeHost"></div>
       <div class="small" style="margin-top:7px">With “Match 3D portrait in 2D” enabled, both views derive their front portrait from the same game-rendered texture; 2D resamples and inverse-projects that image into the editable 6×6 coordinate frame. The 3D view additionally renders the neck rig, procedural hands/feet and species scaling, and supports front/back rotation. Disable matching to inspect raw PNGs; saved fit grids and exported sprite files are always raw. Cloud mask art is only used for the arm cut. Runtime JS comes from the same selected repository revision as the editor.</div>
-      <div id="windWorkspace" class="wind-workspace fit-tab-off" data-fit-tabs="wind"><h2>Native sprite · wind rigidity</h2><div class="small">Paint on the original sprite, independently of its fitted pose.</div><div class="legend"><span><i class="dot" style="background:#46e28b"></i>automatic rigid</span><span><i class="dot" style="background:#f6b542"></i>automatic soft</span><span><i class="dot" style="background:#ff5982"></i>manual rigid</span><span><i class="dot" style="background:#53acff"></i>manual flexible</span></div><div class="shell"><canvas id="windMaskCanvas" width="234" height="173" style="width:100%;height:auto;touch-action:none;image-rendering:pixelated;display:block;cursor:crosshair"></canvas><canvas id="windSimCanvas" width="234" height="173" hidden></canvas></div></div>
+      <div id="windWorkspace" class="wind-workspace fit-tab-off" data-fit-tabs="wind"><h2>Native sprite · wind rigidity</h2><div class="small">Paint on the original sprite, independently of its fitted pose.</div><div class="legend"><span><i class="dot" style="background:#46e28b"></i>automatic rigid</span><span><i class="dot" style="background:#f6b542"></i>automatic soft</span><span><i class="dot" style="background:#ab8fff"></i>attachment guard</span><span><i class="dot" style="background:#ff5982"></i>manual rigid</span><span><i class="dot" style="background:#53acff"></i>manual flexible</span></div><div class="shell"><canvas id="windMaskCanvas" width="234" height="173" style="width:100%;height:auto;touch-action:none;image-rendering:pixelated;display:block;cursor:crosshair"></canvas><canvas id="windSimCanvas" width="234" height="173" hidden></canvas></div></div>
     </main>
   </div>
 </div>
@@ -332,10 +332,10 @@ setTimeout(()=>{
   }
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
-<script src="../../js/portrait-wind-mask.js?v=20261210inkMask"></script>
+<script src="../../js/portrait-wind-mask.js?v=20261210windSeams"></script>
 <script src="../../js/portrait-wind-shader.js?v=20261210inkMask"></script>
 <script src="wind-simulation-preview.js?v=20261210portraitWind1"></script>
-<script src="wind-mask-editor.js?v=20261210inkMask"></script>
+<script src="wind-mask-editor.js?v=20261210windSeams"></script>
 <script src="workspace-tabs.js?v=20261210workspaceTabs2"></script>
 <script src="loader.js?v=20261210workspaceTabs2" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>

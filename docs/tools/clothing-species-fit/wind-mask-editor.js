@@ -45,7 +45,7 @@ function mount(options){
     if(record.automatic){const r=API.resolveRadius(record,current.prepared);range.value=String(Math.max(0,r));rangeValue.textContent=r<0?'No soft origin':r+' px';}
     let rigid=0,visible=0;for(let i=0;i<mask.length;i++){if(alpha[i]>API.ALPHA_THRESHOLD)visible++;if(mask[i])rigid++;}
     const hardness=visible?(100*rigid/visible).toFixed(1):'—';
-    $('windMaskCount').textContent=hardness+'% rigid · '+rigid+'/'+visible+' visible pixels · '+(current.prepared?.seedCount??0)+' ink origins'+(record.radius===null?' · default '+record.hardness+'%':' · custom radius');
+    $('windMaskCount').textContent=hardness+'% rigid · '+rigid+'/'+visible+' visible pixels · '+(current.prepared?.seedCount??0)+' ink origins · '+(current.prepared?.seamCount??0)+' join pixels'+(record.radius===null?' · default '+record.hardness+'%':' · custom radius');
     if(sim?.isEnabled())sim.setSource(image,mask);
     if(!overlay.checked)return;
     const tint=current.tint; // Reuse the overlay buffer instead of allocating an RGBA array on each brush movement.
@@ -55,6 +55,7 @@ function mount(options){
       if(alpha[i]<=API.ALPHA_THRESHOLD||(!mask[i]&&m!==-1&&(!record.automatic||m!==0)))continue;
       if(m===1){tint.data[o]=255;tint.data[o+1]=89;tint.data[o+2]=130;}
       else if(m===-1){tint.data[o]=83;tint.data[o+1]=172;tint.data[o+2]=255;}
+      else if(mask[i]&&current.prepared?.seams[i]){tint.data[o]=171;tint.data[o+1]=143;tint.data[o+2]=255;} // Violet attachment guard; manual overrides take precedence.
       else if(mask[i]){tint.data[o]=70;tint.data[o+1]=226;tint.data[o+2]=139;}
       else{tint.data[o]=246;tint.data[o+1]=181;tint.data[o+2]=66;} // Amber shows automatic softness, including black origin pixels.
       tint.data[o+3]=135;
@@ -117,7 +118,7 @@ function mount(options){
       ctx.drawImage(image,0,0);
       const rgba=ctx.getImageData(0,0,width,height).data,alpha=API.alphaFromRGBA(rgba,width,height);
       current={key,image,record,alpha,rgba,defaultHardness:asset.hardness===100?100:95,dirty:false,prepared:null,manual:API.decodeManual(record),tint:ctx.createImageData(width,height),overlay:Object.assign(document.createElement('canvas'),{width,height})};
-      sync();draw();message(width+' × '+height+' native pixels. Green: rigid; amber: automatic softness; pink/blue: manual overrides.');
+      sync();draw();message(width+' × '+height+' native pixels. Green: rigid; amber: automatic softness; violet: attachment guard; pink/blue: manual overrides.');
     }catch(error){if(request===generation)message('Wind mask: '+error.message);}
   }
   function remember(){if(!current)return;undo.push(current.manual.slice());if(undo.length>20)undo.shift();sync();}

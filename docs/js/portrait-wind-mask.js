@@ -3,7 +3,8 @@
   const createWindMaskAPI = function createWindMaskAPI(){
   'use strict';
   const MAX_PIXELS=4194304, MAX_RADIUS=128, ALPHA_THRESHOLD=12;
-  const OPAQUE_THRESHOLD=230, INK_LIGHTNESS_MAX=0.12, UNREACHED=65535; // Near-black HSL lightness and nearly opaque eligibility. // Limits shared by authoring/import and portrait mask baking.
+  const OPAQUE_THRESHOLD=230, INK_LIGHTNESS_MAX=0.12, UNREACHED=65535; // Near-black HSL lightness and nearly opaque eligibility.
+  const SEAM_WIDTH=3, INK_DEPTH=2; // Native-pixel attachment guard (including edge) and extra connected outline thickness.
   function assetKey(path){
     const key=String(path||'').replace(/^\.\//,'').replace(/^assets\//,'');
     return key&&!/^(?:[a-z]+:|\/)/i.test(key)&&!key.split('/').includes('..')?key:'';
@@ -90,40 +91,77 @@
     dimensions(width,height);
     return {width,height,automatic:true,radius:null,hardness:hardness===100?100:95,manualRuns:[]};
   }
-  // Seeds are near-black, opaque ink pixels directly touching zero-alpha pixels.
-  // HSL hue/saturation are unrestricted near black; lightness=(max+min)/510.
-  // A four-connected wavefront grows only through opaque non-ink material.
-  // It never crosses transparent gaps, translucent pixels, or unrelated interior ink.
+  // Exposed non-ink material is a deliberate join, not a wind origin.
+  // Protect its first three native pixels, regardless of soft reach. The
+  // shared GPU distance field subsequently tapers movement into this anchor.
   function prepareAutomatic(rgba,width,height){
     const n=dimensions(width,height),alpha=alphaFromRGBA(rgba,width,height);
     const ink=new Uint8Array(n),distance=new Uint16Array(n).fill(UNREACHED),queue=new Int32Array(n);
+    const seams=new Uint8Array(n); // 0 = not a join; 1..SEAM_WIDTH = depth from unoutlined boundary.
     const rings=new Uint32Array(MAX_RADIUS+1); // Whole-ring populations select a stable default radius.
-    let tail=0,opaque=0;
+    let tail=0,opaque=0,seamCount=0;
     for(let i=0;i<n;i++){
       if(alpha[i]>ALPHA_THRESHOLD)opaque++;
       if(alpha[i]<OPAQUE_THRESHOLD)continue;
       const p=i*4,r=rgba[p],g=rgba[p+1],b=rgba[p+2];
       if(Math.max(r,g,b)+Math.min(r,g,b)<=INK_LIGHTNESS_MAX*510)ink[i]=1;
     }
+    function neighbors(i,visit){
+      const x=i%width;
+      if(x>0)visit(i-1);if(x+1<width)visit(i+1);
+      if(i>=width)visit(i-width);if(i+width<n)visit(i+width);
+    }
+    function boundary(i,x,y,diagonal=false){
+      if(x===0||x===width-1||y===0||y===height-1)return true;
+      if(alpha[i-1]===0||alpha[i+1]===0||alpha[i-width]===0||alpha[i+width]===0)return true;
+      // Diagonal contact also identifies stair-stepped black outlines;
+      // colored joins use cardinal contact to avoid false diagonal seams.
+      return diagonal&&(alpha[i-width-1]===0||alpha[i-width+1]===0||alpha[i+width-1]===0||alpha[i+width+1]===0);
+    }
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
       const i=y*width+x;
-      if(!ink[i])continue;
-      if(x===0||x===width-1||y===0||y===height-1||alpha[i-1]===0||alpha[i+1]===0||alpha[i-width]===0||alpha[i+width]===0){
-        distance[i]=0;queue[tail++]=i;rings[0]++;
-      }
+      if(alpha[i]<OPAQUE_THRESHOLD||ink[i]||!boundary(i,x,y))continue;
+      seams[i]=1;queue[tail++]=i;seamCount++;
     }
-    function visit(i,next){
-      if(distance[i]!==UNREACHED||ink[i]||alpha[i]<OPAQUE_THRESHOLD)return;
+    let seamStep=0; // Reused by the join flood's neighbor visitor; no per-pixel closures.
+    function visitSeam(i){
+      if(seams[i]||ink[i]||alpha[i]<OPAQUE_THRESHOLD)return;
+      seams[i]=seamStep;queue[tail++]=i;seamCount++;
+    }
+    for(let head=0;head<tail;head++){
+      const i=queue[head];seamStep=seams[i]+1;
+      if(seamStep<=SEAM_WIDTH)neighbors(i,visitSeam);
+    }
+    // Reset the scratch queue, seed only ink touching full transparency.
+    tail=0;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const i=y*width+x;
+      if(ink[i]&&boundary(i,x,y,true)){distance[i]=0;queue[tail++]=i;}
+    }
+    const seedCount=tail;
+    // A bounded inward pass over contiguous ink reaches the inner side of
+    // thick outlines. It cannot consume arbitrarily long connected internal lines.
+    let inkHead=0;
+    function visitInk(i){
+      if(!ink[i]||distance[i]!==UNREACHED)return;
+      distance[i]=0;queue[tail++]=i;
+    }
+    for(let depth=0;depth<INK_DEPTH;depth++){
+      const end=tail;
+      while(inkHead<end)neighbors(queue[inkHead++],visitInk);
+      if(end===tail)break;
+    }
+    rings[0]=tail;
+    let next=0; // Reused by the material flood's neighbor visitor.
+    function visitMaterial(i){
+      if(distance[i]!==UNREACHED||seams[i]||ink[i]||alpha[i]<OPAQUE_THRESHOLD)return;
       distance[i]=next;queue[tail++]=i;rings[next]++;
     }
     for(let head=0;head<tail;head++){
-      const i=queue[head],next=distance[i]+1;
-      if(next>MAX_RADIUS)continue;
-      const x=i%width;
-      if(x>0)visit(i-1,next);if(x+1<width)visit(i+1,next);
-      if(i>=width)visit(i-width,next);if(i+width<n)visit(i+width,next);
+      const i=queue[head];next=distance[i]+1;
+      if(next<=MAX_RADIUS)neighbors(i,visitMaterial);
     }
-    return {alpha,distance,rings,opaque,seedCount:rings[0]};
+    return {alpha,distance,rings,opaque,seedCount,seams,seamCount};
   }
   function resolveRadius(record,prepared){
     if(record.radius!==null)return radius(record.radius);
@@ -162,7 +200,7 @@
       if((px-x)**2+(py-y)**2<=r2&&(!alpha||alpha[i]>ALPHA_THRESHOLD))values[i]=value;
     }
   }
-  return Object.freeze({MAX_RADIUS,ALPHA_THRESHOLD,OPAQUE_THRESHOLD,INK_LIGHTNESS_MAX,defaultHardness,defaultRecord,prepareAutomatic,resolveRadius,assetKey,normalizeRecord,normalizeCatalog,decodeManual,encodeManual,alphaFromRGBA,distanceSquared,buildMask,unionInto,stamp});
+  return Object.freeze({MAX_RADIUS,ALPHA_THRESHOLD,OPAQUE_THRESHOLD,INK_LIGHTNESS_MAX,SEAM_WIDTH,defaultHardness,defaultRecord,prepareAutomatic,resolveRadius,assetKey,normalizeRecord,normalizeCatalog,decodeManual,encodeManual,alphaFromRGBA,distanceSquared,buildMask,unionInto,stamp});
 };
   const api = createWindMaskAPI();
   if(typeof module==='object'&&module.exports)module.exports=api;
