@@ -981,7 +981,7 @@
       combatDecodeInFlight++;
       entry.state = 'loading';
       entry.attempts = (entry.attempts || 0) + 1;
-      Promise.resolve().then(() => fetch(entry.url))
+      Promise.resolve().then(() => (window.FullPreloadRuntime?.fetchAsset || fetch)(entry.url))
         .then(response => { if (!response.ok) throw new Error('combat audio HTTP ' + response.status); return response.arrayBuffer(); })
         .then(bytes => ctx.decodeAudioData(bytes))
         .then(buffer => {
@@ -1013,6 +1013,17 @@
     if (priority) combatDecodeQueue.unshift(entry);
     else combatDecodeQueue.push(entry);
     pumpCombatDecodeQueue();
+  }
+
+  async function preloadFullSfx(url, isActive = () => true) {
+    prepareCombatPositionalClip(url);
+    while(isActive()){
+      const entry=combatDecodedByUrl.get(url);
+      if(!entry||entry.state==='failed'||entry.state==='unsupported')return false;
+      if(entry.state==='ready')return !!entry.buffer;
+      await new Promise(resolve=>setTimeout(resolve,20)); // Same bounded two-job decode queue as real combat/object playback.
+    }
+    return false;
   }
 
   let soursapRenderedSource = null; // The decoded splat source associated with our independently shifted, time-stretched cached recording.
@@ -1421,7 +1432,7 @@
     const context = ensureCombatPositionalContext(); // Reverse playback uses the same HRTF listener and environmental wet bus as forward object sounds.
     if (!context || typeof fetch !== 'function') return null;
     const decoded = combatDecodedByUrl.get(url)?.buffer; // A preloaded original saves an extra network/decode request.
-    const promise = (decoded ? Promise.resolve(decoded) : fetch(url).then(response => {
+    const promise = (decoded ? Promise.resolve(decoded) : (window.FullPreloadRuntime?.fetchAsset || fetch)(url).then(response => {
       if (!response.ok) throw new Error('reversed object audio HTTP ' + response.status);
       return response.arrayBuffer();
     }).then(bytes => context.decodeAudioData(bytes))).then(buffer => {
@@ -2441,6 +2452,7 @@
   window.AudioSystem = {
     beginIntroductionMix,
     stopWorldAudioForLoading,
+    preloadFullSfx,
     init(injectedDeps) {
       init(injectedDeps);
       initDerivedConstants();

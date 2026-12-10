@@ -172,7 +172,7 @@
     const ctx = getMusicAudioCtx();
     if (!resolved || !ctx?.decodeAudioData) return Promise.reject(new Error('Web Audio decoding unavailable'));
     if (_gaplessMusicBuffers.has(resolved)) return _gaplessMusicBuffers.get(resolved);
-    const promise = fetch(resolved)
+    const promise = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(response => {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         return response.arrayBuffer();
@@ -608,7 +608,7 @@
     if (_musicLoudnessPending.has(resolved)) return _musicLoudnessPending.get(resolved);
     const ctx = getMusicAudioCtx();
     if (!ctx) return Promise.resolve(1);
-    const promise = fetch(resolved)
+    const promise = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(res => res.arrayBuffer())
       .then(buf => ctx.decodeAudioData(buf))
       .then(audioBuf => {

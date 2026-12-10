@@ -117,7 +117,7 @@
     if (!ctx || typeof fetch !== 'function') return;
     debug.state = 'loading';
     debug.loadAttempts++;
-    loading = Promise.resolve().then(() => fetch(AUDIO_URL))
+    loading = Promise.resolve().then(() => (window.FullPreloadRuntime?.fetchAsset || fetch)(AUDIO_URL))
       .then(response => {
         if (!response.ok) throw new Error('Honeyfuzzle buzz HTTP ' + response.status);
         return response.arrayBuffer();

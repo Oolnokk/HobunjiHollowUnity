@@ -5,6 +5,9 @@
   const DEADLINE_MS=10*60*1000; // Hard safety limit only for this desktop experiment.
   const IMAGE_BUDGET=512*1024*1024; // Decoded RGBA estimate; not a measurement of browser process memory.
   const SOURCE_MANIFEST='config/full-preload-manifest.json';
+  const SOURCE_BUDGET=256*1024*1024; // Compressed source bytes, distinct from decoded images and geometry.
+  const sources=new Map(); // Exact same-origin URLs, reused by the real audio decoders.
+  let sourceBytes=0; // Strong retained compressed-asset budget.
   const images=new Map(); // Keeps decoded image objects available to the browser's image cache.
   let job=null;
   const imageType=/\.(?:png|jpe?g|webp|gif|svg)$/i;
@@ -16,11 +19,25 @@
   function snapshot(){
     if(!job)return null;
     const {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,zoneReports,art,error,started,finished}=job;
-    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
+    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
   }
   function cancel(generation){
     if(job?.generation!==generation||job.status!=='preparing')return;
     job.status='cancelled';job.finished=now();job.controller.abort();clearTimeout(job.timeout);
+  }
+  function fetchAsset(url,options){
+    const resolved=new URL(url,document.baseURI).href;
+    const blob=(!options?.method||options.method==='GET')&&!options?.signal?.aborted?sources.get(resolved):null;
+    return blob?Promise.resolve(new Response(blob,{status:200,headers:{'Content-Type':blob.type||'application/octet-stream'}})):fetch(url,options);
+  }
+  function loadImage(url,path){
+    // Populate the actual consumers' source caches where they exist, not only the browser cache.
+    if(path.startsWith('assets/creaturesprites/')&&window.CreatureGeneticsRender?.preloadSource)return window.CreatureGeneticsRender.preloadSource(path);
+    if(/^assets\/(?:portraitsprites|fightersprites|cosmetics)\//.test(path)&&window.preloadPortraitAsset)return window.preloadPortraitAsset(path.slice(7));
+    return new Promise((resolve,reject)=>{
+      const image=new Image();image.crossOrigin='anonymous';
+      image.onload=()=>resolve(image);image.onerror=()=>reject(Error('image load failed '+path));image.src=url;
+    });
   }
   async function request(j,path){
     const url=new URL(path,document.baseURI).href;
@@ -29,11 +46,12 @@
     // Consume the complete body so long audio and models are not merely header-warmed.
     const body=await response.blob();
     check(j);
+    if(!sources.has(url)&&sourceBytes+body.size<=SOURCE_BUDGET){sources.set(url,body);sourceBytes+=body.size;}
     if(imageType.test(path)){
       if(j.decodedImageBytes<IMAGE_BUDGET&&typeof Image==='function'){
-        const image=new Image();image.crossOrigin='anonymous';image.src=url;
         try{
-          await image.decode();
+          const image=await loadImage(url,path);
+          await image.decode?.();
           check(j);
           const bytes=image.naturalWidth*image.naturalHeight*4;
           if(j.decodedImageBytes+bytes<=IMAGE_BUDGET){images.set(url,image);j.decodedImageBytes+=bytes;j.imagesDecoded++;}
@@ -63,6 +81,21 @@
         }
       }
       await Promise.all(Array.from({length:4},worker));check(j);
+      j.stage='decoding-short-sound-effects';
+      const clips=entries.filter(([path,bytes])=>path.startsWith('assets/audio/sfx/')&&!path.includes('/bgs/')&&audioType.test(path)&&bytes<=512*1024);
+      j.shortAudio={total:clips.length,ready:0,failed:0,unsupported:0};
+      for(const [path] of clips){
+        check(j);
+        try{
+          const preload=path.includes('/utterances/')&&window.AnimalVoiceIndependentPlayback?.preloadSource
+            ?window.AnimalVoiceIndependentPlayback.preloadSource:window.AudioSystem?.preloadFullSfx;
+          if(!preload)j.shortAudio.unsupported++;
+          else if(await preload(path,()=>active(j.generation)))j.shortAudio.ready++;
+          else j.shortAudio.failed++;
+        }catch(_){j.shortAudio.failed++;}
+        await yieldTask();
+      }
+      // Long recordings remain compressed. Decoding every music/ambience track would multiply memory consumption.
       j.assetFraction=1;
       for(let i=0;i<hooks.zoneIds.length;i++){
         const id=hooks.zoneIds[i];j.stage='building '+id;
@@ -91,19 +124,19 @@
         check(j);await renderer.compileAsync?.(scene,hooks.camera);
       }
       check(j);j.artFraction=1;j.stage='complete';
-      j.status=j.failed.length||j.zoneReports.some(r=>r.status!=='ready')||j.art?.failed||j.art?.skipped?'partial':'ready';
+      j.status=j.failed.length||j.shortAudio?.failed||j.shortAudio?.unsupported||j.zoneReports.some(r=>r.status!=='ready')||j.art?.failed||j.art?.skipped?'partial':'ready';
     }catch(error){if(j.status==='preparing'){j.status='partial';j.error=String(error.message||error);j.stage='ended with fallback';}}
     finally{clearTimeout(j.timeout);j.finished=now();}
   }
   function start(generation,hooks){
     if(!generation||!hooks||job?.generation===generation)return;
     if(job?.status==='preparing')cancel(job.generation);
-    images.clear();
+    images.clear();sources.clear();sourceBytes=0;
     const started=now();
     job={generation,status:'preparing',stage:'starting',completed:0,total:0,bytes:0,failed:[],decodedImageBytes:0,imagesDecoded:0,audioCached:0,otherCached:0,zoneReports:[],art:null,error:null,started,deadline:started+DEADLINE_MS,finished:null,assetFraction:0,zoneFraction:0,artFraction:0,controller:new AbortController()};
     const j=job;
     j.timeout=setTimeout(()=>{if(j.status==='preparing'){j.status='partial';j.error='10-minute startup safety limit';j.stage='ended with fallback';j.finished=now();j.controller.abort();}},DEADLINE_MS);
     void run(j,hooks);
   }
-  window.FullPreloadRuntime=Object.freeze({start,cancel,snapshot,isActive:active});
+  window.FullPreloadRuntime=Object.freeze({start,cancel,snapshot,isActive:active,fetchAsset});
 })();
