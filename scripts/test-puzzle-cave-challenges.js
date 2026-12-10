@@ -259,4 +259,10 @@ assert.equal(blockers.size,0,'music cave disposes the registered collider');
 assert.equal(areaFootprints.providerIds().length,0,'music cave also unregisters the movement collider');
 assert.equal(events.count('hobunji-kurraya-puzzle-note'),0,'cave teardown unregisters live music events');
 assert.equal(parent.children.length,0,'cave teardown has no permanent authored scene nodes');
+{
+  const high=compose({THREE,parent,room,id:'world-level-fire',kind:'fireSconces',y:0,area,authoredCliffDoor:true,sconceCount:4,isActive:()=>true});
+  assert.equal(high.sconces.length,4,'late world fire puzzles contain four targets');
+  assert(high.sconces.every(s=>Math.abs(s.x-(room.x+room.w/2))>=2.5),'extra targets never occupy the central passage');
+  high.dispose();
+}
 console.log('Puzzle Cave chambers: manual instrument notes, plate-only score reveal, dual fire sconces, gate rising, one-shot solve and disposal PASS.');
