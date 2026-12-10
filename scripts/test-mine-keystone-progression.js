@@ -116,12 +116,77 @@ const mine = ctx.window.TownMine;
   assert.equal(sealed.message, 'The passage beyond remains sealed.');
   assert.equal(mine.makeKeystoneTerminalInteractable().onAction('obj_mine_terminal').message, 'The passage beyond remains sealed.');
 
-  // ── Ladder needs the tier opened, not just the floor reached ──────────
-  mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [1], unlockedMineTier: 2 });
-  const rows = await mine.ladderRows();
-  assert.equal(rows[1].reached, false, 'ladder 2 locked until tier 3 is opened');
-  mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [1], unlockedMineTier: 3 });
-  assert.equal((await mine.ladderRows())[1].reached, true);
+  // ── Ladder returns to the Great Door before its keystone is used ──────
+  for (let tier = 1; tier <= 9; tier++) {
+    const floor = tier * 10; // Expected chamber floor, including the sealed final door.
+    mine.restore({ deepestFloor: floor - 1, unlockedMineTier: tier });
+    assert.equal((await mine.ladderRows())[tier - 1].reached, false, 'one floor short is not enough');
+    mine.recordFloorReached(floor);
+    const rows = await mine.ladderRows();
+    assert.equal(rows[tier - 1].targetFloor, floor, 'shortcut targets its own Great Door floor');
+    assert.equal(rows[tier - 1].reached, true, 'reaching the chamber qualifies before opening the door');
+    assert.equal(config.ladderUpgrades[tier - 1].targetFloor, floor, 'authored destination agrees with chamber progression');
+    assert.equal(mine.canEnterFloor(floor + 1), false, 'ladder eligibility cannot unlock the next mine tier');
+    if (tier < 9) assert.equal(rows[tier].reached, false, 'the next extension is not yet eligible');
+  }
+  mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [1], unlockedMineTier: 2, townValue: 1 });
+  const restoredRows = await mine.ladderRows(); // Existing purchases keep their identities and become chamber shortcuts.
+  assert.equal(restoredRows[0].unlocked, true);
+  assert.equal(restoredRows[0].targetFloor, 10);
+  assert.equal(mine.getTownValue(), 1);
+  mine.restore({ deepestFloor: 90, unlockedMineTier: 2 });
+  assert.equal((await mine.ladderRows())[8].reached, false, 'inconsistent save depth cannot bypass mine access');
+
+  // ── Purchase atomicity, saved ownership, and actual ladder UI callbacks ──
+  const makeNode = () => ({
+    style: {}, children: [], listeners: {},
+    set innerHTML(value) { this.html = value; this.children.length = 0; },
+    get innerHTML() { return this.html; },
+    appendChild(child) { this.children.push(child); },
+    addEventListener(event, fn) { this.listeners[event] = fn; },
+  }); // Minimal DOM with real production button event handlers.
+  const slots = Object.fromEntries(['[data-summary]', '[data-shortcuts]', '[data-upgrades]'].map(key => [key, makeNode()]));
+  const panel = makeNode();
+  panel.querySelector = selector => slots[selector];
+  ctx.document = { getElementById: () => panel, createElement: makeNode };
+  for (let tier = 1; tier <= 9; tier++) {
+    const upgrade = config.ladderUpgrades[tier - 1]; // Exact material quote for this tier.
+    const bar = 'bar_' + config.ladderMetalKeys[tier - 1];
+    const previous = Array.from({ length: tier - 1 }, (_, i) => i + 1);
+    const stock = { gold: upgrade.gold, stone: upgrade.stone, woodLog: upgrade.wood, [bar]: upgrade.metalBars };
+    mine.init({ inventory: stock, woodItemKeys: ['woodLog'], save: () => saves++, travelToFloor: f => { travelled = f; } });
+    mine.restore({ deepestFloor: tier * 10, unlockedMineTier: tier, unlockedShortcutTiers: previous, townValue: tier - 1 });
+    const before = saves;
+    const outcomes = await Promise.all([mine.buildLadderTier(tier), mine.buildLadderTier(tier)]);
+    assert.equal(outcomes.filter(result => result.ok).length, 1, 'simultaneous requests may purchase a tier only once');
+    assert.deepEqual(Object.values(stock), [0, 0, 0, 0], 'resources are deducted once');
+    assert.equal(saves, before + 1, 'successful purchase saves once');
+    assert.equal(mine.getTownValue(), tier, 'town value rises exactly once');
+    assert.equal(mine.unlockedMineTier(), tier, 'purchase does not grant access to the next tier');
+    mine.restore(mine.serialize());
+    await mine.openLadderPanel();
+    const buttons = slots['[data-shortcuts]'].children;
+    assert.equal(buttons.length, tier + 1, 'all built destinations and Floor 1 appear');
+    const button = buttons.at(-1);
+    assert.equal(button.textContent, '🪜 Floor ' + tier * 10);
+    travelled = null;
+    button.listeners.click();
+    assert.equal(travelled, tier * 10, 'actual ladder callback travels to the chamber');
+    travelled = null;
+    button.listeners.click();
+    assert.equal(travelled, null, 'closed ladder cannot trigger duplicate travel');
+    await mine.openLadderPanel();
+    const staleButton = slots['[data-shortcuts]'].children.at(-1);
+    mine.restore({ deepestFloor: tier * 10, unlockedMineTier: tier, unlockedShortcutTiers: previous });
+    staleButton.listeners.click();
+    assert.equal(travelled, null, 'a stale button cannot use a shortcut absent from the restored world');
+  }
+  mine.restore({ deepestFloor: 20, unlockedMineTier: 2 });
+  await mine.openLadderPanel();
+  const blockedCard = slots['[data-upgrades]'].children[1];
+  assert.match(blockedCard.innerHTML, /build Tier 1 first/, 'reached but non-sequential extension explains its prerequisite');
+  assert.equal(blockedCard.children[0].disabled, true);
+  assert.equal((await mine.buildLadderTier(2)).ok, false, 'direct calls enforce the same prerequisite');
 
   // ── Ruin chest upgrade ore ────────────────────────────────────────────
   const src = read('docs/js/dev-random-ruin-dungeon-chests.js');
