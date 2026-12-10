@@ -5481,12 +5481,13 @@
       const creaturePlaneGroundOffset = window.CreatureGroundAnchor.planeOffset;
 
       function makeCreatureEntity(creatureKey, x, y, opts = {}) {
-        const originalDef = CREATURE_DB[creatureKey]; // Per-instance veteran tuning never mutates the species catalog.
-        const def = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
+        const originalDef = opts.def || CREATURE_DB[creatureKey]; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
+        const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
+        const def = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts) || veteranDef;
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
-        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, ...restOpts } = opts;
+        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
         const targetScene = optScene || window.GridTileAccessors.getActiveScene();
         const targetGrid  = optGrid  || window.GridTileAccessors.getActiveGrid();
         const gridCols = optCols || window.GridTileAccessors.getActiveCols();
@@ -5723,8 +5724,8 @@
           onAction(action) {
             if (action !== 'obj_loot_corpse') return { ok: false, message: 'Unknown action.' };
             const gained = window.LootRolling.rollLootPool(c.def.lootPool, { entity: c });
-            const lesson = window.AnimalAttackMastery?.rollLoot(c, rnd); // Found lessons belong to the actual defeated animal's attack family and rank.
-            if (lesson && ITEM_DEFS[lesson]) gained[lesson] = (gained[lesson] || 0) + 1;
+            const lessons = window.AnimalAttackMastery?.rollLootItems(c, rnd) || []; // Mother's lessons are sampled from the actual defeated animal's build.
+            for (const lesson of lessons) if (ITEM_DEFS[lesson]) gained[lesson] = (gained[lesson] || 0) + 1;
             const parts = [];
             Object.entries(gained).forEach(([key, qty]) => {
               const previousCount = Math.max(0, Number(inventory[key]) || 0); // The accepted amount, not the rolled amount, determines how many hides retain provenance.
@@ -16387,6 +16388,7 @@
                   scene: bScene, grid: bGrid, cols, rows,
                   areaId: mapId, homeX, homeY, state: 'idle',
                   isDenMother: true, genotype: denGenotype,
+                  wildlifeTier: window.WildlifeSpawn.getOrMakeDenDangerTier?.(mapId, motherFamily || motherKey, denGenotype),
                   visualSizeClass: residentSpecies === 'nelk' ? 'large' : null, // Wild Nelk remain large without altering their inheritable Size allele.
                 });
                 if (mother) hostileObjects.add(mother);
@@ -16468,6 +16470,7 @@
                 scene: bScene, grid: bGrid, cols, rows,
                 areaId: mapId, homeX: sx, homeY: sy, state: 'idle',
                 isDenMother: false, genotype: spawnGenotype,
+                ...(exteriorDenKey ? { wildlifeTier: window.WildlifeSpawn.getOrMakeDenDangerTier?.(mapId, spawnFamily || spawn.kind, spawnGenotype) } : {}),
                 ...(defOverride ? { def: defOverride } : {}),
               });
               if (creature) hostileObjects.add(creature);

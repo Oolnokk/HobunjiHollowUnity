@@ -32,8 +32,11 @@ const d={ITEM_DEFS:{},inventoryItems:[]};m.registerItems(d,w.CombatProgression.g
 assert(Object.keys(d.ITEM_DEFS).some(k=>k.startsWith('companionTrainingManual:')));
 assert.equal(m.rankFor({level:30}),5);
 const a={creatureKey:'wolf',def:{attacks:['pounce'],attackDamage:10},denKey:'a',isDenMother:true};
-m.configureWild(a,()=>.99);assert.equal(a._animalMasteryRank,4);
+m.configureWild(a,()=>.99);assert.equal(a._animalMasteryRank,1);
+assert.equal(m.rollLootItems(a,()=>.99).length,1,'low-tier mother drops its actual teachable mastery');
 assert.equal(a._animalMasteries.basic,undefined);
+const elite={...a,isDenMother:false,isHerdMother:true,wildlifeTier:7};m.configureWild(elite,()=>0);assert.equal(elite._animalMasteryRank,3);
+const eliteLoot=m.rollLootItems(elite,()=>.99);assert.equal(eliteLoot.length,3);assert.equal(new Set(eliteLoot).size,3);assert(eliteLoot.every(key=>key.endsWith(':learned')));
 const b={...a,veteran:{rank:4,seed:3},veteranMasteryCap:5};m.configureWild(b,()=>.99);assert.equal(b._animalMasteryRank,5);
 assert.equal(m.modifyHit(b,10,100,{attacker:b,animalAttackId:'pounce'}).amount,17.5);
 assert.equal(m.rollLoot(b,()=>.99).split(':')[2],'5');

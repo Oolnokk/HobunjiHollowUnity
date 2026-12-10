@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const w={CreatureGenetics:{SPECIES_ALIAS:{mother:'wolf'},sellValueFor:(g,k)=>{assert.equal(k,'wolf');return {tier:g.rarity};}}};
+vm.runInNewContext(fs.readFileSync('docs/js/enemy-tier-progression.js','utf8'),{window:w});
+const p=w.EnemyTierProgression;
+const rarities=['Common','Distinctive','Striking','Rare','Exceptional'];
+const levels=rarities.map(rarity=>p.wildlifeTier('mother',{rarity},0,()=>0,0));
+assert.deepEqual(levels,[0,1,3,5,7]);
+assert(p.wildlifeTier('wolf',{rarity:'Common'},0,()=>.5,12)>p.wildlifeTier('wolf',{rarity:'Common'},0,()=>.5,0));
+assert.equal(p.wildlifeMasteryCap(0,true),1);assert.equal(p.wildlifeMasteryCap(7,true),3);
+const def={maxHealth:40,maxStamina:30,attackDamage:12,guardChargeDamage:8,attackStaminaCost:10,lootPool:'wolf'};
+assert.equal(p.wildlifeDefinition(def,{wildlifeTier:0}),def);
+const strong=p.wildlifeDefinition(def,{wildlifeTier:7});assert(strong.maxHealth>40&&strong.attackDamage>12&&strong.guardChargeDamage>8);
+const mother=p.wildlifeDefinition(def,{wildlifeTier:0,isDenMother:true});assert.equal(mother.maxHealth,90);assert.equal(mother.maxStamina,59);
+const herd=p.wildlifeDefinition(def,{wildlifeTier:7,isHerdMother:true});assert(herd.maxHealth>mother.maxHealth&&herd.maxStamina>mother.maxStamina);
+assert.equal(p.wildlifeDefinition(def,{wildlifeTier:7,veteran:{rank:1}}),def);assert.equal(p.wildlifeDefinition(def,{wildlifeTier:7,isCompanion:true}),def);
+assert.equal(def.maxHealth,40);assert.equal(herd.lootPool,'wolf');
+console.log('wildlife family danger regression checks passed');

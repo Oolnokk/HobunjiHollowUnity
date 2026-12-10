@@ -70,5 +70,36 @@
     if (typeof global.MetalReinforcement?.multiplierAtRank !== 'function') return null;
     return global.MetalReinforcement.multiplierAtRank(reforgeRank(tier));
   }
-  global.EnemyTierProgression = Object.freeze({ MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
+  // Wildlife uses the same danger distribution as camps, with a bloodline rarity bias.
+  const WILDLIFE_RARITY_FLOORS = Object.freeze({ Common:0, Distinctive:1, Striking:3, Rare:5, Exceptional:7 }); // Matches the existing hide/animal rarity labels.
+  const CAPTAIN_RANK_CURVE = Object.freeze([1.28,1.27,1.26,1.245,1.23,1.215,1.2,1.18]); // Mirrors the authored bandit captain stat curve; no random weapon is needed.
+  function wildlifeTier(kind, genotype, geographicTier, random = Math.random, townValue) {
+    const genetics = global.CreatureGenetics; // Reuse the same rarity as butchered hides, including species aliases.
+    const family = genetics?.SPECIES_ALIAS?.[kind] || kind;
+    const rarity = genotype ? genetics?.sellValueFor?.(genotype, family)?.tier : 'Common';
+    const floor = WILDLIFE_RARITY_FLOORS[rarity] ?? 0;
+    return clampTier(Math.max(floor, rollDangerTier(geographicTier, random, townValue) + Math.floor((floor + 1) / 2)));
+  }
+  function wildlifeMasteryCap(tier, mother) {
+    return mother ? Math.min(3, 1 + progressionStep(tier)) : Math.min(3, progressionStep(tier));
+  }
+  function wildlifeDefinition(def, opts) {
+    if (!def || opts?.veteran || opts?.isCompanion || opts?.stableRole || !Number.isFinite(opts?.wildlifeTier)) return def;
+    const tier = clampTier(opts.wildlifeTier);
+    const mother = !!(opts.isDenMother || opts.isHerdMother);
+    if (!mother && tier === 0) return def;
+    const captain = CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06); // Captain-equivalent HP and stamina, independent of its random weapon.
+    const result = { ...def }; // Never modify the species catalog or an unrelated animal.
+    result.maxHealth = Math.max(1, Math.round(mother ? 70 * captain : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
+    result.maxStamina = Math.max(1, Math.round(mother ? 46 * captain : (Number(def.maxStamina) || 1) * (1 + tier * .06)), Math.ceil((Number(def.attackStaminaCost) || 0) * 2));
+    const grade = global.MetalReinforcement?.multiplierAtRank?.(reforgeRank(tier)); // Captain-grade offensive progression when the shared metal curve is available.
+    const baseGrade = global.MetalReinforcement?.multiplierAtRank?.(0);
+    const power = mother ? Math.max(1 + tier * .08, Number.isFinite(grade) && baseGrade > 0 ? grade / baseGrade : 1) : 1 + tier * .08;
+    for (const key of Object.keys(def)) {
+      if (/damage$/i.test(key) && typeof def[key] === 'number' && Number.isFinite(def[key]) && def[key] > 0) result[key] = Math.max(1, Math.round(def[key] * power));
+    }
+    if (mother && Number.isFinite(def.attackDamage) && def.attackDamage > 0) result.attackDamage = Math.max(result.attackDamage, Math.round(17 * captain * (1 + Math.min(5,2 + progressionStep(tier)) * .06) * (Number.isFinite(grade) ? grade : 1)));
+    return result;
+  }
+  global.EnemyTierProgression = Object.freeze({ wildlifeTier, wildlifeMasteryCap, wildlifeDefinition, WILDLIFE_RARITY_FLOORS, MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
 })(window);

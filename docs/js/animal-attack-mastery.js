@@ -11,7 +11,7 @@
     ['frostbittenStamina', .65, 'Freezing secretion'], ['burningHealth', .42, 'Scalding secretion'],
   ].map(([id,power,label])=>({effectId:'bio_'+id,label,desc:'Adds '+id.replace(/([A-Z])/g,' $1').toLowerCase()+' buildup on contact.',afflictions:{[id]:power}})); // Existing ResourceSystem statuses, no new magical affliction registry.
   function typeFor(kind,id,def={}) {
-    const species = String(kind || '').toLowerCase(); // Use the same species identity for Stable entries and live attacks.
+    const species = String(window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind || '').toLowerCase(); // Mother variants use their real species' damage family.
     if (id === 'guardCharge' && (species === 'dabinggi-hound' || species === 'pingdort')) return 'biological';
     if (id === 'flyingCompanionDive' && species === 'pingdort') return 'biological';
     if (id === 'guardCharge' || id === 'pounce') {
@@ -77,14 +77,17 @@
     return [...ids];
   }
   function configureWild(actor,random=Math.random){
-    if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole))return;
+    if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole&&!Number.isFinite(actor.wildlifeTier)))return;
     const town=Number(window.TownMine?.getTownValue?.()||0);
-    const cap=actor.veteranMasteryCap|| (actor.isDenMother?4:Math.min(3,Math.floor(town/3)));
+    const mother=!!(actor.isDenMother||actor.isHerdMother)&&!actor.veteran;
+    const tier=Number.isFinite(actor.wildlifeTier)?actor.wildlifeTier:0;
+    const cap=actor.veteranMasteryCap||(mother?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,true)??Math.min(3,1+Math.floor(tier/2))):Number.isFinite(actor.wildlifeTier)?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,false)??Math.min(3,Math.floor(tier/2))):Math.min(3,Math.floor(town/3)));
     if(!cap)return;
     const choices={}; // Roll once at spawn; never reroll while attacking.
     for(const id of attackIds(actor)){
       const type=typeFor(actor.creatureKey,id,actor.def),build={};
-      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);if(options.length)build[rank]=options[Math.floor(random()*options.length)]?.effectId;}
+      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const learnable=mother?options.filter(o=>validLesson(lessonType(type),rank,o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers use teachable effects when available, so their actual build can reward a lesson.
+        if(pool.length)build[rank]=pool[Math.floor(random()*pool.length)]?.effectId;}
       choices[id]=build;
     }
     actor._animalMasteries=choices;actor._animalMasteryRank=cap;
@@ -96,6 +99,25 @@
     const rank=actor.veteran||actor.isDenMother?cap:1+Math.floor(random()*cap),options=lessonOptions(type,rank);
     const option=options[Math.floor(random()*options.length)];
     return option?itemKey(type,rank,option.effectId):null;
+  }
+  function rollLootItems(actor,random=Math.random){
+    if(!actor||actor.isCompanion)return [];
+    if(actor.veteran||(!actor.isDenMother&&!actor.isHerdMother)){
+      const item=rollLoot(actor,random); // Existing ordinary/veteran loot behavior is unchanged.
+      return item?[item]:[];
+    }
+    const candidates=new Set(); // Only distinct, registered lesson identities from the defeated mother's own build.
+    for(const id of attackIds(actor)){
+      const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
+      for(let rank=1;rank<=Math.min(3,actor._animalMasteryRank||0);rank++){
+        const effectId=build[rank];
+        if(effectId&&validLesson(lessonType(type),rank,effectId)&&row(type,id,rank).some(o=>o.effectId===effectId))candidates.add(itemKey(type,rank,effectId));
+      }
+    }
+    const pool=[...candidates],drops=[];
+    const count=Math.min(pool.length,1+Math.floor(random()*3)); // No duplicates or unrelated fallback rewards.
+    for(let i=0;i<count;i++)drops.push(pool.splice(Math.floor(random()*pool.length),1)[0]);
+    return drops;
   }
   const cache=new WeakMap(); // Rebuild only when the chosen attack or saved build changes.
   const empty={stats:{},afflictions:{},quick:{},debuffs:[],instant:[]};
@@ -205,5 +227,5 @@
     panel.append(box);
     return box;
   }
-  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
+  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
 })();
