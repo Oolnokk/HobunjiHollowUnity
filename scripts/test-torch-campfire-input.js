@@ -421,6 +421,9 @@ camp.endInteractionHold('touch-arch:50',true);
   liveCamp.endInteractionHold('controller:Button14',true);
   assert.equal(cooked,4,'cancellation never commits Cook');
   assert.equal(liveArc.entryControllerStick(),null,'cancellation clears the captured hand');
+  open('controller:RightStickLeft');
+  assert.equal(liveArc.entryControllerStick(),'left','a right-stick-direction opener must never browse itself');
+  liveCamp.endInteractionHold('controller:RightStickLeft',true);
   assert.equal(liveCamp.beginInteractionHold('controller:Button2'),true);
   liveArc.openEntries('unrelated',[{id:'cancel',icon:'×',label:'Cancel',initial:true}]);
   for(const [id,timeout] of [...pending]){pending.delete(id);timeout.fn();}
