@@ -29136,10 +29136,6 @@
         if(window.DevRandomRuinSimplePuzzles?.getRidingRope?.()===ride)return window.DevRandomRuinSimplePuzzles.setRiderBrake(ride,held,canceled);
         return window.HangingRopes?.setRiderBrake?.(ride,held,canceled)===true;
       }
-      function releaseRopeControl(ride) {
-        if(ridingRopeControl()!==ride)return false;
-        return window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.() || window.HangingRopes?.releaseActiveRope?.() || false;
-      }
       function computeActionButtons(context = null) {
         const _cabStart = performance.now();
         try {
@@ -29824,11 +29820,11 @@
           // unconditional textContent write queues childList mutations that wake
           // every action-arch MutationObserver (arch-button-labels, action-arch-icons...).
           const fishingCancel = !!window.Fishing?.state?.active; // Fishing owns Dodge regardless of nearby climb context.
-          const dodgeIcon = fishingCancel ? '🏳️' : '💨', dodgeLabel = fishingCancel ? 'Exit fishing' : 'Dodge';
+          const dodgeIcon = fishingCancel ? '🏳️' : ropeRide ? '↗' : '💨', dodgeLabel = fishingCancel ? 'Exit fishing' : ropeRide ? 'Jump Off Rope' : 'Dodge';
           if (icon && icon.textContent !== dodgeIcon) icon.textContent = dodgeIcon;
           if (label && label.textContent !== dodgeLabel) label.textContent = dodgeLabel;
         }
-        if (jumpBtn) { // Jump/Climb owns the climb prompt now; Dodge always says Dodge.
+        if (jumpBtn) { // Jump/Climb owns the climb prompt; Dodge advertises rope dismount independently.
           const icon = jumpBtn.querySelector('.abt-icon'), label = jumpBtn.querySelector('.abt-label');
           const jumpIcon = climbBtn ? climbBtn.icon : '🧗', jumpLabel = climbBtn ? climbBtn.label : 'Jump';
           if (icon && icon.textContent !== jumpIcon) icon.textContent = jumpIcon;
@@ -31144,7 +31140,7 @@
         if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
         if(heldOverflowSelection)return ()=>true; // Other devices cannot execute an action beneath the held wheel.
         const ropeRide=ridingRopeControl(); // Capture the original ride before any default or selector input is evaluated.
-        if(ropeRide && /^action[1-8]$/.test(actionId||''))return window.GameplayInputRouter.createRopeControlExecutor(ropeRide,ridingRopeControl,ropeButtonForAction,setRopeControlBrake,releaseRopeControl);
+        if(ropeRide && /^action[1-8]$/.test(actionId||''))return window.GameplayInputRouter.createRopeControlExecutor(ropeRide,ridingRopeControl,ropeButtonForAction,setRopeControlBrake);
         if(!/^action[1-8]$/.test(actionId || ''))return executePhysicalGameplayAction; // Non-slot inputs do not need seated/provider lookup.
         if(actionId==='action3'){
           const button=sitInteraction?seatedButtonForAction(actionId):computeActionButtons().find(b=>b.controlState&&b.inputAction===actionId);
