@@ -49,7 +49,11 @@ const api=win.CloudForestFog,canvas={width:500,height:500,style:{visibility:''}}
   assert(p.isGhoulMineArea(ghoul));
   assert(!p.isGhoulMineArea(shallow));
   assert(!p.isGhoulMineArea('map_i_town_mine_safe'));
-  assert(!p.isGhoulMineArea('map_i_town_mine_f_081'));
+  assert(p.isGhoulMineArea('map_i_town_mine_f_060'));
+  for (const floor of [1, 10, 61, 70, 71, 80, 81, 90, 91, 100, 101]) {
+    assert(!p.isGhoulMineArea('map_i_town_mine_f_'+String(floor).padStart(3,'0')), 'out-of-band floor '+floor);
+  }
+  assert(!p.isGhoulMineArea('map_i_town_mine_f_invalid'));
   assert(!p.isGhoulMineArea('map_i_den_test'));
   [3.85,3.85,10.3125].forEach((v,i)=>close(p.ghoulMineMistRadius(i),v));
   [.28,.52,.73].forEach((v,i)=>close(p.ghoulMineMistOpacity(i),v));
@@ -59,6 +63,22 @@ const api=win.CloudForestFog,canvas={width:500,height:500,style:{visibility:''}}
   close(p.carriedLanternRadiusScale(shallow)*2.4,2.4);
   close(p.carriedLanternRadiusScale('map_i_town_mine_f_081')*2.4,2);
   close(p.undergroundLightingForArea(shallow).a,.8);
+  // Live global sliders and independent Kanthic settings must use the actual clamped endpoint values.
+  api.setLayerRadius(0,8);api.setLayerOpacity(0,.28);
+  close(p.ghoulMineMistRadius(0),(8+7.4)/2);
+  close(p.ghoulMineMistOpacity(0),(.28+.84)/2);
+  api.setLayerOpacity(0,.9);
+  close(p.ghoulMineMistOpacity(0),(.9+1)/2);
+  api.setDungeonMistProfile('kanthic',{opacity:[.2,.4,.6],h:0,s:1,v:1});
+  close(p.ghoulMineMistOpacity(0),(.9+.2)/2);
+  close(p.ghoulMineMistOpacity(1),(.26+.4)/2);
+  close(p.ghoulMineMistOpacity(2),(.46+.6)/2);
+  const tinted=p.undergroundLightingForArea(ghoul);
+  assert.equal(tinted.r,130);assert.equal(tinted.g,4);assert.equal(tinted.b,11.5);
+  assert.equal(p.undergroundLightingForArea(ghoul),tinted,'compiled overlay reused');
+  api.resetDungeonMistProfile('kanthic');api.setLayerRadius(0,4);api.setLayerOpacity(0,.14);
+  close(p.ghoulMineMistRadius(0),3.85);close(p.ghoulMineMistOpacity(0),.28);
+  assert.equal(p.undergroundLightingForArea(ghoul).r,2.5);
   win.UndergroundEnvironment=null;
 }
 const deps={lctx:{canvas},getCurrentArea:()=>area,getPlayerWorldY:()=>0,getSceneTransAlpha:()=>fade};

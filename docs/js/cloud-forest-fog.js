@@ -385,7 +385,7 @@
     return { ...base, a: clamp01(base.a + currentLunarDarknessAddition()) };
   }
 
-  function updateFogLighting(activeScene, light = getFullDayLighting()) {
+  function updateFogLighting(activeScene, light = getFullDayLighting(), midpointHex = null) {
     if (!fogDayColor || !fogTimeColor || !fogResultColor) return;
     fogTimeColor.setRGB(clamp01(light.r / 255), clamp01(light.g / 255), clamp01(light.b / 255));
 
@@ -397,6 +397,7 @@
     const timeTintAmount = cloudTuning.dayTintAmount
       + nightStrength * (cloudTuning.nightTintAmount - cloudTuning.dayTintAmount);
     fogResultColor.copy(fogDayColor).lerp(fogTimeColor, clamp01(timeTintAmount));
+    if (midpointHex !== null) fogResultColor.lerp(fogTimeColor.setHex(midpointHex), .5); // Blend the actual rendered ordinary cave tint, not its pre-tint RGB inputs.
 
     for (const layer of layers) layer.material.color.copy(fogResultColor);
     if (activeScene?.fog?.color) activeScene.fog.color.copy(fogResultColor);
@@ -517,7 +518,7 @@
         if (activeScene?.background?.isColor) activeScene.background.setHex(dungeonProfile.hex);
       }
     } else {
-      updateFogLighting(activeScene, undergroundLightingForArea(currentArea));
+      updateFogLighting(activeScene, ghoulMineMist ? UNDERGROUND_NIGHT_LIGHTING : undergroundLightingForArea(currentArea), ghoulMineMist ? dungeonMistProfile('kanthic').hex : null);
     }
 
     if (!group.visible) return; // Clear calm weather submits no mist meshes or outline redraw.
@@ -612,13 +613,23 @@
   function isGhoulMineArea(area) {
     const id = String(area || '').toLowerCase();
     const floor = window.UndergroundEnvironment?.mineFloorOf?.(id) ?? (id.startsWith('map_i_town_mine_f_') ? Number(id.slice('map_i_town_mine_f_'.length)) : null);
-    return Number.isInteger(floor) && floor >= 11 && !planarTradition(id); // Same non-planar encounter bands that plan ghoul spawns.
+    return Number.isInteger(floor) && floor >= 11 && floor <= 60; // Actual accessible ghoul bands; planar floors and sealed Adamaercium remain unchanged.
   }
 
-  const GHOUL_MINE_FOG_LIGHTING = Object.freeze({
-    r: UNDERGROUND_NIGHT_LIGHTING.r / 2, g: UNDERGROUND_NIGHT_LIGHTING.g / 2, b: UNDERGROUND_NIGHT_LIGHTING.b / 2,
-    a: (UNDERGROUND_NIGHT_LIGHTING.a + KANTHIC_STANDARD_DARKNESS_ALPHA) / 2,
-  }); // Midpoint between the actual mist-backed mine overlay and default black Kanthic overlay.
+  let ghoulMineOverlayProfile = null, ghoulMineOverlay = null; // Cached by compiled Kanthic profile identity, reused by the screen overlay and diagnostics.
+  function ghoulMineFogLighting() {
+    const profile = dungeonMistProfile('kanthic'); // Honors developer tint overrides as well as default black.
+    if (profile !== ghoulMineOverlayProfile) {
+      ghoulMineOverlayProfile = profile;
+      ghoulMineOverlay = Object.freeze({
+        r: (UNDERGROUND_NIGHT_LIGHTING.r + profile.rgb[0]) / 2,
+        g: (UNDERGROUND_NIGHT_LIGHTING.g + profile.rgb[1]) / 2,
+        b: (UNDERGROUND_NIGHT_LIGHTING.b + profile.rgb[2]) / 2,
+        a: (UNDERGROUND_NIGHT_LIGHTING.a + KANTHIC_STANDARD_DARKNESS_ALPHA * profile.overlay) / 2,
+      });
+    }
+    return ghoulMineOverlay;
+  }
   function carriedLanternRadiusScale(area, tradition = planarTradition(area)) {
     return tradition === 'kanthic' ? KANTHIC_LANTERN_RADIUS_SCALE : isGhoulMineArea(area) ? (1 + KANTHIC_LANTERN_RADIUS_SCALE) / 2 : 1;
   }
@@ -634,7 +645,7 @@
   }
 
   function undergroundLightingForArea(area) {
-    return isGhoulMineArea(area) ? GHOUL_MINE_FOG_LIGHTING : isTzatzulNestArea(area) ? TZATZUL_NEST_LIGHTING : UNDERGROUND_NIGHT_LIGHTING; // Shared by physical cave mist and the overlaid nighttime tint.
+    return isGhoulMineArea(area) ? ghoulMineFogLighting() : isTzatzulNestArea(area) ? TZATZUL_NEST_LIGHTING : UNDERGROUND_NIGHT_LIGHTING; // Shared by physical cave mist and the overlaid nighttime tint.
   }
 
   function enclosedDarknessOverlayAlpha(area) {
@@ -2333,7 +2344,7 @@
         fogColor: fogResultColor ? `#${fogResultColor.getHexString()}` : null,
         skydomeSuppressed: !!isNoSkyArea(debugArea),
         undergroundLanternArea: isUndergroundLanternArea(debugArea),
-        latestChange: 'Ghoul mine fog and carried light use the midpoint to Kanthic ruins; ordinary ghoul portraits use the shared fake-light overlay.',
+        latestChange: 'Ghoul mine fog and carried light use live midpoints to Kanthic ruins; shared unlit ghoul portraits receive the fake-light overlay.',
         dungeonMistEnabled,
         dungeonMistActive:isDungeonMistActive(),
         dungeonMistProfile: debugArea==='map_i_dev_random_ruin'?dungeonMistSnapshot(activeRuinTradition()):null,
@@ -2344,7 +2355,7 @@
         kanthicFirelight: { ...ruinFireMaskStats, ...(window.RuinMultifloorV50Style?.lightDebug?.()||{}) }, // Both emitted/visible mask counts and actual ignited brazier counts are readable without devtools.
         interiorLightRadiusMultiplier: INTERIOR_LIGHT_RADIUS_MULTIPLIER,
         interiorLightFalloff: 'ease-out',
-        ghoulMineMidpoint: isGhoulMineArea(debugArea) ? { lanternRadiusTiles: tuning.lantern.radiusTiles * carriedLanternRadiusScale(debugArea), mistOverlayAlpha: GHOUL_MINE_FOG_LIGHTING.a, fallbackOverlayAlpha: enclosedDarknessOverlayAlpha(debugArea) } : null, // Phone-readable effective ghoul mine lighting.
+        ghoulMineMidpoint: isGhoulMineArea(debugArea) ? { lanternRadiusTiles: tuning.lantern.radiusTiles * carriedLanternRadiusScale(debugArea), mistOverlayAlpha: ghoulMineFogLighting().a, fallbackOverlayAlpha: enclosedDarknessOverlayAlpha(debugArea) } : null, // Phone-readable effective ghoul mine lighting.
         undergroundDarknessKind: enclosedDarknessKind(debugArea),
         undergroundDarknessOverlayAlpha: enclosedDarknessOverlayAlpha(debugArea),
         undergroundFogLighting: { ...undergroundLightingForArea(debugArea) }, // Mobile Pixel Probe distinguishes the more legible Tzatzul nest fog from ordinary den darkness.

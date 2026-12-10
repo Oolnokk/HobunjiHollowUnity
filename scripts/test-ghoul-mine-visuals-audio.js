@@ -31,6 +31,12 @@ assert.doesNotMatch(game, /speciesId: 'ghoul'[^\n]*s: -0\.82/, 'old paper-white 
 assert.match(npcPreview, /appearance\.randomSeed \|\| `npc-json:/, 'NPC portrait builder accepts non-visible deterministic appearance seeds');
 assert.doesNotMatch(bandit, /makeGhoulAvatarMineLit|hobunjiMineLitGhoul|mineLitGhoul/, 'Ghouls retain canonical avatar materials rather than receiving real-light Lambert conversion');
 assert.doesNotMatch(bandit, /hobunjiPantsLitNormals\s*=\s*true/, 'Ghouls no longer request unnecessary animated garment normals');
-assert.match(bandit, /Ghouls retain the shared unlit portrait and garment materials/, 'the shared avatar material path is intentional');
+const pngAvatar = fs.readFileSync('docs/js/png-plane-avatar.js', 'utf8'); // Canonical portrait material owner.
+const pantsRenderer = fs.readFileSync('docs/js/pants-garment-renderer.js', 'utf8'); // Canonical garment material owner.
+assert.match(bandit, /window\.PNGPlaneAvatar\.buildSinglePlaneAvatarModel\(/, 'Ghoul spawn uses the same PNG avatar builder as other humanoids');
+assert.match(bandit, /window\.PantsGarmentRenderer\.attachToLegs\(/, 'Ghoul garments use the shared deformable renderer');
+assert.match(pngAvatar, /spritePngSurface\.makeMaterial\(THREE, texture, debugName\)/, 'Portrait uses the canonical sprite surface');
+assert.match(pngAvatar, /new THREE\.MeshBasicMaterial\(/, 'Portrait fallback is also unlit');
+assert.match(pantsRenderer, /new THREE\.MeshBasicMaterial\(/, 'Pants fallback is unlit as well');
 
 console.log('Ghoul mine visual/audio tests passed');
