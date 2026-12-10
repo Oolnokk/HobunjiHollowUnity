@@ -69,7 +69,13 @@ for (const pool of pools) {
   for (const [c, r] of pool.tiles) assert(colorFloor.has(c + ',' + r), pool.id + ' pool tiles must lie inside the authored cave footprint');
 }
 const altar = colorPools.objects.find(object => object.id === 'color_pools_altar');
-assert(altar && altar.col === 7 && altar.row === 7, 'Color Pools altar remains authored at the room center');
+assert(altar && altar.col === 5 && altar.row === 5, 'Color Pools altar remains authored at the compact room center');
+assert(Object.keys(colorPools.tiles).length < Object.keys(banubu.tiles).length, 'Color Pools uses a smaller painted footprint');
+assert.deepStrictEqual(colorPools.cavern.generation, banubu.cavern.generation, 'Both caves share proven carve clearance and resolution');
+const basins = pools.map(pool => colorPools.objects.find(o => o.id === pool.objectId));
+assert(basins.every(o => o && o.kind === 'furniture' && o.w === 2 && o.h === 2));
+assert(basins[0].col+2 <= altar.col && basins[1].row+2 <= altar.row && basins[2].col > altar.col);
+assert(basins.every((o,i) => pools[i].tiles.every(([c,r]) => c>=o.col && c<o.col+2 && r>=o.row && r<o.row+2)));
 
 // Fast integration test: mock only the expensive SDF call and exercise the real
 // locale -> building-map synthesis, proving authored footprint/connectors survive.
@@ -136,6 +142,23 @@ assert.strictEqual(obstructed.exits, basement.exits, 'rock blocking never replac
 context.CavernSculptor.carveFootprintCavern = normalFootprintCarver;
 const builtColorPools = context.CavernGenerator.synthesizeLocaleCavernMapData(colorPools); // Run only after Banubu carve-call assertions so the second synthesis cannot overwrite that fixture.
 assert.strictEqual(builtColorPools.mesh.surfaceMaterial, 'farm-cliff', 'Color Pools synthesized shell carries Banubu-compatible farm-cliff metadata into the shared renderer');
+assert.strictEqual(builtColorPools.furniture.length,4);
+assert(builtColorPools.furniture.every(f => f.groundContact === true), 'all four fixtures preserve explicit ground contact');
+{
+  // Directly exercise the production correction against uneven floor samples
+  // and a mesh whose origin is above its actual bottom.
+  const contactWindow={THREE:{},InteriorFurnitureGrid:{occupiedTiles:()=>[[2,5],[3,5],[2,6],[3,6]]}};
+  vm.runInNewContext(read('docs/js/interior-scene-builder.js'),{window:contactWindow});
+  const three={Box3:class {setFromObject(model){this.min={y:model.position.y-.2};return this;}}};
+  const model={position:{y:.4},updateMatrixWorld(){}};
+  const mapData={floorSurfaceByTile:{'2,5':.024,'3,5':.021,'2,6':.023,'3,6':.022}};
+  const report=contactWindow.InteriorSceneBuilder.seatCavernFurniture(three,model,{groundContact:true},mapData);
+  assert(Math.abs(model.position.y-.215)<1e-10);
+  assert(Math.abs(report.bottomY-.015)<1e-10 && report.tilesSampled===4);
+  assert(report.bottomY<report.floorMinY && report.floorMaxY-report.bottomY<.01);
+  assert.equal(contactWindow.InteriorSceneBuilder.seatCavernFurniture(three,model,{},mapData),null,'ordinary furniture is not moved');
+  assert.equal(contactWindow.InteriorSceneBuilder.seatCavernFurniture(three,model,{groundContact:true,wallAttachment:{}},mapData),null,'wall-mounted pieces are not moved');
+}
 assert.strictEqual(built.keyGatedDoors[0].requiresKeyItem, 'color_pools_key');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(built.entrySpots.color_pools_door)), { col: 6, row: 1, side: 'north' });
 assert(built.npcStations.some(station => station.id === 'station_banubu_cave_sleep' && station.pose === 'lie'));

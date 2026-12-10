@@ -206,9 +206,9 @@
   }
 
   function stickForOpener(code) {
-    // Standard face buttons and Start/Menu occupy the right thumb. Accept the
-    // raw binding or the physical controller:ButtonN source from gameplay.
-    return /^(?:controller:)?Button(?:[0-3]|9)$/.test(code || '') ? 'left' : 'right';
+    // Face buttons, Start/Menu and right-stick presses/directions occupy the right thumb.
+    // Shoulder/trigger controls retain their established right-stick navigation convention.
+    return /^(?:controller:)?(?:Button(?:[0-3]|9|11)|RightStick(?:Left|Right|Up|Down))$/.test(code || '') ? 'left' : 'right';
   }
 
   function selectedHorizontalDirection(pad) {
@@ -353,7 +353,10 @@
 
     // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
     // Pending taps still belong to gameplay; held wheels own only their own selection mode.
-    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'){if(state.pendingAction)endRoutedSelection(false,'overflow wheel opened');return;}
+    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'||window._desktopSelectionArc?.entryControllerStick?.()){
+      if(state.pendingAction)endRoutedSelection(false,'world wheel opened');
+      return; // A second controller selector must never steal an already opened held world wheel.
+    }
     const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
     const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
     if (actualOwner !== expectedOwner) {

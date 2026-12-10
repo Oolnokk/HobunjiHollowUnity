@@ -204,7 +204,7 @@
         base.knockbackPxS * step.knockbackMul, { abilityId: 'torch_swing', tag: 'blunt', attacker: player });
       if (landed === false) continue;
       hits++;
-      api.playWeaponHitSfx?.('blunt', target.x, target.y, area);
+      api.playWeaponHitSfx?.('blunt', target.x, target.y, area, undefined, 'medium', false, target);
     }
     lastStrike = { area, source, hits, rangeTiles: cone.rangePx / api.TILE, halfConeDeg: cone.halfConeRad * 180 / Math.PI };
     lastEvent = source ? 'lit from ' + source : 'torch strike: ' + hits + ' creature hits';

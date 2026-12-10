@@ -315,7 +315,7 @@
 
     // Action buttons → key prompts: first = [Space/E], second = [Q]
     btns.forEach((b, idx) => {
-      const keyLabel = b.navigationAction ? window.ActionPromptUI?.actionPromptGlyph?.('enterTravel', null, 'desktop') : idx === 0 ? 'E' : idx === 1 ? 'Q' : `F${idx}`;
+      const keyLabel = b.navigationAction || b.controlState==='rope' ? window.ActionPromptUI?.actionPromptGlyph?.(b.navigationAction?'enterTravel':b.inputAction, null, 'desktop') : idx === 0 ? 'E' : idx === 1 ? 'Q' : `F${idx}`; // Rope brake uses the real remapped Action 2 binding.
       const blocked  = !b.allowed;
       parts.push(
         `<div class="kh-group">` +

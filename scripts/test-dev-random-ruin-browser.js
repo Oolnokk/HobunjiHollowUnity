@@ -226,24 +226,53 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
     const result={steps:[],ready:nest().ready,expectedReady:brood.babiesRemaining};
     try{
+      if(!Array.isArray(brood.broodRoutes)||brood.broodRoutes.length!==2)return {missingRoute:true,brood};
       for(let i=0;i<pushes.length;i++){
         const push=pushes[i],block=push.object,position=()=>block.getWorldPosition(new THREE.Vector3());
-        const before=position(),direction=Math.sign(brood.nestPosition.z-before.z);
-        const expected=brood.floorY+[.82,1.64][i];
-        api.setPlayerWorldPoint({x:before.x,z:before.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
+        const expected=brood.floorY+[.82,1.64][i],route=brood.broodRoutes[i]; // Actual generated course, including lateral moves.
+        let pushCount=0,expectedCount=0,allPushed=true,allFinished=true,allApproaches=true,allDistances=true;
+        for(const waypoint of route){
+          let before=position();
+          const dx=waypoint.x-before.x,dz=waypoint.z-before.z;
+          if(Math.abs(dx)>.01&&Math.abs(dz)>.01){allPushed=false;break;}
+          const sx=Math.abs(dx)>.01?Math.sign(dx):0,sz=Math.abs(dz)>.01?Math.sign(dz):0;
+          const steps=Math.round((Math.abs(dx)+Math.abs(dz))/.5);
+          expectedCount+=steps;
+          for(let j=0;j<steps;j++){
+            before=position();
+            const stance={x:before.x-sx*.72,z:before.z-sz*.72,y:brood.floorY};
+            api.setPlayerWorldPoint(stance,{grounded:true,snapCamera:false});
+            allApproaches&&=Math.hypot(player.x/tile-stance.x,player.y/tile-stance.z)<.06;
+            const started=push.onPress()===true;
+            allPushed&&=started;
+            if(!started)break;
+            pushCount++;
+            for(let n=0;n<80&&api.isSlidingPushBlock(block);n++)await frame();
+            const after=position();
+            allFinished&&=!api.isSlidingPushBlock(block);
+            allDistances&&=Math.hypot(after.x-before.x-sx*.5,after.z-before.z-sz*.5)<.05;
+          }
+          if(!allPushed)break;
+        }
+        const after=position(),goal=route.at(-1),direction=Math.sign(brood.nestPosition.z-after.z);
+        if(i===0){
+          const bounds=block.userData.broodPushBounds;
+          const outward=Math.abs(after.x-bounds.minX)<.01?-1:1; // The assembled short stone lies at the lateral safety margin.
+          const stance={x:after.x-outward*.72,z:after.z,y:brood.floorY};
+          api.setPlayerWorldPoint(stance,{grounded:true,snapCamera:false});
+          result.wallPushDenied=Math.hypot(player.x/tile-stance.x,player.y/tile-stance.z)<.06
+            &&push.onPress()===false&&!api.isSlidingPushBlock(block)&&Math.abs(position().x-after.x)<.01;
+        }
+        api.setPlayerWorldPoint({x:after.x,z:after.z-direction*.72,y:brood.floorY},{grounded:true,snapCamera:false});
         const belowDenied=!nest().available;
-        const pushStarted=push.onPress()===true;
-        for(let n=0;n<80&&api.isSlidingPushBlock(block);n++)await frame();
-        const after=position(),finished=!api.isSlidingPushBlock(block);
-        api.setPlayerWorldPoint({x:after.x,z:after.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
         player.angle=Math.atan2(direction,0);
         const ledge=window.ClimbSystem.getWorldClimbTarget?.()?.ledge;
         const noClimb=!ledge||Math.abs(ledge.topY-expected)>.08;
         const support=window.DynamicSurfaces.sampleSupport(after.x,after.z,{minY:expected-.04,maxY:expected+.04});
         api.setPlayerWorldPoint({x:after.x,z:after.z,y:expected},{grounded:true,snapCamera:false});
         await frame();await frame();
-        result.steps.push({registered:brood.broodBlocks[i]?.registered,belowDenied,pushStarted,finished,
-          pushDistance:(after.z-before.z)*direction,noClimb,surfaceNoClimb:support?.record?.noClimb===true,
+        result.steps.push({registered:brood.broodBlocks[i]?.registered,belowDenied,pushCount,expectedCount,allPushed,allFinished,allApproaches,allDistances,
+          goalReached:Math.hypot(after.x-goal.x,after.z-goal.z)<.05,noClimb,surfaceNoClimb:support?.record?.noClimb===true,
           blockSupport:api.getPlayerGroundSupportY(),expected,blockDenied:!nest().available});
       }
       api.setPlayerWorldPoint(brood.nestPosition,{grounded:true,snapCamera:false});
@@ -257,11 +286,11 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       player.angle=original.angle;
     }
   });
-  assert(broodAccess.steps?.length===2&&broodAccess.ready===broodAccess.expectedReady&&broodAccess.steps.every(s=>
-    s.registered&&s.belowDenied&&s.pushStarted&&s.finished&&Math.abs(s.pushDistance-.5)<.05&&s.noClimb&&s.surfaceNoClimb
+  assert(broodAccess.wallPushDenied&&broodAccess.steps?.length===2&&broodAccess.ready===broodAccess.expectedReady&&broodAccess.steps.every(s=>
+    s.registered&&s.belowDenied&&s.allPushed&&s.allFinished&&s.allApproaches&&s.allDistances&&s.goalReached&&s.pushCount===s.expectedCount&&s.noClimb&&s.surfaceNoClimb
     &&Math.abs(s.blockSupport-s.expected)<.08&&s.blockDenied)
     &&Math.abs(broodAccess.shelfSupport-broodAccess.expectedShelf)<.08&&broodAccess.shelfAvailable,
-    'both real brood blocks slide, reject mantle, support feet and enforce grounded nest access: '+JSON.stringify(broodAccess));
+    'both real brood blocks complete every generated push, reject mantle, support feet and enforce grounded nest access: '+JSON.stringify(broodAccess));
   console.log('[Skeeri brood access passed]',JSON.stringify(broodAccess));
 
 
@@ -830,7 +859,56 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     assert.equal(active.wallRender.visibleActivatorSources, active.wallRender.sourceActivatorMeshes, JSON.stringify(active.wallRender));
     assert.equal(active.wallRender.renderProxyCount, 0, JSON.stringify(active.wallRender));
     assert.equal(active.wallRender.totalProxyCount, 0, JSON.stringify(active.wallRender));
-    assert.equal(active.wallRender.frustumCulledSources, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
+    assert.equal(active.wallRender.wallFrustumExemptSources, active.wallRender.sourceWalls, JSON.stringify(active.wallRender));
+    assert.equal(active.wallRender.frustumCulledSources + active.wallRender.wallFrustumExemptSources, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
+    assert.equal(active.wallRender.unsafeCulledInstances, 0, JSON.stringify(active.wallRender));
+    assert.ok(active.wallRender.nativeBoundedInstances > 0, 'actual V50 floor needs all-instance renderer bounds');
+    // Check real generator and backing instances against the renderer's actual sphere.
+    const floorBounds = await page.evaluate(() => {
+      const ctx = window.DevRandomRuin.getRuntimeContext();
+      const T = window.THREE, batches = [];
+      ctx.root.traverse(mesh => { if (mesh.isInstancedMesh && mesh.userData?.hobunjiRuinFloorSurface) batches.push(mesh); });
+      const backing = ctx.scene.children.find(mesh => mesh.name === 'ruin-supported-floor-gap-backing');
+      if (backing) batches.push(backing);
+      return batches.map(mesh => {
+        const aggregate = new T.Box3(), box = new T.Box3(), matrix = new T.Matrix4();
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        mesh.updateWorldMatrix(true,false);
+        const baseSphere = mesh.geometry.boundingSphere.clone().applyMatrix4(mesh.matrixWorld); // Reproduce the pre-fix single-prototype bound.
+        const sample = new T.Vector3(), farthest = new T.Vector3();
+        let farthestDistance = -1;
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, matrix);
+          box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
+          if (!Number.isFinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) continue;
+          aggregate.union(box);
+          box.getCenter(sample).applyMatrix4(mesh.matrixWorld);
+          const distance = sample.distanceToSquared(baseSphere.center);
+          if (distance > farthestDistance) { farthestDistance = distance; farthest.copy(sample); }
+        }
+        const sphere = mesh.boundingSphere, expected = aggregate.getBoundingSphere(new T.Sphere());
+        // Aim a narrow independent camera at a real distant instance from several angles.
+        // No gameplay camera, player transform or mesh visibility is mutated.
+        let oldMisses=0, correctedMisses=0;
+        const camera = new T.OrthographicCamera(-.2,.2,.2,-.2,.1,10);
+        const frustum = new T.Frustum(), projection = new T.Matrix4();
+        for (const [dx,dz] of [[3,0],[-3,0],[0,3],[0,-3]]) {
+          camera.position.copy(farthest).add(new T.Vector3(dx,3,dz));
+          camera.lookAt(farthest); camera.updateMatrixWorld(true);
+          projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+          frustum.setFromProjectionMatrix(projection,camera.coordinateSystem);
+          if (!frustum.intersectsSphere(baseSphere)) oldMisses++;
+          if (!frustum.intersectsObject(mesh)) correctedMisses++;
+        }
+        return { name:mesh.name, count:mesh.count, tagged:mesh.userData.hobunjiInstanceBounds === true,
+          covers:!!sphere && !aggregate.isEmpty() && sphere.center.distanceTo(expected.center) + expected.radius <= sphere.radius + .001,
+          oldMisses,correctedMisses };
+      });
+    });
+    assert.equal(floorBounds.length, 2, JSON.stringify(floorBounds));
+    assert.ok(floorBounds.every(batch => batch.count > 0 && batch.tagged && batch.covers && batch.correctedMisses===0), JSON.stringify(floorBounds));
+    assert.ok(floorBounds.some(batch=>batch.oldMisses>0), 'camera sweep must reproduce a real prototype-bound false negative: '+JSON.stringify(floorBounds));
     assert.equal(active.wallRender.allNativeMainRealmMaterials, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
     assert.equal(active.materialStats?.remainingLit, 0, 'generated ruin root must contain zero lit materials: '+JSON.stringify(active.materialStats));
     assert.equal(active.materialStats?.legacyStone, 0, 'generated ruin root must contain zero old dark V50 stone materials: '+JSON.stringify(active.materialStats));
@@ -1016,10 +1094,19 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
           }
           const afterPump=window.DevRandomRuinSimplePuzzles.snapshot();
           deps.player.inputX=0;deps.player.inputY=0;deps.player.inputStrength=0;
+          window.DevRandomRuinInteractions.refresh();
+          deps.refreshActionBar?.();
           const interaction=window.DevRandomRuinInteractions.snapshot();
-          const releaseIndex=interaction.rows.findIndex(row=>row.kind==='roperelease');
-          const brakeIndex=interaction.rows.findIndex(row=>row.kind==='ropebrake');
-          document.getElementById('dodgeBtn')?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:812,pointerType:'touch',clientX:8,clientY:8})); // Exercises the permanent native Dodge control, not DevRandomRuinInteractions.invoke().
+          const firstButton=document.getElementById('btnAction1'),brakeButton=document.getElementById('btnAction2'),releaseButton=document.getElementById('dodgeBtn');
+          const ropeArch=[firstButton?.classList.contains('abt-hidden')?null:firstButton?.dataset.action,brakeButton?.dataset.action]; // Actual canonical touch slots, not old world rows.
+          const worldRopePrompt=window.WorldPopupText.debugSnapshot().interactionRows?.some(row=>/Rope|Brake/.test(row.label))===true;
+          const fire=(el,type,pointerId)=>el?.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId,pointerType:'touch',clientX:8,clientY:8}));
+          fire(brakeButton,'pointerdown',812);
+          const brakeHeld=window.DevRandomRuinSimplePuzzles.getRidingRope()?.braking===true;
+          fire(brakeButton,'pointerup',812);
+          const brakeReleased=window.DevRandomRuinSimplePuzzles.getRidingRope()?.braking===false;
+          fire(releaseButton,'pointerdown',813);
+          fire(releaseButton,'pointerup',813); // Native Dodge jumps off; no action-arch release slot.
           await sleep(2);
           const afterRelease=window.DevRandomRuinSimplePuzzles.snapshot();
           ropeAttach={
@@ -1042,8 +1129,7 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
             endTopY:beforePump.ropes[0]?.endTopY??null,
             weaponStowed:beforePump.ropeEquipment?.currentlyStowed===true && beforePump.ropeEquipment?.holstered>(beforeAttachEquipment?.holstered||0),
             pumpChangedOmega:pumpSamples.some(omega=>Math.abs(omega-(beforePump.ropes[0]?.omega||0))>.02), // Compare samples of actual input-driven momentum.
-            releaseRow:releaseIndex>=0?interaction.rows[releaseIndex]:null,
-            brakeRow:brakeIndex>=0?interaction.rows[brakeIndex]:null,
+            ropeArch,brakeHeld,brakeReleased,worldRopePrompt,
             worldPopupVisible:interaction.worldPopupVisible,
             released:afterRelease.ropes[0]?.attached===false,
             weaponRestored:afterRelease.ropeEquipment?.currentlyStowed===false && afterRelease.ropeEquipment?.restored>(beforeAttachEquipment?.restored||0),
@@ -1102,11 +1188,11 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       assert.equal(simpleRuntime.ropeAttach?.thickMesh,true,'rope must render as a real thick mesh rather than a one-pixel line: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.lavaVisible,true,'rope fall/burn volume must have a matching visible lava surface: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.pumpChangedOmega,true,'published movement input must pump the live rope pendulum: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.releaseRow?.label,'Jump Off Rope','attached rope must expose its jump-off input: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.releaseRow?.inputAction,'dodge','rope jump-off prompt must advertise the native Dodge input: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.releaseRow?.nativeInput,true,'rope jump-off must remain owned by canonical Dodge handling: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.brakeRow?.label,'Hold to Stop / Adjust Rope','attached rope must expose its held brake/adjust input: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.worldPopupVisible,true,'rope controls must render through WorldPopupText: '+JSON.stringify(simpleRuntime));
+      assert.deepEqual(simpleRuntime.ropeAttach?.ropeArch,[null,'rope_brake'],'rope brake occupies Action 2 and Action 1 is empty: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.brakeHeld,true,'Action 2 starts the held brake: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.brakeReleased,true,'Action 2 release ends the held brake: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.worldRopePrompt,false,'rope controls do not float over the rope: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.worldPopupVisible,false,'riding suppresses the ruin world popup: '+JSON.stringify(simpleRuntime));
       assert.ok(simpleRuntime.ropeAttach?.ceilingMounted===true || chainRope,'rope must have either a ceiling mount or the new layer-chain mounting scheme: '+JSON.stringify(simpleRuntime));
       assert.ok(Math.abs((simpleRuntime.ropeAttach?.ceilingY||0)-(simpleRuntime.ropeAttach?.anchorY||0))<.001,'rope line origin must equal the ceiling mount datum: '+JSON.stringify(simpleRuntime));
       const ropeBasin=simpleRuntime.initial.composers?.ropeRewards?.basins?.find(basin=>basin.ropes.includes(simpleRuntime.ropeAttach.sourceId));

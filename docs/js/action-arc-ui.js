@@ -65,6 +65,8 @@
 
   let _arcEls = [], _arcBd = null, _arcOpen = null, _arcSlots = [], _arcActive = -1;
   let _lastAdventuringToolId = null; // Last confirmed equipment choice in the Adventuring Tools sub-arch (session only).
+  let _entryControllerSource = null; // Original physical controller input, used to reject navigation on its release frame.
+  let _entryControllerStick = null; // Physical opener's assigned stick for a special held entry arch; cleared with the arch.
   let _heldEntrySelectorKind = null; // Shared by keyboard/controller/pointer adapters so wheel input knows which held selector owns it.
   let _fadingEls = [];
   let _itemCategoryControls = null; // Owns the visible previous/next category prompts while the item wheel is open.
@@ -77,7 +79,7 @@
     if (_arcBd && !keepBackdrop) { _arcBd.remove(); _arcBd = null; }
     _arcEls.forEach(e => e.remove()); _arcEls = [];
     _fadingEls.forEach(e => e.remove()); _fadingEls = [];
-    _arcSlots = []; _arcActive = -1; _arcOpen = null;
+    _arcSlots = []; _arcActive = -1; _arcOpen = null; _entryControllerStick = null; _entryControllerSource = null;
     deps.toolBtn.style.visibility = '';
     if (_itemBtn) _itemBtn.style.visibility = '';
   }
@@ -254,15 +256,15 @@
       _arcBd.className = 'arc-backdrop';
       let pointerId = null; // One pointer owns general entry-arch navigation until commit/cancel.
       _arcBd.addEventListener('pointerdown', event => {
-        if (_arcOpen === 'entries:action-overflow') { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
+        if (_arcOpen === 'entries:action-overflow' || _entryControllerStick) { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
         pointerId = event.pointerId;
         try { _arcBd.setPointerCapture(pointerId); } catch (error) { /* Pointer capture is an optional enhancement. */ }
         _arcMove(event.clientX, event.clientY);
         event.preventDefault();
       });
-      _arcBd.addEventListener('pointermove', event => { if (event.pointerId === pointerId) _arcMove(event.clientX, event.clientY); });
-      _arcBd.addEventListener('pointerup', event => { if (event.pointerId === pointerId) { pointerId = null; _arcUp(); } });
-      _arcBd.addEventListener('pointercancel', event => { if (event.pointerId === pointerId) { pointerId = null; _clearArc(); } });
+      _arcBd.addEventListener('pointermove', event => { if (!_entryControllerStick && event.pointerId === pointerId) _arcMove(event.clientX, event.clientY); });
+      _arcBd.addEventListener('pointerup', event => { if (event.pointerId === pointerId) { pointerId = null; if (!_entryControllerStick) _arcUp(); } });
+      _arcBd.addEventListener('pointercancel', event => { if (event.pointerId === pointerId) { pointerId = null; if (!_entryControllerStick) _clearArc(); } });
       document.body.appendChild(_arcBd);
     }
     const n = entries.length, step = n > 1 ? (ARC_S - ARC_E) / (n - 1) : 0;
@@ -585,7 +587,15 @@
       openAmmo() { if (_arcOpen !== 'entries:ammo') _openAmmoArc(); },
       openPotions() { _openPotionRoot(); },
       openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
-      openEntries(mode, entries, options = {}) { _openEntries(mode, entries, options.radius || _outerR()); },
+      openEntries(mode, entries, options = {}) {
+        _openEntries(mode, entries, options.radius || _outerR());
+        if (typeof options.openerSource === 'string' && options.openerSource.startsWith('controller:')) {
+          _entryControllerSource = options.openerSource;
+          _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(options.openerSource) || 'right';
+        }
+      },
+      entryControllerSource() { return _entryControllerSource; }, // Original physical opener, not a mutable binding.
+      entryControllerStick() { return _entryControllerStick; }, // Shared gameplay poll reads the hand captured from this arch's original press.
       rememberedTool() {
         const fallback = deps.WHEEL_SLOTS.find(slot => deps.equipmentSlots[slot]) || deps.WHEEL_SLOTS[0]; // Used when the selected tool was removed from its gear slot.
         const remembered = deps.getLastHeldFarmTool(); // Also remembers 'adventuring' after explicitly selecting the torch.
@@ -662,8 +672,8 @@
         }
         return true;
       },
-      movePointer(x, y) { _arcMove(x, y); },
-      commit() { _arcUp(); },
+      movePointer(x, y) { if (!_entryControllerStick) _arcMove(x, y); }, // Mouse/touch movement cannot steer a controller-owned hold.
+      commit() { if (!_entryControllerStick) _arcUp(); }, // Controller-held world entries commit via their paired releaseSelection, not unrelated confirm.
       releaseSelection() {
         if (_arcOpen?.startsWith('entries:potion-') && !_arcOpen.startsWith('entries:potion-items-')) _clearArc();
         else _arcUp();
@@ -687,7 +697,7 @@
     let _tPtId = null, _tHeld = false, _tTimer = null, _tDx = 0, _tDy = 0, _tMoved = false, _tShatterPickup = false;
     window.GameplayInputRouter.bindPointerGesture(deps.toolBtn,'toolSelect','touch-tool',{
       press: ev => {
-      if (_tPtId !== null) return false;
+      if (_entryControllerStick || _tPtId !== null) return false;
       _tPtId = ev.pointerId; _tHeld = false; _tMoved = false;
       _tShatterPickup = window.Shattercasks?.toolArchAction?.()==='pickup';
       _tDx = ev.clientX; _tDy = ev.clientY;
@@ -697,7 +707,7 @@
       // leave _tPtId stuck non-null, permanently blocking this button via
       // the pointerdown guard above.
       try { deps.toolBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-      if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; _openToolArc(); }, 350);
+      if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; if (!_entryControllerStick) _openToolArc(); }, 350);
       ev.preventDefault();
       },
       move: ev => {
@@ -709,6 +719,7 @@
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
+      if (_entryControllerStick) { _tHeld = false; _tMoved = false; _tShatterPickup = false; return; }
       if (_tShatterPickup){
         window.Shattercasks?.toolArchTap?.();
       }else if (_arcOpen === 'tool') _arcUp();
@@ -727,7 +738,7 @@
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
-      _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
+      if (!_entryControllerStick) _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
       },
     });
 
@@ -735,12 +746,12 @@
       let _iPtId = null, _iHeld = false, _iTimer = null, _iDx = 0, _iDy = 0, _iMoved = false;
       window.GameplayInputRouter.bindPointerGesture(_itemBtn,'itemSelect','touch-item',{
         press: ev => {
-        if (_iPtId !== null) return false;
+        if (_entryControllerStick || _iPtId !== null) return false;
         _iPtId = ev.pointerId; _iHeld = false; _iMoved = false;
         _iDx = ev.clientX; _iDy = ev.clientY;
         // See handleJoystickPointerDown's comment.
         try { _itemBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _iTimer = setTimeout(() => { _iHeld = true; _openItemArc(); }, 350);
+        _iTimer = setTimeout(() => { _iHeld = true; if (!_entryControllerStick) _openItemArc(); }, 350);
         ev.preventDefault();
         },
         move: ev => {
@@ -752,6 +763,7 @@
         if (ev.pointerId !== _iPtId) return;
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
+        if (_entryControllerStick) { _iHeld = false; _iMoved = false; return; }
         if (_arcOpen === 'item') _arcUp();
         else if (!_iHeld && !_iMoved) {
           window.Spyglass?.stow?.('item selector tapped');
@@ -775,7 +787,7 @@
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
         if (_iScrollT) { clearInterval(_iScrollT); _iScrollT = null; }
-        _clearArc(); _iHeld = false; _iMoved = false;
+        if (!_entryControllerStick) _clearArc(); _iHeld = false; _iMoved = false;
         },
       });
     }
@@ -792,10 +804,10 @@
       let _uPtId = null, _uHeld = false, _uTimer = null;
       window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
         press: ev => {
-        if (_uPtId !== null) return false;
+        if (_entryControllerStick || _uPtId !== null) return false;
         _uPtId = ev.pointerId; _uHeld = false;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _uTimer = setTimeout(() => { _uHeld = true; _openUtilitiesArc(); }, 350);
+        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, 350);
         ev.preventDefault();
         },
         move: ev => {
@@ -813,7 +825,7 @@
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        _clearArc(); _uHeld = false;
+        if (!_entryControllerStick) _clearArc(); _uHeld = false;
         },
       });
     }
