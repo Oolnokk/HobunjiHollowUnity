@@ -739,7 +739,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   // Resolves once the area's background work has been quiet long enough, the cap elapses, or a newer loader replaces this one.
   function waitForBackgroundSettle(generation) {
     const started = nowMs();
-    let quietSince = null, compiles = shaderCompileCount();
+    let quietSince = null, compiles = shaderCompileCount(), residencyFinishedAt = null; // Give post-residency art/render settling its own bounded window.
     state.settle = { generation, started, polls: 0, lastPending: backgroundWorkPending(), outcome: 'waiting' };
     return new Promise(resolve => {
       const finish = outcome => {
@@ -761,11 +761,12 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         const elapsed = t - started;
         setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
+        if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
         if(residency?.status==='preparing'){
           if(elapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
           window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
         }
-        if (elapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
+        if ((residencyFinishedAt===null ? elapsed : t-residencyFinishedAt) >= SETTLE_MAX_MS) { finish('timed-out'); return; }
         setTimeout(poll, SETTLE_POLL_MS);
       };
       poll();
