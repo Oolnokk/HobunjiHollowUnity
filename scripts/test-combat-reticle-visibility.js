@@ -116,10 +116,17 @@ assert.doesNotMatch(
   hostileHit = true; api.refresh();
   assert.notEqual(current.style.filter, white, 'hostile hit changes sight color');
   const red = current.style.filter;
+  current.remove(); api.refresh();
+  assert.equal(current.style.filter, red, 'recreated image restores retained hostile hit color');
   hostileHit = false; shatterHit = true; api.refresh();
   assert.notEqual(current.style.filter, white, 'shattercask hit changes sight color');
   assert.notEqual(current.style.filter, red, 'shattercask color differs from hostile color');
-  shatterHit = false; api.refresh();
+  const orange = current.style.filter;
+  current.remove(); api.refresh();
+  assert.equal(current.style.filter, orange, 'recreated image restores retained shattercask hit color');
+  hostileHit = true; api.refresh();
+  assert.equal(current.style.filter, red, 'hostile hit takes priority over shattercask');
+  hostileHit = false; shatterHit = false; api.refresh();
   assert.equal(current.style.filter, white, 'clear aim restores neutral color');
   buttonActive = true; buttonLabel = 'Switch to melee weapon';
   heldMode = 'none'; api.refresh();
@@ -127,12 +134,16 @@ assert.doesNotMatch(
   const checks = hitChecks + shatterChecks;
   api.refresh();
   assert.equal(hitChecks + shatterChecks, checks, 'hidden sight performs no hit prediction');
+  heldMode = null; activeTool = null; api.refresh();
+  assert.equal(current.style.display, 'none', 'explicitly empty authoritative state never falls back to stale HUD');
   heldMode = 'tool'; activeTool = 'weapon'; api.refresh();
   assert.equal(current.style.display, 'none', 'melee selection hides ranged sight');
   activeTool = 'ranged'; equipped = null; api.refresh();
   assert.equal(current.style.display, 'none', 'empty ranged slot hides sight');
   equipped = 'crossbow'; dialogue = true; api.refresh();
   assert.equal(current.style.display, 'none', 'dialogue suppresses a drawn ranged sight');
+  assert.equal(api.diagnostics().suppressed, true, 'mobile diagnostics report suppression');
+  assert.equal(api.diagnostics().activeTool, 'ranged', 'mobile diagnostics report actual selection');
   dialogue = false; torch = true; api.refresh();
   assert.equal(current.style.display, 'none', 'held torch overrides stale ranged selection');
   torchAim = true; api.refresh();
@@ -141,5 +152,6 @@ assert.doesNotMatch(
   api.refresh();
   assert.equal(current.style.display, 'block', 'pre-init compatibility fallback still works');
   api.dispose();
+  assert.equal(api.diagnostics().connected, false, 'disposing the HUD disconnects its image');
 }
 console.log('Combat reticle visibility checks passed.');
