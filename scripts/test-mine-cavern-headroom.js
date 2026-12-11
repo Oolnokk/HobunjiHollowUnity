@@ -103,6 +103,17 @@ assert(f61.g.vaultTiles.length >= 1, 'deep floors carve local vaults');
   assert(deep < 0.08 && Math.abs(deep - base) < 0.06, `floor 61 surface stays flat (${base.toFixed(3)} -> ${deep.toFixed(3)})`);
 }
 
+// The exported sampler must ground all logical mine floor cells, including both positive and negative heights.
+const sampleMesh = {positions: [0,.32,0, 0,.32,1, 1,.32,0, 1,.32,1, 1,-.12,0, 1,-.12,1, 2,-.12,0, 2,-.12,1],
+  indices: [0,1,2, 2,1,3, 4,5,6, 6,5,7]};
+const sampled = gen.floorSurfaceMap([[0,0],[1,0]], sampleMesh);
+assert(Math.abs(sampled.byTile['0,0']-.32)<1e-8, 'positive floor height comes from real triangles');
+assert(Math.abs(sampled.byTile['1,0']+.12)<1e-8, 'negative floor height comes from real triangles');
+for (const run of [f1,f10,f61]) {
+  const surface = gen.floorSurfaceMap(run.g.floor, run.g.mesh);
+  assert.equal(Object.keys(surface.byTile).length, run.g.floor.length, 'every real carved floor tile has a sample');
+  assert(Object.values(surface.byTile).every(Number.isFinite), 'all carved floor heights are finite');
+}
 assert(f10.g.chamber, 'floor 10 reserves its chamber under the taller roof');
 for (let l = -1; l <= 1; l++) {
   const [c, r] = K.tileAt(f10.g.chamber, [K.SLOTS.door[0], l]);
