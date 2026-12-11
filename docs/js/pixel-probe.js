@@ -1265,6 +1265,8 @@
     const sightWork = window.EnemySearchAI?.debugSnapshot?.(); // Copyable hostile-perception cadence and query counts.
     const hitboxWork = window.__rangedDebug?.hitboxWork; // Counts reticle/AI reuse against the same game frame.
     if (sightWork || hitboxWork) lines.push(`Combat CPU work: sight=${JSON.stringify(sightWork || null)} hitboxes=${JSON.stringify(hitboxWork || null)}`);
+    const rangedSight = window.RangedHudReticle; // Explicit report only; never adds work to ordinary gameplay frames.
+    lines.push('Ranged HUD reticle: ' + JSON.stringify(rangedSight ? { ...rangedSight.snapshot?.(), ...rangedSight.diagnostics?.() } : { moduleLoaded: false }));
     const lungeSweepDebug = window.HobunjiCombatCameraAlignment?.debugSnapshot?.(); // Capture on request, not in the combat hot path.
     if (lungeSweepDebug) lines.push('Melee lunge sweep: ' + JSON.stringify({ version: lungeSweepDebug.version, earlyStops: lungeSweepDebug.lungeEarlyStopCount, latestWork: lungeSweepDebug.lastLungeSweepWork, lastStop: lungeSweepDebug.lastLungeSweep, lastLunge: lungeSweepDebug.lastLunge, error: lungeSweepDebug.lastError }));
     const projectilePool = window.__rangedDebug?.projectilePool; // Inspect resource reuse without devtools.
