@@ -25239,9 +25239,10 @@
         const gateFrac = Math.max(combatSwingStrikeFrac, (combatSwingStrikeFrac + holdEndFrac) / 2); // The next attack may start halfway through the Strike hold.
         return {
           remainingS: toolSwingT,
+          totalS: toolSwingDur, windupFrac: combatSwingWindupFrac, strikeFrac: combatSwingStrikeFrac, holdEndFrac,
           startedAtMs: typeof toolSwingStartedAtMs === 'number' ? toolSwingStartedAtMs : undefined,
           activeRemainingS: Math.max(0, toolSwingDur * gateFrac - elapsedS),
-          strikeRemainingS: Math.max(0, toolSwingDur * combatSwingStrikeFrac - elapsedS), // Attack inputs only queue once the Strike pose is reached.
+          strikeRemainingS: Math.max(0, toolSwingDur * combatSwingStrikeFrac - elapsedS), // Diagnostic strike-pose boundary; buffering is available earlier.
           holdEndRemainingS: Math.max(0, toolSwingDur * Math.max(combatSwingStrikeFrac, holdEndFrac) - elapsedS), // The release voice is mapped through the whole hold.
           windupRemainingS: Math.max(0, toolSwingDur * combatSwingWindupFrac - elapsedS),
           held: combatSwingHeld,
@@ -28223,7 +28224,7 @@
         // which calls it exactly once per browser frame and keeps calling it
         // even if a given frame throws.
         const gameLoopTotalPerf = window.PerfProfiler?.begin('gameLoop total');
-        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Real elapsed time is used only by the screen transition; simulation remains capped.
+        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Screen transitions and the bounded local attack clock use elapsed time; world simulation stays capped.
         const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, elapsedFrameDt); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;

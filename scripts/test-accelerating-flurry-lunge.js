@@ -57,8 +57,8 @@ assert.equal(actions[0].data.meleeThreat.lungePx, baseLunge);
 // Execute the real core stage tick: no damage at the old, early windup endpoint.
 const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Extract only the production stage clock, which has no rendering dependencies.
 const stageTickSource = core.slice(core.indexOf('  function updateStagedAction(action, dt) {'), core.indexOf('\n  function update(dt) {', core.indexOf('  function updateStagedAction(action, dt) {')));
-const tickStage = new Function('window', 'deps', 'fireStagedStrike', 'finishStagedAction', stageTickSource + '\nreturn updateStagedAction;')(window, deps,
-  a => { a.strikeFired = true; a.onStrike(); }, a => { a.phase = 'done'; a.onComplete(); });
+const tickStage = new Function('window', 'deps', 'fireStagedStrike', 'finishStagedAction', 'getPlayerAttackFrameDelta', stageTickSource + '\nreturn updateStagedAction;')(window, deps,
+  a => { a.strikeFired = true; a.onStrike(); }, a => { a.phase = 'done'; a.onComplete(); }, dt => dt); // Isolated fixture has no published browser frame.
 const firstAction = Object.assign(actions[0], { t: 0, totalS: actions[0].windupS + actions[0].strikeS }); // Minimal real action timing state.
 tickStage(firstAction, config.flurry.WINDUP_S);
 assert.equal(hits, 0);
