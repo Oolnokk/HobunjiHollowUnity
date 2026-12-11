@@ -1460,13 +1460,61 @@
     return exit >= 0 && enter <= 1 ? { enter: Math.max(0, enter), exit: Math.min(1, exit) } : null;
   }
 
+  // Cache the five authored UV samples on each geometry, not each actor pose.
+  // The rig may retessellate or replace geometry for a baby/size warp.
+  const headSampleCache = new WeakMap();
+  function animalHeadSamples(plane, frame) {
+    const geo = plane.geometry;
+    const uv = geo?.attributes?.hobunjiRigSourceUv || geo?.attributes?.uv;
+    const pos = geo?.attributes?.position, index = geo?.index;
+    if (!uv || !pos || !index) return null;
+    const key = [frame.x, frame.y, frame.width, frame.height].join(',');
+    let cached = headSampleCache.get(geo);
+    if (!cached || cached.key !== key || cached.uv !== uv || cached.index !== index) {
+      const u = frame.x + frame.width / 2, v = frame.y + frame.height / 2;
+      const points = [[u,v],[frame.x,v],[frame.x+frame.width,v],[u,frame.y],[u,frame.y+frame.height]];
+      const sourceUV = !!geo.attributes.hobunjiRigSourceUv;
+      const topV = i => sourceUV ? uv.getY(i) : 1-uv.getY(i);
+      const specs = points.map(([x,y]) => {
+        for (let i=0;i<index.count;i+=3) {
+          const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+          const ax=uv.getX(a), ay=topV(a), bx=uv.getX(b), by=topV(b), cx=uv.getX(c), cy=topV(c);
+          if (x<Math.min(ax,bx,cx)-1e-6 || x>Math.max(ax,bx,cx)+1e-6 || y<Math.min(ay,by,cy)-1e-6 || y>Math.max(ay,by,cy)+1e-6) continue;
+          const d=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
+          if (Math.abs(d)<1e-12) continue;
+          const wa=((by-cy)*(x-cx)+(cx-bx)*(y-cy))/d, wb=((cy-ay)*(x-cx)+(ax-cx)*(y-cy))/d, wc=1-wa-wb;
+          if (Math.min(wa,wb,wc)>=-1e-5) return { vertices:[a,b,c], weights:[wa,wb,wc] };
+        }
+        return null;
+      });
+      cached={ key, uv, index, specs }; headSampleCache.set(geo,cached);
+    }
+    if (cached.specs.some(spec=>!spec)) return null;
+    plane.updateWorldMatrix?.(true,false);
+    plane.updateMatrixWorld?.(true);
+    plane.skeleton?.update?.();
+    const skin = plane.applyBoneTransform || plane.boneTransform;
+    if (plane.isSkinnedMesh && !skin) return null;
+    const scratch = new THREE.Vector3(); // Only allocated on an actual actor impact.
+    return cached.specs.map(spec=>{
+      const out=new THREE.Vector3();
+      for(let i=0;i<3;i++){
+        const vertex=spec.vertices[i];
+        scratch.fromBufferAttribute(pos,vertex);
+        if(plane.isSkinnedMesh) skin.call(plane,vertex,scratch);
+        out.addScaledVector(scratch,spec.weights[i]);
+      }
+      return plane.localToWorld(out);
+    });
+  }
+
   // Only the winning actor contact resolves head geometry. No pixel reads or
   // extra pose sampling during flight, broad-phase scans or ordinary melee.
   function headshotZone(actor) {
     if (!actor || actor.__targetableHitbox) return null;
     const node = avatarNodeForActor(actor);
     const api = window.PNGPlaneAvatar;
-    const root = api?.resolveSkinnedPortraitRoot?.(node) || node;
+    const root = node && (api?.resolveSkinnedPortraitRoot?.(node) || node);
     const rig = root?.userData?.neckRig;
     if (rig?.available && rig.detectionMethod === 'head-sprite-alpha-centroid' && rig.headCentroidPx) {
       const resolve = api?.resolveSkinnedPixelWorldPosition;
@@ -1477,30 +1525,45 @@
       const x = rig.headCentroidPx.x, y = rig.headCentroidPx.y;
       const dx = Math.max(1, (bounds.right - bounds.left) / 2);
       const dy = Math.max(1, (bounds.bottom - bounds.top) / 2);
-      const horizontal = resolve(root, { x: x + dx, y });
-      const vertical = resolve(root, { x, y: y + dy });
-      if (!horizontal || !vertical) return null;
-      const radius = Math.min(center.distanceTo(horizontal), center.distanceTo(vertical));
+      const horizontal = resolve(root, { x: Math.min(bounds.right,x+dx), y });
+      const vertical = resolve(root, { x, y: Math.min(bounds.bottom,y+dy) });
+      const left = resolve(root, { x: Math.max(bounds.left,x-dx), y });
+      const top = resolve(root, { x, y: Math.max(bounds.top,y-dy) });
+      if (!horizontal || !vertical || !left || !top) return null;
+      const radius = Math.min((center.distanceTo(horizontal)+center.distanceTo(left))/2, (center.distanceTo(vertical)+center.distanceTo(top))/2);
       return Number.isFinite(radius) && radius > 0 ? { center, radius, source: 'head-sprite-alpha-centroid' } : null;
     }
     // A missing humanoid head mask is not permission to substitute a generic animal crop.
     if (rig?.available || actor.isBandit || actor === deps.player || window.ActorRegistry?.isPlayer?.(actor)) return null;
     const ref = actor.avatarRef;
-    const kind = actor.creatureKey || actor.animalKey || actor.speciesKey || actor.def?.key || actor.def?.id;
+    const kind = actor.creatureKey || actor.animalKey || actor.speciesKey || node?.userData?.creatureKind || actor.def?.key || actor.def?.id;
     const frame = kind && window.AnimalChatheadFrame?.frameForKind?.(kind)?.frame;
     const plane = ref?.frontPlane;
     if (!frame || !plane?.localToWorld || !plane?.worldToLocal) return null;
     const width = positiveNumber(ref.modelWidth, actor.modelWidth, node?.userData?.portraitModelWidth, plane.geometry?.parameters?.width, actor.def?.modelWidth);
     const height = positiveNumber(ref.modelHeight, actor.modelHeight, node?.userData?.portraitModelHeight, plane.geometry?.parameters?.height, actor.halfHeight && actor.halfHeight * 2);
     if (!width || !height) return null;
-    // Animal front planes are source-facing; only their rear texture is UV-mirrored.
-    const x = (frame.x + frame.width / 2 - .5) * width;
-    const y = (.5 - frame.y - frame.height / 2) * height;
-    plane.updateWorldMatrix?.(true, false);
-    const center = plane.localToWorld(new THREE.Vector3(x, y, 0));
-    const halfWidth = frame.width * width / 2, halfHeight = frame.height * height / 2;
-    const scale = plane.getWorldScale(new THREE.Vector3());
-    return { center, plane, x, y, halfWidth, halfHeight, scale, source: 'animal-chathead-box' };
+    // Sample the rendered head rectangle through its actual skin weights and
+    // mirrored-front convention. Warped baby geometry retains source UVs.
+    let samples = animalHeadSamples(plane, frame);
+    if (!samples) {
+      if (plane.isSkinnedMesh) return null; // Missing live skin data must not award a speculative headshot.
+      const point=(u,v)=>plane.localToWorld(new THREE.Vector3((u-.5)*width,(.5-v)*height,0));
+      plane.updateWorldMatrix?.(true,false);
+      const u=frame.x+frame.width/2,v=frame.y+frame.height/2;
+      samples=[point(u,v),point(frame.x,v),point(frame.x+frame.width,v),point(u,frame.y),point(u,frame.y+frame.height)];
+    }
+    const [center,left,right,top,bottom]=samples;
+    const horizontal=right.clone().sub(left), vertical=top.clone().sub(bottom);
+    const halfWidth=horizontal.length()/2;
+    if (!(halfWidth>AIM_EPSILON)) return null;
+    horizontal.normalize();
+    vertical.addScaledVector(horizontal,-vertical.dot(horizontal));
+    const halfHeight=vertical.length()/2;
+    if (!(halfHeight>AIM_EPSILON)) return null;
+    vertical.normalize();
+    const normal=horizontal.clone().cross(vertical).normalize();
+    return { center, axes:[horizontal,vertical,normal], halfWidth,halfHeight,source:'animal-chathead-box' };
   }
 
   // Body collision is a coarse AABB, so its near face can be well in front
@@ -1519,17 +1582,16 @@
     const crossing = segmentHitboxInterval(start, far, body, radius);
     if (!crossing) return false;
     const a = start.clone().lerp(far, crossing.enter), b = start.clone().lerp(far, crossing.exit);
-    if (zone.plane) {
-      // The author's normalized chathead rectangle is authoritative, not a
-      // generic sphere around the animal's neck or the top of its body.
-      const localA = zone.plane.worldToLocal(a), localB = zone.plane.worldToLocal(b);
-      const rx = radius / Math.max(AIM_EPSILON, Math.abs(zone.scale.x));
-      const ry = radius / Math.max(AIM_EPSILON, Math.abs(zone.scale.y));
-      const rz = radius / Math.max(AIM_EPSILON, Math.abs(zone.scale.z));
-      const depth = zone.halfWidth;
-      const box = { min: { x: zone.x-zone.halfWidth-rx, y: zone.y-zone.halfHeight-ry, z: -depth-rz },
-        max: { x: zone.x+zone.halfWidth+rx, y: zone.y+zone.halfHeight+ry, z: depth+rz } };
-      return !!segmentHitboxInterval(localA, localB, { box });
+    if (zone.axes) {
+      // Project the sweep into the live head frame, not the unposed body plane.
+      const project = p => {
+        const offset = p.clone().sub(zone.center);
+        return { x:offset.dot(zone.axes[0]), y:offset.dot(zone.axes[1]), z:offset.dot(zone.axes[2]) };
+      };
+      const depth = Math.min(zone.halfWidth,zone.halfHeight);
+      const box = { min:{x:-zone.halfWidth,y:-zone.halfHeight,z:-depth},
+        max:{x:zone.halfWidth,y:zone.halfHeight,z:depth} };
+      return !!segmentHitboxInterval(project(a),project(b),{box},radius);
     }
     const delta = b.clone().sub(a);
     const t = Math.max(0, Math.min(1, zone.center.clone().sub(a).dot(delta) / Math.max(AIM_EPSILON, delta.lengthSq())));
@@ -1902,12 +1964,12 @@
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
       const es = window.EnchantmentSystem;
-      if (es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
-      else es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
+      if (p.itemKey !== 'torch' && es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
+      else if (p.itemKey !== 'torch') es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
       applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
