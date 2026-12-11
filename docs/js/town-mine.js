@@ -126,6 +126,29 @@
     deps?.save?.();
     return { ok: true, keystone: k, message: `The terminal's cipher resolves: you learn to forge the ${k.label}.` };
   }
+  // Explicit developer action only: never infer this reset from save age or depth.
+  function resetTierPermissions() {
+    const area = deps?.getCurrentArea?.(); // Reject active mine geometry rather than relocking a door around the player.
+    if (window.__hobunjiGameStarted !== true || !area || typeof deps?.save !== 'function') {
+      return { ok: false, message: 'Load a world before resetting mine permissions.' };
+    }
+    if (floorFromMapId(area) !== null) {
+      return { ok: false, message: 'Leave the numbered mine floors (return to the mine hub or town) before resetting.' };
+    }
+    const previousTier = unlockedMineTier(); // Used to restore the prior live permission if the canonical member save fails.
+    if (previousTier === 1) return { ok: true, message: 'Mine permissions are already at Tier 1 (Floors 1–10).' };
+    progression.unlockedMineTier = 1; // The explicit saved tier overrides legacy depth/ladder grandfathering on every subsequent load.
+    try {
+      if (deps.save() !== true) throw new Error('Member save did not confirm success.');
+    } catch (error) {
+      progression.unlockedMineTier = previousTier;
+      window.__farmLog?.('[town-mine] Permission reset failed: ' + String(error?.message || error), 'warn', 'mine');
+      return { ok: false, message: 'Mine permission reset could not be saved; previous permissions restored.' };
+    }
+    window.__farmLog?.('[town-mine] Mine permissions reset from Tier ' + previousTier + ' to Tier 1 for the active member.', 'info', 'mine');
+    return { ok: true, message: 'Mine permissions saved: Floors 1–10 only. Ladders, deepest floor, recipes and inventory retained.' };
+  }
+
   // Consumes one keystone to permanently open tier T+1. Later visits need none.
   function useKeystone(tier) {
     const k = keystoneForTier(tier);
@@ -807,6 +830,7 @@
     ceilingHeightForFloor,
     caveHeightOptionsForFloor,
     unlockedMineTier,
+    resetTierPermissions,
     canEnterFloor,
     isBoundaryFloor,
     keystoneForTier,

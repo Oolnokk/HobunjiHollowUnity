@@ -136,6 +136,20 @@
     if (child.skeeriTradition !== 'natural' && validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes; // Natural eyes ignore any legacy dye.
     return child;
   }
+  // One genotype conversion for sleeping previews and the eventual collected baby.
+  function genotypeForNestBaby({seed,theme,palette:broodPalette} = {}) {
+    const genotype = window.CreatureGenetics?.makeDefaultGenotype?.(KIND);
+    if (!genotype?.base) return null;
+    const palette = (['body','pattern','eyes'].every(key=>validHex(broodPalette?.[key]))?broodPalette:null)
+      || window.SkeeriRuins?.dungeonPalette?.(theme,seed)
+      || window.SkeeriRuins?.paletteFor?.(theme,String(Number(seed)>>>0)+':dungeon-skeeri') || {}; // Match every wild size and the displayed hatchlings.
+    if (validHex(palette.body)) genotype.base.color = palette.body;
+    genotype.sizeClass = 'small'; // Found babies are small; breeding can produce companion-sized variants.
+    genotype.skeeriTradition = validTheme(theme) ? theme : 'hronal';
+    if (validHex(palette.pattern)) { genotype.secondary = { color: palette.pattern, copies: 2, inheritance: 'dominant' }; genotype.skeeriPattern = palette.pattern; }
+    if (validHex(palette.eyes)) genotype.skeeriEyes = palette.eyes;
+    return genotype;
+  }
   function collectNestBaby({seed,roomId,count,theme,palette:broodPalette,expectedRemaining,areaId} = {}) {
     const remaining = remainingBabies({seed,roomId,count});
     if(expectedRemaining!=null&&expectedRemaining!==remaining)return {ok:false,remaining,message:'This brood has changed; revisit the nest.'};
@@ -148,16 +162,8 @@
     const capacity = Math.max(1,Number(window.InventoryStacks?.MAX_TOTAL) || 99);
     if ((Number(bag[BABY_ITEM]) || 0) >= capacity)
       return {ok:false,remaining,message:'No room for a Skeeri Baby.'};
-    const genotype = window.CreatureGenetics?.makeDefaultGenotype?.(KIND);
-    if (!genotype?.base) return {ok:false,remaining,message:'Skeeri genetics are not ready.'};
-    const palette = (['body','pattern','eyes'].every(key=>validHex(broodPalette?.[key]))?broodPalette:null)
-      || window.SkeeriRuins?.dungeonPalette?.(theme,seed)
-      || window.SkeeriRuins?.paletteFor?.(theme,String(Number(seed)>>>0)+':dungeon-skeeri') || {}; // Match every wild size and the displayed hatchlings.
-    if (validHex(palette.body)) genotype.base.color = palette.body;
-    genotype.sizeClass = 'small'; // Found babies are small; breeding can produce companion-sized variants.
-    genotype.skeeriTradition = validTheme(theme) ? theme : 'hronal';
-    if (validHex(palette.pattern)) { genotype.secondary = { color: palette.pattern, copies: 2, inheritance: 'dominant' }; genotype.skeeriPattern = palette.pattern; }
-    if (validHex(palette.eyes)) genotype.skeeriEyes = palette.eyes;
+    const genotype = genotypeForNestBaby({seed,theme,palette:broodPalette});
+    if (!genotype) return {ok:false,remaining,message:'Skeeri genetics are not ready.'};
     const next = remaining - 1;
     const key = nestKey(seed,roomId); // Keep the existing per-world seed/room identity for old collected nests.
     const area=areaId||'map_i_dev_random_ruin';
@@ -180,7 +186,7 @@
   registerShoulderRest(); // At load (js/flying-shoulder-rest.js precedes this file), so saved shoulder pets get the curl before wildlife init.
   window.SkeeriLivestockRegistration = Object.freeze({
     KIND,BABY_ITEM,FERTILE_EGG:BABY_ITEM,FARM_EGG,SPRITES,configureLivestock,register,init,
-    remainingBabies,collectNestBaby,paletteForGenotype,eyeHexForGenotype,inheritAppearance,shoulderHeadRig,attachShoulderRest,
+    remainingBabies,collectNestBaby,genotypeForNestBaby,paletteForGenotype,eyeHexForGenotype,inheritAppearance,shoulderHeadRig,attachShoulderRest,
     debugSnapshot:()=>({...debug,activeNests:memory.size}),
   });
 })();

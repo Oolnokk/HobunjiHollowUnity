@@ -14,7 +14,7 @@ const farmPanelSource = fs.readFileSync('docs/js/farm-panel-core.js', 'utf8');
 const pixelProbeSource = fs.readFileSync('docs/js/pixel-probe.js', 'utf8');
 
 assert.match(troughSource, /barn_sleep_\$\{rec\.kind\}_\$\{rec\.id\}/, 'barn sleepers use the shared static-sleeper naming contract');
-assert.match(nestSource, /nest_sleep_\$\{record\.id\}/, 'wild nest babies use the shared static-sleeper naming contract');
+assert.match(nestSource, /name:\s*`\$\{external \? 'external_nest_baby_' : 'nest_sleep_'\}\$\{record\.id\}`/, 'wild nest babies retain the shared static-sleeper prefix while externally posed broods opt out');
 assert.match(incubatorSource, /incubator_sleep_\$\{slot\.baby\.id\}/, 'incubator babies use the shared static-sleeper naming contract');
 assert.match(wildernessSource, /state\.mode = 'sleeping'/, 'wilderness Drenkirra publish the sleeping state consumed by the shared presenter');
 assert.match(welfareSource, /_outdoorSleepBlend/, 'outdoor livestock publish the sleep blend consumed by the shared presenter');
