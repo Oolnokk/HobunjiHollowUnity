@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 7;
+  const VERSION = 8;
   const CONFIG_URL = 'config/combat/combat-vocalizations.json';
   const LOCAL_OVERRIDE_KEY = 'hobunji_combat_vocalizations_override_v1';
   const SCHEDULER_ID = 'combat-vocalizations-breath';
@@ -260,7 +260,6 @@
   const DODGE_DURATION_SCALE = 0.75; // Dodge compresses pain intensity 1 to 75% of its normal species/gender-modulated duration.
   const BREATH_RETRY_AFTER_SUPPRESSION_MS = 100; // Resume passive breathing promptly once pain/attack vocals release the mouth.
   const SINGLE_UTTERANCE_ABILITIES = new Set(['acceleratingFlurry']); // One grunt per strike across its whole pose sequence.
-  const attackActions = new Set(); // Player staged attacks whose windup/strike/recovery still blocks buffered starts.
   const strikeBuffers = new Map(); // Decoded release/combo clips reused by the same timed renderer as charge vocals.
   const debug = {
     lastBreath: null,
@@ -919,7 +918,10 @@ function stopSource(source, when = 0) {
 function liveChargeTargetDurationS(abilityId) {
   if (abilityId === 'chargedBreaker') {
     const authoritative = Number(window.Combat?.chargedBreakerData?.MAX_CHARGE_S);
-    if (authoritative > 0) return authoritative / (window.WeaponShapeStats?.current?.()?.speed || 1); // The live charged pose and its stretch-grunt must reach 100% together.
+    if (authoritative > 0) {
+      const shapeSpeed = window.WeaponShapeStats?.current?.()?.speed || 1;
+      return authoritative / (window.Combat?.playerAttackSpeed?.(shapeSpeed) ?? shapeSpeed);
+    } // The live charged pose and its stretch-grunt must reach 100% together.
   }
   const fallback = Number(config.chargePlayback?.fullChargeDurationByAbility?.[abilityId]);
   return fallback > 0 ? fallback : null;
@@ -1188,31 +1190,9 @@ function beginCharge(options = {}) {
     return pending;
   }
 
-  function attackStartDelayS() {
-    let delayS = 0; // Gameplay animation timing owns the queue even when audio is muted, suppressed, or unavailable.
-    let tracked = false; // A tracked attack's own utterance span is the whole gate; the frame-clamped visual clock must not outlast it.
-    for (const action of attackActions) {
-      if (action.cancelled || action.phase === 'done') attackActions.delete(action);
-      else {
-        tracked = true;
-        delayS = Math.max(delayS, Math.max(0, (Number(action.totalS) || 0) - (Number(action.t) || 0)));
-      }
-    }
-    if (tracked) return delayS;
-    const timeline = window.Combat?.deps?.getWeaponAttackTimeline?.(); // The cosmetic return tail must not extend the next attack's queue.
-    return Number(timeline?.activeRemainingS ?? timeline?.remainingS) || 0;
-  }
-
-  // Attack inputs during a gated attack queue only once its Strike pose is
-  // reached; earlier presses are ignored rather than buffered.
-  function attackQueueOpen() {
-    for (const action of attackActions) {
-      if (action.cancelled || action.phase === 'done') continue;
-      if ((Number(action.t) || 0) < (Number(action.windupS) || 0) + (Number(action.strikeS) || 0)) return false;
-    }
-    const timeline = window.Combat?.deps?.getWeaponAttackTimeline?.();
-    return !(Number(timeline?.strikeRemainingS) > 0);
-  }
+  // Compatibility/diagnostic bridge: Combat owns eligibility independently of audio.
+  function attackStartDelayS() { return window.Combat?.attackStartDelayS?.() ?? 0; }
+  function attackQueueOpen() { return true; } // The shared single buffer accepts every swing phase.
 
   function pickStrikeGruntUrl(category) {
     const urls = category === 'combo' ? (config.assets?.comboAttackGrunts || []) : [config.assets?.releaseGrunt];
@@ -1344,23 +1324,12 @@ function beginCharge(options = {}) {
         release = playStrikeGrunt(context.entity, context.category, context.id, releaseS, elapsedS, releasePreset, { shortSkeletonCombo });
       };
       if (windupS <= 0) startRelease(0);
-      // gameLoop clamps dt to 0.04s, so below 25 fps the staged clock falls behind the
-      // wall-clock utterance and the next attack waited after the voice had stopped.
-      // Player attacks advance by real elapsed time (capped per frame so a pause can't skip the strike).
-      let wallClockS = 0;
-      let lastWallMs = nowMs();
+      // Combat owns staged progression, including bounded real-time catch-up and hit-stop.
       const originalStrike = spec.onStrike; // Gameplay hit callbacks retain their authored impact time.
       const originalCancel = spec.onCancel; // Canceling either phase stops its audio as well as queued starts.
       const action = originalBeginStagedAction.call(this, {
         ...spec,
-        recoverS: Math.max(Number(spec.recoverS) || 0, totalS - (Number(spec.windupS) || 0) - (Number(spec.strikeS) || 0)),
         onUpdate: action => {
-          if (isPlayer) {
-            const atMs = nowMs();
-            wallClockS += Math.min(0.25, Math.max(0, (atMs - lastWallMs) / 1000));
-            lastWallMs = atMs;
-            if (wallClockS > action.t) action.t = wallClockS;
-          }
           if (action.t >= windupS) startRelease(Math.max(0, action.t - windupS));
           spec.onUpdate?.(action);
         },
@@ -1379,7 +1348,6 @@ function beginCharge(options = {}) {
           return originalCancel?.(...args);
         },
       });
-      if (context.entity === player() && action) attackActions.add(action);
       return action;
     };
     wrapped.__combatVocalWrapped = true;
@@ -1461,7 +1429,6 @@ function beginCharge(options = {}) {
   }
 
   function resetTransientState() {
-    attackActions.clear();
     lastBreathPlaybackHandle = null;
     window.Combat?.input?.abortAllPresses?.();
     lastDotPainAtMsByEntity = new WeakMap();
@@ -1526,7 +1493,7 @@ function beginCharge(options = {}) {
 
   window.CombatVocalizations = {
     version: VERSION,
-    latestChange: 'Action-triggered affliction penalties now use pain utterances with per-actor repeat limits and priority over the punished action grunt. Ordinary skeleton combo hits now use one pitch-preserving, time-compressed shriek across the living NPC attack vocal window (windup plus strike), with a bounded delayed-start recovery on slower devices; finishers retain their original windup and release. Skeleton shrieks now play on enemy combat alert and offensive actions only, not damage, dodge, or breathing. Release grunts overlap without interrupting one another, including between consecutive attacks and across windups; voice priority, fades, and actor cleanup remain in force. NPC combat voices use elevation-aware distance attenuation, dry-path treble rolloff and far-field reverb while player voices remain close; breathing retries during async pitch-renderer loading and Web Audio unlock before playing, keeping species/gender shifting consistent from cold startup; mobile diagnostics expose fallback status. Release spans windup through the end of the Strike hold (one utterance per Flurry strike); the input gate ends halfway through the hold and inputs queue only after the Strike pose. Dodge uses pain intensity 1 at 75% duration; all combat vocals retain species/gender modulation.',
+    latestChange: 'Action-triggered affliction penalties now use pain utterances with per-actor repeat limits and priority over the punished action grunt. Ordinary skeleton combo hits now use one pitch-preserving, time-compressed shriek across the living NPC attack vocal window (windup plus strike), with a bounded delayed-start recovery on slower devices; finishers retain their original windup and release. Skeleton shrieks now play on enemy combat alert and offensive actions only, not damage, dodge, or breathing. Release grunts overlap without interrupting one another, including between consecutive attacks and across windups; voice priority, fades, and actor cleanup remain in force. NPC combat voices use elevation-aware distance attenuation, dry-path treble rolloff and far-field reverb while player voices remain close; breathing retries during async pitch-renderer loading and Web Audio unlock before playing, keeping species/gender shifting consistent from cold startup; mobile diagnostics expose fallback status. Release spans windup through the end of the Strike hold (one utterance per Flurry strike); Combat independently owns attack eligibility and the shared input buffer. Dodge uses pain intensity 1 at 75% duration; all combat vocals retain species/gender modulation.',
     configPromise,
     reloadConfig: loadConfig,
     forgetEntity,
@@ -1558,6 +1525,7 @@ function beginCharge(options = {}) {
       configSource,
       configError,
       attackStartDelayS: attackStartDelayS(),
+      attackTiming: window.Combat?.attackTimingSnapshot?.() || null, // Existing Pixel Probe already displays this diagnostic domain.
       queuedAttacks: window.Combat?.input?.queueSnapshot?.() || [],
       nextBreathInMs: (() => { const p = player(); const s = p ? breathStateByEntity.get(p) : null; return s?.nextAtMs > 0 ? Math.max(0, Math.round(s.nextAtMs - nowMs())) : null; })(),
       lastBreathIntervalS: (() => { const p = player(); return p ? breathStateByEntity.get(p)?.lastIntervalS || 0 : 0; })(),

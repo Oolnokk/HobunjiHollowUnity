@@ -234,13 +234,14 @@
 
       setGlow(0);
       deps.showToast(startedMounted ? 'Mounted Charge charging — release to strike.' : 'Charged Breaker charging — release to strike.', true);
-      deps.triggerWeaponHoldVisual((MAX_CHARGE_S + STRIKE_S) / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)), {
+      const chargeSpeed = (window.Combat.playerAttackSpeed?.(shapeStats.speed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1))); // Furious remains a separately funded pose transform.
+      deps.triggerWeaponHoldVisual((MAX_CHARGE_S + STRIKE_S) / chargeSpeed, {
         anim: 'sweep',
         pose: window.AttackPoseTemplates?.poseFor('hatchet_swing', POWER), // The editor's Charged Breaker pose, POWER already applied.
         windupFrac: MAX_CHARGE_S / (MAX_CHARGE_S + STRIKE_S),
         strikeFrac: 1,
         power: 1,
-        holdS: HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
+        holdS: HOLD_S / chargeSpeed,
         windupSlowdown: WINDUP_SLOWDOWN,
         afflictionIds: Object.keys(effects.afflictions),
         afflictions: effects.afflictions,
@@ -291,7 +292,6 @@
       // This slices the live authored pose at poseCharge and starts Strike
       // directly from there. No hidden remainder of the windup plays after
       // the player releases the button.
-      deps.releaseWeaponSwingHold({ poseProgress: poseCharge });
       setGlow(poseCharge);
 
       const baseAbil = deps.weaponAbility('cut')
@@ -339,8 +339,9 @@
         LUNGE_DIRECT_FLIGHT_MAX,
         poseCharge,
       );
-      const timeScale = 1 / ((window.ResourceSystem?.getExhaustionSpeed(deps.player) ?? 1) * (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo * furiousTempo));
+      const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * furiousTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * furiousTempo)));
       const strikeS = STRIKE_S * timeScale;
+      deps.releaseWeaponSwingHold({ poseProgress: poseCharge, strikeS, holdS: HOLD_S * timeScale }); // Use the same remaining visual and gameplay release tempo.
       window.FeyIllusions?.setActionDuration?.(deps.player, strikeS); // Final paid pose slice follows the actual partial-Windup→Strike timeline.
 
       deps.setCombatSwingCone(rangePx, halfConeRad, deps.player.angle);
@@ -371,6 +372,7 @@
         // Treat the visible release→Strike arc as the remaining pre-impact phase
         // so the charge-scaled lunge can actually carry the player into range
         // before damage resolves at the partial Strike endpoint.
+        playerAttackTiming: true,
         windupS: strikeS,
         strikeS: 0,
         recoverS: 0,

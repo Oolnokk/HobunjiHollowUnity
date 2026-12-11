@@ -30,6 +30,80 @@
   }
 
   const activeStaged = new Set();
+  // The game frame publishes a bounded local-attack delta. Ordinary movement,
+  // enemy stages, projectile flight and the world retain their simulation dt.
+  const MAX_PLAYER_ATTACK_FRAME_S = 0.25; // Bound catch-up after a stalled/backgrounded frame.
+  let attackFrameDt = null, attackFrameAtMs = 0, attackFrameScale = 1; // Shared only during the existing frame driver.
+  let lastAttackFrameDt = 0; // Retained for mobile diagnostics after the frame closes.
+  let attackClockS = null; // Active local combat seconds; cooldowns and held cadence share the hit-stop/pause-aware clock.
+  let lastAttackTempo = null; // Most recent committed speed calculation.
+  let lastAttackTiming = null; // Start, impact and completion timestamps for the last staged local attack.
+
+  function playerAttackFrameDelta(elapsedS, simDt, rawSimDt, frameAtMs) {
+    const spanS = Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, Number(elapsedS) || 0));
+    if (!(rawSimDt > 0) || !(simDt > 0)) return 0;
+    if (Number.isFinite(frameAtMs) && window.GameFeel?.localAttackFrameDelta) {
+      return window.GameFeel.localAttackFrameDelta(spanS, frameAtMs);
+    }
+    return spanS * Math.max(0, Math.min(1, simDt / rawSimDt)); // Compatibility for isolated/editor hosts.
+  }
+  function setPlayerAttackFrameDelta(value, atMs = 0, scale = 1) {
+    attackFrameDt = Number.isFinite(value) && value >= 0 ? value : null;
+    attackFrameAtMs = atMs;
+    attackFrameScale = Math.max(0, Math.min(1, Number(scale) || 0));
+    if (attackFrameDt !== null) {
+      lastAttackFrameDt = attackFrameDt;
+      attackClockS = attackClockS === null ? Math.max(0, atMs / 1000) : attackClockS + attackFrameDt;
+    }
+  }
+  function playerAttackClockSeconds() { return attackClockS ?? performance.now() / 1000; }
+  function getPlayerAttackFrameDelta(fallback, startedAtMs) {
+    if (attackFrameDt === null) return fallback;
+    // Never credit time that elapsed before the player's actual attack began.
+    if (Number.isFinite(startedAtMs)) {
+      const postStartS = Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, (attackFrameAtMs - startedAtMs) / 1000));
+      const progressedS = window.GameFeel?.localAttackFrameDelta
+        ? window.GameFeel.localAttackFrameDelta(postStartS, attackFrameAtMs) : postStartS * attackFrameScale;
+      return Math.min(attackFrameDt, progressedS);
+    }
+    return attackFrameDt;
+  }
+  function positiveTempo(value) { return Number.isFinite(value) && value > 0 ? value : 1; }
+  function playerAttackSpeed(shapeSpeed = 1, specialTempo = 1) {
+    const shape = positiveTempo(shapeSpeed);
+    const resource = positiveTempo(window.ResourceSystem?.getExhaustionSpeed?.(deps?.player));
+    const trinket = positiveTempo(window.DoubleEdgedCombatTrinkets?.attackSpeed?.());
+    const special = positiveTempo(specialTempo); // Paid planar and Hyped effects are sampled by their transaction owners.
+    const multiplier = shape * resource * trinket * special;
+    lastAttackTempo = { shape, resource, trinket, special, multiplier };
+    return multiplier;
+  }
+  function attackStartDelayS() {
+    let remaining = 0, tracked = false;
+    for (const action of activeStaged) {
+      if (!action.playerAttackTiming || action.cancelled || action.phase === 'done') continue;
+      tracked = true;
+      remaining = Math.max(remaining, action.totalS - action.t);
+    }
+    if (!tracked) {
+      const timeline = deps?.getWeaponAttackTimeline?.(); // Legacy and held visual-only actions keep their existing gate.
+      remaining = Number(timeline?.activeRemainingS ?? timeline?.remainingS) || 0;
+    }
+    return remaining > 1e-7 ? remaining : 0;
+  }
+  function attackTimingSnapshot() {
+    const timeline = deps?.getWeaponAttackTimeline?.();
+    const ranged = window.RangedWeapons?.playerActionState?.();
+    return { frameDtMs: lastAttackFrameDt * 1000, attackClockS: playerAttackClockSeconds(), nextAttackDelayS: attackStartDelayS(),
+      visualRemainingS: timeline?.activeRemainingS ?? null, visualStrikeRemainingS: timeline?.strikeRemainingS ?? null,
+      lastTempo: lastAttackTempo ? { ...lastAttackTempo } : null,
+      lastAttack: lastAttackTiming ? { ...lastAttackTiming } : null,
+      ranged: ranged ? { itemKey: ranged.itemKey, kind: ranged.kind, elapsedS: ranged.t, durationS: ranged.durationS, attackSpeed: ranged.attackSpeed } : null,
+      input: [window.Combat?.input?.getState?.(1), window.Combat?.input?.getState?.(2)],
+      queued: window.Combat?.input?.queueSnapshot?.() || [],
+      controller: window.ControllerInput?.getDebug?.() || null };
+  }
+
   let stagedActionSerial = 0; // Gives enemy reactions one stable identity per player windup so failed rolls cannot repeat every frame.
   const DEFAULT_TARGETING_CONFIG = Object.freeze({ // Safe synchronous policy used until authored attack values load.
     attackAlignmentHalfConeDeg: 45,
@@ -803,16 +877,31 @@
       strikeFired: false,
       cancelled: false,
     };
+    const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player);
+    action.playerAttackTiming = playerOwned && opts.playerAttackTiming === true;
+    if (action.playerAttackTiming) {
+      const visual = deps?.getWeaponAttackTimeline?.(); // Same pose timing used by the visual owner.
+      const gate = Math.max(0, Number(visual?.activeRemainingS ?? visual?.remainingS) || 0);
+      // Repeating techniques can author a shorter explicit cadence; their cosmetic hold
+      // must not silently impose a second, longer lockout on every repetition.
+      if (opts.useVisualRecovery !== false) action.recoverS = Math.max(action.recoverS, gate - action.windupS - action.strikeS);
+      action.startedAtMs = Number.isFinite(visual?.startedAtMs) ? visual.startedAtMs : performance.now();
+    }
     action.totalS = action.windupS + action.strikeS + action.recoverS;
+    if (action.playerAttackTiming) {
+      action.timingDebug = { id: action.id, startedAtMs: action.startedAtMs, impactAtMs: null,
+        completedAtMs: null, cancelled: false, impactS: action.windupS, gateS: action.totalS }; // The stage owns its diagnostic, including if another attack starts later.
+      lastAttackTiming = action.timingDebug;
+    }
     action.cancel = () => {
       if (action.cancelled || action.phase === 'done') return;
       action.cancelled = true;
       action.phase = 'done';
       activeStaged.delete(action);
+      if (action.timingDebug) { action.timingDebug.cancelled = true; action.timingDebug.completedAtMs = performance.now(); }
       if (action.onCancel) action.onCancel(action);
     };
     activeStaged.add(action);
-    const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player); // Lock applies to immediate strikes as well as timed windups.
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
     // Opt-in hitch history preserves attacks that complete before the next browser frame.
@@ -863,6 +952,7 @@
   function fireStagedStrike(action) {
     if (action.strikeFired) return;
     action.strikeFired = true;
+    if (action.timingDebug) action.timingDebug.impactAtMs = performance.now();
     if (window.GameplayHitchRecorder?.isEnabled?.()) {
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (!action.data?.isBandit ? deps?.player : null), 'strike');
     }
@@ -894,6 +984,7 @@
     if (action.phase === 'done') return;
     action.phase = 'done';
     activeStaged.delete(action);
+    if (action.timingDebug) action.timingDebug.completedAtMs = performance.now();
     const attacker = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Player is the default owner for legacy staged ability data.
     noteAttackFinished(attacker);
     if (action.onComplete) action.onComplete(action);
@@ -903,7 +994,8 @@
     if (action.cancelled || action.phase === 'done') return;
     const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player); // Player locks must never cancel hostile attacks.
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return; }
-    action.t += dt;
+    action.t += action.playerAttackTiming ? getPlayerAttackFrameDelta(dt, action.startedAtMs) : dt;
+    if (action.playerAttackTiming && action.totalS - action.t < 1e-7) action.t = Math.max(action.t, action.totalS);
     if (action.onUpdate) action.onUpdate(action);
     if (action.cancelled || action.phase === 'done') return;
     const strikeAt = action.windupS;
@@ -1000,6 +1092,7 @@
     unregisterWeaponAction,
     resolveWeaponHit,
     beginStagedAction,
+    playerAttackSpeed, playerAttackFrameDelta, setPlayerAttackFrameDelta, getPlayerAttackFrameDelta, playerAttackClockSeconds, attackStartDelayS, attackTimingSnapshot,
     playerMeleeThreat,
     currentPlayerMeleeThreat,
     cancelAllStaged,

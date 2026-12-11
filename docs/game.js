@@ -11206,6 +11206,7 @@
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
+        player._combatLungeStartedAtMs = activeTool === 'weapon' ? getWeaponAttackTimeline()?.startedAtMs : undefined; // Share the committed visual start boundary.
         player._windLungeIntegrated = false; // Preserve accepted incremental travel once any modifier bends the path.
         player._lungeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Reticle already inherits camera yaw.
         player.lungeStartX = player.x;
@@ -20746,7 +20747,8 @@
           player.angle = committedLungeAngle;
 
           const priorProgress = 1 - Math.pow(player.lungeT / player.lungeDur, 3); // Delta of the authored ease-out curve, not an independent wind animation.
-          const travelDt = Math.min(Math.max(0, dt), Math.max(0, player.lungeT)); // The ease-out and Footing charge share the same remaining action time.
+          const lungeDt = activeTool === 'weapon' ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, player._combatLungeStartedAtMs) ?? dt) : dt;
+          const travelDt = Math.min(Math.max(0, lungeDt), Math.max(0, player.lungeT)); // The ease-out and Footing charge share the same remaining action time.
           player.lungeT = Math.max(0, player.lungeT - travelDt);
           const t = 1 - player.lungeT / player.lungeDur;
           const eased = 1 - Math.pow(1 - t, 3); // ease-out: fast off the top, settles into the landing
@@ -25203,6 +25205,7 @@
         const timeline = SharedAttackPose.swingTimeline(_swingTimelineScratch, durationS, windupFrac, strikeFrac, holdS);
         toolSwingDur = timeline.totalS;
         toolSwingT = toolSwingDur;
+        toolSwingStartedAtMs = performance.now();
         strikeFired = false;
         pendingAction = null;
         combatSwingAnim = opts.anim || null;
@@ -25236,8 +25239,10 @@
         const gateFrac = Math.max(combatSwingStrikeFrac, (combatSwingStrikeFrac + holdEndFrac) / 2); // The next attack may start halfway through the Strike hold.
         return {
           remainingS: toolSwingT,
+          totalS: toolSwingDur, windupFrac: combatSwingWindupFrac, strikeFrac: combatSwingStrikeFrac, holdEndFrac,
+          startedAtMs: typeof toolSwingStartedAtMs === 'number' ? toolSwingStartedAtMs : undefined,
           activeRemainingS: Math.max(0, toolSwingDur * gateFrac - elapsedS),
-          strikeRemainingS: Math.max(0, toolSwingDur * combatSwingStrikeFrac - elapsedS), // Attack inputs only queue once the Strike pose is reached.
+          strikeRemainingS: Math.max(0, toolSwingDur * combatSwingStrikeFrac - elapsedS), // Diagnostic strike-pose boundary; buffering is available earlier.
           holdEndRemainingS: Math.max(0, toolSwingDur * Math.max(combatSwingStrikeFrac, holdEndFrac) - elapsedS), // The release voice is mapped through the whole hold.
           windupRemainingS: Math.max(0, toolSwingDur * combatSwingWindupFrac - elapsedS),
           held: combatSwingHeld,
@@ -25251,6 +25256,7 @@
         if (activeTool !== requiredTool) return false;
         toolSwingDur = Math.max(0.05, durationS);
         toolSwingT = toolSwingDur;
+        toolSwingStartedAtMs = Number.isFinite(opts.startedAtMs) ? opts.startedAtMs : performance.now();
         combatSwingAnim = 'ranged';
         combatSwingPose = opts.pose || null;
         combatSwingSign = 1;
@@ -25360,10 +25366,22 @@
           // boundary with the current partial pose. The next frame therefore
           // proceeds directly into Strike with no hidden remainder of windup
           // and no visual snap.
+          const strikeS = Number(options.strikeS); // Optional released melee phase duration; thrown/fishing calls retain their authored timeline.
+          if (Number.isFinite(strikeS) && strikeS > 0 && activeTool === 'weapon') {
+            const elapsedWindupS = toolSwingDur * combatSwingWindupFrac;
+            const durationS = elapsedWindupS + strikeS;
+            const holdS = Math.max(0, Number(options.holdS) || 0);
+            const timeline = SharedAttackPose.swingTimeline(_swingTimelineScratch, durationS, elapsedWindupS / durationS, 1, holdS);
+            toolSwingDur = timeline.totalS;
+            combatSwingWindupFrac = timeline.wf;
+            combatSwingStrikeFrac = timeline.sf;
+            combatSwingHoldS = holdS;
+          }
           toolSwingT = toolSwingDur * (1 - combatSwingWindupFrac);
           combatSwingWindupPoseProgress = poseProgress;
           combatSwingWindupSlowdown = 0;
         }
+        if (combatSwingHeld) toolSwingStartedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : performance.now();
         combatSwingHeld = false;
       }
 
@@ -25460,6 +25478,7 @@
       // toolSwingT counts down from toolSwingDur; progress = 1 - t/dur (0→1→0 arc).
       // Per-tool swing durations: thrust fast, chop medium, sweep slow.
       let toolSwingT   = 0;
+      let toolSwingStartedAtMs = 0; // Monotonic start of the current local attack or its released phase.
       let toolSwingDur = 0.22;
       // Full rotations a "spinning" harpoon sprite (e.g. the fishing mace) twirls through over
       // one complete swing; spear-mode harpoon items leave their `spinning` flag false/unset.
@@ -26553,11 +26572,13 @@
         // clears the flag and lets the remaining strike/return time play out.
         let progress = 0;
         if (toolSwingT > 0) {
+          const swingDt = combatSwingAnim && (activeTool === 'weapon' || activeTool === 'ranged')
+            ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
           if (combatSwingHeld) {
             const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            toolSwingT = Math.max(holdFloorT, toolSwingT - dt);
+            toolSwingT = Math.max(holdFloorT, toolSwingT - swingDt);
           } else {
-            toolSwingT = Math.max(0, toolSwingT - dt);
+            toolSwingT = Math.max(0, toolSwingT - swingDt);
           }
           progress   = 1 - toolSwingT / toolSwingDur;
         }
@@ -28188,6 +28209,7 @@
       }
 
       function gameLoop(now) {
+        window.Combat?.setPlayerAttackFrameDelta?.(null); // Discard any stale scope if a previous frame threw.
         if (window.MobileRenderBudget?.shouldSuspend()) { lastTime = now; return; }
         // Brackets the ENTIRE function so 'frame ms' (measured independently by
         // performance-debug.js's own rAF loop, i.e. real wall-clock time between
@@ -28202,7 +28224,7 @@
         // which calls it exactly once per browser frame and keeps calling it
         // even if a given frame throws.
         const gameLoopTotalPerf = window.PerfProfiler?.begin('gameLoop total');
-        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Real elapsed time is used only by the screen transition; simulation remains capped.
+        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Screen transitions and the bounded local attack clock use elapsed time; world simulation stays capped.
         const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, elapsedFrameDt); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
@@ -28271,6 +28293,9 @@
         // the world, the clock and everyone else keep running (a conversation never paused the world either).
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
         const localPaused = paused;
+        const attackDt = localPaused ? 0 : (window.Combat?.playerAttackFrameDelta?.(elapsedFrameDt, dt, rawFrameDt, now) ?? dt); // Bounded real-time local action progression, retaining hit-stop.
+        window.Combat?.setPlayerAttackFrameDelta?.(attackDt, now, rawFrameDt > 0 ? dt / rawFrameDt : 0);
+        try { // The scoped local clock must never leak if a renderer or callback throws.
         if (!worldPaused()) {
           updateCalendar(dt);
           _layoutCheckAccumS += dt;
@@ -28748,7 +28773,10 @@
             || window.HobunjiTitleScreen.releaseBackdrop('first-world-frame') === true;
         }
         window.PerfProfiler?.end(overlayPerf);
-        window.PerfProfiler?.end(gameLoopTotalPerf);
+        } finally {
+          window.Combat?.setPlayerAttackFrameDelta?.(null);
+          window.PerfProfiler?.end(gameLoopTotalPerf);
+        }
       }
 
       // gameLoop's world render — render-scoped culls/batches, the world-frame

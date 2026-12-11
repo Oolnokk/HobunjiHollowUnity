@@ -303,6 +303,7 @@
     });
 
     nativeStaged.call(combat, {
+      playerAttackTiming: true,
       windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {

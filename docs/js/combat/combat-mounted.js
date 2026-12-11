@@ -29,12 +29,12 @@
     const bonuses = effects.stats || {}; // Mounted opening swing's unlocked damage/range/cost bonuses.
     const staminaCost = firstStep.staminaCost * (1 + (bonuses.staminaCostMul || 0)) /
       Math.max(0.05, Number(stats.efficiency) || 1) * (window.Mounts?.mountedMeleeStaminaMultiplier?.() || 1);
+    const unshackledTempo = window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'combatCombo') ?? 1; // Sample the same paid combo reserve as an on-foot opening strike.
     window.ResourceSystem?.spendStamina?.(deps.player, staminaCost, 'Mounted Strike', {
       actionKind: 'combatCombo', abilityId: comboId, heavy: false,
     });
     const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, comboId) || 1; // Pay before preparing or timing the mounted strike.
-    const speed = Math.max(0.1, (window.ResourceSystem?.getExhaustionSpeed?.(deps.player) ?? 1) *
-      (Number(stats.speed) || 1) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo);
+    const speed = Math.max(0.1, (window.Combat.playerAttackSpeed?.(Number(stats.speed) || 1, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (Number(stats.speed) || 1) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo))));
     const windupS = firstStep.windupS / speed;
     const strikeS = firstStep.strikeS / speed;
     const totalS = windupS + strikeS;
@@ -67,6 +67,7 @@
 
     debug.attempts++;
     const action = combat.beginStagedAction({
+      playerAttackTiming: true,
       windupS: totalS, strikeS: 0, recoverS: 0,
       attackContext,
       onStrike: () => {

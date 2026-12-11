@@ -105,7 +105,13 @@ close(visual.opts.coneHalfConeRad, 9 * Math.PI / 180 * 0.25, 'dagger cone angle'
 close(lunge.distancePx, 32 * 2 * 1.5, 'dagger range leaves lunge distance unchanged');
 // These subsystems use separate clocks/effect paths, so keep explicit integration checks alongside the executable combo test.
 const vocalSource = fs.readFileSync('docs/js/combat/combat-vocalizations.js', 'utf8'); // Charged Breaker's stretched voice is paced by the same weapon-speed multiplier.
-assert.match(vocalSource, /if \(authoritative > 0\) return authoritative \/ \(window\.WeaponShapeStats\?\.current\?\.\(\)\?\.speed \|\| 1\)/, 'live charged voice must match 100% windup pose timing');
+const chargeVoiceStart = vocalSource.indexOf('function liveChargeTargetDurationS(');
+const chargeVoiceEnd = vocalSource.indexOf('const MAX_MAPPED_TEMPO', chargeVoiceStart);
+const chargeVoice = new Function('window', 'config', vocalSource.slice(chargeVoiceStart, chargeVoiceEnd) + '\nreturn liveChargeTargetDurationS;')({
+  Combat: { chargedBreakerData: { MAX_CHARGE_S: 4 }, playerAttackSpeed: shapeSpeed => shapeSpeed * 0.5 * 1.35 },
+  WeaponShapeStats: { current: () => ({ speed: 2 }) },
+}, {});
+close(chargeVoice('chargedBreaker'), 4 / (2 * 0.5 * 1.35), 'live charged voice must follow shared attack speed including resource and trinket modifiers');
 const npcSource = fs.readFileSync('docs/js/combat/combat-bandit.js', 'utf8'); // Independent counter riposte action must not bypass NPC shape tempo.
 assert.match(npcSource, /windupS: 0\.05 \/ \(def\.weaponShapeStats\?\.speed \|\| 1\), strikeS: 0\.15 \/ \(def\.weaponShapeStats\?\.speed \|\| 1\)/, 'NPC counterstrike stages must follow weapon speed');
 const enchantSource = fs.readFileSync('docs/js/combat/combat-enchantments.js', 'utf8'); // Living Gust's peripheral knockback is outside the normal attack's hit modifiers.
