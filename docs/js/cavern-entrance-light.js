@@ -1,5 +1,5 @@
 // Runtime-bound authored exit locale: the procedural rock shell owns the
-// vestibule, the existing wilderness cave arch frames a spherical daylight source.
+// vestibule; a den-sized wilderness arch frames a stationary daylight mote.
 (() => {
   'use strict';
 
@@ -126,14 +126,15 @@
     const minZ=Math.min(...cells.map(t=>t[1])), maxZ=Math.max(...cells.map(t=>t[1]))+1;
     const x=(minX+maxX)/2, z=(minZ+maxZ)/2; // Center of the actual authored exit footprint.
     return { x,z,floor,yaw,footprint:cells,width:dx?maxZ-minZ:maxX-minX,
-      depth:dx?maxX-minX:maxZ-minZ,height:bounds.height, facadeWidth: Math.max(dx?maxZ-minZ:maxX-minX,bounds.width + 2*Math.abs(dx ? bounds.z-z : bounds.x-x)), // Used to scale the GLB to the sampled rock opening, not just the tile count.
+      depth:dx?maxX-minX:maxZ-minZ,height:bounds.height,
       frontX:dx?edge+dx*.06:x, frontZ:dz?edge+dz*.06:z };
   }
 
   async function build({ THREE, scene, entranceTiles, surfaceYAt, mapData, ensureCurrent }) {
     if (!THREE || !scene || !entranceTiles?.size || !mapData) return null;
     const runtime = window.DaylightWindowRuntime;
-    if (!runtime?.registerCavernEntrance) return null;
+    const furniture = window.AuthoredFurniture; // Lich-heart stationary radial particle renderer.
+    if (!runtime?.registerCavernEntrance || !furniture?.createEmitterVisual) return null;
     const existing = runtime.getCavernEntrance?.(scene);
     if (existing) return existing.mesh;
     const plan = exitPlan(entranceTiles,mapData,surfaceYAt);
@@ -155,19 +156,21 @@
     }
     const light = locale?.meta?.cavernExit?.light || {};
     const radius = Math.max(.2, Math.min(plan.depth*.48, Math.max(plan.width,plan.depth)*.5*(Number(light.radiusScale)||.9)));
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius,24,16),
-      new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,depthWrite:true}));
-    mesh.name = 'CavernExteriorDaylight';
-    mesh.position.set(plan.x,plan.floor+Math.max(radius,Number(light.height)||1.15),plan.z);
-    mesh.raycast = () => {};
-    mesh.userData.cavernExteriorDaylight = true;
+    const glow = furniture.createEmitterVisual(scene, {
+      id:'cavernExteriorDaylight', type:'glowingSphere', enabled:true, rate:0, speed:0,
+      size:radius*2, colorA:'#ffffff', colorB:'#ffffff',
+      position:{x:plan.x,y:plan.floor+Math.max(radius,Number(light.height)||1.15),z:plan.z}
+    }); // Same static two-sprite mote as Lich-hearts; no new particle loop.
+    const mote = glow.points.parent; // The emitter anchor is the scene-owned daylight source and visibility handle.
+    mote.name = 'CavernExteriorDaylight';
+    mote.userData.cavernExteriorDaylight = true;
     if (facade && !oldFacade) scene.add(facade);
-    scene.add(mesh);
-    runtime.registerCavernEntrance(scene,mesh,Number(light.radiusTiles)||RADIUS_TILES,radius);
+    runtime.registerCavernEntrance(scene,mote,Number(light.radiusTiles)||RADIUS_TILES,radius,mote.children);
     scene.userData.cavernExitLocale = { localeId:'locale_cavern_exit',footprint:plan.footprint,
-      center:[mesh.position.x,mesh.position.y,mesh.position.z],radius,facadeReady:!!facade };
+      center:[mote.position.x,mote.position.y,mote.position.z],radius,facadeReady:!!facade,
+      facadeScale:facade?.scale.toArray() || null, effect:'glowingSphere' };
     window.__farmLog?.('[cavern exit] '+JSON.stringify(scene.userData.cavernExitLocale),facade?'info':'warn');
-    return mesh;
+    return mote;
   }
 
   window.CavernEntranceLight = Object.freeze({ installed: true, build, __test: Object.freeze({ mouthBounds, exitPlan }) });
