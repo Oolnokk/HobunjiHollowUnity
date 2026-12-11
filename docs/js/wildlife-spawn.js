@@ -1397,14 +1397,19 @@
   // ordinary ground collision half-width; elevated nest owners bypass this helper.
   function herdSpawnPosition(x, y, radius = deps.TILE * 0.45) {
     const tile = deps.TILE; // Used for the bounded nearest-tile fallback.
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    if (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(x, y, radius)) return { x, y };
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(tile > 0)) return null;
+    const grid = window.GridTileAccessors?.getActiveGrid?.(); // Native boundary escape is for the player, never new wildlife.
+    const valid = (sx, sy) => {
+      const t = grid?.[Math.floor(sy/tile)]?.[Math.floor(sx/tile)];
+      return (!grid || (t && !t.incline && !t.mapBoundary)) && (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(sx, sy, radius));
+    };
+    if (valid(x, y)) return { x, y };
     const col = Math.floor(x / tile), row = Math.floor(y / tile);
     let best = null, bestDistance = Infinity; // Compare actual distances, not the iteration order of square rings.
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
       const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
       const distance = (sx - x) ** 2 + (sy - y) ** 2;
-      if (distance >= bestDistance || !deps.canSpawnHerdAt(sx, sy, radius)) continue;
+      if (distance >= bestDistance || !valid(sx, sy)) continue;
       best = {x:sx,y:sy}; bestDistance = distance;
     }
     return best;
