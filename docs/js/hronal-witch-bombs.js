@@ -120,10 +120,7 @@
   }
   function impact(bomb,cause='impact') {
     if (!bomb || bomb.exploded) return false;
-    if (String(cause).includes('witch-bomb-chain')) {
-      explode(bomb,'chain-reaction');
-      return true;
-    }
+    if (['witch-bomb-chain','melee','weapon','projectile','carrier-hit'].includes(String(cause))) return false; // External strikes and blasts never advance the fuse.
     const world=bomb.group?.getWorldPosition?.(new THREE.Vector3()) || bomb.group?.position;
     if (landingHazard(bomb,world)) {
       window.Shattercasks?.discardBurden?.(bomb);
@@ -131,6 +128,14 @@
     }
     if(String(cause).includes('ground-impact')) playGroundHit(bomb,world); // One physical landing sound; water, lava and unsupported voids make no stone thud.
     return false; // Solid ordinary surfaces catch the bomb intact; its spawn-time fuse keeps running.
+  }
+  function knockFromWeapon(bomb,knockbackPxS,direction) {
+    if (!bomb || !KINDS.has(bomb.kind) || bomb.exploded || bomb.carried || bomb.flying || bomb.hanging || bomb.plinthAttached) return false;
+    const speed=Number(knockbackPxS)/(Number(window.Combat?.deps?.TILE)||64); // Convert combat knockback into world tiles/sec for Burden ballistics.
+    const dx=Number(direction?.x),dz=Number(direction?.z),length=Math.hypot(dx,dz); // Use the committed attack bearing, not the vector from attacker to bomb.
+    if (!Number.isFinite(speed)||speed<=0||!Number.isFinite(length)||length<1e-6) return false;
+    const launch={x:dx/length*speed,y:4.5,z:dz/length*speed}; // Brief hop keeps the bomb clear of the floor while its horizontal impulse carries it away.
+    return window.Shattercasks?.releaseBurdenWithVelocity?.(bomb,launch,'witch-bomb-weapon-knockback')===true; // Existing swept collision, landing/hazard, and unchanged fuse.
   }
   function buildEffect(targetScene,x,y,z,variant=VARIANTS.hronal) {
     if (!targetScene) return;
@@ -485,6 +490,7 @@
     bomb.group.position.y=(Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT;
     bomb.carried=false;bomb.enemyCarrier=null;
     bomb.col=Math.floor(p.x);bomb.row=Math.floor(p.z);
+    window.Shattercasks?.refreshBurdenBounds?.(bomb); // The dropped bomb is immediately targetable at its new world position.
     playGroundHit(bomb,bomb.group.position); // Enemy-held bombs are placed straight onto the ground instead of passing through Burden flight.
     return true;
   }
@@ -560,7 +566,7 @@
   }
   function debugSnapshot() {
     return {
-      latestChange:'All Witch-bombs share Shattercask aiming, arc and cover; intact landings use the bomb center height, actual elevated support, spatial thud and unchanged fuse.',
+      latestChange:'Witch-bombs detonate only on fuse expiry; weapon hits launch loose bombs using combat knockback and the existing swept Burden physics.',
       blastSfxKey:BLAST_SFX_KEY,groundHitSfxKey:GROUND_HIT_SFX_KEY,groundHitPitchSemitones:-9,
       dispensers:[...dispensers.values()].map(item=>({id:item.id,mapId:item.mapId,activeBombId:item.activeBombId,dispensing:item.dispensing,fuseSeconds:item.fuseSeconds})),
       variants:Object.keys(VARIANTS),ruinVariant:ruinVariantId(currentArea()),dissolving:dissolving.size,
@@ -578,6 +584,6 @@
   window.HronalWitchBombs=Object.freeze({
     installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
-    registerBreakable,dropEnemyBomb,playStoneLandingAt,tick,debugSnapshot,
+    registerBreakable,dropEnemyBomb,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
   });
 })();
