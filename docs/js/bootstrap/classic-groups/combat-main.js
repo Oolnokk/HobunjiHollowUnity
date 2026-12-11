@@ -30,7 +30,7 @@
     "js/combat/combat-charged-breaker.js?v=20261210ruinImpactHeight1",
     "js/combat/combat-flurry.js?v=20261210ruinImpactHeight1",
     "js/combat/combat-loadout-ui.js?v=20261210rangedHeadshots1",
-    "js/combat/combat-enchantments.js?v=20261210rangedHeadshots1",
+    "js/combat/combat-enchantments.js?v=20261211headshotAudit2",
     "js/combat/fey-illusions.js?v=20261210enchantBalance3",
     "js/combat/fey-hyped-attacks.js?v=20261210hypedFeyAudit5",
     "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
