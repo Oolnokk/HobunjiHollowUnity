@@ -82,7 +82,7 @@
 
       /* Pack clothing now participates in the normal grid. The old dedicated clothing strip stays as a hidden data/event source. */
       #mpInventory .inv-pack-clothing { display:none !important; }
-      #mpInventory.inv-mode-pack .inv-grid-area--short { max-height:calc(14 * var(--inv-row)); }
+      #mpInventory.inv-mode-pack #invGridArea.inv-grid-area--short:not(.ctrl-nav-subtab-selected) { max-height:calc(14 * var(--inv-row)); }
       #mpInventory .inv-grid-area { border:1px solid #ffffff12; border-radius:var(--inv-radius); background:#0000001a; }
       #mpInventory .inv-item-box { border-color:#ffffff24; background:linear-gradient(#ffffff11,#ffffff08); box-shadow:inset 0 1px #ffffff09,0 1px 3px #0003; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,box-shadow 100ms ease; }
       #mpInventory .inv-item-box:not(.empty):hover { transform:translateY(-1px); border-color:#ffffff4d; background:linear-gradient(#ffffff1c,#ffffff0e); box-shadow:inset 0 1px #ffffff0f,0 3px 8px #0004; }
@@ -100,9 +100,9 @@
       #mpInventory .clothing-nest { min-width:0; }
       /* Keep the original seven-across 27-column menu tile size as the cap.
          Extra width adds columns, rather than inflating ordinary or clothing tiles.
-         Reserve space for the grid area's native scrollbar on narrow displays. */
+         The lower bound keeps badges readable and touch targets usable; narrower panes use fewer columns. */
       #mpInventory #invGrid {
-        --pack-cell:max(1px,calc((33 * min(var(--inv-col),calc(27 * var(--col) / 54)) - 8 * var(--inv-gap) - 2 * var(--inv-pad) - 16px) / 7));
+        --pack-cell:min(max(1px,calc(33 * var(--inv-col) - 2 * var(--inv-pad) - 16px)),max(36px,calc((33 * var(--col) / 2 - 8 * var(--inv-gap) - 2 * var(--inv-pad)) / 7)));
         --clothing-cell:var(--pack-cell);
         grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell)));
         grid-auto-rows:var(--pack-cell);
@@ -117,6 +117,7 @@
       #mpInventory .clothing-nest-pack.clothing-nest-open > .clothing-nest-toggle { width:var(--clothing-cell); max-width:100%; }
       #mpInventory .clothing-nest-body { display:grid; grid-template-columns:repeat(auto-fill,minmax(calc(4 * var(--inv-col)),1fr)); gap:var(--inv-gap); padding:var(--inv-gap); border-left:1px solid #f9e28a66; min-width:0; }
       #mpInventory #invGrid .clothing-nest-body { grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell))); }
+      #mpInventory #invGrid .clothing-nest-body > .clothing-nest-open { grid-column:1 / -1; }
       #mpInventory .clothing-nest-body[hidden] { display:none !important; }
       #mpInventory .clothing-stack-art { position:relative; display:block; width:90%; height:68%; min-height:0; pointer-events:none; }
       #mpInventory .clothing-stack-art > img, #mpInventory .clothing-stack-art > span { position:absolute; left:50%; top:50%; width:70% !important; height:90% !important; object-fit:contain; image-rendering:pixelated; transform:translate(calc(-50% + var(--clothing-stack-x,0%)),calc(-50% + var(--clothing-stack-y,0%))); pointer-events:none; }
@@ -1146,13 +1147,13 @@
       packLayout: (() => {
         const grid = document.getElementById('invGrid'); // Explicit diagnostic only; no per-frame measurements.
         const tile = grid?.querySelector('.inv-item-box');
-        const clothing = grid?.querySelector('.pack-clothing-tile');
+        const clothing = [...(grid?.querySelectorAll('.pack-clothing-tile') || [])].find(tile => tile.getClientRects?.().length); // Ignore hidden or filtered clothing when reporting the layout.
         const info = document.getElementById('invInfo');
         const box = element => {
           const rect = element?.getBoundingClientRect?.(); // Reports the effective geometry, including desktop scaling.
           return rect ? { x: Math.round(rect.x), width: Math.round(rect.width), height: Math.round(rect.height) } : null;
         };
-        return { menu: box(document.getElementById('menuPanel')), pane: box(pane), grid: box(grid), tile: box(tile), clothing: box(clothing), info: box(info) };
+        return { menu: box(document.getElementById('menuPanel')), backdrop: box(document.getElementById('menuBackdrop')), pane: box(pane), grid: box(grid), tile: box(tile), clothing: box(clothing), info: box(info) };
       })(),
       menuMinFontPx: MENU_MIN_FONT_PX,
       menuReadability: { ...menuReadabilityStats, pendingScopes: menuReadabilityScopes.size, fullScanQueued: menuReadabilityFullScan }, // Performance profile available inside the Inventory debug overlay on mobile.
