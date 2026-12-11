@@ -25,6 +25,7 @@ const TESTS = Object.freeze({
     controller_modal: { file: 'scripts/test-controller-ui-modal-pin.js', tags: ['ui'] },
     farmwork: { file: 'scripts/test-farmwork-controller-browser.js', tags: ['farm', 'ui'] },
     mastery: { file: 'scripts/test-controller-mastery-inventory-browser.js', tags: ['ui', 'weapon'] },
+    compact_pack: { file: 'scripts/test-compact-pack-geometry-browser.js', tags: ['ui'] },
     modular: { file: 'scripts/test-modular-editor-ui-browser.js', tags: ['weapon'] },
     multisprite: { file: 'scripts/test-multi-sprite-weapon-browser.js', tags: ['weapon', 'appearance'] },
     statue: { file: 'scripts/test-statue-pose-bake-browser.js', tags: ['weapon', 'appearance'] }, // The original Attack Editor and furniture pipeline are shared with this UI.
