@@ -37,11 +37,12 @@
   }
 
   // Per-tile [groundY, roofY] from the real carve. Computed once per visit.
-  function computeClearance(floor, mesh) {
+  function computeClearance(floor, mesh, floorSurface) {
     const gen = global.CavernGenerator;
     const clearance = new Map();
     for (const [c, r] of floor) {
-      const ground = Number(gen?.floorHeightAt?.(mesh, c + .5, r + .5)) || 0;
+      const sampled = floorSurface?.byTile?.[key(c, r)]; // Match the terrain grid, nest and planar surface rather than independently picking a shell triangle.
+      const ground = Number.isFinite(sampled) ? sampled : Number(gen?.floorHeightAt?.(mesh, c + .5, r + .5)) || 0;
       const roofRaw = Number(gen?.roofHeightAt?.(mesh, c + .5, r + .5, Math.max(1, ground + .4)));
       const roof = Number.isFinite(roofRaw) ? roofRaw : ground + 2.2; // A missing roof hit falls back to the base cave height, never open sky.
       clearance.set(key(c, r), [+ground.toFixed(3), +roof.toFixed(3)]);
@@ -110,13 +111,13 @@
 
   // Options: count (exact flock size, else the planebent band range), tradition ('natural' for
   // non-planebent floors), genotypes (3 planebent / 1 natural), nest (natural floors only).
-  function plan({ floorNumber, floor, safeFloor, reserved = new Set(), exit, mesh, rng = Math.random, seed = 0, count = null, tradition = null, genotypes = null, nest = false }) {
+  function plan({ floorNumber, floor, safeFloor, reserved = new Set(), exit, mesh, floorSurface = null, rng = Math.random, seed = 0, count = null, tradition = null, genotypes = null, nest = false }) {
     const band = populationRange(floorNumber);
     const family = tradition || band?.tradition || null;
     if (!family || !Array.isArray(floor) || !floor.length) return null;
     const natural = family === NATURAL;
     const genotypeCount = Math.max(1, Math.min(GENOTYPE_COUNT, Number(genotypes) || (natural ? 1 : GENOTYPE_COUNT)));
-    const clearance = computeClearance(floor, mesh);
+    const clearance = computeClearance(floor, mesh, floorSurface);
     const adapter = createAdapter(clearance);
     const [lo, hi] = band?.range || [count || 0, count || 0];
     const target = Number.isFinite(Number(count)) && Number(count) > 0 ? Math.floor(Number(count)) : lo + Math.floor(rng() * (hi - lo + 1));
