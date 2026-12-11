@@ -37,7 +37,7 @@ api.init({getItemDefs:()=>{definitionReads++;return definitionsReady?defs:{};},g
 const days = rules.buildDays(residents,1156,defs);
 const entry = {key:'meal',stars:5,label:'Test Pie',score:50,ingredients:defs.meal.festivalIngredientQuality,foodEffects:{vigor:2}};
 const claim = {potluck:{key:'meal',stars:5,day:1156*336+122}};
-const savedFestivals = {claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,entry,rewarded:false}}};
+const savedFestivals = {claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,rivalCount:2,entry,rewarded:false}}};
 
 // Follow the actual save-selection handoff, restore, and gameplay-save callbacks.
 const member = {festivals:clone(savedFestivals),cookingState:{cookedDefinitions:{meal:defs.meal}},
@@ -100,10 +100,10 @@ assert.equal(definitionReads,previousDefinitionReads,'completed recovery does no
 
 // Existing rolls, result flags, and an already-recorded score are authoritative.
 const legacyRoster = clone(days); legacyRoster[0][0].score = 12;
-api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days:legacyRoster,entry:null,rewarded:true}}});
+api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days:legacyRoster,rivalCount:2,entry:null,rewarded:true}}});
 assert.equal(provider.next(),null,'recovering an already-awarded entry never creates another prize');
 assert.deepEqual(clone(api.serialize().potluckContests['1156:gorkunash'].days),legacyRoster,'existing opponent rolls are never regenerated');
-api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,entry:{...entry,score:47},rewarded:false}}});
+api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,rivalCount:2,entry:{...entry,score:47},rewarded:false}}});
 provider.next();
 assert.equal(api.serialize().potluckContests['1156:gorkunash'].entry.score,47,'recorded contest scores are not recalculated from a newer item definition');
 
