@@ -493,6 +493,8 @@
       } else {
         if (!g.tools?.[key] || g.archivedTools?.[key]!==true) return {ok:false,reason:'not-owned'};
         for (const field of ['tools','archivedTools','toolMastery','toolPlating','weaponEnchantments','weaponEnchantmentVisuals','harlyaoRelics','captainModularWeapons','hachutuRelics','delverPlayerEnchanted']) delete g[field]?.[key];
+        const rangedKey = ES()?.rangedKey?.(key); // Remove the second set when the physical item is permanently surrendered.
+        if (rangedKey) delete g.weaponEnchantments?.[rangedKey];
       }
       g.delverSurrenderedWeapons ||= {}; // Record the unique physical weapon in the same transaction as its removal.
       g.delverSurrenderedWeapons[candidate.toolKey] = true;
