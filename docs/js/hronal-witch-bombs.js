@@ -15,7 +15,7 @@
   const THREE = window.THREE;
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
   const DEFAULT_FUSE_SECONDS = 10;
-  const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
+  const BLAST_RADIUS = 2; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
   const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
   const GROUND_HIT_SFX_KEY = 'witchBombGroundHit'; // Landing thud for any tradition's physical bomb, separate from the fuse blast.
@@ -566,7 +566,7 @@
   }
   function debugSnapshot() {
     return {
-      latestChange:'Witch-bombs use a 2.4-tile blast radius, detonate only on fuse expiry and launch loose bombs on weapon hits.',
+      latestChange:'Witch-bombs use a 2-tile blast radius, detonate only on fuse expiry and launch loose bombs on weapon hits.',
       blastRadius:BLAST_RADIUS,plasmRadius:VARIANTS.kanthic.plasm.radius, // Current area-effect tuning for mobile inspection.
       blastSfxKey:BLAST_SFX_KEY,groundHitSfxKey:GROUND_HIT_SFX_KEY,groundHitPitchSemitones:-9,
       dispensers:[...dispensers.values()].map(item=>({id:item.id,mapId:item.mapId,activeBombId:item.activeBombId,dispensing:item.dispensing,fuseSeconds:item.fuseSeconds})),
