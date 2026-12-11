@@ -28,7 +28,7 @@
   'use strict';
 
   // ---------------------------------------------------------------- constants shared with the game
-  const BOMB = Object.freeze({ blastRadius: 4.4, restHeight: 0.45, fuseSeconds: 10 }); // HronalWitchBombs
+  const BOMB = Object.freeze({ blastRadius: 2.4, restHeight: 0.45, fuseSeconds: 10 }); // HronalWitchBombs
   const PILLAR = Object.freeze({ length: 4.18, margin: 0.5 });                           // the pillar bridge piece
   const ROPE = Object.freeze({ lengths: [2.1, 2.4, 3.0], gripHeight: 0.865, standOff: 1.1 });
   const ENEMY = Object.freeze({ speed: 2.0, demolitionistSpeed: 4.5 });                                           // tiles/s, a Minion's chase pace
@@ -67,7 +67,7 @@
       const far = gap.axis === 'x' ? gap.end : gap.end, width = Math.abs(gap.end - gap.start);
       const crossPos = (gap.crossMin + gap.crossMax) / 2;
       const base = gap.axis === 'x' ? { x: far, z: crossPos } : { x: crossPos, z: far };
-      const trigger = 2.5; // the blast must land within this of the pillar
+      const trigger = Math.min(2.5,BOMB.blastRadius); // Solver targets must lie within the actual Witch-bomb radius.
       const checks = [
         check('pillarSpansGap', width <= PILLAR.length - PILLAR.margin, `gap ${width.toFixed(2)} vs pillar ${PILLAR.length}`),
         check('pillarBaseOnFarSide', !isSolid(room, base.x, base.z), 'pillar base position is open floor'),
@@ -113,7 +113,7 @@
     build(goal, room, ctx) {
       const near = room.zones[ctx.nearZone || 'near'];
       if (!near) return [];
-      const ground = groundOf(room), out = [], radius = goal.radius;
+      const ground = groundOf(room), out = [], radius = Math.min(goal.radius,BOMB.blastRadius);
       for (const length of ROPE.lengths) {
         for (let gx = near.x - near.r; gx <= near.x + near.r; gx += ctx.gridStep) for (let gz = near.z - near.r; gz <= near.z + near.r; gz += ctx.gridStep) {
           const mount = { x: gx, z: gz };
