@@ -272,6 +272,6 @@
     },
   };
 
-  if (document.body) install();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) install();
   else document.addEventListener('DOMContentLoaded', install, { once: true });
 })();

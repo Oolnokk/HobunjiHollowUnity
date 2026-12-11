@@ -203,5 +203,5 @@
   }
 
   if (!install()) window.addEventListener('DOMContentLoaded', install, { once: true });
-  if (document.body) mountPanel(); else window.addEventListener('DOMContentLoaded', mountPanel, { once: true });
+  if (document.body && !document.body.dataset?.hobunjiBootShell) mountPanel(); else window.addEventListener('DOMContentLoaded', mountPanel, { once: true });
 })();

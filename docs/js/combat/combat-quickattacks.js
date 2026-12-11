@@ -8,7 +8,7 @@
 // gets its own conditional verdict/damage instead of inheriting a button-press
 // verdict from whichever creature happened to be the auto-target.
 //
-// "enemyStriking" (Opportunist Jab's bonus) recognizes both the generic
+// "enemyStriking" (Opportunist Strike's bonus) recognizes both the generic
 // enemy telegraph's windup/strike stages and named modular animal attacks.
 // The legacy condition key stays stable for saved loadouts and readiness cues.
 (() => {
@@ -100,8 +100,8 @@
     const forwardX = Math.cos(target.facing || 0);
     const forwardY = Math.sin(target.facing || 0);
     const behindDot = forwardX * (toPlayerX / dist) + forwardY * (toPlayerY / dist);
-    const staminaForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(target, 'stamina') ?? target.stamina; // Used by Exhaust Cutter: the visible Stamina bar, including any affliction band extending past current.
-    const healthForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(target, 'health') ?? target.health; // Used by Mercy Spike: the visible Health bar (affliction bands inside current are never double-counted).
+    const staminaForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(target, 'stamina') ?? target.stamina; // Used by Exhaustion Strike: the visible Stamina bar, including any affliction band extending past current.
+    const healthForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(target, 'health') ?? target.health; // Used by Mercy Strike: the visible Health bar (affliction bands inside current are never double-counted).
     const conditions = {
       enemyStriking: enemyIsStriking(target),
       // True Exhausted (see resource-system.js's spendStamina) always
@@ -138,7 +138,7 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
-    opportunistJab: { label: 'Opportunist Jab', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 1.5 seconds' },
+    opportunistJab: { label: 'Opportunist Strike', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 1.5 seconds' },
     balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
     crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 1 second"},
     groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
@@ -147,11 +147,11 @@
     reelingStrike: {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
     crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 1.5 seconds"},
     bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
-    exhaustCutter: { label: 'Exhaust Cutter', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
+    exhaustCutter: { label: 'Exhaustion Strike', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
       base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.9, knockbackMul: 2.5 }, bonusText: 'bonus: target stamina was empty' },
-    backstabFlick: { label: 'Backstab Flick', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
+    backstabFlick: { label: 'Blindside Strike', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
       base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 4.5, knockbackMul: 3.0 }, bonusText: 'bonus: player was behind target' },
-    mercySpike: { label: 'Mercy Spike', condKey: 'lowHealth', halfConeDeg: 14, rangeMul: 1.5,
+    mercySpike: { label: 'Mercy Strike', condKey: 'lowHealth', halfConeDeg: 14, rangeMul: 1.5,
       base: { damageMul: 0.43, knockbackMul: 0.85 }, bonus: { damageMul: 4.9, knockbackMul: 2.1 }, bonusText: 'bonus: target was below 30% health' },
   };
 
@@ -387,10 +387,12 @@
       let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
 
-      // All quick attacks are aimed jabs — mirror the shovel's straight thrust.
+      // Technique selects the animation; condition results still affect only gameplay.
+      const visualPose = quickAttackPose(id, deps.currentComboAbilityId?.()); // Pick a visual form once; hit logic is shared.
       deps.triggerWeaponSwingVisual(windupS + strikeS, {
-        anim: 'thrust',
-        pose: quickAttackPose(), // The editor's Quick Attack template.
+        anim: visualPose?.style || 'thrust',
+        dirSign: visualPose?.dirSign ?? 1,
+        pose: visualPose,
         windupFrac: windupS / (windupS + strikeS),
         strikeFrac: 1,
         holdS: HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
@@ -458,7 +460,7 @@
             if (Number(c.invulnUntil) > strikeAtMs) continue; // Match combo and Hyped hit admission; a dodge cannot award Bleedout, stacks, or cooldown/refund.
 
             // Resolve the conditional NOW, against the creature actually hit.
-            // This is deliberately before damage so Mercy Spike reads the
+            // This is deliberately before damage so Mercy Strike reads the
             // target's pre-impact health and every other condition reads the
             // exact state/facing at contact.
             const hitConditions = window.Combat.getQuickAttackConditions(deps, c, deps.player, def.condKey, secondaryKey);
@@ -609,10 +611,11 @@
 
   for (const id of Object.keys(TECHNIQUES)) registerQuickAttack(id, TECHNIQUES[id]);
 
-  // Every quick attack is the editor's pickshovel_swing jab. Shared with
-  // BanditCombat so an enemy's quick attack swings exactly like the player's.
-  // Allocates a fresh pose: call once per swing.
-  function quickAttackPose() { return window.AttackPoseTemplates?.poseFor('pickshovel_swing') || null; }
+  // Player, NPC and editor use the same authored forms. Only visuals vary.
+  function quickAttackPose(id, comboId) {
+    const templates = window.AttackPoseTemplates;
+    return templates?.poseFor(templates.quickTemplateId?.(id, comboId)) || templates?.poseFor('pickshovel_swing') || null;
+  }
 
   // Read-only data export for game.js's bandit AI and diagnostics.
   window.Combat.quickAttackData = {

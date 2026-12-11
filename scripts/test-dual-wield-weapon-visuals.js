@@ -41,7 +41,7 @@ const heldActionTokens = runtimeEntries.map(path => {
   return html.match(/held-action-animations\.js\?v=([A-Za-z0-9_-]+)/)?.[1] || null;
 });
 assert(heldActionTokens.every(token => token && token === heldActionTokens[0]), 'game and authoring pages must use the same fresh held-action bootstrap token');
-assert.match(editor, /loadEditorAnimationGrip\?\.\(\{ actionId: currentActionId, toolKey: preset\.toolKey, sequence: preset\.sequence \|\| 'attack', style: preset\.style, still: preset\.still, poses: anim\.poses \}\)/, 'switching Actions reloads per-attack hand-mode metadata with its action and tool identity');
+assert.match(editor, /loadEditorAnimationGrip\?\.\(\{ actionId: currentActionId, toolKey: preset\.toolKey \?\? \$\('toolSpriteSelect'\)\?\.value, sequence: preset\.sequence \|\| 'attack', style: preset\.style, still: preset\.still, poses: anim\.poses \}\)/, 'switching Actions reloads per-attack hand-mode metadata with its action and tool identity');
 console.log('dual wield: transform-following roots, child-local grip frames with proper offhand reflection, child-only sandwich offsets, main-hand lag, default 2H, and independent editor flags PASS');
 
 // Execute the mesh builder: a negative offhand X scale reverses an asymmetric axe blade.

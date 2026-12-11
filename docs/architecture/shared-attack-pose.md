@@ -108,3 +108,22 @@ sideways and forward clearance. Inward curved paths are capped before they
 can enter that envelope. This protects the holder point, not the entire
 weapon or limbs. Both authored endpoints
 stay exact, so an endpoint already embedded in the torso needs reauthoring.
+
+## Quick Attack forms
+
+Each existing base technique has two authored animations, selected once when
+the attack starts. The player and humanoid NPCs use the equipped weapon’s
+existing combo style to select a form. The technique, condition, damage,
+stamina, cone, lunge, strike time, grip, and stance behavior are unchanged.
+The attack editor lists both forms (the second as **Variant**) under **Quick /
+held attacks**; original export IDs remain valid.
+
+The Hatchet art has a low head and a right-facing blade edge. Sweeps use the
+same -90° in-plane basis as the Hatchet combo, letting the cutting edge lead
+the torso turn. Backhands reflect the whole holder. Thrusts keep the normal
+PNG basis, limit torso turn and drive forward with the tip aimed into travel.
+The forms retain each technique’s high/low accents and body sink.
+XYZ keyframes use the older melee envelope: the mirrored Pick-Shovel holders
+for lateral travel, Pick-Shovel and Counter Shield for forward reach, and the
+Bronze Hoe for height. These are authored offsets before shared spacing,
+body clearance, or held-item transforms, not a new per-frame clamp.

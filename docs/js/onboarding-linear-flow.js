@@ -607,6 +607,6 @@
     resumeKey: SETUP_KEY,
   }); // Exposed status/getters support mobile-visible diagnostic panels without requiring DevTools.
 
-  if (document.body) install();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) install();
   else document.addEventListener('DOMContentLoaded', install, { once: true });
 })();

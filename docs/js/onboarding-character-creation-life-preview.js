@@ -421,7 +421,7 @@
       attachOverlayObserver();
       scheduleCreatorSync();
     };
-    if (document.body) start();
+    if (document.body && !document.body.dataset?.hobunjiBootShell) start();
     else document.addEventListener('DOMContentLoaded', start, { once: true });
   }
 
