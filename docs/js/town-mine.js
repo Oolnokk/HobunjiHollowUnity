@@ -402,6 +402,11 @@
       window.__farmLog?.(`[mine-generation] ${seed}: ${issues.join('; ')}`, 'warn');
     }
     const data = chosen.data; // Only the accepted layout may mutate persistent camp or BGM state.
+    const surface = window.CavernGenerator.floorSurfaceMap?.(data.floor, data.mesh); // Sample only the accepted carve; the grid, walkable mesh and physical burdens share these heights.
+    if (surface) {
+      data.floorSurfaceByTile = surface.byTile;
+      data.floorSurfaceY = surface.median;
+    }
     if (data.mineGenerationIssues.length) window.__farmLog?.(`[mine-generation] exhausted ${maxAttempts} attempts for ${visitSeed}; selected ${data.mineGenerationSeed}: ${data.mineGenerationIssues.join('; ')}`, 'warn', 'mine');
     else if (data.mineGenerationAttempt > 1) window.__farmLog?.(`[mine-generation] recovered ${visitSeed} on attempt ${data.mineGenerationAttempt} (${data.mineGenerationSeed})`, 'info', 'mine');
     window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, chosen.safePlacementFloor);
