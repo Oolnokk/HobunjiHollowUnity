@@ -168,7 +168,7 @@
     "function": "handle.runAttack (inside runAfterAttackAlignment)",
     "reason": "Single non-recursive RAF defers releasing the queued attack by exactly one frame after windup so the alignment-handoff state transitions cleanly; it does not reschedule itself.",
     "migrationStage": "not-planned",
-    "line": 187
+    "line": 258
   },
   {
     "file": "docs/js/combat/technique-scrolls.js",

@@ -207,6 +207,48 @@ gruntDelay=1; input.fireTap(1); contextOwnsInput=true; input.update(0.01);
 contextOwnsInput=false; gruntDelay=0; input.update(0.01);
 assert.equal(tapCount,tapsBeforeWindow+2,'context takeover cancels the early buffer');
 delete context.window.GameplayInputRouter;
+// An expired reservation must not eat the first input after a stall, even before update().
+gruntDelay=1; input.fireTap(1); clock+=10000; input.fireTap(2);
+assert.equal(input.queueSnapshot().join(','),'2','new input replaces an expired reservation without waiting for a frame');
+gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+3);
+
+const previousSlotLookup=context.window.Combat.loadout.getSlot; // Simulate an actual loadout edit without replacing the equipped weapon.
+let tapAbilityId='test';
+context.window.Combat.loadout.getSlot=slot=>slot==='tap1'?tapAbilityId:previousSlotLookup(slot);
+gruntDelay=1; input.fireTap(1); tapAbilityId='different'; input.fireTap(2);
+assert.equal(input.queueSnapshot().join(','),'2','changed loadout frees the pending slot');
+gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+4);
+context.window.Combat.loadout.getSlot=previousSlotLookup;
+
+const previousAbilityLookup=context.window.Combat.abilities.get; // A registry may return a fresh object for the same stable ID.
+context.window.Combat.abilities.get=id=>({...previousAbilityLookup(id)});
+gruntDelay=1; hold(1); input.pressEnd(1); gruntDelay=0; input.update(0.01);
+assert.equal(holdStarts,holdsBeforeBuffer+2,'same-ID ability lookups do not reject a legitimate hold');
+assert.equal(holdActive,false);
+context.window.Combat.abilities.get=previousAbilityLookup;
+
+gruntDelay=1; hold(1); input.pressEnd(1); throwsOnEnd=true; gruntDelay=0;
+assert.throws(()=>input.update(0.01),/release failed/);
+assert.equal(input.getState(1).holdStarted,false,'throwing buffered release cannot strand the held state');
+assert.equal(input.getState(1).releaseQueued,false);
+assert.equal(input.queueSnapshot().length,0);
+throwsOnEnd=false;
+
+gruntDelay=1; hold(2); input.pressEnd(2); input.setAutoTargetEnabled(true,{persist:false}); gruntDelay=0; input.update(0.01);
+const obsoleteAlignment=alignment; // Even if a cancelled callback arrives during a later press, it cannot start its stale hold.
+input.cancelPress(2); input.pressStart(2); const startsBeforeObsolete=holdStarts;
+obsoleteAlignment.runAttack();
+assert.equal(holdStarts,startsBeforeObsolete,'cancelled alignment cannot resurrect during a newer press');
+input.cancelPress(2); input.setAutoTargetEnabled(false,{persist:false});
+
+gruntDelay=1; input.fireTap(1); context.window.Combat.deps.getHeldMode=()=> 'none'; gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+4,'stowed equipment cancels even if activeTool is still weapon');
+delete context.window.Combat.deps.getHeldMode;
+context.window.Combat.deps.player.prone=true; gruntDelay=1; input.fireTap(1);
+assert.equal(input.queueSnapshot().length,0,'prone direct taps cannot reserve a future attack');
+context.window.Combat.deps.player.prone=false; gruntDelay=0;
 console.log('single shared attack buffer across windup, strike and hold: ok');
 
 // A fixed mounted loadout has an intentionally empty Action 2 tap slot.
