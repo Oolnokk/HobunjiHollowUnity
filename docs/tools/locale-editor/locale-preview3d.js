@@ -184,7 +184,7 @@
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
     await loadScript('../../js/authored-furniture-runtime.js?v=20261210h2f698a0', () => !!window.AuthoredFurniture?.buildGroup);
-    await loadScript('../../js/color-fill.js?v=20261206h8727c70', () => !!window.ColorFill?.shadeFillPixels);
+    await loadScript('../../js/color-fill.js?v=20261211hd4123d6', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
     await loadScript('../../js/portrait-utils.js?v=20261210residency3', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);

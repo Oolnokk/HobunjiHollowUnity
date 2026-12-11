@@ -55,14 +55,14 @@
     ctx.drawImage(image, 0, 0, targetCanvas.width, targetCanvas.height);
     ctx.restore();
     if (blackSilhouette) {
-      const imgData = ctx.getImageData(0, 0, targetCanvas.width, targetCanvas.height);
-      const data = imgData.data;
-      for (let i = 0; i < data.length; i += 4) {
-        data[i] = 0;
-        data[i + 1] = 0;
-        data[i + 2] = 0;
-      }
-      ctx.putImageData(imgData, 0, 0);
+      // Black with the drawn alpha, as one compositing operation instead of getImageData + a JS loop over every
+      // pixel + putImageData on each refresh: source-in keeps destination alpha exactly (1 * alpha) and replaces
+      // the colour, which is precisely what zeroing r/g/b did.
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+      ctx.restore();
     }
     return targetCanvas;
   }
@@ -2333,6 +2333,7 @@
     backMapFor,
     enableSharedFaceMirror,
     makeVariantCanvas,
+    drawVariantCanvas, // Same-size redraws into a live canvas (portrait life refresh); exported so the silhouette composite can be pixel-tested.
     makePortraitTexture: (THREE, canvas, name, face) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, canvas, name), face), // Follows the portrait flip setting like the body planes.
     makeSpriteMaterial,
     refreshSinglePlaneAvatarModel,

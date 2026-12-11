@@ -44,6 +44,11 @@
   const proceduralWeedMaterials = new WeakMaterialSet();
   const seasonalLeafCardMaterials = new WeakMaterialSet();
   const proceduralShrubLeafMaterials = new WeakMaterialSet();
+  // Authored leaf colours, keyed by the Color OBJECT rather than the material. WebGPURenderer converts a legacy
+  // material to a node material that shares its properties by reference, Color included, so two registered
+  // materials can write one colour. When each kept its own base (the twin captured the original's already
+  // tinted colour) they overwrote each other with results one level apart and every drift scan "found"
+  // drift again, re-syncing every tracked material once a second. One base per Color keeps them identical.
   const leafBaseColors = new WeakMap();
   const grassTextureNames = new Set(['wavy_surface.png']);
 
@@ -215,10 +220,10 @@
   }
 
   function seasonalLeafColor(material, tint) {
-    let base = leafBaseColors.get(material);
+    let base = leafBaseColors.get(material.color);
     if (!base) {
       base = material.color.clone();
-      leafBaseColors.set(material, base);
+      leafBaseColors.set(material.color, base);
     }
     return base.clone().lerp(tint, LEAF_SEASON_BLEND);
   }
@@ -403,7 +408,7 @@
       proceduralWeedMaterials.delete(this);
       seasonalLeafCardMaterials.delete(this);
       proceduralShrubLeafMaterials.delete(this);
-      leafBaseColors.delete(this);
+      // leafBaseColors is keyed by the Color object (possibly shared with a live material) and weak: it leaves with its Color.
       return originalDispose.apply(this, args);
     };
 
@@ -427,41 +432,75 @@
   const leafDriftScratch = new THREE.Color(); // Drift checks compare without allocating two Colors per leaf material.
   function leafMaterialDrifted(material, tint) {
     if (!material?.color?.isColor) return false;
-    const base = leafBaseColors.get(material);
+    const base = leafBaseColors.get(material.color);
     if (!base) return true; // Never tinted through applySeasonalLeafTint: sync records its base.
     return material.color.getHex() !== leafDriftScratch.copy(base).lerp(tint, LEAF_SEASON_BLEND).getHex();
   }
 
   // Per-frame work touches only the tiny registered target sets. There is no
   // scene traversal and no scan of the full tracked-material registry.
+  // Returns why the first drifted target drifted (null: nothing did), with a
+  // sample of the offending material in lastDriftSample, so a repeating
+  // correction can be traced to whoever keeps overwriting it instead of being
+  // an anonymous 27 ms re-sync once a second.
+  let lastDriftSample = null;
+  let lastDriftRef = null; // Weak: lets diagnoseLastDrift() inspect the offender without keeping it alive.
+  function drift(category, material, actual, expected) {
+    // `tracked` says whether syncAll() can reach this material at all: a
+    // registered target that is missing from trackedMaterials can never be
+    // repaired by a correction pass.
+    lastDriftSample = { category, name: material?.name || '', type: material?.type || '', actual, expected, tracked: trackedMaterials.has(material) };
+    lastDriftRef = material && typeof WeakRef === 'function' ? new WeakRef(material) : null;
+    return category;
+  }
+  const targetSets = { grassSurface: grassSurfaceMaterials, plainGrassFloor: plainGrassFloorMaterials, grassBillboard: grassBillboardMaterials, weedFloor: weedFloorMaterials, weedFoliage: proceduralWeedMaterials, leafCard: seasonalLeafCardMaterials, shrubLeaf: proceduralShrubLeafMaterials };
+  const setsOf = material => Object.keys(targetSets).filter(name => targetSets[name].has(material));
+  // Off the frame path (it walks every tracked material): why does the last drifting material keep drifting?
+  // `memberOf` lists every target set that owns it (applyTintToMaterial paints the first one in
+  // grassSurface, plainGrassFloor, grassBillboard, weedFloor, weedFoliage, leafCard, shrubLeaf order), and
+  // `sharesColorWith` lists tracked materials that hold the very same Color object, which no per-material
+  // tint can keep correct.
+  function diagnoseLastDrift() {
+    const material = lastDriftRef?.deref?.();
+    if (!material) return null;
+    const sharesColorWith = [];
+    if (material.color) for (const other of trackedMaterials) if (other !== material && other.color === material.color) sharesColorWith.push({ name: other.name || '', type: other.type || '', memberOf: setsOf(other) });
+    const base = leafBaseColors.get(material.color);
+    return {
+      name: material.name || '', type: material.type || '', memberOf: setsOf(material), tracked: trackedMaterials.has(material),
+      color: material.color?.isColor ? hex6(material.color.getHex()) : null, base: base ? hex6(base.getHex()) : null,
+      mapSource: material.map ? textureSourceUrl(material.map) : null, sharesColorWith,
+    };
+  }
+  const hex6 = value => (typeof value === 'number' ? '#' + value.toString(16).padStart(6, '0') : String(value));
   function registeredTargetDrifted(tint, density, groundHex, hideGrass) {
     const tintHex = tint.getHex();
     for (const material of grassSurfaceMaterials) {
-      if (material?.color?.isColor && material.color.getHex() !== groundHex) return true;
+      if (material?.color?.isColor && material.color.getHex() !== groundHex) return drift('grassSurface', material, hex6(material.color.getHex()), hex6(groundHex));
     }
     for (const material of plainGrassFloorMaterials) {
-      if (material?.color?.isColor && material.color.getHex() !== groundHex) return true;
+      if (material?.color?.isColor && material.color.getHex() !== groundHex) return drift('plainGrassFloor', material, hex6(material.color.getHex()), hex6(groundHex));
     }
     for (const material of weedFloorMaterials) {
-      if (material?.color?.isColor && material.color.getHex() !== tintHex) return true;
+      if (material?.color?.isColor && material.color.getHex() !== tintHex) return drift('weedFloor', material, hex6(material.color.getHex()), hex6(tintHex));
     }
     for (const material of proceduralWeedMaterials) {
-      if (material?.color?.isColor && material.color.getHex() !== tintHex) return true;
+      if (material?.color?.isColor && material.color.getHex() !== tintHex) return drift('weedFoliage', material, hex6(material.color.getHex()), hex6(tintHex));
     }
     for (const material of seasonalLeafCardMaterials) {
-      if (leafMaterialDrifted(material, tint)) return true;
+      if (leafMaterialDrifted(material, tint)) return drift('leafCard', material, hex6(material.color?.getHex?.()), leafBaseColors.has(material.color) ? hex6(leafDriftScratch.getHex()) : 'no recorded base');
     }
     for (const material of proceduralShrubLeafMaterials) {
-      if (leafMaterialDrifted(material, tint)) return true;
+      if (leafMaterialDrifted(material, tint)) return drift('shrubLeaf', material, hex6(material.color?.getHex?.()), leafBaseColors.has(material.color) ? hex6(leafDriftScratch.getHex()) : 'no recorded base');
     }
     for (const material of grassBillboardMaterials) {
       const uniforms = material?.uniforms;
       const liveTint = uniforms?.uTint?.value;
-      if (!liveTint?.isColor || liveTint.getHex() !== tintHex) return true;
-      if (uniforms?.uDensity && Number(uniforms.uDensity.value) !== density) return true;
-      if (material.name === 'hobunjiSeasonalGrassBillboard' && material.visible !== !hideGrass) return true;
+      if (!liveTint?.isColor || liveTint.getHex() !== tintHex) return drift('grassBillboard.uTint', material, liveTint?.isColor ? hex6(liveTint.getHex()) : 'no uTint uniform', hex6(tintHex));
+      if (uniforms?.uDensity && Number(uniforms.uDensity.value) !== density) return drift('grassBillboard.uDensity', material, Number(uniforms.uDensity.value), density);
+      if (material.name === 'hobunjiSeasonalGrassBillboard' && material.visible !== !hideGrass) return drift('grassBillboard.visible', material, material.visible, !hideGrass);
     }
-    return false;
+    return null;
   }
 
   // A season change is checked every frame (a handful of comparisons). The
@@ -469,10 +508,19 @@
   // thousands in a busy town, so it runs at most once per DRIFT_CHECK_MS;
   // new materials are tinted as they are created (setValues), so the scan only
   // repairs colours some other code overwrote.
+  //
+  // A correction that does not hold must not repeat once a second: the scan that follows a correction
+  // finding drift again means something keeps rewriting the colour (a shared Color object was one such
+  // cause), and each correction re-syncs and flags every tracked material (about 27 ms for 4,000). In that
+  // case the interval doubles up to DRIFT_BACKOFF_MAX_MS, and returns to DRIFT_CHECK_MS as soon as a scan
+  // is clean or the season changes. `driftUnresolved` counts the back-offs.
   const DRIFT_CHECK_MS = 1000;
+  const DRIFT_BACKOFF_MAX_MS = 32000;
   const clockNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   let lastDriftCheckAt = -Infinity;
-  const watchStats = { seasonSyncs: 0, driftChecks: 0, driftCorrections: 0, lastDriftCheckMs: 0 };
+  let driftIntervalMs = DRIFT_CHECK_MS;
+  let correctedAtLastCheck = false;
+  const watchStats = { seasonSyncs: 0, driftChecks: 0, driftCorrections: 0, driftUnresolved: 0, lastDriftCheckMs: 0, driftReasons: {}, lastDriftReason: null };
   function watchSeasonTint() {
     const season = currentSeason(); // Existing watchdog; one calendar lookup for all appearance properties.
     const tint = currentSeasonTint(season);
@@ -484,18 +532,30 @@
         watchStats.seasonSyncs++;
         syncAll(true, 'season changed');
         lastDriftCheckAt = clockNow();
+        driftIntervalMs = DRIFT_CHECK_MS;
+        correctedAtLastCheck = false;
         return;
       }
       const now = clockNow();
-      if (now - lastDriftCheckAt < DRIFT_CHECK_MS) return;
+      if (now - lastDriftCheckAt < driftIntervalMs) return;
       lastDriftCheckAt = now;
       watchStats.driftChecks++;
       const drifted = registeredTargetDrifted(tint, density, groundHex, hideGrass);
       watchStats.lastDriftCheckMs = Math.round((clockNow() - now) * 100) / 100;
-      if (drifted) {
-        watchStats.driftCorrections++;
-        syncAll(true, 'registered target drift corrected');
+      if (!drifted) {
+        driftIntervalMs = DRIFT_CHECK_MS;
+        correctedAtLastCheck = false;
+        return;
       }
+      if (correctedAtLastCheck) { // Drift again right after a correction: it did not hold, so stop paying for it every second.
+        watchStats.driftUnresolved++;
+        driftIntervalMs = Math.min(DRIFT_BACKOFF_MAX_MS, driftIntervalMs * 2);
+      }
+      correctedAtLastCheck = true;
+      watchStats.driftCorrections++;
+      watchStats.lastDriftReason = drifted;
+      watchStats.driftReasons[drifted] = (watchStats.driftReasons[drifted] || 0) + 1;
+      syncAll(true, 'registered target drift corrected');
     }
   }
 
@@ -509,6 +569,7 @@
   window.SeasonalVegetationTint = {
     __sourceTaggedV6: true,
     reapply: () => syncAll(true, 'manual reapply'),
+    diagnoseLastDrift,
     tintMaterial: material => { // Called for a freshly attached cached terrain PNG; avoids rewalking all seasonal materials just to tint one.
       const tint = currentSeasonTint();
       return tint ? applyTintToMaterial(material, tint, currentSeasonDensity()) : null;
@@ -532,7 +593,7 @@
       grassTextures: [...grassTextureNames],
       lastAppliedTint: lastAppliedTintHex == null ? null : `#${lastAppliedTintHex.toString(16).padStart(6, '0')}`,
       lastAppliedDensity,
-      watch: { ...watchStats, driftCheckIntervalMs: DRIFT_CHECK_MS },
+      watch: { ...watchStats, driftReasons: { ...watchStats.driftReasons }, lastDriftSample: lastDriftSample ? { ...lastDriftSample } : null, driftCheckIntervalMs: driftIntervalMs },
     }),
   };
 })();
