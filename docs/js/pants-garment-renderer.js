@@ -1213,21 +1213,26 @@
           // keeps its shape (blending the legs across an opening would shear it).
           const leftInner = Math.max(...sides[0].opening.map(p => p.x)), rightInner = Math.min(...sides[1].opening.map(p => p.x));
           const seam0 = rightInner > leftInner + 1e-3 ? leftInner : (leftInner + rightInner) / 2 - 0.01, seam1 = rightInner > leftInner + 1e-3 ? rightInner : (leftInner + rightInner) / 2 + 0.01;
+          // Runs for every grid vertex and, while the legs group keeps moving, every frame: no per-vertex array or closure allocations.
+          const displacement = [0, 0];
           const displace = (u, v) => {
             const leftShare = 1 - smooth(seam0, seam1, u);
+            const top = yAt(belt, u);
             let dx = 0, dy = 0;
-            sides.forEach((side, index) => {
-              const top = yAt(belt, u), t = Math.max(0, Math.min(1, (v - top) / Math.max(1e-3, yAt(side.opening, u) - top)));
+            for (let index = 0; index < sides.length; index++) {
+              const side = sides[index];
+              const t = Math.max(0, Math.min(1, (v - top) / Math.max(1e-3, yAt(side.opening, u) - top)));
               const share = index === 0 ? leftShare : 1 - leftShare;
               dx += side.dx * t * share; dy += side.dy * t * share;
-            });
-            return [dx, dy];
+            }
+            displacement[0] = dx; displacement[1] = dy;
+            return displacement; // Shared scratch pair: read immediately by the caller below.
           };
           // Fold the bound check into the existing neutral warp, not the per-frame skin.
           let safe = true;
           for (let row = 0, i = 0; row <= SEGMENTS && safe; row++) {
             for (let col = 0; col <= SEGMENTS; col++, i++) {
-              const [dx, dy] = displace(col / SEGMENTS, row / SEGMENTS);
+              const moved = displace(col / SEGMENTS, row / SEGMENTS), dx = moved[0], dy = moved[1];
               base[i * 3] += dx; base[i * 3 + 1] += dy;
               if (!(Math.abs(base[i * 3]) <= handle.localPoseLimit && Math.abs(base[i * 3 + 1]) <= handle.localPoseLimit)) { safe = false; break; }
             }
