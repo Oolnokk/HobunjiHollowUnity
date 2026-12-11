@@ -1483,6 +1483,8 @@
       const radius = Math.min(center.distanceTo(horizontal), center.distanceTo(vertical));
       return Number.isFinite(radius) && radius > 0 ? { center, radius, source: 'head-sprite-alpha-centroid' } : null;
     }
+    // A missing humanoid head mask is not permission to substitute a generic animal crop.
+    if (rig?.available || actor.isBandit || actor === deps.player || window.ActorRegistry?.isPlayer?.(actor)) return null;
     const ref = actor.avatarRef;
     const kind = actor.creatureKey || actor.animalKey || actor.speciesKey || actor.def?.key || actor.def?.id;
     const frame = kind && window.AnimalChatheadFrame?.frameForKind?.(kind)?.frame;
@@ -1491,8 +1493,8 @@
     const width = positiveNumber(ref.modelWidth, actor.modelWidth, node?.userData?.portraitModelWidth, plane.geometry?.parameters?.width, actor.def?.modelWidth);
     const height = positiveNumber(ref.modelHeight, actor.modelHeight, node?.userData?.portraitModelHeight, plane.geometry?.parameters?.height, actor.halfHeight && actor.halfHeight * 2);
     if (!width || !height) return null;
-    const mirrored = api?.getPortraitsFlipped?.() === true;
-    const x = (frame.x + frame.width / 2 - .5) * width * (mirrored ? -1 : 1);
+    // Animal front planes are source-facing; only their rear texture is UV-mirrored.
+    const x = (frame.x + frame.width / 2 - .5) * width;
     const y = (.5 - frame.y - frame.height / 2) * height;
     plane.updateWorldMatrix?.(true, false);
     const center = plane.localToWorld(new THREE.Vector3(x, y, 0));
@@ -1903,9 +1905,9 @@
       const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
-          const es = window.EnchantmentSystem;
-          if (es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
-          else es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
+      const es = window.EnchantmentSystem;
+      if (es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
+      else es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
       applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
