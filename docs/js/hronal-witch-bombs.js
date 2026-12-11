@@ -15,7 +15,7 @@
   const THREE = window.THREE;
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
   const DEFAULT_FUSE_SECONDS = 10;
-  const BLAST_RADIUS = 4.4;
+  const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
   const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
   const GROUND_HIT_SFX_KEY = 'witchBombGroundHit'; // Landing thud for any tradition's physical bomb, separate from the fuse blast.
@@ -29,7 +29,7 @@
       tag:'ice', damage:20, minimumDamage:4, knockbackPxS:4400, footingDamage:60, frostbittenStamina:58, afflictionBonuses:{bruisedHealth:.3,woundedStamina:.2},
       effect:{ flash:0xaee6ff, tongue:0xdff6ff, gravity:3.4, name:'ice' } }),
     kanthic: Object.freeze({ id:'kanthic', kind:'kanthicWitchBomb', furnitureKey:'kanthicWitchBomb', displayName:'Kanthic Witch-bomb', glow:'#b07dff',
-      tag:'plasm', damage:12, minimumDamage:3, knockbackPxS:320, footingDamage:30, afflictionBonuses:{bruisedHealth:.1}, plasm:{ radius:3.4, ttl:5 }, reverseSfx:true,
+      tag:'plasm', damage:12, minimumDamage:3, knockbackPxS:320, footingDamage:30, afflictionBonuses:{bruisedHealth:.1}, plasm:{ radius:BLAST_RADIUS-1, ttl:5 }, reverseSfx:true,
       effect:{ flash:0x8a55d6, tongue:0xb98cff, gravity:1.4, name:'plasm' } }),
   });
   const KINDS = new Set(Object.values(VARIANTS).map(variant => variant.kind));
@@ -566,7 +566,8 @@
   }
   function debugSnapshot() {
     return {
-      latestChange:'Witch-bombs detonate only on fuse expiry; weapon hits launch loose bombs using combat knockback and the existing swept Burden physics.',
+      latestChange:'Witch-bombs use a 2.4-tile blast radius, detonate only on fuse expiry and launch loose bombs on weapon hits.',
+      blastRadius:BLAST_RADIUS,plasmRadius:VARIANTS.kanthic.plasm.radius, // Current area-effect tuning for mobile inspection.
       blastSfxKey:BLAST_SFX_KEY,groundHitSfxKey:GROUND_HIT_SFX_KEY,groundHitPitchSemitones:-9,
       dispensers:[...dispensers.values()].map(item=>({id:item.id,mapId:item.mapId,activeBombId:item.activeBombId,dispensing:item.dispensing,fuseSeconds:item.fuseSeconds})),
       variants:Object.keys(VARIANTS),ruinVariant:ruinVariantId(currentArea()),dissolving:dissolving.size,
