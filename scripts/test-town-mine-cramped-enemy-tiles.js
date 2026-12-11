@@ -43,7 +43,7 @@ const current = read('docs/js/town-mine.js');
       return {byTile: {'2,2': .27, '3,2': -.11}, median: .27};
     }});
     const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(1));
-    assert.equal(samples, 1, 'sample only the accepted mine carve');
+    assert.equal(samples, 1, 'sample once per generated mine candidate');
     assert.equal(data.floorSurfaceByTile['2,2'], .27);
     assert.equal(data.floorSurfaceByTile['3,2'], -.11);
     assert.equal(data.floorSurfaceY, .27);
