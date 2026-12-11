@@ -6759,7 +6759,7 @@
           const g = actor?.areaGrid || window.GridTileAccessors.getActiveGrid();
           const toTile = g?.[row]?.[col];
           if (toTile?.incline && !actor?._cliffClimb) return false; // Faces require selected handholds, even for animals with canClimb.
-          if (!toTile) return false;
+          if (!toTile || (window.WildlifeSpawn?.isOrdinaryGroundWildlife?.(actor) && !actor._cliffClimb && !actor._cliffRouteTravel && !actor._climbLeap && !actor.onBranch && !actor.onPerch && window.WildlifeSpawn.isEmbeddedPlateauCenter(currentArea, wx, wy, g))) return false; // A displaced mesa shell can intrude into an otherwise legal ground tile.
           if (Number.isFinite(fromX) && Number.isFinite(fromY) && !actor?._cliffClimb) {
             const fromTile = g?.[Math.floor(fromY / TILE)]?.[Math.floor(fromX / TILE)];
             if (fromTile && fromTile !== toTile && fromTile.type !== TileType.RAMP && toTile.type !== TileType.RAMP &&
@@ -8421,7 +8421,7 @@
               moving = travelCreatureToward(c, sleepX, sleepY, def.moveSpeed, entityDt);
               if (moving) aimAngle = creatureTravelAim(c);
             } else {
-              if (c.state !== 'herd-sleeping' && canOccupyCreatureGround(sleepX, sleepY, TILE * 0.45)) { c.x = sleepX; c.y = sleepY; } c.vx = 0; c.vy = 0; // Never snap into an obstructed sleep slot.
+              if (c.state !== 'herd-sleeping' && canOccupyCreatureGround(sleepX, sleepY, TILE * 0.45)) { c.x = sleepX; c.y = sleepY; } c.vx = 0; c.vy = 0; // Never snap into an obstructed sleep slot; settle at the current legal position.
               c.state = 'herd-sleeping';
               c._animalSleeping = true; // AnimalSleepPresentation closes eyes, picks run2, and preserves ground contact at render time.
               c.scaleY = 0.5; // Legacy authored sleep pose normalized to the shared 0.75 visible scale by AnimalSleepPresentation.
