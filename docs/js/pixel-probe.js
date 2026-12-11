@@ -1370,6 +1370,11 @@
     if (chargeRenderDebug) lines.push(`Charge audio: cached=${chargeRenderDebug.cachedVariants} hits=${chargeRenderDebug.cacheHits} yields=${chargeRenderDebug.yields} maxSlice=${Number(chargeRenderDebug.maxSliceMs || 0).toFixed(1)}ms · ${chargeRenderDebug.latestChange}`);
     const furnitureCraftingDebug = window.CraftingPanel?.debugSnapshot?.(); // Copyable mobile evidence for material requirements and the world mastery gate.
     if (furnitureCraftingDebug) lines.push(`Furniture crafting: ${JSON.stringify({ latestChange: furnitureCraftingDebug.latestChange, recipes: furnitureCraftingDebug.recipes.length, advancedLoom: furnitureCraftingDebug.recipes.find(recipe => recipe.key === 'advancedLoomFurnitureBlueprint') })}`);
+    const attackTiming = window.Combat?.attackTimingSnapshot?.(); // On-demand report independent of voice startup or mute state.
+    if (attackTiming) {
+      const controller = attackTiming.controller;
+      lines.push(`Attack timing: ${JSON.stringify({ ...attackTiming, controller: controller ? { cadenceOwner: controller.cadenceOwner, lastPollGapMs: controller.lastPollGapMs, maxPollGapMs: controller.maxPollGapMs, longPollGaps: controller.longPollGaps } : null })}`);
+    }
     const combatVoiceDebug = window.CombatVocalizations?.debugSnapshot?.(); // Reports retained winded NPCs after leaving an area.
     if (combatVoiceDebug) {
       lines.push(`Combat voices: tracked NPC breathers=${combatVoiceDebug.trackedNpcBreathers}; attack delay=${Number(combatVoiceDebug.attackStartDelayS || 0).toFixed(3)}s; queued inputs=${(combatVoiceDebug.queuedAttacks || []).join(',') || 'none'}`);
