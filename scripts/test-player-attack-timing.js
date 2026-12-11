@@ -131,4 +131,19 @@ near(rangedHost.playerAction.durationS,4/3,'reload uses identical speed policy')
 assert.equal(shots,1,'reload cannot fire an extra projectile');
 assert.match(gameSource,/setPlayerAttackFrameDelta\?\.\(attackDt, now,/,'game frame publishes the common scoped clock');
 assert.match(gameSource,/Math\.max\(0, lungeDt\)/,'melee movement uses the same clock before impact');
+// Execute the actual hit-stop interval owner. The 50ms stop begins and ends
+// between two 100ms frames, so a point-in-time hitStopUntil check would miss it.
+const feelSource=read('docs/js/game-feel.js');
+const feelFunctions=extract(feelSource,'  function hitStop(seconds) {','\n  function frameDt(dt) {');
+const feel=vm.runInNewContext('let hitStopUntil=0; const localHitStopWindows=[]; const HIT_STOP_SCALE=.07; let reveal=null; const debug={hitStops:0}; const shakeEnabled=()=>true;\n'+feelFunctions+'\n({hitStop,localAttackFrameDelta});',{performance:clock});
+host.window.GameFeel=feel;
+now=10010;feel.hitStop(.05);
+near(feel.localAttackFrameDelta(.1,10100),.0535,'stop entirely between slow frames must still slow the local clock');
+near(combat.playerAttackFrameDelta(.1,.04,.04,10100),.0535,'combat samples integrated hit-stop, not instantaneous world dt');
+combat.setPlayerAttackFrameDelta(.0535,10100,1);
+near(combat.getPlayerAttackFrameDelta(.04,10040),.0414,'late attack counts only the portion of hit-stop after its own start');
+combat.setPlayerAttackFrameDelta(null);
+now=10200;feel.hitStop(.05);now=10230;feel.hitStop(.05);
+near(feel.localAttackFrameDelta(.1,10300),.0256,'overlapping hit-stop windows merge rather than double-count');
+near(feel.localAttackFrameDelta(.1,10500),.1,'expired hit-stop cannot slow an unrelated later frame');
 console.log('player attack speed, visual/stage parity, low-FPS cadence, hit-stop, late input, charged release and ranged timing passed');
