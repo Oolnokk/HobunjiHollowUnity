@@ -245,6 +245,26 @@ deps.getActiveScene = () => null;
 game.HronalWitchBombs.tick(0);
 assert.equal(Boolean(bridge.userData.puzzleActive),true);
 assert.equal(bomb.exploded,true);
+// A dropped witch-bomb uses the same real physics when struck by a weapon.
+game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
+const looseBomb=burden('loose-weapon-bomb',{x:5.5,y:.45,z:2.5},{kind:game.HronalWitchBombs.KIND,fallGroundY:()=>.45});
+looseBomb.fuseSeconds=10;looseBomb.spawnedAtMs=performance.now();
+const originalFuse=looseBomb.spawnedAtMs;
+collider={origin:new Vector3(3.5,.45,2.5),yaw:0,horizontalRangeWorld:3,verticalRiseWorld:0,halfConeRad:.6,halfHeightWorld:.6,direction:new Vector3(1,0,0)};
+Sh.sweepMelee({actor:player,rangePx:3*64,knockbackPxS:640,halfConeRad:.6,yaw:0,pitch:0});
+assert(looseBomb.flying,'weapon launches loose bomb');
+tick(1,1/60);
+assert(looseBomb.group.position.x>10.5,'strong weapon impulse moves bomb more than five tiles');
+assert.equal(looseBomb.group.position.z,2.5);
+assert.equal(looseBomb.flying,false);
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+assert.equal(looseBomb.exploded,false);
+assert.equal(Sh.triggerBurdenBlastAt(area,looseBomb.group.position.x,2.5,.25),0,'neighbor blasts cannot detonate loose bomb');
+assert.equal(Sh.hitProjectile({vase:looseBomb},true,player,{knockbackPxS:128,direction:{x:0,z:1}}),true);
+tick(1,1/60);
+assert(looseBomb.group.position.z>3.5,'projectile uses its flight bearing and knockback');
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+Sh.discardBurden(looseBomb);
 // The actual flyer factory and shared falling-burden integrator must agree on first contact.
 async function checkFlyingBoulder(){
   game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
