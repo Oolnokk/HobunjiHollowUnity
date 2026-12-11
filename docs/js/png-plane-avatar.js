@@ -1687,10 +1687,23 @@
     // them appear to change width as the camera catches the opposite face.
     frontMesh.userData.hobunjiPlaneFace = 'front'; // Identifies the source-facing card after head-rig replacement.
     backMesh.userData.hobunjiPlaneFace = 'back'; // Identifies the reverse-facing card after head-rig replacement.
+    // onBeforeRender fires on every render call of the frame for both planes: keep it allocation-free (scratch objects, no array copy, in-place debug record).
+    const shoulderYawScratch = {
+      parentWorld: new THREE.Quaternion(), desiredWorld: new THREE.Quaternion(), basis: new THREE.Matrix4(), worldQ: new THREE.Quaternion(),
+      x: new THREE.Vector3(), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(),
+      debug: { time: 0, pngRot: 0, parentWorldQuaternion: [0, 0, 0, 1], desiredWorldQuaternion: [0, 0, 0, 1], localQuaternion: [0, 0, 0, 1], worldQuaternion: [0, 0, 0, 1], worldUp: [0, 0, 0], worldNormal: [0, 0, 0] },
+    };
+    const findShoulderPetOwner = () => {
+      const list = window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects || [];
+      for (let i = 0; i < list.length; i++) {
+        const companion = list[i];
+        if (companion?.avatarRef?.group === group && companion.stableRole === 'shoulderPet') return companion;
+      }
+      return undefined;
+    };
     const applyShoulderPetWorldYaw = function () {
       const plane = this;
-      const owner = [...(window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects || [])].find(companion =>
-        companion?.avatarRef?.group === group && companion.stableRole === 'shoulderPet');
+      const owner = findShoulderPetOwner();
       if (!owner || !Number.isFinite(owner.pngRot) || !plane.parent?.getWorldQuaternion) return;
       // updateShoulderPetMeshPin has already solved the root position and
       // quaternion from the same authored grip/perch pair. Replacing the
@@ -1704,16 +1717,16 @@
         }
         return;
       }
-      const parentWorld = plane.parent.getWorldQuaternion(new THREE.Quaternion()); // World rotation inherited by this plane's parent.
+      const sc = shoulderYawScratch, parentWorld = plane.parent.getWorldQuaternion(sc.parentWorld); // World rotation inherited by this plane's parent.
       const faceYaw = plane.userData.hobunjiPlaneFace === 'front' ? Math.PI / 2 : -Math.PI / 2;
       const worldYaw = owner.pngRot + faceYaw;
       // Build the desired world orientation from explicit orthogonal axes:
       // local Y is always world-up, so crossing ±180° can never select an
       // equivalent quaternion with a 180° roll/upside-down presentation.
-      const worldX = new THREE.Vector3(Math.cos(worldYaw), 0, -Math.sin(worldYaw));
-      const worldY = new THREE.Vector3(0, 1, 0);
-      const worldZ = new THREE.Vector3(Math.sin(worldYaw), 0, Math.cos(worldYaw));
-      const desiredWorld = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(worldX, worldY, worldZ));
+      const worldX = sc.x.set(Math.cos(worldYaw), 0, -Math.sin(worldYaw));
+      const worldY = sc.y;
+      const worldZ = sc.z.set(Math.sin(worldYaw), 0, Math.cos(worldYaw));
+      const desiredWorld = sc.desiredWorld.setFromRotationMatrix(sc.basis.makeBasis(worldX, worldY, worldZ));
       const localWorldCompensated = parentWorld.invert().multiply(desiredWorld);
       // The main creature loop still assigns plane.rotation.y for ordinary
       // animals. For shoulder pets, that Euler write is the wrong control
@@ -1728,16 +1741,15 @@
       // render one frame of the previous parent/plane orientation.
       plane.updateMatrixWorld(true);
       const worldElements = plane.matrixWorld.elements;
-      plane.userData.hobunjiShoulderPetRenderDebug = {
-        time: performance.now(),
-        pngRot: owner.pngRot,
-        parentWorldQuaternion: [parentWorld.x, parentWorld.y, parentWorld.z, parentWorld.w],
-        desiredWorldQuaternion: [desiredWorld.x, desiredWorld.y, desiredWorld.z, desiredWorld.w],
-        localQuaternion: [plane.quaternion.x, plane.quaternion.y, plane.quaternion.z, plane.quaternion.w],
-        worldQuaternion: [plane.getWorldQuaternion(new THREE.Quaternion()).x, plane.getWorldQuaternion(new THREE.Quaternion()).y, plane.getWorldQuaternion(new THREE.Quaternion()).z, plane.getWorldQuaternion(new THREE.Quaternion()).w],
-        worldUp: [worldElements[4], worldElements[5], worldElements[6]],
-        worldNormal: [worldElements[8], worldElements[9], worldElements[10]],
-      };
+      const debug = sc.debug, worldQ = plane.getWorldQuaternion(sc.worldQ);
+      debug.time = performance.now(); debug.pngRot = owner.pngRot;
+      debug.parentWorldQuaternion[0] = parentWorld.x; debug.parentWorldQuaternion[1] = parentWorld.y; debug.parentWorldQuaternion[2] = parentWorld.z; debug.parentWorldQuaternion[3] = parentWorld.w;
+      debug.desiredWorldQuaternion[0] = desiredWorld.x; debug.desiredWorldQuaternion[1] = desiredWorld.y; debug.desiredWorldQuaternion[2] = desiredWorld.z; debug.desiredWorldQuaternion[3] = desiredWorld.w;
+      debug.localQuaternion[0] = plane.quaternion.x; debug.localQuaternion[1] = plane.quaternion.y; debug.localQuaternion[2] = plane.quaternion.z; debug.localQuaternion[3] = plane.quaternion.w;
+      debug.worldQuaternion[0] = worldQ.x; debug.worldQuaternion[1] = worldQ.y; debug.worldQuaternion[2] = worldQ.z; debug.worldQuaternion[3] = worldQ.w;
+      debug.worldUp[0] = worldElements[4]; debug.worldUp[1] = worldElements[5]; debug.worldUp[2] = worldElements[6];
+      debug.worldNormal[0] = worldElements[8]; debug.worldNormal[1] = worldElements[9]; debug.worldNormal[2] = worldElements[10];
+      plane.userData.hobunjiShoulderPetRenderDebug = debug; // Shared record: both planes overwrite it in place each render call.
     };
     // Replaces only the world rotation (position and scale are kept), so held
     // replays can bound it with a sphere instead of a full-screen fallback.
