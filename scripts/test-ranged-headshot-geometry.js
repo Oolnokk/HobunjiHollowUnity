@@ -58,7 +58,7 @@ window.NearbyVolumeCollision={segmentHit:()=>cover};
 window.EnchantmentSystem={applyRangedImpact(...args){effects.push(args);}};
 deps.damageCreature=(c,n,_x,_y,k,opts)=>{damage.push({n,k,opts});c.health-=n;};
 deps.damagePlayer=(n,_x,_y,k,opts)=>{damage.push({n,k,opts});};
-const ctx={window,deps,AIM_EPSILON:1e-6,_projectileHitStart:new Vec(),_projectileHitEnd:new Vec(),
+const ctx={window,deps,friendlyFireHits:0,lastEvent:'idle',AIM_EPSILON:1e-6,_projectileHitStart:new Vec(),_projectileHitEnd:new Vec(),
   projectileCollisionRadiusWorld:()=>.01,projectileFalloffMultiplier:()=>1,
   nearestHostileHit:()=>({creature:target,interval:{enter:.5}}),
   nearestPlayerCompanionHit:()=>null,actorHitbox:()=>body,segmentHitboxInterval:()=>null,
