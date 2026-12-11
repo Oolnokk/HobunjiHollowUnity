@@ -16108,7 +16108,7 @@
           bScene.add(dl);
           if (mapData.mineReturnLadder) {
             const ladder = await buildMineLadderMesh();
-            ladder.position.set(mapData.mineReturnLadder.col + 0.5, 0.02, mapData.mineReturnLadder.row + 0.5);
+            ladder.position.set(mapData.mineReturnLadder.col + 0.5, tileSurfaceYInArea(bGrid[mapData.mineReturnLadder.row]?.[mapData.mineReturnLadder.col], mapId) + 0.02, mapData.mineReturnLadder.row + 0.5);
             ladder.rotation.y = Math.PI;
             bScene.add(ladder);
           }
@@ -16521,6 +16521,7 @@
             for (const rock of (mapData.oreRocks || [])) {
               const rockKey = `${rock.col},${rock.row}`;
               const tile = bGrid[rock.row]?.[rock.col];
+              const groundY = tileSurfaceYInArea(tile, mapId); // Ground both mine rock visual variants before marking the tile as ROCK.
               if (tile) {
                 tile.type = TileType.ROCK;
                 tile.rockKind = 'diggableRockOre';
@@ -16534,7 +16535,7 @@
                   material: window.OreRockTextures.facetedMaterialFor(THREE, rock.oreKey || rock.oreKind, ORE_DEFS),
                   tint: window.OreRockTextures.rockTintFor?.(rock.oreKey || rock.oreKind, ORE_DEFS),
                 });
-                faceted.group.position.set(rock.col + 0.5, 0, rock.row + 0.5);
+                faceted.group.position.set(rock.col + 0.5, groundY, rock.row + 0.5);
                 bScene.add(faceted.group);
                 oreRockMeshes.set(`${rock.col},${rock.row}`, faceted.group);
                 continue;
@@ -16546,7 +16547,7 @@
               window.OreRockTextures.fitRockMesh(baseMesh, `town-mine:${rock.col},${rock.row}`); // Full authored PNG per detected mineral-bearing rock face.
               baseMesh.castShadow = baseMesh.receiveShadow = true;
               rockGroup.add(baseMesh);
-              rockGroup.position.set(rock.col + 0.5, 0, rock.row + 0.5);
+              rockGroup.position.set(rock.col + 0.5, groundY, rock.row + 0.5);
               bScene.add(rockGroup);
               _markOutline(rockGroup);
               oreRockMeshes.set(`${rock.col},${rock.row}`, rockGroup);
