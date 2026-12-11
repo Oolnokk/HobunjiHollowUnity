@@ -535,10 +535,23 @@
     return Object.keys(g?.tools || {}).filter(key => g.tools[key] && deps?.TOOL_ITEM_DEFS?.[key]?.slots?.includes('weapon'));
   }
 
+  // Service keys distinguish modes without creating a second physical item.
+  function enchantableWeaponKeys() {
+    const g = gear(), es = ES();
+    const keys = ownedWeaponKeys();
+    if (!es?.rangedKey) return keys;
+    for (const key of Object.keys(g?.tools || {})) {
+      if (g.tools[key] && deps?.TOOL_ITEM_DEFS?.[key]?.slots?.includes('ranged')) keys.push(es.rangedKey(key));
+    }
+    return keys;
+  }
+  const itemKeyForService = key => ES()?.itemKeyFor?.(key) || key; // Used for physical ownership, labels and relic credit.
+  const serviceSlots = key => ES()?.slotsFor?.(key) || slotIds();
+
   function applyBase(weaponKey, slotIndex, id) {
     if (!requireService('base')) return { ok: false, reason: 'collection' };
     const es = ES();
-    if (!es || !ownedWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
+    if (!es || !enchantableWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
     if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= es.BASE_LIMIT) return { ok: false, reason: 'slot' };
     if (!es.isBaseUnlocked(id)) return { ok: false, reason: 'locked' };
     if (isFeyEnchantment(id) && !requireFeyQuest()) return { ok: false, reason: 'quest' };
@@ -555,7 +568,7 @@
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
         if (!es.equipBase(weaponKey, index, id, { deferSave: true, level })) return {ok:false,reason:'enchant'};
-        markPlayerEnchanted(gear(),weaponKey);
+        markPlayerEnchanted(gear(),itemKeyForService(weaponKey));
         return {ok:true,price};
       },
     }) || { ok: false, reason: 'unavailable' };
@@ -566,8 +579,8 @@
   function applyFlourish(weaponKey, slotId, id) {
     if (!requireService('flourish')) return { ok: false, reason: 'collection' };
     const es = ES();
-    if (!es || !ownedWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
-    if (!slotIds().includes(slotId) || es.allowsFlourishSlot?.(id, slotId) === false) return { ok: false, reason: 'slot' };
+    if (!es || !enchantableWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
+    if (!serviceSlots(weaponKey).includes(slotId) || es.allowsFlourishSlot?.(id, slotId) === false) return { ok: false, reason: 'slot' };
     if (!es.isFlourishUnlocked(id, slotId)) return { ok: false, reason: 'locked' };
     if (isFeyEnchantment(id) && !requireFeyQuest()) return { ok: false, reason: 'quest' };
     const level=es.formulaLevel?.(id)||1; // Research is shared across the learned slots for this enchantment.
@@ -577,7 +590,7 @@
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
         if (!es.setFlourish(weaponKey, slotId, id, { deferSave: true, level })) return {ok:false,reason:'enchant'};
-        markPlayerEnchanted(gear(),weaponKey);
+        markPlayerEnchanted(gear(),itemKeyForService(weaponKey));
         return {ok:true,price};
       },
     }) || { ok: false, reason: 'unavailable' };
@@ -588,9 +601,9 @@
   function clearSlot(weaponKey, kind, slot) {
     if (!requireService('remove')) return { ok: false, reason: 'collection' };
     const es = ES();
-    if (!es || !ownedWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
+    if (!es || !enchantableWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
     if (kind !== 'base' && kind !== 'flourish') return { ok: false, reason: 'kind' };
-    if (kind === 'base' ? !Number.isInteger(slot) || slot < 0 || slot >= es.BASE_LIMIT : !slotIds().includes(slot)) return { ok: false, reason: 'slot' };
+    if (kind === 'base' ? !Number.isInteger(slot) || slot < 0 || slot >= es.BASE_LIMIT : !serviceSlots(weaponKey).includes(slot)) return { ok: false, reason: 'slot' };
     const currentId = kind === 'base' ? es.stateFor(weaponKey).base[slot] : es.flourishForSlot(slot, weaponKey);
     if (!currentId) return { ok: false, reason: 'empty' };
     if (isFeyEnchantment(currentId) && !requireFeyQuest()) return { ok: false, reason: 'quest' };
@@ -683,6 +696,7 @@
   }
 
   function flourishTriggerLabel(slotId, weaponKey) {
+    if (slotId === 'headshot') return 'Headshot';
     const loadout = window.Combat?.loadout;
     const abilityId = weaponKey === window.Combat?.deps?.currentWeaponKey?.() ? loadout?.getSlot?.(slotId) : null;
     const ability = abilityId ? window.Combat?.abilities?.get?.(abilityId) : null;
@@ -745,11 +759,11 @@
     // Enchant a weapon
     list.appendChild(heading('Enchant a weapon'));
     if (window.DelversGuild && !window.DelversGuild.canEnchant()) list.appendChild(note('New enchanting is illegal. Bring Garanki four distinct artifacts and speak with him privately at his tent to earn his trust.'));
-    const weapons = ownedWeaponKeys().filter(key => feyServiceUnlocked() || (gear()?.harlyaoRelics?.[key]?.origin !== 'Fey' && gear()?.captainModularWeapons?.[key]?.origin !== 'Fey')); // Hidden Fey gear cannot enter the service panel before the dialogue unlock.
+    const weapons = enchantableWeaponKeys().filter(key => feyServiceUnlocked() || (gear()?.harlyaoRelics?.[itemKeyForService(key)]?.origin !== 'Fey' && gear()?.captainModularWeapons?.[itemKeyForService(key)]?.origin !== 'Fey')); // Hidden Fey gear cannot enter the service panel before the dialogue unlock.
     if (!weapons.length) { list.appendChild(note('You own no weapons.')); return; }
     const equipped = window.Combat?.deps?.currentWeaponKey?.();
     if (!weapons.includes(selectedWeaponKey)) selectedWeaponKey = weapons.includes(equipped) ? equipped : weapons[0];
-    const weaponSelect = select(weapons.map(key => ({ value: key, label: deps.TOOL_ITEM_DEFS[key]?.label || key })), selectedWeaponKey);
+    const weaponSelect = select(weapons.map(key => ({ value: key, label: (deps.TOOL_ITEM_DEFS[itemKeyForService(key)]?.label || itemKeyForService(key)) + (es?.isRangedKey?.(key) ? ' (Ranged)' : '') })), selectedWeaponKey);
     weaponSelect.addEventListener('change', () => { selectedWeaponKey = weaponSelect.value; render(); });
     list.appendChild(weaponSelect);
     if (es) {
@@ -784,10 +798,10 @@
       list.appendChild(selectionPreview(es,selectedWeaponKey,i,pick));
     }
 
-    for (const slotId of slotIds()) {
+    for (const slotId of serviceSlots(selectedWeaponKey)) {
       const current = state.flourishes?.[slotId] || '';
       const options = [{ value: '', label: '— choose a learned Flourish —' }]
-        .concat(unlocked.flourish.filter(entry => entry.slotId === slotId && es?.allowsFlourishSlot?.(entry.id, slotId) !== false).map(entry => ({ value: entry.id, label: `${defs[entry.id].icon || ''} ${defs[entry.id].displayName} · Lv ${es.formulaLevel?.(entry.id)||1} · ${defs[entry.id].alignment}` })));
+        .concat([...new Map(unlocked.flourish.filter(entry => (entry.slotId === slotId || slotId === 'headshot' && es.isFlourishUnlocked(entry.id, slotId)) && es?.allowsFlourishSlot?.(entry.id, slotId) !== false).map(entry => [entry.id,entry])).values()].map(entry => ({ value: entry.id, label: `${defs[entry.id].icon || ''} ${defs[entry.id].displayName} · Lv ${es.formulaLevel?.(entry.id)||1} · ${defs[entry.id].alignment}` })));
       const pick = select(options, current);
       const any = options.length > 1;
       const apply = button('Apply', () => pick.value && applyFlourish(selectedWeaponKey, slotId, pick.value), !window.ArtifactCollection?.unlocked?.('flourish') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !any); // Fey Flourishes use the same doubled fee and pretend label as Base magic.
