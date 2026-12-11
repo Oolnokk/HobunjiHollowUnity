@@ -74,6 +74,7 @@
       const roomSpan=Math.max(0,...enc.spawners.map(other=>dist(spawner.x,spawner.z,other.x,other.z)),statue?dist(spawner.x,spawner.z,statue.x,statue.z):0);
       const radius=Math.max(CONFIG.skeletonAggroMinTiles,roomSpan+CONFIG.skeletonAggroMarginTiles)*TILE(); // Per-entity radius scales with authored room geometry.
       const defOverride={aggroRangePx:radius,leashRangePx:radius*1.5};
+      o.extra.ruinWaveAwareness=true; // Wave guards notice a visible intruder from any bearing, not through walls.
       if(statue)o.extra.facing=Math.atan2(statue.z-spawner.z,statue.x-spawner.x);
       return window.MinionCombat?.makeEntity?.({ speciesId: 'harlyao-skeleton', name: 'Harlyao Skeleton', tier: enc.tier, weaponMetalKey: 'nativeCopper', ...o, defOverride });
     },
