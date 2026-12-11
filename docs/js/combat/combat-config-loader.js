@@ -89,7 +89,7 @@
     ['js/porch-surface-material.js?v=20261210ikmcWoodAudit3', () => !!window.HobunjiPorchSurfaceMaterial],
     ['js/drunk-locomotion.js?v=20261117hRigDrunk1', () => !!window.HobunjiDrunkWalk],
     ['js/crop-sprite-art.js?v=20261206h11ff86f', () => !!window.HobunjiCropSpriteArt],
-    ['js/heftroot-billboard-bridge.js?v=20261206h8201ec8', () => !!window.HobunjiHeftrootBillboardBridge],
+    ['js/heftroot-billboard-bridge.js?v=20261211h1ddb650', () => !!window.HobunjiHeftrootBillboardBridge],
     ['js/crop-billboard-presentation.js?v=20261119he999a5e', () => !!window.HobunjiCropBillboardPresentation],
     ['js/crop-ready-presentation.js?v=20261119h72d3ebf', () => !!window.HobunjiCropReadyPresentation],
     ['js/mastery-policy.js?v=20261124babyFollowRebase1', () => !!window.HobunjiMasteryPolicy],

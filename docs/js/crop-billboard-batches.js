@@ -162,7 +162,7 @@
   function prepare(ctx) {
     const scene = ctx?.scene, THREE = window.THREE;
     if (!enabled || !scene?.isScene || !THREE?.InstancedMesh) return null;
-    for (const key of Object.keys(stats.rejected)) delete stats.rejected[key];
+    for (const key in stats.rejected) delete stats.rejected[key]; // for-in: no per-frame key array.
     const groups = new Map();
     keyMemo.clear();
     let sources = 0;
