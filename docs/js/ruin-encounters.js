@@ -9,7 +9,7 @@
 //   * demolitionists (MinionCombat.makeDemolitionist, ruin-only) are pointed at the statue instead; each
 //     carries a Witch-bomb and, when it gets close, plants it by the statue with a short fuse
 //     (HronalWitchBombs.dropEnemyBomb). The bomb is an ordinary burden: the player can pick it up and throw
-//     it away, or it goes off. Any blast reaching the statue destroys it;
+//     it away or strike it away with a weapon, or its fuse expires. Any blast reaching the statue destroys it;
 //   * success: the plinth finishes pressing (its completion channel fires and whatever it unlocks opens);
 //   * failure: the statue is lost; the press reverses, enemies are cleared, the key-statue dispenser gives
 //     the player another, and the encounter re-arms for another try.
@@ -25,6 +25,8 @@
   if (window.RuinEncounters?.installed) return;
 
   const CONFIG = {
+    skeletonAggroMinTiles: 18, // Wave skeletons should notice players across the defense chamber.
+    skeletonAggroMarginTiles: 6, // Extend the radius past the farthest authored spawner.
     plantRangeTiles: 2.4,      // a demolitionist plants this close to the statue
     carrierFuseSeconds: 90,    // en route the carried bomb must not go off on its own
     emergeSeconds: 0.9,        // a spawned enemy is held (no AI) for this long while it comes out of its pillar
@@ -68,7 +70,12 @@
   registerEnemyKind('skeleton', {
     async spawn(enc, entry, spawner) {
       const o = spawnOptions(enc, spawner);
-      return window.MinionCombat?.makeEntity?.({ speciesId: 'harlyao-skeleton', name: 'Harlyao Skeleton', tier: enc.tier, weaponMetalKey: 'nativeCopper', ...o });
+      const statue=enc.statuePoint(); // Face the defense objective at spawn rather than an arbitrary compass direction.
+      const roomSpan=Math.max(0,...enc.spawners.map(other=>dist(spawner.x,spawner.z,other.x,other.z)),statue?dist(spawner.x,spawner.z,statue.x,statue.z):0);
+      const radius=Math.max(CONFIG.skeletonAggroMinTiles,roomSpan+CONFIG.skeletonAggroMarginTiles)*TILE(); // Per-entity radius scales with authored room geometry.
+      const defOverride={aggroRangePx:radius,leashRangePx:radius*1.5};
+      if(statue)o.extra.facing=Math.atan2(statue.z-spawner.z,statue.x-spawner.x);
+      return window.MinionCombat?.makeEntity?.({ speciesId: 'harlyao-skeleton', name: 'Harlyao Skeleton', tier: enc.tier, weaponMetalKey: 'nativeCopper', ...o, defOverride });
     },
   });
   registerEnemyKind('demolitionist', {
