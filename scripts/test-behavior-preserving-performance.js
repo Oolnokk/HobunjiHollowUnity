@@ -47,7 +47,7 @@ function replayReticle(source, kind) {
       deps: {
         player: { x: 0, y: 0 }, TILE: 64, hostileObjects: [target, target],
         getCurrentArea: () => 'town', currentWeaponKey: () => 'hatchet',
-        weaponAbility: () => ({ rangePx: 64 }), getActiveTool: () => 'weapon', getHeldMode: () => drawn ? 'tool' : 'none',
+        weaponAbility: () => ({ rangePx: 64 }), getActiveTool: () => kind === 'ranged' ? 'ranged' : 'weapon', getHeldMode: () => drawn ? 'tool' : 'none',
       },
       loadout: { get: () => loadout }, comboData: { combo: [{ rangeMul: 1 }] },
       quickAttackData: { TECHNIQUES: { quick: { rangeMul: 1 } } },
