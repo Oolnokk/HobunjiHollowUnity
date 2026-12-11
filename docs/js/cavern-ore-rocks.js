@@ -382,7 +382,10 @@
         rockMesh.castShadow=rockMesh.receiveShadow=true;
         rockGroup.add(rockMesh);
       }
-      rockGroup.position.set(rock.col+.5,0,rock.row+.5);
+      const surfaceY=grid[rock.row]?.[rock.col]?.surfaceY; // Ground ordinary mounds on the same tile surface as walking and Shattercasks.
+      const sampledY=mapData.floorSurfaceByTile?.[`${rock.col},${rock.row}`] ?? mapData.floorSurfaceY; // Fallback for standalone scene builders without a populated grid.
+      const groundY=Number.isFinite(surfaceY)?surfaceY:Number.isFinite(sampledY)?sampledY:0; // Keep the fused separator wall's existing world-space anchor.
+      rockGroup.position.set(rock.col+.5,rock.caveSeparator?0:groundY,rock.row+.5);
       scene.add(rockGroup);
       if(!rock.caveSeparator)deps.markOutline(rockGroup); // Fused wall gets one outline after its tessellation is ready.
       oreRockMeshes.set(rock.col+','+rock.row,rockGroup);

@@ -367,9 +367,9 @@ const THREE = {Group:Node,Mesh,SkinnedMesh,InstancedMesh,Object3D,Vector3,Euler,
 const stoneArt={geometry:new Geometry(),material:new Material({})}; // Verify rock piles request the shared textured stone asset.
 const storage = new Map();
 const localStorage = {getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
-const area='map_i_den_shattercask_test';
-async function scenario(reloading=false,coop=false) {
-  const tiles=Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass'})));
+async function scenario(reloading=false,coop=false,mineGround=null) {
+  const area=mineGround===null?'map_i_den_shattercask_test':'map_i_town_mine_f_01'; // Exercise real procedural mine placement separately from the persisted cave-wall fixture.
+  const tiles=Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass',surfaceY:mineGround??0})));
   tiles[3][5]={type:'rock',rockKind:'diggableRockOre',caveSeparator:true};
   tiles[3][6]={type:'tree',treeKind:'pine'};
   const scene=new Node();
@@ -378,7 +378,7 @@ async function scenario(reloading=false,coop=false) {
   const deferredSaves=[],pagehideCallbacks=[]; // Browser-idle and exit hooks used to verify rubble pickup persistence.
   const deps={
     TILE:64,player,inventory,TileType:{GRASS:'grass'},
-    getCurrentArea:()=>area,getActiveScene:()=>scene,worldSurfaceY:()=>0,
+    getCurrentArea:()=>area,getActiveScene:()=>scene,worldSurfaceY:(x,z)=>tiles[Math.floor(z/64)]?.[Math.floor(x/64)]?.surfaceY??0,
     hostileObjects:new Set(),getPlayerMeleeAimPitch:()=>0,
     clearVegetationInAttackCone:()=>0,
     damagePlayer:(...args)=>damage.push(args),showToast(){},
@@ -389,7 +389,7 @@ async function scenario(reloading=false,coop=false) {
     Combat:{deps,init(){},update(){},beginStagedAction(options){return options;},
       spawnMeleeTrail(){},meleeColliderVolume(){return null;}},
     GridTileAccessors:{getActiveScene:()=>scene,getActiveGrid:()=>tiles},
-    CaveSiteSystem:{__test:{plansByMapId:new Map([[area,{shattercasks:[{id:'wall-charge',col:4,row:3}]}]])}},
+    CaveSiteSystem:{__test:{plansByMapId:new Map(mineGround===null?[[area,{shattercasks:[{id:'wall-charge',col:4,row:3}]}]]:[])}},
     AuthoredFurniture:{load:async()=>asset,buildGroup:authoredGroup},
     DevSpawner:{init(){}},ResourceSystem:{spendFooting(){}},
     requestIdleCallback:cb=>deferredSaves.push(cb), // Browser path defers a pile-only storage write instead of blocking pickup.
@@ -414,6 +414,11 @@ async function scenario(reloading=false,coop=false) {
   // microtask turns in Node's vm context; yield a full event-loop turn.
   await new Promise(resolve=>setImmediate(resolve));
   const casks=game.Shattercasks.debugSnapshot();
+  if(mineGround!==null){
+    assert.equal(casks.vases.length,1,'one real procedural mine charge');
+    assert.equal(scene.children.find(node=>node.name==='shattercask_mine_charge')?.position.y,mineGround,'mine charge root follows the authoritative tile surface');
+    return;
+  }
   if(reloading) {
     assert.equal(casks.vases.length,0,'exploded charge must not respawn after reload');
     assert.equal(casks.rubble.length,1,'unlooted tree-stick pile persists');
@@ -855,6 +860,8 @@ async function arenaScenario() {
 }
 (async()=>{
   await arenaScenario();
+  await scenario(false,false,.32);
+  await scenario(false,false,-.12);
   await scenario(false);
   await scenario(true);
   await scenario(false,true); // Co-op: guests in, out of, and on another map from the radius.

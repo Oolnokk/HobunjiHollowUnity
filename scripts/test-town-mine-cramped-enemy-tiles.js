@@ -19,7 +19,7 @@ function loadMine(source, floorTiles, exit, rngValues, hooks = {}) {
       WildernessMapGenerator: { makeRng: () => () => rngValues[index++ % rngValues.length] },
       CavernGenerator: { generateCavernFloor: seed => hooks.generate?.(seed) || ({
         cols: 40, rows: 40, floor: floorTiles, exitTiles: [exit], exitCol: exit[0], exitRow: exit[1], mesh: {},
-      }) },
+      }), floorSurfaceMap: hooks.floorSurfaceMap },
       ...hooks.window,
     },
   };
@@ -33,6 +33,21 @@ const rngValues = [0.18, 0.73, 0.41, 0.92, 0.05, 0.66, 0.29, 0.84, 0.57, 0.12];
 const current = read('docs/js/town-mine.js');
 
 (async () => {
+  {
+    const floor = [[2, 2], [3, 2]];
+    let samples = 0;
+    const mine = loadMine(current, floor, [2, 2], rngValues, {floorSurfaceMap(tiles, mesh) {
+      samples++;
+      assert.equal(tiles, floor);
+      assert(mesh);
+      return {byTile: {'2,2': .27, '3,2': -.11}, median: .27};
+    }});
+    const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(1));
+    assert.equal(samples, 1, 'sample once per generated mine candidate');
+    assert.equal(data.floorSurfaceByTile['2,2'], .27);
+    assert.equal(data.floorSurfaceByTile['3,2'], -.11);
+    assert.equal(data.floorSurfaceY, .27);
+  }
   // A 3x4 room (2 wall-clear tiles) at the end of a long one-tile corridor.
   const cramped = [];
   for (let col = 2; col <= 30; col++) cramped.push([col, 10]);

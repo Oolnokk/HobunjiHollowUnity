@@ -1,9 +1,11 @@
 (() => {
   'use strict';
 
+  if (window.JubmirDabinggiHounds) return; // A repeated feature-loader handoff must never create another owner registry or timer.
+
   const OWNER_NPC_ID = 'jubmir'; // Used to bind the authored hound pair to Jubmir's live scheduled walker.
   const CREATURE_KIND = 'dabinggi-hound'; // Used for both runtime companions and the rescue-cutscene coat override.
-  const HOUND_COUNT = 2; // Used to keep exactly two authored hounds around Jubmir whenever he is present.
+  const TWO_HOUND_THRESHOLD = 0x40000000; // One quarter of the unsigned hash range; used for ordinary caravan escort counts.
   const POLL_MS = 100; // Used to follow scheduler/area transitions without touching the main render loop.
   const BASE_COLOR = '#4f3f36'; // Existing Black-Brown fur swatch; used as the pair's shared near-black base coat.
   const STRIPE_COLOR = '#ae8430'; // Existing Golden fur swatch; used for the pair's shared goldish stripe layer.
@@ -14,14 +16,16 @@
     activeHounds: 0,
     geneticsOverrideInstalled: false,
     lastError: null,
-    latestChange: 'Imported trader sack follows the actual portrait centroid and height; NPC-only luggage survives portrait replacement.',
+    duplicateBagsRemoved: 0, // Detached unexpected duplicate sack groups; visible in mobile diagnostics.
+    latestChange: 'One rigid sack per trader follows the back curve and uses median height/width sizing; ordinary traders have one or two stable escorts.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
-  const owners = new Map(); // Live trader ID -> one stable master, two hounds, and an NPC-only back burden.
+  const owners = new Map(); // Live trader ID -> one stable master, one or two hounds, and one NPC-only back burden.
   const BAG_KEY = 'traderSack'; // Canonical authored furniture shared with the editor.
   let bagLoadRequested = false; // The entourage requests the asset once, not on every 100 ms poll.
   let posterior = null; // Shared scratch vector for the standard back-burden mounting solver.
+  const spineOffset = { x: 0, y: 0, z: 0 }; // Shared scratch for one analytical back point per live portrait.
   let originalMakeDefaultGenotype = null; // Preserves CreatureGenetics.makeDefaultGenotype before the rescue-only wrapper is installed.
 
   function makeJubmirHoundGenotype() {
@@ -91,6 +95,16 @@
     return walkerNpcId(walker) === OWNER_NPC_ID || walker?._slagothimTrader === true || walker?.rec?.slagothimTrader === true;
   }
 
+  function escortCount(id) {
+    if (id === OWNER_NPC_ID) return 2; // Jubmir's two authored rescue companions remain consistent with the opening story.
+    let hash = 2166136261; // Stable trader ID hash: streaming or save reload cannot reroll the entourage.
+    for (const char of id + ':hound-count') hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 0x7feb352d); // Mix the low member-index differences before choosing the weighted count.
+    hash ^= hash >>> 15;
+    return (hash >>> 0) < TWO_HOUND_THRESHOLD ? 2 : 1;
+  }
+
   function updateMaster(walker, deps, entry = owners.get(walkerNpcId(walker))) {
     if (!entry) return null;
     const master = entry.master;
@@ -123,6 +137,8 @@
     });
     entry.bag = null;
     entry.mount = null;
+    entry.rigidScale = null;
+    entry.bagBaseUpdate = null;
   }
 
   function removeOwner(id, entry, deps) {
@@ -193,6 +209,7 @@
         const mesh = furniture.buildPartMesh(part, 0x91673e);
         // The generic textured furniture path resets color to white. Restore the authored canvas tint for trader luggage only.
         mesh.material?.color?.set?.(part.color || '#91673e');
+        mesh.userData.npcOnlyBurden = true; // Real curved 3D geometry must not be classified as portrait PNG by a later retag.
         group.add(mesh); // Own geometry immediately, including if outline configuration throws.
         if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
         else if (window.WorldRenderPipeline?.markShellOutline) window.WorldRenderPipeline.markShellOutline(mesh);
@@ -204,6 +221,35 @@
       group.traverse(node => { if (node.isMesh) { node.geometry?.dispose?.(); node.material?.dispose?.(); } });
       throw error;
     }
+  }
+
+  function positive(value, fallback) {
+    const n = Number(value); // Used for finite positive model/rig dimensions during early portrait setup.
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  function ensureRigidBagScale(entry, body, THREE) {
+    const bag = entry.bag, rigScale = window.HobunjiCharacterRigScale; // Reuse the existing character part-axis compensation.
+    if (entry.rigidScale?.body === body) return entry.rigidScale;
+    if (!rigScale?.installPartScaleAxes) return null;
+    entry.bagBaseUpdate ||= bag.updateMatrix; // Restore the original method if the rig is replaced without rebuilding luggage.
+    bag.updateMatrix = entry.bagBaseUpdate;
+    const axes = { x: 1, y: 1, z: 1 }; // Mutable uniform multiplier read by the shared part-axis solver.
+    if (!rigScale.installPartScaleAxes(THREE, bag, body, () => axes, true)) return null;
+    const compensatedUpdate = bag.updateMatrix; // Shared solver cancels body-axis distortion even through rotated lean pivots.
+    const a = bag.userData.authoredCarryable.backCarry.position || {};
+    const anchor = new THREE.Vector3(Number(a.x) || 0, Number(a.y) || 0, Number(a.z) || 0); // Authored contact in sack geometry coordinates.
+    const expected = new THREE.Vector3(), actual = new THREE.Vector3(); // Reused scratch: preserve the contact instead of the mesh origin.
+    bag.updateMatrix = function updateRigidSackMatrix() {
+      compensatedUpdate.call(this);
+      expected.copy(anchor).multiplyScalar(this.scale.x).applyQuaternion(this.quaternion).add(this.position);
+      actual.copy(anchor).applyMatrix4(this.matrix);
+      this.matrix.elements[12] += expected.x - actual.x;
+      this.matrix.elements[13] += expected.y - actual.y;
+      this.matrix.elements[14] += expected.z - actual.z;
+    };
+    entry.rigidScale = { body, axes };
+    return entry.rigidScale;
   }
 
   function syncBag(entry) {
@@ -222,14 +268,30 @@
       return;
     }
     const ud = portrait?.userData || {};
-    const modelHeight = Number(ud.portraitModelHeight); // Authored model dimensions already include the portrait size multiplier.
-    const height = Number.isFinite(modelHeight) && modelHeight > 0 ? Math.max(.3, modelHeight) : .9;
-    const cx = portraitRelative ? Number(ud.visualCentroidLocalX) || 0 : 0; // Actual painted plane center, not avatar root zero.
-    const cy = portraitRelative ? Number(ud.visualCentroidLocalY) || 0 : 0;
-    const cz = portraitRelative ? Number(ud.visualCentroidLocalZ) || 0 : 0;
+    // One owned rigid sack on the portrait root, never on individual spline bones.
+    for (let i = parent.children.length - 1; i >= 0; i--) {
+      const child = parent.children[i]; // A stale or cloned luggage group may share our geometry: detach, do not dispose it.
+      if (child !== entry.bag && child.userData?.npcOnlyBurden && child.userData?.authoredFurnitureKey === BAG_KEY) {
+        parent.remove(child);
+        status.duplicateBagsRemoved++;
+      }
+    }
+    const height = Math.max(.3, positive(ud.portraitModelHeight, .9)); // Local model dimensions already include the portrait size multiplier.
+    const width = Math.max(.3, positive(ud.portraitModelWidth, height)); // Older portrait builders may supply only the height.
+    const rigidScale = ensureRigidBagScale(entry, body, THREE); // Cancels inherited nonuniform rig axes while retaining ordinary world scaling.
+    const factors = window.HobunjiCharacterRigScale?.bodyScaleFactorsFor?.(body);
+    const rigX = positive(factors?.x, 1), rigY = positive(factors?.y, 1); // Authored body scale, excluding temporary pose transforms.
+    const median = (width * rigX + height * rigY) / (width + height); // Local median times this multiplier equals the median of the final two dimensions.
+    if (rigidScale) rigidScale.axes.x = rigidScale.axes.y = rigidScale.axes.z = median;
+    const profile = ud.neckRig?.appliedSpineProfile; // One solved spine curve, not one mount per bone or front/rear card.
+    spineOffset.x = spineOffset.y = spineOffset.z = 0;
+    if (portraitRelative && profile?.curve) window.HobunjiCharacterSpine?.deformAt?.(profile, 0, spineOffset);
+    const cx = portraitRelative ? (Number(ud.visualCentroidLocalX) || 0) + (Number(spineOffset.x) || 0) : 0;
+    const cy = portraitRelative ? (Number(ud.visualCentroidLocalY) || 0) + (Number(spineOffset.y) || 0) : 0;
+    const cz = portraitRelative ? (Number(ud.visualCentroidLocalZ) || 0) + (Number(spineOffset.z) || 0) : 0;
     const liveY = portraitRelative ? null : Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
     const old = entry.mount;
-    if (entry.bag.parent === parent && old?.parent === parent && old.height === height && old.liveY === liveY &&
+    if (entry.bag.parent === parent && old?.parent === parent && old.height === height && old.width === width && old.rigX === rigX && old.rigY === rigY && old.compensated === !!rigidScale && old.liveY === liveY &&
         old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY &&
         old.cx === cx && old.cy === cy && old.cz === cz) return;
     posterior ||= new THREE.Vector3();
@@ -241,13 +303,13 @@
     }
     if (entry.bag.parent !== parent) parent.add(entry.bag);
     const reference = Number(carryable.referenceCarrierHeight);
-    const ratio = reference > 0 ? height / reference : 1;
+    const ratio = reference > 0 ? (height + width) / (2 * reference) : 1; // Median of the two model dimensions, relative to the authored carrier.
     const scaledOffset = value => ({ x: (Number(value?.x)||0)*ratio, y: (Number(value?.y)||0)*ratio, z: (Number(value?.z)||0)*ratio });
     // The shared solver adds both offsets; in portrait space only the portrait-local offset applies.
     api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
       size: (Number(back.size)||1)/ratio, posteriorOffset: portraitRelative ? {} : scaledOffset(back.posteriorOffset),
       portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
-    entry.mount = { parent, height, liveY, cx, cy, cz, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
+    entry.mount = { parent, height, width, rigX, rigY, compensated: !!rigidScale, medianScale: ratio * median, liveY, cx, cy, cz, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 
   function sync() {
@@ -274,7 +336,7 @@
         let entry = owners.get(id);
         if (!entry) {
           entry = { walker, master: { npcId: id, x: 0, y: 0, angle: 0, climbing: false, areaId: walker.area },
-            hounds: new Set(), genotypes: [], lostSlots: 0, bag: null, mount: null };
+            hounds: new Set(), houndCount: escortCount(id), genotypes: [], lostSlots: 0, bag: null, mount: null };
           owners.set(id, entry);
         }
         updateMaster(walker, deps, entry);
@@ -289,12 +351,12 @@
         if (suppressHounds) continue;
         let occupied = entry.lostSlots; // Reserve fallen slots until the owner leaves/re-enters the scene.
         for (const hound of entry.hounds) occupied |= 1 << hound.npcCompanionSlot;
-        for (let slot = 0; slot < HOUND_COUNT; slot++) {
+        for (let slot = 0; slot < entry.houndCount; slot++) {
           if (!(occupied & (1 << slot))) spawnHound(entry, slot, deps);
         }
       }
       status.activeHounds = [...owners.values()].reduce((sum, entry) => sum + entry.hounds.size, 0);
-      return !suppressHounds && wanted.size > 0 && [...owners.values()].every(entry => (entry.hounds.size + (entry.lostSlots & 1 ? 1 : 0) + (entry.lostSlots & 2 ? 1 : 0)) === HOUND_COUNT);
+      return !suppressHounds && wanted.size > 0 && [...owners.values()].every(entry => (entry.hounds.size + (entry.lostSlots & 1 ? 1 : 0) + (entry.lostSlots & 2 ? 1 : 0)) === entry.houndCount);
     } catch (error) {
       status.lastError = error?.message || String(error);
       window.__farmLog?.('[trader-entourage] ' + status.lastError, 'error');
@@ -315,7 +377,7 @@
     return {
       ...status,
       coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
-      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height, centroid: [entry.mount.cx, entry.mount.cy, entry.mount.cz] } : null, area: entry.master.areaId })),
+      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, targetHounds: entry.houndCount, lostSlots: entry.lostSlots, bag: !!entry.bag, bagNodes: entry.bag?.parent?.children?.filter(child => child.userData?.npcOnlyBurden && child.userData?.authoredFurnitureKey === BAG_KEY).length || 0, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height, width: entry.mount.width, rigAxes: [entry.mount.rigX, entry.mount.rigY], medianScale: entry.mount.medianScale, compensated: entry.mount.compensated, centroid: [entry.mount.cx, entry.mount.cy, entry.mount.cz] } : null, area: entry.master.areaId })),
       trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
         owner: hound.npcCompanionOwnerId,
         slot: hound.npcCompanionSlot,
@@ -336,6 +398,6 @@
     releaseWalker,
     makeJubmirHoundGenotype,
     debugSnapshot,
-    __test: Object.freeze({ findJubmirWalker, updateMaster, installGeneticsOverride }),
+    __test: Object.freeze({ findJubmirWalker, updateMaster, installGeneticsOverride, escortCount }),
   });
 })();

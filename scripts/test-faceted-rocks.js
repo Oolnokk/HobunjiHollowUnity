@@ -118,6 +118,10 @@ assert.match(wildBranch, /tint: window\.OreRockTextures\.rockTintFor\?\.\(/);
 assert.doesNotMatch(wildBranch, /_markOutline\(/, 'no generated shell outline');
 assert.match(game, /wildernessChunkOwnsGeometry && !mesh\.userData\.facetedRock\) bakeTargets\.push/, 'jigsaw bake leaves the stretched islands alone');
 assert.match(game, /faceted_mine_rock_/);
+const mineBranch = game.slice(game.indexOf("const mineRockMaterialFor ="), game.indexOf("window.MinePlanarEnvironment?.build?.("));
+assert.match(mineBranch, /const groundY = tileSurfaceYInArea\(tile, mapId\)/, 'actual mine renderer uses the sampled tile surface');
+assert.match(mineBranch, /faceted\.group\.position\.set\(rock\.col \+ 0\.5, groundY, rock\.row \+ 0\.5\)/, 'faceted mine rocks follow floor');
+assert.match(mineBranch, /rockGroup\.position\.set\(rock\.col \+ 0\.5, groundY, rock\.row \+ 0\.5\)/, 'conventional mine rocks follow floor');
 // Farm rocks are the reference look and stay on their own pipeline.
 assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../docs/js/vegetation-crop-rendering.js'), 'utf8'), /FacetedRocks/);
 

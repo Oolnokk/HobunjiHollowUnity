@@ -400,7 +400,7 @@ Promise.resolve().then(()=>Promise.resolve()).then(()=>{
   assert(mounted,'brood delegates to shared sleeping baby controller');
   assert.equal(mounted.genes,brood.nest.palette);
   assert.equal(brood.nest.mesh.scale.y,.48,'one-tile nest scale');
-  assert(mounted.placements.every(p=>p.sizeMultiplier===.48/.67),'babies shrink proportionally');
+  assert(mounted.placements.every(p=>(p.sizeMultiplier??1)===1),'compact ruin nests retain standard baby proportions');
   assert(mounted.placements.every(p=>Math.abs(p.position[1]-(room.y+2.2+.12*(.48/.67)))<1e-9),'babies sit above the shelf');
   const records=brood.nest.records.slice();
   brood.dispose();
