@@ -1392,18 +1392,72 @@
     return visuals.length;
   }
 
-  function herdSpawnPosition(x, y) {
-    const tile = deps.TILE, radius = tile * 0.32;
-    if (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(x, y, radius)) return { x, y };
+  // Shared ground-wildlife placement: use the same terrain and actual mesa-shell
+  // footprint check as grounded creature knockback. The default covers the largest
+  // ordinary ground collision half-width; elevated nest owners bypass this helper.
+  function herdSpawnPosition(x, y, radius = deps.TILE * 0.45) {
+    const tile = deps.TILE; // Used for the bounded nearest-tile fallback.
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(tile > 0)) return null;
+    const grid = window.GridTileAccessors?.getActiveGrid?.(); // Native boundary escape is for the player, never new wildlife.
+    const valid = (sx, sy) => {
+      const t = grid?.[Math.floor(sy/tile)]?.[Math.floor(sx/tile)];
+      return (!grid || (t && !t.incline && !t.mapBoundary)) && (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(sx, sy, radius));
+    };
+    if (valid(x, y)) return { x, y };
     const col = Math.floor(x / tile), row = Math.floor(y / tile);
-    for (let ring = 0; ring <= 3; ring++) {
-      for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-        const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
-        if (deps.canSpawnHerdAt(sx, sy, radius)) return { x: sx, y: sy };
-      }
+    let best = null, bestDistance = Infinity; // Compare actual distances, not the iteration order of square rings.
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
+      const distance = (sx - x) ** 2 + (sy - y) ** 2;
+      if (distance >= bestDistance || !valid(sx, sy)) continue;
+      best = {x:sx,y:sy}; bestDistance = distance;
     }
-    return null;
+    return best;
+  }
+
+  // Shared classification for ordinary ground wildlife movement and recovery.
+  // Ignore legitimate plateau caps: their gameplay ground is at the shell height.
+  function isEmbeddedPlateauCenter(zoneId, wx, wy, grid) {
+    if (!deps || !Number.isFinite(wx) || !Number.isFinite(wy)) return false;
+    const x = wx / deps.TILE, z = wy / deps.TILE; // Spatial index coordinates, not pixels.
+    const here = grid?.[Math.floor(z)]?.[Math.floor(x)];
+    if (!here) return false;
+    if (here.incline || here.mapBoundary) return true;
+    const shellY = window.ZonePlateauMesa?.surfaceYAt?.(zoneId, x, z);
+    const groundY = Number.isFinite(shellY) ? deps.worldSurfaceY?.(wx, wy) : null;
+    return Number.isFinite(groundY) && shellY > groundY + 0.08;
+  }
+
+  function isOrdinaryGroundWildlife(c) {
+    return !!c && !c.isBandit && !c.isCompanion && !c.banditCompanion && !c.def?.isFlyingSpecies &&
+      !!(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased);
+  }
+
+  // Recover only confirmed embedded ordinary ground animals, at the existing
+  // two-second wildlife population cadence. No new frame loop or mesh raycasts.
+  function recoverEmbeddedGroundWildlife(zoneId) {
+    const grid = window.GridTileAccessors?.getActiveGrid?.();
+    if (!deps.canSpawnHerdAt || !grid || zoneId !== deps.getCurrentArea()) return 0;
+    let recovered = 0;
+    for (const c of deps.hostileObjects) {
+      if (c.areaId !== zoneId || !(c.health > 0) || !isOrdinaryGroundWildlife(c) ||
+          c._denHidden || c.onBranch || c.onPerch || c._cliffClimb || c._cliffRouteTravel || c._climbLeap ||
+          c._grehlrBurrowProtected || c.tzatzulCapturedBy || c.prone || c.dodging || c._enemyDodge ||
+          c._knockbackLedgeFall || c._knockbackLedgeAir || c.knockbackT > 0 || c._downed || c._deathTransitionStarted ||
+          !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+      if (!isEmbeddedPlateauCenter(zoneId,c.x,c.y,grid)) continue;
+      if (window.Combat?.telegraph?.isBusy?.(c) || window.Combat?.animalAttacks?.isBusy?.(c)) continue; // Let committed attacks finish before repairing a position.
+      const position = herdSpawnPosition(c.x, c.y);
+      if (!position || (position.x === c.x && position.y === c.y)) continue;
+      c.x = position.x; c.y = position.y; c.vx = 0; c.vy = 0;
+      c._travelPath = null; c._travelPathFailure = null; c._travelStuckT = 0; c._travelWaypointStuckT = 0;
+      c._cliffEntryPath = null; c._cliffEntryKey = null; c.wanderTarget = null;
+      c._wildlifeVisualLodJustWoke = true; // Snap the existing rig to the validated landing on its next presentation tick.
+      c._collisionRepositionDebug = {active:true,mode:'wildlife-plateau-recovery',atMs:performance.now()};
+      window.__farmLog?.(`[wildlife] Recovered ${c.creatureKey} from embedded plateau in ${zoneId}`, 'wildlife');
+      recovered++;
+    }
+    return recovered;
   }
 
   function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null) {
@@ -1510,8 +1564,10 @@
       const genotype=offer.genotype && typeof offer.genotype==='object'
         ? JSON.parse(JSON.stringify(offer.genotype)) : window.CreatureGenetics?.makeDefaultGenotype?.(offer.species)||null; // Release the actually chosen bloodline, not a new random animal.
       if(genotype && !offer.genotype)genotype.sizeClass='small'; // Generic untracked babies keep the prior juvenile presentation; inherited size genes are never rewritten.
-      const creature=deps.makeCreatureEntity(offer.species,anchor.x,anchor.y,{
-        genotype,streamVisuals:true,wildlifeRole:'prey',homeX:anchor.x,homeY:anchor.y,
+      const position=herdSpawnPosition(anchor.x,anchor.y); // A failed placement leaves the offer pending instead of releasing into stone.
+      if(!position)continue;
+      const creature=deps.makeCreatureEntity(offer.species,position.x,position.y,{
+        genotype,streamVisuals:true,wildlifeRole:'prey',homeX:position.x,homeY:position.y,
         wanderRadiusPx:deps.TILE*6,festivalReleased:true,festivalReleaseId:offer.id,
       }); // Normal wildlife AI, combat, pathfinding and cleanup own the animal after liberation.
       if(!creature)continue;
@@ -1745,7 +1801,9 @@
       }
       const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator', wildlifeTier }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
       assignWildlifeStation(opts, zoneData, memberHomeX, memberHomeY, speciesIsHerbivore);
-      const creature = deps.makeCreatureEntity(speciesKey, x, y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
+      const position = herdSpawnPosition(x, y) || herdSpawnPosition(denEntranceX, denEntranceY); // Scatter can cross a cliff-backed den's actual mesa shell.
+      if (!position) { window.__farmLog?.(`[wildlife] ${denKey}: no clear ground for ${speciesKey} member ${i + 1}/${count}`, 'wildlife'); continue; }
+      const creature = deps.makeCreatureEntity(speciesKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
       else window.__farmLog?.(`[wildlife] ${denKey}: makeCreatureEntity("${speciesKey}") returned null (attempt ${i + 1}/${count}) — bad/missing CREATURE_DB entry?`, 'wildlife');
     }
@@ -1995,7 +2053,9 @@
       // recolors a creature when opts.genotype is present).
       const opts = { homeX: branch.baseX, homeY: branch.baseY, state: 'idle', nestTreeKey: key, wildlifeTier, genotype: nestGenotype, wildlifeRole: 'prey' };
       assignWildlifeStation(opts, zoneData, branch.baseX, branch.baseY, true);
-      const creature = deps.makeCreatureEntity('drenkirra', x, y, opts);
+      const position = herdSpawnPosition(x, y); // Ground guards cannot inherit the Nestmother's elevated placement exemption.
+      if (!position) continue;
+      const creature = deps.makeCreatureEntity('drenkirra', position.x, position.y, opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
     }
 
@@ -2223,6 +2283,7 @@
       ensureCurrentZoneDenPacks();
       ensureCurrentZoneRoamingHerds();
       ensureCurrentZoneNestTrees();
+      recoverEmbeddedGroundWildlife(currentArea); // Same cadence as population, never during storm shelter.
       window.TzatzulFlightRuntime?.ensureZone?.(currentArea); // Cliff birds spawn only where elevated natural ledge geometry exists.
       window.PingdortFlocks?.ensureZone?.(currentArea); // Exactly three birds per fertile nest in Cloud Forest and Eastern Mire.
       window.HoneyfuzzleHives?.ensureCurrentZone(); // Swarms come out of their hive stumps by day (js/honeyfuzzle-hives.js).
@@ -2331,6 +2392,7 @@
     ensureCurrentZoneDenPacks();
     ensureCurrentZoneRoamingHerds();
     ensureCurrentZoneNestTrees();
+    if (!window.TothalBlizzard?.isShelteringFor?.(currentArea)) recoverEmbeddedGroundWildlife(currentArea); // Arrival population also runs in a guest's scoped area.
     window.TzatzulFlightRuntime?.ensureZone?.(currentArea);
     window.PingdortFlocks?.ensureZone?.(currentArea);
     return true;
@@ -2368,6 +2430,9 @@
     updateHostileSpawning,
     prepareArrival: () => { if (_zoneEntryAnimalLogPending === deps.getCurrentArea()) updateHostileSpawning(0,true); }, // Due entry population, no flight simulation or extra clock.
     onZoneEntered,
+    isEmbeddedPlateauCenter,
+    isOrdinaryGroundWildlife,
+    resolveGroundSpawnPosition: herdSpawnPosition, // Used by den emergence and exceptional ground recovery, not airborne wildlife.
     updateTothalWildlifeShelter, // Mobile/manual diagnostic and regression hook for the shared return-to-den policy.
     restoreHerdMotherVisuals: c => c?.isHerdMother ? attachRoamingHerdBabiesToMother(c, c.carriedBabyCount) : 0, // Rebuilds either species' babies after streamed visual promotion.
     denNestCensus,
@@ -2397,6 +2462,7 @@
     onFloraCleared, // Camps report the tree tiles they clear; nests on them are retired and re-picked.
     __test: Object.freeze({
       findCliffDenRelocationSite,
+      recoverEmbeddedGroundWildlife,
       sourceScaleTileView,
       setDenFootprintOverlay,
       extendScatteredNestSelection,
