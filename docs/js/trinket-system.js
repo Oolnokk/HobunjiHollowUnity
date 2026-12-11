@@ -31,6 +31,10 @@
   // expensive, narrow/gimmicky effects are cheap. A meaningful drawback
   // discounts a comparable clean bonus unless the upside is much stronger.
   // Three town Icons (9) deliberately exceed the 8 budget.
+  // Clean Footing damage costs one point per +10%; attack-only Stamina
+  // savings cost less than broader savings (2 vs 3), avoiding a cheap
+  // stack of near-free attacks. Multi-stat and drawback gear
+  // is priced for its complete benefit rather than the number of perk ranks.
   const DEFINITIONS = Object.freeze({
     // ── Town Icons (Funji & Son's General Store) ──────────────────────
     iconNaoung: {
@@ -81,7 +85,7 @@
       effects: { stats: { rangedDamage: 1.30 } },
     },
     brawlersRing: {
-      id: 'brawlersRing', displayName: "Brawler's Ring", icon: '💍', attunementCost: 2,
+      id: 'brawlersRing', displayName: "Brawler's Ring", icon: '💍', attunementCost: 3,
       source: 'buriedTreasure', category: 'combat',
       description: 'Weapon hits deal 30% more Footing damage.',
       effects: { stats: { outgoingFootingDamage: 1.30 } },
@@ -144,6 +148,7 @@
 
     // ── Harlyao ruins (dungeon chests) — Combat perk vocabulary ───────
     // Functional names; ids are stable so display names can change freely.
+    // The descriptions give actual equipment percentages; perkRanks remains the internal channel representation.
     // ── Specialized combat trinkets; all modifiers are composed by the existing providers. ──
     evasion: {
       id: 'evasion', displayName: 'Evasion', icon: '💨', attunementCost: 3,
@@ -263,65 +268,65 @@
     harlyaoReachShard: {
       id: 'harlyaoReachShard', displayName: 'Harlyao Reach Shard', icon: '🦴', attunementCost: 1,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks of Increase AoE.', effects: { perkRanks: { increaseAoe: 2 } },
+      description: "Melee attack cone width +20%; reach is unchanged.", effects: { perkRanks: { increaseAoe: 2 } },
     },
     harlyaoStridingBone: {
       id: 'harlyaoStridingBone', displayName: 'Harlyao Striding Bone', icon: '🦴', attunementCost: 1,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks of Increase Lunge Distance.', effects: { perkRanks: { increaseLungeDistance: 2 } },
+      description: "Attack lunge distance +24%.", effects: { perkRanks: { increaseLungeDistance: 2 } },
     },
     harlyaoTopplingKnuckle: {
       id: 'harlyaoTopplingKnuckle', displayName: 'Harlyao Toppling Knuckle', icon: '✊', attunementCost: 2,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks of Increase Footing Damage.', effects: { perkRanks: { increaseFootingDamage: 2 } },
+      description: "Outgoing Footing damage +20%.", effects: { perkRanks: { increaseFootingDamage: 2 } },
     },
     harlyaoRootedAnklet: {
       id: 'harlyaoRootedAnklet', displayName: 'Harlyao Rooted Anklet', icon: '⚓', attunementCost: 2,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks of Increase Footing Resistance.', effects: { perkRanks: { increaseFootingResistance: 2 } },
+      description: "Incoming Footing damage −16%.", effects: { perkRanks: { increaseFootingResistance: 2 } },
     },
     harlyaoQuickFang: {
       id: 'harlyaoQuickFang', displayName: 'Harlyao Quick Fang', icon: '🦷', attunementCost: 2,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+3 ranks of Empower Quick Attacks.', effects: { perkRanks: { empowerQuickAttacks: 3 } },
+      description: "Quick Attack Health and Footing damage +24%.", effects: { perkRanks: { empowerQuickAttacks: 3 } },
     },
     harlyaoCrushingWeight: {
       id: 'harlyaoCrushingWeight', displayName: 'Harlyao Crushing Weight', icon: '🪨', attunementCost: 2,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+3 ranks of Empower Heavy Attacks.', effects: { perkRanks: { empowerHeavyAttacks: 3 } },
+      description: "Heavy attack Health and Footing damage +24%.", effects: { perkRanks: { empowerHeavyAttacks: 3 } },
     },
     harlyaoWardingPlate: {
       id: 'harlyaoWardingPlate', displayName: 'Harlyao Warding Plate', icon: '🛡️', attunementCost: 2,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+3 ranks of Empower Defensive Attacks.', effects: { perkRanks: { empowerDefensiveAttacks: 3 } },
+      description: "Defensive (Counter Shield) attack Health and Footing damage +24%.", effects: { perkRanks: { empowerDefensiveAttacks: 3 } },
     },
     harlyaoTirelessBead: {
       id: 'harlyaoTirelessBead', displayName: 'Harlyao Tireless Bead', icon: '📿', attunementCost: 3,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks of Reduce Stamina Use.', effects: { perkRanks: { reduceStaminaUse: 2 } },
+      description: "All Stamina costs −16%.", effects: { perkRanks: { reduceStaminaUse: 2 } },
     },
     harlyaoAfflictionCenser: {
       id: 'harlyaoAfflictionCenser', displayName: 'Harlyao Affliction Censer', icon: '🏺', attunementCost: 3,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks each of Empower Damage Effects and Empower Control Effects.',
+      description: "Damage-family and control-family affliction buildup +24%.",
       effects: { perkRanks: { empowerDamageEffects: 2, empowerControlEffects: 2 } },
     },
     harlyaoHexSigil: {
       id: 'harlyaoHexSigil', displayName: 'Harlyao Hex Sigil', icon: '🔯', attunementCost: 3,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks each of Empower Offensive Debuffs and Empower Defensive Debuffs.',
+      description: "Offensive and defensive debuff affliction buildup +24%.",
       effects: { perkRanks: { empowerOffensiveDebuffs: 2, empowerDefensiveDebuffs: 2 } },
     },
     harlyaoBloodPact: {
-      id: 'harlyaoBloodPact', displayName: 'Harlyao Blood Pact', icon: '🩸', attunementCost: 3,
+      id: 'harlyaoBloodPact', displayName: 'Harlyao Blood Pact', icon: '🩸', attunementCost: 2,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+4 ranks of Empower Raw Damage, but Maximum Health −20%.',
+      description: "Outgoing Health and Footing damage +32%; maximum Health −20%.",
       effects: { perkRanks: { empowerRawDamage: 4 }, stats: { maxHealth: 0.80 } },
     },
     harlyaoWarCrown: {
-      id: 'harlyaoWarCrown', displayName: 'Harlyao War Crown', icon: '👑', attunementCost: 5,
+      id: 'harlyaoWarCrown', displayName: 'Harlyao War Crown', icon: '👑', attunementCost: 4,
       source: 'harlyaoRuin', category: 'combat',
-      description: '+2 ranks of Empower Raw Damage and +1 rank each of Increase Health, Increase Stamina, and Increase Footing Damage.',
+      description: "Outgoing Health damage +16%, outgoing Footing damage +26%, maximum Health +8%, maximum Stamina +8%.",
       effects: { perkRanks: { empowerRawDamage: 2, increaseHealth: 1, increaseStamina: 1, increaseFootingDamage: 1 } },
     },
   });

@@ -13,14 +13,15 @@ const trinketSource = fs.readFileSync('docs/js/trinket-system.js', 'utf8'); // A
 const trinketIdsByTier = { 2: ['wanderersAnklet', 'herbalistsPendant'], 3: ['rangersBeads', 'brawlersRing', 'guardiansBrooch', 'fightersBelt', 'swiftbladeRing', 'defendersBrooch', 'steadfastBeads', 'runnersCord', 'masonsRing'], 4: ['duelistsSignet', 'wardensAmulet'] }; // Expected available curios at each rarity.
 
 for (const [tierText, ids] of Object.entries(trinketIdsByTier)) {
-  const tier = Number(tierText); // Ensures rewards scale from 1, through 2, to 3 Attunement points.
+  const tier = Number(tierText); // Chest rarity remains independent of the combat value of individual trinkets.
   const poolLine = source.match(new RegExp('^\\s*' + tier + ': \\[([^\\]]+)\\],?$', 'm')); // Validates actual wild-chest selection, not just unused gear definitions.
   assert(poolLine, 'buried chest tier ' + tier + ' must have a trinket selection pool');
   for (const id of ids) {
     assert(poolLine[1].includes("'" + id + "'"), id + ' must actually be rollable from a tier ' + tier + ' chest');
     const match = trinketSource.match(new RegExp('\\b' + id + ': \\{([\\s\\S]*?)\\n    \\},'));
     assert(match, id + ' must be authored in the real TrinketSystem catalog');
-    assert.match(match[1], new RegExp('attunementCost: ' + (tier - 1) + '\\b'), id + ' should be priced for its chest tier');
+    const cost = id === 'brawlersRing' ? 3 : tier - 1; // +30% Footing is priced against the +20% Toppling Knuckle, not chest rarity.
+    assert.match(match[1], new RegExp('attunementCost: ' + cost + '\\b'), id + ' should have its authored combat balance price');
     assert.match(match[1], /source: 'buriedTreasure'/);
     assert.doesNotMatch(match[1], /handler:|perkRanks:|companion:/, 'buried curios should use a straightforward stat, not specialized handlers');
     const stats = match[1].match(/effects: \{ stats: \{ ([^}]+) \} \}/);
