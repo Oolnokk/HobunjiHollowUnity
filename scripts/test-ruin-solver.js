@@ -23,7 +23,7 @@ assert.equal(r.plan.subplans[0].goal.type, 'blast'); assert.equal(r.plan.subplan
 assert(S.validate(r.plan).ok, 'every check in the whole tree passed');
 assert(S.describe(r.plan).join('\n').includes('connect → pillarBridge'), 'a readable explanation');
 const pillar = S.flatten(r.plan).find(p => p.piece === 'crackedPillar');
-assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: 2.5, once: true }, 'the pillar carries the event input the puzzle runtime understands');
+assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: S.BOMB.blastRadius, once: true }, 'the pillar carries the event input the puzzle runtime understands');
 near(pillar.x, 12.9); assert(pillar.facing.x < 0, 'it topples toward the near side');
 
 // the plan is not a promise on paper: replay it with the game's physics and the bomb lands on the pillar
