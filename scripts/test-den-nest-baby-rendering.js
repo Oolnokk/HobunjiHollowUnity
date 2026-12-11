@@ -18,22 +18,30 @@ function group(name) {
   };
 }
 
-async function checkSpecies(kind) {
-  const png = fs.readFileSync(`docs/assets/creaturesprites/${kind}_idle.png`); // PNG headers provide the independent expected native aspect ratio.
+async function checkSpecies(kind, external = false) {
+  const sprite = external ? 'skeeri_perched' : `${kind}_idle`; // External Skeeri use the same baby compositor with their native sprite dimensions.
+  const png = fs.readFileSync(`docs/assets/creaturesprites/${sprite}.png`); // PNG headers provide the independent expected native aspect ratio.
   const aspect = png.readUInt32BE(20) / png.readUInt32BE(16); // Native height divided by width, independent of the legacy fallback.
   const scene = group('test_scene'); // Captures completed world roots and their alpha-target planes.
   const genotype = { sizeClass: 'large', base: { color: '#abcdef', copies: 2 } }; // Exact family genes must reach the compositor without a reroll.
   const nest = { col: 4, row: 7, w: 2, h: 2, floorY: -0.4, itemKey: `${kind}Baby`, liveBirth: true, remaining: 1, genotype }; // Explicit cave floor intentionally differs from the active surface query.
   const builds = []; // Captures actual model dimensions passed to the shared PNG avatar builder.
+  const sleepingCalls = []; // Records the canonical sleeping frame request for external broods.
+  const nativeFrames = []; // External Skeeri preserve their exact native two-color brood palette.
+  let headDown = 0, disposedMaps = 0;
   const canvas = { width: 1, height: 1 }; // Composed canvas is sufficient for world-plane tagging in this fixture.
   const context = vm.createContext({
     document: { getElementById() {} }, performance,
-    THREE: { CanvasTexture: class { constructor(image) { this.image = image; this.repeat = { set() {} }; this.offset = { set() {} }; } dispose() {} } },
+    THREE: { CanvasTexture: class { constructor(image) { this.image = image; this.repeat = { set() {} }; this.offset = { set() {} }; } dispose() { disposedMaps++; } } },
     window: {
       SCRATCHBONES_CONFIG: { game: { livestock: { itemKinds: { [`${kind}Baby`]: kind }, animalWidths: { [kind]: 1.2 } } } },
       CreatureGenetics: { creatureSizeScale: () => ({ x: 1.5, y: 1.5 }), applyCreatureBillboardScale(root, scale) { root.scale.set(scale.x, scale.y, scale.x); } },
+      AnimalSleepPresentation: external ? { SLEEP_SCALE_Y: .75, frameDescriptor(kind, def, sleeping) {
+        sleepingCalls.push({ kind, sleeping }); return { frame: 'run2' };
+      }, forceHeadDown() { headDown++; } } : undefined,
+      SkeeriRuins: external ? { composeNestSleepFrame(palette, frame) { nativeFrames.push({ palette, frame }); return Promise.resolve(canvas); } } : undefined,
       CreatureGeneticsRender: {
-        SPECIES: { [kind]: { base: { idle: `assets/creaturesprites/${kind}_idle.png` } } },
+        SPECIES: { [kind]: { base: { idle: `assets/creaturesprites/${sprite}.png` } } },
         async composeFrame(species, frame, genes) { assert.equal(species, kind); assert.equal(frame, 'idle'); assert.equal(genes, genotype); return canvas; },
       },
       PNGPlaneAvatar: { buildAnimalPlaneAvatarModel(three, url, options) {
@@ -46,11 +54,17 @@ async function checkSpecies(kind) {
   }); // Deliberately provides no window.CREATURE_DB, matching the real game's private registry.
   vm.runInContext(source, context);
   context.window.DenNestSystem.init({
-    CREATURE_DB: { [kind]: { spriteAspect: aspect } }, _denNests: new Map([['den', nest]]),
+    CREATURE_DB: { [kind]: { spriteAspect: aspect } }, _denNests: new Map(external ? [] : [['den', nest]]),
     getCurrentArea: () => 'den', getActiveScene: () => scene, activeSurfaceYAtWorld: () => 0, TILE: 32,
   });
-  context.window.DenNestSystem.debugSnapshot();
-  for (let turn = 0; turn < 4; turn++) await Promise.resolve(); // Completes the real async genotype composition and plane tagging.
+  let controller, unregister; // External owners keep their authored locations and release their own session.
+  if (external) {
+    Object.assign(nest, { id: 'brood', areaId: 'den', records: [], available: () => true, genotype: null, palette: {body:'#abcdef',pattern:'#123456',eyes:'#abcdef'} });
+    unregister = context.window.DenNestSystem.registerExternalNest(nest);
+    controller = context.window.DenNestSystem.mountExternalSleepingBabies(nest, scene,
+      [{ id: 'skeeri-baby', position: [4, 2, 7], yaw: .2, sizeMultiplier: .48 / .67 }], () => genotype);
+  } else context.window.DenNestSystem.debugSnapshot();
+  for (let turn = 0; turn < 12; turn++) await Promise.resolve(); // Completes the real async genotype composition and plane tagging.
   const debug = context.window.DenNestSystem.debugSnapshot(); // Confirms the baby reached a collectible rendered state.
   assert.equal(builds.length, 1);
   assert(Math.abs(builds[0].modelHeight / builds[0].modelWidth - aspect) < 1e-12, `${kind}: nest hatchling uses the native PNG proportions from the injected registry`);
@@ -59,13 +73,30 @@ async function checkSpecies(kind) {
   assert.equal(debug.babyRecords[0].alphaReady, true);
   assert.equal(debug.babyRecords[0].hitPlanes, 2);
   assert.equal(debug.babyBuildFailures, 0);
-  assert(Math.abs(scene.children[0].position.y - debug.babyRecords[0].groundLift - nest.floorY) < 1e-12, 'hatchling and nest furniture share the captured cave floor');
-  assert.equal(scene.children[0].scale.y, 0.75, 'normal inherited scale and sleeping flattening are both applied');
+  if (external) {
+    assert.equal(sleepingCalls.length, 1);
+    assert.equal(debug.babyRecords[0].sizeMultiplier, .48 / .67);
+    assert(Math.abs(builds[0].modelWidth - 1.2 * .3125 * (.48 / .67)) < 1e-12, 'compact baby geometry shrinks by the nest ratio');
+    assert.equal(sleepingCalls[0].kind, kind);
+    assert.equal(sleepingCalls[0].sleeping, true);
+    assert.equal(nativeFrames[0].palette, nest.palette);
+    assert.equal(nativeFrames[0].frame, 'run2');
+    assert.equal(headDown, 1);
+    assert(builds[0].name.startsWith('external_nest_baby_'), 'external baby is not registered for per-render texture replacement');
+    assert.equal(scene.children[0].position.y, 2);
+    assert.equal(scene.children[0].rotation.y, .2);
+    assert.equal(nest.loaded, 1);
+    controller.tick();
+    assert.equal(scene.children[0].position.y, 2, 'no separate bobbing animation');
+  } else assert(Math.abs(scene.children[0].position.y - debug.babyRecords[0].groundLift - nest.floorY) < 1e-12, 'hatchling and nest furniture share the captured cave floor');
+  assert.equal(scene.children[0].scale.y, external ? 1.125 : .75, 'normal inherited scale and sleeping flattening are both applied');
   assert(scene.children[0].children.every(plane => plane.userData.nestContentAlphaCanvas === canvas), 'both targetable sprite planes use the inherited-genotype canvas');
+  if (external) { controller.dispose(); unregister(); assert.equal(scene.children.length, 0); assert.equal(nest.loaded, 0); assert.equal(disposedMaps,2,'both owned maps disposed once'); }
 }
 
 async function main() {
   for (const kind of ['nelk', 'nazgraku']) await checkSpecies(kind);
+  await checkSpecies('skeeri', true);
   console.log('Nelk and Nazgraku hatchlings complete genotype rendering and alpha targeting with native PNG aspect ratios.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
