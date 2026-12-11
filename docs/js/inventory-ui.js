@@ -36,19 +36,20 @@
     style.id = STYLE_ID;
     style.textContent = `
       /* Main menu uses spare real-screen width when available, capped so very-wide displays do not turn it into an unreadable ribbon. */
-      #menuPanel {
+      #menuPanel[data-ctrl-panel] {
+        /* The early boot splash puts the base stylesheet in the body; keep this override more specific than its #menuPanel rule. */
         --menu-fluid-width:min(calc(36 * var(--col)),calc(100vw - 24px));
         left:calc(50vw - var(--menu-fluid-width) * .5);
         width:var(--menu-fluid-width);
       }
       /* Inventory also gets two extra virtual rows vertically; its own sizing unit follows the real fluid panel width. */
       #menuPanel:has(#mpInventory.active) {
-        --inventory-menu-width:var(--menu-fluid-width);
         top:calc(var(--oy) + 1 * var(--row));
         height:calc(16 * var(--row));
       }
       #menuPanel:has(#mpInventory.active) #mpInventory {
-        --inv-col:calc(var(--inventory-menu-width) / 54);
+        container-type:inline-size; /* Inventory geometry uses the actual pane width, not an assumed outer-menu width. */
+        --inv-col:calc(100cqw / 54);
         --inv-row:calc((16 * var(--row) - 1.18 * var(--row)) / 28);
         --inv-font-xs:11px;
         --inv-font-sm:clamp(11px,calc(.23 * var(--row)),14px);
@@ -97,8 +98,17 @@
       #mpInventory .pack-clothing-tile .ipc-sprite { width:68%; height:68%; object-fit:contain; image-rendering:pixelated; }
       #mpInventory .pack-clothing-tile .ipc-name { display:none; }
       #mpInventory .clothing-nest { min-width:0; }
-      #mpInventory #invGrid { --clothing-cell:calc((33 * var(--inv-col) - 8 * var(--inv-gap) - 2 * var(--inv-pad)) / 7); }
-      #mpInventory #invGrid:has(> .clothing-nest-open) { grid-auto-rows:minmax(var(--clothing-cell),auto); }
+      /* Keep the original seven-across 27-column menu tile size as the cap.
+         Extra width adds columns, rather than inflating ordinary or clothing tiles.
+         Reserve space for the grid area's native scrollbar on narrow displays. */
+      #mpInventory #invGrid {
+        --pack-cell:max(1px,calc((33 * min(var(--inv-col),calc(27 * var(--col) / 54)) - 8 * var(--inv-gap) - 2 * var(--inv-pad) - 16px) / 7));
+        --clothing-cell:var(--pack-cell);
+        grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell)));
+        grid-auto-rows:var(--pack-cell);
+      }
+      #mpInventory #invGrid:has(> .clothing-nest-open) { grid-auto-rows:minmax(var(--pack-cell),auto); }
+      #mpInventory #invGrid .inv-item-box { height:var(--pack-cell); }
       #mpInventory .clothing-nest-pack { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; }
       #mpInventory .clothing-nest-pack.clothing-nest-open { grid-column:1 / -1; }
       #mpInventory .clothing-nest-toggle { position:relative; min-width:0; overflow:hidden; }
@@ -106,6 +116,7 @@
       #mpInventory .clothing-nest-pack .clothing-nest-body > .inv-item-box { height:var(--clothing-cell); }
       #mpInventory .clothing-nest-pack.clothing-nest-open > .clothing-nest-toggle { width:var(--clothing-cell); max-width:100%; }
       #mpInventory .clothing-nest-body { display:grid; grid-template-columns:repeat(auto-fill,minmax(calc(4 * var(--inv-col)),1fr)); gap:var(--inv-gap); padding:var(--inv-gap); border-left:1px solid #f9e28a66; min-width:0; }
+      #mpInventory #invGrid .clothing-nest-body { grid-template-columns:repeat(auto-fill,min(100%,var(--pack-cell))); }
       #mpInventory .clothing-nest-body[hidden] { display:none !important; }
       #mpInventory .clothing-stack-art { position:relative; display:block; width:90%; height:68%; min-height:0; pointer-events:none; }
       #mpInventory .clothing-stack-art > img, #mpInventory .clothing-stack-art > span { position:absolute; left:50%; top:50%; width:70% !important; height:90% !important; object-fit:contain; image-rendering:pixelated; transform:translate(calc(-50% + var(--clothing-stack-x,0%)),calc(-50% + var(--clothing-stack-y,0%))); pointer-events:none; }
@@ -1132,6 +1143,17 @@
         gearInventory: !!liveGearInventory(combatDeps),
       },
       boundsVisible: !!document.getElementById('menuPanel')?.classList.contains('inv-debug'),
+      packLayout: (() => {
+        const grid = document.getElementById('invGrid'); // Explicit diagnostic only; no per-frame measurements.
+        const tile = grid?.querySelector('.inv-item-box');
+        const clothing = grid?.querySelector('.pack-clothing-tile');
+        const info = document.getElementById('invInfo');
+        const box = element => {
+          const rect = element?.getBoundingClientRect?.(); // Reports the effective geometry, including desktop scaling.
+          return rect ? { x: Math.round(rect.x), width: Math.round(rect.width), height: Math.round(rect.height) } : null;
+        };
+        return { menu: box(document.getElementById('menuPanel')), pane: box(pane), grid: box(grid), tile: box(tile), clothing: box(clothing), info: box(info) };
+      })(),
       menuMinFontPx: MENU_MIN_FONT_PX,
       menuReadability: { ...menuReadabilityStats, pendingScopes: menuReadabilityScopes.size, fullScanQueued: menuReadabilityFullScan }, // Performance profile available inside the Inventory debug overlay on mobile.
     };
