@@ -33,9 +33,9 @@
     // Read the same live equipment state as the melee sight; mounted movement,
     // jumps and other early returns can leave the switch button's CSS stale.
     const deps = window.Combat?.deps; // Combat owns the drawn/stowed and selected-tool getters.
-    const heldMode = deps?.getHeldMode?.();
-    const activeTool = deps?.getActiveTool?.();
-    if (heldMode || activeTool) return heldMode === 'tool' && activeTool === 'ranged';
+    if (typeof deps?.getHeldMode === 'function' && typeof deps?.getActiveTool === 'function') {
+      return deps.getHeldMode() === 'tool' && deps.getActiveTool() === 'ranged';
+    }
 
     // Compatibility fallback for initialization before Combat supplies its getters.
     const switchButton = document.getElementById('btnWeaponSwitch');
@@ -91,6 +91,10 @@
 
     host.appendChild(image);
     reticleEl = image;
+    // The new image starts white: reset the cached filter state so a retained
+    // hostile/cask hit reapplies its color on this very refresh.
+    lastWouldHit = false;
+    lastWouldHitShattercask = false;
     return image;
   }
 
@@ -138,6 +142,18 @@
   window.RangedHudReticle = {
     refresh,
     dispose,
+    diagnostics: () => {
+      const deps = window.Combat?.deps; // Read only during explicit mobile diagnostics.
+      return {
+        heldMode: deps?.getHeldMode?.() ?? null,
+        activeTool: deps?.getActiveTool?.() ?? null,
+        suppressed: gameplayReticleSuppressed(),
+        connected: !!reticleEl?.isConnected,
+        assetComplete: reticleEl?.complete ?? null,
+        assetWidth: reticleEl?.naturalWidth ?? null,
+        display: reticleEl && typeof getComputedStyle === 'function' ? getComputedStyle(reticleEl).display : reticleEl?.style?.display ?? null,
+      };
+    },
     snapshot: () => ({
       asset: RETICLE_URL,
       equippedRanged: equippedRangedKey(),
@@ -151,7 +167,7 @@
       opacity: RETICLE_OPACITY,
       sizePx: [RETICLE_WIDTH_PX, RETICLE_HEIGHT_PX],
       centeredOn: '#canvasWrap',
-      latestChange: 'Ranged sight follows live drawn equipment instead of stale switch-button UI; torch aim and hit colors are unchanged.',
+      latestChange: 'Ranged sight follows live equipment and restores hit color after HUD recreation.',
     }),
   };
 
