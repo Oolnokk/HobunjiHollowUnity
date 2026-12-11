@@ -32,7 +32,8 @@
   // discounts a comparable clean bonus unless the upside is much stronger.
   // Three town Icons (9) deliberately exceed the 8 budget.
   // Clean Footing damage costs one point per +10%; attack-only Stamina
-  // savings cost less than broader savings. Multi-stat and drawback gear
+  // savings cost less than broader savings (2 vs 3), avoiding a cheap
+  // stack of near-free attacks. Multi-stat and drawback gear
   // is priced for its complete benefit rather than the number of perk ranks.
   const DEFINITIONS = Object.freeze({
     // ── Town Icons (Funji & Son's General Store) ──────────────────────
@@ -109,7 +110,7 @@
     },
 
     fightersBelt: {
-      id: 'fightersBelt', displayName: "Fighter's Belt", icon: '🥋', attunementCost: 1,
+      id: 'fightersBelt', displayName: "Fighter's Belt", icon: '🥋', attunementCost: 2,
       source: 'buriedTreasure', category: 'combat',
       description: 'Weapon attacks use 15% less Stamina.',
       effects: { stats: { attackStaminaCost: 0.85 } },
@@ -300,7 +301,7 @@
       description: "Defensive (Counter Shield) attack Health and Footing damage +24%.", effects: { perkRanks: { empowerDefensiveAttacks: 3 } },
     },
     harlyaoTirelessBead: {
-      id: 'harlyaoTirelessBead', displayName: 'Harlyao Tireless Bead', icon: '📿', attunementCost: 2,
+      id: 'harlyaoTirelessBead', displayName: 'Harlyao Tireless Bead', icon: '📿', attunementCost: 3,
       source: 'harlyaoRuin', category: 'combat',
       description: "All Stamina costs −16%.", effects: { perkRanks: { reduceStaminaUse: 2 } },
     },

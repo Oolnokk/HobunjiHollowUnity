@@ -668,16 +668,16 @@ same(TS.equippedEntries().map(e => e.id), ['iconNaoung', 'iconNarShangBo']);
 reset();
 const crown = TS._grantRegistered('harlyaoWarCrown'), bead = TS._grantRegistered('harlyaoTirelessBead'), knuckle = TS._grantRegistered('harlyaoTopplingKnuckle');
 assert.equal(TS.equip(crown).ok, true);
-assert.equal(TS.equip(bead).ok, true, '4 + 2 = 6 is legal');
-assert.equal(TS.equip(knuckle).ok, true, '4 + 2 + 2 = 8 is legal');
-assert.equal(TS.equip(TS._grantRegistered('harlyaoReachShard')).ok, false, '4 + 2 + 2 + 1 rejected');
+assert.equal(TS.equip(bead).ok, true, '4 + 3 = 7 is legal');
+assert.equal(TS.equip(knuckle).ok, false, '4 + 3 + 2 rejected');
+assert.equal(TS.equip(TS._grantRegistered('harlyaoReachShard')).ok, true, '4 + 3 + 1 = 8 is legal');
 reset();
 const crown2 = TS._grantRegistered('harlyaoWarCrown'), bead2 = TS._grantRegistered('harlyaoTirelessBead'), bone = TS._grantRegistered('harlyaoStridingBone');
 assert.equal(TS.equip(crown2).ok, true);
 assert.equal(TS.equip(bone).ok, true);
-assert.equal(TS.equip(bead2).ok, true, '4 + 1 + 2 = 7 is legal');
-assert.equal(TS.equip(TS._grantRegistered('harlyaoTopplingKnuckle')).ok, false, '4 + 1 + 2 + 2 rejected');
-assert.equal(TS.usedAttunement(), 7);
+assert.equal(TS.equip(bead2).ok, true, '4 + 1 + 3 = 8 is legal');
+assert.equal(TS.equip(TS._grantRegistered('harlyaoTopplingKnuckle')).ok, false, '4 + 1 + 3 + 2 rejected');
+assert.equal(TS.usedAttunement(), 8);
 
 // 24. Town Icons modify their intended stats through ResourceSystem.
 reset();

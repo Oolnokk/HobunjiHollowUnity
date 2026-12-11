@@ -41,7 +41,7 @@ const effects = [
   ['guardiansBrooch', 'maxHealth', 1.20, 2],
   ['duelistsSignet', 'outgoingHealthDamage', 1.30, 3],
   ['wardensAmulet', 'maxFooting', 1.60, 3],
-  ['fightersBelt', 'attackStaminaCost', 0.85, 1],
+  ['fightersBelt', 'attackStaminaCost', 0.85, 2],
   ['swiftbladeRing', 'attackSpeed', 1.12, 2],
   ['defendersBrooch', 'incomingHealthDamage', 0.88, 2],
   ['steadfastBeads', 'incomingAffliction', 0.80, 2],
