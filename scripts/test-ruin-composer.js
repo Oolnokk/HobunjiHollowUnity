@@ -88,7 +88,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   const dir = mount.params.strikeDir, opts = { anchor: { x: mount.x, y: 3.5 - 0.035, z: mount.z }, length: mount.params.length, dirX: dir.x, dirZ: dir.z, groundAt: room.groundAt, restHeight: S.BOMB.restHeight };
   const sweep = RL.sweep(opts, { steps: 24 });
   const [lo, hi] = stand.params.lungeRange;
-  const hits = sweep.filter(p => p.landing && dist(p.landing, pillar) <= 2.5);
+  const hits = sweep.filter(p => p.landing && dist(p.landing, pillar) <= S.BOMB.blastRadius);
   const safe = hits.filter(p => p.fraction >= lo - 1e-9 && p.fraction <= hi + 1e-9);
   assert(safe.length >= 3, 'a real skill window of lunge strengths land the bomb at the pillar and away from the striker: ' + safe.length);
   for (const p of safe) assert(dist(stand, p.landing) > S.BOMB.blastRadius, 'the striker is outside the blast for every strength in the recorded window');
