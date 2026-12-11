@@ -235,6 +235,40 @@ function makeScene(initialChildren = []) {
   }}},()=>.2);
   assert(lopsided.x===5 && lopsided.z===10 && lopsided.footprint.length===4,'exit center follows the throat, not an off-axis recess extension');
   assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]]}],floor:[[4,8]],mesh:{exteriorMouth:{side:'south',tiles:[[4,8]],footprint:[]}}},()=>0),null,'explicitly missing carve is not replaced by an invented visual recess');
+  // Verify the actual GLB silhouette, including tapered upper corners, rather
+  // than trusting the rectangular model bounding box.
+  const glb = fs.readFileSync(path.join(root,'docs/assets/models/cave_small.glb'));
+  const jsonLength=glb.readUInt32LE(12), model=JSON.parse(glb.toString('utf8',20,20+jsonLength)), binaryStart=28+jsonLength;
+  const prim=model.meshes[0].primitives[0], pa=model.accessors[prim.attributes.POSITION], ia=model.accessors[prim.indices];
+  const pv=model.bufferViews[pa.bufferView], iv=model.bufferViews[ia.bufferView];
+  assert.equal(pa.componentType,5126); assert.equal(ia.componentType,5123);
+  const verts=Array.from({length:pa.count},(_,i)=>[0,1,2].map(k=>glb.readFloatLE(binaryStart+(pv.byteOffset||0)+(pa.byteOffset||0)+i*(pv.byteStride||12)+4*k)));
+  const ix=Array.from({length:ia.count},(_,i)=>glb.readUInt16LE(binaryStart+(iv.byteOffset||0)+(ia.byteOffset||0)+2*i));
+  const frontHit=(x,y)=>{
+    let z=-Infinity;
+    for(let i=0;i<ix.length;i+=3){
+      const [a,b,c]=[verts[ix[i]],verts[ix[i+1]],verts[ix[i+2]]];
+      const d=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+      if(d<=1e-8)continue;
+      const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/d;
+      const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/d,w=1-u-v;
+      if(Math.min(u,v,w)>=-1e-6)z=Math.max(z,u*a[2]+v*b[2]+w*c[2]);
+    }
+    return z;
+  };
+  const visual=exitLocale.objects[0].visual;
+  assert(visual.scaleX>=2.4 && visual.scaleY>=2,'authored facade scales cover its tapered silhouette');
+  for(const [width,height,depth] of [[6,4,4],[1,3,2],[1,6,2]]){
+    const sx=width*visual.scaleX/(pa.max[0]-pa.min[0]),sy=Math.max(2.5,height)*visual.scaleY/(pa.max[1]-pa.min[1]),sz=depth*visual.scaleZ/(pa.max[2]-pa.min[2]);
+    const center=(pa.min[0]+pa.max[0])*.5;
+    for(let i=0;i<=20;i++)for(let j=2;j<=20;j++){
+      const x=center+width*(i/20-.5)/sx,y=pa.min[1]+(height*j/20+visual.sink)/sy;
+      assert(Number.isFinite(frontHit(x,y)), 'actual GLB silhouette covers sampled mouth corners');
+    }
+    const radius=Math.max(.2,Math.min(depth*.48,Math.max(width,depth)*.5*.9));
+    const orbY=Math.max(radius,1.15),orbNear=pa.max[2]-(depth/2-.06-radius)/sz;
+    assert(frontHit(center,pa.min[1]+(orbY+visual.sink)/sy)<orbNear,'orb remains visible in front of the GLB backing');
+  }
   const tiles = new Set(['4,8','5,8']);
   const mapData = { exits: [{ tiles: [[4,8],[5,8]] }], mesh: { positions: [4,0.2,9,5,3,9,6,0.2,9] } };
   const mouth = mouthBounds(tiles, mapData, () => .2);

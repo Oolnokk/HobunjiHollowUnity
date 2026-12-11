@@ -126,7 +126,7 @@ assertRoofed(caveMap,'ordinary cave');
   const noMouth=seal(shell,[],[],[[0,0]]);
   assert.deepEqual(noMouth.exteriorMouth.tiles,[],'an explicit empty entrance must not invent a fallback aperture');
   assert.equal(noMouth.positions,shell.positions,'an empty opening needs no new geometry');
-  const sealed=CavernGenerator.__test.sealExteriorMouth(shell,[[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]],[[0,0],[1,0],[2,0],[2,1],[2,2]],'south',[1,0]);
+  const sealed=seal(shell,[[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]],[[0,0],[1,0],[2,0],[2,1],[2,2]],'south',[1,0]);
   assert.deepEqual(sealed.exteriorMouth.tiles,[[0,0],[1,0]],'outward walkable tile is not part of the visual opening');
   assert.equal(sealed.exteriorMouth.rockReturns,0,'the facade, not appended rock panels, encloses the vestibule');
   assert.equal(sealed.positions,shell.positions,'metadata generation preserves the original vertex array');
