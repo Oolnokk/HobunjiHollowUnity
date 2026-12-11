@@ -270,9 +270,9 @@
           ||window.DoorstepVisits?.isDone?.(visit.key)||worldDay()<dates(Number(match[1]),current).endDay
           ||!winner(current.entry,current.days,current.rivalCount))return false;
         if (!rewardDeps?.grantMask?.(HELM_ID)) return false;
+        markRewarded(visit.event); // Mark before metal preparation can save the world containing the new item.
         window.MetalArmorSystem?.prepareFestivalHelmPrize?.(); // Convert the ordinary festival cosmetic reward into a metal faceguard + wool cap article, with town-gated chest alloy.
         window.HobunjiQuickSave?.recordFestivalMask?.(HELM_ID); // The potluck prize is awarded by this doorstep provider, not FestivalSystem.grantItem.
-        markRewarded(visit.event);
         rewardDeps.save?.();
         window.DoorstepVisits?.markDone?.(visit.key);
         return true;
