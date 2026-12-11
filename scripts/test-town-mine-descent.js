@@ -27,7 +27,8 @@ const context = {
     InventoryStacks: require('./lib/inventory-stacks'),
     WildernessMapGenerator: { makeRng: () => () => 0.41 },
     CavernGenerator: {
-      generateCavernFloor(seed) {
+      generateCavernFloor(seed, options) {
+        assert.strictEqual(options.exteriorMouth, false, 'Every mine floor opts out of exterior cavern mouths');
         generatedSeeds.push(seed);
         return { cols: 11, rows: 11, floor, exitTiles: [[4, 9], [5, 9], [6, 9]], exitCol: 5, exitRow: 8, mesh: {} };
       },
