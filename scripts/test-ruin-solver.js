@@ -23,14 +23,14 @@ assert.equal(r.plan.subplans[0].goal.type, 'blast'); assert.equal(r.plan.subplan
 assert(S.validate(r.plan).ok, 'every check in the whole tree passed');
 assert(S.describe(r.plan).join('\n').includes('connect → pillarBridge'), 'a readable explanation');
 const pillar = S.flatten(r.plan).find(p => p.piece === 'crackedPillar');
-assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: 2.5, once: true }, 'the pillar carries the event input the puzzle runtime understands');
+assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: S.BOMB.blastRadius, once: true }, 'the pillar carries the event input the puzzle runtime understands');
 near(pillar.x, 12.9); assert(pillar.facing.x < 0, 'it topples toward the near side');
 
 // the plan is not a promise on paper: replay it with the game's physics and the bomb lands on the pillar
 const mount = S.flatten(r.plan).find(p => p.piece === 'ropeMount'), stand = S.flatten(r.plan).find(p => p.piece === 'strikeStand');
 const ropePlan = r.plan.subplans[0];
 const replay = RL.predict({ anchor: { x: mount.x, y: 3.5 - 0.035, z: mount.z }, length: mount.params.length, dirX: mount.params.strikeDir.x, dirZ: mount.params.strikeDir.z, speed: RL.strikeSpeedForFraction((ropePlan.window.range[0] + ropePlan.window.range[1]) / 2), groundAt: 0, restHeight: S.BOMB.restHeight });
-assert(Math.hypot(replay.landing.x - pillar.x, replay.landing.z - pillar.z) <= 2.5, 'replayed with RopeLaunch, a mid-range strike lands within the pillar trigger');
+assert(Math.hypot(replay.landing.x - pillar.x, replay.landing.z - pillar.z) <= S.BOMB.blastRadius, 'replayed with RopeLaunch, a mid-range strike lands within the pillar trigger');
 assert(Math.hypot(stand.x - replay.landing.x, stand.z - replay.landing.z) > S.BOMB.blastRadius, 'and the player is outside the blast');
 assert(ropePlan.window.width >= 0.12, 'with a real skill window: ' + ropePlan.window.width);
 assert(stand.params.lungeRange[0] < stand.params.lungeRange[1], 'the stand records which lunge strengths work');

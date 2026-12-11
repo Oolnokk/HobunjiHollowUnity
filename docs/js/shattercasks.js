@@ -1204,11 +1204,18 @@
       }
       const end=new THREE.Vector3(endX,Math.max(state.groundY,nextY),endZ);
       const radius=Math.max(.08,Number(burden.impactRadius)||.2);
-      const otherHit=projectileHit(from,end,radius,1,burden.mapId);
-      const volumeHit=window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null;
+      const otherHit=state.settlingAfterWeaponImpact?null:projectileHit(from,end,radius,1,burden.mapId);
+      const volumeHit=state.settlingAfterWeaponImpact?null:(window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null); // After a horizontal bomb impact, settle vertically at the last clear point using the support sampler.
       if(otherHit||volumeHit){
         const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t); // Never impact a farther Burden through a nearer environmental blocker.
         const t=Math.max(0,Math.min(1,burdenHitFirst?Number(otherHit.t):Number(volumeHit.t)));
+        if(state.cause==='witch-bomb-weapon-knockback') {
+          const segmentLength=Math.hypot(end.x-from.x,end.y-from.y,end.z-from.z); // Back away from the contact surface slightly before the vertical settle.
+          burden.group.position.lerpVectors(from,end,Math.max(0,t-.02/Math.max(.02,segmentLength)));
+          if(burdenHitFirst)hitProjectile(otherHit);
+          state.vx=0;state.vz=0;state.velocity=Math.min(0,state.velocity);state.settlingAfterWeaponImpact=true;
+          continue;
+        }
         burden.group.position.lerpVectors(from,end,t);
         if(burdenHitFirst)hitProjectile(otherHit);
         downwardFalls.delete(id);
@@ -2409,10 +2416,7 @@
     let count=0;
     for(const burden of hit) {
       if(burden.kind==='shattercask'||burden.kind==='flameShattercask'){if(detonate(burden,'chain-blast',source))count++;} // Witch-bomb and other non-Shattercask secondary effects never inherit the trinket.
-      else if(window.HronalWitchBombs?.isWitchBombKind?.(burden.kind)||burden.kind==='hronalWitchBomb') {
-        const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind);
-        if(typeof handler==='function'&&handler(burden,'witch-bomb-chain')!==false)count++;
-      }
+      // Witch-bombs are fuse-only; neighboring blasts do not trigger them.
     }
     return count;
   }
@@ -2596,12 +2600,20 @@
         const expectedY=collider.origin.y+collider.verticalRiseWorld*radial/Math.max(.1,collider.horizontalRangeWorld);
         if(Math.abs(expectedY-centerY)>collider.halfHeightWorld+height)continue;
       }
+      const witchBomb=window.HronalWitchBombs?.isWitchBombKind?.(vase.kind); // Loose bombs halt the lunge, but only the committed strike applies its actual knockback.
+      if(witchBomb&&!vase.hanging&&(vase.flying||vase.plinthAttached||opts.lungeContact||opts.skipWitchBombs))continue;
       if(opts.lungeContact && Number.isFinite(stamp) && stamp>0)vase.lastLungeContactStamp=stamp;
       window.WorldEvents?.emit('struck',{scope:vase.mapId,targetId:vase.id,targetKind:'burden',burdenKind:vase.kind,source:'melee',attackerId:opts.actor?.id||null,x:cx,y:centerY,z:cz});
       if(typeof vase.strikeHandler==='function') { // A burden that handles its own strikes (hanging on a rope: it swings) is not detonated by them.
         let handled=false;
         try{handled=vase.strikeHandler(vase,{attacker:opts.actor,source:'melee'})===true;}catch(error){console.warn('[burden] strike handler failed',error);}
         if(handled){if(!opts.lungeContact)break;continue;} // One lunge AOE can swing more than one rope burden.
+      }
+      if(witchBomb) {
+        const strength=opts.knockbackPxS ?? (opts.actor===deps()?.player?deps()?.weaponAbility?.('cut')?.knockbackPxS:opts.actor?.def?.knockbackPxS); // Legacy strike callers fall back to the equipped weapon's normal knockback.
+        const moved=window.HronalWitchBombs.knockFromWeapon?.(vase,strength,collider.direction||{x:Math.cos(collider.yaw),z:Math.sin(collider.yaw)});
+        if(moved&&!opts.lungeContact)break;
+        continue;
       }
       const source=opts.actor===deps()?.player?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:vase.id,origin:'player-melee',responsibleActor:opts.actor}:opts.actor; // Existing non-player strike ownership is passed through without equipment bonuses.
       detonate(vase,'melee',source);
@@ -2674,9 +2686,13 @@
     }
     return result;
   }
-  function hitProjectile(candidate,playerProjectile=false,sourceActor=null) { // RangedWeapons reports real projectile ownership after its own collision routing.
+  function hitProjectile(candidate,playerProjectile=false,sourceActor=null,weaponImpact=null) { // RangedWeapons reports real projectile ownership after its own collision routing.
     if(!candidate?.vase||candidate.vase===backCarried||candidate.vase.invulnerable)return false; // An old raycast result must not independently hit a Burden after it is stowed.
     const burden=candidate.vase;
+    if(window.HronalWitchBombs?.isWitchBombKind?.(burden.kind)) {
+      if(weaponImpact)window.HronalWitchBombs.knockFromWeapon?.(burden,weaponImpact.knockbackPxS,weaponImpact.direction);
+      return true; // A projectile or another flying Burden cannot detonate a fuse bomb.
+    }
     if(burden.kind==='soursap'&&burden.hanging)return startFruitFall(burden,'projectile'); // Shot branch fruit falls before exploding at terrain contact.
     const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;
     if(typeof handler==='function')return handler(burden,'projectile')!==false; // New Burden types keep their own throw-impact effect, regardless of the source mechanism.
@@ -2776,6 +2792,7 @@
     perf?.end?.(pollTiming);
 
   }
+  let committedBurdenStrikeDepth=0; // Suppress duplicate bomb impulses from vegetation/trail hooks inside the same staged strike.
   function attachRuntime() {
     const combat=window.Combat;
     if(combat?.init&&!combat.init.__shattercaskMeleeSetup) {
@@ -2810,7 +2827,7 @@
             // quick attacks, and charged breakers, calls this shared vegetation
             // hit pass even when there are no enemies in the cone.
             sweepMelee({actor:injected.player,yaw,rangePx,halfConeRad,
-              pitch:injected.getPlayerMeleeAimPitch?.()||0});
+              pitch:injected.getPlayerMeleeAimPitch?.()||0,skipWitchBombs:committedBurdenStrikeDepth>0});
             return clear(x,y,yaw,rangePx,halfConeRad,...rest);
           };
           strike.__shattercaskStrike=true;
@@ -2833,16 +2850,19 @@
         const onStrike=options.onStrike;
         return original({...options,onStrike:function shattercaskCommittedStrike(...args){
           const actor=deps()?.player;
+          const context=options.attackContext; // Prepared attack payload already contains combo/charged/flurry knockback.
+          const strength=Number.isFinite(context?.knockbackPxS)?context.knockbackPxS*(context.modifiers?.knockback??1)*(threat.burdenKnockbackMultiplier??1):undefined;
           if(actor)sweepMelee({actor,rangePx:threat.rangePx,halfConeRad:threat.halfConeRad,
-            yaw:threat.yaw??actor.angle,pitch:deps()?.getPlayerMeleeAimPitch?.()||0});
-          return onStrike?.(...args);
+            yaw:threat.yaw??actor.angle,pitch:deps()?.getPlayerMeleeAimPitch?.()||0,knockbackPxS:strength});
+          committedBurdenStrikeDepth++;
+          try{return onStrike?.(...args);}finally{committedBurdenStrikeDepth--;}
         }});
       };
       wrapped.__shattercaskStrike=true;combat.beginStagedAction=wrapped;
     }
     if(combat?.spawnMeleeTrail&&!combat.spawnMeleeTrail.__shattercaskStrike) {
       const original=combat.spawnMeleeTrail.bind(combat);
-      const wrapped=function shattercaskStrike(opts){const result=original(opts);sweepMelee(opts);return result;};
+      const wrapped=function shattercaskStrike(opts){const result=original(opts);sweepMelee(committedBurdenStrikeDepth?{...opts,skipWitchBombs:true}:opts);return result;};
       wrapped.__shattercaskStrike=true;combat.spawnMeleeTrail=wrapped;
     }
     const spawner=window.DevSpawner;
@@ -2902,7 +2922,7 @@
   // dispatcher and accidentally recall equipment after pickup.
   // Burdens as Targetables (js/targetables.js). The registry reads our records on demand, so burdens
   // are not tracked twice. Capabilities are derived from live burden state; 'lungeStop' is opt-in
-  // (burden.lungeStop === true) or applies to hanging non-fruit burdens, so a ceiling burden cannot be overshot.
+  // (burden.lungeStop === true), hanging non-fruit burdens or loose Witch-bombs, so a strike cannot overshoot them.
   const TARGETABLE_EXPLOSIVE_KINDS=new Set(['shattercask','hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']);
   const targetableEntries=new WeakMap(),targetableCenter=THREE.Vector3&&new THREE.Vector3();
   function targetableFor(burden) {
@@ -2911,7 +2931,7 @@
     entry={
       id:burden.id,scope:burden.mapId,owner:burden,_actor:null,
       position:()=>({x:burden.col+.5,z:burden.row+.5}),
-      hasCap:cap=>cap==='burden'||(cap==='hangable'&&!!burden.hanging)||(cap==='explosive'&&TARGETABLE_EXPLOSIVE_KINDS.has(burden.kind))||(cap==='lungeStop'&&(burden.lungeStop===true||(burden.hanging&&burden.kind!=='soursap'))),
+      hasCap:cap=>cap==='burden'||(cap==='hangable'&&!!burden.hanging)||(cap==='explosive'&&TARGETABLE_EXPLOSIVE_KINDS.has(burden.kind))||(cap==='lungeStop'&&(!burden.flying&&(burden.lungeStop===true||(burden.hanging&&burden.kind!=='soursap')||(!burden.plinthAttached&&window.HronalWitchBombs?.isWitchBombKind?.(burden.kind))))),
       hitbox:()=>{
         if(burden===backCarried)return null; // Invalidate even previously cached Targetables wrappers while stowed.
         const box=worldHitbox(burden)||(burden.meshBounds&&!burden.meshBounds.isEmpty()?burden.meshBounds:null);
@@ -2953,7 +2973,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Shattercasks retain authored world depth when held or back-stowed; other Burden portrait ordering remains unchanged.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Loose Witch-bombs use weapon knockback rather than impact detonation; shared ballistic and collision paths preserve the fuse.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),

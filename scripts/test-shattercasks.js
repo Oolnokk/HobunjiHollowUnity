@@ -812,7 +812,7 @@ async function arenaScenario() {
   delete game.HeldActionAnimations;delete game.RangedWeapons;
   game.performance={now:()=>1000}; // VM has no browser clock; registration captures an unchanged fuse origin.
   const bombKinds=['hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']; // Same production kind keys used by the fuse module.
-  game.HronalWitchBombs={isWitchBombKind:kind=>bombKinds.includes(kind),LANDING_CENTER_HEIGHT:.45,BLAST_RADIUS:4.4};
+  game.HronalWitchBombs={isWitchBombKind:kind=>bombKinds.includes(kind),LANDING_CENTER_HEIGHT:.45,BLAST_RADIUS:2.4};
   vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
   player.x=1.5*64;player.y=1.5*64;body.position.set(1.5,4,1.5);
   deps.getGroundYAtWorld=()=>0;
@@ -824,7 +824,7 @@ async function arenaScenario() {
     const fuseStart=bomb.spawnedAtMs;
     assert(game.Shattercasks.pickUp(bomb));
     assert(game.Shattercasks.startShatterAim());
-    assert.equal(game.Shattercasks.debugSnapshot().throwPreview.radius,4.4,'preview uses the actual Witch-bomb blast radius');
+    assert.equal(game.Shattercasks.debugSnapshot().throwPreview.radius,2.4,'preview uses the actual Witch-bomb blast radius');
     assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.y,4.45,'preview aims at the sphere center above the raised floor');
     assert(game.Shattercasks.releaseShatterAim());
     let flew=false;for(let i=0;i<20;i++){game.Shattercasks.tick(.1);flew ||= !!game.Shattercasks.debugSnapshot().throwFlight;}

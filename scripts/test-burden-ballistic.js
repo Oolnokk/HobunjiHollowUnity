@@ -13,6 +13,7 @@ class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
   copy(v) { return this.set(v.x, v.y, v.z); }
+  lerpVectors(a,b,t) { return this.set(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t); }
   clone() { return new Vector3(this.x, this.y, this.z); }
   add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
   addScaledVector(v, k) { this.x += v.x * k; this.y += v.y * k; this.z += v.z * k; return this; }
@@ -245,6 +246,36 @@ deps.getActiveScene = () => null;
 game.HronalWitchBombs.tick(0);
 assert.equal(Boolean(bridge.userData.puzzleActive),true);
 assert.equal(bomb.exploded,true);
+// A dropped witch-bomb uses the same real physics when struck by a weapon.
+game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
+const looseBomb=burden('loose-weapon-bomb',{x:5.5,y:.45,z:2.5},{kind:game.HronalWitchBombs.KIND,fallGroundY:()=>.45});
+looseBomb.fuseSeconds=10;looseBomb.spawnedAtMs=performance.now();
+const originalFuse=looseBomb.spawnedAtMs;
+collider={origin:new Vector3(3.5,.45,2.5),yaw:0,horizontalRangeWorld:3,verticalRiseWorld:0,halfConeRad:.6,halfHeightWorld:.6,direction:new Vector3(1,0,0)};
+Sh.sweepMelee({actor:player,rangePx:3*64,knockbackPxS:640,halfConeRad:.6,yaw:0,pitch:0});
+assert(looseBomb.flying,'weapon launches loose bomb');
+tick(1,1/60);
+assert(looseBomb.group.position.x>10.5,'strong weapon impulse moves bomb more than five tiles');
+assert.equal(looseBomb.group.position.z,2.5);
+assert.equal(looseBomb.flying,false);
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+assert.equal(looseBomb.exploded,false);
+assert.equal(Sh.triggerBurdenBlastAt(area,looseBomb.group.position.x,2.5,.25),0,'neighbor blasts cannot detonate loose bomb');
+assert.equal(Sh.hitProjectile({vase:looseBomb},true,player,{knockbackPxS:128,direction:{x:0,z:1}}),true);
+tick(1,1/60);
+assert(looseBomb.group.position.z>3.5,'projectile uses its flight bearing and knockback');
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+// A wall contact ends horizontal motion, not gravity or the original fuse.
+const wallStart=looseBomb.group.position.x;
+game.NearbyVolumeCollision={segmentHit:(from,end)=>end.x>wallStart+.4?{t:.5}:null};
+assert(game.HronalWitchBombs.knockFromWeapon(looseBomb,640,{x:1,z:0}));
+tick(1,1/60);
+assert(looseBomb.group.position.x<wallStart+.7,'weapon-launched bomb stops at cover');
+assert.equal(looseBomb.group.position.y,.45,'cover contact settles to the floor rather than hovering');
+assert.equal(looseBomb.flying,false);
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+delete game.NearbyVolumeCollision;
+Sh.discardBurden(looseBomb);
 // The actual flyer factory and shared falling-burden integrator must agree on first contact.
 async function checkFlyingBoulder(){
   game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
