@@ -485,7 +485,7 @@
         priority:-10,inputAction:'itemAction2',resetDistance,available:canResetStones,
         onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Explicit proximity recovery only; no auto-climb, weapon-action override or reward interaction.
       const nestScale=root.DenNestSystem?.compactNestScale??.48; // The one-tile exterior-nest footprint, independent of the climbable shelf.
-      const shrink=nestScale/.67; // Same relative reduction for the nest, babies and their spacing.
+      const shrink=nestScale/.67; // Scale nest-relative placement only; babies use standard nursery proportions.
       const furniture=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044);
       const nest=furniture||box('secret-skeeri-nest-'+rec.id,1.84,.19,1.84,bx,shelfY+.095*nestScale,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,shelfY,bz);
@@ -514,7 +514,7 @@
       const placements=Array.from({length:remaining},(_,i)=>{
         const id=String(seed)+':'+room.id+':baby:'+i;
         return {id,position:[bx+offsets[i][0]*shrink,shelfY+.12*shrink,bz+offsets[i][1]*shrink],
-          yaw:(hash(id+':yaw')%5-2)*.2,sizeMultiplier:shrink};
+          yaw:(hash(id+':yaw')%5-2)*.2}; // Same baby sizing as mine broods and other species.
       });
       rec.sleepingBrood=root.DenNestSystem?.mountExternalSleepingBabies?.(rec.nest,group,placements,
         ()=>livestock?.genotypeForNestBaby?.(pickup));
