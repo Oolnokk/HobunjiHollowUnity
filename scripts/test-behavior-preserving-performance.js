@@ -81,19 +81,25 @@ function replayReticle(source, kind) {
   target.health = 0; tick();
   target.health = 100; target.areaId = 'elsewhere'; tick();
   target.areaId = 'town'; tick();
-  // Include root replacement in parity checks; do not bundle unrelated visual fixes.
+  // Include root replacement: a ranged sight must restore its retained hit color.
+  const filterBeforeReplacement = nodes.get(kind + 'HudReticle').style.filter;
   nodes.get(kind + 'HudReticle').remove(); tick();
+  const replacementFilter = nodes.get(kind + 'HudReticle').style.filter;
   api.dispose();
   assert.equal(frames.size, 0, 'dispose unregisters the scheduler callback');
-  return { outputs, steadyWrites };
+  return { outputs, steadyWrites, filterBeforeReplacement, replacementFilter };
 }
 
 for (const kind of ['melee', 'ranged']) {
   const path = `docs/js/combat/${kind}-hud-reticle.js`; // Selects the actual HUD runtime.
   const current = replayReticle(read(path), kind); // Replays the current implementation.
   assert.equal(current.steadyWrites, 0, `${kind}: unchanged frames perform no DOM writes`);
+  if (kind === 'ranged') assert.equal(current.replacementFilter, current.filterBeforeReplacement, 'ranged: recreated image retains live hit color');
   if (process.env.PERF_BASE_REF) {
     const baseline = replayReticle(cp.execFileSync('git', ['show', `${process.env.PERF_BASE_REF}:${path}`], { encoding: 'utf8' }), kind); // Optional exact before/after replay.
+    // The sole intentional visual change in this parity fixture is the
+    // recreated ranged image's stale-white filter. All other outputs still match.
+    if (kind === 'ranged') baseline.outputs.at(-1).appearance.style.filter = current.replacementFilter;
     assert.deepEqual(current.outputs, baseline.outputs, `${kind}: gameplay outputs and hit-query cadence match baseline`);
     console.log(`${kind}: 60 unchanged frames, DOM assignments ${baseline.steadyWrites} -> ${current.steadyWrites}`);
   }
