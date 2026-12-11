@@ -13,6 +13,7 @@ class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
   copy(v) { return this.set(v.x, v.y, v.z); }
+  lerpVectors(a,b,t) { return this.set(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t); }
   clone() { return new Vector3(this.x, this.y, this.z); }
   add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
   addScaledVector(v, k) { this.x += v.x * k; this.y += v.y * k; this.z += v.z * k; return this; }
@@ -264,6 +265,16 @@ assert.equal(Sh.hitProjectile({vase:looseBomb},true,player,{knockbackPxS:128,dir
 tick(1,1/60);
 assert(looseBomb.group.position.z>3.5,'projectile uses its flight bearing and knockback');
 assert.equal(looseBomb.spawnedAtMs,originalFuse);
+// A wall contact ends horizontal motion, not gravity or the original fuse.
+const wallStart=looseBomb.group.position.x;
+game.NearbyVolumeCollision={segmentHit:(from,end)=>end.x>wallStart+.4?{t:.5}:null};
+assert(game.HronalWitchBombs.knockFromWeapon(looseBomb,640,{x:1,z:0}));
+tick(1,1/60);
+assert(looseBomb.group.position.x<wallStart+.7,'weapon-launched bomb stops at cover');
+assert.equal(looseBomb.group.position.y,.45,'cover contact settles to the floor rather than hovering');
+assert.equal(looseBomb.flying,false);
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+delete game.NearbyVolumeCollision;
 Sh.discardBurden(looseBomb);
 // The actual flyer factory and shared falling-burden integrator must agree on first contact.
 async function checkFlyingBoulder(){
