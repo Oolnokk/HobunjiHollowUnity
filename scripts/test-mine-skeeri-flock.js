@@ -24,6 +24,10 @@ async function generateFloor(floor, visit = 0) {
   const seed = `${seedRoot}-${floor}${visit ? '-' + visit : ''}`;
   const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floor), { seed });
   console.log(`mine floor ${floor}: seed=${seed}, accepted=${data.mineGenerationSeed}, attempt=${data.mineGenerationAttempt}`);
+  if(data.skeeriFlock) {
+    for(const [key,[ground]] of data.skeeriFlock.clearance) assert(Math.abs(ground-data.floorSurfaceByTile[key])<=.00051, 'Skeeri clearance follows authoritative ground');
+    if(data.skeeriFlock.nest) { const n=data.skeeriFlock.nest; assert(Math.abs(n.y-data.floorSurfaceByTile[`${n.col},${n.row}`])<=.00051, 'nest sits on the walking floor'); }
+  }
   assert.equal(data.mineGenerationIssues.length, 0, `floor ${floor} generation issues: ${data.mineGenerationIssues.join('; ')} (seed ${seed})`);
   return data;
 }
