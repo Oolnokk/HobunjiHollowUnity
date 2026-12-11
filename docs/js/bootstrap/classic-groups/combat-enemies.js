@@ -3,7 +3,7 @@
   // combat-enemies: feature-owned classic scripts in the original parser execution order.
   // Shared presentation teardown precedes its combat consumers.
   const scriptUrls = [
-    "js/combat/ranged-weapons.js?v=20261210h1d524a2",
+    "js/combat/ranged-weapons.js?v=20261210rangedHeadshots1",
     "js/combat/ranged-hud-reticle.js?v=20261210rangedDrawState2",
     "js/combat/melee-hud-reticle.js?v=20261130flurryGrowth3",
     "js/combat/enemy-loadout-rules.js?v=20261207quickAudit6",
