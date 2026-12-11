@@ -1204,11 +1204,18 @@
       }
       const end=new THREE.Vector3(endX,Math.max(state.groundY,nextY),endZ);
       const radius=Math.max(.08,Number(burden.impactRadius)||.2);
-      const otherHit=projectileHit(from,end,radius,1,burden.mapId);
-      const volumeHit=window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null;
+      const otherHit=state.settlingAfterWeaponImpact?null:projectileHit(from,end,radius,1,burden.mapId);
+      const volumeHit=state.settlingAfterWeaponImpact?null:(window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null); // After a horizontal bomb impact, settle vertically at the last clear point using the support sampler.
       if(otherHit||volumeHit){
         const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t); // Never impact a farther Burden through a nearer environmental blocker.
         const t=Math.max(0,Math.min(1,burdenHitFirst?Number(otherHit.t):Number(volumeHit.t)));
+        if(state.cause==='witch-bomb-weapon-knockback') {
+          const segmentLength=Math.hypot(end.x-from.x,end.y-from.y,end.z-from.z); // Back away from the contact surface slightly before the vertical settle.
+          burden.group.position.lerpVectors(from,end,Math.max(0,t-.02/Math.max(.02,segmentLength)));
+          if(burdenHitFirst)hitProjectile(otherHit);
+          state.vx=0;state.vz=0;state.velocity=Math.min(0,state.velocity);state.settlingAfterWeaponImpact=true;
+          continue;
+        }
         burden.group.position.lerpVectors(from,end,t);
         if(burdenHitFirst)hitProjectile(otherHit);
         downwardFalls.delete(id);
@@ -2915,7 +2922,7 @@
   // dispatcher and accidentally recall equipment after pickup.
   // Burdens as Targetables (js/targetables.js). The registry reads our records on demand, so burdens
   // are not tracked twice. Capabilities are derived from live burden state; 'lungeStop' is opt-in
-  // (burden.lungeStop === true) or applies to hanging non-fruit burdens, so a ceiling burden cannot be overshot.
+  // (burden.lungeStop === true), hanging non-fruit burdens or loose Witch-bombs, so a strike cannot overshoot them.
   const TARGETABLE_EXPLOSIVE_KINDS=new Set(['shattercask','hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']);
   const targetableEntries=new WeakMap(),targetableCenter=THREE.Vector3&&new THREE.Vector3();
   function targetableFor(burden) {
