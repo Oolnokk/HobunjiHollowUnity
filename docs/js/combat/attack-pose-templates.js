@@ -53,42 +53,42 @@
     };
   }
   const QUICK_ATTACKS = deepFreeze({
-    // Small draw, straight snap through the opening.
+    // A small, direct snap into the opening left by a missed attack.
     opportunistJab: quick('Opportunist Strike', 'quick_opportunist',
-      [-.045,.015,-.15, 7,7,-7,-4,5], [-.07,.035,.29, -3,-7,7,0,4], 'body-clear', 'thrust'),
-    // Low chamber and a rising hook into the opponent's balance.
+      [-0.035, 0.09, -0.1, 4, 4, -4, -2, 3], [-0.045, 0.09, 0.23, 0, -4, 4, 0, 3], 'body-clear', 'thrust'),
+    // Drop the body and cut down toward the unsteady target's footing.
     balanceBreaker: quick('Balance Breaker', 'quick_balanceBreaker',
-      [-.09,0,.15, 25,3,-57,7,10], [-.065,.12,.18, -25,1,69,-8,6], 'calculated', 'sweep'),
-    // Draw across the guard, then cut diagonally back toward center.
+      [-0.09, 0.08, 0.14, 3, 2, -61, 4, 8], [-0.075, 0, 0.19, 28, 0, 65, -4, 15], 'calculated', 'sweep'),
+    // An oblique backhand joins another combatant's hit from a different line.
     crossStrike: quick('Cross Strike', 'quick_crossStrike',
-      [-.08,.17,.13, -23,-4,-67,8,5], [-.075,.02,.19, 26,3,73,-6,6], 'calculated', 'sweep', -1),
-    // Raise it high and bring it down, visibly distinct from the low hook.
+      [-0.13, 0.21, 0.13, -22, -3, -75, 5, 4], [-0.065, 0.065, 0.19, 17, 3, 82, -5, 6], 'calculated', 'sweep', -1),
+    // Lift through a high target: a rider or an enemy already in the air.
     groundingStrike: quick('Grounding Strike', 'quick_groundingStrike',
-      [-.09,.32,.13, -105,-10,-55,-12,2], [-.10,.035,.16, 56,6,62,7,8], 'overhead', 'sweep'),
-    // Set a compact brace. The straight shove releases out of a deep sink.
+      [-0.09, 0.035, 0.14, 18, 1, -61, 3, 9], [-0.07, 0.31, 0.19, -34, 1, 63, -3, 2], 'calculated', 'sweep'),
+    // Brace low and intercept an approaching enemy without chasing the blow.
     momentumBreaker: quick('Momentum Breaker', 'quick_momentumBreaker',
-      [-.105,.065,-.12, 3,5,-5,14,13], [-.11,.075,.24, 4,-4,4,12,11], 'body-clear', 'thrust'),
-    // Recoil into a high cross-guard, then answer with a sharp backhand.
+      [-0.12, 0.085, -0.1, 2, 3, -3, 8, 15], [-0.12, 0.09, 0.23, 0, -3, 3, 8, 15], 'body-clear', 'thrust'),
+    // Recoil into a raised cross-guard, then answer the recent hit with a backhand.
     retaliator: quick('Retaliator', 'quick_retaliator',
-      [-.08,.19,.14, -15,0,-63,-7,9], [-.09,.10,.18, 6,7,71,5,4], 'calculated', 'sweep', -1),
-    // Wide low draw followed by a compact horizontal follow-through.
+      [-0.13, 0.25, 0.12, -26, 1, -58, -8, 10], [-0.08, 0.13, 0.19, 2, 2, 62, 2, 5], 'calculated', 'sweep', -1),
+    // Follow the moving, staggered target through a long waist-level arc.
     reelingStrike: quick('Reeling Strike', 'quick_reelingStrike',
-      [-.12,.045,.15, 9,4,-69,-8,6], [-.10,.085,.20, -4,6,83,-3,6], 'calculated', 'sweep'),
-    // Short high chamber into a close, nearly vertical hammering cut.
+      [-0.14, 0.075, 0.18, 5, 3, -83, -3, 5], [-0.085, 0.085, 0.25, 3, 0, 99, 1, 5], 'calculated', 'sweep'),
+    // Short, downward compression against a target stopped by an obstacle.
     crushingCorner: quick('Crushing Corner', 'quick_crushingCorner',
-      [-.13,.27,.105, -97,-8,-49,8,6], [-.115,.02,.17, 49,8,60,-10,13], 'overhead', 'sweep'),
-    // Starts folded and guarded; visibly rises while cutting forward.
+      [-0.11, 0.28, 0.12, -65, -4, -51, 4, 5], [-0.13, 0.025, 0.17, 39, 2, 55, -3, 14], 'overhead', 'sweep'),
+    // Rise from a deep wounded crouch into a desperate, committed strike.
     bloodiedResolve: quick('Bloodied Resolve', 'quick_bloodiedResolve',
-      [-.15,.02,.135, 36,4,-66,-9,15], [-.09,.19,.175, -32,4,72,11,4], 'calculated', 'sweep'),
-    // A shallow outward draw followed by a waist-level slicing stroke.
+      [-0.15, 0.015, 0.14, 32, 2, -87, -5, 15], [-0.09, 0.22, 0.19, -25, 1, 93, 4, 2], 'calculated', 'sweep'),
+    // Exploit an empty guard with a deliberate descending strike through center.
     exhaustCutter: quick('Exhaustion Strike', 'quick_exhaust',
-      [-.11,.07,.12, 7,2,-62,11,5], [-.105,.025,.17, 8,5,65,-7,7], 'calculated', 'sweep'),
-    // Tucked wrist, little body turn, then a lateral flick at extension.
+      [-0.1, 0.21, 0.13, -12, 2, -60, 3, 4], [-0.1, 0.075, 0.2, 15, 1, 62, -3, 9], 'calculated', 'sweep'),
+    // Cover the broad blindside with a lateral cut or a long, angled-in thrust.
     backstabFlick: quick('Blindside Strike', 'quick_backstab',
-      [-.075,.125,.125, -9,-6,-57,-5,5], [-.065,.115,.15, -5,7,54,11,3], 'calculated', 'sweep'),
-    // Retract beside the body, then drive long and low with minimal rotation.
+      [-0.16, 0.1, 0.16, 0, -4, -96, -3, 4], [-0.08, 0.12, 0.24, 0, 4, 108, 3, 4], 'calculated', 'sweep'),
+    // A precise finishing drive with maximum reach, aimed at the body rather than the feet.
     mercySpike: quick('Mercy Strike', 'quick_mercy',
-      [-.12,.06,-.22, 7,5,-5,0,3], [-.135,.025,.32, 11,-7,7,2,10], 'body-clear', 'thrust'),
+      [-0.1, 0.105, -0.22, 3, 5, -5, 0, 4], [-0.1, 0.105, 0.32, -1, -5, 5, 0, 7], 'body-clear', 'thrust'),
   });
 
   // Counterparts keep each technique's visual accent, but use the other
@@ -97,18 +97,18 @@
   // All positions are authored within the main-line melee keyframe envelope:
   // mirrored Pick-Shovel reach, Bronze Hoe height, and held Counter Shield reach.
   const QUICK_ALTERNATES = deepFreeze({
-    opportunistJab: [[-.07,.02,.13, 4,-3,-49,-5,5], [-.07,.04,.19, -2,4,52,2,4], 'calculated'],
-    balanceBreaker: [[-.10,.015,-.17, 15,8,-8,0,10], [-.10,.11,.28, -13,-7,8,4,6], 'body-clear'],
-    crossStrike: [[-.075,.14,-.14, -12,-8,8,6,5], [-.11,.025,.28, 13,8,-8,-6,6], 'body-clear'],
-    groundingStrike: [[-.08,.17,-.19, -15,7,-7,-9,2], [-.085,.04,.29, 14,-8,8,-3,8], 'body-clear'],
-    momentumBreaker: [[-.08,.065,.12, 0,4,-56,12,13], [-.07,.085,.18, 5,-3,58,9,11], 'calculated'],
-    retaliator: [[-.10,.14,-.15, -10,-11,11,10,9], [-.115,.095,.30, 5,9,-9,-3,4], 'body-clear'],
-    reelingStrike: [[-.13,.04,-.18, 7,11,-11,-5,6], [-.10,.08,.30, -5,-9,9,4,6], 'body-clear'],
-    crushingCorner: [[-.14,.14,-.105, -13,6,-6,-8,6], [-.15,.035,.23, 21,-6,6,-15,13], 'body-clear'],
-    bloodiedResolve: [[-.16,.025,-.19, 18,9,-9,-7,15], [-.12,.16,.28, -18,-8,8,8,4], 'body-clear'],
-    exhaustCutter: [[-.11,.075,-.145, 10,8,-8,6,5], [-.11,.025,.25, 9,-6,6,-4,7], 'body-clear'],
-    backstabFlick: [[-.09,.115,-.15, -6,9,-9,-10,5], [-.095,.115,.27, -4,-7,7,8,3], 'body-clear'],
-    mercySpike: [[-.12,.065,.15, 9,-4,-64,3,3], [-.09,.025,.21, 16,6,75,-7,10], 'calculated'],
+    opportunistJab: [[-0.035, 0.09, 0.145, 2, 0, -49, 0, 3], [-0.045, 0.09, 0.19, 0, 2, 53, 0, 3], 'calculated'],
+    balanceBreaker: [[-0.1, 0.08, -0.16, 5, 7, -7, 0, 8], [-0.1, 0, 0.27, 26, -7, 7, 2, 15], 'body-clear'],
+    crossStrike: [[-0.12, 0.18, -0.15, -12, -9, 9, 4, 4], [-0.085, 0.06, 0.3, 12, 8, -8, -4, 6], 'body-clear'],
+    groundingStrike: [[-0.09, 0.055, -0.17, 12, 6, -6, 0, 9], [-0.08, 0.3, 0.29, -32, -6, 6, 0, 2], 'body-clear'],
+    momentumBreaker: [[-0.1, 0.085, 0.15, 3, 2, -50, 5, 15], [-0.1, 0.09, 0.22, 1, 0, 55, 3, 15], 'calculated'],
+    retaliator: [[-0.13, 0.24, -0.14, -18, -9, 9, 6, 10], [-0.1, 0.13, 0.29, 0, 7, -7, -2, 5], 'body-clear'],
+    reelingStrike: [[-0.14, 0.075, -0.19, 4, 9, -9, -3, 5], [-0.105, 0.085, 0.31, 2, -9, 9, 1, 5], 'body-clear'],
+    crushingCorner: [[-0.14, 0.24, -0.12, -15, 5, -5, -3, 5], [-0.15, 0.045, 0.22, 28, -5, 5, -4, 14], 'body-clear'],
+    bloodiedResolve: [[-0.16, 0.015, -0.2, 17, 9, -9, -5, 15], [-0.12, 0.22, 0.3, -22, -9, 9, 4, 2], 'body-clear'],
+    exhaustCutter: [[-0.11, 0.2, -0.16, -8, 6, -6, 2, 4], [-0.11, 0.075, 0.27, 13, -6, 6, -2, 9], 'body-clear'],
+    backstabFlick: [[-0.15, 0.105, -0.19, 1, 11, -11, -3, 4], [-0.115, 0.12, 0.31, -2, -10, 10, 3, 4], 'body-clear'],
+    mercySpike: [[-0.095, 0.105, 0.23, 3, -1, -50, 1, 4], [-0.095, 0.105, 0.31, -1, 1, 54, 0, 7], 'calculated'],
   });
   function alternateQuick(id, original) {
     const [windup, strike, path] = QUICK_ALTERNATES[id];
