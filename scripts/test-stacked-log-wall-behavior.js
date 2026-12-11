@@ -46,7 +46,7 @@ let generated = 0; // Counts actual foliage calls to distinguish reuse from rege
 const context = { console, FoliageGenerator: { buildLogMesh(options) {
   generated++;
   return new Mesh({ length: options.length }, options.material);
-} }, WoodCutSurfaces: { makeLogAtlasMaterial(three, color) { return { color }; } } }; // Isolated production renderer with deterministic geometry/material identities.
+} }, WoodCutSurfaces: { makeLogAtlasMaterial(three, color, finish) { return { color, finish }; } } }; // Isolated production renderer with deterministic geometry/material identities.
 vm.runInNewContext(fs.readFileSync('docs/js/stacked-log-walls.js', 'utf8'), context);
 const api = context.StackedLogWalls; // Production API under test.
 const panel = { id: 'front', corners: [[-2, 0, 0], [2, 0, 0], [2, 0.3, 0], [-2, 0.3, 0]] }; // One horizontal course in the front wall.
@@ -76,6 +76,11 @@ const diagnostic = build([panel]).userData; // Mobile-visible cache diagnostics 
 assert.ok(diagnostic.prototypeCacheSize <= diagnostic.prototypeCacheLimit);
 assert.ok(diagnostic.prototypeCacheLimit > 0);
 const coloredWall = build([panel], { barkColor: '#000000' }); // Keeps a live material reference while other colors leave the atlas cache.
+const entranceWall = build([panel], { barkColor: '#000000', finish: 'entranceWood' }); // Same tint, distinct finish.
+assert.equal(entranceWall.children[0].material.finish, 'entranceWood');
+assert.notEqual(entranceWall.children[0].material, coloredWall.children[0].material);
+assert.equal(build([panel], { barkColor: '#000000', finish: 'entranceWood' }).children[0].material, entranceWall.children[0].material);
+assert.equal(coloredWall.children[0].material.finish, 'tree');
 const firstMaterial = coloredWall.children[0].material; // Repeated use should share the existing decoded atlas.
 assert.equal(build([panel], { barkColor: '#000000' }).children[0].material, firstMaterial);
 for (let index = 1; index <= 80; index++) build([panel], { barkColor: `#${index.toString(16).padStart(6, '0')}` }); // Reproduces repeated color-picker edits.

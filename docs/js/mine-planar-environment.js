@@ -161,7 +161,7 @@
     return { patches, rejected, maxGap };
   }
 
-  function planIcicles({ safeFloor, reserved, exit, mesh, rng, roofAt }) {
+  function planIcicles({ safeFloor, reserved, exit, mesh, rng, roofAt, floorAt }) {
     const target = Math.max(8, Math.min(40, Math.round(safeFloor.length / 18)));
     const picks = [];
     for (const [c, r] of shuffle(safeFloor.slice(), rng)) {
@@ -169,8 +169,8 @@
       if (reserved.has(key(c, r)) || Math.max(Math.abs(c - exit[0]), Math.abs(r - exit[1])) <= EXIT_CLEAR_TILES) continue;
       if (picks.some(p => Math.max(Math.abs(p.col - c), Math.abs(p.row - r)) < 3)) continue;
       const roofY = roofAt(mesh, c + .5, r + .5, 1);
-      if (!Number.isFinite(roofY) || roofY < ICICLE_MIN_CLEARANCE) continue; // Hangs from the actual carved roof.
-      picks.push({ col: c, row: r, roofY: +roofY.toFixed(3), groundY: +(Number(global.CavernGenerator?.floorHeightAt?.(mesh, c + .5, r + .5)) || 0).toFixed(3), variant: Math.floor(rng() * 5) });
+      if (!Number.isFinite(roofY) || roofY - floorAt(c, r) < ICICLE_MIN_CLEARANCE) continue; // Hangs from the actual carved roof.
+      picks.push({ col: c, row: r, roofY: +roofY.toFixed(3), groundY: floorAt(c, r), variant: Math.floor(rng() * 5) });
     }
     return picks;
   }
@@ -188,17 +188,20 @@
 
   // Pure planner. reserved: Set of "col,row" keys that must stay hazard-free
   // (chamber, campfire, exit doorway). Returns null for non-planar floors.
-  function plan({ floorNumber, floor, safeFloor, reserved = new Set(), exit, mesh, rng = Math.random }) {
+  function plan({ floorNumber, floor, safeFloor, reserved = new Set(), exit, mesh, floorSurface = null, rng = Math.random }) {
     const tradition = global.UndergroundEnvironment?.mineTraditionForFloor?.(floorNumber) || null;
     if (!tradition || !Array.isArray(floor) || !floor.length) return null;
     const floorKeys = new Set(floor.map(([c, r]) => key(c, r)));
     const roofAt = global.CavernGenerator?.roofHeightAt || (() => Infinity);
-    const floorAt = (c, r) => +(Number(global.CavernGenerator?.floorHeightAt?.(mesh, c + .5, r + .5)) || 0).toFixed(3); // Surfaces sit on the carved floor, not at y=0.
+    const floorAt = (c, r) => { // Shared standing surface; standalone planner fixtures retain their mesh sampler fallback.
+      const y = floorSurface?.byTile?.[key(c, r)];
+      return Number.isFinite(y) ? y : +(Number(global.CavernGenerator?.floorHeightAt?.(mesh, c + .5, r + .5)) || 0).toFixed(3);
+    };
     const safe = Array.isArray(safeFloor) ? safeFloor : floor;
     const result = { tradition, floor: floorNumber, iceTiles: [], icicles: [], lavaTiles: [], plasmPatches: [], lights: [], stats: {} };
     if (tradition === 'tothal') {
       result.iceTiles = floor.map(([c, r]) => [c, r, floorAt(c, r)]); // Tothal's entire floor is iced, like the ruin's.
-      result.icicles = planIcicles({ safeFloor: safe, reserved, exit, mesh, rng, roofAt });
+      result.icicles = planIcicles({ safeFloor: safe, reserved, exit, mesh, rng, roofAt, floorAt });
       result.lights = gridLights(floor, 6, (c, r) => {
         const roof = roofAt(mesh, c + .5, r + .5, 1);
         const y = Number.isFinite(roof) ? Math.max(1.4, roof - .2) : 2.6;
@@ -209,7 +212,7 @@
       result.lavaTiles = [...lava].map(([k, flow]) => { const [c, r] = fromKey(k); return { col: c, row: r, flow, y: floorAt(c, r) }; });
       result.stats = { streams, rejected, maxGap };
       const lit = result.lavaTiles.filter((_, i) => i % 3 === 0).slice(0, LIGHT_CAP);
-      result.lights = lit.map(t => ({ x: t.col + .5, y: .08, z: t.row + .5, radius: 3.2, strength: .73, color: [255, 105, 28] })); // Floor firelight falls sharply with distance.
+      result.lights = lit.map(t => ({ x: t.col + .5, y: t.y + .08, z: t.row + .5, radius: 3.2, strength: .73, color: [255, 105, 28] })); // Floor firelight falls sharply with distance.
     } else if (tradition === 'kanthic') {
       const { patches, rejected, maxGap } = planPlasm({ floor, floorKeys, safeFloor: safe, reserved, exit, rng });
       result.plasmPatches = patches.map(tiles => tiles.map(([c, r]) => [c, r, floorAt(c, r)])); // No light pools: Kanthic darkness is pure black.
@@ -233,7 +236,7 @@
     dispose(mapId);
     const group = new THREE.Group();
     group.name = 'mine_planar_' + data.tradition;
-    const env = { mapId, data, clearance: mapData?.skeeriFlock?.clearance || null, timedPlasm: [], group, materials: [], geometries: new Map(), ownedGeometries: [], iceKeys: null, lavaKeys: null, icicles: [], lastBurnAt: -Infinity };
+    const env = { mapId, data, clearance: mapData?.skeeriFlock?.clearance || null, floorSurfaceByTile: mapData?.floorSurfaceByTile || null, timedPlasm: [], group, materials: [], geometries: new Map(), ownedGeometries: [], iceKeys: null, lavaKeys: null, icicles: [], lastBurnAt: -Infinity };
     if (data.iceTiles?.length) {
       env.iceKeys = new Set(data.iceTiles.map(([c, r]) => key(c, r)));
       const iceY = new Map(data.iceTiles.map(([c, r, y]) => [key(c, r), Number(y) || 0]));
@@ -321,6 +324,8 @@
     const env = envs.get(mapId), k = key(Math.floor(x), Math.floor(z));
     if (!env) return null;
     if (env.plasmY?.has(k)) return env.plasmY.get(k);
+    const sampled = env.floorSurfaceByTile?.[k]; // Trails on ordinary tiles still use the floor when no flock survives generation.
+    if (Number.isFinite(sampled)) return sampled;
     const cell = env.clearance?.get?.(k);
     return cell ? Number(cell[0]) || 0 : null;
   }

@@ -98,11 +98,13 @@ async function floorData(floor) {
   const pe = ice.planarEnvironment;
   assert.equal(pe.tradition, 'tothal');
   assert.equal(pe.iceTiles.length, ice.floor.length, 'the whole Tothium floor is iced');
+  assert(pe.iceTiles.every(([c,r,y])=>y===ice.floorSurfaceByTile[keyOf(c,r)]), 'ice follows exactly the same floor as the grid');
   assert(pe.icicles.length >= 8, `icicles hang across the cave (${pe.icicles.length})`);
   const exit = [ice.exitCol, ice.exitRow];
   for (const spike of pe.icicles) {
     const roof = gen.roofHeightAt(ice.mesh, spike.col + .5, spike.row + .5, 1);
-    assert(Math.abs(roof - spike.roofY) < 1e-3 && spike.roofY >= 2.1, 'icicles hang from the sampled cavern roof');
+    assert(Math.abs(roof - spike.roofY) < 1e-3 && spike.roofY - spike.groundY >= 2.0995, 'icicles hang from the sampled cavern roof');
+    assert.equal(spike.groundY, ice.floorSurfaceByTile[keyOf(spike.col,spike.row)], 'icicle impact shares walking ground');
     assert(Math.max(Math.abs(spike.col - exit[0]), Math.abs(spike.row - exit[1])) > 3, 'no icicle over the arrival');
     assert(!ice.oreRocks.some(r => r.col === spike.col && r.row === spike.row), 'no rock under an icicle');
   }
@@ -118,6 +120,7 @@ async function floorData(floor) {
   const lavaKeys = new Set(lava.lavaTiles.map(t => keyOf(t.col, t.row)));
   const floorKeys = new Set(hot.floor.map(([c, r]) => keyOf(c, r)));
   assert(lava.lavaTiles.every(t => floorKeys.has(keyOf(t.col, t.row))), 'lava lies on carved floor');
+  assert(lava.lavaTiles.every(t=>t.y===hot.floorSurfaceByTile[keyOf(t.col,t.row)]), 'lava follows authoritative floor elevations');
   assert(MPE.hazardKeepsFloorTraversable(floorKeys, lavaKeys, [hot.exitCol, hot.exitRow], MPE.maxJumpableGapTiles()), 'every dry tile is reachable with plain jumps');
   assert(!lavaKeys.has(keyOf(hot.exitCol, hot.exitRow)), 'arrival is dry');
   for (const r of hot.oreRocks) assert(!lavaKeys.has(keyOf(r.col, r.row)), 'no ore rock in lava');
@@ -141,12 +144,18 @@ async function floorData(floor) {
   assert.equal(plasm.tradition, 'kanthic');
   assert(plasm.plasmPatches.length >= 3, `plasm puddles laid (${plasm.plasmPatches.length})`);
   assert.equal(plasm.lights.length, 0, 'Kanthium adds no light pools');
+  assert(plasm.plasmPatches.flat().every(([c,r,y])=>y===oil.floorSurfaceByTile[keyOf(c,r)]), 'plasm follows authoritative floor elevations');
   const oilKeys = MPE.hazardKeys(plasm), oilFloor = new Set(oil.floor.map(([c, r]) => keyOf(c, r)));
   assert(MPE.hazardKeepsFloorTraversable(oilFloor, oilKeys, [oil.exitCol, oil.exitRow], MPE.maxJumpableGapTiles()), 'plasm never strands dry floor');
   for (const r of oil.oreRocks) assert(!oilKeys.has(keyOf(r.col, r.row)), 'no ore rock in plasm');
   for (const e of oil.mineEnemySpawns) assert(!oilKeys.has(keyOf(e.col, e.row)), 'no enemy spawns in plasm');
   for (const patch of plasm.plasmPatches) assert(patch.length >= 1 && patch.length <= 12, 'puddle sizes stay irregular but bounded');
   assert(read('docs/js/dev-random-ruin-lich-themes.js').includes('const plasmHeightFactor = PS.plasmHeightFactor;'), 'ruin plasm shares the curved shoulder');
+
+  // Replay the actual CI failure in addition to the random seed above.
+  const replay = await mine.synthesizeFloorMapData(mine.mapIdForFloor(85), { seed: 'planar-regression-1796956070715-1501646881-85' });
+  assert(replay.planarEnvironment.plasmPatches.length >= 3, `previously failing Kanthium seed recovered (${replay.mineGenerationSeed})`);
+  assert(MPE.hazardKeepsFloorTraversable(new Set(replay.floor.map(([c, r]) => keyOf(c, r))), MPE.hazardKeys(replay.planarEnvironment), [replay.exitCol, replay.exitRow], MPE.maxJumpableGapTiles()));
 
   // ── Runtime: build, hazards, dispose ────────────────────────────────────
   const player = { x: 0, y: 0, health: 100 };
