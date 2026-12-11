@@ -2259,7 +2259,8 @@
     // rendered) purely to push that real surface out past the clipped
     // region, so the doorway reads as a genuine opening. 2 physical units
     // deep at ts=1, scaled like the entrance/nest above.
-    for (const key of vestibuleTiles) {
+    const exteriorVestibule = opts.exteriorMouth === false ? new Set() : vestibuleTiles; // Closed arrivals keep the reserved space solid, with no visual-only exterior recess.
+    for (const key of exteriorVestibule) {
       const [c,r] = key.split(',').map(Number);
       claimed.delete(key); // Defensive: neither objectives nor future claim passes can take the exit locale.
       carveTileColumn(st, c, r, carveOpts);
@@ -2269,7 +2270,7 @@
     // their south side (+r, growth heads toward -z which maps to -r)
     // exactly like any other cavern boundary would — without this
     // exclusion, stitchBoundaryCaps walls that edge shut too.
-    const skipCapEdges = new Set(entranceTiles.map(([c, r]) => `${c},${r},S`));
+    const skipCapEdges = new Set(opts.exteriorMouth === false ? [] : entranceTiles.map(([c, r]) => `${c},${r},S`));
 
     // Heal any wall the organic carve thinned or erased where it bled past
     // a claimed tile's edge into an unclaimed neighbor (see this
@@ -2280,8 +2281,8 @@
     // vestibule tile from every direction a claimed tile might approach
     // it from, not just the entrance tile's own straight-ahead edge.
     const solidRim = opts.solidOuterRim ? reserveOuterRim(claimed, entranceTiles) : new Set(); // Remove the untouchable rim before healing so its collision agrees with the visible wall.
-    if (vault) carveVaultCeiling(st, new Set([...claimed, ...vestibuleTiles]), ts, vault, floorY, opts.minCell);
-    solidifyBoundaryWalls(st, claimed, Math.max(opts.brushRadius, opts.probeRadius) + opts.wallGridMargin, vestibuleTiles, ts, carveOpts);
+    if (vault) carveVaultCeiling(st, new Set([...claimed, ...exteriorVestibule]), ts, vault, floorY, opts.minCell);
+    solidifyBoundaryWalls(st, claimed, Math.max(opts.brushRadius, opts.probeRadius) + opts.wallGridMargin, exteriorVestibule, ts, carveOpts);
 
     // Drop any boundary claimed tile whose own footprint reads as mostly
     // non-floor clutter (see classifyDeformedBoundaryTiles) instead of
@@ -2312,7 +2313,7 @@
     const touched = computeTouchedTiles(st, ts, opts.cullTouchTolerance);
     for (const key of claimed) touched.add(key); // claimed tiles are always touched by construction; union defensively
     const mesh = extractMesh(st, touched, skipCapEdges, ts, claimed, floorY, opts.enforceWalkableClearance, vault ? vault.startY - 2 * st.domainHalf.y / st.N : Infinity);
-    const wallVertices = vault ? facetWalls(mesh, new Set([...claimed, ...vestibuleTiles]), ts, floorY, vault.topY, vault.startY, vault.seed, vault.roof?.heightAt) : null;
+    const wallVertices = vault ? facetWalls(mesh, new Set([...claimed, ...exteriorVestibule]), ts, floorY, vault.topY, vault.startY, vault.seed, vault.roof?.heightAt) : null;
     const wallVerticesFaceted = wallVertices ? wallVertices.size : 0;
     const roofVerticesSnapped = snapRoofToFacets(mesh, vault, Math.max(2 * st.domainHalf.x / st.N, 2 * st.domainHalf.z / st.N), wallVertices);
 
@@ -2345,7 +2346,7 @@
       claimed, entranceTiles, nestTile: [nfx, nfy], mesh, solidRim,
       vaultTallPoints: (vault?.points || []).map(p => [p.x / ts, p.z / ts]), // Tile-space vault centres (before the caller's grid shift).
       chamber: chamber ? { anchor: chamber.anchor, forward: chamber.forward, lateral: chamber.lateral, tiles: chamber.tiles } : null, // Local tile frame, like entranceTiles; tiles follow opts.chamberFootprint order.
-      vestibuleTiles: [...vestibuleTiles].map(key => key.split(',').map(Number)), // Visual-only exterior recess cells in the same local tile frame as entranceTiles.
+      vestibuleTiles: [...exteriorVestibule].map(key => key.split(',').map(Number)), // Visual-only exterior recess cells in the same local tile frame as entranceTiles.
       levels: levels.map(l => l - floorY), probeYRadius, dims,
       domainTopY: dims.y * .5 * 1.08 - floorY,
       vaultCeiling: vault ? { startY: vault.startY - floorY, topY: vault.topY - floorY, facetSize: vault.facetSize, roofVerticesSnapped, wallVerticesFaceted } : null,
