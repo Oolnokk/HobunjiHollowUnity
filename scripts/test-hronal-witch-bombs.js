@@ -266,8 +266,8 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
    'independent same-tick blasts discover props created by the previous blast');
  assert.equal(runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans-scansBeforeIndependent,2,
    'unrelated detonations do not share a potentially stale candidate snapshot');
- assert.equal(runtimeWindow.HronalWitchBombs.BLAST_RADIUS,2.4,'all Witch-bombs share the reduced blast radius');
- assert(Math.abs(runtimeWindow.HronalWitchBombs.VARIANTS.kanthic.plasm.radius-1.4)<1e-9,'Kanthic lingering plasm shrinks with its blast');
+ assert.equal(runtimeWindow.HronalWitchBombs.BLAST_RADIUS,2,'all Witch-bombs share the reduced blast radius');
+ assert(Math.abs(runtimeWindow.HronalWitchBombs.VARIANTS.kanthic.plasm.radius-1)<1e-9,'Kanthic lingering plasm shrinks with its blast');
  // Different traditions are all protected from external hits and chain blasts.
  for(const variant of ['hronal','tothal','kanthic']){
    const loose=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:10,variant});
