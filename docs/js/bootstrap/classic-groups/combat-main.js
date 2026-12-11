@@ -6,7 +6,7 @@
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
     "js/combat/combat-core.js?v=20261211witchknockback",
-    "js/combat/enemy-search-ai.js?v=20261110h608e181",
+    "js/combat/enemy-search-ai.js?v=20261211witchAudit",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261206sharedImpact1",
     "js/combat/combat-enemy-telegraph.js?v=20261208relativeHitch2",
