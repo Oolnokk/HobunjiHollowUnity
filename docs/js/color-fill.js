@@ -4,9 +4,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.ColorFill?.version) >= 9) return;
+  if (Number(window.ColorFill?.version) >= 10) return;
 
-  const VERSION = 9;
+  const VERSION = 10;
   let lastShadeFill = null; // Mobile/debug diagnostics: most recent relative-shading fill.
   const lastShadeFillByLabel = new Map(); // Used by Pixel Probe to retain named renderer passes even when later generic fills overwrite "last".
   let shadeFillSequence = 0; // Monotonic render-pass id used to distinguish a current named fill from an older one in copied diagnostics.
@@ -14,6 +14,12 @@
 
   const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
   const clampByte = value => Math.max(0, Math.min(255, Math.round(value)));
+
+  // The same luminance as relativeLuminance(), scaled to an exact integer: luma10k(r,g,b) / LUMA_UNIT === relativeLuminance(r,g,b).
+  // js/gpu-color-fill.js runs the fill in integer arithmetic from these so the GPU result is not at the mercy of float32 rounding.
+  const LUMA_WEIGHTS = Object.freeze([2126, 7152, 722]);
+  const LUMA_UNIT = 255 * 10000;
+  const AUTHORED_WHITE_MIN = 245; // isAuthoredWhite(): every channel at or above this.
 
   function relativeLuminance(r, g, b) {
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
@@ -80,7 +86,7 @@
   }
 
   function isAuthoredWhite(r, g, b) {
-    return Math.min(r, g, b) >= 245; // Excludes white and its near-white antialiasing without rejecting cream or pale colored fur.
+    return Math.min(r, g, b) >= AUTHORED_WHITE_MIN; // Excludes white and its near-white antialiasing without rejecting cream or pale colored fur.
   }
 
   // Use the brightest eligible authored source pixel by perceptual luminance
@@ -168,15 +174,22 @@
   // One flag per pixel for authored art whose coat is keyed by a source hue
   // (creature coats, Omgurku connectors). Pure so the pixel worker can build the
   // same selection without a main-thread pass over the whole sprite.
-  function sourceKeyMask(px, sourceKey) {
+  // The numeric gate behind sourceKeyMask, derived once so the CPU loop below and the GPU shader
+  // (js/gpu-color-fill.js) select exactly the same pixels from the same authored key.
+  function sourceKeyParams(sourceKey) {
     const n = parseInt(String(sourceKey.hex).slice(1), 16);
-    const keyRgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const keyHsv = rgbToHsv((n >> 16) & 255, (n >> 8) & 255, n & 255);
+    return {
+      keyHue: keyHsv.h,
+      tolerance: Number.isFinite(sourceKey.hueTolerance) ? sourceKey.hueTolerance : 20,
+      minSaturation: Math.max(0.04, keyHsv.s * (Number.isFinite(sourceKey.minSaturationRatio) ? sourceKey.minSaturationRatio : 0.45)),
+      minValue: Number.isFinite(sourceKey.minValue) ? Math.max(0, Math.min(1, sourceKey.minValue)) : 0, // Species-specific outline protection for dark pixels whose noisy hue resembles the coat.
+    };
+  }
+
+  function sourceKeyMask(px, sourceKey) {
+    const { keyHue: keyH, tolerance, minSaturation, minValue } = sourceKeyParams(sourceKey);
     const matches = new Uint8Array(px.length >> 2);
-    const keyHsv = rgbToHsv(...keyRgb);
-    const tolerance = Number.isFinite(sourceKey.hueTolerance) ? sourceKey.hueTolerance : 20;
-    const minSaturation = Math.max(0.04, keyHsv.s * (Number.isFinite(sourceKey.minSaturationRatio) ? sourceKey.minSaturationRatio : 0.45));
-    const minValue = Number.isFinite(sourceKey.minValue) ? Math.max(0, Math.min(1, sourceKey.minValue)) : 0; // Species-specific outline protection for dark pixels whose noisy hue resembles the coat.
-    const keyH = keyHsv.h;
     for (let i = 0; i < px.length; i += 4) {
       if (!px[i + 3]) continue;
       // Inlined rgbToHsv (identical arithmetic, no per-pixel object) — this loop runs over every pixel of a 1M+ pixel sprite.
@@ -246,6 +259,9 @@
   window.ColorFill = Object.freeze({
     version: VERSION,
     relativeLuminance,
+    LUMA_WEIGHTS,
+    LUMA_UNIT,
+    AUTHORED_WHITE_MIN,
     sourceValue,
     rgbToHsv,
     hsvToRgb,
@@ -253,6 +269,7 @@
     shadeFillConfig,
     createShadeReference,
     shadeFillPixels,
+    sourceKeyParams,
     sourceKeyMask,
     recordShadeFill,
     hsvValueFillPixels,
