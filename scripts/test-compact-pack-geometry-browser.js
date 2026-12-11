@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Real Chromium layout regression for the shipped Pack CSS and startup stylesheet order.
+// Real Chromium geometry of the production Pack markup and both stylesheet orders.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,73 +13,114 @@ catch (error) {
 if (!process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH && !fs.existsSync(chromium.executablePath())) {
   console.log('skip: Chromium is not installed (browser-only test)'); process.exit(0);
 }
-const root = path.resolve(__dirname, '..'); // Reads the exact CSS shipped by the game.
-const base = fs.readFileSync(path.join(root, 'docs/style.css'), 'utf8');
-const source = fs.readFileSync(path.join(root, 'docs/js/inventory-ui.js'), 'utf8');
-const start = source.indexOf('style.textContent = ' + String.fromCharCode(96)); // Extract the live injected stylesheet without starting gameplay.
+const root = path.resolve(__dirname, '..'); // Uses the current checkout, never a cached website.
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const base = read('docs/style.css');
+const theme = read('docs/gameplay-ui-theme.css');
+const source = read('docs/js/inventory-ui.js');
+const html = read('docs/index.html');
+const start = source.indexOf('style.textContent = ' + String.fromCharCode(96)); // Actual injected stylesheet; no gameplay bootstrap needed.
 const end = source.indexOf(String.fromCharCode(96) + ';', start + 21);
 assert(start >= 0 && end > start);
 const injected = source.slice(start + 'style.textContent = '.length + 1, end).replaceAll('${DEBUG_BUTTON_ID}', 'inventoryUiDebugButton');
-const ordinary = '<button class="inv-item-box"><span class="iib-icon">x</span></button>'; // Enough rows to activate the native grid scrollbar.
+const panelStart = html.indexOf('<div id="menuPanel"');
+const paneEnd = html.indexOf('</div><!-- /mpInventory -->', panelStart);
+assert(panelStart >= 0 && paneEnd > panelStart);
+const panel = html.slice(panelStart, paneEnd + '</div><!-- /mpInventory -->'.length) + '</div></div>'; // Real header, inventory controls, and detail pane.
+const ordinary = '<button class="inv-item-box"><span class="iib-icon">x</span><span class="iib-count">5★ ×99</span></button>';
 const garment = '<button class="inv-item-box pack-clothing-tile">Coat</button>';
-const nested = '<div class="clothing-nest clothing-nest-pack"><button class="inv-item-box pack-clothing-tile clothing-nest-toggle">Coats</button><div class="clothing-nest-body" hidden>' + garment.repeat(5) + '</div></div>';
+const empty = '<div class="inv-item-box empty"></div>';
+const nest = (id, children) => '<div id="' + id + '" class="clothing-nest clothing-nest-pack" data-ctrl-group><button class="inv-item-box pack-clothing-tile clothing-nest-toggle" data-ctrl-group-open>Coats</button><div class="clothing-nest-body" hidden>' + children + '</div></div>';
+const items = ordinary + garment + nest('outer', nest('inner', garment.repeat(12)) + garment.repeat(4)) + ordinary.repeat(60) + empty.repeat(4); // Two actual levels, enough rows to scroll.
 const fixtures = [
   { width:1668, height:828, col:46, row:46 },
+  { width:2560, height:1080, col:60, row:60 },
   { width:736, height:414, col:23, row:23 },
   { width:412, height:850, col:12.875, row:12.875 },
-]; // Desktop screenshot, landscape handset, and portrait handset.
+]; // Screenshot, ultrawide, handset landscape and portrait.
 const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a + ' vs ' + b);
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,args:['--no-sandbox']});
   try {
-    for (const size of fixtures) {
+    for (const size of fixtures) for (const lateBase of [true,false]) {
       const page = await browser.newPage({viewport:{width:size.width,height:size.height}});
-      // Since the startup splash creates body early, the injected head CSS may precede the base body stylesheet.
-      await page.setContent('<!doctype html><html><head><style>' + injected + '</style></head><body><style>' + base + '</style>' +
-        '<div id="menuPanel" class="open" data-ctrl-panel><div class="mp-header">Inventory</div><div class="mp-body">' +
-        '<div id="mpInventory" class="mp-pane active inv-mode-pack"><div id="invGridArea" class="inv-grid-area inv-grid-area--short"><div id="invGrid" class="inv-grid">' +
-        ordinary + garment + nested + ordinary.repeat(60) + '</div></div><div id="invInfo" class="inv-info">Details</div></div></div></div></body></html>');
-      await page.evaluate(({col,row}) => {
-        document.documentElement.style.setProperty('--col', col + 'px');
-        document.documentElement.style.setProperty('--row', row + 'px');
-      }, size);
+      // Early startup moved base CSS into body, after injected head styles in document order.
+      const sheet = css => '<style>' + css + '</style>';
+      await page.setContent('<!doctype html><html><head>' + (lateBase ? sheet(injected) : sheet(base)+sheet(theme)+sheet(injected)) + '</head><body>' +
+        (lateBase ? sheet(base)+sheet(theme) : '') + '<div id="menuBackdrop" class="open"></div>' + panel + '</body></html>');
+      await page.evaluate(({width,height,col,row,items}) => {
+        const root = document.documentElement; // The same virtual 32x18 grid used in gameplay.
+        for (const [k,v] of Object.entries({col,row,ox:(width-32*col)/2,oy:(height-18*row)/2,gw:32*col,gh:18*row})) root.style.setProperty('--'+k,v+'px');
+        document.querySelector('#menuPanel').classList.add('open');
+        const pane=document.querySelector('#mpInventory');
+        pane.classList.add('ctrl-nav-subtabs'); // Production Pack page selected via controller section navigation.
+        document.querySelector('#invGridArea').classList.add('ctrl-nav-subtab-selected');
+        document.querySelector('#invKeySection').classList.add('ctrl-nav-subtab-hidden');
+        document.querySelector('#invGrid').innerHTML=items;
+      }, {...size,items});
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#menuPanel')).transform === 'matrix(1, 0, 0, 1, 0, 0)');
       const measure = () => page.evaluate(() => {
-        const grid = document.querySelector('#invGrid'); // Read actual rendered tracks, not calculated guesses.
-        const pane = document.querySelector('#mpInventory').getBoundingClientRect();
-        const menu = document.querySelector('#menuPanel').getBoundingClientRect();
-        const info = document.querySelector('#invInfo').getBoundingClientRect();
-        const rect = node => { const r=node.getBoundingClientRect(); return [r.width,r.height]; };
-        return {menu:menu.width, pane:pane.width, right:pane.right, infoRight:info.right,
+        const grid = document.querySelector('#invGrid');
+        const area = document.querySelector('#invGridArea');
+        const rect = node => { const r=node.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}; };
+        return {menu:rect(document.querySelector('#menuPanel')), backdrop:rect(document.querySelector('#menuBackdrop')),
+          pane:rect(document.querySelector('#mpInventory')), info:rect(document.querySelector('#invInfo')), area:rect(area),
           columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-          ordinary:rect(grid.children[0]), clothing:rect(grid.children[1]),
-          toggle:rect(grid.querySelector('.clothing-nest-toggle')),
-          child:rect(grid.querySelector('.clothing-nest-body > button'))};
+          scrollHeight:area.scrollHeight, clientHeight:area.clientHeight, gridWidth:grid.scrollWidth, gridClient:grid.clientWidth,
+          ordinary:rect(grid.children[0]), clothing:rect(grid.children[1]), empty:rect(grid.lastElementChild),
+          outer:rect(grid.querySelector('#outer > button')), inner:rect(grid.querySelector('#inner > button')),
+          innerBody:rect(grid.querySelector('#inner > .clothing-nest-body')),
+          leaf:rect(grid.querySelector('#inner .clothing-nest-body > button'))};
       });
+      const validate = v => {
+        close(v.pane.right,v.info.right,'Item detail stays inside the actual pane');
+        assert(v.area.right <= v.info.left, 'Pack and detail do not overlap');
+        assert(v.area.bottom <= v.pane.bottom + 1.1, 'Scrollable Pack ends inside the pane');
+        assert(v.clientHeight > 0 && v.scrollHeight > v.clientHeight, 'Populated Pack can scroll');
+        assert(v.gridWidth <= v.gridClient + 1, 'Grid has no horizontal overflow');
+        close(v.ordinary.width,v.ordinary.height,'Ordinary slot is square');
+        assert(v.ordinary.width >= 35, 'Compact slots remain usable on mobile');
+        for (const other of [v.clothing,v.empty,v.outer]) {
+          close(v.ordinary.width,other.width,'Tile widths match');
+          close(v.ordinary.height,other.height,'Tile heights match');
+        }
+      };
       const wide = await measure();
-      close(wide.menu, Math.min(36*size.col,size.width-24), 'Fluid width wins even with base stylesheet later');
-      close(wide.right,wide.infoRight,'Item detail stays inside the real pane');
-      close(wide.ordinary[0],wide.ordinary[1],'Ordinary slot is square');
-      close(wide.ordinary[0],wide.clothing[0],'Clothing and ordinary widths match');
-      close(wide.ordinary[1],wide.clothing[1],'Clothing and ordinary heights match');
-      close(wide.ordinary[0],wide.toggle[0],'Collapsed clothing stack has same width');
-      close(wide.ordinary[1],wide.toggle[1],'Collapsed clothing stack has same height');
+      close(wide.menu.width, Math.min(36*size.col,size.width-24), 'Fluid width wins in either stylesheet order');
+      close(wide.backdrop.width,size.width,'Backdrop covers entire window width');
+      close(wide.backdrop.height,size.height,'Backdrop covers entire window height');
+      validate(wide);
       await page.evaluate(width => { document.querySelector('#menuPanel').style.width=width+'px'; }, 27*size.col);
-      const narrow = await measure(); // Simulate legacy shell or an intentional custom size overriding the fluid shell.
-      close(narrow.right,narrow.infoRight,'Detail uses actual narrow pane, not intended fluid width');
-      assert(narrow.ordinary[0] <= wide.ordinary[0]+1.1,'Narrow menu never enlarges slots');
-      if (size.width === 1668) {
-        close(narrow.ordinary[0],wide.ordinary[0],'Extra desktop width increases columns, not tile size');
-        assert(wide.columns > narrow.columns,'Extra desktop width adds more columns');
-      }
+      const narrow = await measure();
+      validate(narrow);
+      close(narrow.ordinary.width,wide.ordinary.width,'More room adds tracks, not larger tiles');
+      if (size.width >= 1668) assert(wide.columns > narrow.columns,'Extra desktop width adds more columns');
       await page.evaluate(() => {
-        const nest=document.querySelector('.clothing-nest-pack');
-        nest.classList.add('clothing-nest-open');
-        nest.querySelector('.clothing-nest-body').hidden=false;
+        for (const id of ['outer','inner']) {
+          const nest=document.getElementById(id);
+          nest.classList.add('clothing-nest-open');
+          nest.querySelector(':scope > .clothing-nest-body').hidden=false;
+        }
       });
       const open = await measure();
-      close(open.ordinary[0],open.toggle[0],'Expanded clothing stack keeps compact width');
-      close(open.ordinary[0],open.child[0],'Expanded clothing tile shares compact width');
-      close(open.ordinary[1],open.child[1],'Expanded clothing tile shares compact height');
+      validate(open);
+      for (const other of [open.inner,open.leaf]) {
+        close(open.ordinary.width,other.width,'Nested clothing tile width matches');
+        close(open.ordinary.height,other.height,'Nested clothing tile height matches');
+      }
+      assert(open.innerBody.width > open.ordinary.width*1.5, 'Second-level opened nest spans more than one tile');
+      const scrolled = await page.evaluate(() => {
+        const area=document.querySelector('#invGridArea');
+        area.scrollTop=area.scrollHeight;
+        return {top:area.scrollTop,bottom:area.getBoundingClientRect().bottom,last:document.querySelector('#invGrid').lastElementChild.getBoundingClientRect().bottom};
+      });
+      assert(scrolled.top > 0 && scrolled.last <= scrolled.bottom + 1.1,'Last row remains reachable through native scrolling');
+      await page.evaluate(() => {
+        const pane=document.querySelector('#mpInventory');
+        pane.classList.replace('inv-mode-pack','inv-mode-gear');
+        document.querySelector('#invGridArea').classList.remove('ctrl-nav-subtab-selected');
+      });
+      assert.equal(await page.locator('#invGridArea').evaluate(el=>getComputedStyle(el).display),'none','Gear still hides the Pack grid');
       await page.close();
     }
     console.log('compact Pack geometry and startup cascade passed');
