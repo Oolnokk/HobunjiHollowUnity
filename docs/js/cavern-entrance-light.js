@@ -164,6 +164,15 @@
     const mote = glow.points.parent; // The emitter anchor is the scene-owned daylight source and visibility handle.
     mote.name = 'CavernExteriorDaylight';
     mote.userData.cavernExteriorDaylight = true;
+    // Three sprites share a quad by default; interior teardown disposes every
+    // geometry it traverses, so these sprites need scene-owned geometry.
+    for (const sprite of mote.children) sprite.geometry = sprite.geometry.clone();
+    // Scene.clear() also dispatches removed. Release private resources,
+    // never the shared Lich-heart radial texture.
+    mote.addEventListener('removed', () => {
+      for (const sprite of mote.children) sprite.geometry.dispose();
+      glow.dispose();
+    });
     if (facade && !oldFacade) scene.add(facade);
     runtime.registerCavernEntrance(scene,mote,Number(light.radiusTiles)||RADIUS_TILES,radius,mote.children);
     scene.userData.cavernExitLocale = { localeId:'locale_cavern_exit',footprint:plan.footprint,
