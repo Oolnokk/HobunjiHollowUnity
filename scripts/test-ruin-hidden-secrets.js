@@ -101,12 +101,25 @@ global.PuzzleCavePlateArt={decorate:(_THREE,plate,settings)=>{
 }};
 global.addEventListener=(_type,callback)=>{melodyListener=callback;};
 global.removeEventListener=(_type,callback)=>{if(melodyListener===callback)melodyListener=null;};
-const rigUpdates=[]; // Each baby must receive the actual rig's folded-wing hatchling pose, not render as an adult flyer.
-global.DevRandomRuinInteractions={activeCamera:()=>({getWorldPosition(){}})};
-global.SkeeriRuins={paletteFor:theme=>({theme}),createRig:async()=>({root:new Group(),update:(_camera,pose)=>rigUpdates.push(pose),dispose(){this.disposed=true;}})};
+const sleepMounts=[]; // Track shared sleep controller delegation, not the removed flying-rig animation.
+global.SkeeriRuins={paletteFor:theme=>({theme})};
+global.SkeeriLivestockRegistration={genotypeForNestBaby:pickup=>pickup.palette};
 const controls=new Set();
 const externalNests=new Set(); // The shared hold API registers/disposes with the room.
-global.DenNestSystem={registerExternalNest(nest){externalNests.add(nest);return()=>externalNests.delete(nest);}};
+global.DenNestSystem={
+ compactNestScale:.48,
+ registerExternalNest(nest){externalNests.add(nest);return()=>externalNests.delete(nest);},
+ mountExternalSleepingBabies(nest,parent,placements,genes){
+   sleepMounts.push({nest,placements,genes:genes()});
+   for(const placement of placements){
+     const root=new Group();root.position.set(...placement.position);parent.add(root);
+     nest.records.push({id:placement.id,root,alphaReady:true});
+   }
+   nest.loaded=nest.records.length;
+   return {tick(){},remove(record){record.root.parent?.remove(record.root);record.disposed=true;},
+     dispose(){for(const record of nest.records){record.root.parent?.remove(record.root);record.disposed=true;}nest.loaded=0;}};
+ }
+};
 const forcedRoom={...room,id:'guaranteed-small-room',w:9,d:11};
 assert.equal(api.planForRoom(forcedRoom,0,'kanthic'),null);
 for(let seed=0;seed<100;seed++){
@@ -374,18 +387,24 @@ assert(materialSpecs.some(spec=>spec.materialFillMode==='always'&&spec.materialF
   'accent fittings recolor the PNG itself rather than being flat bronze rectangles');
 assert(materialSpecs.some(spec=>spec.materialFillMode==='never'),
   'structural masonry retains the original unfilled carved stone texture');
-// Wait for the same asynchronous flying-rig creation used by real game assets before inspecting its pose.
+// Check delegation and the actual placement of the compact sleeping brood.
 const seed=found.babies,brood=api.create({room,seed,theme:'kanthic',parent:new Group(),THREE,
   getPlayerY:()=>12,getPlayerPosition:()=>({x:43,z:53}),
   addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)});
 Promise.resolve().then(()=>Promise.resolve()).then(()=>{
-  assert.equal(brood.nest.loaded,brood.babies,'all hatchling rigs resolve into their grounded plinth');
+  assert.equal(brood.nest.loaded,brood.babies,'all sleeping babies resolve into their grounded plinth');
   assert.equal(brood.nest.records.length,brood.babies,'one visible record per live baby');
   assert.equal(brood.nest.shelf.position.y,room.y+1.1,'the physical nest pedestal is built up from ground level');
   brood.tick(.05);
-  assert(rigUpdates.length>=brood.babies&&rigUpdates.every(pose=>pose==='hatchling'),
-    'every flying animal rig must explicitly enter hatchling pose with the actual camera');
+  const mounted=sleepMounts.find(entry=>entry.nest===brood.nest);
+  assert(mounted,'brood delegates to shared sleeping baby controller');
+  assert.equal(mounted.genes,brood.nest.palette);
+  assert.equal(brood.nest.mesh.scale.y,.48,'one-tile nest scale');
+  assert(mounted.placements.every(p=>p.sizeMultiplier===.48/.67),'babies shrink proportionally');
+  assert(mounted.placements.every(p=>Math.abs(p.position[1]-(room.y+2.2+.12*(.48/.67)))<1e-9),'babies sit above the shelf');
+  const records=brood.nest.records.slice();
   brood.dispose();
+  assert(records.every(r=>r.disposed&&!r.root.parent),'room unload releases sleeping avatars');
   assert.equal(controls.size,0);
   assert.equal(global.DynamicSurfaces.ids.size,0);
   console.log('Hidden ruin secrets: deterministic generation, reachable switches, folded Skeeri, and cleanup PASS');

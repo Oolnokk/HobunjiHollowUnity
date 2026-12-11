@@ -454,6 +454,17 @@
   function genotypeCacheSnapshot() {
     return [...genotypeCache.values()].map(entry=>({key:entry.key,refs:entry.refs,textures:!!entry.textures}));
   }
+  // Sleeping nest babies use the shared livestock frame selection but retain
+  // the native two-pigment brood artwork instead of the adult flying rig.
+  async function composeNestSleepFrame(palette, frame) {
+    if (!palette || !['body','pattern','eyes'].every(key => /^#[0-9a-f]{6}$/i.test(palette[key] || '')))
+      throw new Error('Missing Skeeri brood palette');
+    const assets = await loadRig();
+    const poses = isNatural(palette) ? assets.naturalPoses : assets.poses;
+    const canvas = bakePose(frame === 'run1' || frame === 'run2' ? poses.flying : poses.perched, palette);
+    if (!isNatural(palette)) paintEyeGlow(canvas, palette.eyes);
+    return canvas;
+  }
   async function createRig(actor=null) {return buildRig(actor,await loadRig());}
   function createReadyRig(actor=null) {return rigAssets?buildRig(actor,rigAssets):null;} // No new mask processing or network work on the render path.
   function currentPlayer() {
@@ -1099,7 +1110,7 @@
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette,
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
-  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,EYES,loadEyeLayers,prepareEyeLayers,loadPerchSpline,register,init,prewarm,createRig,createReadyRig,mount,update,
+  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,EYES,loadEyeLayers,prepareEyeLayers,loadPerchSpline,register,init,prewarm,createRig,composeNestSleepFrame,createReadyRig,mount,update,
     activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,mountFlock,flockPalettes,alertFlock,NATURAL,isNatural,flightLandingY,genotypeKey,genotypeCacheSnapshot,
     get active(){return owner;},get flock(){return mineFlock;}});
 })();
