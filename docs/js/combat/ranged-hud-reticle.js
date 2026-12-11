@@ -30,6 +30,14 @@
     const itemKey = equippedRangedKey();
     if (!itemKey || window.AdventuringTools?.isHoldingTorch?.()) return false; // Ignore a stale combat-switch indicator while the torch is equipped.
 
+    // Read the same live equipment state as the melee sight; mounted movement,
+    // jumps and other early returns can leave the switch button's CSS stale.
+    const deps = window.Combat?.deps; // Combat owns the drawn/stowed and selected-tool getters.
+    const heldMode = deps?.getHeldMode?.();
+    const activeTool = deps?.getActiveTool?.();
+    if (heldMode || activeTool) return heldMode === 'tool' && activeTool === 'ranged';
+
+    // Compatibility fallback for initialization before Combat supplies its getters.
     const switchButton = document.getElementById('btnWeaponSwitch');
     const combatWeaponOut = !!switchButton?.classList.contains('active');
     const rangedIsCurrentCombatTool = switchButton?.getAttribute('aria-label') === 'Switch to melee weapon';
@@ -143,7 +151,7 @@
       opacity: RETICLE_OPACITY,
       sizePx: [RETICLE_WIDTH_PX, RETICLE_HEIGHT_PX],
       centeredOn: '#canvasWrap',
-      latestChange: 'Held torch throws share the ranged reticle and its hit prediction; all existing visibility suppression remains.',
+      latestChange: 'Ranged sight follows live drawn equipment instead of stale switch-button UI; torch aim and hit colors are unchanged.',
     }),
   };
 
