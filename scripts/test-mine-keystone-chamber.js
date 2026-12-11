@@ -87,7 +87,15 @@ assert.equal(K.facingDegrees([-1, 0]), 90);
   mine.init({ save() {}, inventory: {} });
   mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [], unlockedMineTier: 2 });
   const started = Date.now();
-  const map = await mine.synthesizeFloorMapData(mine.mapIdForFloor(10));
+  // Replay a known real carve instead of a wall-clock-dependent random layout.
+  const seed = 'keystone-chamber-regression';
+  const generator = ctx.CavernGenerator, realGenerate = generator.generateCavernFloor;
+  let realFloor;
+  generator.generateCavernFloor = (...args) => (realFloor = realGenerate(...args));
+  const map = await mine.synthesizeFloorMapData(mine.mapIdForFloor(10), { seed });
+  generator.generateCavernFloor = realGenerate;
+  assert(realFloor, 'real sculptor was called');
+  assert(map.mineKeystoneChamber, 'floor 10 must contain a progression chamber; seed=' + map.mineGenerationSeed);
   const elapsed = Date.now() - started;
   const info = map.mineKeystoneChamber;
   assert.equal(info.carved, true, 'the chamber was reserved inside the carve, not set against an arbitrary wall');
@@ -122,6 +130,21 @@ assert.equal(K.facingDegrees([-1, 0]), 90);
   const chamberSet = new Set(chamberTiles);
   for (const e of [...map.oreRocks, ...map.mineEnemySpawns]) assert(!chamberSet.has(`${e.col},${e.row}`), 'no rock or enemy inside the chamber');
   assert.equal(map.mineCanDescend, false);
+
+  // Force a missing chamber on the first attempt, then reuse the proven real
+  // carve to exercise the runtime retry and accepted-candidate selection.
+  const attempts = [];
+  generator.generateCavernFloor = (layoutSeed, options) => {
+    attempts.push(layoutSeed);
+    assert.equal(options.exteriorMouth, false);
+    return attempts.length === 1 ? { ...realFloor, floor: [[realFloor.exitCol, realFloor.exitRow]], chamber: null } : realFloor;
+  };
+  const recovered = await mine.synthesizeFloorMapData(mine.mapIdForFloor(10), { seed: 'keystone-recovery-regression' });
+  generator.generateCavernFloor = realGenerate;
+  assert.deepEqual(attempts, ['keystone-recovery-regression_layout', 'keystone-recovery-regression_retry_1_layout']);
+  assert.equal(recovered.mineGenerationAttempt, 2);
+  assert.equal(recovered.mineKeystoneChamber?.carved, true);
+  assert.equal(recovered.mineGenerationIssues.length, 0);
 
   // ── Decoration (stubbed scene graph; real rendering is checked headless) ──
   const decalCalls = [];

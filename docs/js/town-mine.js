@@ -377,11 +377,18 @@
     const mixedFloor = floorNumber >= 11 && floorNumber <= 90 && typeof window.MineSkeeriFlock?.plan === 'function'; // The real mixed encounter generator needs a usable layout.
     const tothiumFloor = window.UndergroundEnvironment?.mineTraditionForFloor?.(floorNumber) === 'tothal'
       && typeof window.MinePlanarEnvironment?.plan === 'function'; // Recover missing icicle layouts independently of flock availability.
+    const requiresCarvedChamber = isBoundaryFloor(floorNumber) && typeof window.MineKeystoneChamber?.place === 'function' && typeof window.MineKeystoneChamber?.footprint === 'function'; // Boundary floors must not silently accept an uncarved or missing progression room.
+    const maxAttempts = mixedFloor || tothiumFloor || requiresCarvedChamber ? 3 : 1; // Retry only deficient layouts, including floor 10.
     let chosen = null; // Retain the least deficient candidate if every bounded retry fails.
-    for (let attempt = 0; attempt < (mixedFloor || tothiumFloor ? 3 : 1); attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const seed = attempt ? `${visitSeed}_retry_${attempt}` : visitSeed; // Independent deterministic layout/content streams for each attempt.
       const candidate = buildFloorAttempt(mapId, floorNumber, config, seed);
       const issues = mixedFloor ? encounterPlacementIssues(candidate.data, floorNumber) : [];
+      if (requiresCarvedChamber) {
+        const chamber = candidate.data.mineKeystoneChamber; // Prefer a real carved room to the legacy furniture-only fallback.
+        const issue = !chamber ? 'missing keystone chamber' : !chamber.carved ? 'uncarved keystone chamber' : null;
+        if (issue && !issues.includes(issue)) issues.push(issue);
+      }
       if (tothiumFloor) {
         const count = candidate.data.planarEnvironment?.icicles?.length || 0; // Actual legal roof anchors, not attempted placements.
         if (count < MIN_TOTHIUM_ICICLES) issues.push(`icicles ${count}/${MIN_TOTHIUM_ICICLES}`);
@@ -395,7 +402,7 @@
       window.__farmLog?.(`[mine-generation] ${seed}: ${issues.join('; ')}`, 'warn');
     }
     const data = chosen.data; // Only the accepted layout may mutate persistent camp or BGM state.
-    if (data.mineGenerationIssues.length) window.__farmLog?.(`[mine-generation] exhausted 3 attempts for ${visitSeed}; selected ${data.mineGenerationSeed}: ${data.mineGenerationIssues.join('; ')}`, 'warn', 'mine');
+    if (data.mineGenerationIssues.length) window.__farmLog?.(`[mine-generation] exhausted ${maxAttempts} attempts for ${visitSeed}; selected ${data.mineGenerationSeed}: ${data.mineGenerationIssues.join('; ')}`, 'warn', 'mine');
     else if (data.mineGenerationAttempt > 1) window.__farmLog?.(`[mine-generation] recovered ${visitSeed} on attempt ${data.mineGenerationAttempt} (${data.mineGenerationSeed})`, 'info', 'mine');
     window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, chosen.safePlacementFloor);
     if (data.mineEnemySpawns.some(spawn => spawn.kind.startsWith('ghoul'))) ghoulBgmFloorIds.add(mapId);
@@ -407,6 +414,7 @@
     // On exhaustion, progression and the presence of an actual encounter outweigh the number of cosmetic/layout defects.
     const rank = data => [
       Number(data.mineGenerationIssues.includes('missing keystone chamber') || data.mineGenerationIssues.includes('no descent sources')),
+      Number(data.mineGenerationIssues.includes('uncarved keystone chamber')),
       Number(data.mineEnemySpawns.length === 0),
       data.mineGenerationIssues.length,
       Math.max(0, data.mineEncounterMix.humanoids - data.mineEnemySpawns.length),
@@ -438,7 +446,7 @@
 
   function buildFloorAttempt(mapId, floorNumber, config, visitSeed) {
     const chamberFootprint = isBoundaryFloor(floorNumber) ? window.MineKeystoneChamber?.footprint?.() : null; // Floors 10..90 reserve the keystone chamber before sculpting.
-    const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, ...caveHeightOptionsForFloor(floorNumber), ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
+    const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, exteriorMouth: false, ...caveHeightOptionsForFloor(floorNumber), ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
     const rng = seededRng(`${visitSeed}_content`);
     const tier = tierForFloor(floorNumber); // Used to select ore identity and enemy progression in ten-floor bands.
     const excluded = new Set(generated.exitTiles.map(([col, row]) => `${col},${row}`)); // Used to keep the entrance clear of rocks and enemies.

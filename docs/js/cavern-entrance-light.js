@@ -78,7 +78,7 @@
       if (t >= max) rightLimit = Math.min(rightLimit,t);
     }
     const minT = Math.max(min - SECTION_MARGIN,leftLimit), maxT = Math.min(max + SECTION_MARGIN,rightLimit); // Search only the rock between neighboring playable tiles.
-    const indexCount = carved?.shellIndexCount ?? indices?.length ?? 0; // Size from real carved rock, not artificial seam returns.
+    const indexCount = carved?.shellIndexCount ?? indices?.length ?? 0; // Size from the original sculpted rock.
     const positionCount = carved?.shellPositionCount ?? positions.length; // Same bound for the vertex-only compatibility path.
     const include = (tangent, rawY) => {
       if (!Number.isFinite(tangent) || !Number.isFinite(rawY)) return;
@@ -126,7 +126,7 @@
     const minZ=Math.min(...cells.map(t=>t[1])), maxZ=Math.max(...cells.map(t=>t[1]))+1;
     const x=(minX+maxX)/2, z=(minZ+maxZ)/2; // Center of the actual authored exit footprint.
     return { x,z,floor,yaw,footprint:cells,width:dx?maxZ-minZ:maxX-minX,
-      depth:dx?maxX-minX:maxZ-minZ,height:bounds.height,
+      depth:dx?maxX-minX:maxZ-minZ,height:bounds.height, facadeWidth: Math.max(dx?maxZ-minZ:maxX-minX,bounds.width + 2*Math.abs(dx ? bounds.z-z : bounds.x-x)), // Used to scale the GLB to the sampled rock opening, not just the tile count.
       frontX:dx?edge+dx*.06:x, frontZ:dz?edge+dz*.06:z };
   }
 

@@ -40,6 +40,8 @@ assert(!('chamberVaultSlot' in mine.caveHeightOptionsForFloor(11)), 'ordinary fl
 const key = gen.__test.cavernFloorCacheKey;
 assert.equal(key('s', { fast: true }), key('s', { fast: true, heightScale: 1, vaultCount: 0 }));
 assert(!/:x/.test(key('s', { fast: true })), 'baseline caves keep their old cache key');
+assert.notEqual(key('s', { fast: true }), key('s', { fast: true, exteriorMouth: false }), 'closed arrivals cannot reuse exterior cave meshes');
+assert.equal(key('s', {}), key('s', { exteriorMouth: true }), 'explicit exterior mode preserves default cache identity');
 assert.notEqual(key('s', { heightScale: 2 }), key('s', { heightScale: 2.1 }), 'height changes the carve identity');
 assert.notEqual(key('s', { chamberFootprint: K.footprint(), heightScale: 1.2, vaultBoost: 1.8, chamberVaultSlot: [12, 0] }),
   key('s', { chamberFootprint: K.footprint(), heightScale: 1.2 }), 'chamber vault changes the carve identity');
@@ -66,11 +68,27 @@ const median = values => { const s = values.filter(Number.isFinite).sort((a, b) 
 function carve(floor, seed) {
   const fp = mine.isBoundaryFloor(floor) ? K.footprint() : null;
   const started = performance.now();
-  const g = gen.generateCavernFloor(`headroom-${seed}-${floor}`, { fast: true, cache: false, ...mine.caveHeightOptionsForFloor(floor), ...(fp ? { chamberFootprint: fp } : {}) });
+  const g = gen.generateCavernFloor(`headroom-${seed}-${floor}`, { fast: true, cache: false, exteriorMouth: false, ...mine.caveHeightOptionsForFloor(floor), ...(fp ? { chamberFootprint: fp } : {}) });
   return { g, ms: performance.now() - started, roof: median(g.floor.filter((_, i) => i % 5 === 0).map(([c, r]) => roofAt(g.mesh, c + .5, r + .5))) };
+}
+// Confirm the former outdoor opening is physically closed at eye level.
+function arrivalWallHit(g) {
+  const P=g.mesh.positions, I=g.mesh.indices, x=g.exitCol+.5, y=1;
+  for(let i=0;i<I.length;i+=3){
+    const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
+    const den=(P[b+1]-P[c+1])*(P[a]-P[c])+(P[c]-P[b])*(P[a+1]-P[c+1]);
+    if(Math.abs(den)<1e-9)continue;
+    const u=((P[b+1]-P[c+1])*(x-P[c])+(P[c]-P[b])*(y-P[c+1]))/den;
+    const v=((P[c+1]-P[a+1])*(x-P[c])+(P[a]-P[c])*(y-P[c+1]))/den,w=1-u-v;
+    if(Math.min(u,v,w)>=-1e-7 && u*P[a+2]+v*P[b+2]+w*P[c+2]>g.exitRow+.5) return true;
+  }
+  return false;
 }
 const f1 = carve(1, 'a'), f61 = carve(61, 'a'), f10 = carve(10, 'a');
 for (const [name, run] of Object.entries({ f1, f61, f10 })) {
+  assert.equal(run.g.mesh.exteriorMouth, undefined, `${name}: no exterior mouth or appended return panels`);
+  assert(run.g.floor.some(([c, r]) => c === run.g.exitCol && r === run.g.exitRow), `${name}: arrival stays walkable`);
+  assert(arrivalWallHit(run.g), `${name}: actual rock closes the former exterior opening`);
   assert(run.g.floor.length > 250, `${name}: taller sculpts keep a full-size cave (${run.g.floor.length} tiles)`);
   assert(run.ms < 20000, `${name}: Mine Fast carve stays bounded (${Math.round(run.ms)}ms)`);
 }
