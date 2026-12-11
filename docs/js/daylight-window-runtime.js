@@ -211,9 +211,9 @@
     return source && rootOf(source.mesh) === scene ? source : null;
   }
 
-  function registerCavernEntrance(scene, mesh, radiusTiles, paneGlowRadius) {
+  function registerCavernEntrance(scene, mesh, radiusTiles, paneGlowRadius, tintTargets = []) {
     if (!scene?.isScene || !mesh || rootOf(mesh) !== scene) return null;
-    const source = { mesh, radiusTiles, paneGlowRadius, strength: 1, surfaceId: 'cavern-mouth', furnitureKey: null }; // Same descriptor consumed by the window mask renderer.
+    const source = { mesh, radiusTiles, paneGlowRadius, tintTargets, strength: 1, surfaceId: 'cavern-mouth', furnitureKey: null }; // Same descriptor consumed by the window mask renderer.
     cavernSources.set(scene, source);
     updatePaneTint(currentOutdoorLighting(), scene);
     return source;
@@ -246,6 +246,7 @@
     if (peak > 0.0001 && peak < PANE_MIN_PEAK) tint.multiplyScalar(PANE_MIN_PEAK / peak); // Night keeps the sky's hue but stays a visible moonlit glow.
     const mouth = getCavernEntrance(activeScene); // One scene-local aperture, updated by the existing 220ms pane scheduler.
     if (mouth?.mesh.material?.color) mouth.mesh.material.color.copy(tint);
+    for (const sprite of mouth?.tintTargets || []) sprite.material?.color?.copy(tint); // Tint both stationary glow layers on the existing scheduler.
     for (const source of registeredSources) {
       const material = source.mesh?.material; // Each pane owns a material so opacity/debug can vary independently later.
       if (material?.color) { material.color.copy(tint); if(source.glassTint)material.color.multiply(source.glassTint); } // color is a uniform; needsUpdate would only force a needless program re-check every tick.
