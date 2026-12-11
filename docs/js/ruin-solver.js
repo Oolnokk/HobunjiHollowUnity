@@ -274,7 +274,7 @@
     }
     if (!valid.length) return { ok: false, goal, rejected, reason: rejected[0]?.reason || 'no valid layout' };
     valid.sort((a, b) => b.score - a.score);
-    const top = valid.slice(0, Math.max(1, Math.min(3, valid.length)));
+    const top = valid.filter(v => v.score >= valid[0].score - 0.5).slice(0,3); // Seeded variation among close contenders, never a substantially inferior rule.
     const pick = top[Math.floor(shared.rng() * top.length)];
     return { ok: true, goal, plan: toPlan(pick), alternatives: valid.map(v => ({ rule: v.rule, score: +v.score.toFixed(3) })), rejected };
   }
