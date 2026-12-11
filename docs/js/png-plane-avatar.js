@@ -1688,7 +1688,8 @@
     frontMesh.userData.hobunjiPlaneFace = 'front'; // Identifies the source-facing card after head-rig replacement.
     backMesh.userData.hobunjiPlaneFace = 'back'; // Identifies the reverse-facing card after head-rig replacement.
     // onBeforeRender fires on every render call of the frame for both planes: keep it allocation-free (scratch objects, no array copy, in-place debug record).
-    const shoulderYawScratch = {
+    let shoulderYawBag = null; // Built on the first render call so models that never become shoulder pets (and minimal THREE stubs) allocate nothing.
+    const shoulderYawScratch = () => shoulderYawBag ||= {
       parentWorld: new THREE.Quaternion(), desiredWorld: new THREE.Quaternion(), basis: new THREE.Matrix4(), worldQ: new THREE.Quaternion(),
       x: new THREE.Vector3(), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(),
       debug: { time: 0, pngRot: 0, parentWorldQuaternion: [0, 0, 0, 1], desiredWorldQuaternion: [0, 0, 0, 1], localQuaternion: [0, 0, 0, 1], worldQuaternion: [0, 0, 0, 1], worldUp: [0, 0, 0], worldNormal: [0, 0, 0] },
@@ -1717,7 +1718,7 @@
         }
         return;
       }
-      const sc = shoulderYawScratch, parentWorld = plane.parent.getWorldQuaternion(sc.parentWorld); // World rotation inherited by this plane's parent.
+      const sc = shoulderYawScratch(), parentWorld = plane.parent.getWorldQuaternion(sc.parentWorld); // World rotation inherited by this plane's parent.
       const faceYaw = plane.userData.hobunjiPlaneFace === 'front' ? Math.PI / 2 : -Math.PI / 2;
       const worldYaw = owner.pngRot + faceYaw;
       // Build the desired world orientation from explicit orthogonal axes:
