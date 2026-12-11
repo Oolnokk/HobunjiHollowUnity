@@ -38,6 +38,7 @@ const BROWSER = new Set([
   'test-selection-arc-browser.js', // Runs after Chromium installation; not part of the fast Node regression suite.
   'test-farmwork-controller-browser.js', // Real-browser Farmwork controller and stepper test.
   'test-controller-mastery-inventory-browser.js', // Runs in the existing Chromium workflow step.
+  'test-compact-pack-geometry-browser.js', // Real CSS geometry; selected by the browser regression workflow.
   'test-interior-editor-exit-browser.js', // Runs after Chromium installation in regression-suite.yml.
   'test-modular-editor-ui-browser.js', // Real touch controls and same-browser Kylie draft recovery after Chromium is installed.
   'test-foundry-forge-button-browser.js', // Actual small mobile viewport and touch forge; run after Chromium installation.
