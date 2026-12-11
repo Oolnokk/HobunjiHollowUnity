@@ -1959,7 +1959,7 @@
         return { kind: 'cover', t: coverHit.t, coverHit };
       }
       if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
+        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}}); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
         playProjectileImpactSfx(p,shatterHit.t);
         return {kind:'actor',t:shatterHit.t,shattercask:true};
       }
@@ -2013,7 +2013,7 @@
       return { kind: 'cover', t: coverHit.t, coverHit };
     }
     if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-      window.Shattercasks.hitProjectile(shatterHit, false, p.owner);
+      window.Shattercasks.hitProjectile(shatterHit, false, p.owner, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}});
       playProjectileImpactSfx(p,shatterHit.t);
       return {kind:'actor',t:shatterHit.t,shattercask:true};
     }
