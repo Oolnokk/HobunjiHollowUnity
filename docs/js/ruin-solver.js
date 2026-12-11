@@ -28,7 +28,7 @@
   'use strict';
 
   // ---------------------------------------------------------------- constants shared with the game
-  const BOMB = Object.freeze({ blastRadius: 2, restHeight: 0.45, fuseSeconds: 10 }); // HronalWitchBombs
+  const BOMB = Object.freeze({ blastRadius: 2.4, restHeight: 0.45, fuseSeconds: 10 }); // HronalWitchBombs
   const PILLAR = Object.freeze({ length: 4.18, margin: 0.5 });                           // the pillar bridge piece
   const ROPE = Object.freeze({ lengths: [2.1, 2.4, 3.0], gripHeight: 0.865, standOff: 1.1 });
   const ENEMY = Object.freeze({ speed: 2.0, demolitionistSpeed: 4.5 });                                           // tiles/s, a Minion's chase pace
