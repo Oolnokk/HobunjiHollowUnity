@@ -207,7 +207,7 @@
     const chamber = Array.isArray(generationOptions.chamberFootprint) && generationOptions.chamberFootprint.length ? ':chamber' + generationOptions.chamberFootprint.length : ''; // A reserved chamber changes the carve.
     const height = mazeHeightOptions(generationOptions); // Mine depth headroom and local vaults change the carve.
     const tall = height.scale !== 1 || height.boost !== 1 ? `:x${height.scale}:v${height.vaults}:b${height.boost}${height.chamberVault ? ':cv' : ''}` : '';
-    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}${chamber}${tall}:h${shape.base}`;
+    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}${chamber}${tall}${generationOptions.exteriorMouth === false ? ':closed-mouth' : ''}:h${shape.base}`;
   }
 
   function cavernFloorWorker() {
@@ -400,6 +400,7 @@
     const heightOptions = height.boost !== 1 ? { mazeVaultCount: height.vaults, vaultMinHeightFrac: 1 / height.boost, vaultTallRadius: [1.2, 3.6], // Sculpt units (tiles are 0.5).
       ...(height.chamberVault ? { vaultDeferredPoints: true, chamberVaultSlot: generationOptions.chamberVaultSlot } : {}) } : {};
     const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base * height.scale * height.boost, seedText), solidOuterRim: true,
+      exteriorMouth: generationOptions.exteriorMouth !== false, // Mines need an enclosed arrival, not an outdoor opening.
       ...heightOptions, ...(chamberFootprint ? { chamberFootprint } : {}) }, rng);
 
     // Shift every tile coordinate (and the mesh's X/Z) from the sculptor's
@@ -452,6 +453,7 @@
       }, (nestCandidates.length ? nestCandidates : floor)[0]); // Used to keep the den objective in the retained entrance component if malformed sculpt output ever isolates its original nest.
     }
 
+    const shell = { positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }; // Shared sculpted shell; only outdoor caves need appended mouth returns.
     const floorResult = {
       floor, cols, rows, outerRimTiles,
       exitCol, exitRow,
@@ -462,7 +464,7 @@
       ceilingHeightScale: height.scale, // Diagnostics: baseline headroom multiplier this floor was carved with.
       vaultTiles: (result.vaultTallPoints || []).map(([x, y]) => [Math.floor(x + shiftX), Math.floor(y + shiftY)]),
       chamber: result.chamber ? { ...result.chamber, anchor: [result.chamber.anchor[0] + shiftX, result.chamber.anchor[1] + shiftY], tiles: result.chamber.tiles.map(([x, y]) => [x + shiftX, y + shiftY]) } : null, // Grid-space chamber frame; tiles follow chamberFootprint order.
-      mesh: sealExteriorMouth({ positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }, exitTiles,
+      mesh: generationOptions.exteriorMouth === false ? shell : sealExteriorMouth(shell, exitTiles,
         (result.vestibuleTiles || []).map(([c,r]) => [c+shiftX,r+shiftY]), floor, 'south', spawnTile),
     };
     if (useCache) _cavernFloorCache.set(cacheKey, floorResult);
