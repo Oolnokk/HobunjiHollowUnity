@@ -833,6 +833,7 @@
       lungePx: Math.max(0, Number(options.lungePx) || 0),
       yaw: Number.isFinite(Number(options.yaw)) ? Number(options.yaw) : null,
       source: String(options.source || 'melee'),
+      burdenKnockbackMultiplier: Math.max(0,Number(options.burdenKnockbackMultiplier??1)||0), // Target-independent technique multiplier for loose Burden impacts.
     });
   }
 
