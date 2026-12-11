@@ -4,7 +4,7 @@
   "name": "Cavern Exterior Exit",
   "category": "cavern_exit",
   "singleton": false,
-  "description": "Runtime-bound to the carved exterior vestibule of a procedural or authored cavern. The wilderness cave arch faces inward; its rear is embedded in the shell. A daylight orb occupies the vestibule center. No tiles or collision are stamped.",
+  "description": "Runtime-bound to the carved exterior vestibule of a procedural or authored cavern. The wilderness cave arch uses the standard full-size animal den dimensions and faces inward. A stationary radial daylight mote occupies the vestibule center. No tiles or collision are stamped.",
   "tags": [
     "cave",
     "runtime-bound"
@@ -25,9 +25,6 @@
       "rot": 0,
       "visual": {
         "surface": "cliff",
-        "scaleX": 2.4,
-        "scaleY": 2,
-        "scaleZ": 1.8,
         "sink": 0.08
       }
     }
@@ -46,7 +43,7 @@
   },
   "meta": {
     "cavernExit": {
-      "version": 1,
+      "version": 2,
       "light": {
         "radiusScale": 0.9,
         "height": 1.15,
