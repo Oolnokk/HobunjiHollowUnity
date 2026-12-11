@@ -102,7 +102,8 @@ async function main(){
       const denLocale=await features.loadAnimalDenEntranceLocale();
       const den=denLocale.objects.find(o=>o.key==='cave_small');
       const box=facade.geometry.boundingBox;
-      const expected=features.denFacadeScale(den.w,den.h,Math.max(box.max.x-box.min.x,box.max.z-box.min.z),den.visual);
+      const density=window.WildernessMapGenerator.generationTileScale;
+      const expected=features.denFacadeScale(den.w*density,den.h*density,Math.max(box.max.x-box.min.x,box.max.z-box.min.z),den.visual);
       if(facade.scale.toArray().some((v,i)=>Math.abs(v-expected[i])>1e-8))throw Error('Exit GLB is not standard den size');
       if(await buildMouth(caveScene)!==mouth)throw Error('Cave mouth idempotence failed');
       if(daylight.getActiveSources(caveScene).length!==1||daylight.getActiveSources(otherCave)[0]?.mesh!==otherMouth)
@@ -116,11 +117,17 @@ async function main(){
       mouth.visible=false;
       if(daylight.getActiveSources(caveScene).length)throw Error('Hidden cave mouth still emits light');
       mouth.visible=true;
+      const spriteMaterials=mouth.children.map(s=>s.material),spriteGeometries=mouth.children.map(s=>s.geometry);
+      let disposedMaterials=0,disposedGeometries=0;
+      spriteMaterials.forEach(m=>m.addEventListener('dispose',()=>disposedMaterials++));
+      spriteGeometries.forEach(g=>g.addEventListener('dispose',()=>disposedGeometries++));
+      if(spriteGeometries.some(g=>otherMouth.children.some(s=>s.geometry===g)))throw Error('Cave sprites share disposable geometry across scenes');
       caveScene.remove(mouth);
+      if(disposedMaterials!==2||disposedGeometries!==2)throw Error('Detached mote did not release scene-owned GPU resources');
       if(daylight.getActiveSources(caveScene).length||daylight.getCavernEntrance(caveScene))throw Error('Removed cave mouth still emits light');
       const rebuiltMouth=await buildMouth(caveScene);
       if(rebuiltMouth===mouth||daylight.getActiveSources(caveScene)[0]?.mesh!==rebuiltMouth)throw Error('Cave mouth failed to rebuild after removal');
-      for(const mote of [mouth,otherMouth,rebuiltMouth]){mote.parent?.remove(mote);for(const sprite of mote.children)sprite.material.dispose();}
+      for(const mote of [otherMouth,rebuiltMouth])mote.parent?.remove(mote);
       // Measure the actual authored cup/altar geometry against the real carved room.
       const colorLocale=await window.CavernGenerator.loadLocaleCavernDefinition('map_i_color_pools');
       const colorMap=window.CavernGenerator.synthesizeLocaleCavernMapData(colorLocale);
