@@ -650,7 +650,8 @@
     const box = template.geometry.boundingBox;
     if (!box) return null;
     const templateSpan = Math.max(.0001, box.max.x-box.min.x, box.max.z-box.min.z);
-    const [sx,sy,sz] = denFacadeScale(Number(reference.w)||3, Number(reference.h)||3, templateSpan, visual);
+    const density = Number(window.WildernessMapGenerator?.generationTileScale) || 2; // Authored source tiles expand before the exterior den is rendered.
+    const [sx,sy,sz] = denFacadeScale((Number(reference.w)||3)*density, (Number(reference.h)||3)*density, templateSpan, visual);
     const mesh = template.clone();
     applyCaveSurface(mesh, template, exitVisual.surface || visual.surface || 'cliff', denCaveVariantFor('gar-wolf'));
     mesh.geometry = mesh.geometry.clone();
