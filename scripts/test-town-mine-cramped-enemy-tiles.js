@@ -19,7 +19,7 @@ function loadMine(source, floorTiles, exit, rngValues, hooks = {}) {
       WildernessMapGenerator: { makeRng: () => () => rngValues[index++ % rngValues.length] },
       CavernGenerator: { generateCavernFloor: seed => hooks.generate?.(seed) || ({
         cols: 40, rows: 40, floor: floorTiles, exitTiles: [exit], exitCol: exit[0], exitRow: exit[1], mesh: {},
-      }) },
+      }), floorSurfaceMap: hooks.floorSurfaceMap },
       ...hooks.window,
     },
   };
@@ -33,6 +33,21 @@ const rngValues = [0.18, 0.73, 0.41, 0.92, 0.05, 0.66, 0.29, 0.84, 0.57, 0.12];
 const current = read('docs/js/town-mine.js');
 
 (async () => {
+  {
+    const floor = [[2, 2], [3, 2]];
+    let samples = 0;
+    const mine = loadMine(current, floor, [2, 2], rngValues, {floorSurfaceMap(tiles, mesh) {
+      samples++;
+      assert.equal(tiles, floor);
+      assert(mesh);
+      return {byTile: {'2,2': .27, '3,2': -.11}, median: .27};
+    }});
+    const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(1));
+    assert.equal(samples, 1, 'sample once per generated mine candidate');
+    assert.equal(data.floorSurfaceByTile['2,2'], .27);
+    assert.equal(data.floorSurfaceByTile['3,2'], -.11);
+    assert.equal(data.floorSurfaceY, .27);
+  }
   // A 3x4 room (2 wall-clear tiles) at the end of a long one-tile corridor.
   const cramped = [];
   for (let col = 2; col <= 30; col++) cramped.push([col, 10]);
@@ -161,6 +176,33 @@ const current = read('docs/js/town-mine.js');
       assert(warnings.some(line => line.includes('icicles 0/8') && line.includes('icicle-recovery')), 'record failed icicle count and seed');
       assert.equal(data.mineGenerationIssues.length, counts.includes(8) ? 0 : 1);
     } else assert.equal(warnings.length, 0, 'good caves require no recovery logging');
+  }
+  // Kanthium and Hronium use the same bounded recovery without the flock planner.
+  for (const [tradition, floor, field, minimum, label] of [
+    ['kanthic', 85, 'plasmPatches', 3, 'plasm patches'],
+    ['hronal', 75, 'lavaTiles', 6, 'lava tiles'],
+  ]) {
+    for (const counts of [[0, minimum], [minimum], [0, minimum - 1, 1]]) {
+      let calls = 0; // Candidate hazard plans supplied to the production selection loop.
+      const logs = [];
+      const mine = loadMine(current, roomy, [12, 12], rngValues, {
+        window: {
+          UndergroundEnvironment: { mineTraditionForFloor: () => tradition },
+          MinePlanarEnvironment: { plan() {
+            const count = counts[calls++];
+            return { tradition, [field]: Array.from({ length: count }, (_, i) =>
+              tradition === 'kanthic' ? [[2 + i, 2, 0]] : { col: 2 + i, row: 2 }) };
+          } },
+          __farmLog: message => logs.push(message),
+        },
+      });
+      const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floor), { seed: 'planar-recovery' });
+      assert.equal(calls, counts.length);
+      assert.equal(data.planarEnvironment[field].length, Math.max(...counts));
+      assert.equal(data.mineGenerationAttempt, counts.indexOf(Math.max(...counts)) + 1);
+      assert.equal(data.mineGenerationIssues.length, counts.includes(minimum) ? 0 : 1);
+      if (!counts[0]) assert(logs.some(line => line.includes(label + ' 0/' + minimum)));
+    }
   }
   console.log('town mine cramped enemy tiles: ok');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -68,7 +68,7 @@ assert(editor.includes('id="showCinematicCameras"')&&read('docs/index.html').inc
 const townTiles = Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass'}))); // Small real-shaped grid with a blocked first candidate.
 townTiles[5][6].type='rock';
 const arrivals = []; // Captures the chosen outside-temple tile and outgoing tool-cache invalidation.
-const temple = {townGrid:townTiles,worldTownTransitions:[{targetMapId:'map_i_temple',col:5,row:5}],buildTownScene(){},isSolid:type=>type==='rock',enterTown:(c,r)=>arrivals.push([c,r]),travelAreaKey:()=> 'town:4,5',window:{WeaponToolStances:{invalidateHolderMatrixWorld(){arrivals.push('invalidated');}}}};
+const temple = {townGrid:townTiles,_townZone:{buildings:[]},worldTownTransitions:[{targetMapId:'map_i_temple',col:5,row:5}],buildTownScene(){},isSolid:type=>type==='rock',enterTown:(c,r)=>arrivals.push([c,r]),travelAreaKey:()=> 'town:4,5',window:{WeaponToolStances:{invalidateHolderMatrixWorld(){arrivals.push('invalidated');}}}};
 const templeStart = game.indexOf('      async function placeOpeningPlayerOutsideTemple() {');
 const templeEnd = game.indexOf('      function openingFarmTourPoints()',templeStart);
 const arrivalPromise = vm.runInNewContext(game.slice(templeStart,templeEnd)+'\nplaceOpeningPlayerOutsideTemple();',temple);

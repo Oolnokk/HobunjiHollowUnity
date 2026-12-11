@@ -1013,7 +1013,7 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   const oreSource = fs.readFileSync(path.join(root, 'docs/js/cavern-ore-rocks.js'), 'utf8');
   class Obj {
     constructor(geometry=null,material=null) {
-      this.position = { set() {} };this.scale={set() {}};this.rotation={y:0};
+      this.position = { set(x,y,z) { Object.assign(this,{x,y,z}); } };this.scale={set() {}};this.rotation={y:0};
       this.geometry=geometry;this.material=material;this.children = []; this.userData = {}; this.parent = null;
     }
     add(c) { this.children.push(c); c.parent = this; }
@@ -1042,9 +1042,11 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   vm.runInContext(oreSource, oreCtx, { filename: 'cavern-ore-rocks.js' });
   const ORE_DEFS = { copper: {}, tinCopper: {}, mushistonite: {}, tin: {}, arsenic: {}, lead: {}, silver: {}, gold: {} };
   oreCtx.CavernOreRocks.init({ TileType: { ROCK: 'rock' }, markOutline() {}, zoneMineableRockMeshes: new Map(), oreDefs: ORE_DEFS });
-  const grid = [[{}, {}]];
+  const grid = [[{surfaceY:.32}, {surfaceY:-.12}]];
   const oreScene = new Obj(); // Scene-local Sense Mode tests reject the old cave and accept only intact mounds.
-  oreCtx.CavernOreRocks.build('map_i_den_test', { oreRocks: [{ col: 0, row: 0, oreKind: 'copper' }, { col: 1, row: 0, oreKind: 'stone' }] }, oreScene, grid);
+  const groundedRocks = oreCtx.CavernOreRocks.build('map_i_den_test', { oreRocks: [{ col: 0, row: 0, oreKind: 'copper' }, { col: 1, row: 0, oreKind: 'stone' }] }, oreScene, grid);
+  assert.equal(groundedRocks.get('0,0').position.y,.32,'raised cave rock follows walking surface');
+  assert.equal(groundedRocks.get('1,0').position.y,-.12,'lower cave rock follows walking surface');
   assert.equal(oreCtx.CavernOreRocks.senseTargets(oreScene).length, 2, 'Sense Mode highlights every intact cave mound, including stone');
   assert.equal(oreCtx.CavernOreRocks.senseTargets(new Obj()).length, 0, 'stale cave scenes cannot leak highlights');
   assert.equal(grid[0][0].oreKey, 'copper', 'copper-look cavern rock drops copper ore');

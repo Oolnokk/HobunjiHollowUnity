@@ -80,7 +80,8 @@
       voidDisk.position.y = 0.135;
       hole.add(voidDisk);
       hole.add(buildDescentStoneRim(col, row));
-      hole.position.set(col + 0.5, 0, row + 0.5);
+      const surfaceY = info.grid?.[row]?.[col]?.surfaceY; // Keep the stone rim and black opening attached to the newly sampled floor.
+      hole.position.set(col + 0.5, Number.isFinite(surfaceY) ? surfaceY : 0, row + 0.5);
       info.scene.add(hole);
       if (!deps.holeMeshes.has(mapId)) deps.holeMeshes.set(mapId, new Map());
       deps.holeMeshes.get(mapId).set(key, hole);

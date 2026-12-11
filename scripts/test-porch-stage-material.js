@@ -130,6 +130,20 @@ assert.strictEqual(generatedTunnel, frameGroup, 'the generated tunnel retains th
 assert.strictEqual(frameMesh.material, sharedMaterial, 'generated farm entry-tunnel doorframes receive the same finish');
 assert.equal(api.debugSnapshot().generatedTunnelPatchInstalled, true, 'generated farm entrance material hook is installed');
 
+// The real IKMC source uses a full 11×7 envelope, not the 6×4 shell.
+const outpostPiece = JSON.parse(fs.readFileSync('docs/config/pieces/ikmc-outpost.json', 'utf8'));
+const finishFaces = outpostPiece.base.faces.filter(face => (['porch', 'porchStair', 'railing'].includes(face.tag) || (face.tag === 'entryTunnel' && face.doorwayFrame)) && face.extensionFace !== 'floor');
+const outpostMeshes = finishFaces.map(face => {
+  // At 180°, (4,40) + full 11×7 extent minus authored local position relative to envelope min (6,7).
+  const points = [0,1,2,0,2,3].map(i => face.v[i]).flatMap(([x,y,z]) => [12-x, y+0.5, 45-z]);
+  const attrs = { position: { count: 6, getX: i => points[i*3], getY: i => points[i*3+1], getZ: i => points[i*3+2] } };
+  return { isMesh: true, userData: {}, geometry: { getAttribute: name => attrs[name], setAttribute: (name, value) => { attrs[name] = value; } } };
+});
+const outpostFinish = api.applyToBuiltGroup({ traverse: fn => outpostMeshes.forEach(fn) }, outpostPiece, 4, 40, { rotationDeg: 180, elevationY: 0.5 });
+assert.equal(outpostFinish.missing, 0, 'all actual rotated outpost entrance surfaces must be recognized');
+assert.equal(outpostFinish.converted, finishFaces.length);
+assert(outpostMeshes.every(mesh => mesh.material === sharedMaterial), 'all entrance faces use the authored wood PNG');
+
 const elevationIndex = loaderSource.indexOf('town-player-body-elevation-bridge.js');
 const porchMaterialIndex = loaderSource.indexOf('porch-surface-material.js');
 assert.ok(elevationIndex >= 0 && porchMaterialIndex > elevationIndex, 'porch material wrapper loads after the proven elevation bridge');

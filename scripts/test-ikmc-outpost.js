@@ -11,6 +11,7 @@ assert.equal(piece.preset, 'outpost');
 assert.equal(piece.wallStyle, 'logs', 'IKMC Outpost exterior must use stacked generated logs');
 const porchTint=fs.readFileSync('docs/js/porch-surface-material.js','utf8').match(/WOOD_TINT = '([^']+)'/)[1]; // Canonical entrance finish, not a second hardcoded swatch.
 assert.equal(piece.logWall.barkColor,porchTint,'IKMC bark uses the same tint as its porch');
+assert.equal(piece.logWall.finish, 'entranceWood', 'IKMC uses the porch-compatible tint and lighting while retaining bark and cut-grain PNGs');
 const structuralFaces = piece.base.faces.filter(face => face.outpostFace); // The cabin walls retain their structural bounds even after cutting the south portal.
 assert(structuralFaces.every(face => face.tag === 'wall'), 'structural Outpost walls must retain stacked-log tags');
 assert.deepEqual(new Set(structuralFaces.map(face => face.outpostFace)), new Set(['bottom','top','south','north','west','east']));
@@ -126,6 +127,7 @@ const outpostDoor = town.transitions.find(t => t.id === 'spot_ikmc_outpost');
 const carpenter = town.buildings.find(b => b.id === 'bldg_pb9bn');
 assert.deepEqual([mine.gridX, mine.gridZ, mine.footprintW, mine.footprintD], [12,0,2,2], 'Mine must match the screenshot-approved northern town placement');
 assert.deepEqual([mineDoor.col, mineDoor.row], [13,2], 'Mine door transition must move with the approved building');
+assert.deepEqual([mine.rotationDeg, mine.rotation], [180,180], 'North-authored mine opening must face south toward the town approach');
 assert(outpost && outpost.pieceFile === 'config/pieces/ikmc-outpost.json', 'town must place the authored IKMC Outpost piece');
 assert.deepEqual([outpost.gridX, outpost.gridZ, outpost.footprintW, outpost.footprintD, outpost.rotationDeg], [4,40,11,7,180], 'full porch occupies the southwest relocation with its staircase facing the town path');
 assert.equal(outpost.footprintShape.cells.length, 69, 'footprint must cover all original structural/porch/stair tiles and nothing else');
@@ -205,6 +207,20 @@ doorContext.window.window = doorContext.window;
 vm.createContext(doorContext);
 vm.runInContext(fs.readFileSync('docs/js/building-door.js', 'utf8'), doorContext, { filename: 'building-door.js' });
 const buildingDoor = doorContext.window.BuildingDoor;
+const minePiece = read('docs/config/pieces/mine_entrance.json'); // Authored mouth geometry used by the shared placement APIs.
+const liveMineDoor = buildingDoor.doorWorldFromBuilding(
+  buildingDoor.resolveDoorEntrance(minePiece), mine.gridX, mine.gridZ, mine.rotationDeg, town.rows - 1
+);
+assert.deepEqual([liveMineDoor.col, liveMineDoor.row], [mineDoor.col, mineDoor.row], 'Mine travel target must remain just south of the rotated entrance');
+vm.runInContext(fs.readFileSync('docs/js/entry-tunnel-door-furniture.js', 'utf8'), doorContext, { filename: 'entry-tunnel-door-furniture.js' });
+const mineLeaves = doorContext.window.EntryTunnelDoorFurniture.authoredPlacements(
+  minePiece, mine.gridX, mine.gridZ, { rotationDeg: mine.rotationDeg }
+); // Real runtime furniture placement for the rotated mine mouth.
+assert.equal(mineLeaves.length, 1, 'The mine must retain one paired doorway');
+assert.equal(mineLeaves[0].furnitureKey, 'doubleWoodenDoor');
+assert.equal(mineLeaves[0].rotationDeg, 0, 'The actual door furniture must face south after the building rotation');
+assert.equal(mineLeaves[0].worldTile.col, mineDoor.col);
+assert.equal(mineLeaves[0].worldTile.row, mineDoor.row - 1, 'The visible door must be immediately inside the interaction tile');
 const liveOutpostDoor = buildingDoor.doorWorldFromBuilding(
   buildingDoor.resolveDoorEntrance(piece), outpost.gridX, outpost.gridZ, outpost.rotationDeg || 0, town.rows - 1
 );

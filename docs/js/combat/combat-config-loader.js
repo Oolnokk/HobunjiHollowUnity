@@ -86,7 +86,7 @@
     ['js/hat-xray-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiHatXrayHeadFacing],
     ['js/town-player-body-elevation-bridge.js?v=20261119h0403352', () => !!window.HobunjiTownBodyElevationBridge],
     ['js/animal-subtle-elevation-bridge.js?v=20261208globalFloat4', () => !!window.HobunjiAnimalSubtleElevation],
-    ['js/porch-surface-material.js?v=20261028entrancewood1', () => !!window.HobunjiPorchSurfaceMaterial],
+    ['js/porch-surface-material.js?v=20261210ikmcWoodAudit3', () => !!window.HobunjiPorchSurfaceMaterial],
     ['js/drunk-locomotion.js?v=20261117hRigDrunk1', () => !!window.HobunjiDrunkWalk],
     ['js/crop-sprite-art.js?v=20261206h11ff86f', () => !!window.HobunjiCropSpriteArt],
     ['js/heftroot-billboard-bridge.js?v=20261206h8201ec8', () => !!window.HobunjiHeftrootBillboardBridge],

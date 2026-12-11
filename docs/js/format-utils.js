@@ -65,7 +65,7 @@
   // idempotent and the bridge deliberately tolerates a repeated handoff.
   (function loadStableAnimalFeatureBridge() {
     if (typeof document === 'undefined') return;
-    const src = 'js/livestock-nursery-install-bridge.js?v=20261209nestEvent1';
+    const src = 'js/livestock-nursery-install-bridge.js?v=20261210rigidTraderSack1';
     if (document.querySelector('script[data-stable-animal-feature-bridge]')) return;
     if (document.readyState === 'loading') {
       document.write(`<script src="${src}" data-stable-animal-feature-bridge="1"><\/script>`);
@@ -85,7 +85,7 @@
   (function loadLogWallExtension() {
     if (typeof document === 'undefined') return;
     const extensionSrc = 'js/log-wall-extension.js?v=20261023h81e6928'; // Base generated/baked log-cabin wall runtime authority.
-    const woodSrc = 'js/wood-cut-surfaces.js?v=20261014woodcaps1'; // Shared wavy_surface.png bark + log.png end-cap repair across walls/stumps/logs.
+    const woodSrc = 'js/wood-cut-surfaces.js?v=20261210ikmcWoodAudit3'; // Shared wavy_surface.png bark + log.png end-cap repair across walls/stumps/logs.
     const materialsSrc = 'js/log-wall-materials.js?v=20261014logwallmat2'; // One-material PNG atlas bridge layered over generated log geometry.
     const hasExtension = !!window.LogWallExtension || !!document.querySelector('script[data-log-wall-extension]'); // Existing base bridge state used to avoid duplicate script insertion.
     const hasWood = !!window.WoodCutSurfaces || !!document.querySelector('script[data-wood-cut-surfaces]'); // Shared cap/material repair state used by game and nested tools.
@@ -131,7 +131,7 @@
   // a house/interior actually asks it to build, after normal game boot.
   (function loadStackedLogWalls() {
     if (typeof document === 'undefined') return;
-    const src = 'js/stacked-log-walls.js?v=20261023hbaf9a0b'; // Shared exact-span architecture renderer for exterior/interior log walls.
+    const src = 'js/stacked-log-walls.js?v=20261210ikmcWood2'; // Shared exact-span architecture renderer for exterior/interior log walls.
     if (window.StackedLogWalls || document.querySelector('script[data-stacked-log-walls]')) return;
     if (document.readyState === 'loading') {
       document.write(`<script src="${src}" data-stacked-log-walls="1"><\/script>`);

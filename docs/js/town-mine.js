@@ -8,6 +8,8 @@
   let deps = null; // Used by runtime progression helpers while pure generation remains independently testable.
   let progression = { deepestFloor: 0, unlockedShortcutTiers: [], townValue: 0, improvements: [], discoveredOreKeys: [], unlockedMineTier: 1, learnedKeystoneRecipes: [] }; // Used as the world-member mine progression and permanent ore-recipe discovery saved alongside inventory and quests.
   const MIN_TOTHIUM_ICICLES = 8; // Minimum hazard density requested by the Tothium planner; used by layout recovery.
+  const MIN_KANTHIUM_PATCHES = 3; // Minimum legal puddles required for a Kanthium layout before accepting it.
+  const MIN_HRONIUM_LAVA_TILES = 6; // Minimum legal lava coverage for a Hronium layout.
   const floorVisitCounts = new Map(); // Used to give every entry a fresh layout/content seed instead of treating a numbered floor as a permanent map.
   const ghoulBgmFloorIds = new Set(); // Generated floors whose actual spawn plan contains at least one Ghoul.
   const GHOUL_BGM_TRACK = { url: 'assets/audio/music/bgm/bgm_just_beyond_the_torchlight.ogg', volumeMultiplier: 2, exclusiveSoundtrack: true }; // Ghoul-floor music deliberately plays at twice the ordinary BGM base level and keeps its existing soundtrack ownership while it is playing.
@@ -375,10 +377,10 @@
     const visitSeed = typeof options?.seed === 'string' && options.seed ? options.seed
       : `${mapId}_visit_${visit}_${Date.now()}_${Math.floor(Math.random() * 0x7fffffff)}`; // Fresh live visits; explicit seed allows exact replay.
     const mixedFloor = floorNumber >= 11 && floorNumber <= 90 && typeof window.MineSkeeriFlock?.plan === 'function'; // The real mixed encounter generator needs a usable layout.
-    const tothiumFloor = window.UndergroundEnvironment?.mineTraditionForFloor?.(floorNumber) === 'tothal'
-      && typeof window.MinePlanarEnvironment?.plan === 'function'; // Recover missing icicle layouts independently of flock availability.
+    const planarTradition = typeof window.MinePlanarEnvironment?.plan === 'function'
+      ? window.UndergroundEnvironment?.mineTraditionForFloor?.(floorNumber) : null; // Recover deficient hazard layouts independently of flock availability.
     const requiresCarvedChamber = isBoundaryFloor(floorNumber) && typeof window.MineKeystoneChamber?.place === 'function' && typeof window.MineKeystoneChamber?.footprint === 'function'; // Boundary floors must not silently accept an uncarved or missing progression room.
-    const maxAttempts = mixedFloor || tothiumFloor || requiresCarvedChamber ? 3 : 1; // Retry only deficient layouts, including floor 10.
+    const maxAttempts = mixedFloor || planarTradition || requiresCarvedChamber ? 3 : 1; // Retry only deficient layouts, including floor 10.
     let chosen = null; // Retain the least deficient candidate if every bounded retry fails.
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const seed = attempt ? `${visitSeed}_retry_${attempt}` : visitSeed; // Independent deterministic layout/content streams for each attempt.
@@ -389,10 +391,8 @@
         const issue = !chamber ? 'missing keystone chamber' : !chamber.carved ? 'uncarved keystone chamber' : null;
         if (issue && !issues.includes(issue)) issues.push(issue);
       }
-      if (tothiumFloor) {
-        const count = candidate.data.planarEnvironment?.icicles?.length || 0; // Actual legal roof anchors, not attempted placements.
-        if (count < MIN_TOTHIUM_ICICLES) issues.push(`icicles ${count}/${MIN_TOTHIUM_ICICLES}`);
-      }
+      const hazardIssue = planarLayoutIssue(candidate.data.planarEnvironment, planarTradition);
+      if (hazardIssue) issues.push(hazardIssue);
       candidate.data.mineGenerationSeed = seed;
       candidate.data.mineGenerationRequestedSeed = visitSeed;
       candidate.data.mineGenerationAttempt = attempt + 1;
@@ -410,6 +410,21 @@
     return data;
   }
 
+  function planarLayoutDeficit(environment, tradition = environment?.tradition) {
+    if (tradition === 'tothal') return Math.max(0, MIN_TOTHIUM_ICICLES - (environment?.icicles?.length || 0));
+    if (tradition === 'kanthic') return Math.max(0, MIN_KANTHIUM_PATCHES - (environment?.plasmPatches?.length || 0));
+    if (tradition === 'hronal') return Math.max(0, MIN_HRONIUM_LAVA_TILES - (environment?.lavaTiles?.length || 0));
+    return 0;
+  }
+
+  function planarLayoutIssue(environment, tradition) {
+    if (!planarLayoutDeficit(environment, tradition)) return null;
+    if (tradition === 'tothal') return `icicles ${environment?.icicles?.length || 0}/${MIN_TOTHIUM_ICICLES}`;
+    if (tradition === 'kanthic') return `plasm patches ${environment?.plasmPatches?.length || 0}/${MIN_KANTHIUM_PATCHES}`;
+    if (tradition === 'hronal') return `lava tiles ${environment?.lavaTiles?.length || 0}/${MIN_HRONIUM_LAVA_TILES}`;
+    return null;
+  }
+
   function betterFloorCandidate(next, previous) {
     // On exhaustion, progression and the presence of an actual encounter outweigh the number of cosmetic/layout defects.
     const rank = data => [
@@ -419,7 +434,7 @@
       data.mineGenerationIssues.length,
       Math.max(0, data.mineEncounterMix.humanoids - data.mineEnemySpawns.length),
       Math.max(0, (data.skeeriFlock?.target || 0) - (data.skeeriFlock?.birds?.length || 0)),
-      data.planarEnvironment?.tradition === 'tothal' ? Math.max(0, MIN_TOTHIUM_ICICLES - (data.planarEnvironment.icicles?.length || 0)) : 0,
+      planarLayoutDeficit(data.planarEnvironment),
     ]; // Compared lexicographically only on rejected/recovery candidates, never in a frame loop.
     const a = rank(next), b = rank(previous);
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
@@ -447,6 +462,7 @@
   function buildFloorAttempt(mapId, floorNumber, config, visitSeed) {
     const chamberFootprint = isBoundaryFloor(floorNumber) ? window.MineKeystoneChamber?.footprint?.() : null; // Floors 10..90 reserve the keystone chamber before sculpting.
     const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, exteriorMouth: false, ...caveHeightOptionsForFloor(floorNumber), ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
+    const surface = window.CavernGenerator.floorSurfaceMap?.(generated.floor, generated.mesh); // One indexed sample per candidate, shared by placement, flight clearance and the accepted scene.
     const rng = seededRng(`${visitSeed}_content`);
     const tier = tierForFloor(floorNumber); // Used to select ore identity and enemy progression in ten-floor bands.
     const excluded = new Set(generated.exitTiles.map(([col, row]) => `${col},${row}`)); // Used to keep the entrance clear of rocks and enemies.
@@ -458,14 +474,14 @@
     // everything already reserved (exit, campfire, chamber). Hazard and icicle
     // tiles then leave the rock and enemy pools.
     const planarEnvironment = window.MinePlanarEnvironment?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
-      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_planar`) }) || null;
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, floorSurface: surface, rng: seededRng(`${visitSeed}_planar`) }) || null;
     for (const tile of planarEnvironment?.lavaTiles || []) excluded.add(`${tile.col},${tile.row}`);
     for (const spike of planarEnvironment?.icicles || []) excluded.add(`${spike.col},${spike.row}`);
     for (const [col, row] of (planarEnvironment?.plasmPatches || []).flat()) excluded.add(`${col},${row}`);
     const encounter = encounterPlan(floorNumber, rng); // Humanoid kinds + Skeeri count for this visit.
     // Skeeri roosts, flight clearance and (natural floors) the brood nest are computed once here.
     const skeeriFlock = encounter.skeeri > 0 ? window.MineSkeeriFlock?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
-      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed,
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, floorSurface: surface, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed,
       count: encounter.skeeri, tradition: encounter.tradition || 'natural', genotypes: encounter.tradition ? 3 : 1, nest: !encounter.tradition }) || null : null;
     if (encounter.skeeri > 0 && !skeeriFlock?.birds?.length) { // No roost fits this cave: those Skeeri become humanoids.
       encounter.kinds.push(...Array.from({ length: encounter.skeeri }, () => encounter.tradition ? 'mao-ao-skeleton' : 'ghoul'));
@@ -507,6 +523,8 @@
       cols: generated.cols,
       rows: generated.rows,
       floor: generated.floor,
+      floorSurfaceByTile: surface?.byTile,
+      floorSurfaceY: surface?.median,
       colliders: keystoneChamber ? keystoneChamber.colliders : [], // Door span, terminal and pillars.
       furniture: keystoneChamber ? keystoneChamber.furniture : [],
       mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
@@ -824,6 +842,8 @@
     const sceneInfo = floor ? deps?.buildingScenes?.get?.(area) : null; // Used to expose placement-clearance counts without requiring desktop developer tools.
     const descentProgress = floor ? window.TownMineDescent?.debugStatus?.(area) ?? null : null; // Used to expose this floor's cumulative next-rock odds in existing mobile-friendly diagnostics.
     const snapshot = { area, floor, tier: floor ? tierForFloor(floor) : null, isMine: !!floor, safeRoom: area === SAFE_ROOM_ID, placementSafeTiles: sceneInfo?.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: sceneInfo?.disconnectedFloorTilesRemoved ?? null, enemyPlan: sceneInfo?.mineEnemySpawns?.map(spawn => ({ kind: spawn.kind, spear: !!spawn.rangedWeaponKey, witchType: spawn.witchType })), witches: window.GhoulWyrmWitches?.debugSnapshot?.(), discoveredOreKeys: [...progression.discoveredOreKeys], descentChance: { rock: descentChance('rock'), enemy: descentChance('enemy'), rubble: descentChance('rubble') }, descentProgress };
+    const heights = (sceneInfo?.grid || []).flatMap(row => row.filter(tile => Number.isFinite(tile?.surfaceY)).map(tile => tile.surfaceY)); // On-demand mobile diagnostics, never a frame-loop scan.
+    snapshot.floorGrounding = heights.length ? { tiles: heights.length, minY: Math.min(...heights), maxY: Math.max(...heights) } : null;
     window.__farmLog?.(`[town-mine] ${JSON.stringify(snapshot)}`, 'info', 'mine');
     return snapshot;
   }

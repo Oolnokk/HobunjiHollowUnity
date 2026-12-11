@@ -50,7 +50,7 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261210denMoteAudit2"></script>
+<script src="../../js/panel-ui.js?v=20261210ikmcMerge4"></script>
 <script src="../../js/repo-picker.js"></script>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 <!-- Classic global-THREE (r128) build, loaded alongside the ES-module three
@@ -68,8 +68,8 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
 <script src="../../config/natural-surface-materials.js?v=20261027h1fb8ced"></script>
 <script src="../../js/natural-surface-materials.js?v=20261027h1fb8ced"></script>
 <script src="../../js/surface-foliage-authoring.js?v=20261028temple-finish"></script>
-<script src="../../js/wood-cut-surfaces.js"></script>
-<script src="../../js/stacked-log-walls.js"></script>
+<script src="../../js/wood-cut-surfaces.js?v=20261210ikmcWoodAudit3"></script>
+<script src="../../js/stacked-log-walls.js?v=20261210ikmcWoodAudit3"></script>
 <script src="../../js/surface-stretch-uv-furniture.js?v=20261126hd96f961"></script>
 <script src="../../config/scratchbones-config.js"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
@@ -2438,7 +2438,7 @@ function renderPieceList(){ const el=$('pieceList'); el.innerHTML=''; for(const 
 function duplicateSelectedPiece(){ const p=state.library.find(x=>x.id===state.selectedPieceId); if(!p){log('Select a library piece first.','warn');return;} pushUndo('Duplicate library piece'); const copy=JSON.parse(JSON.stringify(p)); copy.id=newId('piece'); copy.name=`${copy.name}_copy`; state.library.push(copy); state.selectedPieceId=copy.id; renderPieceList(); refreshExport(); log(`Duplicated ${p.name}.`); }
 function deleteSelectedPiece(){ const p=state.library.find(x=>x.id===state.selectedPieceId); if(!p){log('Select a library piece first.','warn');return;} pushUndo('Delete library piece'); state.library=state.library.filter(x=>x.id!==p.id); state.selectedPieceId=null; renderPieceList(); refreshExport(); log(`Deleted library piece ${p.name}.`); }
 function deepCleanPiece(piece){ return JSON.parse(JSON.stringify(piece)); }
-function syncPieceFromInputs(){ state.piece.name=$('pieceName').value.trim()||'unnamed_piece'; state.piece.type=$('pieceType').value; state.piece.preset=$('basePreset')?.value || state.piece.preset || 'custom'; state.piece.gridSize=state.gridSize; state.piece.tileSize=state.tileSize; state.piece.base.height=finite($('baseHeight').value,2.6); state.piece.base.wallThickness=finite($('wallThickness').value,.15); state.piece.base.groundY=finite($('groundY').value,0); state.piece.wallStyle=$('wallStyle').value||undefined; state.piece.logWall={seed:$('logWallSeed').value.trim()||'cabin-log-1',logDiameter:Math.max(.08,finite($('logWallDiameter').value,.34)),trunkWonk:Math.max(0,finite($('logWallWonk').value,.18)),courseGap:finite($('logWallGap').value,-.03)}; syncRoofFromInputs(); syncPieceFromSets(); }
+function syncPieceFromInputs(){ state.piece.name=$('pieceName').value.trim()||'unnamed_piece'; state.piece.type=$('pieceType').value; state.piece.preset=$('basePreset')?.value || state.piece.preset || 'custom'; state.piece.gridSize=state.gridSize; state.piece.tileSize=state.tileSize; state.piece.base.height=finite($('baseHeight').value,2.6); state.piece.base.wallThickness=finite($('wallThickness').value,.15); state.piece.base.groundY=finite($('groundY').value,0); state.piece.wallStyle=$('wallStyle').value||undefined; state.piece.logWall={...(state.piece.logWall||{}),seed:$('logWallSeed').value.trim()||'cabin-log-1',logDiameter:Math.max(.08,finite($('logWallDiameter').value,.34)),trunkWonk:Math.max(0,finite($('logWallWonk').value,.18)),courseGap:finite($('logWallGap').value,-.03)}; syncRoofFromInputs(); syncPieceFromSets(); }
 function exportPiecePayload(){ syncPieceFromInputs(); return { schema:'modular-house-piece-author/v38', createdAt:new Date().toISOString(), currentPiece:deepCleanPiece(state.piece) }; }
 function exportPayload(){ syncPieceFromInputs(); return { schema:'modular-house-piece-author/v38', createdAt:new Date().toISOString(), currentPiece:deepCleanPiece(state.piece), library:state.library.map(deepCleanPiece) }; }
 function rebuildHouseSurfaceFoliage(){

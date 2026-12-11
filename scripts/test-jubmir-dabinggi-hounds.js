@@ -50,6 +50,14 @@ vm.runInNewContext(source, context, { filename: 'jubmir-dabinggi-hounds.js' });
 const api = window.JubmirDabinggiHounds; // Public runtime/debug API exposed by the production module.
 
 assert(api, 'JubmirDabinggiHounds API should be exported');
+vm.runInNewContext(source, context, { filename: 'jubmir-dabinggi-hounds-repeat.js' });
+assert.strictEqual(window.JubmirDabinggiHounds, api, 'duplicate script execution must retain the original owner registry');
+const counts = Array.from({length: 1000}, (_, i) => api.__test.escortCount('slagothim_trader:caravan:' + i)); // Stable IDs exercise the distribution without random flakes.
+assert(counts.every(n => n === 1 || n === 2));
+assert(counts.filter(n => n === 2).length > 200 && counts.filter(n => n === 2).length < 300);
+assert.equal(api.__test.escortCount('jubmir'), 2);
+assert.equal(api.__test.escortCount('slagothim_trader:test:0'), 2);
+assert.equal(api.__test.escortCount('slagothim_trader:test:1'), 1);
 assert.match(loaderSource, /JubmirDabinggiHounds.*jubmir-dabinggi-hounds\.js/, 'feature bootstrap should load the entourage module');
 assert.match(loaderSource, /window\.JubmirDabinggiHounds\?\.install\?\.\(\)/, 'feature bootstrap should install the entourage module');
 
@@ -159,6 +167,26 @@ window._npcWalkers.pop();
 playerArea=null;api.sync();assert.equal(companionObjects.size,0,'no spawning before active area is ready');
 playerArea='map_hobunji_town';api.sync();assert.equal(companionObjects.size,2);
 
+// A single-escort trader does not get a second hound on later polls, death, or streaming.
+const solo = { ...trader, rec: { id: 'slagothim_trader:test:1', slagothimTrader: true } };
+window._npcWalkers.push(solo);
+assert.equal(api.sync(), true);
+assert.equal(api.debugSnapshot().traders.find(entry => entry.id === solo.rec.id).targetHounds, 1);
+const loneHound = [...companionObjects].find(hound => hound.npcCompanionOwnerId === solo.rec.id); // The one occupied escort slot.
+assert(loneHound);
+assert.equal(companionObjects.size, 3);
+assert.equal(api.sync(), true);
+assert(companionObjects.has(loneHound));
+loneHound.health = 0;
+api.sync();
+assert.equal(api.sync(), true, 'a fallen single escort is a fulfilled reserved slot');
+assert.equal(companionObjects.size, 2);
+api.releaseWalker(solo);
+assert.equal(api.sync(), true);
+assert.equal(companionObjects.size, 3, 'rematerializing a single-escort trader still gives exactly one hound');
+api.releaseWalker(solo);
+window._npcWalkers.pop();
+
 // Repository authoring and runtime must share one source even without Three.
 const sack = JSON.parse(fs.readFileSync('docs/config/furniture-authored/traderSack.json', 'utf8'));
 const furnitureIndex = JSON.parse(fs.readFileSync('docs/config/furniture-authored/index.json', 'utf8'));
@@ -187,10 +215,10 @@ assert(!normalizeCarry({backCarry:{}}).backCarry.coordinateSpace,'legacy carryab
 assert(carryEditor.includes("state.carryable.npcOnly?'back':'anchor'"));
 for(const marker of ['carryKeepAvatar','carryPreviewSpecies','carryPreviewGender','ticket!==previewTicket','node.raycast=()=>{}','previewHands?.dispose?.()'])assert(carryEditor.includes(marker),marker);
 
-// Real Three geometry and production back-mount solver when available.
-let THREE;
-try { THREE = require('three'); } catch (_) {}
-if (THREE) {
+// Always exercise the shipped Three geometry, even before npm dependencies are installed in fast CI.
+const THREE = new Function('window', fs.readFileSync('docs/vendor/three/three.global.min.js', 'utf8') + '\nreturn window.THREE;')({}); // Same realm as the fixture's authored geometry.
+assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack transform verification');
+{
   const shatter = fs.readFileSync('docs/js/shattercasks.js', 'utf8');
   const start = shatter.indexOf('  function solveCarryMount(');
   const end = shatter.indexOf('\n  }\n', start) + 4;
@@ -199,6 +227,11 @@ if (THREE) {
     shatter.slice(start, end) + '\nreturn solveCarryMount;')(THREE, finite, new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Vector3());
   let builds = 0, disposals = 0;
   window.THREE = THREE;
+  context.location = { pathname: '/' }; // Execute the real shared body-axis correction rather than mocking its math.
+  vm.runInNewContext(fs.readFileSync('docs/js/character-rig-scale.js','utf8'), context);
+  vm.runInNewContext(fs.readFileSync('docs/js/png-plane-outline-occluder.js','utf8'), context);
+  vm.runInNewContext(fs.readFileSync('docs/js/character-spine.js','utf8'), context);
+  const realSpine = window.HobunjiCharacterSpine; // Exercise the real seven-node solver as well as the controlled displacement below.
   const procedural = fs.readFileSync('docs/js/procedural-furniture.js', 'utf8'); // Exercise the actual shared geometry function.
   const geometryStart = procedural.indexOf('  function createRoundedSphereGeometry(');
   const geometryEnd = procedural.indexOf('\n  function buildPartMesh(', geometryStart);
@@ -215,8 +248,8 @@ if (THREE) {
   window.Shattercasks = { carrierPosteriorLocal(out) { return out.set(0, .34, 0); }, solveCarryMount: solve,
     registerBurden() { throw Error('NPC-only bag must never enter the player registry'); } };
   for (const species of ['tletingan','nuhongan','longoran']) {
-    const body = new THREE.Group(), portrait = new THREE.Group();
-    body.add(portrait);
+    const body = new THREE.Group(), portrait = new THREE.Group(), lean = new THREE.Group(); // Match the NPC floor rig -> lurch pivot -> portrait hierarchy.
+    body.add(lean); lean.add(portrait);
     portrait.position.y=.45;
     portrait.userData = { speciesId: species, gender: 'male', portraitModelHeight: .9,
       visualCentroidLocalX: .02, visualCentroidLocalY: .405, visualCentroidLocalZ: .01 };
@@ -242,6 +275,16 @@ if (THREE) {
       assert([...part.geometry.attributes.normal.array].every(Number.isFinite));
     }
     const before = builds;
+    const duplicate = bag.clone(true); // A recursive portrait clone shares geometry; only the canonical bag may remain attached.
+    portrait.add(duplicate);
+    api.sync();
+    assert.equal(duplicate.parent, null);
+    assert.equal(api.debugSnapshot().traders.find(entry => entry.id === trader.rec.id).bagNodes, 1);
+    window.PngPlaneOutlineOccluder.markPngPlane(portrait);
+    for (const part of bag.children) {
+      assert(part.layers.mask & 2, 'retagging a portrait must retain its rounded sack outline');
+      assert(!(part.layers.mask & 16), 'sack must not be included in the PNG-only depth pass');
+    }
     api.sync();
     assert.equal(builds, before, 'no geometry churn on unchanged pose');
     portrait.rotation.y = 1.7;
@@ -257,6 +300,56 @@ if (THREE) {
     portrait.userData.visualCentroidLocalY=.58;
     api.sync();assert(Math.abs(bag.position.y-(.58-.3007*1.35))<1e-6,'centroid-only edits invalidate cached mount');
     assert.equal(builds,before,'size update does not rebuild geometry');
+    portrait.userData.portraitModelWidth=.45;
+    api.sync();
+    assert(Math.abs(bag.scale.x-.9)<1e-6,'width-only changes invalidate the median sizing');
+    portrait.userData.portraitModelHeight=.9;
+    portrait.userData.portraitModelWidth=.9;
+    body.scale.set(1.25,1.5,1.25);
+    body.userData.hobunjiCharacterRigScaleState={factor:{x:1.25,y:1.5}};
+    portrait.rotation.set(.35,1.7,.2); // Lurch and yaw together expose shear from naive inverse-axis scaling.
+    portrait.userData.neckRig={appliedSpineProfile:{curve:[{}]}};
+    window.HobunjiCharacterSpine={deformAt(_profile,y,out){assert.equal(y,0);Object.assign(out,{x:.01,y:-.04,z:.08});return out;}};
+    api.sync();
+    body.updateMatrixWorld(true);
+    const uniform = .9 * (1.25+1.5)/2;
+    const worldScale = bag.getWorldScale(new THREE.Vector3());
+    for(const axis of ['x','y','z']) assert(Math.abs(worldScale[axis]-uniform)<1e-6,'stretched rig must leave a uniformly sized sack: '+axis);
+    const deformedContact=portrait.localToWorld(new THREE.Vector3(.03,.54,.01+.08-.09)); // One back point follows the spine displacement, not every spline node.
+    assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(deformedContact)<1e-6,'axis compensation must preserve the authored contact through lurch');
+    lean.rotation.x=.6;
+    body.updateMatrixWorld(true);
+    for(const axis of ['x','y','z']) assert(Math.abs(bag.getWorldScale(new THREE.Vector3())[axis]-uniform)<1e-6,'lurch-only pose changes keep the bag rigid');
+    assert.equal(builds,before,'lurch never rebuilds or duplicates the bag');
+    window.HobunjiCharacterSpine = realSpine;
+    const splineLayout = realSpine.layoutFor(0, .25, .9, -.2, 0, .26); // Representative portrait-local posterior-to-neck span.
+    const bones = splineLayout.nodes.map((_, i) => {
+      const bone = new THREE.Bone();
+      const point = i ? splineLayout.offsets[i] : splineLayout.nodes[i];
+      bone.position.set(point.x,point.y,point.z);
+      return bone;
+    });
+    bones.forEach((bone,i) => (i ? bones[i-1] : portrait).add(bone));
+    const rig = { splineNodes: bones, spineBase: {x:0,y:.25}, spinePosteriorY:-.2, neckLocal:{x:0,y:.26}, shoulderLocalY:.19 }; // Real runtime spine API consumes the same landmark contract.
+    portrait.userData.neckRig = rig;
+    for (const hunch of [0,.15,1]) {
+      const profile = realSpine.profileFor(hunch, 0, 1);
+      assert(realSpine.applyToRig(rig, profile, .9));
+      const displacement = realSpine.deformAt(profile, 0, {});
+      if(hunch > 0) assert(displacement.y < 0 && displacement.z > 0, 'real curled spine moves its center down and forward');
+      api.sync();
+      for (const pitch of [0,.33,.6,-.1]) {
+        lean.rotation.x = pitch;
+        body.updateMatrixWorld(true);
+        const expectedContact = portrait.localToWorld(new THREE.Vector3(.02+displacement.x,.58+displacement.y,.01+displacement.z-.09)); // The authored sack grip stays on the one deformed back point.
+        assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(expectedContact)<1e-6,'actual spine and lurch preserve grip contact');
+        const columns = [0,1,2].map(i=>new THREE.Vector3().setFromMatrixColumn(bag.matrixWorld,i));
+        for(const column of columns) assert(Math.abs(column.length()-uniform)<1e-6,'real spine/lean preserves median world size');
+        assert(Math.abs(columns[0].dot(columns[1]))<1e-6 && Math.abs(columns[0].dot(columns[2]))<1e-6 && Math.abs(columns[1].dot(columns[2]))<1e-6,'rigid sack axes remain orthogonal, not just equal length');
+      }
+      assert.equal(portrait.children.filter(child=>child.name==='trader_bag_burden').length,1,'seven spline nodes never receive additional sacks');
+    }
+    assert.equal(builds,before,'actual spine and lurch reuse the original sack geometry');
     const png=fs.readFileSync('docs/js/png-plane-avatar.js','utf8');
     const disposeStart=png.indexOf('  function disposeAvatarModel('),disposeEnd=png.indexOf('\n  async function loadThreeModules',disposeStart);
     const disposeAvatar=new Function('portraitGlowModels','unregisterSkinnedPortrait',png.slice(disposeStart,disposeEnd)+'\nreturn disposeAvatarModel;')(new Set(),()=>{});
@@ -266,7 +359,7 @@ if (THREE) {
     assert.equal(disposals,beforeAvatarDispose,'avatar disposal must not destroy sack resources');
     api.sync();assert.equal(bag.parent,null,'disposed avatar cannot reclaim the bag');
     const replacement=new THREE.Group();
-    replacement.userData={...portrait.userData,portraitDisposed:false};body.add(replacement);trader.avatarGroup=replacement;
+    replacement.userData={...portrait.userData,portraitDisposed:false,neckRig:null};lean.add(replacement);trader.avatarGroup=replacement;
     api.sync();assert.equal(bag.parent,replacement,'avatar replacement reuses the same bag');
     assert.equal(builds,before);
     const disposedBefore = disposals;
