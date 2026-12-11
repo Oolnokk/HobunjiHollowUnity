@@ -945,9 +945,10 @@
     const wielder = detail.entity;
     const removed = Math.max(0, Number(detail.removed) || 0);
     const deps = window.Combat?.deps;
-    if (!deps?.player || wielder !== deps.player || !(removed > 0) || !hasBase('livingFlame')) return;
+    const key = deps?.getActiveTool?.() === 'ranged' ? rangedKey(window.RangedWeapons?.equippedRangedKey?.()) : weaponKey(); // Resolve the active weapon mode for the roll effect.
+    if (!deps?.player || wielder !== deps.player || !(removed > 0) || !key || !hasBase('livingFlame', key)) return;
     const radius = Math.max(0, Number(deps.TILE) || 64) * TUNING.LIVING_FLAME_ROLL_TRANSFER_RADIUS_TILES;
-    const amount = removed * TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER * getEnchantmentPowerMultiplier()*levelMultiplier(weaponKey(),'livingFlame');
+    const amount = removed * TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER * getEnchantmentPowerMultiplier(key)*levelMultiplier(key,'livingFlame');
     for (const target of deps.hostileObjects || []) {
       if (!target || target.health <= 0 || target.areaId !== deps.getCurrentArea?.()) continue;
       if (Math.hypot(target.x - wielder.x, target.y - wielder.y) > radius) continue;
