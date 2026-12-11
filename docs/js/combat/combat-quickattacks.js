@@ -601,6 +601,7 @@
             yaw: deps.player.angle,
             lungePx,
             source: def.label,
+            burdenKnockbackMultiplier: def.base.knockbackMul, // A loose bomb is not an enemy and cannot satisfy a conditional attack bonus.
           }),
         },
       });
