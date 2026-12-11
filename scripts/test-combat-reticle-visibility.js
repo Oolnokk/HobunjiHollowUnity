@@ -89,4 +89,57 @@ assert.doesNotMatch(
   suppressed = false; held = false; world.RangedHudReticle.refresh();
   assert.equal(current.style.display, 'none', 'release or cancel immediately hides torch sight');
 }
+// Gameplay is authoritative even when movement skips updating the quick-switch HUD.
+{
+  let activeTool = 'ranged', heldMode = 'tool', equipped = 'crossbow';
+  let torch = false, torchAim = false, dialogue = false, buttonActive = false, buttonLabel = 'Switch to ranged weapon';
+  let current = null, hitChecks = 0, shatterChecks = 0, hostileHit = false, shatterHit = false;
+  const host = { appendChild(node) { current = node; node.isConnected = true; } };
+  const button = { classList: { contains: () => buttonActive }, getAttribute: () => buttonLabel };
+  const deps = { getHeldMode: () => heldMode, getActiveTool: () => activeTool, isDialogueOpen: () => dialogue };
+  const world = {
+    Combat: { deps },
+    AdventuringTools: { isHoldingTorch: () => torch, isThrowAiming: () => torchAim },
+    RangedWeapons: {
+      equippedRangedKey: () => equipped,
+      wouldHitHostile: () => { hitChecks++; return hostileHit; },
+      wouldHitShattercask: () => { shatterChecks++; return shatterHit; },
+    },
+    RuntimeFrameScheduler: { register() {}, unregister() {} },
+  };
+  const document = { readyState: 'complete', getElementById: id => id === 'canvasWrap' ? host : id === 'rangedHudReticle' ? current : id === 'btnWeaponSwitch' ? button : null,
+    createElement: () => ({ style: {}, setAttribute(){}, addEventListener(){}, remove(){this.isConnected=false;} }) };
+  vm.runInNewContext(ranged, {window:world, document});
+  const api = world.RangedHudReticle;
+  assert.equal(current.style.display, 'block', 'drawn ranged sight ignores stale inactive switch button and wrong label');
+  const white = current.style.filter;
+  hostileHit = true; api.refresh();
+  assert.notEqual(current.style.filter, white, 'hostile hit changes sight color');
+  const red = current.style.filter;
+  hostileHit = false; shatterHit = true; api.refresh();
+  assert.notEqual(current.style.filter, white, 'shattercask hit changes sight color');
+  assert.notEqual(current.style.filter, red, 'shattercask color differs from hostile color');
+  shatterHit = false; api.refresh();
+  assert.equal(current.style.filter, white, 'clear aim restores neutral color');
+  buttonActive = true; buttonLabel = 'Switch to melee weapon';
+  heldMode = 'none'; api.refresh();
+  assert.equal(current.style.display, 'none', 'holster wins over stale active ranged switch');
+  const checks = hitChecks + shatterChecks;
+  api.refresh();
+  assert.equal(hitChecks + shatterChecks, checks, 'hidden sight performs no hit prediction');
+  heldMode = 'tool'; activeTool = 'weapon'; api.refresh();
+  assert.equal(current.style.display, 'none', 'melee selection hides ranged sight');
+  activeTool = 'ranged'; equipped = null; api.refresh();
+  assert.equal(current.style.display, 'none', 'empty ranged slot hides sight');
+  equipped = 'crossbow'; dialogue = true; api.refresh();
+  assert.equal(current.style.display, 'none', 'dialogue suppresses a drawn ranged sight');
+  dialogue = false; torch = true; api.refresh();
+  assert.equal(current.style.display, 'none', 'held torch overrides stale ranged selection');
+  torchAim = true; api.refresh();
+  assert.equal(current.style.display, 'block', 'torch aiming still shows the sight');
+  torch = false; torchAim = false; world.Combat.deps = {};
+  api.refresh();
+  assert.equal(current.style.display, 'block', 'pre-init compatibility fallback still works');
+  api.dispose();
+}
 console.log('Combat reticle visibility checks passed.');
