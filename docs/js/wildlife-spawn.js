@@ -1410,6 +1410,39 @@
     return null;
   }
 
+  // Recover only confirmed embedded ordinary ground animals, at the existing
+  // two-second wildlife population cadence. No new frame loop or mesh raycasts.
+  function recoverEmbeddedGroundWildlife(zoneId) {
+    const mesa = window.ZonePlateauMesa; // Spatially indexed real plateau triangles.
+    const grid = window.GridTileAccessors?.getActiveGrid?.();
+    if (!deps.canSpawnHerdAt || !grid || zoneId !== deps.getCurrentArea()) return 0;
+    let recovered = 0;
+    for (const c of deps.hostileObjects) {
+      if (c.areaId !== zoneId || !(c.health > 0) || c.isBandit || c.isCompanion || c.banditCompanion ||
+          !(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased) || c.def?.isFlyingSpecies ||
+          c._denHidden || c.onBranch || c.onPerch || c._cliffClimb || c._cliffRouteTravel || c._climbLeap ||
+          c._grehlrBurrowProtected || c.tzatzulCapturedBy || c.prone || c.dodging || c._enemyDodge ||
+          c._knockbackLedgeFall || c._knockbackLedgeAir || c.knockbackT > 0 ||
+          !['idle','wander','return','herd-sleeping','herd-settling'].includes(c.state) ||
+          !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+      const x = c.x / deps.TILE, z = c.y / deps.TILE; // Probe the center, not harmless edge overlap of a moving actor.
+      const here = grid[Math.floor(z)]?.[Math.floor(x)];
+      if (!here) continue;
+      const shellY = mesa?.surfaceYAt?.(zoneId, x, z);
+      const groundY = Number.isFinite(shellY) ? deps.worldSurfaceY?.(c.x, c.y) : null;
+      if (!here.incline && !here.mapBoundary && !(Number.isFinite(groundY) && shellY > groundY + 0.08)) continue;
+      const position = herdSpawnPosition(c.x, c.y);
+      if (!position || (position.x === c.x && position.y === c.y)) continue;
+      c.x = position.x; c.y = position.y; c.vx = 0; c.vy = 0;
+      c._travelPath = null; c._cliffEntryPath = null; c._cliffEntryKey = null; c.wanderTarget = null;
+      c._wildlifeVisualLodJustWoke = true; // Snap the existing rig to the validated landing on its next presentation tick.
+      c._collisionRepositionDebug = {active:true,mode:'wildlife-plateau-recovery',atMs:performance.now()};
+      window.__farmLog?.(`[wildlife] Recovered ${c.creatureKey} from embedded plateau in ${zoneId}`, 'wildlife');
+      recovered++;
+    }
+    return recovered;
+  }
+
   function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
@@ -2230,6 +2263,7 @@
     if (!deps._isZoneArea(currentArea)) return;
     if (!deps.buildZoneScene(currentArea)) return;
     if (!blizzardShelter) {
+      recoverEmbeddedGroundWildlife(currentArea); // Repair retained actors before admitting new populations.
       ensureCurrentZoneDenPacks();
       ensureCurrentZoneRoamingHerds();
       ensureCurrentZoneNestTrees();
@@ -2408,6 +2442,7 @@
     onFloraCleared, // Camps report the tree tiles they clear; nests on them are retired and re-picked.
     __test: Object.freeze({
       findCliffDenRelocationSite,
+      recoverEmbeddedGroundWildlife,
       sourceScaleTileView,
       setDenFootprintOverlay,
       extendScatteredNestSelection,
