@@ -388,9 +388,11 @@
         || effects.afflictions;
 
       // Technique selects the animation; condition results still affect only gameplay.
+      const visualPose = quickAttackPose(id, deps.currentComboAbilityId?.()); // Pick a visual form once; hit logic is shared.
       deps.triggerWeaponSwingVisual(windupS + strikeS, {
-        anim: 'thrust',
-        pose: quickAttackPose(id, deps.currentComboAbilityId?.()), // Pick a visual form once; hit logic is shared.
+        anim: visualPose?.style || 'thrust',
+        dirSign: visualPose?.dirSign ?? 1,
+        pose: visualPose,
         windupFrac: windupS / (windupS + strikeS),
         strikeFrac: 1,
         holdS: HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),

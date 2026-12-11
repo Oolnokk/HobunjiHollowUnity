@@ -1826,8 +1826,9 @@
     c.facing = aimAngle;
     c._banditAimPitch = window.Combat?.meleeAimSolution?.(c, targetPlayer, aimAngle, 0)?.pitch || 0; // Used by this enemy's leap, 3D hit cone, and pitched trail.
     c.telegraphState = 'windup';
-    c._banditSwingAnim = 'thrust'; c._banditSwingPose = qa.quickAttackPose?.(loadout.tap2, loadout.tap1) || null; // The player and NPC share this base technique's authored pose.
-    c._banditSwingDirSign = 1; c._banditSwingPower = 1;
+    c._banditSwingPose = qa.quickAttackPose?.(loadout.tap2, loadout.tap1) || null; // The player and NPC share both authored forms.
+    c._banditSwingAnim = c._banditSwingPose?.style || 'thrust';
+    c._banditSwingDirSign = c._banditSwingPose?.dirSign ?? 1; c._banditSwingPower = 1;
     c._banditSwingPoseScale = 1; c._banditSwingWindupCurve = null;
     c._banditSwingHoldS = (qa.HOLD_S || 0) / shapeStats.speed; c._banditSwingReturnS = 0; // Same post-strike pause the player's quick attack swing visual gets.
     beginBanditLunge(c, deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul'), (qa.WINDUP_S + qa.STRIKE_S) / shapeStats.speed, { rangePx, halfConeRad }, targetPlayer);

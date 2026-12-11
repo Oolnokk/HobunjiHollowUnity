@@ -345,7 +345,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/combat/shared-attack-pose.js?v=20261210hf81a33d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
-<script src="../../js/combat/attack-pose-templates.js?v=20261210h01a315f"></script>
+<script src="../../js/combat/attack-pose-templates.js?v=20261210h5229c37"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
@@ -2221,7 +2221,7 @@ function templateForAction(action) {
     const poses = templates?.poseFor(action.quickTemplateId);
     if (!poses) return null;
     // Both forms can be authored with any selected preview weapon.
-    return cloneAnimationTemplate({ ...poses, style: 'thrust', sequence: 'attack',
+    return cloneAnimationTemplate({ ...poses, sequence: 'attack',
       windupFrac: 0.16, strikeFrac: 0.28 }); // Runtime technique timing replaces this preset fallback.
   }
   if (action.heldAnimationKey) {
@@ -2270,7 +2270,7 @@ function prepareTemplateForAction(action, entry) {
     source.windup = window.MeleePoseSpacing.adjustEndpoint(source.windup, 'windup');
     source.strike = window.MeleePoseSpacing.adjustEndpoint(source.strike, 'strike');
   }
-  if (action.mirror) {
+  if (source.dirSign === -1 || action.mirror) {
     source.neutral = flipPose(source.neutral);
     source.windup = flipPose(source.windup);
     source.strike = flipPose(source.strike);
@@ -2349,7 +2349,7 @@ function applySelectedAction({ play = true } = {}) {
   const entry = actionStatsEntry(action);
   const source = prepareTemplateForAction(action, entry);
   if (source) {
-    setMirroredPreview(action.mirror === true);
+    setMirroredPreview(source.dirSign === -1 || action.mirror === true);
     applyPreset({ ...source, still: play ? !!source.still : true });
     applyRuntimeTimingForAction(action, entry); // Action choice now drives its real runtime timing where combat config owns it.
   }

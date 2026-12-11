@@ -59,25 +59,13 @@ for (const [action, visual] of quickEditorTemplates) {
   assert.deepEqual(Array.from(action.statsPath), ['quickAttacks', 'techniques', action.quickTechniqueId]);
   assert.equal(visual.toolKey, undefined, 'Quick Attack presets must not replace the selected preview weapon');
   const runtime = T.poseFor(action.quickTemplateId);
+  assert.equal(visual.style, runtime.style);
+  assert.equal(visual.dirSign, runtime.dirSign);
   for (const key of ['neutral','windup','strike']) assert.equal(JSON.stringify(runtime[key]), JSON.stringify(visual[key]));
 }
 console.log('all Quick Attack editor entries use the matching shared authored pose');
 
-// Keep the exact pre-review turns, tilt, body sink and route; adjust only XYZ.
-const originalTurns = {
-  opportunistJab: [[14,-10,-28,-7,5],[1,-26,30,0,4],'body-clear'],
-  balanceBreaker: [[39,-34,-21,-28,10],[-22,5,29,22,6],'calculated'],
-  crossStrike: [[-25,63,37,39,5],[37,-34,-34,-36,6],'calculated'],
-  groundingStrike: [[-144,4,-15,-38,2],[24,-20,22,-24,8],'overhead'],
-  momentumBreaker: [[0,-11,-8,76,13],[6,-12,3,76,11],'body-clear'],
-  retaliator: [[-45,48,32,63,9],[6,-41,-34,-32,4],'calculated'],
-  reelingStrike: [[9,-78,-47,-43,6],[-1,29,44,31,6],'calculated'],
-  crushingCorner: [[-107,-40,-20,-68,6],[46,-19,15,-63,13],'overhead'],
-  bloodiedResolve: [[62,-36,-34,-30,15],[-39,2,25,46,4],'calculated'],
-  exhaustCutter: [[4,-61,-32,52,5],[4,18,20,-42,7],'calculated'],
-  backstabFlick: [[-12,-25,-9,-49,5],[-10,-45,14,44,3],'calculated'],
-  mercySpike: [[16,-14,-28,2,3],[20,-16,35,2,10],'body-clear'],
-};
+// Sweep and thrust must use distinct sprite bases and distinct trajectories.
 vm.runInNewContext(fs.readFileSync(path.join(root,'js/combat/shared-attack-pose.js'),'utf8'),{window});
 const held = fs.readFileSync(path.join(root,'js/held-action-animations.js'),'utf8');
 const heldOwner = held.indexOf('window.HeldActionAnimations =');
@@ -88,22 +76,26 @@ const reference = olderPoses.flatMap(p => [p.windup,p.strike]);
 const xReach = Math.max(...reference.map(p=>Math.abs(p.x)));
 const yMin = Math.min(...reference.map(p=>p.y)), yMax = Math.max(...reference.map(p=>p.y));
 const zMin = Math.min(...reference.map(p=>p.z)), zMax = Math.max(...reference.map(p=>p.z));
-const poseSignature = p => [p.pitch,p.yaw,p.bodyYaw,p.roll,p.bodySink];
 const trajectories = new Set();
-for (const [id, original] of Object.entries(T.QUICK_ATTACKS)) {
-  assert.deepStrictEqual([poseSignature(original.windup),poseSignature(original.strike),original.strike.path], originalTurns[id], id);
+for (const id of Object.keys(T.QUICK_ATTACKS)) {
   assert.equal(T.quickTemplateId(id),'quick:'+id,'old editor IDs keep their original poses');
   for (const [combo,form] of [['pokeCombo','thrust'],['swingCombo','sweep']]) {
     const variant = T.TEMPLATES[T.quickTemplateId(id,combo)];
     assert.equal(variant.form,form,id+' follows its equipped combo');
+    assert.equal(variant.style,form,id+' uses the corresponding sprite basis');
     for(const p of [variant.windup,variant.strike]) {
       assert(Math.abs(p.x)<=xReach && p.y>=yMin && p.y<=yMax && p.z>=zMin && p.z<=zMax,id+' within older authored melee reach');
     }
     const {windup,strike} = variant;
     trajectories.add([windup.x,windup.y,windup.z,strike.x,strike.y,strike.z].join(','));
-    if (variant !== original) {
-      if(form==='thrust') assert(windup.z<0 && strike.z>0 && Math.abs(strike.yaw+strike.bodyYaw)<=5);
-      else assert(Math.abs(windup.bodyYaw-strike.bodyYaw)>=70);
+    if (form === 'thrust') {
+      assert(windup.z < 0 && strike.z - windup.z >= .32, id + ' has clear forward extension');
+      assert(Math.abs(windup.x - strike.x) < .045 && Math.abs(strike.bodyYaw - windup.bodyYaw) <= 22, id+' does not turn the thrust into a sweep');
+      for (const pose of [windup,strike]) assert(Math.abs(pose.yaw+pose.bodyYaw)<=5, id+' thrust keeps its tip facing forward');
+    } else {
+      assert(strike.bodyYaw-windup.bodyYaw>=100, id+' sweeps a broad arc through the body turn');
+      assert(Math.abs(strike.z-windup.z)<.1, id+' sweeps rather than extending like a thrust');
+      assert(Math.abs(strike.yaw)<=12, id+' uses the Hatchet edge, not a wrist counter-turn');
     }
   }
 }
@@ -117,4 +109,4 @@ for (const old of ['Opportunist Jab','Exhaust Cutter','Backstab Flick','Mercy Sp
 for(const [id,visual] of Object.entries(T.QUICK_ATTACKS)) {
   if(definitions[id]) assert.equal(visual.label,definitions[id].label,id+' uses the same UI and editor name');
 }
-console.log('Quick Attack originals, alternate forms, authored travel limits and UI names match');
+console.log('Quick Attack form contrast, authored travel limits and UI names match');
