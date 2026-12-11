@@ -4,6 +4,150 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Tropical Wet/Dry Trench Farm</title>
+  <!-- First paint is independent of game scripts and assets; the authored font swaps in asynchronously. -->
+  <style>
+    /* Same face as style.css, declared early so cold startup can use the authored lettering. */
+    @font-face {
+      font-family: 'KhymeryyanRomanLetters+Numbers';
+      src: url('assets/hud/KhymeryyanRomanLetters+Numbers.otf.ttf') format('truetype');
+      font-weight: normal;
+      font-style: normal;
+      font-display: swap;
+      size-adjust: 115%;
+    }
+    #hobunjiBootSplash {
+      position: fixed; inset: 0; z-index: 10000;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; padding: 24px; box-sizing: border-box;
+      background: #000; color: #f3e6c8; text-align: center;
+      font: 16px/1.4 'KhymeryyanRomanLetters+Numbers', system-ui, sans-serif;
+    }
+    #hobunjiBootSplash strong { font-size: clamp(24px, 5vw, 40px); font-weight: 600; line-height: 1.2; font-family: inherit; }
+    #hobunjiBootSplash .boot-spinner {
+      width: 28px; height: 28px; box-sizing: border-box;
+      border: 3px solid #514b3f; border-top-color: #f3e6c8; border-radius: 50%;
+      animation: hobunjiBootSpin 1s linear infinite;
+    }
+    /* The title owns the foreground until its input/fade completes. The early
+       splash can resume only while parser startup is still incomplete. */
+    html.hobunji-title-active #hobunjiBootSplash { display: none; }
+    html.hobunji-preworld-sky-active:has(#hobunjiTitleSky) #hobunjiBootSplash { background: transparent; }
+    #hobunjiBootProgress { max-width: min(90vw, 600px); overflow-wrap: anywhere; font-size: 12px; color: #e2d6bd; }
+    #hobunjiBootCopy { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 8px 14px; }
+    #hobunjiBootSplash [hidden] { display: none !important; }
+    #hobunjiBootSplash a { color: inherit; text-decoration: underline; }
+    @keyframes hobunjiBootSpin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      #hobunjiBootSplash .boot-spinner { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <script>document.body.dataset.hobunjiBootShell = "1";</script> <!-- Only the splash exists; defer body-dependent installers to their original DOMContentLoaded boundary. -->
+  <!-- Keep this ahead of all parser-blocking resources. The existing scripts
+       retain their relative order and still execute while HTML is parsing. -->
+  <div id="hobunjiBootSplash">
+    <strong>Hobunji Hollow</strong>
+    <span class="boot-spinner" aria-hidden="true"></span>
+    <span id="hobunjiBootStatus" role="status">Starting game…</span>
+    <span id="hobunjiBootProgress"></span>
+    <button type="button" id="hobunjiBootCopy" hidden>Copy startup report</button>
+    <a id="hobunjiBootRetry" href="" hidden>Reload game</a>
+  </div>
+  <script id="hobunjiBootMonitor">
+    (() => {
+      const splash = document.getElementById('hobunjiBootSplash'); // Owns only the first-paint phase, never gameplay.
+      const status = document.getElementById('hobunjiBootStatus');
+      const progress = document.getElementById('hobunjiBootProgress');
+      const retry = document.getElementById('hobunjiBootRetry');
+      const copy = document.getElementById('hobunjiBootCopy');
+      const started = Date.now();
+      let lastAdvance = started, lastResource = '', completed = 0, stage = 'Loading game scripts', finished = false;
+      const errors = []; // Bounded startup-only diagnostics; no save contents or network request bodies.
+      let timer = 0;
+      const name = url => String(url || '').split(/[?#]/)[0].split('/').pop() || '(inline)';
+      function recordError(message) {
+        if (errors.length === 8) errors.shift();
+        errors.push(String(message).slice(0, 400));
+      }
+      function onResource(event) {
+        const target = event.target;
+        if (target?.tagName === 'SCRIPT' || (target?.tagName === 'LINK' && target.rel === 'stylesheet')) {
+          const resource = name(target.src || target.href);
+          if (event.type === 'error') recordError('Could not load ' + resource);
+          else { completed++; lastResource = resource; }
+          lastAdvance = Date.now();
+        } else if (event.type === 'error' && event.message) {
+          recordError(name(event.filename) + ': ' + event.message);
+        }
+      }
+      function onRejection(event) { recordError(event.reason?.message || event.reason || 'Unhandled startup rejection'); }
+      function report() {
+        const title = window.HobunjiTitleScreen?.getDebug?.();
+        return {
+          stage, elapsedSeconds: Math.floor((Date.now() - started) / 1000),
+          secondsSinceProgress: Math.floor((Date.now() - lastAdvance) / 1000),
+          completedResources: completed, lastResource, errors: errors.slice(),
+          renderer: window.__hobunjiRendererChoice || null,
+          documentReadyState: document.readyState,
+          title: title ? { active: title.active, lastStartSource: title.lastStartSource, skyStarted: title.titleSkyStarted, skyError: title.titleSkyLoadError, skyDraws: title.titleSky?.drawCount ?? null, skyAssetError: title.titleSky?.loadError || null } : null,
+          loader: window.LoadingScreenRuntime?.getDebug?.()?.reason || null,
+          onboarding: window.__hobunjiFolderSaveOnboardingDebug?.snapshot?.()?.initPending ?? null,
+        };
+      }
+      function finish() {
+        if (finished) return;
+        finished = true;
+        clearInterval(timer);
+        window.removeEventListener('load', onResource, true);
+        window.removeEventListener('error', onResource, true);
+        window.removeEventListener('unhandledrejection', onRejection);
+        window.removeEventListener('hobunji-title-started', update);
+        splash.remove();
+        delete window.HobunjiBootSplash;
+      }
+      function handoff() {
+        const loader = document.getElementById('hobunjiLoadScreen');
+        if (window.LoadingScreenRuntime?.isVisible?.() && loader?.classList.contains('visible')
+          || document.getElementById('ob-overlay')?.childElementCount
+          || document.getElementById('folderSavePrimaryGate')
+          || document.getElementById('hobunjiSaveStartupFailure')
+          || window.__hobunjiGameStarted === true) {
+          finish();
+          return true;
+        }
+        return false;
+      }
+      function update() {
+        if (finished || handoff()) return;
+        const info = report();
+        const stalled = info.secondsSinceProgress >= 30;
+        const message = stalled ? stage + ' — no recent progress' : stage + '…';
+        if (status.textContent !== message) status.textContent = message;
+        const detail = info.elapsedSeconds + 's elapsed · ' + completed + ' resources loaded'
+          + (lastResource ? ' · Last: ' + lastResource : '')
+          + (errors.length ? ' · ' + errors.length + ' startup error(s)' : '');
+        if (progress.textContent !== detail) progress.textContent = detail;
+        copy.hidden = !stalled && errors.length === 0;
+        retry.hidden = !stalled;
+      }
+      function mark(next) { if (finished) return; stage = next; lastAdvance = Date.now(); update(); }
+      copy.addEventListener('click', async () => {
+        const text = JSON.stringify(report(), null, 2);
+        try { await navigator.clipboard.writeText(text); copy.textContent = 'Startup report copied'; }
+        catch (_) { window.prompt('Copy startup report:', text); }
+      });
+      window.HobunjiBootSplash = { mark, handoff, report };
+      window.addEventListener('load', onResource, true);
+      window.addEventListener('error', onResource, true);
+      window.addEventListener('unhandledrejection', onRejection);
+      window.addEventListener('hobunji-title-started', update);
+      timer = setInterval(update, 1000); // Startup only; cleared as soon as a real UI owns the foreground.
+    })();
+  </script>
+  <!-- Fetch the lightweight sky in parallel so the parser's later script chain
+       is less likely to starve the title's async sky request. -->
+  <link rel="preload" as="script" href="js/title-realtime-sky.js?v=20260921preworldsky2">
   <link rel="stylesheet" href="utility-spyglass.css?v=20261103spyglassControls1" />
   <link rel="stylesheet" href="world-town-progress.css?v=20261111worldProgress1" />
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
@@ -57,7 +201,7 @@
   <script src="js/dev-companion-appearance.js?v=20261129perchedAudit1"></script>
   <script src="js/xray-hierarchy.js?v=20261202physicalWater1"></script>
   <script src="js/held-ground-pose.js?v=20261210hdddcfe7"></script>
-  <script src="js/held-ground-pose-trace.js?v=20261127trace1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
+  <script src="js/held-ground-pose-trace.js?v=20261210bootShellAudit1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261208h82a86f7"></script> <!-- Opt-in render-only idle-time optimization. -->
   <script src="js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
@@ -362,7 +506,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261206h3f675fd"></script>
+  <script src="onboarding.js?v=20261210bootHandoff3"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -992,8 +1136,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261210tileCadence1"></script>
   <script src="js/world-portrait-life.js?v=20261116nearbyExpressions1"></script>
-</head>
-<body>
+  <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
   <div id="gameShell">
     <div id="canvasWrap">
@@ -2965,6 +3108,12 @@
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
   <script src="js/loading-screen-runtime.js?v=20261210smoothstrideMerge2"></script>
+  <script id="hobunjiBootHandoff">
+    // If the lore loader is late or failed, keep the diagnostic splash only
+    // until another real foreground (save menu, recovery gate, game) exists.
+    window.HobunjiBootSplash?.mark('Finishing game startup');
+    window.HobunjiBootSplash?.handoff();
+  </script>
   <!-- Background requests/assets: no panel or render-loop polling. -->
   <script src="js/live-loading-status.js?v=20261206h83f46c2"></script>
   <!-- Secondary proximity dialogue: NPC chathead greetings, companion
@@ -3120,6 +3269,8 @@
       gearTab.addEventListener('click', function () { setMode('gear'); });
     })();
   </script>
+  <script>window.HobunjiBootSplash?.mark('Preparing save selection');</script>
   <script>HobunjiOnboarding.init();</script>
+  <script>window.HobunjiBootSplash?.handoff();</script>
 </body>
 </html>

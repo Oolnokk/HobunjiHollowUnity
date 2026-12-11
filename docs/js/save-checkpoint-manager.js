@@ -293,6 +293,40 @@
     if (!await ensureRecoveryDb()) throw new Error('Recovery database unavailable: ' + (recoveryDbError || 'IndexedDB not available'));
   }
 
+
+  const DAMAGED_ARCHIVE_PREFIX = 'damaged-browser-save.v1:'; // Independent records; rolling checkpoint rotation never replaces them.
+  async function archiveDamagedBrowserSave(archive) {
+    if (archive?.format !== 'hobunji-damaged-browser-save-v1' || typeof archive.metaRaw !== 'string') throw new Error('Invalid original save archive.');
+    await requireRecoveryDb();
+    const key = DAMAGED_ARCHIVE_PREFIX + Date.now() + ':' + Math.random().toString(36).slice(2);
+    await queueCheckpoint(() => recoveryDbTransaction('readwrite', store => { store.add(archive, key); }));
+    return key;
+  }
+
+  async function readDamagedBrowserArchives() {
+    await requireRecoveryDb();
+    const archives = [];
+    await recoveryDbTransaction('readonly', store => {
+      const request = store.getAllKeys();
+      request.onsuccess = () => {
+        for (const key of request.result) {
+          if (typeof key !== 'string' || !key.startsWith(DAMAGED_ARCHIVE_PREFIX)) continue;
+          const read = store.get(key);
+          read.onsuccess = () => { if (read.result) archives.push(read.result); };
+        }
+      };
+    });
+    return archives;
+  }
+
+  function downloadDamagedBrowserSave(archive) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'hobunji-damaged-save-' + Date.now() + '.json';
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   async function refreshRecoveryDb() {
     if (!recoveryDbFactory || !await ensureRecoveryDb()) return;
     await queueCheckpoint(async () => {
@@ -1302,6 +1336,20 @@
     overlay.appendChild(panel);
     overlay.addEventListener('click', event => { if (event.target === overlay) closeRecoveryModal(); });
     document.body.appendChild(overlay);
+    const archiveButton = document.createElement('button'); // Explicit retrieval only; no extra recovery database scan on normal boot.
+    archiveButton.type = 'button';
+    archiveButton.textContent = 'Download damaged-save archives';
+    archiveButton.style.cssText = 'margin:8px 0;padding:8px;border:1px solid #64737b;border-radius:7px';
+    archiveButton.addEventListener('click', async () => {
+      archiveButton.disabled = true;
+      try {
+        const archives = await readDamagedBrowserArchives();
+        if (!archives.length) { archiveButton.textContent = 'No damaged-save archives found'; return; }
+        downloadDamagedBrowserSave({ format: 'hobunji-damaged-save-archives-v1', archives });
+      } catch (error) { archiveButton.textContent = 'Archive read failed: ' + String(error?.message || error); }
+      finally { archiveButton.disabled = false; }
+    });
+    panel.appendChild(archiveButton);
 
     if (recoveryHandleNeedsReselect()) {
       const loading = panel.querySelector('[data-recovery-loading]');
@@ -1586,6 +1634,8 @@
       return saveAuto({ mapChange: true, reason: `Map changed: ${fromArea} → ${toArea}` });
     },
     openRecoveryModal,
+    archiveDamagedBrowserSave,
+    downloadDamagedBrowserSave,
     evaluateSnapshotForFolderWrite,
     onFolderSnapshotWritten,
     syncRecoveryMirrorsFromFolder,

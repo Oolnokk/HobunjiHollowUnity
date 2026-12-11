@@ -710,7 +710,7 @@
     else bodyChildObserver.observe(document.body, { childList: true, subtree: false });
     scheduleUiRefresh();
   };
-  if (document.body) beginObserving();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) beginObserving();
   else document.addEventListener('DOMContentLoaded', beginObserving, { once: true });
 
   document.addEventListener('visibilitychange', () => {

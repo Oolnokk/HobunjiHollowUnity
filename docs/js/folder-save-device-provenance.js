@@ -154,7 +154,7 @@
     observer.observe(document.body, { childList: true, subtree: true });
     scheduleResumeSourceRefresh();
   };
-  if (document.body) begin();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) begin();
   else document.addEventListener('DOMContentLoaded', begin, { once: true });
 
   window.FolderSaveDeviceProvenance = {

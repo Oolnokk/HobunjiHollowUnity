@@ -499,6 +499,6 @@
     },
   };
 
-  if (document.body) init();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) init();
   else document.addEventListener('DOMContentLoaded', init, { once: true });
 })();

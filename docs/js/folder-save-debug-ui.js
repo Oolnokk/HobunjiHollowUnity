@@ -128,7 +128,7 @@
     observer.observe(document.getElementById('localSaveFolderRow') || document.body, { childList: true, subtree: true });
     scheduleInstall();
   };
-  if (document.body) begin();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) begin();
   else document.addEventListener('DOMContentLoaded', begin, { once: true });
 
   window.__hobunjiFolderSaveDiagnostics = {
