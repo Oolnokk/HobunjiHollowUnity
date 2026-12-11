@@ -109,6 +109,10 @@ const sampleMesh = {positions: [0,.32,0, 0,.32,1, 1,.32,0, 1,.32,1, 1,-.12,0, 1,
 const sampled = gen.floorSurfaceMap([[0,0],[1,0]], sampleMesh);
 assert(Math.abs(sampled.byTile['0,0']-.32)<1e-8, 'positive floor height comes from real triangles');
 assert(Math.abs(sampled.byTile['1,0']+.12)<1e-8, 'negative floor height comes from real triangles');
+// Narrow floor triangle covers the inset but not the tile centre; it must not be replaced by the median.
+const insetMesh = {positions:[0,.1,0,0,.1,1,1,.1,0, 1.1,.24,.1,1.1,.24,.4,1.4,.24,.1],indices:[0,1,2,3,4,5]};
+const inset = gen.floorSurfaceMap([[0,0],[1,0]], insetMesh);
+assert(Math.abs(inset.byTile['1,0']-.24)<1e-8, 'fallback sees triangles that intersect only inset probes');
 for (const run of [f1,f10,f61]) {
   const surface = gen.floorSurfaceMap(run.g.floor, run.g.mesh);
   assert.equal(Object.keys(surface.byTile).length, run.g.floor.length, 'every real carved floor tile has a sample');
