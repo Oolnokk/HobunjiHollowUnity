@@ -1392,8 +1392,12 @@
     return visuals.length;
   }
 
-  function herdSpawnPosition(x, y) {
-    const tile = deps.TILE, radius = tile * 0.32;
+  // Shared ground-wildlife placement: use the same terrain and actual mesa-shell
+  // footprint check as grounded creature knockback. The default covers the largest
+  // ordinary ground collision half-width; elevated nest owners bypass this helper.
+  function herdSpawnPosition(x, y, radius = deps.TILE * 0.45) {
+    const tile = deps.TILE; // Used for the bounded nearest-tile fallback.
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(x, y, radius)) return { x, y };
     const col = Math.floor(x / tile), row = Math.floor(y / tile);
     for (let ring = 0; ring <= 3; ring++) {
@@ -1510,8 +1514,10 @@
       const genotype=offer.genotype && typeof offer.genotype==='object'
         ? JSON.parse(JSON.stringify(offer.genotype)) : window.CreatureGenetics?.makeDefaultGenotype?.(offer.species)||null; // Release the actually chosen bloodline, not a new random animal.
       if(genotype && !offer.genotype)genotype.sizeClass='small'; // Generic untracked babies keep the prior juvenile presentation; inherited size genes are never rewritten.
-      const creature=deps.makeCreatureEntity(offer.species,anchor.x,anchor.y,{
-        genotype,streamVisuals:true,wildlifeRole:'prey',homeX:anchor.x,homeY:anchor.y,
+      const position=herdSpawnPosition(anchor.x,anchor.y); // A failed placement leaves the offer pending instead of releasing into stone.
+      if(!position)continue;
+      const creature=deps.makeCreatureEntity(offer.species,position.x,position.y,{
+        genotype,streamVisuals:true,wildlifeRole:'prey',homeX:position.x,homeY:position.y,
         wanderRadiusPx:deps.TILE*6,festivalReleased:true,festivalReleaseId:offer.id,
       }); // Normal wildlife AI, combat, pathfinding and cleanup own the animal after liberation.
       if(!creature)continue;
@@ -1745,7 +1751,9 @@
       }
       const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator', wildlifeTier }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
       assignWildlifeStation(opts, zoneData, memberHomeX, memberHomeY, speciesIsHerbivore);
-      const creature = deps.makeCreatureEntity(speciesKey, x, y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
+      const position = herdSpawnPosition(x, y) || herdSpawnPosition(denEntranceX, denEntranceY); // Scatter can cross a cliff-backed den's actual mesa shell.
+      if (!position) { window.__farmLog?.(`[wildlife] ${denKey}: no clear ground for ${speciesKey} member ${i + 1}/${count}`, 'wildlife'); continue; }
+      const creature = deps.makeCreatureEntity(speciesKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
       else window.__farmLog?.(`[wildlife] ${denKey}: makeCreatureEntity("${speciesKey}") returned null (attempt ${i + 1}/${count}) — bad/missing CREATURE_DB entry?`, 'wildlife');
     }
@@ -1995,7 +2003,9 @@
       // recolors a creature when opts.genotype is present).
       const opts = { homeX: branch.baseX, homeY: branch.baseY, state: 'idle', nestTreeKey: key, wildlifeTier, genotype: nestGenotype, wildlifeRole: 'prey' };
       assignWildlifeStation(opts, zoneData, branch.baseX, branch.baseY, true);
-      const creature = deps.makeCreatureEntity('drenkirra', x, y, opts);
+      const position = herdSpawnPosition(x, y); // Ground guards cannot inherit the Nestmother's elevated placement exemption.
+      if (!position) continue;
+      const creature = deps.makeCreatureEntity('drenkirra', position.x, position.y, opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
     }
 
@@ -2368,6 +2378,7 @@
     updateHostileSpawning,
     prepareArrival: () => { if (_zoneEntryAnimalLogPending === deps.getCurrentArea()) updateHostileSpawning(0,true); }, // Due entry population, no flight simulation or extra clock.
     onZoneEntered,
+    resolveGroundSpawnPosition: herdSpawnPosition, // Used by den emergence and exceptional ground recovery, not airborne wildlife.
     updateTothalWildlifeShelter, // Mobile/manual diagnostic and regression hook for the shared return-to-den policy.
     restoreHerdMotherVisuals: c => c?.isHerdMother ? attachRoamingHerdBabiesToMother(c, c.carriedBabyCount) : 0, // Rebuilds either species' babies after streamed visual promotion.
     denNestCensus,
