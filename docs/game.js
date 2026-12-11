@@ -28293,8 +28293,9 @@
         // the world, the clock and everyone else keep running (a conversation never paused the world either).
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
         const localPaused = paused;
-        const attackDt = localPaused ? 0 : (window.Combat?.playerAttackFrameDelta?.(elapsedFrameDt, dt, rawFrameDt) ?? dt); // Bounded real-time local action progression, retaining hit-stop.
+        const attackDt = localPaused ? 0 : (window.Combat?.playerAttackFrameDelta?.(elapsedFrameDt, dt, rawFrameDt, now) ?? dt); // Bounded real-time local action progression, retaining hit-stop.
         window.Combat?.setPlayerAttackFrameDelta?.(attackDt, now, rawFrameDt > 0 ? dt / rawFrameDt : 0);
+        try { // The scoped local clock must never leak if a renderer or callback throws.
         if (!worldPaused()) {
           updateCalendar(dt);
           _layoutCheckAccumS += dt;
@@ -28772,8 +28773,10 @@
             || window.HobunjiTitleScreen.releaseBackdrop('first-world-frame') === true;
         }
         window.PerfProfiler?.end(overlayPerf);
-        window.Combat?.setPlayerAttackFrameDelta?.(null);
-        window.PerfProfiler?.end(gameLoopTotalPerf);
+        } finally {
+          window.Combat?.setPlayerAttackFrameDelta?.(null);
+          window.PerfProfiler?.end(gameLoopTotalPerf);
+        }
       }
 
       // gameLoop's world render — render-scoped culls/batches, the world-frame

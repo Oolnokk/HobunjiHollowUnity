@@ -39,9 +39,13 @@
   let lastAttackTempo = null; // Most recent committed speed calculation.
   let lastAttackTiming = null; // Start, impact and completion timestamps for the last staged local attack.
 
-  function playerAttackFrameDelta(elapsedS, simDt, rawSimDt) {
-    const scale = rawSimDt > 0 ? Math.max(0, Math.min(1, simDt / rawSimDt)) : 0;
-    return Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, Number(elapsedS) || 0)) * scale;
+  function playerAttackFrameDelta(elapsedS, simDt, rawSimDt, frameAtMs) {
+    const spanS = Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, Number(elapsedS) || 0));
+    if (!(rawSimDt > 0) || !(simDt > 0)) return 0;
+    if (Number.isFinite(frameAtMs) && window.GameFeel?.localAttackFrameDelta) {
+      return window.GameFeel.localAttackFrameDelta(spanS, frameAtMs);
+    }
+    return spanS * Math.max(0, Math.min(1, simDt / rawSimDt)); // Compatibility for isolated/editor hosts.
   }
   function setPlayerAttackFrameDelta(value, atMs = 0, scale = 1) {
     attackFrameDt = Number.isFinite(value) && value >= 0 ? value : null;
@@ -56,7 +60,12 @@
   function getPlayerAttackFrameDelta(fallback, startedAtMs) {
     if (attackFrameDt === null) return fallback;
     // Never credit time that elapsed before the player's actual attack began.
-    if (Number.isFinite(startedAtMs)) return Math.min(attackFrameDt, Math.max(0, (attackFrameAtMs - startedAtMs) / 1000) * attackFrameScale);
+    if (Number.isFinite(startedAtMs)) {
+      const postStartS = Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, (attackFrameAtMs - startedAtMs) / 1000));
+      const progressedS = window.GameFeel?.localAttackFrameDelta
+        ? window.GameFeel.localAttackFrameDelta(postStartS, attackFrameAtMs) : postStartS * attackFrameScale;
+      return Math.min(attackFrameDt, progressedS);
+    }
     return attackFrameDt;
   }
   function positiveTempo(value) { return Number.isFinite(value) && value > 0 ? value : 1; }
