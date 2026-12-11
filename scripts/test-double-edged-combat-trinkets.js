@@ -271,30 +271,42 @@ assert(Math.abs(sampleSpeed('bandit')-805)<1e-8,'enemy projectiles keep ordinary
 const impactMarker='const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature;';
 const impactStart=rangedCode.indexOf(impactMarker); // Finds the live impact site.
 assert(impactStart>=0,'player shots must use live Combat.deps callback');
-const impactEnd=rangedCode.indexOf('applySpecialAmmoDebuff(c, p.specialAmmoId);',impactStart); // Excludes ammo post-hit routines.
+const impactEnd=rangedCode.indexOf('applySpecialAmmoDebuff(c, p.specialAmmoId,',impactStart); // Excludes ammo post-hit routines.
 assert(impactEnd>impactStart,'player projectile hit must invoke selected callback');
 const rangedImpactStatements=rangedCode.slice(impactStart,impactEnd); // Executable real player-shot route.
+const powerStart=rangedCode.indexOf('  function impactPower('), powerEnd=rangedCode.indexOf('  function actorDebugHitbox(',powerStart);
+assert(powerStart>=0&&powerEnd>powerStart,'the production headshot power resolver is extractable');
+// Isolate geometry classification, but execute the real power resolver and impact adapter.
+let isHeadshot=false;
+const resolveImpactPower=vm.runInNewContext('let lastHeadshot=null; const HEADSHOT_MULTIPLIER=2;\n'+rangedCode.slice(powerStart,powerEnd)+'\nimpactPower;', {headshotForImpact:()=>isHeadshot});
 const target={health:100,prone:false}; // Creature the separate ranged module just hit.
 let rawRangedCalls=0; // Tracks accidental calls to the unmodified independent callback.
 const rangedDeps={player,damageCreature(){rawRangedCalls++;}}; // Independent RangedWeapons.init injection.
 const projectile={def:{attackPower:12},prevX:150,prevY:170,itemKey:'crossbow',ammoId:null,afflictionBonuses:{},footingDamageMultiplier:0,rangedTrinketDamageMultiplier:1.6}; // Shot is far from the player's position.
 calls.length=0;
 vm.runInNewContext(rangedImpactStatements,{window:w,deps:rangedDeps,c:target,damage:10,
-  p:projectile,knockbackPxS:0}, {filename:'ranged-weapons.js player projectile impact excerpt'});
+  p:projectile,knockbackPxS:0,healthBefore:target.health,power:resolveImpactPower(projectile,target,null,null,0)}, {filename:'ranged-weapons.js player projectile impact excerpt'});
 assert.equal(rawRangedCalls,0,'player shot must not bypass combat modifiers');
 assert.equal(calls.length,1,'player projectile reaches Combat.damageCreature');
 assert.equal(calls[0].amount,16,"The Gambler's Eye must boost real projectile damage");
 assert.equal(calls[0].options.attacker,player,'player projectile carries explicit source');
+isHeadshot=true; calls.length=0;
+vm.runInNewContext(rangedImpactStatements,{window:w,deps:rangedDeps,c:target,damage:10,
+  p:projectile,knockbackPxS:0,healthBefore:target.health,power:resolveImpactPower(projectile,target,null,null,0)}, {filename:'ranged-weapons.js Gambler headshot'});
+assert.equal(calls.length,1,'headshots still use exactly one Combat.damageCreature call');
+assert.equal(calls[0].amount,32,'headshot doubles damage without losing or duplicating the launch-time Gambler bonus');
+assert.equal(calls[0].options.headshot,true,'headshot metadata reaches the Combat adapter');
+isHeadshot=false;
 projectile.rangedTrinketDamageMultiplier=1; // Represents a normal-speed launch before Gambler was equipped.
 calls.length=0;
 vm.runInNewContext(rangedImpactStatements,{window:w,deps:rangedDeps,c:target,damage:10,
-  p:projectile,knockbackPxS:0}, {filename:'ranged-weapons.js unbuffed projectile impact'});
+  p:projectile,knockbackPxS:0,healthBefore:target.health,power:resolveImpactPower(projectile,target,null,null,0)}, {filename:'ranged-weapons.js unbuffed projectile impact'});
 assert.equal(calls[0].amount,10,'equipping Gambler after firing cannot empower a fast projectile');
 unwear(u);
 projectile.rangedTrinketDamageMultiplier=1.6; // Represents the Gambler power sampled at firing before removing it.
 calls.length=0;
 vm.runInNewContext(rangedImpactStatements,{window:w,deps:rangedDeps,c:target,damage:10,
-  p:projectile,knockbackPxS:0}, {filename:'ranged-weapons.js prebuffed projectile impact'});
+  p:projectile,knockbackPxS:0,healthBefore:target.health,power:resolveImpactPower(projectile,target,null,null,0)}, {filename:'ranged-weapons.js prebuffed projectile impact'});
 assert.equal(calls[0].amount,16,'unequipping Gambler in flight does not erase its slower-shot power');
 assert(Math.abs(sampleSpeed('player')-805)<1e-8,'player projectile launches at normal speed after unequipping Gambler');
 assert(read('docs/js/combat/ranged-weapons.js').includes("team === 'player' ? (window.DoubleEdgedCombatTrinkets?.modifier?.('rangedProjectileSpeed') || 1) : 1"));
