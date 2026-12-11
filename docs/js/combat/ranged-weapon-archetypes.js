@@ -484,10 +484,12 @@
     }
     pendingThrownHold = null;
     const def = window.RangedWeapons.config[itemKey];
-    thrownCharge = { itemKey, source, pointerId, startedAt: performance.now(), paidChargeCost: 0, committedChargeCost: 0 }; // Tracks actual and pre-tax committed Stamina separately.
+    const attackSpeed = window.RangedWeapons.playerAttackSpeed?.(itemKey) || 1; // One tempo snapshot for the charge and its remaining release.
+    thrownCharge = { itemKey, source, pointerId, startedAt: performance.now(), attackSpeed, paidChargeCost: 0, committedChargeCost: 0 }; // Tracks actual and pre-tax committed Stamina separately.
     window.RangedWeapons.setLoaded?.(itemKey, false);
-    const totalS = Math.max(0.05, Number(def.throwDurationS) || ((def.chargeWindupS || 0.5096) + (def.fireDurationS || 0.5304)));
+    const totalS = Math.max(0.05, (Number(def.throwDurationS) || ((def.chargeWindupS || 0.5096) + (def.fireDurationS || 0.5304))) / attackSpeed);
     window.RangedWeapons.triggerPlayerVisual?.(totalS, {
+      startedAtMs: thrownCharge.startedAt,
       sequence: 'attack',
       pose: def.chargePose,
       gripMode: def.gripMode,
@@ -558,19 +560,20 @@
     if (!ranged?.config?.[charge.itemKey] || typeof baseStartPlayerAction !== 'function') return false;
     const heldMs = Math.max(0, performance.now() - charge.startedAt);
     const liveCharge = Number(ranged.playerWindupPoseProgress?.());
-    const timeFallback = Math.max(0, Math.min(1, heldMs / Math.max(1, (Number(ranged.config[charge.itemKey]?.chargeWindupS) || 0.5096) * 1000)));
+    const timeFallback = Math.max(0, Math.min(1, heldMs / Math.max(1, (Number(ranged.config[charge.itemKey]?.chargeWindupS) || 0.5096) * 1000 / (charge.attackSpeed || 1))));
     const poseCharge = Number.isFinite(liveCharge) ? Math.max(0, Math.min(1, liveCharge)) : timeFallback;
     payThrownChargeStamina(charge, poseCharge, 'Thrown weapon charge (release)'); // Catch up the final partial frame exactly once, matching Charged Breaker's release settlement.
 
     // Same release contract as current Charged Breaker: freeze the charge at
     // the exact visible Neutral→Windup percentage, slice Windup/Strike to that
     // amplitude, then start directly at the Windup→Strike boundary.
-    ranged.releasePlayerHold?.({ poseProgress: poseCharge });
+    const releasedAtMs = performance.now(); // Both the visual release and projectile state begin at this exact boundary.
+    ranged.releasePlayerHold?.({ poseProgress: poseCharge, startedAtMs: releasedAtMs });
 
     // Force the existing projectile state machine into fire without starting a
     // second animation. Raw projectile damage is scaled by the released pose percent.
     ranged.setLoaded?.(charge.itemKey, true);
-    const fired = baseStartPlayerAction(charge.itemKey, { damageScale: poseCharge, suppressVisual: true });
+    const fired = baseStartPlayerAction(charge.itemKey, { damageScale: poseCharge, suppressVisual: true, attackSpeed: charge.attackSpeed, startedAtMs: releasedAtMs });
     if (!fired) {
       ranged.setLoaded?.(charge.itemKey, false);
       ranged.cancelPlayerHold?.();
