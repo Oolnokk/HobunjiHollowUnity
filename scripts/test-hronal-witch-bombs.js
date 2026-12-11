@@ -141,6 +141,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  let clock=1000,spawns=0,releases=0;
  let testArea='map_witch_bomb_runtime',testGrid=null,supportAt=null; // Mutable terrain/area fixtures exercise actual void and elevated-support decisions.
  const playedSfx=[]; // Captures the exact cue emitted when the runtime blast occurs.
+ const appliedBlasts=[]; // Runtime blast payloads, not just the exported balance constant.
  const positionedSfx=[]; // Captures the actual world-space blast for dispenser, fuse and chain-reaction regression.
  const tube={isObject3D:true,id:'tube-fixture',parent:scene,
   userData:{puzzleInstanceId:'tube-fixture',authoredFurnitureData:{bombTubeExit:{x:0,y:-.88,z:0}}},
@@ -166,7 +167,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
    getBurden(id){return burdens.get(id)||null;},
    discardBurden(burden){burden.exploded=true;burden.group.parent?.remove(burden.group);burden.onLost?.(burden,'discarded');return true;},
    activeBurdenRecords:(mapId=testArea)=>[...burdens.values()].filter(bomb=>bomb.mapId===mapId),
-   applyBlast(){},triggerBurdenBlastAt(){},
+   applyBlast(mapId,x,z,options){appliedBlasts.push({mapId,x,z,...options});},triggerBurdenBlastAt(){},
   },
   FurniturePatternSurfaces:{setGlowState(_root,state){glowStates.push(state);}},
   AudioSystem:{playObjectSfxKey(key){playedSfx.push(key);},playObjectSfxKeyAt(key,x,z,mapId,y,opts){
@@ -219,6 +220,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  clock=8100;runtimeWindow.HronalWitchBombs.tick(.016);
  assert.deepEqual(broken,['throwing callback','adjacent prop'],'detonation processes neighboring marked props even if a callback fails');
  assert(first.exploded&&!first.group.parent,'detonation retires the physical burden');
+ assert.equal(appliedBlasts[0].radius,2.4,'the actual damage and statue blast event use the tuned radius');
  assert.deepEqual(playedSfx,['witchBombBlast'],'each Witch-bomb explosion plays lowblast exactly once, never the Shattercask cue');
  assert.deepEqual(positionedSfx[0],{x:2,z:4,mapId:'map_witch_bomb_runtime',y:2.12,reverse:false,pitch:1},
    "a ceiling bomb's real height and impact position reach the shared spatial renderer");
