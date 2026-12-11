@@ -206,6 +206,20 @@ doorContext.window.window = doorContext.window;
 vm.createContext(doorContext);
 vm.runInContext(fs.readFileSync('docs/js/building-door.js', 'utf8'), doorContext, { filename: 'building-door.js' });
 const buildingDoor = doorContext.window.BuildingDoor;
+const minePiece = read('docs/config/pieces/mine_entrance.json'); // Authored mouth geometry used by the shared placement APIs.
+const liveMineDoor = buildingDoor.doorWorldFromBuilding(
+  buildingDoor.resolveDoorEntrance(minePiece), mine.gridX, mine.gridZ, mine.rotationDeg, town.rows - 1
+);
+assert.deepEqual([liveMineDoor.col, liveMineDoor.row], [mineDoor.col, mineDoor.row], 'Mine travel target must remain just south of the rotated entrance');
+vm.runInContext(fs.readFileSync('docs/js/entry-tunnel-door-furniture.js', 'utf8'), doorContext, { filename: 'entry-tunnel-door-furniture.js' });
+const mineLeaves = doorContext.window.EntryTunnelDoorFurniture.authoredPlacements(
+  minePiece, mine.gridX, mine.gridZ, { rotationDeg: mine.rotationDeg }
+); // Real runtime furniture placement for the rotated mine mouth.
+assert.equal(mineLeaves.length, 1, 'The mine must retain one paired doorway');
+assert.equal(mineLeaves[0].furnitureKey, 'doubleWoodenDoor');
+assert.equal(mineLeaves[0].rotationDeg, 0, 'The actual door furniture must face south after the building rotation');
+assert.equal(mineLeaves[0].worldTile.col, mineDoor.col);
+assert.equal(mineLeaves[0].worldTile.row, mineDoor.row - 1, 'The visible door must be immediately inside the interaction tile');
 const liveOutpostDoor = buildingDoor.doorWorldFromBuilding(
   buildingDoor.resolveDoorEntrance(piece), outpost.gridX, outpost.gridZ, outpost.rotationDeg || 0, town.rows - 1
 );
