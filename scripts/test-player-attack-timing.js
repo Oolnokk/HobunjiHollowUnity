@@ -1,0 +1,123 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const read = path => fs.readFileSync(path, 'utf8');
+const coreSource = read('docs/js/combat/combat-core.js');
+const gameSource = read('docs/game.js');
+const player = {}, enemy = {}; // Actual stage ownership distinguishes the local clock from hostile simulation.
+let now = 0, resource = 1, trinket = 1, playerHits = 0;
+const clock = { now: () => now };
+const host = { window: {}, THREE: { MathUtils: { degToRad: d => d*Math.PI/180 } }, performance: clock, console };
+vm.runInNewContext(coreSource, host);
+vm.runInNewContext(read('docs/js/combat/shared-attack-pose.js'), host);
+const combat = host.window.Combat;
+const pose = host.window.SharedAttackPose;
+host.window.ResourceSystem = { getExhaustionSpeed: () => resource, spendStamina() {} };
+host.window.DoubleEdgedCombatTrinkets = { attackSpeed: () => trinket };
+const near = (a,b,label) => assert(Math.abs(a-b)<1e-7, label + ': '+a+' != '+b);
+const visual = { window: { Combat: combat, FormatUtils: { clamp: (n,a,b) => Math.max(a,Math.min(b,n)) } },
+  performance: clock, SharedAttackPose: pose, _swingTimelineScratch: {},
+  activeTool: 'weapon', combatSwingAnim: 'sweep', combatSwingHeld: false, combatSwingPose: null,
+  toolSwingDur: 0, toolSwingT: 0, toolSwingStartedAtMs: 0, combatSwingWindupFrac: 0, combatSwingStrikeFrac: 0,
+  combatSwingHoldS: 0, combatSwingWindupPoseProgress: 0, combatSwingWindupSlowdown: 0 };
+function extract(source, marker, endMarker) {
+  const start = source.indexOf(marker), end = source.indexOf(endMarker,start+marker.length);
+  assert(start>=0 && end>start,'production function is extractable: '+marker);
+  return source.slice(start,end);
+}
+const timelineSource=extract(gameSource,'      function getWeaponAttackTimeline(', '\n      // Ranged actions supply');
+const getTimeline=vm.runInNewContext(timelineSource+'\ngetWeaponAttackTimeline;',visual);
+const swingTick=extract(gameSource,'        let progress = 0;\n        if (toolSwingT > 0) {','\n        _qFac.setFromAxisAngle(_tUp, θ);');
+const tickVisual=vm.runInNewContext('(dt => {\n'+swingTick+'\nreturn progress;\n})',visual);
+const releaseSource=extract(gameSource,'      function releaseWeaponSwingHold(', '\n      // Abandons a held windup');
+const release=vm.runInNewContext(releaseSource+'\nreleaseWeaponSwingHold;',visual);
+combat.init({player,getWeaponAttackTimeline:getTimeline});
+resource=.5; trinket=1.35;
+near(combat.playerAttackSpeed(2,1.5),2.025,'all four speed factors multiply');
+near(combat.playerAttackSpeed(NaN,0),.675,'invalid factors fail safely');
+resource=trinket=1;
+function initVisual(windup,strike,hold,startedAt=now,held=false) {
+  const t=pose.swingTimeline({},windup+strike,windup/(windup+strike),1,hold);
+  Object.assign(visual,{toolSwingDur:t.totalS,toolSwingT:t.totalS,toolSwingStartedAtMs:startedAt,
+    combatSwingWindupFrac:t.wf,combatSwingStrikeFrac:t.sf,combatSwingHoldS:hold,combatSwingHeld:held});
+}
+function frame(realDt,simDt,scale=1) {
+  now+=realDt*1000;
+  combat.setPlayerAttackFrameDelta(combat.playerAttackFrameDelta(realDt,simDt*scale,simDt),now,scale);
+  tickVisual(simDt*scale);
+  combat.update(simDt*scale);
+  combat.setPlayerAttackFrameDelta(null);
+}
+for(const fps of [60,30,25,20,13,10,4]) {
+  const dt=1/fps,sim=Math.min(.04,dt);
+  now=0;playerHits=0;initVisual(.345,.07,.43);
+  const action=combat.beginStagedAction({playerAttackTiming:true,windupS:.415,onStrike(){playerHits++;}});
+  const npc=combat.beginStagedAction({windupS:2,data:{isBandit:true,attacker:enemy}});
+  near(action.totalS,.63,'core owns the midpoint recovery even without audio');
+  let frames=0;
+  while(combat.attackStartDelayS()>0 && frames++<100) {
+    frame(dt,sim);
+    if(action.t<.415-1e-7) assert.equal(playerHits,0,'no premature hit');
+    if(action.phase!=='done') near(combat.attackStartDelayS(),getTimeline().activeRemainingS,'visual and stage gate agree');
+  }
+  assert.equal(playerHits,1);
+  assert.equal(action.phase,'done');
+  assert(now/1000>=.63-1e-8 && now/1000<=.63+dt+1e-8,'real cadence within one browser frame at '+fps);
+  if(fps<=13) assert(npc.t<action.t,'enemy clock retains the simulation cap');
+  combat.cancelStagedForAttacker(enemy);
+}
+now=990;initVisual(.345,.07,.43);playerHits=0;
+const late=combat.beginStagedAction({playerAttackTiming:true,windupS:.415,onStrike(){playerHits++;}});
+now=1000;combat.setPlayerAttackFrameDelta(.25,now,1);tickVisual(.04);combat.update(.04);combat.setPlayerAttackFrameDelta(null);
+near(late.t,.01,'an input after a long stall receives only post-press time');
+near(getTimeline().activeRemainingS,.62,'visual gets the same post-press fraction');
+assert.equal(playerHits,0);
+frame(.1,.04,.07);
+near(late.t,.017,'hit-stop affects the same gameplay clock');
+near(getTimeline().activeRemainingS,.613,'hit-stop also affects the visual');
+combat.cancelAllStaged();
+assert.equal(combat.playerAttackFrameDelta(2,.04,.04),.25,'long stalls are bounded');
+assert.equal(combat.playerAttackFrameDelta(.1,0,.04),0,'zero simulation scale freezes local attacks');
+now=3000;initVisual(4,.3,.5,now,true);
+release({poseProgress:.7,strikeS:.15,holdS:.25});
+near(getTimeline().strikeRemainingS,.15,'charged release retimes the strike to its actual speed');
+near(getTimeline().activeRemainingS,.275,'charged recovery uses the same speed');
+assert.equal(getTimeline().held,false);
+assert.equal(getTimeline().startedAtMs,now);
+const heavy=combat.beginStagedAction({playerAttackTiming:true,windupS:.15});
+near(heavy.totalS,.275,'released heavy gate uses the retimed visual');
+combat.cancelAllStaged();
+
+const rangedSource=read('docs/js/combat/ranged-weapons.js');
+const rangedFunctions=extract(rangedSource,'  function fireReleaseFrac(def) {','\n  function isLoaded(')
+  +extract(rangedSource,'  function playerAttackSpeed(itemKey) {','\n  function restoreHeldThrownWeapon')
+  +extract(rangedSource,'  function updatePlayerAction(dt) {','\n  function opaqueSpriteBounds');
+let loaded=true,shots=0;
+const rangedVisuals=[];
+const rangedHost={window:host.window,performance:clock,MAX_FIRE_TRIGGER_TO_PROJECTILE_S:.12,
+  deps:{player,getPlayerAimAngle:()=>0,getPlayerAimPitch:()=>0,refreshActionBar(){}},
+  playerAction:null,lastEvent:null,defFor:()=>({label:'Test',rangedType:'crossbow',fireDurationS:1,reloadDurationS:2,fireAtFrac:.1}),
+  isLoaded:()=>loaded,setLoaded:(key,v)=>{loaded=v;},poseForAction:()=>({}),spendRangedLoadStamina(){},setRangedLoadRegenBlocked(){},
+  triggerPlayerVisual:(duration,options)=>rangedVisuals.push({duration,options}),playRangedActionSfx(){},
+  playerAimSolution:()=>({angle:0,pitch:0}),playerAmmoPayload:()=>null,spawnVolley:()=>{shots++;return [];},
+  consumeSpecialAmmo(){},restoreHeldThrownWeapon(){},console};
+host.window.WeaponShapeStats={forKey:key=>{assert.equal(key,'ranged-item','read the actual ranged equipment, not the melee slot');return {speed:2};}};
+const ranged=vm.runInNewContext(rangedFunctions+'\n({startPlayerAction,updatePlayerAction,playerAttackSpeed,fireReleaseFrac});',rangedHost);
+host.window.RangedWeapons=ranged;
+resource=.5;trinket=1.5;now=4000;
+assert(ranged.startPlayerAction('ranged-item'));
+near(rangedHost.playerAction.durationS,2/3,'ranged fire uses shape, resource and trinket tempo');
+near(rangedVisuals[0].duration,2/3,'ranged visual uses identical duration');
+assert.equal(rangedVisuals[0].options.startedAtMs,now);
+assert.equal(ranged.startPlayerAction('ranged-item'),false,'busy ranged action cannot restart early');
+now+=100;combat.setPlayerAttackFrameDelta(.1,now,1);ranged.updatePlayerAction(.04);combat.setPlayerAttackFrameDelta(null);
+assert.equal(shots,1,'fire uses the shared local action delta');
+for(let i=0;i<6;i++){now+=100;combat.setPlayerAttackFrameDelta(.1,now,1);ranged.updatePlayerAction(.04);combat.setPlayerAttackFrameDelta(null);}
+assert.equal(rangedHost.playerAction,null,'fire recovery ends in real action time');
+assert(ranged.startPlayerAction('ranged-item'));
+near(rangedHost.playerAction.durationS,4/3,'reload uses identical speed policy');
+assert.equal(shots,1,'reload cannot fire an extra projectile');
+assert.match(gameSource,/setPlayerAttackFrameDelta\?\.\(attackDt, now,/,'game frame publishes the common scoped clock');
+assert.match(gameSource,/Math\.max\(0, lungeDt\)/,'melee movement uses the same clock before impact');
+console.log('player attack speed, visual/stage parity, low-FPS cadence, hit-stop, late input, charged release and ranged timing passed');
