@@ -20,7 +20,7 @@
     "js/base-cost-ab.js?v=20261208hitchFrame1", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261208hitchDeep2",
-    "js/crop-billboard-batches.js?v=20261206cropBatch1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
+    "js/crop-billboard-batches.js?v=20261211h23958a1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
     "js/zone-prop-render-batches.js?v=20261210h8980826",
     "js/wilderness-distance-cull.js?v=20261209smoothstride02c2c", // Loaded before game.js; scope begins after static prop batching.
     "js/slush-distance-limit.js?v=20261209movementReconcile1", // Render scope: far Cloud Forest slush chunks are hidden for the world render (world-render-pipeline.js).

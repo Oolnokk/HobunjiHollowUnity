@@ -50,7 +50,20 @@
     return node === scene || reject('detached');
   }
 
+  // Crop planes share a handful of materials, so one frame builds the same batch key hundreds of times. Memoise it per
+  // (material, layer mask, render order) for the duration of one prepare(); cleared at its start because material fields may change between frames.
+  const keyMemo = new Map(); // material -> [{ mask, order, key }]
   function keyOf(plane) {
+    const m = plane.material, mask = plane.layers.mask >>> 0, order = plane.renderOrder;
+    let entries = keyMemo.get(m);
+    if (entries) for (let i = 0; i < entries.length; i++) if (entries[i].mask === mask && entries[i].order === order) return entries[i].key;
+    const key = buildKey(plane);
+    if (!entries) keyMemo.set(m, entries = []);
+    entries.push({ mask, order, key });
+    return key;
+  }
+
+  function buildKey(plane) {
     const m = plane.material;
     return m.map.id + '|' + m.color.getHex() + '|' + (m.transparent ? 1 : 0) + '|' + m.opacity + '|' + m.alphaTest + '|' + m.side
       + '|' + (m.depthWrite ? 1 : 0) + (m.depthTest ? 1 : 0) + (m.fog ? 1 : 0) + (m.toneMapped ? 1 : 0)
@@ -151,6 +164,7 @@
     if (!enabled || !scene?.isScene || !THREE?.InstancedMesh) return null;
     for (const key of Object.keys(stats.rejected)) delete stats.rejected[key];
     const groups = new Map();
+    keyMemo.clear();
     let sources = 0;
     forEachSourcePlane(plane => {
       if (!eligible(plane, scene)) return;
