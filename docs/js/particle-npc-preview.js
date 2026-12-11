@@ -33,7 +33,7 @@
   "js/actor-body-sink.js?v=20261117hRigSink2",
   "js/procedural-leg-animation.js?v=20261127rootRigAudit19",
   "js/procedural-feet-outline-parity.js?v=20261127screenMaskParity1",
-  "js/png-plane-outline-occluder.js?v=20261126weaponDepthParity1",
+  "js/png-plane-outline-occluder.js?v=20261210rigidTraderSack1",
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
   "js/sprite-recolor.js?v=20261204h9b4821f",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",

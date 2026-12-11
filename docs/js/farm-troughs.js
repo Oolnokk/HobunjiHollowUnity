@@ -422,7 +422,7 @@
   'use strict';
   if (window.LivestockNursery) return;
   const nurserySrc = 'js/livestock-nursery.js?v=20261207barnrot2';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261209nestEvent1';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261210rigidTraderSack1';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);
