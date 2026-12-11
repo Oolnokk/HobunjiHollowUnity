@@ -88,7 +88,10 @@ async function checkSpecies(kind, external = false) {
     assert.equal(nest.loaded, 1);
     controller.tick();
     assert.equal(scene.children[0].position.y, 2, 'no separate bobbing animation');
-  } else assert(Math.abs(scene.children[0].position.y - debug.babyRecords[0].groundLift - nest.floorY) < 1e-12, 'hatchling and nest furniture share the captured cave floor');
+  } else {
+    assert(builds[0].name.startsWith('nest_sleep_'), 'wild baby is registered for the shared static sleep presenter');
+    assert(Math.abs(scene.children[0].position.y - debug.babyRecords[0].groundLift - nest.floorY) < 1e-12, 'hatchling and nest furniture share the captured cave floor');
+  }
   assert.equal(scene.children[0].scale.y, external ? 1.125 : .75, 'normal inherited scale and sleeping flattening are both applied');
   assert(scene.children[0].children.every(plane => plane.userData.nestContentAlphaCanvas === canvas), 'both targetable sprite planes use the inherited-genotype canvas');
   if (external) { controller.dispose(); unregister(); assert.equal(scene.children.length, 0); assert.equal(nest.loaded, 0); assert.equal(disposedMaps,2,'both owned maps disposed once'); }
