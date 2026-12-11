@@ -7,6 +7,7 @@
   const FLAP_START = .15, FLAP_END = .85; // Tzatzul's takeoff/glide/recovery cadence.
   const counts = Object.create(null); // Per-species launch counts for the existing mobile wildlife debug panel.
   const aerialSupports = new WeakMap(); // Actual flight/suspended-hover supports, not ordinary high branches.
+  const activeLegs = new WeakMap(); // Latest real flight trajectory for Momentum Breaker; never scans birds.
   const pendingDive = new WeakMap(); // At most one unresolved committed dive per actor.
   function finishAttack(leg, cancelled = false) {
     window.ResourceSystem?.finishAttackOutcome?.(leg?.attackOutcome, cancelled);
@@ -24,6 +25,7 @@
     return result;
   }
   function markHover(actor) {
+    activeLegs.delete(actor);
     if (actor?.onPerch) aerialSupports.set(actor, actor.onPerch); // Synthetic point support is a hover, not a physical perch.
   }
   function isAirborne(actor) {
@@ -51,8 +53,16 @@
     actor[poseKey] = 'flap';
     counts[poseKey] = (counts[poseKey] || 0) + 1; // Once per committed flight, never in the frame loop.
     const leg = { duration, heading, elapsed: 0, poseKey, pitchKey, support, attackOutcome: options.dive ? window.ResourceSystem?.createAttackOutcome?.(actor) : null };
+    leg.velocity = { x: (to.x - from.x) / duration, y: (to.y - from.y) / duration }; // Native horizontal pixels/sec along the exact support.
+    activeLegs.set(actor, leg);
     if (leg.attackOutcome) pendingDive.set(actor, leg);
     return leg; // A leg may move only the exact native support that it acquired.
+  }
+  const stoppedVelocity = Object.freeze({ x: 0, y: 0 }); // Reused for live stationary hover/finished legs.
+  function getVelocity(actor) {
+    if (!isAirborne(actor)) return null;
+    const leg = activeLegs.get(actor); // Exact support identity rejects stale legs after knockback or replacement.
+    return leg && leg.support === actor.onPerch && leg.elapsed < leg.duration ? leg.velocity : stoppedVelocity;
   }
   function progress(leg, dt, limit = 1) {
     leg.elapsed = Math.min(leg.duration, leg.elapsed + Math.max(0, Number(dt) || 0));
@@ -65,5 +75,5 @@
     actor[leg.poseKey] = t < FLAP_START || t > FLAP_END ? 'flap' : 'glide';
     return true;
   }
-  window.FlyingAnimalFlight = Object.freeze({ start, progress, move, markHover, isAirborne, finishAttack, cancelActorAttack, resolveAttackContact, debugSnapshot: () => ({ ...counts }) });
+  window.FlyingAnimalFlight = Object.freeze({ start, progress, move, markHover, isAirborne, getVelocity, finishAttack, cancelActorAttack, resolveAttackContact, debugSnapshot: () => ({ ...counts }) });
 })();

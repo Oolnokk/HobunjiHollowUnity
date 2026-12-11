@@ -45,7 +45,7 @@ const attackSource = sliceBetween(banditSource, '  function fireBanditQuickAttac
 const paymentSource = sliceBetween(banditSource, '  function namedMasteryScale(', '  function fireBanditComboStep('); // Use the same payment helper as the live NPC quick attack.
 const deps = {
   TILE: 64,
-  damageCreature(target, amount) { damageEvents.push({ route: 'creature', name: target.name, amount }); target.health -= amount; },
+  damageCreature(target, amount) { if (Number(target.invulnUntil) > clock.now()) return false; damageEvents.push({ route: 'creature', name: target.name, amount }); target.health -= amount; },
   damagePlayer(amount) { damageEvents.push({ route: 'player', amount }); return true; },
 }; // Uses the real damageBanditCombatTarget's classification to distinguish player from NPC/animal.
 const ctx = {
@@ -109,4 +109,11 @@ damageEvents.length = 0;
 strike(makeTarget('missed', {}));
 assert.equal(audioEvents.length, 0, 'a whiff produces no hit or anime slash SFX');
 assert.equal(damageEvents.length, 0, 'a whiff deals no damage');
-console.log('NPC conditional Quick Attack SFX: player, creature, NPC, per-target cooldown and whiff PASS');
+contact = true;
+const evading = makeTarget('evading', { creatureKey: 'gar-wolf', invulnUntil: clock.now()+100 });
+audioEvents.length=0;damageEvents.length=0;
+strike(evading);
+assert.equal(audioEvents.length,0,'invulnerable target cannot produce impact or bonus sound');
+assert.equal(damageEvents.length,0,'invulnerable target receives no damage');
+assert(win.Combat.quickAttackData.isBonusEffectReady(evading),'rejected strike cannot spend the target cooldown');
+console.log('NPC conditional Quick Attack SFX: player, creature, NPC, per-target cooldown, iframe rejection and whiff PASS');

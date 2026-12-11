@@ -1392,13 +1392,7 @@
     return outcome;
   } // Bandit ability code is shared by bandit-vs-player and chunk-local actor-vs-actor fights.
 
-  // Mirrors combat-quickattacks.js's getConditions(), but for a bandit
-  // attacking the player instead of the player attacking a creature --
-  // "behind" is recomputed from the player's own facing (player.angle)
-  // since the real version reads target.facing (a creature-only field);
-  // "enemyStriking" has no equivalent (the player has no telegraphState)
-  // and always reads false, which is exactly why opportunistJab (the
-  // only technique keyed on it) is excluded from BANDIT_QUICK_ATTACK_IDS.
+  // Mirrors combat-quickattacks.js through the shared evaluator below; the positional-only helper keeps tactical flank planning cheap.
   function banditBehindTarget(c, targetPlayer) {
     const dx = c.x - targetPlayer.x, dy = c.y - targetPlayer.y;
     const distance = Math.max(0.001, Math.hypot(dx, dy)); // Evaluates the real behind bonus without checking expensive Health/Stamina-affliction bands during every flank frame.
@@ -1407,6 +1401,9 @@
   }
 
   function banditQuickAttackConditions(c, targetPlayer, conditionKey = null) {
+    const evaluate = window.Combat?.getQuickAttackConditions || window.Combat?.quickAttackData?.getConditions; // Canonical runtime evaluator for player and humanoid impacts.
+    if (evaluate) return evaluate(deps, targetPlayer, c, conditionKey);
+    // Lightweight isolated AI harnesses may not load the full combat registry.
     const staminaForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(targetPlayer, 'stamina') ?? targetPlayer.stamina; // Mirrors the player's Exhaust Cutter semantics for enemy ability AI.
     const healthForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(targetPlayer, 'health') ?? targetPlayer.health; // Mirrors the player's Mercy Spike semantics for enemy ability AI.
     return {
@@ -1770,6 +1767,7 @@
     payBanditAttack(c, def, 'combatQuickAttack',loadout.tap2); // Quick attacks generate either tempo reserve but do not spend them.
     const cond = banditQuickAttackConditions(c, targetPlayer, techDef.condKey);
     const tech = window.Combat.buildQuickAttack(techDef, cond);
+    const committedOpening = qa.captureTransientConditions?.(deps, targetPlayer, c, techDef.condKey); // Same bounded windup grace as player attacks.
     const shapeStats = def.weaponShapeStats || window.WeaponShapeStats?.DEFAULT || { power: 1, speed: 1, range: 1, efficiency: 1 }; // Quick-attack timing follows the equipped bandit shape.
     const base = banditAttackBaseline(def);
     // combat-quickattacks.js's own RANGE_SCALE (0.6) shrinks the raw
@@ -1800,11 +1798,16 @@
         // combat-quickattacks.js's onTap, which no longer hardcodes
         // 'sharp' regardless of the equipped weapon either.
         if (window.Combat?.meleeHit?.(c, targetPlayer, { rangePx, halfConeRad, yaw: c.facing, pitch: c._banditAimPitch || 0 })) {
-          techHit = true;
-          const impactTech = window.Combat.buildQuickAttack(techDef, banditQuickAttackConditions(c, targetPlayer, techDef.condKey), qa.isBonusEffectReady?.(targetPlayer) ?? true); // Target conditions and the shared per-victim bonus cooldown are resolved at actual contact.
+          if (targetPlayer._downed || (Number.isFinite(targetPlayer.health) && targetPlayer.health <= 0) || (targetPlayer.areaId != null && c.areaId != null && targetPlayer.areaId !== c.areaId)) return; // Stale staged targets cannot receive a proc after death or travel.
+          const impactInvulnerable = Number(targetPlayer.invulnUntil) > performance.now(); // Preserve the normal damage owner/iframe feedback, but never grant a conditional proc for a rejected hit.
+          const liveConditions = banditQuickAttackConditions(c, targetPlayer, techDef.condKey); // Actual victim and current state before applying damage.
+          const impactConditions = qa.applyCommittedConditions?.(liveConditions, committedOpening, targetPlayer, c) || liveConditions;
+          const impactTech = window.Combat.buildQuickAttack(techDef, impactConditions, !impactInvulnerable && (qa.isBonusEffectReady?.(targetPlayer) ?? true)); // Target conditions and the shared per-victim bonus cooldown are resolved at actual contact.
           const impactDamage = Math.max(1, Math.round(base.damage * impactTech.damageMul * namedMasteryScale(def,loadout.tap2,'damageMul')));
           const impactKnockback = base.knockbackPxS * impactTech.knockbackMul * shapeStats.power * namedMasteryScale(def,loadout.tap2,'knockbackMul');
-          damageBanditCombatTarget(c, targetPlayer, impactDamage, c.x, c.y, impactKnockback, { tag: def.attackTag, enchantmentSlot: 'tap2', quickBonusEffectProc: impactTech.bonusActive, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap2,impactTech.bonusActive) });
+          const impactOutcome = damageBanditCombatTarget(c, targetPlayer, impactDamage, c.x, c.y, impactKnockback, { tag: def.attackTag, enchantmentSlot: 'tap2', quickBonusEffectProc: impactTech.bonusActive, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap2,impactTech.bonusActive) });
+          if (impactInvulnerable || impactOutcome === false) return; // No bonus cooldown, impact sound or hit bookkeeping for an evaded/rejected attack.
+          techHit = true;
           window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, undefined, impactTech.bonusActive ? 'huge' : 'small', false, targetPlayer);
           if (impactTech.bonusActive) {
             qa.beginBonusEffectCooldown?.(targetPlayer, techDef); // NPC versus player, NPC or animal shares the same target-owned bonus gate.

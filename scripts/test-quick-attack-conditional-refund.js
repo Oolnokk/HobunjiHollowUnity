@@ -7,7 +7,7 @@ const vm = require('node:vm'); // Executes the browser IIFE against a determinis
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'combat-quickattacks.js'), 'utf8'); // Exact runtime source under test.
 
-function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null) {
+function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null, scenario = {}) {
   const registered = new Map(); // Ability registrations captured so the test can fire Backstab Flick exactly as gameplay does.
   const damageCalls = []; // Damage payloads used to prove the struck creature's conditional controls damage/vulnerability.
   const lungeCalls = []; // Lunge distances used to pin the authored 4.5-tile reach.
@@ -26,6 +26,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     def: { label: 'Target' },
   };
 
+  Object.assign(target, scenario.target || {});
+  let clock = 1000; // Deterministic separation of input commitment and actual impact.
   const ResourceSystem = {
     spendStamina(entity, amount) {
       const spent = Math.min(entity.stamina, amount);
@@ -53,6 +55,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     meleeHit() { return true; },
     playerMeleeThreat(rangePx, halfConeRad, options = {}) { return { rangePx, halfConeRad, ...options }; },
     beginStagedAction(options) {
+      scenario.beforeStrike?.(target, player);
+      clock += scenario.elapsedMs || 0;
       options.onStrike();
       options.onComplete();
       return null;
@@ -84,7 +88,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
 
   const context = vm.createContext({
     console,
-    performance: { now: () => 1000 },
+    performance: { now: () => clock },
     window: { Combat, ResourceSystem, AudioSystem: { playQuickAttackBonusSfx(...args) { slashSounds.push(args); } },
       CombatProgression: withMastery ? {
         getSecondaryCondition: () => secondary,
@@ -98,7 +102,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
   vm.runInContext(source, context, { filename: 'combat-quickattacks.js' });
 
   if (conditionOverride) Combat.getQuickAttackConditions = conditionOverride; // Simulates the shared evaluator installed by the later-loaded condition contract.
-  const backstab = registered.get('backstabFlick');
+  const backstab = registered.get(scenario.attackId || 'backstabFlick');
   assert(backstab, 'Backstab Flick should register');
   backstab.onTap();
 
@@ -253,3 +257,45 @@ const profile = { npcCombatMasteryEffects: { backstabFlick: { afflictions: { ord
 assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, true).bleedingHealth, 5/8);
 assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, false).bleedingHealth, undefined);
 assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, true).ordinary, 0.2);
+
+
+// Exercise the actual registered ability, rather than just the grace helper.
+const landedBeforeContact = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:200,
+  beforeStrike:target=>{target._freeJump=null;},
+});
+assert.equal(landedBeforeContact.damageCalls[0].damage,40,'grounding opening committed during air survives landing before contact');
+assert.equal(landedBeforeContact.Combat.quickAttackData.lastResolution.refunded,30);
+assert.deepEqual(landedBeforeContact.Combat.quickAttackData.lastResolution.reservedOpenings[0].keys,['groundingStrike']);
+const late = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:501,
+  beforeStrike:target=>{target._freeJump=null;},
+});
+assert.equal(late.damageCalls[0].damage,6,'grace cannot bank a condition beyond 500ms');
+assert.equal(late.Combat.quickAttackData.lastResolution.refunded,0);
+const newOpening = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',elapsedMs:200,beforeStrike:target=>{target._freeJump={phase:'air'};},
+});
+assert.equal(newOpening.damageCalls[0].damage,40,'condition becoming true during windup still procs at contact');
+const reeling = runBackstabScenario(0,null,null,false,{
+  attackId:'reelingStrike',target:{knockbackT:.1},elapsedMs:200,beforeStrike:target=>{target.knockbackT=0;},
+});
+assert.equal(reeling.damageCalls[0].damage,35,'reeling recovery does not invalidate a committed punish');
+const momentum = runBackstabScenario(0,null,null,false,{
+  attackId:'momentumBreaker',target:{vx:-200,vy:0},elapsedMs:200,beforeStrike:target=>{target.vx=0;},
+});
+assert.equal(momentum.damageCalls[0].damage,35,'stopping inside reach does not invalidate a committed interception');
+const evade = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:200,
+  beforeStrike:target=>{target._freeJump=null;target.invulnUntil=1300;},
+});
+assert.equal(evade.damageCalls.length,0,'commitment grace never bypasses invulnerability');
+assert.equal(evade.Combat.quickAttackData.lastResolution.refunded,0);
+const reservedSecondary = runBackstabScenario(Math.PI,null,'groundingStrike',true,{
+  target:{_freeJump:{phase:'air'}},elapsedMs:200,beforeStrike:target=>{target._freeJump=null;},
+});
+assert.equal(reservedSecondary.damageCalls[0].damage,6,'secondary-only reservation does not award primary damage');
+assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.refunded,0);
+assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.masteryEffectProcs,1);
+assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.conditionScales[0].secondaryStacks,11);
+console.log('Actual Quick Attack impact grace, expiration, late openings, dodge and secondary-only rewards passed.');

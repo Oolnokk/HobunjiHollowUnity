@@ -681,6 +681,7 @@
     const timedDebuffText = timedDebuffs.length ? timedDebuffs.map(entry => `${entry.name || entry.id}×${entry.stacks || 1} ${Number(entry.remainingS || 0).toFixed(1)}s`).join(', ') : '-'; // Compact target status line avoids requiring devtools.
     const lastResolution = window.Combat.quickAttackData?.lastResolution || null; // Last proc exposes exact Bleedout consumption and applied stack counts even after the target changes.
     const instantText = lastResolution?.appliedInstantEffects?.length ? lastResolution.appliedInstantEffects.map(entry => `${entry.id}:${entry.consumed ?? entry.damage ?? 0}`).join(', ') : '-'; // One-shot effects have no persistent target entry, so surface them from the resolution snapshot.
+    const approach = window.Combat.quickAttackData?.lastApproachCheck; // Last evaluated target and its radial motion source, available on mobile.
     badge.style.display = 'block';
     badge.textContent = [
       `Quick: ${state.equipped?.definition?.label || 'none'} (${state.equipped?.attackId || '-'})`,
@@ -695,6 +696,8 @@
       `Condition: ${state.equipped?.definition?.condKey || '-'}`,
       `Secondary: ${state.secondaryCondition || 'none'} · ${state.secondaryMatched ? 'matched' : 'not matched'} · primary mastery ${state.conditionScale ?? 0}× · secondary mastery ${state.secondaryMatched ? window.Combat.quickAttackData?.conditionalEffectScale?.(state.secondaryCondition, state.equipped?.definition?.condKey, state.conditions) ?? 0 : 0}×`,
       `Condition state: ${state.conditions ? JSON.stringify(state.conditions) : '-'}`,
+      `Last approach: ${approach ? `${approach.targetId || '-'} · ${approach.source} · ${Number(approach.radialTilesPerSecond || 0).toFixed(2)} tiles/s` : '-'}`,
+      `Reserved openings: ${lastResolution?.reservedOpenings?.map(entry => `${entry.target}: ${entry.keys.join('+')}`).join(', ') || '-'}`,
       `Afflictions: ${afflictions.length ? afflictions.join(', ') : '-'}`,
       `Timed debuffs: ${timedDebuffText}`,
       `Last instant: ${instantText}`,
