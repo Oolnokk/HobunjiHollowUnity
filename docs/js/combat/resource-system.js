@@ -1716,6 +1716,7 @@
     impactTimesBySource.delete(entity);
     directImpactSources.delete(entity);
     lastAttackOutcome.delete(entity);
+    window.KnockbackCollisionImpact?.clearRecentObstacleImpact?.(entity); // A respawned actor cannot inherit Crushing Corner from its previous life.
     lifeVersions.set(entity, (lifeVersions.get(entity) || 0) + 1);
   }
   let activeStrike = null; // Synchronous damage callbacks report contact without scanning actors.
@@ -2181,6 +2182,7 @@
     spendStamina,
     spendFooting,
     applyDamage,
+    combatLifeVersion: actor => lifeVersions.get(actor) || 0, // Shared life token for pending combat opportunities.
     createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
     recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, isLastReceivedDirectImpact, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
     applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.

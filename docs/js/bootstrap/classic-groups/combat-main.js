@@ -23,7 +23,7 @@
     "js/combat/combat-input.js?v=20261123autoTargetDisabled1",
     "js/combat/attack-pose-templates.js?v=20261210quickAimAudit1",
     "js/combat/combat-combo.js?v=20261210ruinImpactHeight1",
-    "js/combat/combat-quickattacks.js?v=20261211witchknockback",
+    "js/combat/combat-quickattacks.js?v=20261211quickConditionAudit2",
     "js/combat/combat-mounted.js?v=20261210ruinImpactHeight1",
     "js/combat/combat-counter-shield.js?v=20261210ruinImpactHeight1",
     "js/combat/combat-blink-dodge.js?v=20261210hypedFeyMotion4",
