@@ -646,7 +646,7 @@
     const box = template.geometry.boundingBox;
     if (!box) return null;
     const factor = (key, fallback) => Math.max(1, Number(visual[key]) || fallback);
-    const sx = plan.width * factor('scaleX', 1.8) / Math.max(.001, box.max.x-box.min.x);
+    const sx = Math.max(plan.width, Number(plan.facadeWidth) || 0) * factor('scaleX', 1.8) / Math.max(.001, box.max.x-box.min.x);
     const sy = Math.max(2.5, plan.height) * factor('scaleY', 1.25) / Math.max(.001, box.max.y-box.min.y);
     const sz = plan.depth * factor('scaleZ', 1.8) / Math.max(.001, box.max.z-box.min.z);
     const mesh = template.clone();
