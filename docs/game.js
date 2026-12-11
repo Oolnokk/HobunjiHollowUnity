@@ -36488,7 +36488,7 @@
           // the standalone, player-untouched half of that, so it's called
           // directly here instead of enterTown().
           try {
-            if (!townGrid) await window.CutscenePreviewHelpers.cutscenePreviewWaitForArea('__townGrid__', 15000, () => !!townGrid);
+            if (!townLayoutReady()) await window.CutscenePreviewHelpers.cutscenePreviewWaitForArea('__townGrid__', 15000, townLayoutReady);
             buildTownScene();
           } catch (e) { console.error('[cutscene preview] buildTownScene failed:', e); }
         } else if (payload.wilderness && _isZoneArea(area)) {
@@ -37473,7 +37473,7 @@
       }
 
       async function placeOpeningPlayerOutsideTemple() {
-        if (!townGrid) await window.CutscenePreviewHelpers.cutscenePreviewWaitForArea('__townGrid__', 15000, () => !!townGrid);
+        if (!townLayoutReady()) await window.CutscenePreviewHelpers.cutscenePreviewWaitForArea('__townGrid__', 15000, townLayoutReady);
         buildTownScene();
         let entrance = worldTownTransitions.find(spot => spot.targetMapId === 'map_i_temple'); // Uses the live authored town door if its piece is already loaded.
         if (!entrance) {
@@ -37491,6 +37491,10 @@
         _transitionLatch = travelAreaKey(); _spotResolveDirty = true;
         window.WeaponToolStances?.invalidateHolderMatrixWorld?.();
       }
+
+      // townGrid starts as [] (truthy), so "is the town loaded" must check the
+      // parsed layout itself: initTownTravel sets _townZone and fills townGrid.
+      function townLayoutReady() { return !!_townZone && townGrid.length > 0; }
 
       let openingGuidePoints = null; // Cached pair of safe road-adjacent waiting/leading tiles, replaced on town layout change.
       function openingFarmGuideTarget(walking) {
