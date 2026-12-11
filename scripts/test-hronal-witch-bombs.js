@@ -61,7 +61,7 @@ assert(bombs.includes('fuseSeconds:clamp(options.fuseSeconds??DEFAULT_FUSE_SECON
 assert(bombs.includes('bomb.spawnedAtMs=now()'),'the fuse begins at physical spawn time');
 assert(bombs.includes('knockbackPxS'),'each variant carries its own blast knockback');
 assert(bombs.includes('burningHealth'),'the Hronal variant keeps its burning Health');
-assert(bombs.includes('triggerBurdenBlastAt'),'nearby burdens participate in chain reactions');
+assert(bombs.includes('triggerBurdenBlastAt'),'non-Witch explosive burdens still participate in chain reactions');
 assert(bombs.includes('registerBreakable'),'breakable props have an explicit, opt-in destruction registration');
 assert(bombs.includes('spawnCarriedByEnemy'));
 const bandit=read('docs/js/combat/combat-bandit.js');
@@ -162,6 +162,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
     burdens.set(burden.id,burden);return burden;
    },
    releaseBurdenDownward(burden){releases++;burden.flying=true;return true;},
+   releaseBurdenWithVelocity(burden,velocity,cause){burden.flying=true;burden.testLaunch={velocity,cause};return true;},
    getBurden(id){return burdens.get(id)||null;},
    discardBurden(burden){burden.exploded=true;burden.group.parent?.remove(burden.group);burden.onLost?.(burden,'discarded');return true;},
    activeBurdenRecords:(mapId=testArea)=>[...burdens.values()].filter(bomb=>bomb.mapId===mapId),
@@ -227,9 +228,12 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  const replacement=await runtimeWindow.HronalWitchBombs.dispenseFromMechanism(tube);
  assert(replacement&&replacement.id!==first.id,'detonating the first payload releases the dispenser for a replacement');
  assert.equal(spawns,2);assert.equal(releases,2,'each successful dispense begins a vertical downward release');
- assert.equal(replacement.onImpact(replacement,'witch-bomb-chain'),true,'a neighboring Witch-bomb blast triggers chain detonation');
- assert.deepEqual(playedSfx,['witchBombBlast','witchBombBlast'],'fuse and chain detonations each emit the lowblast cue once');
- assert.equal(positionedSfx.length,2,'chained physical blasts remain separately positioned rather than using a global centered sound');
+ assert.equal(replacement.onImpact(replacement,'witch-bomb-chain'),false,'a neighboring blast cannot trigger a live fuse');
+ assert.equal(replacement.exploded,false);
+ assert.deepEqual(playedSfx,['witchBombBlast']);
+ clock+=7001;runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.deepEqual(playedSfx,['witchBombBlast','witchBombBlast'],'each independent fuse emits the cue once');
+ assert.equal(positionedSfx.length,2,'independent fuse blasts remain separately positioned');
  assert.equal(replacement.onImpact(replacement,'witch-bomb-chain'),false,'an already exploded Witch-bomb cannot replay the sound');
  assert.equal(playedSfx.length,2,'duplicate impacts do not duplicate explosion audio');
  for(let frame=0;frame<9;frame++)runtimeWindow.HronalWitchBombs.tick(.1);
@@ -237,7 +241,8 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
    'expired effects retain their own GPU instance buffers');
  const third=await runtimeWindow.HronalWitchBombs.dispenseFromMechanism(tube);
  assert(third,'recycled visual effects do not block physical dispenser');
- assert(third.onImpact(third,'witch-bomb-chain'));
+ clock+=7001;runtimeWindow.HronalWitchBombs.tick(.016);
+ assert(third.exploded);
  assert.equal(runtimeWindow.HronalWitchBombs.debugSnapshot().burstPoolHits,1,
    'the next detonation reuses a retired Hronal effect');
  const fourth=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:2,y:0,z:4,fuseSeconds:1});
@@ -255,47 +260,37 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  };
  scene.add(firstMarked);
  const scansBeforeIndependent=runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans;
- clock=20000;
+ clock+=1001;
  runtimeWindow.HronalWitchBombs.tick(.016);
  assert.deepEqual(newlyBroken,['old','new'],
    'independent same-tick blasts discover props created by the previous blast');
  assert.equal(runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans-scansBeforeIndependent,2,
    'unrelated detonations do not share a potentially stale candidate snapshot');
- const sixth=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:2,y:0,z:4,fuseSeconds:1});
- const seventh=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:2,y:0,z:4,fuseSeconds:1});
- const scansBeforeChain=runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans;
- const reusesBeforeChain=runtimeWindow.HronalWitchBombs.debugSnapshot().legacyScanReuses;
+ // Different traditions are all protected from external hits and chain blasts.
+ for(const variant of ['hronal','tothal','kanthic']){
+   const loose=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:10,variant});
+   const born=loose.spawnedAtMs;
+   for(const cause of ['witch-bomb-chain','melee','weapon','projectile','carrier-hit']) assert.equal(loose.onImpact(loose,cause),false);
+   assert.equal(loose.exploded,false);
+   assert.equal(runtimeWindow.HronalWitchBombs.knockFromWeapon(loose,0,{x:3,z:4}),false);
+   assert.equal(runtimeWindow.HronalWitchBombs.knockFromWeapon(loose,320,{x:3,z:4}),true);
+   assert.equal(loose.testLaunch.velocity.x,3);
+   assert.equal(loose.testLaunch.velocity.z,4);
+   assert(loose.testLaunch.velocity.y>0);
+   assert.equal(loose.spawnedAtMs,born);
+   assert.equal(loose.fuseSeconds,10);
+   assert.equal(runtimeWindow.HronalWitchBombs.knockFromWeapon(loose,640,{x:1,z:0}),false,'no double impulse while already flying');
+   runtimeWindow.Shattercasks.discardBurden(loose);
+ }
+ const sixth=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:1});
+ const seventh=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:3});
  runtimeWindow.Shattercasks.triggerBurdenBlastAt=(_map,_x,_z,_radius,sourceId)=>{
    if(sourceId===sixth.id)seventh.onImpact(seventh,'witch-bomb-chain');
  };
- assert(sixth.onImpact(sixth,'witch-bomb-chain'));
- assert(sixth.exploded&&seventh.exploded,'both bombs in a synchronous chain detonate');
- assert.equal(runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans-scansBeforeChain,1,
-   'nested chain reactions scan the scene only once');
- assert.equal(runtimeWindow.HronalWitchBombs.debugSnapshot().legacyScanReuses-reusesBeforeChain,1,
-   'the outer blast reuses its nested chain discovery without a second traversal');
- const eighth=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:2,y:0,z:4,fuseSeconds:1});
- const ninth=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:2,y:0,z:4,fuseSeconds:1});
- const nestedBreaks=[];
- const nestedProp=new RuntimeGroup();nestedProp.position.set(2,0,4);
- nestedProp.userData.hronalBombBreakable=true;
- nestedProp.userData.onHronalBombBreak=()=>{
-   nestedBreaks.push('first');
-   const replacementProp=new RuntimeGroup();replacementProp.position.set(2,0,4);
-   replacementProp.userData.hronalBombBreakable=true;
-   replacementProp.userData.onHronalBombBreak=()=>nestedBreaks.push('replacement');
-   scene.add(replacementProp);
- };
- scene.add(nestedProp);
- const scansBeforeMutation=runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans;
- runtimeWindow.Shattercasks.triggerBurdenBlastAt=(_map,_x,_z,_radius,sourceId)=>{
-   if(sourceId===eighth.id)ninth.onImpact(ninth,'witch-bomb-chain');
- };
- assert(eighth.onImpact(eighth,'witch-bomb-chain'));
- assert.deepEqual(nestedBreaks,['first','replacement'],
-   'the outer explosion discovers a prop created by the inner explosion callback');
- assert.equal(runtimeWindow.HronalWitchBombs.debugSnapshot().legacySceneScans-scansBeforeMutation,2,
-   'a scene-mutating callback invalidates the nested-chain cache and triggers a fresh scan');
+ clock+=1001;runtimeWindow.HronalWitchBombs.tick(.016);
+ assert(sixth.exploded&&!seventh.exploded,'neighboring blast does not change the later fuse');
+ clock+=2000;runtimeWindow.HronalWitchBombs.tick(.016);
+ assert(seventh.exploded,'the later fuse still detonates independently');
  const landed=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:5,y:.45,z:6,fuseSeconds:120});
  assert.equal(landed.onImpact(landed,'ceiling-witch-bomb-ground-impact'),false,'an intact landing does not detonate the bomb');
  assert.equal(playedSfx.at(-1),'witchBombGroundHit','ground contact uses the named large blunt-impact cue');
