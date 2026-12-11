@@ -76,7 +76,7 @@
     return root.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'})
       ||new THREE.MeshBasicMaterial({color:0x7a746b}); // Shared V50 ruin stone, not untextured shaft gray.
   }
-  function visual(tiles,THREE,parent,baseY,allWalkable,kanthic=false){
+  function visual(tiles,THREE,parent,baseY,allWalkable,kanthic=false,diagnostics=null){
     const group=new THREE.Group(); // Owns all corridor meshes for one ruin session.
     group.name='ruin-physical-shaft-connector';
     const floorMat=stoneMaterial(THREE),wallMat=floorMat.clone();
@@ -136,6 +136,26 @@
       roof.name='ruin-corridor-ceiling';roof.layers?.disable?.(1); // Inked stone tile: no generated outline.
       group.add(roof);
     }
+    // The hall is a sibling of the V50 root, so the V50 material handoff never registers these batches.
+    // Their matrices are already in world-tile coordinates: culling the prototype at the origin hides the whole hall.
+    const bounds=root.InstancedMeshBounds; // Shared native/replay sphere authority; no extra per-frame registry.
+    const audit={batches:0,bounded:0,unculled:0}; // Mobile shaftConnection snapshot, computed once at construction.
+    for(const mesh of group.children){
+      if(!mesh.isInstancedMesh)continue; // Kanthic merged ceiling keeps ordinary mesh bounds and its engraving.
+      audit.batches++;
+      mesh.instanceMatrix.needsUpdate=true;
+      if(mesh.count>0&&bounds?.tag&&bounds?.localSphere){
+        bounds.tag(mesh,{track:false});
+        if(bounds.localSphere(mesh)){
+          mesh.frustumCulled=true;
+          audit.bounded++;
+          continue;
+        }
+      }
+      mesh.frustumCulled=false; // Empty batches or missing bounds authority must never cull by one prototype.
+      audit.unculled++;
+    }
+    if(diagnostics)diagnostics.corridorInstanceBounds=audit;
     parent.add(group);
     return ()=>{group.parent?.remove(group);group.traverse(node=>node.geometry?.dispose?.());
       const textures=new Set([floorMat.map,wallMat.map,roofMat?.map].filter(Boolean)); // Shared clones must be released once after their owning corridor materials.
@@ -279,7 +299,7 @@
       bounds:{minX:bounds.minC,maxX:bounds.maxC+1,minZ:bounds.minR,maxZ:bounds.maxR+1},
       topY:placed.grid.baseY,priority:1}));
     ruin.shaftConnection.supportRects=corridorSupportRects.length;
-    const unmountVisual=visual(route.tiles.filter(([c,r])=>!oldFloor.has(key(c,r))),THREE,rec.scene,placed.grid.baseY,rec.floorSet,ruin.theme==='kanthic');
+    const unmountVisual=visual(route.tiles.filter(([c,r])=>!oldFloor.has(key(c,r))),THREE,rec.scene,placed.grid.baseY,rec.floorSet,ruin.theme==='kanthic',ruin.shaftConnection);
     let layerRuntime=null,nativeRuntime=null,obeliskRuntime=null,styleCleanup=null,skeeriRuntime=null,checkpointRuntime=null; // Gameplay mechanisms and aerial enemies share the shaft session lifecycle.
     ruin.shaftConnectorCleanup=()=>{checkpointRuntime?.dispose?.();skeeriRuntime?.dispose?.();styleCleanup?.();nativeRuntime?.dispose();layerRuntime?.dispose();obeliskRuntime?.dispose();ruin.shaftObeliskRuntime=null;ruin.checkpointRuntime=null;unmountVisual();DS.clearScope(scope);};
     const registered=ShaftHub.mount(placed,{THREE,parent:rec.scene,ClimbSurfaces,DynamicSurfaces:DS,DevRandomRuin});
