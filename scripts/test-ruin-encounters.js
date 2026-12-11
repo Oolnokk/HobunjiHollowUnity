@@ -66,6 +66,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert(hostileObjects.has(sk), 'after the emerge time the enemy joins combat');
   assert(sk.def.aggroRangePx >= 18*64 && sk.def.aggroRangePx > Math.hypot(8,8)*64,'wave aggro covers opposite spawners and the objective');
   assert(sk.def.leashRangePx > sk.def.aggroRangePx,'wave skeleton can keep pursuing across the chamber');
+  assert.equal(sk.ruinWaveAwareness,true,'wave skeletons acquire visible targets from any bearing');
   assert.equal(sk.facing,Math.PI/4,'emerging skeleton initially faces the defense objective');
   assert.equal(made.filter(e => e.kind === 'demolitionist').length, 1);
   assert.equal(bombFuseSeen, RE.CONFIG.carrierFuseSeconds, 'the carried bomb will not go off en route');
