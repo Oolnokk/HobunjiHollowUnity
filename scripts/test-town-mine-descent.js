@@ -146,8 +146,9 @@ vm.runInContext(fs.readFileSync('docs/js/town-mine.js', 'utf8'), context);
   assert.equal(Object.keys(recipes.tinBronze).join(','), 'mushistonite', 'Natural Bronze Ore is the only direct tin-bronze ingredient');
   assert.equal(Object.keys(recipes.highTinBronze).join(','), 'tin', 'Tin Ore (cassiterite) directly smelts into high-tin bronze');
 
-  // A conservative twelve-rock floor supplies four mineral-bearing nodes: each has a 1.5-ore base yield,
-  // spread evenly across the tier's mineral types. Ladder costs must leave spare ore without Mining perks.
+  // A conservative twelve-rock floor supplies four mineral-bearing nodes: each has a 1.5-ore base yield.
+  // Rounded ladder costs must leave spare ore without Mining perks across at most two harvests of
+  // the tier (floors regenerate on entry). The first copper ladder must still fit in one harvest.
   const baselineRocksPerFloor = 12; // Used to guard ladder affordability even below the normal 24-rock cap.
   const expectedOrePerRock = 1.5; // Used to match TownMine.rollOreYield's unmodified average.
   const expectedOreNodesPerFloor = Math.ceil(baselineRocksPerFloor / 3); // Uses TownMine's index % 3 === 0 ore placement rule.
@@ -156,7 +157,10 @@ vm.runInContext(fs.readFileSync('docs/js/town-mine.js', 'utf8'), context);
     const recipe = recipes[metalKey]; // Used to compare each input ore independently, including mixed-metal alloys.
     const mineOres = config.oreTierOreKeys[upgrade.tier - 1]; // Only ores spawned within this ten-floor band count toward the price.
     assert.ok(recipe, `Tier ${upgrade.tier} ladder metal ${metalKey} needs a valid smelting recipe`);
-    const expectedEachOre = config.floorsPerTier * expectedOreNodesPerFloor * expectedOrePerRock / mineOres.length; // Conservative average from fully mining the tier once.
+    assert.ok(Number.isInteger(upgrade.metalBars) && upgrade.metalBars > 0 && upgrade.metalBars % 5 === 0,
+      `Tier ${upgrade.tier}: ladder bar costs must be positive multiples of five`);
+    const harvests = upgrade.tier === 1 ? 1 : 2; // Budget for revisiting the current band without unlocking a deeper one.
+    const expectedEachOre = harvests * config.floorsPerTier * expectedOreNodesPerFloor * expectedOrePerRock * (1 - config.rareIngredientOreChance) / mineOres.length; // Reserve the rare ingredient ore share.
     for (const [oreKey, orePerBar] of Object.entries(recipe)) {
       assert.ok(mineOres.includes(oreKey), `Tier ${upgrade.tier}: ${metalKey} uses ${oreKey}, which cannot spawn in that tier`);
       assert.ok(upgrade.metalBars * orePerBar < expectedEachOre,
