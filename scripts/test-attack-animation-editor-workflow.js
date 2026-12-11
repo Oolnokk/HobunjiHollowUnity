@@ -38,7 +38,58 @@ assert.doesNotMatch(editor, /id="gizmoPhase"|\$\('gizmoPhase'\)/, 'separate gizm
 assert.doesNotMatch(editor, /id="panelNeutral"|id="panelWindup"|id="panelStrike"/, 'three always-open pose panels must not return');
 assert.doesNotMatch(editor, /scrubNeutralBtn|scrubWindupBtn|scrubStrikeBtn/, 'separate scrub-to-pose buttons must not return');
 assert.match(editor, /js\/combat\/melee-pose-spacing\.js/, 'Attack Editor must load the exact shared melee spacing math used by gameplay');
-assert.match(editor, /actionUsesMeleeSpacing\(action\)[\s\S]*MeleePoseSpacing\?\.adjustEndpoint[\s\S]*if \(action\.mirror\)/, 'editor must apply shared spacing before Backhand mirroring so each attack keeps its own ray');
+// Execute the real preparation function rather than pinning its mirror
+// predicate to one syntax: legacy Backhand and authored Quick Attack signs
+// must both calibrate the original ray before reflecting the poses.
+{
+  const extract = name => {
+    const start = editor.indexOf('function ' + name + '(');
+    const end = editor.indexOf('\n}\n', start);
+    assert(start >= 0 && end > start, name + ' must exist');
+    return editor.slice(start, end + 2);
+  };
+  const spacingWindow = {}; // Real shared calibration, with a call-order probe.
+  new Function('window', meleeSpacing)(spacingWindow);
+  const spacing = spacingWindow.MeleePoseSpacing;
+  const calls = [];
+  const raw = {
+    style: 'sweep', neutral: { x: 0, y: 0, z: .16 },
+    windup: { x: -.1, y: .1, z: .16, bodyYaw: -70 },
+    strike: { x: -.05, y: .05, z: .2, bodyYaw: 80 },
+  };
+  const prepare = new Function('templateForAction', 'window', 'flipPose', 'safeNum',
+    extract('actionUsesMeleeSpacing') + '\n' +
+    extract('prepareTemplateForAction') + '\nreturn prepareTemplateForAction;')(
+    action => ({ ...raw, dirSign: action.authoredSign, neutral: { ...raw.neutral },
+      windup: { ...raw.windup }, strike: { ...raw.strike } }),
+    { MeleePoseSpacing: { adjustEndpoint(pose, phase) {
+      calls.push('space:' + phase);
+      return spacing.adjustEndpoint(pose, phase);
+    } } },
+    pose => { calls.push('mirror'); return { ...pose, x: -pose.x }; },
+    (value, fallback) => Number.isFinite(value) ? value : fallback
+  );
+  for (const action of [
+    { id: 'swing_backhand', group: 'Melee attacks', mirror: true },
+    { id: 'quick_crossStrike', group: 'Quick / held attacks', authoredSign: -1 },
+    { id: 'quick_crossStrike_alt', group: 'Quick / held attacks', authoredSign: 1 },
+    { id: 'swing_forehand', group: 'Melee attacks' },
+  ]) {
+    calls.length = 0;
+    const mirrored = action.mirror === true || action.authoredSign === -1;
+    const pose = prepare(action, {});
+    assert.deepStrictEqual(calls, ['space:windup', 'space:strike',
+      ...(mirrored ? ['mirror', 'mirror', 'mirror'] : [])],
+      action.id + ': spacing precedes any mirroring');
+    for (const phase of ['windup', 'strike']) {
+      const expected = spacing.adjustEndpoint(raw[phase], phase);
+      assert.strictEqual(pose[phase].x, expected.x * (mirrored ? -1 : 1),
+        action.id + ': reflect the calibrated ray, not the raw endpoint');
+      assert.strictEqual(pose[phase].y, expected.y);
+      assert.strictEqual(pose[phase].z, expected.z);
+    }
+  }
+}
 assert.match(meleeSpacing, /const Y_LIFT = 0\.17/, 'shared melee spacing must retain the uploaded +0.17 Y calibration');
 assert.match(meleeSpacing, /targetRange = Math\.max\(0, originalRange \+ delta\)/, 'shared spacing must add the measured Forehand horizontal range delta instead of copying Forehand X');
 assert.match(meleeSpacing, /y: numberOrZero\(raw\.y\) \+ Y_LIFT/, 'shared spacing must preserve the +0.17 authored Y as an independent vertical lift');

@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const abilityDefs = [
-  ['exhaustCutter', 'Exhaust Cutter', 'quickAttack'],
-  ['backstabFlick', 'Backstab Flick', 'quickAttack'],
-  ['mercySpike', 'Mercy Spike', 'quickAttack'],
-  ['opportunistJab', 'Opportunist Jab', 'quickAttack'],
+  ['exhaustCutter', 'Exhaustion Strike', 'quickAttack'],
+  ['backstabFlick', 'Blindside Strike', 'quickAttack'],
+  ['mercySpike', 'Mercy Strike', 'quickAttack'],
+  ['opportunistJab', 'Opportunist Strike', 'quickAttack'],
   ['balanceBreaker', 'Balance Breaker', 'quickAttack'],
   ['crossStrike', 'Cross Strike', 'quickAttack'],
   ['groundingStrike', 'Grounding Strike', 'quickAttack'],

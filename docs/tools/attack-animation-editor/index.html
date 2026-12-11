@@ -345,7 +345,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/combat/shared-attack-pose.js?v=20261210hf81a33d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
-<script src="../../js/combat/attack-pose-templates.js?v=20261115h01bf772"></script>
+<script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
@@ -1839,7 +1839,7 @@ function applyPreset(preset) {
   // The selected Action owns hand-follow and elbow pose fields too. Reload the
   // hand adapter every time so state from the previously selected Action cannot leak.
   window.HobunjiAttackEditorHandShoulderControls?.loadFromAnimationObject?.({ poses: anim.poses });
-  window.HobunjiHandToolGrips?.loadEditorAnimationGrip?.({ actionId: currentActionId, toolKey: preset.toolKey, sequence: preset.sequence || 'attack', style: preset.style, still: preset.still, poses: anim.poses }); // Switching Actions reloads 2H/Dual state instead of leaking the prior Action's mode.
+  window.HobunjiHandToolGrips?.loadEditorAnimationGrip?.({ actionId: currentActionId, toolKey: preset.toolKey ?? $('toolSpriteSelect')?.value, sequence: preset.sequence || 'attack', style: preset.style, still: preset.still, poses: anim.poses }); // Switching Actions reloads 2H/Dual state instead of leaking the prior Action's mode.
   anim.windupFrac = preset.windupFrac;
   anim.strikeFrac = preset.strikeFrac;
   // Presets predate holdFrac, so derive it the same way game.js's HF auto-
@@ -2135,10 +2135,12 @@ const ACTION_DEFS = [
   { id: 'poke_step', group: 'Melee attacks', label: 'Step Thrust', statsPath: ['combo','pokeCombo',1], templateId: 'pickshovel_swing', practical: true },
   { id: 'poke_long', group: 'Melee attacks', label: 'Long Lunge', statsPath: ['combo','pokeCombo',2], templateId: 'pickshovel_swing', practical: true, usePower: true },
 
-  { id: 'quick_opportunist', group: 'Quick / held attacks', label: 'Opportunist Jab', statsPath: ['quickAttacks','techniques','opportunistJab'], templateId: 'pickshovel_swing', practical: true },
-  { id: 'quick_exhaust', group: 'Quick / held attacks', label: 'Exhaust Cutter', statsPath: ['quickAttacks','techniques','exhaustCutter'], templateId: 'pickshovel_swing', practical: true },
-  { id: 'quick_backstab', group: 'Quick / held attacks', label: 'Backstab Flick', statsPath: ['quickAttacks','techniques','backstabFlick'], templateId: 'pickshovel_swing', practical: true },
-  { id: 'quick_mercy', group: 'Quick / held attacks', label: 'Mercy Spike', statsPath: ['quickAttacks','techniques','mercySpike'], templateId: 'pickshovel_swing', practical: true },
+  ...Object.entries(window.AttackPoseTemplates?.QUICK_ATTACKS || {}).flatMap(([id, visual]) => [false, true].map(alternate => ({
+    id: visual.editorId + (alternate ? '_alt' : ''), group: 'Quick / held attacks',
+    label: visual.label + (alternate ? ' (Variant)' : ''), quickTechniqueId: id,
+    quickTemplateId: 'quick:' + id + (alternate ? ':alt' : ''),
+    statsPath: ['quickAttacks', 'techniques', id], practical: true,
+  }))),
   { id: 'charged_breaker', group: 'Quick / held attacks', label: 'Charged Breaker', statsPath: ['chargedBreaker'], templateId: 'hatchet_swing', practical: true, usePower: true },
   { id: 'flurry', group: 'Quick / held attacks', label: 'Accelerating Flurry', statsPath: ['flurry'], templateId: 'hatchet_swing', practical: true },
   { id: 'counter_shield', group: 'Quick / held attacks', label: 'Counter Shield', statsPath: ['counterShield'], heldAnimationKey: 'counterShield', practical: true, toolKey: 'hatchet' },
@@ -2214,6 +2216,14 @@ function cloneAnimationTemplate(source = {}) {
   };
 }
 function templateForAction(action) {
+  if (action.quickTechniqueId) {
+    const templates = window.AttackPoseTemplates;
+    const poses = templates?.poseFor(action.quickTemplateId);
+    if (!poses) return null;
+    // Both forms can be authored with any selected preview weapon.
+    return cloneAnimationTemplate({ ...poses, sequence: 'attack',
+      windupFrac: 0.16, strikeFrac: 0.28 }); // Runtime technique timing replaces this preset fallback.
+  }
   if (action.heldAnimationKey) {
     const held = window.HeldActionAnimations?.[action.heldAnimationKey];
     if (!held) return null;
@@ -2260,13 +2270,13 @@ function prepareTemplateForAction(action, entry) {
     source.windup = window.MeleePoseSpacing.adjustEndpoint(source.windup, 'windup');
     source.strike = window.MeleePoseSpacing.adjustEndpoint(source.strike, 'strike');
   }
-  if (action.mirror) {
+  if (source.dirSign === -1 || action.mirror) {
     source.neutral = flipPose(source.neutral);
     source.windup = flipPose(source.windup);
     source.strike = flipPose(source.strike);
   }
-  // Each action starts from the same concrete preview tool as its runtime template.
-  // The user may change Preview held sprite afterward without changing action identity.
+  // Only presets that specify a tool choose a new sprite. Quick Attacks keep
+  // the user’s preview selection while switching actions or forms.
   return source;
 }
 
@@ -2339,7 +2349,7 @@ function applySelectedAction({ play = true } = {}) {
   const entry = actionStatsEntry(action);
   const source = prepareTemplateForAction(action, entry);
   if (source) {
-    setMirroredPreview(action.mirror === true);
+    setMirroredPreview(source.dirSign === -1 || action.mirror === true);
     applyPreset({ ...source, still: play ? !!source.still : true });
     applyRuntimeTimingForAction(action, entry); // Action choice now drives its real runtime timing where combat config owns it.
   }
