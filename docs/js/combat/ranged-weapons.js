@@ -7,6 +7,9 @@
   const playerLoaded = new Map();
   let playerAction = null;
   let lastEvent = 'idle';
+  let lastHeadshot = null; // Mobile diagnostics record the last resolved actor impact.
+  const HEADSHOT_MULTIPLIER = 2; // Health, knockback, ammo effects and enchantment potency.
+  const PROJECTILE_COLLIDER_SCALE = .5; // Collision only; authored projectile visuals retain their original size.
   let lastAudioEvent = 'idle'; // Exposed through __rangedDebug so mobile testing can confirm cue type and chorus layer count.
   const SCATTERBOW_LOAD_CHORUS_MS = [0, 55, 110]; // Used by playRangedActionSfx() to layer the scatterbow's multiple loading mechanisms.
   const SCATTERBOW_FIRE_CHORUS_MS = [0, 28, 56, 84, 112, 140]; // Used by playRangedActionSfx() to stagger one shot sound per scatterbow projectile.
@@ -683,11 +686,11 @@
   }
 
   function opaqueProjectileRadiusWorld(def, plane, visualScaleX = 1) {
-    const original = Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE; // Non-thrown projectiles keep their unchanged authored hitbox.
+    const original = Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE * PROJECTILE_COLLIDER_SCALE; // Shared reduced radius for arrows, darts and throws.
     const bounds = plane?.userData?.opaqueBounds;
     if (def.rangedType !== 'thrown' || !bounds) return original;
     const widthWorld = (Number(plane.geometry?.parameters?.width) || 0) * Math.abs(Number(plane.scale?.x) || 1) * Math.abs(visualScaleX);
-    return Math.max(0.012, Math.min(original, (widthWorld * bounds.widthFraction) / 2)); // Thin visible metal pixels, not the mostly transparent sprite plane, determine cliff clearance.
+    return Math.min(original, Math.max(0.006, (widthWorld * bounds.widthFraction) / 2 * PROJECTILE_COLLIDER_SCALE)); // Thin visible metal pixels, not the mostly transparent sprite plane, determine cliff clearance.
   }
 
   function projectileCollisionRadiusWorld(p) {
@@ -695,8 +698,8 @@
   }
 
   function projectileAimRadiusWorld(def) {
-    return def?.rangedType === 'thrown' ? (thrownRadiusByDefinition.get(def) ?? Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE)
-      : Math.max(0, Number(def?.projectileRadiusPx) || 0) / deps.TILE; // Aim/LOS degrade safely before the image finishes decoding.
+    return def?.rangedType === 'thrown' ? (thrownRadiusByDefinition.get(def) ?? Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE * PROJECTILE_COLLIDER_SCALE)
+      : Math.max(0, Number(def?.projectileRadiusPx) || 0) / deps.TILE * PROJECTILE_COLLIDER_SCALE; // Aim/LOS degrade safely before the image finishes decoding.
   }
 
   // Retain bounded retired GPU resources without sharing mutable live shots.
@@ -1453,6 +1456,89 @@
     return exit >= 0 && enter <= 1 ? { enter: Math.max(0, enter), exit: Math.min(1, exit) } : null;
   }
 
+  // Only the winning actor contact resolves head geometry. No pixel reads or
+  // extra pose sampling during flight, broad-phase scans or ordinary melee.
+  function headshotZone(actor) {
+    if (!actor || actor.__targetableHitbox) return null;
+    const node = avatarNodeForActor(actor);
+    const api = window.PNGPlaneAvatar;
+    const root = api?.resolveSkinnedPortraitRoot?.(node) || node;
+    const rig = root?.userData?.neckRig;
+    if (rig?.available && rig.detectionMethod === 'head-sprite-alpha-centroid' && rig.headCentroidPx) {
+      const resolve = api?.resolveSkinnedPixelWorldPosition;
+      const center = resolve?.(root, rig.headCentroidPx);
+      const bounds = rig.headBoundsPx;
+      if (!center || !bounds) return null;
+      // Sample from the same live skinned surface as the visible centroid.
+      const x = rig.headCentroidPx.x, y = rig.headCentroidPx.y;
+      const dx = Math.max(1, (bounds.right - bounds.left) / 2);
+      const dy = Math.max(1, (bounds.bottom - bounds.top) / 2);
+      const horizontal = resolve(root, { x: x + dx, y });
+      const vertical = resolve(root, { x, y: y + dy });
+      if (!horizontal || !vertical) return null;
+      const radius = Math.min(center.distanceTo(horizontal), center.distanceTo(vertical));
+      return Number.isFinite(radius) && radius > 0 ? { center, radius, source: 'head-sprite-alpha-centroid' } : null;
+    }
+    const ref = actor.avatarRef;
+    const kind = actor.creatureKey || actor.animalKey || actor.speciesKey || actor.def?.key || actor.def?.id;
+    const frame = kind && window.AnimalChatheadFrame?.frameForKind?.(kind)?.frame;
+    const plane = ref?.frontPlane;
+    if (!frame || !plane?.localToWorld || !plane?.worldToLocal) return null;
+    const width = positiveNumber(ref.modelWidth, actor.modelWidth, node?.userData?.portraitModelWidth, plane.geometry?.parameters?.width, actor.def?.modelWidth);
+    const height = positiveNumber(ref.modelHeight, actor.modelHeight, node?.userData?.portraitModelHeight, plane.geometry?.parameters?.height, actor.halfHeight && actor.halfHeight * 2);
+    if (!width || !height) return null;
+    const mirrored = api?.getPortraitsFlipped?.() === true;
+    const x = (frame.x + frame.width / 2 - .5) * width * (mirrored ? -1 : 1);
+    const y = (.5 - frame.y - frame.height / 2) * height;
+    plane.updateWorldMatrix?.(true, false);
+    const center = plane.localToWorld(new THREE.Vector3(x, y, 0));
+    const halfWidth = frame.width * width / 2, halfHeight = frame.height * height / 2;
+    const scale = plane.getWorldScale(new THREE.Vector3());
+    return { center, plane, x, y, halfWidth, halfHeight, scale, source: 'animal-chathead-box' };
+  }
+
+  // Body collision is a coarse AABB, so its near face can be well in front
+  // of the portrait. Classify the incoming ray across that actor volume,
+  // rather than demanding a tiny frame's sweep already reached the skull.
+  // This never selects a different actor or advances the real projectile.
+  function headshotForImpact(actor, start, end, radius) {
+    const zone = headshotZone(actor);
+    const body = zone && actorHitbox(actor);
+    if (!body?.box) return false;
+    const direction = end.clone().sub(start);
+    const length = direction.length();
+    if (length <= AIM_EPSILON) return false;
+    direction.multiplyScalar(1 / length);
+    const far = end.clone().addScaledVector(direction, Math.hypot(body.width, body.height, body.depth) + radius * 2);
+    const crossing = segmentHitboxInterval(start, far, body, radius);
+    if (!crossing) return false;
+    const a = start.clone().lerp(far, crossing.enter), b = start.clone().lerp(far, crossing.exit);
+    if (zone.plane) {
+      // The author's normalized chathead rectangle is authoritative, not a
+      // generic sphere around the animal's neck or the top of its body.
+      const localA = zone.plane.worldToLocal(a), localB = zone.plane.worldToLocal(b);
+      const rx = radius / Math.max(AIM_EPSILON, Math.abs(zone.scale.x));
+      const ry = radius / Math.max(AIM_EPSILON, Math.abs(zone.scale.y));
+      const rz = radius / Math.max(AIM_EPSILON, Math.abs(zone.scale.z));
+      const depth = zone.halfWidth;
+      const box = { min: { x: zone.x-zone.halfWidth-rx, y: zone.y-zone.halfHeight-ry, z: -depth-rz },
+        max: { x: zone.x+zone.halfWidth+rx, y: zone.y+zone.halfHeight+ry, z: depth+rz } };
+      return !!segmentHitboxInterval(localA, localB, { box });
+    }
+    const delta = b.clone().sub(a);
+    const t = Math.max(0, Math.min(1, zone.center.clone().sub(a).dot(delta) / Math.max(AIM_EPSILON, delta.lengthSq())));
+    return a.addScaledVector(delta, t).distanceToSquared(zone.center) <= (zone.radius + radius) ** 2;
+  }
+
+  function impactPower(p, actor, start, end, radius) {
+    const headshot = p.itemKey !== 'torch' && headshotForImpact(actor, start, end, radius);
+    const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
+    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius };
+    return { headshot, multiplier, afflictionBonuses: headshot
+      ? Object.fromEntries(Object.entries(p.afflictionBonuses || {}).map(([id, value]) => [id, value * multiplier]))
+      : p.afflictionBonuses };
+  }
+
   function actorDebugHitbox(label, actor) {
     const hitbox = actorHitbox(actor);
     if (!hitbox) return null;
@@ -1639,16 +1725,16 @@
 
   const activeAmmoDebuffActors = new Set(); // Only afflicted actors need per-frame movement-sensitive shrapnel and expiry updates.
   let nextAmmoDebuffDiscoveryAt = 0; // Low-frequency recovery for effects loaded from saves/legacy writers.
-  function applySpecialAmmoDebuff(entity, ammoId) {
+  function applySpecialAmmoDebuff(entity, ammoId, multiplier = 1) {
     if (!entity || !ammoId) return;
     const now = performance.now();
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
     if (ammoId === 'shrapnel') {
-      entity._rangedAmmoDebuffs.shrapnelUntil = Math.max(entity._rangedAmmoDebuffs.shrapnelUntil || 0, now + SHRAPNEL_DURATION_MS);
+      entity._rangedAmmoDebuffs.shrapnelUntil = Math.max(entity._rangedAmmoDebuffs.shrapnelUntil || 0, now + SHRAPNEL_DURATION_MS * multiplier);
       entity._rangedAmmoDebuffs.shrapnelX = entity.x;
       entity._rangedAmmoDebuffs.shrapnelY = entity.y;
     } else if (ammoId === 'concussive') {
-      entity._rangedAmmoDebuffs.disorientUntil = Math.max(entity._rangedAmmoDebuffs.disorientUntil || 0, now + DISORIENT_DURATION_MS);
+      entity._rangedAmmoDebuffs.disorientUntil = Math.max(entity._rangedAmmoDebuffs.disorientUntil || 0, now + DISORIENT_DURATION_MS * multiplier);
     }
     if (Object.keys(entity._rangedAmmoDebuffs).length) activeAmmoDebuffActors.add(entity); // Activation is event-driven.
   }
@@ -1805,14 +1891,15 @@
       }
       if (!nearest) return null;
       const c = nearest.creature;
+      const power = impactPower(p, c, start, end, projectileRadius); // Winning actor only, after all cover checks.
       const healthBefore = Math.max(0, Number(c?.health) || 0); // Used after damage to detect the exact lethal ranged transition even though RangedWeapons owns its own damageCreature reference.
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      const applyPlayerHit = () => playerDamageCreature(c, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       window.EnchantmentSystem?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0))); // Use the actual projectile source and resolved Health loss, even after a weapon swap.
-      applySpecialAmmoDebuff(c, p.specialAmmoId);
+      applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
       if (killed && typeof masteryPolicy?.recordRangedKill === 'function') masteryPolicy.recordRangedKill(p.itemKey, c, healthBefore);
@@ -1854,25 +1941,26 @@
       return {kind:'actor',t:shatterHit.t,shattercask:true};
     }
     if (!nearest) return null;
+    const power = impactPower(p, nearest.actor, start, end, projectileRadius); // NPC and player targets use the same headshot classification.
     playProjectileImpactSfx(p, nearest.interval.enter);
     if (nearest.kind === 'hostile' || nearest.kind === 'companion') {
       const friendlyFire = nearest.kind === 'hostile'; // A ground pet hit is hostile damage, not allied-projectile friendly fire.
       if (friendlyFire) friendlyFireHits++;
-      const applyActorHit = () => deps.damageCreature(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, {
-        tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId,
-        friendlyFire, attacker: p.owner || undefined, afflictionBonuses: p.afflictionBonuses,
+      const applyActorHit = () => deps.damageCreature(nearest.actor, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, {
+        tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId,
+        friendlyFire, attacker: p.owner || undefined, afflictionBonuses: power.afflictionBonuses,
         attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier,
       });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyActorHit); else applyActorHit();
-      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId);
+      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
       if (friendlyFire) lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`; // Preserve the established friendly-fire diagnostic format.
       else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
       return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
     }
-    const playerHitOpts = { tag: 'sharp', ranged: true, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null };
-    const applyRangedPlayerHit = () => window.DamageAuthority ? window.DamageAuthority.hit(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts) : deps.damagePlayer(damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts); // Actual victim's damage authority.
+    const playerHitOpts = { tag: 'sharp', ranged: true, headshot: power.headshot, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null };
+    const applyRangedPlayerHit = () => window.DamageAuthority ? window.DamageAuthority.hit(nearest.actor, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, playerHitOpts) : deps.damagePlayer(damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, playerHitOpts); // Actual victim's damage authority.
     if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit); else applyRangedPlayerHit();
-    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId);
+    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
     return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
   }
 
@@ -2640,7 +2728,7 @@
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, hasLineOfSight, hasTerrainLineOfSight,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
     focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,
@@ -2700,7 +2788,8 @@
     firePlayer: (itemKey) => startPlayerAction(itemKey),
     idlePose: itemKey => ({ ...idlePose(itemKey) }),
     snapshot: () => ({
-      latestChange: 'Fishing spears use the same tip-down flight frame as arrows; held spin, release position, texture and size are retained.',
+      latestChange: 'Ranged headshots use live opaque head centroids or animal chathead boxes; projectile collision radii halved.',
+      lastHeadshot,
       staminaCosts: { loadFraction: DEFAULT_RANGED_LOAD_STAMINA_FRACTION, thrownChargeReady: chargeStaminaCostForPose(window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE), thrownChargeFull: chargeStaminaCostForPose(1), thrownChargeReadyPose: window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE },
       lastEvent, lastAudioEvent, lastTerrainImpact: lastTerrainImpact ? { ...lastTerrainImpact } : null, lastTorchThrow, fireTriggerToProjectileMaxMs: MAX_FIRE_TRIGGER_TO_PROJECTILE_S * 1000, projectileDeadzoneDeg: PROJECTILE_PERP_DEAD_DEG, defaultProjectileSpeedMultiplier: DEFAULT_PROJECTILE_SPEED_MULTIPLIER,
       equippedRanged: deps?.getEquippedRangedKey?.() || null,
