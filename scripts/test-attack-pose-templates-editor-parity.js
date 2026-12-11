@@ -70,6 +70,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root,'js/combat/shared-attack-pose.
 const held = fs.readFileSync(path.join(root,'js/held-action-animations.js'),'utf8');
 const heldOwner = held.indexOf('window.HeldActionAnimations =');
 vm.runInNewContext(held.slice(0,held.indexOf('\n',heldOwner))+'\n})();',{window});
+vm.runInNewContext(fs.readFileSync(path.join(root,'js/combat/melee-pose-spacing.js'),'utf8'),{window});
 const olderPoses = [T.TEMPLATES.hatchet_swing, T.TEMPLATES.pickshovel_swing,
   window.SharedAttackPose.LEGACY_CHOP_POSE, window.HeldActionAnimations.counterShield.poses];
 const reference = olderPoses.flatMap(p => [p.windup,p.strike]);
@@ -90,8 +91,25 @@ for (const id of Object.keys(T.QUICK_ATTACKS)) {
     trajectories.add([windup.x,windup.y,windup.z,strike.x,strike.y,strike.z].join(','));
     if (form === 'thrust') {
       assert(windup.z < 0 && strike.z - windup.z >= .32, id + ' has clear forward extension');
-      assert(Math.abs(windup.x - strike.x) < .045 && Math.abs(strike.bodyYaw - windup.bodyYaw) <= 22, id+' does not turn the thrust into a sweep');
-      for (const pose of [windup,strike]) assert(Math.abs(pose.yaw+pose.bodyYaw)<=5, id+' thrust keeps its tip facing forward');
+      assert(strike.x > windup.x && Math.abs(strike.bodyYaw - windup.bodyYaw) <= 30,
+        id+' thrust converges inward without turning into a sweep');
+      // Use the actual runtime calibration, not hand-relative x/yaw alone.
+      // A thrust can point straight forward yet miss the aim line entirely.
+      const spacing = window.MeleePoseSpacing;
+      const a = spacing.characterLocalPoint(spacing.adjustEndpoint(windup, 'windup'));
+      const b = spacing.characterLocalPoint(spacing.adjustEndpoint(strike, 'strike'));
+      const chordYaw = Math.atan2(b.x - a.x, b.z - a.z) * 180 / Math.PI;
+      assert(b.z > .5 && b.x < 0 && Math.abs(b.x) < .15 && b.x > a.x,
+        id+' travels from its side chamber into the forward corridor');
+      for (const pose of [windup, strike]) {
+        const aimYaw = pose.yaw + pose.bodyYaw;
+        assert(Math.abs(aimYaw - chordYaw) <= 2,
+          id+' shaft points along its inward-forward travel');
+      }
+      const aimYaw = (strike.yaw + strike.bodyYaw) * Math.PI / 180;
+      const crossZ = b.z - b.x / Math.tan(aimYaw);
+      assert(crossZ > b.z && crossZ < 1.2,
+        id+' weapon axis intersects the aim centerline ahead of the character');
     } else {
       assert(strike.bodyYaw-windup.bodyYaw>=100, id+' sweeps a broad arc through the body turn');
       assert(Math.abs(strike.z-windup.z)<.1, id+' sweeps rather than extending like a thrust');
