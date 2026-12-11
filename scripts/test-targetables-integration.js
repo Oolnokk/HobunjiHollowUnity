@@ -65,7 +65,7 @@ function burden(id, kind, extra = {}) {
   const group = new Node(); group.position.set(5.5, 1, 4.5);
   return Shattercasks.registerHangingBurden({ id, mapId: area, scene, group, kind, hanging: extra.hanging !== false, data: {} });
 }
-window.HronalWitchBombs={isWitchBombKind:kind=>kind==='hronalWitchBomb'}; // Production fuse-kind predicate used by the live lunge capability.
+game.HronalWitchBombs={isWitchBombKind:kind=>kind==='hronalWitchBomb'}; // Production fuse-kind predicate used by the live lunge capability.
 const bomb = burden('bomb1', 'hronalWitchBomb'), cask = burden('cask1', 'shattercask', { hanging: false }), fruit = burden('fruit1', 'soursap', { hanging: false });
 const ids = cap => Array.from(Targetables.query(area, cap), e => e.id).sort(); // Array.from: results from the vm realm have a different Array prototype, which deepEqual would reject.
 
