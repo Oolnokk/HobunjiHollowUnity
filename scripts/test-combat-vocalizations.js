@@ -388,45 +388,32 @@ W.CombatVocalizations.forgetEntity(npc);
 assert.equal(W.CombatVocalizations.debugSnapshot().trackedNpcBreathers, 0, 'despawn releases retained NPC references');
 assert.equal(played.at(-1).stopped, true, 'despawn fades the current NPC voice');
 
-// Active visual phases own both voice timing and the queue; the return tail is cosmetic.
+// Voice uses authored visual timing but cannot change gameplay recovery, time or eligibility.
 emit(docListeners, 'hobunjiPlayerReady');
-let visualRemainingS = 1.3; // Includes 0.2s windup, 0.1s strike, 0.7s hold, and 0.3s return.
+let visualRemainingS = 1.3;
+let authoritativeGate = 1;
+W.Combat.attackStartDelayS = () => authoritativeGate; // Real Combat gate is exercised in test-player-attack-timing.
 W.Combat.deps.getWeaponAttackTimeline=()=>({remainingS:visualRemainingS,activeRemainingS:Math.max(0,visualRemainingS-0.3),windupRemainingS:0.2,strikeRemainingS:Math.max(0,visualRemainingS-1.0),holdEndRemainingS:Math.max(0,visualRemainingS-0.3)});
 W.AudioSystem.gameAudioConfig=()=>({enabled:false});
 abilities.get('swingCombo').onTap();
-assert(Math.abs(W.CombatVocalizations.attackStartDelayS()-1)<1e-9,'muted attacks wait through Hold only');
-assert(Math.abs(stagedSpec.recoverS-0.7)<1e-9,'staged recovery includes hold but excludes return');
-const beforePhase = W.CombatVocalizations.debugSnapshot().lastStrike; // Windup must retain its charge voice until the exact boundary.
+assert.equal(W.CombatVocalizations.attackStartDelayS(),1,'muted voice exposes the core gate');
+assert.equal(stagedSpec.recoverS,undefined,'audio must not extend gameplay recovery');
+const beforePhase = W.CombatVocalizations.debugSnapshot().lastStrike;
 stagedSpec.onUpdate({t:0.19});
 assert.deepEqual(W.CombatVocalizations.debugSnapshot().lastStrike,beforePhase);
 stagedSpec.onUpdate({t:0.2});
-assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'second grunt spans Windup through Strike and the whole hold');
+assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'release voice still spans the authored visual strike and hold');
 assert.equal(W.CombatVocalizations.debugSnapshot().lastStrike.category,'combo');
 stagedSpec.onStrike({t:0.3});
-assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'impact does not restart the release voice');
-stagedAction.t=0.99;
-visualRemainingS=0.31;
-assert(Math.abs(W.CombatVocalizations.attackStartDelayS()-0.01)<1e-9,'queue still waits during the final Hold interval');
-stagedAction.t=1;
-visualRemainingS=0.3;
-assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'tracked action and visual timeline both release the queue before return');
-stagedSpec.onComplete(stagedAction);
-stagedAction.phase='done';
-assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'completed actions cannot reinstate the return delay');
-emit(docListeners, 'hobunjiPlayerReady');
-assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'return tail does not gate attacks after old actions are cleared');
-// Below 25 fps gameLoop clamps dt, so the staged clock must follow the wall-clock utterance instead.
-visualRemainingS = 1.3;
-abilities.get('swingCombo').onTap();
-const slowAction = stagedAction;
-now += 200;
-slowAction.t = 0.04; // One clamped frame of game time.
+assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'impact does not restart the voice');
+authoritativeGate=0;
+assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'audio cannot reinstate the gate during the cosmetic tail');
+assert.equal(W.CombatVocalizations.attackQueueOpen(),true,'audio never rejects windup buffering');
+const slowAction=stagedAction;
+now+=5000;
+slowAction.t=0.04;
 stagedSpec.onUpdate(slowAction);
-assert(Math.abs(slowAction.t-0.2)<1e-9,'player attack clock advances by real elapsed time');
-assert(Math.abs(W.CombatVocalizations.attackStartDelayS()-0.8)<1e-9,'queue ends with the utterance, not the slower game clock');
-now += 5000;
-stagedSpec.onUpdate(slowAction);
-assert(Math.abs(slowAction.t-0.45)<1e-9,'a long pause catches up at most 0.25s per frame');
+assert.equal(slowAction.t,0.04,'audio cannot advance the gameplay clock or bypass hit-stop');
 stagedSpec.onComplete(slowAction);
 slowAction.phase='done';
 // Flurry: one utterance per strike, mapped over its whole Windup -> Strike -> hold.
