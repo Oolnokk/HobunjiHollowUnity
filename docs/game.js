@@ -10712,6 +10712,13 @@
       // from devtools) — useful for testing, since a world that already
       // shifted this year otherwise stays untouched for the rest of it.
       function checkTothalShift(force = false) {
+        // Keep the actual generation promise published during rapid day skips.
+        // The in-flight job reconciles the latest cycle before resolving; only
+        // an explicit developer force needs another generation afterward.
+        if (_tothalShiftPromise) {
+          if (!force) return _tothalShiftPromise;
+          return _tothalShiftPromise.then(() => checkTothalShift(true), () => checkTothalShift(true));
+        }
         const year = currentTothalYear();
         const forceQuery = new URLSearchParams(location.search).get('tothal') === 'force';
         const forceRegenerate = force || forceQuery; // Explicit dev/query forcing bypasses the deterministic same-year terrain cache.
@@ -10720,10 +10727,17 @@
         // Same year as last save but nothing built yet this session (a fresh
         // page load) — silently rebuild the same deterministic map instead of
         // announcing a "shift" that, from the player's perspective, never happened.
-        const silent = !forceRegenerate && alreadyCurrent;
+        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftDay(calendar.day)); // Opening generation and missed-cycle catch-up are not calendar events.
         const activeForcedZone = forceRegenerate && typeof WildernessMapGenerator !== 'undefined' && WildernessMapGenerator.zoneMapIds().includes(currentArea)
           ? currentArea : null; // Procedural zone whose already-built THREE.Scene must visibly follow a forced regeneration.
-        const shiftPromise = performTothalShift(year, { silent, forceRegenerate }); // Raw generation promise lets enterZone wait for generation without waiting on its own later live refresh.
+        const shiftPromise = (async () => {
+          await performTothalShift(year, { silent, forceRegenerate });
+          let generatedYear = year; // Latest completed seed; the clock may have crossed another shift during async generation.
+          while (generatedYear !== currentTothalYear()) {
+            generatedYear = currentTothalYear();
+            await performTothalShift(generatedYear, { silent: !window.CalendarSystem.isTothalShiftDay(calendar.day) });
+          }
+        })(); // Wait for the latest raw generation, not for a later forced-zone refresh that itself enters a zone.
         _tothalShiftPromise = shiftPromise;
         const completionPromise = shiftPromise
           .then(async () => {

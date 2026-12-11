@@ -47,7 +47,7 @@ assert.equal(CS.tothalCycle(1), 1, 'new worlds do not inherit another world offs
 const live = fixture({ day: 24 });
 vm.runInContext(festivalSource, live.context);
 function node() {
-  return { children: [], appendChild(child) { this.children.push(child); }, setAttribute(key, value) { this[key] = value; } };
+  return { style: {}, children: [], appendChild(child) { this.children.push(child); }, setAttribute(key, value) { this[key] = value; } };
 }
 live.context.document.createElement = node;
 Object.assign(live.deps, { calToday: node(), calWeeks: node(), calMonthTitle: node() });
@@ -58,4 +58,51 @@ const marked = cells.filter(cell => cell.children.some(marker => marker.textCont
 assert.equal(marked.length, 1);
 assert.equal(marked[0], cells[23], 'calendar marks the exact raw shift date');
 assert.match(marked[0]['aria-label'], /Tothal Shift/);
-console.log('Festival-safe cadence, weekday rotation, blizzard synchronization, calendar markers and save migration passed.');
+// Exercise the real dispatcher with controllable async generation and a large clock skip.
+async function testDispatcher() {
+  const game = fs.readFileSync('docs/game.js', 'utf8');
+  const start = game.indexOf('      function checkTothalShift(force = false) {');
+  const end = game.indexOf('      window.forceTothalShift =', start);
+  assert(start >= 0 && end > start);
+  const calendar = { day: 24 };
+  const calls = [], releases = [];
+  let savedCycle = 1;
+  const world = { CalendarSystem: CS };
+  const make = new Function('window', 'calendar', 'currentTothalYear', '_loadTothalYear',
+    'performTothalShift', 'location', 'WildernessMapGenerator', 'refreshForcedTothalActiveZone', 'debugLog',
+    'let _tothalShiftPromise = null, _tothalShiftedThisSession = true, currentArea = "town";\n' +
+    game.slice(start, end) + '\nreturn { checkTothalShift, pending: () => _tothalShiftPromise };');
+  const dispatcher = make(world, calendar, () => CS.tothalCycle(calendar.day), () => savedCycle,
+    async (year, options) => {
+      calls.push({ year, ...options });
+      await new Promise(resolve => releases.push(resolve));
+      savedCycle = year;
+    }, { search: '' }, { zoneMapIds: () => [] }, async () => {}, () => {});
+  const first = dispatcher.checkTothalShift();
+  const pending = dispatcher.pending();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].year, 2);
+  assert.equal(calls[0].silent, false);
+  // Crossing an entire cycle while the first generation is still in flight
+  // must not replace the promise that wilderness entry is waiting on.
+  calendar.day = 49;
+  assert.equal(dispatcher.checkTothalShift(), pending);
+  assert.equal(dispatcher.pending(), pending);
+  releases.shift()();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].year, 3);
+  assert.equal(calls[1].silent, true, 'missed shift catch-up is not a new calendar event');
+  assert.equal(dispatcher.pending(), pending);
+  releases.shift()();
+  await first;
+  assert.equal(savedCycle, 3);
+  assert.equal(dispatcher.pending(), null);
+  await dispatcher.checkTothalShift();
+  assert.equal(calls.length, 2, 'same-cycle checks must not rebuild');
+  const forced = dispatcher.checkTothalShift(true);
+  assert.equal(calls[2].forceRegenerate, true);
+  releases.shift()();
+  await forced;
+}
+testDispatcher().then(() => console.log('Festival-safe cadence, weekday rotation, blizzard synchronization, calendar markers, save migration and async dispatch passed.')).catch(error => { console.error(error); process.exitCode = 1; });

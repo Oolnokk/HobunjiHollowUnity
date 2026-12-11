@@ -12,6 +12,7 @@ window.SCRATCHBONES_CONFIG = {
   clothingLightOffset: 0,
 
   game: {
+    tothalShiftIntervalDays: 24, // Exact game-day recurrence; CalendarSystem chooses a festival-free phase or warns and uses its safe fallback. Reload after editing.
     wildlifeStreaming: { // Data-tracked den/herd actors keep identity and AI; only nearby ones allocate a native-resolution rig.
       wakeRadiusTiles: 14,
       releaseRadiusTiles: 18,
