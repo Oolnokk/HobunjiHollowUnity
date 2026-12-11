@@ -126,7 +126,7 @@ assert.equal(worldMeshes.size,1,
 
 // Execute production ammo status functions with an isolated monotonic clock.
 // These functions are deliberately extracted together, preserving their direct calls.
-const begin = rangedCode.indexOf('  function applySpecialAmmoDebuff(entity, ammoId) {');
+const begin = rangedCode.indexOf('  function applySpecialAmmoDebuff(');
 const end = rangedCode.indexOf('  function updateEntityAmmoDebuffs(entity) {', begin);
 assert(begin > 0 && end > begin, 'ranged ammo exposes the canonical status implementation');
 let now = 1000;
@@ -149,6 +149,17 @@ assert.equal(statuses.movementDirectionMultiplier(actor),-1,
 now = 4100;
 assert.equal(statuses.movementDirectionMultiplier(actor),1,
   'Disorient also expires naturally');
+// Headshot ammo extends its duration without altering fruit's normal default duration.
+const headshotVictim={x:0,y:0,health:100};
+now=10000;
+statuses.applySpecialAmmoDebuff(headshotVictim,'concussive',2);
+statuses.applySpecialAmmoDebuff(headshotVictim,'shrapnel',2);
+assert.equal(headshotVictim._rangedAmmoDebuffs.disorientUntil,16000,'headshot Concussive lasts exactly six seconds');
+assert.equal(headshotVictim._rangedAmmoDebuffs.shrapnelUntil,20000,'headshot Shrapnel lasts exactly ten seconds');
+now=13100;
+assert.equal(statuses.movementDirectionMultiplier(headshotVictim),-1,'headshot Concussive outlasts the normal three-second effect');
+now=16001;
+assert.equal(statuses.movementDirectionMultiplier(headshotVictim),1,'headshot Concussive still expires');
 
 // Exercise real Burden-stage functions with focused fake scene/physics owners.
 // This catches regressions that only checking the Cloud Forest action labels would miss.

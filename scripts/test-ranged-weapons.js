@@ -57,7 +57,21 @@ assert.match(ranged, /Math\.abs\(diff\) > PROJECTILE_PERP_DEAD_RAD/, 'projectile
 assert.match(ranged, /function projectileTrailColors\([\s\S]*ResourceRings\?\.AFFLICTION_COLORS[\s\S]*ResourceRings\?\.neonizeColor/, 'projectile trails must reuse the melee/resource-ring affliction palette');
 assert.match(ranged, /function projectileAfflictionBonuses\([\s\S]*team === 'player'\)[\s\S]*ammoPayload\?\.afflictionBonuses[\s\S]*afflictionBonusesForTag/, 'player arrows must use their ammo loadout while enemy arrows retain their tag affliction');
 assert.match(ranged, /function createProjectileTrails\([\s\S]*vertexColors:\s*true[\s\S]*THREE\.AdditiveBlending/, 'projectiles must create additive vertex-colored comet ribbons');
-assert.match(ranged, /afflictionBonuses:\s*p\.afflictionBonuses/, 'projectile impact and trail colors must describe the same afflictions');
+// Impacts may scale the strength, but must retain the exact ammo affliction identities
+// that were used to construct the trail. Exercise the shipped resolver for both hit types.
+const impactPowerStart=ranged.indexOf('  function impactPower(');
+const impactPowerEnd=ranged.indexOf('  function actorDebugHitbox(',impactPowerStart);
+assert(impactPowerStart>=0&&impactPowerEnd>impactPowerStart,'projectile impact has a shared power resolver');
+let headshot=false;
+const resolvePower=new Function('headshotForImpact','let lastHeadshot=null; const HEADSHOT_MULTIPLIER=2;\n'+ranged.slice(impactPowerStart,impactPowerEnd)+'\nreturn impactPower;')(()=>headshot);
+const testAmmo={itemKey:'crossbow',afflictionBonuses:{bleedingHealth:.15,woundedStamina:.2}};
+const bodyPower=resolvePower(testAmmo,null,null,null,0);
+assert.strictEqual(bodyPower.afflictionBonuses,testAmmo.afflictionBonuses,'body impact uses the original ammo effects without copying');
+headshot=true;
+const headPower=resolvePower(testAmmo,null,null,null,0);
+assert.deepStrictEqual(headPower.afflictionBonuses,{bleedingHealth:.3,woundedStamina:.4},'headshots double potency but preserve trail affliction identities');
+assert.deepStrictEqual(testAmmo.afflictionBonuses,{bleedingHealth:.15,woundedStamina:.2},'headshot scaling never mutates the original ammo payload');
+assert.strictEqual((ranged.match(/afflictionBonuses:\s*power\.afflictionBonuses/g)||[]).length,3,'player, hostile/companion and player-victim impact adapters all use the shared resolved afflictions');
 assert.match(ranged, /snapshot:\s*\(\) => \(\{[\s\S]*projectileDeadzoneDeg:[\s\S]*activeTrailMeshes:/, 'mobile ranged debug snapshot must report deadzone and comet-trail state');
 assert.match(ranged, /deps\.debugLog\?\.\('Ranged update:/, 'ranged startup must summarize the latest change in the visible mobile debug log');
 assert.match(game, /awardRangedMastery:[\s\S]*debugLog,\s*\/\/ Lets the ranged module report/, 'game bootstrap must supply the visible debug logger to the ranged module');
