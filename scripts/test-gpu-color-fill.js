@@ -7,7 +7,9 @@
 //      for authored references, the automatic brightest-pixel reference, masks and the empty-selection fallback;
 //   2. ColorFill's exported constants and sourceKeyParams match the CPU definitions the shader is built from;
 //   3. creature-genetics-render.js paintRecolor takes the GPU result when GpuColorFill supplies one and
-//      falls back to the unchanged pixel path when it returns null.
+//      falls back to the unchanged pixel path when it returns null;
+//   4. the path is ON by default (no setting, flag or storage key needed), asks for a hardware-only WebGL2 context,
+//      and a page with no usable GPU falls back cleanly; ?gpuRecolor=0 is the only thing that turns it off.
 // Shader-versus-CPU pixel parity on real WebGL2 is scripts/test-gpu-color-fill-browser.js.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -193,6 +195,55 @@ function harness(gpu) {
   return { W, cpuPasses: () => cpuPasses };
 }
 
+// ---- 4. on by default, hardware only, clean fallback -------------------------------------------------------------
+function loadGpuModule({ search = '', context2d = null } = {}) {
+  const contexts = [];
+  const document = {
+    createElement() { return { width: 0, height: 0, addEventListener() {}, getContext(type, attributes) { contexts.push({ type, attributes }); return context2d; } }; },
+  };
+  const sandbox = {
+    console, URLSearchParams, setTimeout, clearTimeout, performance: { now: () => 0 }, document,
+    navigator: {}, location: { search }, SCRATCHBONES_CONFIG: { game: { portrait: { tinting: {} } } },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync('docs/js/color-fill.js', 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync('docs/js/gpu-color-fill.js', 'utf8'), sandbox);
+  return { gpu: sandbox.GpuColorFill, contexts };
+}
+function checkDefaultsAndNoGpuFallback() {
+  const image = { naturalWidth: 4, naturalHeight: 4, width: 4, height: 4 };
+  for (const search of ['', '?skipIntro=1', '?gpuRecolor=1', '?gpuRecolor=on']) {
+    assert.equal(loadGpuModule({ search }).gpu.status().enabled, true, `enabled by default (${search || 'no query'})`);
+  }
+  for (const search of ['?gpuRecolor=0', '?x=1&gpuRecolor=off', '?gpuRecolor=false']) {
+    const { gpu, contexts } = loadGpuModule({ search });
+    assert.equal(gpu.status().enabled, false, `${search} is the page-local opt-out`);
+    assert.equal(gpu.shadeFill(image, [10, 20, 30]), null, 'opted out: the caller takes the pixel path');
+    assert.equal(contexts.length, 0, 'opted out: no GL context is even created');
+  }
+
+  // Default page on a machine with no hardware WebGL2 (software GL, blocked GPU, headless): the context request
+  // carries failIfMajorPerformanceCaveat, is refused, and every caller gets null (the unchanged pixel path).
+  const { gpu, contexts } = loadGpuModule();
+  assert.equal(gpu.isAvailable(), false);
+  assert.equal(contexts.length, 1);
+  assert.equal(contexts[0].type, 'webgl2');
+  assert.equal(contexts[0].attributes.failIfMajorPerformanceCaveat, true, 'software GL is refused unless a test opts in');
+  assert.equal(gpu.shadeFill(image, [10, 20, 30]), null);
+  assert.equal(gpu.shadeFill(image, [10, 20, 30], { mask: new Uint8Array(16) }), null);
+  const status = gpu.status();
+  assert.equal(status.state, 'unavailable');
+  assert.equal(status.unavailableReason, 'No hardware WebGL2');
+  assert.equal(status.fallbacks, 2, 'each refused call is counted as a fallback');
+  assert.equal(status.jobs, 0);
+  assert.equal(contexts.length, 1, 'the refusal is remembered: later recolors do not retry context creation');
+
+  gpu.configure({ allowSoftware: true, reset: true }); // What the browser tests and sandbox sessions do.
+  gpu.isAvailable();
+  assert.equal(contexts.at(-1).attributes.failIfMajorPerformanceCaveat, false, 'allowSoftware drops the hardware-only guard');
+}
+
 (async () => {
   const genotype = { base: { color: '#336699' }, belly: { color: '#ffffff', enabled: true } };
   const rgbAt = (canvas, x) => Array.from(canvas.pixels.slice(x * 4, x * 4 + 3));
@@ -230,5 +281,7 @@ function harness(gpu) {
   assert.deepEqual(Array.from(fallback.pixels), Array.from(baseline.pixels), 'fallback output equals the pixel path');
   assert.equal(declined.W.CreatureGeneticsRender.memorySnapshot().gpuRecolor, null, 'snapshot tolerates a stub without status()');
 
-  console.log(`GPU colour fill: integer shader maths byte-identical to ColorFill over ${compared} pixel comparisons; paintRecolor GPU/fallback routing verified`);
+  checkDefaultsAndNoGpuFallback();
+
+  console.log(`GPU colour fill: integer shader maths byte-identical to ColorFill over ${compared} pixel comparisons; paintRecolor GPU/fallback routing verified; on by default, hardware-only, clean no-GPU fallback`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
