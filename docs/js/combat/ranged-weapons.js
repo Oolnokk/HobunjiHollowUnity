@@ -324,11 +324,13 @@
     const afflictionBonuses = {};
     let knockbackMul = 1;
     const mastery = rangedMastery(itemKey);
+    const es = window.EnchantmentSystem; // Independent ranged Immundanity reduces mastery bonuses, not the physical weapon's melee bonuses.
+    const masteryPower = es?.rangedKey ? es.getMasteryPowerMultiplier?.(es.rangedKey(itemKey)) ?? 1 : 1;
     for (const rank of [1, 3, 5]) {
       if (mastery < rank) continue;
       const effect = BASIC_AMMO_EFFECTS.find(entry => entry.id === loadout.basicEffects[rank]);
-      if (effect?.afflictionId && (!effect.onlyRangedType || defFor(itemKey)?.rangedType === effect.onlyRangedType)) afflictionBonuses[effect.afflictionId] = (afflictionBonuses[effect.afflictionId] || 0) + 0.15; // Invalid old loadouts cannot leak blowgun-only scent onto other weapon types.
-      knockbackMul += effect?.knockbackMul || 0;
+      if (effect?.afflictionId && (!effect.onlyRangedType || defFor(itemKey)?.rangedType === effect.onlyRangedType)) afflictionBonuses[effect.afflictionId] = (afflictionBonuses[effect.afflictionId] || 0) + 0.15 * masteryPower; // Invalid old loadouts cannot leak blowgun-only scent onto other weapon types.
+      knockbackMul += (effect?.knockbackMul || 0) * masteryPower;
     }
     return { ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
   }
@@ -644,6 +646,10 @@
         action.heldHidden = deps.setHeldRangedVisible?.(action.itemKey, false) === true;
       }
       consumeSpecialAmmo(ammoPayload);
+      // Living Gust can cancel the held action through knockdown; finish only after release/visibility/ammo settlement.
+      const enchantment = volley.find(projectile => projectile?.rangedEnchantment)?.rangedEnchantment;
+      if (enchantment) window.EnchantmentSystem?.finishLivingGustImpact?.(enchantment);
+      if (playerAction !== action) return;
     }
     if (action.t < action.durationS) return;
     if (action.kind === 'load') {
