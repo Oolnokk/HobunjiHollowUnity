@@ -10136,7 +10136,7 @@
       }
 
       function currentTothalYear() {
-        return window.CalendarSystem.tothalCycle(calendar.day); // Monthly since the ruin-locale update; the name stays for save compatibility (lastTothalYear).
+        return window.CalendarSystem.tothalCycle(calendar.day); // Fixed-day festival-safe cycle; the legacy field name remains for saved worlds.
       }
 
       function _tothalWorldId() {
@@ -10190,6 +10190,7 @@
           day: calendar.day, time01: calendar.time01, weather: calendar.weather,
           isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
           nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
+          tothalSchedule: window.CalendarSystem.snapshotTothalSchedule(), // Preserve wilderness seed identity through cadence changes and reloads.
         };
       }
 
@@ -30455,6 +30456,7 @@
           return;
         }
         const expansionClock = window.CalendarSystem.getAbsoluteGameHour(); // Preserve paid work across a calendar reset.
+        window.CalendarSystem.restoreTothalSchedule(null, null, 1); // A full farm reset starts the original seed sequence.
         window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' }); // A reset is not time passing: no hour/day effects run.
         farmExpansion.rebaseClock(expansionClock, window.CalendarSystem.getAbsoluteGameHour());
         calendar.weather = 'rain';
@@ -35875,10 +35877,12 @@
         // the world actually left off.
         const _savedCalendar = _loadWorldCalendar();
         if (_savedCalendar) {
-          const { day: savedDay, time01: savedTime01, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
+          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
           Object.assign(calendar, savedWeather);
           window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
         }
+        window.CalendarSystem.restoreTothalSchedule(_savedCalendar?.tothalSchedule, _loadTothalYear()); // Migrate before generation and cycle-scoped state restoration.
+        _saveWorldCalendar(); // Persist migration before another shift can change the seed.
         restoreFarmExpansion();
         pendingOrders = window.WorldMetaStore?.loadPendingSupplyOrders?.(_tothalWorldId()) || []; // Load paid Supply Box orders before any normal-play save can replace them.
         pendingOrdersWorldId = _tothalWorldId();

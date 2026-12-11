@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const Blizzard = require('../docs/js/tothal-blizzard.js');
+const { fixture } = require('./lib/calendar-system-fixture.js');
+const calendarSource = fs.readFileSync('docs/js/calendar-system.js', 'utf8');
+const festivalSource = fs.readFileSync('docs/js/festival-calendar.js', 'utf8');
+function calendarFor(interval = 24) {
+  const window = { __farmLog() {}, SCRATCHBONES_CONFIG: { game: { tothalShiftIntervalDays: interval } } };
+  const context = vm.createContext({ window, THREE: { Color: class { setHSL() { return this; } } }, console });
+  vm.runInContext(calendarSource, context);
+  vm.runInContext(festivalSource, context);
+  return window;
+}
+for (const interval of [12, 24, 36, 42, 48, 28, 25, 0]) {
+  const w = calendarFor(interval), clock = w.CalendarSystem, plan = clock.getTothalSchedule();
+  let day = clock.nextTothalShiftDay(1);
+  const weekdays = new Set();
+  for (let i = 0; i < 336; i++) {
+    assert.equal(clock.isTothalShiftDay(day), true);
+    assert.equal(w.FestivalCalendar.forRawDay(day), null, 'shift never falls on a festival');
+    assert.equal(w.FestivalCalendar.forRawDay(day - 1), null, 'storm lead-up never falls on a festival');
+    assert.equal(clock.tothalCycle(day), clock.tothalCycle(day - 1) + 1);
+    assert.equal(clock.nextTothalShiftDay(day) - day, plan.intervalDays);
+    assert.equal(Blizzard.stateFor(day - 2, 0, clock).phase, 'rising');
+    assert.equal(Blizzard.stateFor(day - 1, 0, clock).storm, 1);
+    assert.equal(Blizzard.stateFor(day, 6, clock).snow, 1);
+    assert.equal(Blizzard.stateFor(day, 12, clock).active, false);
+    weekdays.add(clock.weekdayNameForDay(day));
+    day = clock.nextTothalShiftDay(day);
+  }
+  assert.equal(plan.fallback, [28, 25, 0].includes(interval));
+  if (interval === 24) assert.equal(weekdays.size, 7, 'shift dates rotate through every weekday');
+}
+const CS = calendarFor().CalendarSystem;
+const migrated = CS.restoreTothalSchedule(null, 7, 65);
+assert.equal(CS.tothalCycle(65), 7);
+assert.equal(CS.tothalCycle(72), 8);
+CS.restoreTothalSchedule(migrated, 7, 72);
+assert.equal(CS.tothalCycle(72), 8, 'reload does not suppress a missed shift');
+CS.restoreTothalSchedule(null, null, 1);
+assert.equal(CS.tothalCycle(1), 1, 'new worlds do not inherit another world offset');
+
+// Render the production calendar through the shared clock fixture.
+const live = fixture({ day: 24 });
+vm.runInContext(festivalSource, live.context);
+function node() {
+  return { children: [], appendChild(child) { this.children.push(child); }, setAttribute(key, value) { this[key] = value; } };
+}
+live.context.document.createElement = node;
+Object.assign(live.deps, { calToday: node(), calWeeks: node(), calMonthTitle: node() });
+live.clock.renderCalendarPanel();
+const cells = live.deps.calWeeks.children.flatMap(row => row.children[1].children);
+assert.equal(cells.length, 28);
+const marked = cells.filter(cell => cell.children.some(marker => marker.textContent === '🌪 Tothal Shift'));
+assert.equal(marked.length, 1);
+assert.equal(marked[0], cells[23], 'calendar marks the exact raw shift date');
+assert.match(marked[0]['aria-label'], /Tothal Shift/);
+console.log('Festival-safe cadence, weekday rotation, blizzard synchronization, calendar markers and save migration passed.');
