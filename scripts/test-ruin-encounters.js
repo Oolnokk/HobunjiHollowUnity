@@ -19,7 +19,7 @@ const made = [];
 const baseEntity = (o, extra) => ({ id: 'e' + (++entityId), x: o.x, y: o.y, health: 10, ...o.extra, ...extra, avatarRef: { group: { parent: {}, }, dispose() { this.disposed = true; } } });
 let bombFuseSeen = null;
 window.MinionCombat = {
-  async makeEntity(o) { const e = baseEntity(o, { kind: 'skeleton' }); made.push(e); return e; },
+  async makeEntity(o) { const e = baseEntity(o, { kind: 'skeleton', def: o.defOverride }); made.push(e); return e; },
   async makeDemolitionist(o) { bombFuseSeen = o.witchBombFuseSeconds; const e = baseEntity(o, { kind: 'demolitionist', ruinEncounter: o.ruinEncounter }); made.push(e); bombs.push({ id: 'b' + e.id, enemyCarrier: e, exploded: false, fuseSeconds: o.witchBombFuseSeconds, spawnedAtMs: 0 }); return e; },
 };
 const bombs = [];
@@ -64,6 +64,9 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(sk.x, 1 * 64); assert.equal(sk.y, 1 * 64); assert.equal(sk.extra, undefined); assert.equal(sk.ruinEncounterId, 'e1', 'spawn options carry the encounter id');
   await run(1.0);
   assert(hostileObjects.has(sk), 'after the emerge time the enemy joins combat');
+  assert(sk.def.aggroRangePx >= 18*64 && sk.def.aggroRangePx > Math.hypot(8,8)*64,'wave aggro covers opposite spawners and the objective');
+  assert(sk.def.leashRangePx > sk.def.aggroRangePx,'wave skeleton can keep pursuing across the chamber');
+  assert.equal(sk.facing,Math.PI/4,'emerging skeleton initially faces the defense objective');
   assert.equal(made.filter(e => e.kind === 'demolitionist').length, 1);
   assert.equal(bombFuseSeen, RE.CONFIG.carrierFuseSeconds, 'the carried bomb will not go off en route');
   const demo = made.find(e => e.kind === 'demolitionist');
