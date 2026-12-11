@@ -872,14 +872,17 @@
       action.startedAtMs = Number.isFinite(visual?.startedAtMs) ? visual.startedAtMs : performance.now();
     }
     action.totalS = action.windupS + action.strikeS + action.recoverS;
-    if (action.playerAttackTiming) lastAttackTiming = { id: action.id, startedAtMs: action.startedAtMs, impactAtMs: null,
-      completedAtMs: null, cancelled: false, impactS: action.windupS, gateS: action.totalS };
+    if (action.playerAttackTiming) {
+      action.timingDebug = { id: action.id, startedAtMs: action.startedAtMs, impactAtMs: null,
+        completedAtMs: null, cancelled: false, impactS: action.windupS, gateS: action.totalS }; // The stage owns its diagnostic, including if another attack starts later.
+      lastAttackTiming = action.timingDebug;
+    }
     action.cancel = () => {
       if (action.cancelled || action.phase === 'done') return;
       action.cancelled = true;
       action.phase = 'done';
       activeStaged.delete(action);
-      if (lastAttackTiming?.id === action.id) { lastAttackTiming.cancelled = true; lastAttackTiming.completedAtMs = performance.now(); }
+      if (action.timingDebug) { action.timingDebug.cancelled = true; action.timingDebug.completedAtMs = performance.now(); }
       if (action.onCancel) action.onCancel(action);
     };
     activeStaged.add(action);
@@ -933,7 +936,7 @@
   function fireStagedStrike(action) {
     if (action.strikeFired) return;
     action.strikeFired = true;
-    if (lastAttackTiming?.id === action.id) lastAttackTiming.impactAtMs = performance.now();
+    if (action.timingDebug) action.timingDebug.impactAtMs = performance.now();
     if (window.GameplayHitchRecorder?.isEnabled?.()) {
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (!action.data?.isBandit ? deps?.player : null), 'strike');
     }
@@ -965,7 +968,7 @@
     if (action.phase === 'done') return;
     action.phase = 'done';
     activeStaged.delete(action);
-    if (lastAttackTiming?.id === action.id) lastAttackTiming.completedAtMs = performance.now();
+    if (action.timingDebug) action.timingDebug.completedAtMs = performance.now();
     const attacker = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Player is the default owner for legacy staged ability data.
     noteAttackFinished(attacker);
     if (action.onComplete) action.onComplete(action);
