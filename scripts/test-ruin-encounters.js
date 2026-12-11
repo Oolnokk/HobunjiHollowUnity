@@ -80,7 +80,10 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(enc.proxy.creatureKey, 'encounterStatueProxy'); assert.equal(enc.proxy.invulnUntil, Infinity);
   assert.equal(enc.proxy.x, 5 * 64); assert.equal(enc.proxy.y, 5 * 64, 'the proxy stands where the statue is');
   assert.equal(dropped.length, 0, 'far away: no planting yet');
-  demo.x = 5 * 64 + 2 * 64; demo.y = 5 * 64; // 2 tiles from the statue
+  demo.x = 5 * 64 + 2 * 64; demo.y = 5 * 64; // Previously close enough, but the reduced blast needs a closer plant.
+  await run(0.1);
+  assert.equal(dropped.length,0,'carrier approaches further rather than planting outside its reliable blast reach');
+  demo.x = 5 * 64 + 1.5 * 64;
   demo.prone = true;
   await run(0.1);
   assert.equal(dropped.length,0,'a downed demolitionist cannot plant');
