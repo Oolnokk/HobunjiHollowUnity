@@ -11293,6 +11293,7 @@
       const routeGraphsByArea  = new Map();
       const npcWalkers         = [];
       const scheduledNpcRecords = new Map(); // Used to respawn recurring visitors at their authored entrance on later visits.
+      let festivalNpcRecordsReady = false; // Gates annual contest generation until the authored roster is fully registered.
       const npcSpawnDiagnostics = new Map(); // Retains scheduled-avatar build outcomes for mobile doorstep diagnostics.
       const visitorSpawnPending = new Set(); // Used to prevent duplicate asynchronous visitor avatar builds.
       const npcSpawnPromises = new Map(); // Shared in-flight avatar builds prevent overlapping startup, retry and event recovery spawns.
@@ -13762,6 +13763,7 @@
           if (!target) { if (!window.NpcScheduling.hasPresenceSchedule(rec)) deferred.push(rec); continue; }
           spawnable.push({ rec, target });
         }
+        if (!extraRecords && dbNpcs.length) festivalNpcRecordsReady = true; // Records are all registered; avatar builds need not finish.
         // Each makeNpcWalker is a long async build (portrait composite, world
         // frames, image loads). Building them strictly one after another left
         // a fresh world visibly filling in with NPCs for minutes on slow
@@ -34125,6 +34127,7 @@
         inventory,
         getItemDefs: () => ITEM_DEFS,
         getNpcs: () => [...new Map([...scheduledNpcRecords.values(), ...npcWalkers.filter(w => !w._doorstepVisitor).map(w => w.rec)].filter(Boolean).map(rec => [rec.id, rec])).values()], // Festival residents must not include temporary doorstep avatar proxies as extra townsfolk.
+        isContestReady: () => festivalNpcRecordsReady && !!window.HobunjiCookingData && !!window.CookingSystem && !!window.ItemAcquisitionRarity, // Use the authored roster and initialized source-scoring modules.
         getWalkers: () => npcWalkers,
         ensureNpcWalker: ensureScheduledNpcWalker, // Festival guests whose initial avatar failed can be recovered after station warm-up.
         getPlayerMesh: () => playerMesh, // Passes the real player avatar root into authored pair animation without registering a clone.
