@@ -342,6 +342,11 @@
   // caves multiply this by visual.scale, so visual.scale:2 fills the complete
   // authored footprint while still using the exact den-rendering geometry path.
   const DEN_SIZE_SCALE = 0.5;
+  // Shared by exterior animal dens and the interior exit's full-size den reference.
+  function denFacadeScale(w, h, templateSpan, visual = {}) {
+    const base = (Math.min(w, h) / templateSpan) * DEN_SIZE_SCALE * Math.max(.05, Number(visual.scale) || 1);
+    return ['scaleX','scaleY','scaleZ'].map(key => base * Math.max(.05, Number(visual[key]) || 1));
+  }
   const DEN_SINK = 0.35; // Settles the model's base slightly below ground level so it doesn't look like it's floating on top of the terrain.
   const DEN_CAVE_VARIANTS = {
     grehlr: { textureUrl: zoneFeatureAssetUrl('assets/textures/canvas.png'), color: 0x423d35 },
@@ -480,11 +485,7 @@
         const variant = visual.surface === 'grehlr' ? DEN_CAVE_VARIANTS.grehlr
           : visual.surface === 'default' ? DEN_CAVE_VARIANTS.default
           : familyVariant;
-        const authoredScale = Math.max(.05, Number(visual.scale) || 1);
-        const baseScale = (Math.min(w, h) / templateSpan) * DEN_SIZE_SCALE * authoredScale;
-        const scaleX = baseScale * Math.max(.05, Number(visual.scaleX) || 1);
-        const scaleY = baseScale * Math.max(.05, Number(visual.scaleY) || 1);
-        const scaleZ = baseScale * Math.max(.05, Number(visual.scaleZ) || 1);
+        const [scaleX, scaleY, scaleZ] = denFacadeScale(w, h, templateSpan, visual);
         const sink = Number.isFinite(Number(visual.sink)) ? Number(visual.sink) : DEN_SINK;
         const mesh = template.clone();
         applyCaveSurface(mesh, template, visual.surface, variant);
@@ -640,30 +641,31 @@
   // Reuse the exterior GLB and natural cliff finish, but give the room its own
   // geometry because building teardown disposes every geometry it owns.
   async function buildInteriorCaveFacade(plan, locale) {
-    const template = await loadCaveSmallTemplate();
+    const [template, denLocale] = await Promise.all([loadCaveSmallTemplate(), loadAnimalDenEntranceLocale()]);
     if (!template) return null;
-    const visual = locale?.objects?.find(o => o.key === 'cave_small')?.visual || {};
+    const reference = denEntranceObjectFromLocale(denLocale); // Standard full-size Gar-wolf den, not the smaller cliff fallback.
+    if (!reference) return null;
+    const visual = reference.visual || {};
+    const exitVisual = locale?.objects?.find(o => o.key === 'cave_small')?.visual || {};
     const box = template.geometry.boundingBox;
     if (!box) return null;
-    const factor = (key, minimum) => Math.max(minimum, Number(visual[key]) || minimum); // Actual GLB tapers; enforce measured minimum overlap even with cached locale settings.
-    const sx = Math.max(plan.width, Number(plan.facadeWidth) || 0) * factor('scaleX', 2.4) / Math.max(.001, box.max.x-box.min.x);
-    const sy = Math.max(2.5, plan.height) * factor('scaleY', 2) / Math.max(.001, box.max.y-box.min.y);
-    const sz = plan.depth * factor('scaleZ', 1.8) / Math.max(.001, box.max.z-box.min.z);
+    const templateSpan = Math.max(.0001, box.max.x-box.min.x, box.max.z-box.min.z);
+    const [sx,sy,sz] = denFacadeScale(Number(reference.w)||3, Number(reference.h)||3, templateSpan, visual);
     const mesh = template.clone();
-    applyCaveSurface(mesh, template, visual.surface || 'cliff', denCaveVariantFor(null));
+    applyCaveSurface(mesh, template, exitVisual.surface || visual.surface || 'cliff', denCaveVariantFor('gar-wolf'));
     mesh.geometry = mesh.geometry.clone();
     mesh.scale.set(sx,sy,sz);
     mesh.rotation.set(0,plan.yaw,0);
     const x = (box.min.x+box.max.x)*.5*sx, z = box.max.z*sz; // Align the inward-facing front, burying all extra depth behind it.
     const cos = Math.cos(plan.yaw), sin = Math.sin(plan.yaw);
-    mesh.position.set(plan.frontX-cos*x-sin*z, plan.floor-box.min.y*sy-(Number(visual.sink)||.08), plan.frontZ+sin*x-cos*z);
+    mesh.position.set(plan.frontX-cos*x-sin*z, plan.floor-box.min.y*sy-(Number(exitVisual.sink)||.08), plan.frontZ+sin*x-cos*z);
     mesh.name = 'CavernExitFacade';
     mesh.userData = { cavernExitFacade: true, localeId: 'locale_cavern_exit' };
     mesh.raycast = () => {}; // No new collision or interaction authority.
     return mesh;
   }
 
-  const api = { init, canonicalRootTotemRecipe, loadCavernExitLocale: () => loadAnimalDenEntranceLocale('locale_cavern_exit'), buildInteriorCaveFacade, denEntranceLocaleFor: den => activeAnimalDenEntranceLocale(den), denCaveVariantFor, denEntranceCollisionFor, denEntranceCollisionState, denCollisionGeneration, denCollisionDebugSnapshot, loadAnimalDenEntranceLocale, loadAnimalDenEntranceLocaleObject, buildAnimalDenMeshes, syncAnimalDenVisual, buildRootTotemMeshes, updateBanubuVisibility, banubuCaveAlpha };
+  const api = { init, canonicalRootTotemRecipe, loadCavernExitLocale: () => loadAnimalDenEntranceLocale('locale_cavern_exit'), buildInteriorCaveFacade, denFacadeScale, denEntranceLocaleFor: den => activeAnimalDenEntranceLocale(den), denCaveVariantFor, denEntranceCollisionFor, denEntranceCollisionState, denCollisionGeneration, denCollisionDebugSnapshot, loadAnimalDenEntranceLocale, loadAnimalDenEntranceLocaleObject, buildAnimalDenMeshes, syncAnimalDenVisual, buildRootTotemMeshes, updateBanubuVisibility, banubuCaveAlpha };
   Object.defineProperty(api, 'CANONICAL_ROOT_TOTEM_RECIPE', { enumerable: true, get: canonicalRootTotemRecipe });
   window.ZoneDenTotemFeatures = api;
   window.WildernessTerrainCleanup?.install?.(); // The terrain provider already loaded, so cleanup can compose both published APIs now.
