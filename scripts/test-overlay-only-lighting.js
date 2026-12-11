@@ -243,6 +243,8 @@ function makeScene(initialChildren = []) {
   assert(mouth.z > 9.2 && mouth.z < 9.4, 'mesh is recessed just into the carved nook, not at its far end');
   assert.equal(mouth.yaw, Math.PI);
   assert(mouth.height > 2.8, 'top follows the carved shell, including taller entrances');
+  const facadePlan = exitPlan(tiles, mapData, () => .2); // GLB sizing uses the sampled aperture including rock overlap.
+  assert(facadePlan.facadeWidth >= mouth.width && facadePlan.facadeWidth > facadePlan.width, 'oversized GLB covers the measured opening, not just its tile footprint');
   for (const [side,x,z,yaw] of [['north',4.5,7.72,0],['east',5.28,8.5,-Math.PI/2],['west',3.72,8.5,Math.PI/2]]) {
     const one = mouthBounds(new Set(['4,8']), {exits:[{tiles:[[4,8]],side}]}, () => 1.5);
     assert(Math.abs(one.x-x)<1e-9 && Math.abs(one.z-z)<1e-9);
