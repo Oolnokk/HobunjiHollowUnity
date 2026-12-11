@@ -219,6 +219,8 @@
       card.appendChild(select);
       pane.appendChild(card);
     }
+    const es = window.EnchantmentSystem;
+    if (es?.rangedKey) es.renderLoadoutUI?.(pane, es.rangedKey(itemKey));
   }
 
   function renderLevelPicker(container, toolKey, abilityId) {
