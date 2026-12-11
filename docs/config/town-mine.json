@@ -10,7 +10,7 @@
     "footprintD": 2,
     "doorCol": 13,
     "doorRow": 2,
-    "rotationDeg": 0
+    "rotationDeg": 180
   },
   "oreTierOreKeys": [
     [
