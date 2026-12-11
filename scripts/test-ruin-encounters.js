@@ -83,7 +83,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   demo.x = 5 * 64 + 2 * 64; demo.y = 5 * 64; // Previously close enough, but the reduced blast needs a closer plant.
   await run(0.1);
   assert.equal(dropped.length,0,'carrier approaches further rather than planting outside its reliable blast reach');
-  demo.x = 5 * 64 + 1.1 * 64;
+  demo.x = 5 * 64 + 1.5 * 64;
   demo.prone = true;
   await run(0.1);
   assert.equal(dropped.length,0,'a downed demolitionist cannot plant');
