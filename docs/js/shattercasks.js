@@ -2593,8 +2593,8 @@
         const expectedY=collider.origin.y+collider.verticalRiseWorld*radial/Math.max(.1,collider.horizontalRangeWorld);
         if(Math.abs(expectedY-centerY)>collider.halfHeightWorld+height)continue;
       }
-      const witchBomb=window.HronalWitchBombs?.isWitchBombKind?.(vase.kind); // Only a committed weapon strike moves a loose bomb, never a movement probe.
-      if(witchBomb&&!vase.hanging&&(vase.flying||opts.lungeContact||opts.skipWitchBombs))continue;
+      const witchBomb=window.HronalWitchBombs?.isWitchBombKind?.(vase.kind); // Loose bombs halt the lunge, but only the committed strike applies its actual knockback.
+      if(witchBomb&&!vase.hanging&&(vase.flying||vase.plinthAttached||opts.lungeContact||opts.skipWitchBombs))continue;
       if(opts.lungeContact && Number.isFinite(stamp) && stamp>0)vase.lastLungeContactStamp=stamp;
       window.WorldEvents?.emit('struck',{scope:vase.mapId,targetId:vase.id,targetKind:'burden',burdenKind:vase.kind,source:'melee',attackerId:opts.actor?.id||null,x:cx,y:centerY,z:cz});
       if(typeof vase.strikeHandler==='function') { // A burden that handles its own strikes (hanging on a rope: it swings) is not detonated by them.
@@ -2604,8 +2604,8 @@
       }
       if(witchBomb) {
         const strength=opts.knockbackPxS ?? (opts.actor===deps()?.player?deps()?.weaponAbility?.('cut')?.knockbackPxS:opts.actor?.def?.knockbackPxS); // Legacy strike callers fall back to the equipped weapon's normal knockback.
-        window.HronalWitchBombs.knockFromWeapon?.(vase,strength,collider.direction||{x:Math.cos(collider.yaw),z:Math.sin(collider.yaw)});
-        if(!opts.lungeContact)break;
+        const moved=window.HronalWitchBombs.knockFromWeapon?.(vase,strength,collider.direction||{x:Math.cos(collider.yaw),z:Math.sin(collider.yaw)});
+        if(moved&&!opts.lungeContact)break;
         continue;
       }
       const source=opts.actor===deps()?.player?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:vase.id,origin:'player-melee',responsibleActor:opts.actor}:opts.actor; // Existing non-player strike ownership is passed through without equipment bonuses.
@@ -2924,7 +2924,7 @@
     entry={
       id:burden.id,scope:burden.mapId,owner:burden,_actor:null,
       position:()=>({x:burden.col+.5,z:burden.row+.5}),
-      hasCap:cap=>cap==='burden'||(cap==='hangable'&&!!burden.hanging)||(cap==='explosive'&&TARGETABLE_EXPLOSIVE_KINDS.has(burden.kind))||(cap==='lungeStop'&&(burden.lungeStop===true||(burden.hanging&&burden.kind!=='soursap'))),
+      hasCap:cap=>cap==='burden'||(cap==='hangable'&&!!burden.hanging)||(cap==='explosive'&&TARGETABLE_EXPLOSIVE_KINDS.has(burden.kind))||(cap==='lungeStop'&&(!burden.flying&&(burden.lungeStop===true||(burden.hanging&&burden.kind!=='soursap')||(!burden.plinthAttached&&window.HronalWitchBombs?.isWitchBombKind?.(burden.kind))))),
       hitbox:()=>{
         if(burden===backCarried)return null; // Invalidate even previously cached Targetables wrappers while stowed.
         const box=worldHitbox(burden)||(burden.meshBounds&&!burden.meshBounds.isEmpty()?burden.meshBounds:null);
