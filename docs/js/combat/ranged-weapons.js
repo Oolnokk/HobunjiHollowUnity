@@ -1309,6 +1309,10 @@
       made.push(spawnProjectile(itemKey, x, y, angle + (u - 0.5) * spread, team, owner, ammoPayload, pitch, projectileOptions));
     }
     const outcome = window.ResourceSystem?.createAttackOutcome?.(owner); // A scatterbow volley is one attack, not one opportunity per pellet.
+    if (team === 'player' && itemKey !== 'torch' && made.some(Boolean)) {
+      const enchantment = window.EnchantmentSystem?.prepareRangedAttack?.(owner || deps.player, itemKey);
+      if (enchantment) for (const projectile of made) if (projectile) projectile.rangedEnchantment = enchantment; // One committed enchantment context per volley.
+    }
     if (outcome) {
       const active = made.filter(Boolean); // A failed spawn is not a committed attack.
       const group = { outcome, remaining: active.length, cancelled: false };
@@ -1534,8 +1538,8 @@
     const headshot = p.itemKey !== 'torch' && headshotForImpact(actor, start, end, radius);
     const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
     lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius };
-    return { headshot, multiplier, afflictionBonuses: headshot
-      ? Object.fromEntries(Object.entries(p.afflictionBonuses || {}).map(([id, value]) => [id, value * multiplier]))
+    return { headshot, multiplier, afflictionBonuses: headshot || (p.rangedEnchantment?.modifiers?.affliction ?? 1) !== 1
+      ? Object.fromEntries(Object.entries(p.afflictionBonuses || {}).map(([id, value]) => [id, value * multiplier * (p.rangedEnchantment?.modifiers?.affliction ?? 1)]))
       : p.afflictionBonuses };
   }
 
@@ -1864,11 +1868,11 @@
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const falloff = projectileFalloffMultiplier(p);
-    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1);
+    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
     const damage = p.team === 'player' && p.def.rangedType === 'thrown'
       ? Math.max(0, scaledDamage)
       : Math.max(1, scaledDamage);
-    const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff;
+    const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff * (p.rangedEnchantment?.modifiers?.knockback ?? 1);
     if (p.team === 'player') {
       let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId);
       if (nearest && nearest.interval.enter > segmentLimit + AIM_EPSILON) nearest = null;
@@ -1898,7 +1902,10 @@
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
       const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
-      window.EnchantmentSystem?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0))); // Use the actual projectile source and resolved Health loss, even after a weapon swap.
+      const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
+          const es = window.EnchantmentSystem;
+          if (es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
+          else es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
       applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
