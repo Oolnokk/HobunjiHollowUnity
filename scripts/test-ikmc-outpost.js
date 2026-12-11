@@ -126,6 +126,7 @@ const outpostDoor = town.transitions.find(t => t.id === 'spot_ikmc_outpost');
 const carpenter = town.buildings.find(b => b.id === 'bldg_pb9bn');
 assert.deepEqual([mine.gridX, mine.gridZ, mine.footprintW, mine.footprintD], [12,0,2,2], 'Mine must match the screenshot-approved northern town placement');
 assert.deepEqual([mineDoor.col, mineDoor.row], [13,2], 'Mine door transition must move with the approved building');
+assert.deepEqual([mine.rotationDeg, mine.rotation], [180,180], 'North-authored mine opening must face south toward the town approach');
 assert(outpost && outpost.pieceFile === 'config/pieces/ikmc-outpost.json', 'town must place the authored IKMC Outpost piece');
 assert.deepEqual([outpost.gridX, outpost.gridZ, outpost.footprintW, outpost.footprintD, outpost.rotationDeg], [4,40,11,7,180], 'full porch occupies the southwest relocation with its staircase facing the town path');
 assert.equal(outpost.footprintShape.cells.length, 69, 'footprint must cover all original structural/porch/stair tiles and nothing else');
