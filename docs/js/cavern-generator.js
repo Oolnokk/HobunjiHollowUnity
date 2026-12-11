@@ -214,7 +214,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261210caveFacadeAudit4'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261211mineGroundAudit2'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -604,8 +604,8 @@
       const denom = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz); // Projected area used for barycentric interpolation.
       if (Math.abs(denom) < 1e-12 || ny < Math.hypot(nx, ny, nz) * 0.5) continue; // Exclude the downward-facing underside of the cave slab, one unit below its visible floor.
       const triangle = { ax, ay, az, bx, by, bz, cx, cy, cz, denom }; // Shared by all tile bins overlapped by this triangle.
-      const minCol = Math.ceil(Math.min(ax, bx, cx) - 0.5 - 1e-5), maxCol = Math.floor(Math.max(ax, bx, cx) - 0.5 + 1e-5);
-      const minRow = Math.ceil(Math.min(az, bz, cz) - 0.5 - 1e-5), maxRow = Math.floor(Math.max(az, bz, cz) - 0.5 + 1e-5);
+      const minCol = Math.ceil(Math.min(ax, bx, cx) - 0.8 - 1e-5), maxCol = Math.floor(Math.max(ax, bx, cx) - 0.2 + 1e-5); // Include inset probes, not just triangles crossing the tile centre.
+      const minRow = Math.ceil(Math.min(az, bz, cz) - 0.8 - 1e-5), maxRow = Math.floor(Math.max(az, bz, cz) - 0.2 + 1e-5);
       for (let row = minRow; row <= maxRow; row++) {
         for (let col = minCol; col <= maxCol; col++) bins.get(`${col},${row}`)?.push(triangle);
       }
