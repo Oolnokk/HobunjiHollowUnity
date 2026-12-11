@@ -69,6 +69,7 @@
         textureStatus.set(texturePath, 'loaded-color-multiply-fallback');
       }
 
+      if ('colorSpace' in finalTexture && THREE.SRGBColorSpace != null) finalTexture.colorSpace = THREE.SRGBColorSpace; // Same PNG color-space treatment as log atlases.
       finalTexture.wrapS = finalTexture.wrapT = THREE.ClampToEdgeWrapping;
       finalTexture.needsUpdate = true;
       material.map = finalTexture;
@@ -90,7 +91,11 @@
 
   function transformedFaceVertices(pieceData, face, gridX, gridZ, options = {}) {
     const piece = normalizePiece(pieceData) || {};
-    const cells = Array.isArray(piece?.footprint?.cells) ? piece.footprint.cells : [];
+    const core = Array.isArray(piece?.footprint?.cells) ? piece.footprint.cells : []; // Same placement origin as HousePieceGen.buildGroupFromPiece.
+    const ext = piece.footprint?.extensions || {};
+    const cells = piece.placementOrigin === 'fullFootprint'
+      ? core.concat(ext.entryTunnels || [], ext.tallEntryTunnels || [], ext.chimneys || [], ext.porches || [], ext.porchStairs || [], ext.railings || [], (piece.balconies || []).flatMap(b => b.cells || []))
+      : core;
     const gridCenter = Math.floor((Number(piece.gridSize) || 18) / 2);
     const minCellX = cells.length ? Math.min(...cells.map(cell => Number(cell.x) || 0)) : gridCenter;
     const minCellZ = cells.length ? Math.min(...cells.map(cell => Number(cell.y) || 0)) : gridCenter;

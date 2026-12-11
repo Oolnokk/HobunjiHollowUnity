@@ -440,7 +440,7 @@
     } catch (_) {}
   }
 
-  function makeLogAtlasMaterial(THREE, barkHex) {
+  function makeLogAtlasMaterial(THREE, barkHex, finish = 'tree') {
     const cutHex = cutColorHex(THREE, barkHex); // End-grain tint paired with bark in one material so GLTF/WallBuilder never drops a second primitive.
     const canvas = Object.assign(document.createElement('canvas'), { width: 512, height: 256 }); // Single-material atlas: left half tree bark PNG, right half cut-wood PNG.
     const context = canvas.getContext('2d');
@@ -449,30 +449,44 @@
     context.fillStyle = cutHex;
     context.fillRect(256, 0, 256, 256);
     const texture = configureTexture(THREE, new THREE.CanvasTexture(canvas), 'log_wall_bark_cut_atlas'); // One texture/material guarantees a one-primitive GLB import path.
-    const material = new THREE.MeshBasicMaterial({ map: texture, color: 0xffffff, side: THREE.DoubleSide }); // Unlit matches tree natural surfaces; DoubleSide prevents cap backface holes.
+    const Material = finish === 'entranceWood' ? THREE.MeshLambertMaterial : THREE.MeshBasicMaterial; // Entrance wood follows porch lighting; ordinary tree logs stay unlit.
+    const material = new Material({ map: texture, color: 0xffffff, side: THREE.DoubleSide });
     material.name = 'Tree Bark + Cut Wood PNG Atlas';
-    material.userData = { logWallAtlas: true, barkPng: 'wavy_surface.png', cutPng: 'log.png' };
+    const loadStatus = { bark: 'loading', cut: 'loading' }; // Shared status follows both asynchronous atlas halves.
+    material.userData = { logWallAtlas: true, barkPng: 'wavy_surface.png', cutPng: 'log.png', logWallFinish: finish, logWallTextureStatus: loadStatus };
+    function paintHalf(url, hex, label, offset) {
+      return new Promise(resolve => {
+        const image = new Image(); // One PNG request per shared atlas half.
+        image.crossOrigin = 'anonymous';
+        const fail = () => {
+          loadStatus[label] = 'load-failed';
+          window.__farmLog?.(`[log-wall] Could not load ${label} PNG: ${url}`, 'warn', 'render');
+          resolve();
+        };
+        image.onerror = fail;
+        image.onload = () => {
+          try {
+            const rgb = window.parseHexColor?.(hex); // Entrance wood uses the porch's authored shade-fill tint.
+            const tintConfig = window.getPortraitTintingConfig;
+            const shadeFill = window.getShadeFillCanvas;
+            const key = `log-atlas-${label}|${hex}|${finish}`;
+            const useShadeFill = finish === 'entranceWood' && rgb && typeof tintConfig === 'function' && typeof shadeFill === 'function';
+            const painted = useShadeFill
+              ? shadeFill(image, key, { mode: 'shadeFill', rgb: [rgb.r, rgb.g, rgb.b], options: { ...tintConfig(), preserveZeroSaturation: false } })
+              : tintCanvas(image, hex, key);
+            context.drawImage(painted, offset, 0, 256, 256);
+            loadStatus[label] = useShadeFill ? 'loaded-shade-fill' : 'loaded-body-tint';
+            texture.needsUpdate = true; // Publish each successful half even if its partner fails.
+            resolve();
+          } catch (error) { fail(); }
+        };
+        image.src = url;
+      });
+    }
     const ready = Promise.all([
-      new Promise(resolve => {
-        const image = new Image(); // Tree bark PNG loaded into atlas left half.
-        image.crossOrigin = 'anonymous';
-        image.onload = () => resolve(tintCanvas(image, barkHex, `log-atlas-bark|${barkHex}`));
-        image.onerror = () => resolve(null);
-        image.src = BARK_TEXTURE_URL;
-      }),
-      new Promise(resolve => {
-        const image = new Image(); // Cut-wood PNG loaded into atlas right half.
-        image.crossOrigin = 'anonymous';
-        image.onload = () => resolve(tintCanvas(image, cutHex, `log-atlas-cut|${cutHex}`));
-        image.onerror = () => resolve(null);
-        image.src = CUT_TEXTURE_URL;
-      }),
-    ]).then(([barkCanvas, cutCanvas]) => {
-      if (barkCanvas) context.drawImage(barkCanvas, 0, 0, 256, 256);
-      if (cutCanvas) context.drawImage(cutCanvas, 256, 0, 256, 256);
-      texture.needsUpdate = true;
-      return texture;
-    });
+      paintHalf(BARK_TEXTURE_URL, barkHex, 'bark', 0),
+      paintHalf(CUT_TEXTURE_URL, cutHex, 'cut', 256),
+    ]).then(() => texture);
     textureReady.set(texture, ready);
     return material;
   }
