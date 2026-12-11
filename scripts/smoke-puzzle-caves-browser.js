@@ -93,28 +93,41 @@ async function main(){
       const caveMap={exits:[{tiles:[[4,8],[5,8]]}],mesh:{positions:[4,.2,9,5,3,9,6,.2,9]}};
       const buildMouth=scene=>entrance.build({THREE,scene,entranceTiles:mouthTiles,mapData:caveMap,surfaceYAt:()=>.2});
       const mouth=await buildMouth(caveScene), otherMouth=await buildMouth(otherCave);
-      if(!mouth?.isMesh||!mouth.material.depthWrite||mouth.geometry.type!=='SphereGeometry'||mouth.position.x!==5||mouth.position.z!==10)
-        throw Error('Cave daylight is not a spherical source centered in the recess');
+      if(!mouth?.isGroup||mouth.children.length!==2||mouth.children.some(s=>!s.isSprite||s.material.depthWrite||!s.material.depthTest||s.material.blending!==THREE.AdditiveBlending)||mouth.position.x!==5||mouth.position.z!==10)
+        throw Error('Cave daylight is not a stationary Lich-heart-style mote centered in the recess');
       const facade=caveScene.getObjectByName('CavernExitFacade');
       if(!facade?.isMesh||facade.rotation.y!==Math.PI||!caveScene.userData.cavernExitLocale.facadeReady)
         throw Error('Interior exit does not reuse inward-facing wilderness cave model');
+      const features=window.ZoneDenTotemFeatures;
+      const denLocale=await features.loadAnimalDenEntranceLocale();
+      const den=denLocale.objects.find(o=>o.key==='cave_small');
+      const box=facade.geometry.boundingBox;
+      const density=window.WildernessMapGenerator.generationTileScale;
+      const expected=features.denFacadeScale(den.w*density,den.h*density,Math.max(box.max.x-box.min.x,box.max.z-box.min.z),den.visual);
+      if(facade.scale.toArray().some((v,i)=>Math.abs(v-expected[i])>1e-8))throw Error('Exit GLB is not standard den size');
       if(await buildMouth(caveScene)!==mouth)throw Error('Cave mouth idempotence failed');
       if(daylight.getActiveSources(caveScene).length!==1||daylight.getActiveSources(otherCave)[0]?.mesh!==otherMouth)
         throw Error('Cave daylight leaked into another scene');
       daylight.updatePaneTint({r:255,g:180,b:100,a:0},caveScene);
-      const dayColor=mouth.material.color.clone();
+      const dayColors=mouth.children.map(s=>s.material.color.clone());
       daylight.updatePaneTint({r:40,g:60,b:120,a:.8},caveScene);
-      if(!(dayColor.r>dayColor.b&&mouth.material.color.b>mouth.material.color.r))
+      if(dayColors.some(c=>c.r<=c.b)||mouth.children.some(s=>s.material.color.b<=s.material.color.r))
         throw Error('Cave aperture does not follow outdoor tint');
       JSON.stringify(caveScene.userData); // Scene metadata remains serializable; Three mesh references belong to the weak registry.
       mouth.visible=false;
       if(daylight.getActiveSources(caveScene).length)throw Error('Hidden cave mouth still emits light');
       mouth.visible=true;
+      const spriteMaterials=mouth.children.map(s=>s.material),spriteGeometries=mouth.children.map(s=>s.geometry);
+      let disposedMaterials=0,disposedGeometries=0;
+      spriteMaterials.forEach(m=>m.addEventListener('dispose',()=>disposedMaterials++));
+      spriteGeometries.forEach(g=>g.addEventListener('dispose',()=>disposedGeometries++));
+      if(spriteGeometries.some(g=>otherMouth.children.some(s=>s.geometry===g)))throw Error('Cave sprites share disposable geometry across scenes');
       caveScene.remove(mouth);
+      if(disposedMaterials!==2||disposedGeometries!==2)throw Error('Detached mote did not release scene-owned GPU resources');
       if(daylight.getActiveSources(caveScene).length||daylight.getCavernEntrance(caveScene))throw Error('Removed cave mouth still emits light');
       const rebuiltMouth=await buildMouth(caveScene);
       if(rebuiltMouth===mouth||daylight.getActiveSources(caveScene)[0]?.mesh!==rebuiltMouth)throw Error('Cave mouth failed to rebuild after removal');
-      for(const mesh of [mouth,otherMouth,rebuiltMouth]){mesh.parent?.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
+      for(const mote of [otherMouth,rebuiltMouth])mote.parent?.remove(mote);
       // Measure the actual authored cup/altar geometry against the real carved room.
       const colorLocale=await window.CavernGenerator.loadLocaleCavernDefinition('map_i_color_pools');
       const colorMap=window.CavernGenerator.synthesizeLocaleCavernMapData(colorLocale);
