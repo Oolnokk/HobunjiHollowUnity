@@ -62,11 +62,12 @@ async function checkSpecies(kind, external = false) {
     Object.assign(nest, { id: 'brood', areaId: 'den', records: [], available: () => true, genotype: null, palette: {body:'#abcdef',pattern:'#123456',eyes:'#abcdef'} });
     unregister = context.window.DenNestSystem.registerExternalNest(nest);
     controller = context.window.DenNestSystem.mountExternalSleepingBabies(nest, scene,
-      [{ id: 'skeeri-baby', position: [4, 2, 7], yaw: .2, sizeMultiplier: .48 / .67 }], () => genotype);
+      [{ id: 'skeeri-baby', position: [4, 2, 7], yaw: .2 }], () => genotype);
   } else context.window.DenNestSystem.debugSnapshot();
   for (let turn = 0; turn < 12; turn++) await Promise.resolve(); // Completes the real async genotype composition and plane tagging.
   const debug = context.window.DenNestSystem.debugSnapshot(); // Confirms the baby reached a collectible rendered state.
   assert.equal(builds.length, 1);
+  assert(Math.abs(builds[0].modelWidth - 1.2 * .3125) < 1e-12, `${kind}: all nest babies use the same fraction of adult width`);
   assert(Math.abs(builds[0].modelHeight / builds[0].modelWidth - aspect) < 1e-12, `${kind}: nest hatchling uses the native PNG proportions from the injected registry`);
   assert.equal(debug.renderedContents, 1);
   assert.equal(debug.babyRecords[0].stage, 'ready');
@@ -75,8 +76,7 @@ async function checkSpecies(kind, external = false) {
   assert.equal(debug.babyBuildFailures, 0);
   if (external) {
     assert.equal(sleepingCalls.length, 1);
-    assert.equal(debug.babyRecords[0].sizeMultiplier, .48 / .67);
-    assert(Math.abs(builds[0].modelWidth - 1.2 * .3125 * (.48 / .67)) < 1e-12, 'compact baby geometry shrinks by the nest ratio');
+    assert.equal(debug.babyRecords[0].sizeMultiplier, 1);
     assert.equal(sleepingCalls[0].kind, kind);
     assert.equal(sleepingCalls[0].sleeping, true);
     assert.equal(nativeFrames[0].palette, nest.palette);

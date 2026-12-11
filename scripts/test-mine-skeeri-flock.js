@@ -256,7 +256,7 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   assert.equal(sleepMounts.length, 1); assert.equal(sleepMounts[0].genotype, mounts[0].palettes[0]);
   assert.equal(reg.mesh.scale.x, .48, 'nest uses the one-tile furniture scale');
   const shrink = .48 / .67;
-  assert(sleepMounts[0].placements.every(p => p.sizeMultiplier === shrink), 'babies shrink by the same ratio');
+  assert(sleepMounts[0].placements.every(p => (p.sizeMultiplier ?? 1) === 1), 'compact nest must not shrink the shared baby proportions');
   assert(Math.abs(sleepMounts[0].placements[0].position[2] - (reg.z - .10 * shrink)) < 1e-12, 'brood spacing shrinks too');
   assert(reg.records.every(b => b.alphaReady && b.hitPlanes.length === 1), 'babies are aimable for hold-to-take');
   assert.equal(reg.available(), false, 'out of reach');

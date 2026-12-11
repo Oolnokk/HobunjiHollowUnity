@@ -225,7 +225,7 @@
     group.name = 'mine-skeeri-nest-' + mapId;
     scene.add(group);
     const nestScale = global.DenNestSystem?.compactNestScale ?? .48; // Same one-tile footprint as exterior Pingdort nests.
-    const shrink = nestScale / .67; // Relative to the previous Skeeri nest scale; also used for the brood.
+    const shrink = nestScale / .67; // Scale only nest-relative positions, not the babies' shared nursery proportions.
     const furniture = global.ProceduralFurniture?.buildFurnitureGroup?.('nest', 0x756044) || null;
     const nestMesh = furniture || new THREE.Mesh(new THREE.CylinderGeometry(.92, .75, .19, 10), new THREE.MeshBasicMaterial({ color: 0x756044 }));
     nestMesh.name = 'mine-skeeri-nest';
@@ -255,7 +255,7 @@
     const placements = Array.from({ length: nest.remaining }, (_, i) => {
       const id = mapId + ':nest-baby:' + i;
       return { id, position: [site.x + offsets[i][0] * shrink, site.y + .14 * shrink, site.z + offsets[i][1] * shrink],
-        yaw: (hashSeed(id + ':yaw') % 5 - 2) * .2, sizeMultiplier: shrink };
+        yaw: (hashSeed(id + ':yaw') % 5 - 2) * .2 }; // Keep the standard baby scale used by other animals.
     });
     babies = global.DenNestSystem?.mountExternalSleepingBabies?.(nest, group, placements,
       () => livestock?.genotypeForNestBaby?.(pickup));
