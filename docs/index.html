@@ -117,7 +117,7 @@
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
-  <script src="js/den-nest-system.js?v=20261204interactionAuthority2"></script>
+  <script src="js/den-nest-system.js?v=20261210skeeriNestAudit1"></script>
   <script src="js/corpse-hold-loot.js?v=20261210hiveAudit2"></script>
   <script src="js/companion-downed.js?v=20261024downed1"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261129killFavorAudit2"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
@@ -262,7 +262,7 @@
   <script src="js/voorg-ass-registration.js?v=20261122herdPanic1"></script> <!-- Shared Voorg-Ass creature/renderer/herd registration used by the three scripts below. -->
   <script src="js/flying-shoulder-rest.js?v=20261202shoulder1"></script> <!-- Shared Pingdort/Skeeri shoulder-pet perch curl; registrations below register into it. -->
   <script src="js/pingdort-registration.js?v=20261202ha4d57de"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
-  <script src="js/skeeri-livestock-registration.js?v=20261206skeeriMammal2"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
+  <script src="js/skeeri-livestock-registration.js?v=20261210skeeriNestAudit1"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261206skeeriMammal2"></script>
   <script src="js/animal-attack-mastery.js?v=20261210wildGuardAudit4"></script>
@@ -654,7 +654,7 @@
   <script src="js/animal-shoulder-spline.js?v=20261126hc84ce7c"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
   <script src="js/tzatzul-registration.js?v=20261130h671df59"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
-  <script src="js/skeeri-ruins.js?v=20261207quickFinish10"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
+  <script src="js/skeeri-ruins.js?v=20261210skeeriNestAudit1"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261206sharedImpact2"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
   <script src="js/tzatzul-flight-runtime.js?v=20261207quickFinish10"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
@@ -805,7 +805,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261210marchPerf1"></script>
+  <script src="js/cloud-forest-fog.js?v=20261210ghoulMidpointAudit2"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -842,7 +842,7 @@
        render() during its own boot sequence (unlike its sibling panels,
        this one renders once at boot rather than lazily on first tab
        open). -->
-  <script src="js/input-settings-panel.js?v=20261210quietSurface1"></script>
+  <script src="js/input-settings-panel.js?v=20261210mineReset1"></script>
   <!-- Crafting tab (Inventory panel's Crafting sub-tab, window.CraftingPanel)
        — furniture blueprints plus discovered ore-to-bar recipes; pure DOM/state,
        must load before game.js, which injects inventory and metallurgy data. -->
@@ -902,9 +902,9 @@
   <script src="js/cavern-ore-rocks.js?v=20261129caveRenewalAudit1"></script>
   <script src="js/mine-keystone-chamber.js?v=20261202chamber1"></script>
   <script src="js/mine-planar-environment.js?v=20261204nest1"></script>
-  <script src="js/mine-skeeri-flock.js?v=20261204nest1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
+  <script src="js/mine-skeeri-flock.js?v=20261210skeeriNestAudit1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
   <script src="js/mine-floor-encounters.js?v=20261204mineProbe1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
-  <script src="js/town-mine.js?v=20261210keystoneLadders2"></script>
+  <script src="js/town-mine.js?v=20261210mineReset1"></script>
   <script src="js/town-mine-descent.js?v=20261210haceb5b5"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other

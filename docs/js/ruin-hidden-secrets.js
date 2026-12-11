@@ -428,11 +428,9 @@
       // A visible ice/net enclosure also physically blocks approach until the shared projectile clasp is struck.
       targetAt(center.x+sx*.95,floor+1.11,center.z+sz*.35,unlock); // Clasp rests on the stone plinth, not unsupported air.
     }
-    const cameraForBrood=()=>root.DevRandomRuinInteractions?.activeCamera?.()
-      ||root.Combat?.deps?.getActiveCamera?.()||null; // Shared camera for the entire active-room hatchling rig update.
     if(spec.babies){
       // A separate opposite corner shelf preserves the chest's hidden sightline and does
-      // not overlap the main objective. These are real planebent flying rigs, not eggs.
+      // not overlap the main objective. The compact woven nest holds live sleeping Skeeri, not eggs.
       const bx=(broodCorner&1)===0?room.x+1.75:room.x+room.w-1.75;
       const bz=(broodCorner&2)===0?room.z+1.2:room.z+room.d-1.2;
       const palette=options.skeeriPalette||root.SkeeriRuins?.dungeonPalette?.(spec.theme,seed)
@@ -486,10 +484,13 @@
       registerControl({kind:'skeeriNestReset',object:shelf,label:'Reset Nest Stones',touchIcon:'↻',floorY:floor,range:resetReach,
         priority:-10,inputAction:'itemAction2',resetDistance,available:canResetStones,
         onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Explicit proximity recovery only; no auto-climb, weapon-action override or reward interaction.
-      const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
-        ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
-      if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
-        nest.scale.setScalar(.67);nest.userData.devRuinFootprintIgnore=true;group.add(nest);}
+      const nestScale=root.DenNestSystem?.compactNestScale??.48; // The one-tile exterior-nest footprint, independent of the climbable shelf.
+      const shrink=nestScale/.67; // Same relative reduction for the nest, babies and their spacing.
+      const furniture=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044);
+      const nest=furniture||box('secret-skeeri-nest-'+rec.id,1.84,.19,1.84,bx,shelfY+.095*nestScale,bz,accent);
+      if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,shelfY,bz);
+        nest.userData.devRuinFootprintIgnore=true;group.add(nest);}
+      nest.scale.setScalar(nestScale);
       const pickup={seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,palette}; // One brood identity for every individual baby.
       const livestock=root.SkeeriLivestockRegistration;
       const remaining=livestock?.remainingBabies?.(pickup)??spec.babies;
@@ -502,57 +503,27 @@
           &&p.x>=shelfBounds.minX-.08&&p.x<=shelfBounds.maxX+.08&&p.z>=shelfBounds.minZ-.08&&p.z<=shelfBounds.maxZ+.08;
       };
       rec.nest={x:bx,z:bz,worldX:bx,worldZ:bz,areaId:area,id:rec.id,palette,babies:spec.babies,
-        loaded:0,shelf,nest,mesh:nest,anim:[],records:[],elapsed:0,remaining,liveBirth:true,
+        loaded:0,shelf,nest,mesh:nest,records:[],remaining,liveBirth:true,
         itemKey:livestock?.BABY_ITEM||'fertileSkeeriEgg',speciesKey:'skeeri',available:canReachNest,
         acquire:next=>canReachNest()&&rec.nest.remaining===next+1&&livestock?.collectNestBaby?.({...pickup,expectedRemaining:next+1})?.ok===true,
         onCollected:()=>{rec.discovered=true;},
-        removeContent:record=>{
-          record.disposed=true; // The focused baby alone is removed, just like the Grehlr nest.
-          const index=rec.nest.anim.indexOf(record);
-          if(index>=0)rec.nest.anim.splice(index,1);
-          record.rig?.dispose?.();
-          rec.nest.loaded=rec.nest.records.length;
-        }};
+        removeContent:record=>rec.sleepingBrood?.remove(record)};
       const unregisterNest=root.DenNestSystem?.registerExternalNest?.(rec.nest);
       if(unregisterNest)links.push(unregisterNest);
-      for(let i=0;i<remaining;i++){
-        const identity=String(seed)+':'+room.id+':baby:'+i;
-        Promise.resolve(root.SkeeriRuins?.createRig?.({skeeriPalette:palette})).then(rig=>{
-          if(!rig?.root)return;
-          if(rec.disposed){rig.dispose?.();return;}
-          rig.root.scale.setScalar(.27+(hash(identity)%4)*.025);
-          rig.root.scale.y*=Number(root.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY)||.5; // Same resting baby flattening as the Grehlr nest.
-          const offsets=[[0,-.10],[-.22,.10],[.22,.10]];
-          rig.root.position.set(bx+offsets[i][0],floor+2.32,bz+offsets[i][1]);
-          rig.root.rotation.y=(hash(identity+':yaw')%5-2)*.2;
-          group.add(rig.root);
-          const plane=rig.perched,canvas=plane?.material?.map?.image; // Baked opaque colored card, not its glow or rig helpers.
-          if(plane&&canvas){
-            plane.userData.nestContentAlphaCanvas=canvas;
-            plane.userData.nestContentAlphaMirrorX=false;
-          }
-          const baby={id:identity,type:'baby',kind:'skeeri',buildStage:'ready',rig,root:rig.root,hitPlanes:plane&&canvas?[plane]:[],
-            alphaReady:!!(plane&&canvas),baseY:rig.root.position.y,baseYaw:rig.root.rotation.y,
-            phase:(hash(identity+':phase')%628)/100};
-          rec.nest.records.push(baby);rec.nest.anim.push(baby);rec.nest.loaded++;
-          const camera=cameraForBrood();
-          if(camera?.getWorldPosition)rig.update?.(camera,'hatchling',rec.nest.elapsed);
-        }).catch(error=>root.__farmLog?.('[ruin-secrets] Baby Skeeri rig: '+error.message,'warn'));
-      }
+      const offsets=[[0,-.10],[-.22,.10],[.22,.10]];
+      const placements=Array.from({length:remaining},(_,i)=>{
+        const id=String(seed)+':'+room.id+':baby:'+i;
+        return {id,position:[bx+offsets[i][0]*shrink,shelfY+.12*shrink,bz+offsets[i][1]*shrink],
+          yaw:(hash(id+':yaw')%5-2)*.2,sizeMultiplier:shrink};
+      });
+      rec.sleepingBrood=root.DenNestSystem?.mountExternalSleepingBabies?.(rec.nest,group,placements,
+        ()=>livestock?.genotypeForNestBaby?.(pickup));
     }
     rec.tick=dt=>{
       if(rec.disposed)return;
       const t=Math.min(.05,Math.max(0,Number(dt)||0));
       rec.sourceFlame?.update?.(t);
-      if(rec.nest?.anim.length){
-        rec.nest.elapsed+=t;
-        const camera=cameraForBrood(); // One camera lookup per active-room tick, not one per hatchling.
-        for(const baby of rec.nest.anim){
-          baby.root.position.y=baby.baseY+.016*Math.sin(rec.nest.elapsed*2.4+baby.phase);
-          baby.root.rotation.y=baby.baseYaw+.09*Math.sin(rec.nest.elapsed*1.1+baby.phase);
-          if(camera?.getWorldPosition)baby.rig.update?.(camera,'hatchling',rec.nest.elapsed); // Reuses folded-wing rig presentation and character-facing logic.
-        }
-      }
+      rec.sleepingBrood?.tick();
       if(rec.gate&&rec.unlocked&&rec.gateProgress<1){
         rec.gateProgress=Math.min(1,rec.gateProgress+t*1.7);
         rec.gate.position.y=rec.gateY+rec.gateProgress*3;
@@ -609,7 +580,7 @@
       rec.melody?.stop?.();
       rec.plateArt?.dispose?.(); // Hao'uun plate decoration follows the same lifecycle as the main melody plates.
       rec.plateSignal?.dispose?.();
-      for(const baby of rec.nest?.records||[])baby.rig?.dispose?.(); // Room-owned native rigs are not shared den-avatar allocations.
+      rec.sleepingBrood?.dispose(); // Shared sleeping avatar disposal also cancels pending builds.
       for(const a of art)a.dispose?.();
       removeFootprints?.();
       rec.sourceFlame?.dispose?.();
