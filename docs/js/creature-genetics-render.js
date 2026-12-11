@@ -461,14 +461,21 @@
     return predicate;
   }
 
-  // Readback, recolour and write-back of one sprite as one queued canvas job,
-  // with the per-pixel fill in the pixel worker and a yield between each
-  // step. Serializing with the other sprite jobs keeps the single worker slot
+  // One sprite recolor as one queued canvas job. On hardware WebGL2 it is a shader fill
+  // (GpuColorFill, same math as ColorFill). Otherwise: readback, recolour and write-back
+  // with the per-pixel fill in the pixel worker and a yield between each step.
+  // Serializing with the other sprite jobs keeps the single worker slot
   // free, so none of them falls back to a long main-thread fill.
   function paintRecolor(img, targetRgb, options) {
     const job = async (priority=composePixelPriority) => {
-      const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
       const measure=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn(); // Record only synchronous raster operations, not worker waits.
+      // The same fill as a fragment shader (js/gpu-color-fill.js): no getImageData, no worker transfer, no putImageData.
+      // null = no hardware WebGL2 / unsupported size / parity check failed / ?gpuRecolor=0, so the pixel-worker path below runs.
+      const onGpu = window.GpuColorFill?.shadeFill
+        ? measure('animal recolor gpu', () => window.GpuColorFill.shadeFill(img, targetRgb, { mask: options.mask || null, sourceKey: options.sourceKey || null, sourceReferenceHex: options.sourceReferenceHex || null, label: options.debugLabel || null }))
+        : null;
+      if (onGpu) return onGpu;
+      const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
       measure('animal recolor draw',()=>ctx.drawImage(img,0,0));
       const data=measure('animal recolor readback',()=>ctx.getImageData(0,0,c.width,c.height));
       await window.PixelWorkYield?.maybeYield(priority);
@@ -1123,7 +1130,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { preloadSource: loadImage, adoptSourceCache, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { preloadSource: loadImage, adoptSourceCache, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ gpuRecolor: window.GpuColorFill?.status?.() || null, recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);
