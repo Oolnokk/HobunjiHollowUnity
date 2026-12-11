@@ -163,8 +163,11 @@ assert.equal(blessingSave.blessing.sourceItem,'keepsake');
 assert.equal(blessingSave.blessing.stat,'treasureFortune');
 api.restore(blessingSave); assert.equal(api.fortuneMultiplier('treasureFortune'),1.27);
 const receipt = blessingSave.claims[year+':tzizkhanash'].offering;
+assert.equal(blessingSave.activeOfferingEvent,year+':tzizkhanash','the actual replacement event is persisted');
 assert.equal(receipt.expiresDay,blessingSave.blessing.expiresDay,'annual receipt preserves the exact expiration');
-api.restore({...blessingSave,blessing:null});
+const futureReceipt = {...receipt,stat:'miningFortune'}; // A carried future-year sandbox claim need not be the most recent offering.
+api.restore({...blessingSave,blessing:null,claims:{...blessingSave.claims,[(year+1)+':tzizkhanash']:{offering:futureReceipt}}});
+assert.equal(api.serialize().blessing.stat,'treasureFortune','recover the active receipt instead of a higher festival year');
 assert.equal(api.serialize().blessing.expiresDay,receipt.expiresDay,'missing blessing recovers without extending its date');
 assert.equal(api.fortuneMultiplier('treasureFortune'),1.27);
 const oldReceipt = JSON.parse(JSON.stringify(blessingSave)); delete oldReceipt.claims[year+':tzizkhanash'].offering.expiresDay;

@@ -327,7 +327,7 @@
   }
 
   function consumeVariant(itemKey, variant, availableTotal, consumeUnit, finalizeOffering) {
-    if (!ensureLoaded() || typeof consumeUnit !== 'function' || typeof variant !== 'string') return { ok:false };
+    if (typeof finalizeOffering !== 'function' || stagedOffering || !ensureLoaded() || typeof consumeUnit !== 'function' || typeof variant !== 'string') return { ok:false };
     const groups = groupsFor(itemKey, availableTotal); // Offerings and Farm use the same exact-genotype grouping authority.
     if (!groups?.some(group => group.variant === variant && group.count > 0) || injectedIntoFarmAnimals.has(itemKey)) return { ok:false };
     const list = queues[itemKey] || []; // Used to remove only the chosen genotype after the exact quality unit has been debited.
@@ -341,10 +341,8 @@
     groupCache.delete(itemKey);
     let persisted = false;
     try {
-      if (typeof finalizeOffering === 'function') {
-        stagedOffering = { identity:activeIdentity };
-        persisted = finalizeOffering(genotype) === true; // The canonical member serializer includes captureStagedOffering in this write.
-      } else persisted = saveQueues({ consumedItemKey:itemKey }); // Legacy direct callers retain their existing persistence contract.
+      stagedOffering = { identity:activeIdentity };
+      persisted = finalizeOffering(genotype) === true; // The canonical member serializer includes captureStagedOffering in this write.
     } catch (error) { debug.errors.push('offering: '+String(error?.message || error)); }
     finally { stagedOffering = null; }
     if (!persisted) {

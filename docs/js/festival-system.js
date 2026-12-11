@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   let deps = null; // Runtime-owned inventory, scene, NPC, and persistence closures.
-  let state = { claims: {}, blessing: null, festivalFun: {}, festivalFunEarned: {}, festivalFunPaid: {}, festivalMealPortions: {}, funDay: null, feastBuffs: [], fullness: { stacks: 0, expiresHour: 0, durationHours: 24 }, feastBuffDurationHours: 4, potluckContests: {}, animalReleases: [] }; // Per-member annual claims, pending festival relationships, isolated meal buffs and fullness.
+  let state = { claims: {}, blessing: null, activeOfferingEvent: null, festivalFun: {}, festivalFunEarned: {}, festivalFunPaid: {}, festivalMealPortions: {}, funDay: null, feastBuffs: [], fullness: { stacks: 0, expiresHour: 0, durationHours: 24 }, feastBuffDurationHours: 4, potluckContests: {}, animalReleases: [] }; // Per-member annual claims, pending festival relationships, isolated meal buffs and fullness.
   let pendingDance = null; // Accepted invitations let seated/solo dancers stand and approach before capturing their procedural rigs.
   let dance = null; // Session-only dance participation; leaving the dance court cancels without awarding.
   let remembrance = null; // Active Tzizkhanash observance; completing twelve played seconds earns an annual reward.
@@ -786,6 +786,7 @@
       const lineages = species ? window.LivestockItemGenotypePersistence?.groupsFor?.(key,total) : null; // Unique genotypes never collapse into a generic baby stack.
       const qualities = window.CookingSystem?.availableQualityEntries?.(key) || []; // Star buckets are tracked per item key, not per inherited genotype.
       const category=window.FestivalOfferingRitual?.statFor?.(key,def,species?'release':'burn') || null; // One category lookup serves all variants and qualities of this item.
+      if (species && !lineages?.length) return []; // Do not offer a live animal before its lineage authority is ready.
       if (lineages?.length) {
         const preferred=window.CookingSystem?.peekLowestQuality?.(key); // One shared quality tier avoids fabricating a cross-product of stars × individual animals.
         const available=qualities.find(entry=>entry.stars===preferred && entry.count>0)
@@ -811,7 +812,9 @@
     if (!qualityChoices(kind).some(choice => choice.key === payload.key && choice.stars === payload.stars && choice.count >= 1
         && (kind !== 'offering' || choice.variant === payload.variant))) return false;
     if (kind==='offering' && typeof payload.variant === 'string') {
-      return window.LivestockItemGenotypePersistence?.consumeVariant?.(payload.key,payload.variant,
+      const lineage = window.LivestockItemGenotypePersistence; // Refuse an old cached adapter instead of consuming a juvenile outside the shared transaction.
+      if (typeof lineage?.captureStagedOffering !== 'function' || typeof finalizeOffering !== 'function') return false;
+      return lineage.consumeVariant?.(payload.key,payload.variant,
         Number(deps?.inventory?.[payload.key])||0,()=>window.CookingSystem.consumeQuality(payload.key,payload.stars,1),finalizeOffering) || false;
     }
     return window.CookingSystem.consumeQuality(payload.key, payload.stars, 1);
@@ -875,7 +878,8 @@
     return copy;
   }
   let lastOfferingSave = null; // Displayed in mobile Save Diagnostics, including recovery and rejected writes.
-  function latestOfferingClaim(claims) {
+  function latestOfferingClaim(claims, activeEvent) {
+    if (typeof activeEvent === 'string' && /^\d+:tzizkhanash$/.test(activeEvent) && claims?.[activeEvent]?.offering) return {event:activeEvent,offering:claims[activeEvent].offering};
     const events = Object.keys(claims || {}).filter(key => /^\d+:tzizkhanash$/.test(key) && claims[key]?.offering);
     events.sort((a,b) => Number(b.split(':')[0]) - Number(a.split(':')[0]));
     return events.length ? { event:events[0], offering:claims[events[0]].offering } : null;
@@ -897,13 +901,13 @@
     } catch (error) { readError = String(error?.message || error); }
     return { hydrated:window.__hobunjiGameStarted === true, day:window.CalendarSystem?.isInitialized?.()?day():null,
       runtimeBlessing:state.blessing, savedBlessing:persisted?.blessing || null,
-      runtimeOffering:latestOfferingClaim(state.claims), savedOffering:latestOfferingClaim(persisted?.claims),
+      runtimeOffering:latestOfferingClaim(state.claims,state.activeOfferingEvent), savedOffering:latestOfferingClaim(persisted?.claims,persisted?.activeOfferingEvent),
       lastOfferingSave, readError };
   }
   function restore(saved) {
     lastOfferingSave = null;
     residentCacheAt = -Infinity; effectiveCache = null;
-    state = { claims: {}, blessing: null, festivalFun: {}, festivalFunEarned: {}, festivalFunPaid: {}, festivalMealPortions: {}, funDay: null, feastBuffs: [], fullness:{stacks:0,expiresHour:0,durationHours:FULLNESS_DURATION_HOURS}, feastBuffDurationHours:FOOD_PORTION_HOURS, potluckContests:{},animalReleases:[] };
+    state = { claims: {}, blessing: null, activeOfferingEvent: null, festivalFun: {}, festivalFunEarned: {}, festivalFunPaid: {}, festivalMealPortions: {}, funDay: null, feastBuffs: [], fullness:{stacks:0,expiresHour:0,durationHours:FULLNESS_DURATION_HOURS}, feastBuffDurationHours:FOOD_PORTION_HOURS, potluckContests:{},animalReleases:[] };
     heldBowl=null; seatedMeal=null; feastCache=null; remembrance=null; musicParticipation=null;
     window.NpcSharedMeals?.clear?.();
     window.FestivalLocaleActivities?.clear?.();
@@ -950,6 +954,7 @@
     if (saved?.claims && typeof saved.claims === 'object' && !Array.isArray(saved.claims)) {
       for (const [key, value] of Object.entries(saved.claims)) if (/^\d+:[a-z_]+$/.test(key) && value && typeof value === 'object' && !Array.isArray(value)) state.claims[key] = { ...value };
     }
+    if (typeof saved?.activeOfferingEvent === 'string' && /^\d+:tzizkhanash$/.test(saved.activeOfferingEvent) && state.claims[saved.activeOfferingEvent]?.offering) state.activeOfferingEvent = saved.activeOfferingEvent;
     if (saved?.potluckContests && typeof saved.potluckContests === 'object') {
       for (const [key,value] of Object.entries(saved.potluckContests)) {
         if (!/^\d+:gorkunash$/.test(key) || !Array.isArray(value?.days) || value.days.length !== 7) continue;
@@ -958,8 +963,8 @@
       }
     }
     if (!window.FestivalCalendar.blessings[saved?.blessing?.stat] || !Number.isFinite(saved?.blessing?.expiresDay) || !Number.isFinite(saved?.blessing?.level)) {
-      const claim = latestOfferingClaim(state.claims); // Recover only from the latest independently saved offering with its exact original expiry.
-      const recovered = blessingFromClaim(claim);
+      const claim = latestOfferingClaim(state.claims,state.activeOfferingEvent); // The active receipt, not the numerically highest festival year, owns replacement order after sandbox time jumps.
+      const recovered = state.activeOfferingEvent ? blessingFromClaim(claim) : null; // No exact active identity means no safe automatic recovery.
       if (recovered) {
         saved = { ...saved, blessing:recovered };
         lastOfferingSave = { status:'recovered-from-claim', event:claim.event, expiresDay:recovered.expiresDay };
@@ -1347,7 +1352,7 @@
   function diagnostics() {
     return { festival:festival()?.id||null,year:deps?year():null,layout:layout()?.activeLayoutId||'default',
       activities:activityProps().map(p=>({id:p.id,type:p.activity.type,col:p.col,row:p.row,locale:p.festivalLocale?.kind})),
-      claims:claims(),blessing:state.blessing,offeringPersistence:blessingSaveDiagnostics(),pendingAnimalReleases:pendingAnimalReleases(),dance,festivalWheel:window.FestivalWheelDanceRuntime?.diagnostics?.(),heldBowl,heldCup,seatedMeal,aimedPot:potIndexAtAim(),festivalFun:state.festivalFun,festivalFunEarned:state.festivalFunEarned,festivalFunPaid:state.festivalFunPaid,festivalMealPortions:state.festivalMealPortions,
+      claims:claims(),blessing:state.blessing,activeOfferingEvent:state.activeOfferingEvent,lastOfferingSave,pendingAnimalReleases:pendingAnimalReleases(),dance,festivalWheel:window.FestivalWheelDanceRuntime?.diagnostics?.(),heldBowl,heldCup,seatedMeal,aimedPot:potIndexAtAim(),festivalFun:state.festivalFun,festivalFunEarned:state.festivalFunEarned,festivalFunPaid:state.festivalFunPaid,festivalMealPortions:state.festivalMealPortions,
       dailyFeast:feastMenu().map(m=>({dish:m.label,...(festival()?.id === 'gorkunash' ? {stars:m.score} : {}),ingredients:m.ingredients,effects:m.foodEffects})),contest:contestStandings(),feastMode:sharedFeast() ? (festival()?.id === 'gorkunash' ? 'rotating-contest' : 'fixed-noncompetitive') : null,fullness:currentFullness(),mealBuffs:foodDurationEntries(),lastError,
       pendingDance:pendingDance?{npcId:pendingDance.targetNpcId,remaining:pendingDance.remaining,settleS:pendingDance.settleS}:null,
       remembrance, musicParticipation, localeActivities:window.FestivalLocaleActivities?.diagnostics?.(), friendlyDuels:window.FestivalDuels?.diagnostics?.(),
@@ -1534,12 +1539,12 @@
       return fail('Choose a valid keepsake or a young creature to release.');
     if (preview.mode==='release' && (state.animalReleases?.length||0)>=128)
       return fail('Too many creatures are awaiting their wilderness release.');
-    const event = eventKey(), offeredDay = day(), priorBlessing = state.blessing; // Roll back precisely this offering on a rejected save.
+    const event = eventKey(), offeredDay = day(), priorBlessing = state.blessing, priorActiveEvent = state.activeOfferingEvent; // Roll back precisely this offering on a rejected save.
     const priorClaims = state.claims[event] ? {...state.claims[event]} : null;
     const priorReleaseCount = state.animalReleases.length, priorCount = Number(deps.inventory[payload.key]) || 0;
     const alchemy = window.AlchemySystem; // Potions can also be keepsakes; their recipe provenance must survive a failed debit.
     const priorPotions = alchemy?.parseBrewedItemKey?.(payload.key) ? alchemy.serializePotionBatches?.() : null;
-    let attemptedSave = false, saveError = null;
+    let attemptedSave = false, saveSucceeded = false, saveError = null;
     const finalize = genotype => {
       if (preview.mode==='release') {
         state.animalReleases.push({id:event+':release:'+state.animalReleases.length,
@@ -1549,20 +1554,22 @@
         sourceItem:payload.key,sourceStars:payload.stars,mode:preview.mode,
         scarcityFactor:preview.scarcityFactor,valueFactor:preview.valueFactor,
         effortFactor:preview.effortFactor,traitFactor:preview.traitFactor,source:preview.source,sourceLabel:preview.sourceLabel};
+      state.activeOfferingEvent = event; // Persist replacement order even when Festival Test carries a future-year receipt into the present.
       mark('offering',{key:payload.key,stars:payload.stars,variant:payload.variant || null,mode:preview.mode,species:preview.species,
         stat:preview.stat,level:preview.level,expiresDay:state.blessing.expiresDay,scarcityFactor:preview.scarcityFactor,
         valueFactor:preview.valueFactor,effortFactor:preview.effortFactor,traitFactor:preview.traitFactor,
         source:preview.source,sourceLabel:preview.sourceLabel}); // Redundant exact expiry enables recovery without extending the blessing.
       attemptedSave = true;
       try {
-        if (typeof deps.save !== 'function' || deps.save(true) === false) throw new Error('Member save rejected');
+        if (deps.save?.(true) !== true) throw new Error('Member save rejected');
+        saveSucceeded = true;
         return true; // The same write persists the offering, quality, lineage, blessing and current calendar.
       } catch (error) { saveError = String(error?.message || error); return false; }
     };
     let consumed, persisted = false;
     try {
       consumed = consumeChoice('offering',payload,finalize);
-      if (consumed && consumed.ok !== false) persisted = typeof payload.variant === 'string' ? attemptedSave : finalize(null);
+      if (consumed && consumed.ok !== false) persisted = typeof payload.variant === 'string' ? saveSucceeded : finalize(null);
     } catch (error) { saveError = String(error?.message || error); }
     if (!persisted) {
       const removed = priorCount - (Number(deps.inventory[payload.key]) || 0); // Refund only an actual debit, not a stale selection.
@@ -1572,6 +1579,7 @@
         if (priorPotions) alchemy.restorePotionBatches?.(priorPotions,deps.inventory);
       }
       state.blessing = priorBlessing;
+      state.activeOfferingEvent = priorActiveEvent;
       state.animalReleases.length = priorReleaseCount;
       if (priorClaims) state.claims[event] = priorClaims; else delete state.claims[event];
       if (attemptedSave || saveError || consumed?.saveFailed) {

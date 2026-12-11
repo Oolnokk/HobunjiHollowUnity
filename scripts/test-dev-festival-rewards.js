@@ -129,6 +129,7 @@ context.mergeFestivalRewards(blessed, blessedTest, {
 assert.equal(blessed.meta.worlds[0].members.farmer.festivals.blessing.expiresDay,
   1154 * 336 + 240, 'ancestor blessing must lose the ten elapsed festival test days');
 assert.equal(blessed.meta.worlds[0].members.farmer.festivals.claims['1154:tzizkhanash'].offering.expiresDay,1154*336+240,'recovery receipt must use the same translated expiry');
+assert.equal(blessed.meta.worlds[0].members.farmer.festivals.activeOfferingEvent,'1154:tzizkhanash');
 
 const companion = read('docs/tools/dev-companion/dev-companion.js');
 assert.match(companion, /action\.checkbox/);

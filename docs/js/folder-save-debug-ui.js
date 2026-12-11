@@ -44,6 +44,8 @@
     }
     try {
       const disk = await folder.readPrimarySnapshot(); // Fresh read of canonical farm-layout filenames (ignores numbered backup copies).
+      const profile = window.__hobunjiPlayerProfile; // Same selected member as the runtime/browser report, using the existing disk read.
+      const festivals = disk?.snapshot?.meta?.worlds?.find(world => world.id === worldId)?.members?.[profile?.characterId]?.festivals;
       const layout = disk?.snapshot?.farmLayouts?.[worldId] || null; // The selected world's disk layout, not the possibly stale browser mirror.
       const counts = layout ? {
         tiles: Array.isArray(layout.tiles) ? layout.tiles.length : 0,
@@ -63,6 +65,8 @@
         available: true,
         worldId,
         canonicalPresent: !!layout,
+        ancestorBlessing: { blessing:festivals?.blessing || null, activeOfferingEvent:festivals?.activeOfferingEvent || null,
+          claims:Object.fromEntries(Object.entries(festivals?.claims || {}).filter(([event,claim])=>event.endsWith(':tzizkhanash') && claim?.offering).map(([event,claim])=>[event,claim.offering])) },
         version: layout?.version ?? null,
         counts,
         matchesBrowserMirror: !!layout && !!savedBrowser && JSON.stringify(layout) === JSON.stringify(savedBrowser),
