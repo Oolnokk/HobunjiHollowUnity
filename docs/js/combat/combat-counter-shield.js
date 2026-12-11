@@ -45,7 +45,7 @@
   const TRAIL_MIN_ANGULAR_SPEED = 3.4; // rad/s; rejects Charged Breaker's slow windup but catches actual swings.
   const TRAIL_MIN_LINEAR_SPEED = 1.1; // world units/s; catches fast translational weapon movement as a fallback.
 
-  function now() { return performance.now() / 1000; }
+  function now() { return window.Combat.playerAttackClockSeconds?.() ?? performance.now() / 1000; }
 
   function findPlayerToolHolder(deps) {
     const scene = deps?.getActiveScene?.();
@@ -652,7 +652,8 @@
 
   function register() {
     let active = false;
-    let lastCounterAt = -99;
+    let counterReadyAt = -99; // Lockout snapshots the previous counter's committed speed rather than the next attempted speed.
+    let counterPending = false; // A second incoming hit cannot replace an unresolved counter's pose.
     let presentationSceneBackup = null;
     let presentationSceneHadOwn = false;
     let presentationSceneBridged = false;
@@ -762,13 +763,13 @@
 
     function triggerCounter(effects) {
       const t = now();
+      if (counterPending || t < counterReadyAt) return;
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Separate counter lockout must follow the visual attack tempo.
       const counterSpeed = (window.Combat.playerAttackSpeed?.(shapeStats.speed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1))); // Snapshot the same tempo for counter cooldown, windup, strike and hold.
       const cooldownS = COUNTER_COOLDOWN_S * (1 + (effects.stats.cooldownMul || 0)) / counterSpeed;
-      if (t - lastCounterAt < cooldownS) return;
       const deps = window.Combat.deps;
       if (window.Combat.isStaggered(deps.player)) return;
-      lastCounterAt = t;
+      counterReadyAt = t + cooldownS;
       const baseAbil = deps.weaponAbility('cut')
         || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const baseDamage = baseAbil.damage * COUNTER_DAMAGE_MUL * (1 + (effects.stats.damageMul || 0)); // Existing riposte payload before cross-cutting enchantment modifiers.
@@ -805,8 +806,11 @@
       const counterReturnTailS = Math.max(0.12, counterDurationS * 0.35);
       reassertBlockAt = now() + counterDurationS + counterReturnTailS + COUNTER_HOLD_S / counterSpeed;
 
+      counterPending = true;
       window.Combat.beginStagedAction({
         playerAttackTiming: true,
+        onComplete: () => { counterPending = false; },
+        onCancel: () => { counterPending = false; },
         windupS: COUNTER_WINDUP_S / counterSpeed,
         strikeS: COUNTER_STRIKE_S / counterSpeed,
         recoverS: 0,

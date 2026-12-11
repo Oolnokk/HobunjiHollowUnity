@@ -35,6 +35,7 @@
   const MAX_PLAYER_ATTACK_FRAME_S = 0.25; // Bound catch-up after a stalled/backgrounded frame.
   let attackFrameDt = null, attackFrameAtMs = 0, attackFrameScale = 1; // Shared only during the existing frame driver.
   let lastAttackFrameDt = 0; // Retained for mobile diagnostics after the frame closes.
+  let attackClockS = null; // Active local combat seconds; cooldowns and held cadence share the hit-stop/pause-aware clock.
   let lastAttackTempo = null; // Most recent committed speed calculation.
   let lastAttackTiming = null; // Start, impact and completion timestamps for the last staged local attack.
 
@@ -46,8 +47,12 @@
     attackFrameDt = Number.isFinite(value) && value >= 0 ? value : null;
     attackFrameAtMs = atMs;
     attackFrameScale = Math.max(0, Math.min(1, Number(scale) || 0));
-    if (attackFrameDt !== null) lastAttackFrameDt = attackFrameDt;
+    if (attackFrameDt !== null) {
+      lastAttackFrameDt = attackFrameDt;
+      attackClockS = attackClockS === null ? Math.max(0, atMs / 1000) : attackClockS + attackFrameDt;
+    }
   }
+  function playerAttackClockSeconds() { return attackClockS ?? performance.now() / 1000; }
   function getPlayerAttackFrameDelta(fallback, startedAtMs) {
     if (attackFrameDt === null) return fallback;
     // Never credit time that elapsed before the player's actual attack began.
@@ -80,7 +85,7 @@
   function attackTimingSnapshot() {
     const timeline = deps?.getWeaponAttackTimeline?.();
     const ranged = window.RangedWeapons?.playerActionState?.();
-    return { frameDtMs: lastAttackFrameDt * 1000, nextAttackDelayS: attackStartDelayS(),
+    return { frameDtMs: lastAttackFrameDt * 1000, attackClockS: playerAttackClockSeconds(), nextAttackDelayS: attackStartDelayS(),
       visualRemainingS: timeline?.activeRemainingS ?? null, visualStrikeRemainingS: timeline?.strikeRemainingS ?? null,
       lastTempo: lastAttackTempo ? { ...lastAttackTempo } : null,
       lastAttack: lastAttackTiming ? { ...lastAttackTiming } : null,
@@ -868,7 +873,9 @@
     if (action.playerAttackTiming) {
       const visual = deps?.getWeaponAttackTimeline?.(); // Same pose timing used by the visual owner.
       const gate = Math.max(0, Number(visual?.activeRemainingS ?? visual?.remainingS) || 0);
-      action.recoverS = Math.max(action.recoverS, gate - action.windupS - action.strikeS);
+      // Repeating techniques can author a shorter explicit cadence; their cosmetic hold
+      // must not silently impose a second, longer lockout on every repetition.
+      if (opts.useVisualRecovery !== false) action.recoverS = Math.max(action.recoverS, gate - action.windupS - action.strikeS);
       action.startedAtMs = Number.isFinite(visual?.startedAtMs) ? visual.startedAtMs : performance.now();
     }
     action.totalS = action.windupS + action.strikeS + action.recoverS;
@@ -1076,7 +1083,7 @@
     unregisterWeaponAction,
     resolveWeaponHit,
     beginStagedAction,
-    playerAttackSpeed, playerAttackFrameDelta, setPlayerAttackFrameDelta, getPlayerAttackFrameDelta, attackStartDelayS, attackTimingSnapshot,
+    playerAttackSpeed, playerAttackFrameDelta, setPlayerAttackFrameDelta, getPlayerAttackFrameDelta, playerAttackClockSeconds, attackStartDelayS, attackTimingSnapshot,
     playerMeleeThreat,
     currentPlayerMeleeThreat,
     cancelAllStaged,
