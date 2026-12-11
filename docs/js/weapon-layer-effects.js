@@ -204,7 +204,10 @@
       imageData.data.set(neutral.data);
       ctx.putImageData(imageData, 0, 0);
       texture.image = canvas; texture.needsUpdate = true;
-      return { texture, ctx, imageData, neutral: new Uint8ClampedArray(neutral.data), indices: fuelPixels, progress: 0 };
+      // Memory: a torch sprite is ~2 MB of RGBA and every torch/emitter used to retain TWO more private full copies (an ImageData and a
+      // neutral duplicate) for the whole life of the weapon (~520 MB across a populated farm). `neutral` now references the read-only
+      // per-PNG scan from rgba() (never mutated), and the working ImageData exists only while the short ignition fade is running.
+      return { texture, ctx, imageData: null, neutral: neutral.data, width: canvas.width, height: canvas.height, indices: fuelPixels, progress: 0 };
     } catch (error) {
       global.__farmLog?.('[weapon effects] Torch cloth unavailable: ' + (error?.message || error), 'warn');
       return null;
@@ -221,6 +224,10 @@
     const eased = next * next * (3 - 2 * next);
     const targetBrightness = Math.max(0, Math.min(1, Number(fx.config.clothLitBrightness) || 0.52));
     const brightness = 1 - (1 - targetBrightness) * eased;
+    if (!cloth.imageData) { // Rebuilt from the untouched art only for the duration of a fade.
+      cloth.imageData = cloth.ctx.createImageData(cloth.width, cloth.height);
+      cloth.imageData.data.set(cloth.neutral);
+    }
     const colors = cloth.imageData.data;
     for (const index of cloth.indices) {
       const offset = index * 4;
@@ -229,6 +236,7 @@
     }
     cloth.ctx.putImageData(cloth.imageData, 0, 0);
     cloth.texture.needsUpdate = true;
+    if (next === 0 || next === 1) cloth.imageData = null; // Fade finished: drop the 2 MB working copy until the next transition.
   }
 
   function registerLayer(state, mesh, layer, image) {
