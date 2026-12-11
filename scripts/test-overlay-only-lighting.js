@@ -240,7 +240,36 @@ function makeScene(initialChildren = []) {
   // The exterior den and interior cave must share the canonical full-size scale calculation.
   const denSource = read('docs/js/zone-den-totem-features.js');
   assert.match(denSource,/denFacadeScale\(w, h, templateSpan, visual\)/);
-  assert.match(denSource,/denFacadeScale\(Number\(reference\.w\)\|\|3, Number\(reference\.h\)\|\|3, templateSpan, visual\)/);
+  assert.match(denSource,/WildernessMapGenerator\?\.generationTileScale/);
+  const denWindow = {};
+  vm.runInNewContext(denSource,{window:denWindow,console});
+  const denTemplate=JSON.parse(read('docs/config/locales/locale_animal_den_entrance.json')).objects.find(o=>o.key==='cave_small');
+  const density=require('../docs/js/wilderness-map-generator.js').generationTileScale;
+  assert.equal(density,2);
+  const glb=fs.readFileSync(path.join(root,'docs/assets/models/cave_small.glb'));
+  const jsonLength=glb.readUInt32LE(12),model=JSON.parse(glb.toString('utf8',20,20+jsonLength));
+  const prim=model.meshes[0].primitives[0],pa=model.accessors[prim.attributes.POSITION];
+  const span=Math.max(pa.max[0]-pa.min[0],pa.max[2]-pa.min[2]);
+  const actual=denWindow.ZoneDenTotemFeatures.denFacadeScale(denTemplate.w*density,denTemplate.h*density,span,denTemplate.visual);
+  assert(Math.abs(actual[0]*(pa.max[0]-pa.min[0])-6)<1e-6,'full-size exported den GLB spans six final tiles');
+  assert(Math.abs(actual[1]*(pa.max[1]-pa.min[1])-2.4267586)<1e-5,'den height matches real authored asset');
+  assert(Math.abs(actual[2]*(pa.max[2]-pa.min[2])-5.5904773)<1e-5,'den depth matches real authored asset');
+  // At the default height the centered mote must precede the actual GLB backing.
+  const ia=model.accessors[prim.indices],pv=model.bufferViews[pa.bufferView],iv=model.bufferViews[ia.bufferView],binaryStart=28+jsonLength;
+  const verts=Array.from({length:pa.count},(_,i)=>[0,1,2].map(k=>glb.readFloatLE(binaryStart+(pv.byteOffset||0)+(pa.byteOffset||0)+i*(pv.byteStride||12)+4*k)));
+  const ix=Array.from({length:ia.count},(_,i)=>glb.readUInt16LE(binaryStart+(iv.byteOffset||0)+(ia.byteOffset||0)+2*i));
+  const x=(pa.min[0]+pa.max[0])*.5,y=pa.min[1]+(1.15+.08)/actual[1];
+  let front=-Infinity;
+  for(let i=0;i<ix.length;i+=3){
+    const [a,b,c]=[verts[ix[i]],verts[ix[i+1]],verts[ix[i+2]]];
+    const d=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+    if(d<=1e-8)continue;
+    const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/d;
+    const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/d,w=1-u-v;
+    if(Math.min(u,v,w)>=-1e-6)front=Math.max(front,u*a[2]+v*b[2]+w*c[2]);
+  }
+  const backingDepth=.06+(pa.max[2]-front)*actual[2];
+  assert(Number.isFinite(backingDepth)&&backingDepth>1,'center mote at one tile depth precedes actual GLB backing');
   assert.equal(exitLocale.objects[0].visual.scaleX,undefined,'exit must not override den scaling');
   assert.equal(exitLocale.objects[0].visual.scaleY,undefined);
   assert.equal(exitLocale.objects[0].visual.scaleZ,undefined);
