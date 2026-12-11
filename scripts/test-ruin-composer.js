@@ -69,7 +69,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
 {
   const r = results.chasmHall, room = C.rooms.chasm();
   const pillar = by(r, 'crackedPillar')[0], mount = by(r, 'ropeMount')[0], stand = by(r, 'strikeStand')[0], dispenser = by(r, 'bombDispenser')[0];
-  assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: 2.5, once: true });
+  assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: S.BOMB.blastRadius, once: true });
   assert(pillar.x > 9.5 + 3.4 - .5, 'the pillar is at the far edge of the gap'); assert.equal(pillar.authored, true, 'the bridge uses the authored pillar');
   near(pillar.rotY, -Math.PI / 2, 1e-3, 'the upper shaft faces straight across the gap, not diagonally');
   const authored = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs/config/furniture-authored/ruinPillarBridge.json'),'utf8'));
