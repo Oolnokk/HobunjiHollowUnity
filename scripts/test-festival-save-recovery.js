@@ -37,7 +37,7 @@ api.init({getItemDefs:()=>{definitionReads++;return definitionsReady?defs:{};},g
 const days = rules.buildDays(residents,1156,defs);
 const entry = {key:'meal',stars:5,label:'Test Pie',score:50,ingredients:defs.meal.festivalIngredientQuality,foodEffects:{vigor:2}};
 const claim = {potluck:{key:'meal',stars:5,day:1156*336+122}};
-const savedFestivals = {claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,entry,rewarded:false}}};
+const savedFestivals = {claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,entry,rewarded:false}}, blessing:{stat:'treasureFortune',level:3,expiresDay:1156*336+220}};
 
 // Follow the actual save-selection handoff, restore, and gameplay-save callbacks.
 const member = {festivals:clone(savedFestivals),cookingState:{cookedDefinitions:{meal:defs.meal}},
@@ -71,12 +71,23 @@ vm.runInContext(fs.readFileSync('docs/js/quest-progress-store.js','utf8'),captur
 captureContext.window.QuestProgressStore.restore(playerData.questProgress); // The live quest store now owns the member field captured by game.js.
 for (const name of ['captureMemberWorldData','saveMemberWorldData'])
   vm.runInContext(functionSource(game,name,'      '),captureContext);
-captureContext.saveMemberWorldData();
+const beforeHydration = storage.get('hobunjiSaveMeta'); // A deliberately empty live festival runtime must never overwrite the real saved blessing.
+W.__hobunjiGameStarted = false;
+api.restore({});
+assert.throws(()=>captureContext.captureMemberWorldData(JSON.parse(beforeHydration)),/not authoritative/,'direct folder capture must reject startup defaults');
+assert.equal(captureContext.saveMemberWorldData(),false,'early browser writes report that they are not committed');
+assert.equal(storage.get('hobunjiSaveMeta'),beforeHydration,'startup write preserves the complete save byte-for-byte');
+assert(captureContext.saveMemberWorldData.startupPending,'startup write is queued for the completed restore');
+api.restore(playerData.festivals);
+W.__hobunjiGameStarted = true;
+assert.equal(captureContext.saveMemberWorldData(),true);
+assert.equal(captureContext.saveMemberWorldData.startupPending,null);
 const resaved = JSON.parse(storage.get('hobunjiSaveMeta')).worlds[0].members.char_test;
 assert.equal(resaved.festivals.potluckContests['1156:gorkunash'].favorAwarded,true,'legacy contest saves must not grant a second 19.2-Favor championship reward');
 assert.deepEqual(resaved.festivals.potluckContests['1156:gorkunash'].days,clone(savedFestivals.potluckContests['1156:gorkunash'].days),'the next gameplay save must retain the original contest roster');
 assert.deepEqual(resaved.festivals.potluckContests['1156:gorkunash'].entry,clone(savedFestivals.potluckContests['1156:gorkunash'].entry),'the winning entry is preserved');
 assert.deepEqual(resaved.festivals.claims,clone(savedFestivals.claims));
+assert.equal(resaved.festivals.blessing.expiresDay,savedFestivals.blessing.expiresDay,'the actual member writer preserves the blessing after hydration');
 api.restore(resaved.festivals);
 const visit = provider.next();
 assert(provider.onComplete(visit));

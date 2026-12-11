@@ -95,7 +95,27 @@ async function run() {
   assert.equal(noConsume.ok, false, 'failed quality debit cannot silently remove an animal genotype');
   assert.equal(inventory.egg, 2);
   assert.equal(persistence.groupsFor('egg', 2)[0].count, 2, 'failed offering preserves the existing genotype stack');
-  const released = persistence.consumeVariant('egg', offerVariant, inventory.egg, () => { inventory.egg--; return true; });
+  const beforeOffering = storage.hobunjiSaveMeta; // A failed shared commit must leave the durable lineage untouched.
+  const rejected = persistence.consumeVariant('egg',offerVariant,inventory.egg,()=>{inventory.egg--;return true;},gene=>{
+    const staged = JSON.parse(beforeOffering).worlds[0].members.player;
+    persistence.captureStagedOffering(staged);
+    assert.equal(staged.livestockItemGenotypes.egg.length,1,'candidate member includes exact staged lineage debit');
+    assert.deepEqual(plain(gene),coat);
+    return false;
+  });
+  assert.equal(rejected.ok,false); assert.equal(rejected.saveFailed,true);
+  inventory.egg++; // The festival owns the exact quality/count refund.
+  assert.equal(storage.hobunjiSaveMeta,beforeOffering,'no independent lineage write occurs on failure');
+  assert.equal(persistence.groupsFor('egg',2)[0].count,2,'failed shared commit restores original lineage queue');
+  const released = persistence.consumeVariant('egg', offerVariant, inventory.egg, () => { inventory.egg--; return true; },gene=>{
+    const meta = JSON.parse(storage.hobunjiSaveMeta);
+    const member = meta.worlds[0].members.player;
+    persistence.captureStagedOffering(member);
+    member.nonGearInventory.egg=inventory.egg;
+    member.festivals={blessing:{stat:'breedingFortune',level:3,expiresDay:336},animalReleases:[{genotype:gene}]};
+    storage.hobunjiSaveMeta=JSON.stringify(meta);
+    return true;
+  });
   assert.equal(released.ok, true, 'a matching lineage can be offered exactly once');
   assert.deepEqual(plain(released.genotype), coat, 'offering releases the selected original genotype, including carrier alleles');
   assert.equal(inventory.egg, 1);

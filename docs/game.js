@@ -10251,6 +10251,10 @@
       // character record — this is the data that stays behind in the world
       // when a character leaves, rather than following them.
       function captureMemberWorldData(meta, saveClock = false) {
+        // Both browser and direct-folder callers must wait for every member owner to hydrate.
+        if (window.__hobunjiGameStarted !== true || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
+          throw new Error('Member save capture blocked: player state is not authoritative yet.');
+        }
         const worldId = _tothalWorldId(); // Active world whose live member data replaces the snapshot's saved copy.
         const charId = (window.__hobunjiPlayerProfile || _playerData)?.characterId; // Active farmer captured by both browser and direct folder saves.
         if (!worldId || !charId) throw new Error('The active farmer/world is unavailable for save capture.');
@@ -10272,7 +10276,8 @@
         member.alcoholBottleSwigs = window.HobunjiDrunkGameplayBridge?.serializeBottleSwigs?.() || {};
         member.npcAlcoholState = window.HobunjiDrunkGameplayBridge?.serializeNpcAlcoholState?.() || {};
         member.npcWardrobeState = window.NpcWardrobe?.serialize?.() || {};
-        member.festivals = window.FestivalSystem?.serialize?.() || {};
+        if (window.FestivalSystem?.serialize) member.festivals = window.FestivalSystem.serialize(); // Missing script must not erase an existing festival ledger.
+        window.LivestockItemGenotypePersistence?.captureStagedOffering?.(member); // A juvenile offering commits its lineage with the bag and blessing, never in a separate write.
         member.npcDiscoveredGiftTraits = window.NpcGifting?.serializeDiscoveredPrefs?.() || {};
         member.alchemyKnownEffects = window.AlchemySystem.serializeKnownEffects();
         member.alchemyKnownRecipes = window.AlchemySystem.serializeKnownRecipes();
@@ -10314,13 +10319,25 @@
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
       function saveMemberWorldData(saveClock = false) {
+        if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
+        if (window.__hobunjiGameStarted !== true) {
+          if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
+            if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
+            saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
+          }
+          return false; // A deferred write is not yet a successful transaction.
+        }
+        saveClock = saveClock === true || !!saveMemberWorldData.startupPending?.saveClock;
         try {
           const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw });
-          else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
-          window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
+          if (window.CharacterMetaSave?.commitWithPending) {
+            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+          saveMemberWorldData.startupPending = null;
+          // A receipt-cleanup failure must not report a committed transaction as failed.
+          try { window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); } catch (error) { window.__farmLog?.('[member-save] Receipt cleanup: ' + String(error?.message || error), 'warn'); }
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
         } catch (error) {
@@ -36214,6 +36231,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        if (saveMemberWorldData.startupPending) saveMemberWorldData(); // Only now may queued startup writes replace the selected member snapshot.
         fullBootRequested = !window.__hobunjiCutscenePreview && window.WildernessChunks?.isFullMode?.() === true;
         bootResidencyPending = !window.__hobunjiCutscenePreview; // Prepare the current arrival even in ordinary streamed mode.
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);

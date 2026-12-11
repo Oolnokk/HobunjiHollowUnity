@@ -5,7 +5,7 @@
 
   const BUTTON_ID = 'localSaveFolderDebugBtn'; // Settings button used to open the current save diagnostics snapshot.
   const SUMMARY_ID = 'localSaveFolderChangeSummary'; // Small Settings note describing the most recent folder-save UX change.
-  const CHANGE_SUMMARY = 'Latest: Load Folder rebuilds an active farm even when the folder JSON already matches the browser cache. Save Diagnostics compares stored and spawned furniture/building counts, including missing objects. Existing protections: wilderness treasure meshes are excluded from save JSON; unreadable character/world files block folder import; missing-house guards also protect direct capture'; // Human-readable current-change summary requested for mobile testing.
+  const CHANGE_SUMMARY = 'Latest: Member writes wait for startup hydration; ancestor offerings save atomically, and diagnostics compare the saved and live blessing. Load Folder rebuilds an active farm even when the folder JSON already matches the browser cache. Save Diagnostics compares stored and spawned furniture/building counts, including missing objects. Existing protections: wilderness treasure meshes are excluded from save JSON; unreadable character/world files block folder import; missing-house guards also protect direct capture'; // Human-readable current-change summary requested for mobile testing.
   let scheduled = false; // Coalesces Settings DOM mutations so diagnostics controls are installed only once per frame.
 
   function safeSnapshot(fn) {
@@ -23,6 +23,7 @@
       emptyFolderBootstrap: safeSnapshot(() => window.__hobunjiFolderSaveEmptyBootstrapDebug?.snapshot?.()),
       provenance: safeSnapshot(() => window.__hobunjiFolderSaveProvenanceDebug?.snapshot?.()),
       runtimeFlush: safeSnapshot(() => window.__hobunjiRuntimeSaveDebug?.snapshot?.()),
+      ancestorBlessing: safeSnapshot(() => window.FestivalSystem?.blessingSaveDiagnostics?.()), // Compare live and browser-saved offering receipts without a console.
       farmRestore: safeSnapshot(() => window.FarmEditor?.inspectFarmRestore?.()), // Read-only per-world counts show JSON imported versus meshes actually spawned.
       browserQuota: safeSnapshot(() => window.HobunjiStorageQuota?.debugSnapshot?.()),
       quitGuard: safeSnapshot(() => window.__hobunjiFolderSaveQuitDebug?.snapshot?.()),

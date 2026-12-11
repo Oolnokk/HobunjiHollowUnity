@@ -118,9 +118,9 @@
   function claims(f = festival()) { return state.claims[eventKey(f)] || {}; }
   function claimed(key, f) { return !!claims(f)[key]; }
   function mark(key, value = true, f = festival()) { (state.claims[eventKey(f)] ||= {})[key] = value; }
-  function commit(message) {
+  function commit(message, alreadySaved = false) {
     deps.refresh?.();
-    deps.save?.();
+    if (!alreadySaved) deps.save?.();
     window.EffectBuffBar?.refresh(true);
     window.FestivalProps?.refreshFeast?.(); // Immediately reveal the contributed sixth stew pot without rebuilding the town.
     if (message) deps.toast?.(message, true);
@@ -807,12 +807,12 @@
     const groups=window.LivestockItemGenotypePersistence?.groupsFor?.(key,Number(deps?.inventory?.[key])||0);
     return groups?.find(group=>group.variant===variant && group.count>0) || null;
   }
-  function consumeChoice(kind, payload) {
+  function consumeChoice(kind, payload, finalizeOffering) {
     if (!qualityChoices(kind).some(choice => choice.key === payload.key && choice.stars === payload.stars && choice.count >= 1
         && (kind !== 'offering' || choice.variant === payload.variant))) return false;
     if (kind==='offering' && typeof payload.variant === 'string') {
       return window.LivestockItemGenotypePersistence?.consumeVariant?.(payload.key,payload.variant,
-        Number(deps?.inventory?.[payload.key])||0,()=>window.CookingSystem.consumeQuality(payload.key,payload.stars,1)) || false;
+        Number(deps?.inventory?.[payload.key])||0,()=>window.CookingSystem.consumeQuality(payload.key,payload.stars,1),finalizeOffering) || false;
     }
     return window.CookingSystem.consumeQuality(payload.key, payload.stars, 1);
   }
@@ -874,7 +874,34 @@
     copy.feastBuffs=(state.feastBuffs||[]).map(entry=>({...entry,remainingHours:Math.max(0,entry.expiresHour-now)})).filter(entry=>entry.remainingHours>0);
     return copy;
   }
+  let lastOfferingSave = null; // Displayed in mobile Save Diagnostics, including recovery and rejected writes.
+  function latestOfferingClaim(claims) {
+    const events = Object.keys(claims || {}).filter(key => /^\d+:tzizkhanash$/.test(key) && claims[key]?.offering);
+    events.sort((a,b) => Number(b.split(':')[0]) - Number(a.split(':')[0]));
+    return events.length ? { event:events[0], offering:claims[events[0]].offering } : null;
+  }
+  function blessingFromClaim(claim) {
+    const offering = claim?.offering;
+    if (!offering || !window.FestivalCalendar.blessings[offering.stat] || !Number.isFinite(offering.level) ||
+        !Number.isSafeInteger(offering.expiresDay) || !window.CalendarSystem?.isInitialized?.() ||
+        offering.expiresDay <= day() || offering.expiresDay > day()+336) return null;
+    // Old claims without exact dates (including sandbox rewards) cannot safely establish an expiry.
+    return { ...offering, sourceItem:offering.key, sourceStars:offering.stars };
+  }
+  function blessingSaveDiagnostics() {
+    const profile = window.__hobunjiPlayerProfile; // Only the selected character/world is relevant.
+    let persisted = null, readError = null;
+    try {
+      const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
+      persisted = meta?.worlds?.find(world => world.id === profile?.worldId)?.members?.[profile?.characterId]?.festivals || null;
+    } catch (error) { readError = String(error?.message || error); }
+    return { hydrated:window.__hobunjiGameStarted === true, day:window.CalendarSystem?.isInitialized?.()?day():null,
+      runtimeBlessing:state.blessing, savedBlessing:persisted?.blessing || null,
+      runtimeOffering:latestOfferingClaim(state.claims), savedOffering:latestOfferingClaim(persisted?.claims),
+      lastOfferingSave, readError };
+  }
   function restore(saved) {
+    lastOfferingSave = null;
     residentCacheAt = -Infinity; effectiveCache = null;
     state = { claims: {}, blessing: null, festivalFun: {}, festivalFunEarned: {}, festivalFunPaid: {}, festivalMealPortions: {}, funDay: null, feastBuffs: [], fullness:{stacks:0,expiresHour:0,durationHours:FULLNESS_DURATION_HOURS}, feastBuffDurationHours:FOOD_PORTION_HOURS, potluckContests:{},animalReleases:[] };
     heldBowl=null; seatedMeal=null; feastCache=null; remembrance=null; musicParticipation=null;
@@ -929,6 +956,14 @@
         state.potluckContests[key] = {days:value.days.map(d=>Array.isArray(d)?d.slice(0,6):[]),
           entry:value.entry || null,rewarded:!!value.rewarded,favorAwarded:value.favorAwarded !== false}; // Legacy contests already gave old tenfold Favor; never replay them.
       }
+    }
+    if (!window.FestivalCalendar.blessings[saved?.blessing?.stat] || !Number.isFinite(saved?.blessing?.expiresDay) || !Number.isFinite(saved?.blessing?.level)) {
+      const claim = latestOfferingClaim(state.claims); // Recover only from the latest independently saved offering with its exact original expiry.
+      const recovered = blessingFromClaim(claim);
+      if (recovered) {
+        saved = { ...saved, blessing:recovered };
+        lastOfferingSave = { status:'recovered-from-claim', event:claim.event, expiresDay:recovered.expiresDay };
+      } else if (claim) lastOfferingSave = { status:'missing-or-invalid-blessing', event:claim.event, exactExpiry:claim.offering?.expiresDay ?? null };
     }
     if (window.FestivalCalendar.blessings[saved?.blessing?.stat] && Number.isFinite(saved.blessing.expiresDay) && Number.isFinite(saved.blessing.level)) state.blessing = { stat:saved.blessing.stat,
       level:Math.round(Math.max(1,Math.min(5,saved.blessing.level))*100)/100,expiresDay:saved.blessing.expiresDay,
@@ -1312,7 +1347,7 @@
   function diagnostics() {
     return { festival:festival()?.id||null,year:deps?year():null,layout:layout()?.activeLayoutId||'default',
       activities:activityProps().map(p=>({id:p.id,type:p.activity.type,col:p.col,row:p.row,locale:p.festivalLocale?.kind})),
-      claims:claims(),blessing:state.blessing,pendingAnimalReleases:pendingAnimalReleases(),dance,festivalWheel:window.FestivalWheelDanceRuntime?.diagnostics?.(),heldBowl,heldCup,seatedMeal,aimedPot:potIndexAtAim(),festivalFun:state.festivalFun,festivalFunEarned:state.festivalFunEarned,festivalFunPaid:state.festivalFunPaid,festivalMealPortions:state.festivalMealPortions,
+      claims:claims(),blessing:state.blessing,offeringPersistence:blessingSaveDiagnostics(),pendingAnimalReleases:pendingAnimalReleases(),dance,festivalWheel:window.FestivalWheelDanceRuntime?.diagnostics?.(),heldBowl,heldCup,seatedMeal,aimedPot:potIndexAtAim(),festivalFun:state.festivalFun,festivalFunEarned:state.festivalFunEarned,festivalFunPaid:state.festivalFunPaid,festivalMealPortions:state.festivalMealPortions,
       dailyFeast:feastMenu().map(m=>({dish:m.label,...(festival()?.id === 'gorkunash' ? {stars:m.score} : {}),ingredients:m.ingredients,effects:m.foodEffects})),contest:contestStandings(),feastMode:sharedFeast() ? (festival()?.id === 'gorkunash' ? 'rotating-contest' : 'fixed-noncompetitive') : null,fullness:currentFullness(),mealBuffs:foodDurationEntries(),lastError,
       pendingDance:pendingDance?{npcId:pendingDance.targetNpcId,remaining:pendingDance.remaining,settleS:pendingDance.settleS}:null,
       remembrance, musicParticipation, localeActivities:window.FestivalLocaleActivities?.diagnostics?.(), friendlyDuels:window.FestivalDuels?.diagnostics?.(),
@@ -1499,22 +1534,57 @@
       return fail('Choose a valid keepsake or a young creature to release.');
     if (preview.mode==='release' && (state.animalReleases?.length||0)>=128)
       return fail('Too many creatures are awaiting their wilderness release.');
-    const consumed=consumeChoice('offering',payload); // Genotype-bearing animals debit one exact persisted variant before the reward is granted.
-    if (!consumed || consumed.ok===false) return fail('That exact offering is no longer in your bag. Choose it again.');
-    if (preview.mode==='release') {
-      (state.animalReleases ||= []).push({id:eventKey()+':release:'+state.animalReleases.length,
-        key:payload.key,species:preview.species,stars:payload.stars,createdDay:day(),genotype:consumed.genotype || null}); // Never burn live young; the wildlife bridge delivers it in its native biome.
+    const event = eventKey(), offeredDay = day(), priorBlessing = state.blessing; // Roll back precisely this offering on a rejected save.
+    const priorClaims = state.claims[event] ? {...state.claims[event]} : null;
+    const priorReleaseCount = state.animalReleases.length, priorCount = Number(deps.inventory[payload.key]) || 0;
+    const alchemy = window.AlchemySystem; // Potions can also be keepsakes; their recipe provenance must survive a failed debit.
+    const priorPotions = alchemy?.parseBrewedItemKey?.(payload.key) ? alchemy.serializePotionBatches?.() : null;
+    let attemptedSave = false, saveError = null;
+    const finalize = genotype => {
+      if (preview.mode==='release') {
+        state.animalReleases.push({id:event+':release:'+state.animalReleases.length,
+          key:payload.key,species:preview.species,stars:payload.stars,createdDay:offeredDay,genotype:genotype || null});
+      }
+      state.blessing={stat:preview.stat,level:preview.level,expiresDay:offeredDay+336,
+        sourceItem:payload.key,sourceStars:payload.stars,mode:preview.mode,
+        scarcityFactor:preview.scarcityFactor,valueFactor:preview.valueFactor,
+        effortFactor:preview.effortFactor,traitFactor:preview.traitFactor,source:preview.source,sourceLabel:preview.sourceLabel};
+      mark('offering',{key:payload.key,stars:payload.stars,variant:payload.variant || null,mode:preview.mode,species:preview.species,
+        stat:preview.stat,level:preview.level,expiresDay:state.blessing.expiresDay,scarcityFactor:preview.scarcityFactor,
+        valueFactor:preview.valueFactor,effortFactor:preview.effortFactor,traitFactor:preview.traitFactor,
+        source:preview.source,sourceLabel:preview.sourceLabel}); // Redundant exact expiry enables recovery without extending the blessing.
+      attemptedSave = true;
+      try {
+        if (typeof deps.save !== 'function' || deps.save(true) === false) throw new Error('Member save rejected');
+        return true; // The same write persists the offering, quality, lineage, blessing and current calendar.
+      } catch (error) { saveError = String(error?.message || error); return false; }
+    };
+    let consumed, persisted = false;
+    try {
+      consumed = consumeChoice('offering',payload,finalize);
+      if (consumed && consumed.ok !== false) persisted = typeof payload.variant === 'string' ? attemptedSave : finalize(null);
+    } catch (error) { saveError = String(error?.message || error); }
+    if (!persisted) {
+      const removed = priorCount - (Number(deps.inventory[payload.key]) || 0); // Refund only an actual debit, not a stale selection.
+      if (removed > 0) {
+        deps.inventory[payload.key] = priorCount;
+        window.CookingSystem.recordItemQuality(payload.key,payload.stars,removed);
+        if (priorPotions) alchemy.restorePotionBatches?.(priorPotions,deps.inventory);
+      }
+      state.blessing = priorBlessing;
+      state.animalReleases.length = priorReleaseCount;
+      if (priorClaims) state.claims[event] = priorClaims; else delete state.claims[event];
+      if (attemptedSave || saveError || consumed?.saveFailed) {
+        lastOfferingSave = { status:'rejected', event, error:saveError || 'Offering transaction rejected' };
+        deps.refresh?.();
+        window.EffectBuffBar?.refresh(true);
+        return fail('Offering could not be saved. Your offering and previous blessing were retained. Check Save Diagnostics and retry.');
+      }
+      return fail('That exact offering is no longer in your bag. Choose it again.');
     }
-    state.blessing={stat:preview.stat,level:preview.level,expiresDay:day()+336,
-      sourceItem:payload.key,sourceStars:payload.stars,mode:preview.mode,
-      scarcityFactor:preview.scarcityFactor,valueFactor:preview.valueFactor,
-      effortFactor:preview.effortFactor,traitFactor:preview.traitFactor,source:preview.source,sourceLabel:preview.sourceLabel};
-    mark('offering',{key:payload.key,stars:payload.stars,variant:payload.variant || null,mode:preview.mode,species:preview.species,
-      stat:preview.stat,level:preview.level,scarcityFactor:preview.scarcityFactor,
-      valueFactor:preview.valueFactor,effortFactor:preview.effortFactor,traitFactor:preview.traitFactor,
-      source:preview.source,sourceLabel:preview.sourceLabel}); // Keep the source appraisal frozen for this year's blessing.
+    lastOfferingSave = { status:'committed', event, expiresDay:state.blessing.expiresDay };
     const verb=preview.mode==='release'?'set free for its native wilderness':'placed on the ancestor pyre';
-    return commit(`${payload.key} ${verb}. ${window.FestivalCalendar.blessings[preview.stat].label} level ${preview.level} for 336 days (rarity ×${preview.scarcityFactor.toFixed(2)}). Your previous blessing is replaced.`);
+    return commit(`${payload.key} ${verb}. ${window.FestivalCalendar.blessings[preview.stat].label} level ${preview.level} for 336 days (rarity ×${preview.scarcityFactor.toFixed(2)}). Your previous blessing is replaced.`,true);
   });
   registerActivity('gifts', payload => {
     const rec = deps.getNpcs().find(npc => npc.id === payload.npcId); // Every eligible NPC can give once; the registry supplies named and loaded procedural NPCs.
@@ -1574,7 +1644,7 @@
     return {ok:true};
   });
   registerActivity('liquor', () => takeOrRefillCup()); // The festival keg: a free temporary cup, not a bottle for the bag.
-  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, storyTarget, storyPhase, storyStagePending, greetHachutukara, refreshSavedCandy,
+  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, blessingSaveDiagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, storyTarget, storyPhase, storyStagePending, greetHachutukara, refreshSavedCandy,
     socialOptionsFor, tradeMask, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();

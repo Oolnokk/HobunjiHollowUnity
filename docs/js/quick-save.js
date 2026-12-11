@@ -395,6 +395,8 @@
       if (!Number.isFinite(oldDay) || !Number.isFinite(elapsedDay)) throw new Error('Could not translate festival blessing to the restored calendar.');
       const remaining = Math.max(0, Number(afterFestival.blessing.expiresDay) - age(elapsedDay));
       beforeFestival.blessing = { ...afterFestival.blessing, expiresDay: age(oldDay) + remaining };
+      const claim = beforeFestival.claims?.[event]?.offering; // The independently recoverable receipt must use the restored timeline too.
+      if (claim && typeof claim === 'object') beforeFestival.claims[event].offering = { ...claim, expiresDay:beforeFestival.blessing.expiresDay };
     }
   }
 

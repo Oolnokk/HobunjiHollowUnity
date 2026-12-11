@@ -7,6 +7,7 @@ const town = JSON.parse(fs.readFileSync('docs/config/maps/hobunji_hollow_town.ma
 const load = (context, name) => vm.runInContext(fs.readFileSync(`docs/js/${name}.js`, 'utf8'), context, { filename: name }); // Shared production loader.
 let civilDay = 1, year = 1155, time = 100, area = 'town', blocked = false; // Deterministic world/civil calendar and action state.
 let hour=12, suspended=false; // Serving tables follow the ordinary evening schedule; other festival fixtures keep noon.
+let rejectOfferingSave = false; // Inject a failed canonical write without faking the offering logic.
 let position = { c: 0, r: 0 }, saved = 0, dancing = false, duelQuest = null, costume = null; // Observable runtime boundaries.
 const festivalScheduleOverrides = new Map(); // Captures real FestivalSystem destination providers for weekday/daytime host tests.
 const inventory = { meal: 3, keepsake: 2, gold: 500, forbidden: 1, wine: 0 }; // Inventory totals must agree with tracked quality.
@@ -35,7 +36,7 @@ window.CookingSystem.peekLowestQuality=key=>key==='meal'?3:key==='grehlrBaby'?2:
 const mealServices=new Map(); // Captures providers while the separate table-system regression exercises real targeting.
 window.FurnitureTableSystem={registerService:(id,provider)=>mealServices.set(id,provider)};
 const api = window.FestivalSystem, calendar = window.FestivalCalendar; // Production APIs under test.
-api.init({ getHeldMealChoice:()=>heldChoice, inventory, getItemDefs: () => defs, getNpcs: () => npcs, getWalkers: () => npcs.map(rec => ({ rec, area: 'town' })), getTownMap: () => town, getArea: () => area, getPlayerTile: () => position, getDecorSize: key => ({ fw: key === 'tableLong' ? 4 : key === 'rug' ? 2 : 1, fd: key === 'rug' ? 2 : 1 }), isBlocked: () => blocked, isFestivalSuspended:()=>suspended, refresh() {}, save: () => { saved++; }, toast() {}, grantMask: () => true, tellStory: () => ({ ok: true }) });
+api.init({ getHeldMealChoice:()=>heldChoice, inventory, getItemDefs: () => defs, getNpcs: () => npcs, getWalkers: () => npcs.map(rec => ({ rec, area: 'town' })), getTownMap: () => town, getArea: () => area, getPlayerTile: () => position, getDecorSize: key => ({ fw: key === 'tableLong' ? 4 : key === 'rug' ? 2 : 1, fd: key === 'rug' ? 2 : 1 }), isBlocked: () => blocked, isFestivalSuspended:()=>suspended, refresh() {}, save: () => { if (rejectOfferingSave) return false; saved++; return true; }, toast() {}, grantMask: () => true, tellStory: () => ({ ok: true }) });
 function visit(id, type) {
   hour=17; // Within every ordinary festival gathering, including Hachutukara's evening window.
   const def = calendar.get(id); // Move time and feet to the real authored interaction anchor.
@@ -143,6 +144,14 @@ assert.equal(inventory.keepsake, 2);
 const shrinePreview=api.offeringPreview('keepsake',5);
 assert.equal(shrinePreview.stat,'treasureFortune','a keepsake grants focused treasure fortune, not a generic relationship increase');
 assert.equal(shrinePreview.level,3,'ordinary five-star keepsake gets no unmeasured scarcity bonus');
+rejectOfferingSave = true;
+const previousBlessing = api.serialize().blessing;
+assert.equal(perform(prop,{key:'keepsake',stars:5}).ok,false,'failed persistence must not claim a successful offering');
+assert.equal(inventory.keepsake,2,'a rejected offering refunds its inventory unit');
+assert.equal(buckets.keepsake[5],1,'a rejected offering refunds the exact quality');
+assert.equal(api.claimed('offering'),false,'a rejected offering remains retryable');
+assert.deepEqual(api.serialize().blessing,previousBlessing,'the prior blessing survives a rejected offering');
+rejectOfferingSave = false;
 assert.equal(perform(prop, { key:'keepsake',stars:5,stat:'speed' }).ok,true,
   'an obsolete client-supplied stat cannot override the item-derived blessing');
 assert.equal(inventory.keepsake,1);
@@ -153,8 +162,17 @@ const blessingSave=api.serialize();
 assert.equal(blessingSave.blessing.sourceItem,'keepsake');
 assert.equal(blessingSave.blessing.stat,'treasureFortune');
 api.restore(blessingSave); assert.equal(api.fortuneMultiplier('treasureFortune'),1.27);
+const receipt = blessingSave.claims[year+':tzizkhanash'].offering;
+assert.equal(receipt.expiresDay,blessingSave.blessing.expiresDay,'annual receipt preserves the exact expiration');
+api.restore({...blessingSave,blessing:null});
+assert.equal(api.serialize().blessing.expiresDay,receipt.expiresDay,'missing blessing recovers without extending its date');
+assert.equal(api.fortuneMultiplier('treasureFortune'),1.27);
+const oldReceipt = JSON.parse(JSON.stringify(blessingSave)); delete oldReceipt.claims[year+':tzizkhanash'].offering.expiresDay;
+api.restore({...oldReceipt,blessing:null}); assert.equal(api.serialize().blessing,null,'ambiguous old claim cannot invent an expiry');
+api.restore(blessingSave);
 year++;civilDay--;assert.equal(api.fortuneMultiplier('treasureFortune'),1.27,'year-crossing date retains the 336-day buff');
 civilDay++;assert.equal(api.fortuneMultiplier('treasureFortune'),1,'fortune expires after 336 calendar days');
+api.restore({...blessingSave,blessing:null}); assert.equal(api.serialize().blessing,null,'expired receipt cannot resurrect a blessing');
 api.restore({ blessing: { stat: 'goodwill', level: 3, expiresDay: year*336+calendar.ordinal(7,22) + 10 } });
 assert.equal(api.blessingMultiplier('goodwill'),1.15,'older ancestor blessings still restore with their original meaning');
 api.restore({ blessing: { stat: 'speed', level: 'broken', expiresDay: Infinity } }); assert.equal(api.blessingMultiplier('speed'), 1);

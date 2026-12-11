@@ -317,7 +317,16 @@
     return groups;
   }
 
-  function consumeVariant(itemKey, variant, availableTotal, consumeUnit) {
+  let stagedOffering = null; // Only live during the synchronous, shared member-save transaction.
+  function captureStagedOffering(member) {
+    if (!stagedOffering) return;
+    if (currentIds().identity !== stagedOffering.identity) throw new Error('Offering lineage identity changed');
+    const saved = serializedQueues();
+    if (Object.keys(saved).length) member[MEMBER_FIELD] = saved;
+    else delete member[MEMBER_FIELD];
+  }
+
+  function consumeVariant(itemKey, variant, availableTotal, consumeUnit, finalizeOffering) {
     if (!ensureLoaded() || typeof consumeUnit !== 'function' || typeof variant !== 'string') return { ok:false };
     const groups = groupsFor(itemKey, availableTotal); // Offerings and Farm use the same exact-genotype grouping authority.
     if (!groups?.some(group => group.variant === variant && group.count > 0) || injectedIntoFarmAnimals.has(itemKey)) return { ok:false };
@@ -326,13 +335,27 @@
     if (variant !== 'generic' && index < 0) return { ok:false };
     if (variant === 'generic' && Math.max(0,Math.floor(Number(availableTotal)||0)) <= list.length) return { ok:false };
     if (consumeUnit() !== true) return { ok:false }; // No trait metadata is lost when the inventory/quality debit fails.
-    const genotype = index >= 0 ? clonePlain(list.splice(index,1)[0]) : null; // Retain the released animal's actual inherited traits for wildlife placement.
+    const removedGene = index >= 0 ? list.splice(index,1)[0] : null; // Retain exact FIFO position for a failed transaction.
+    const genotype = clonePlain(removedGene);
     if (!list.length) delete queues[itemKey];
     groupCache.delete(itemKey);
+    let persisted = false;
+    try {
+      if (typeof finalizeOffering === 'function') {
+        stagedOffering = { identity:activeIdentity };
+        persisted = finalizeOffering(genotype) === true; // The canonical member serializer includes captureStagedOffering in this write.
+      } else persisted = saveQueues({ consumedItemKey:itemKey }); // Legacy direct callers retain their existing persistence contract.
+    } catch (error) { debug.errors.push('offering: '+String(error?.message || error)); }
+    finally { stagedOffering = null; }
+    if (!persisted) {
+      if (removedGene) { list.splice(index,0,removedGene); queues[itemKey] = list; }
+      groupCache.delete(itemKey);
+      debug.lastAction = 'festival-offering-save-failed';
+      return { ok:false,saveFailed:true }; // The caller owns refunding the quality/count debit.
+    }
     debug.consumed++;
     debug.lastItemKey = itemKey;
     debug.lastAction = 'festival-offering';
-    saveQueues({ consumedItemKey:itemKey }); // Saves lineage and bag count together, as existing Farm deployment does.
     return { ok:true,genotype };
   }
 
@@ -394,7 +417,7 @@
   window.LivestockItemGenotypePersistence = {
     install: ensureReady,
     groupsFor,
-    consumeVariant,
+    consumeVariant, captureStagedOffering,
     acquireNestItem, ruinBroodRemaining,
     flush: saveQueues,
     reload() { activeIdentity = null; return ensureLoaded(); },
