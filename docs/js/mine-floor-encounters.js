@@ -77,7 +77,8 @@
         continue;
       }
       if (spawn.kind === 'grehlr') {
-        const creature = deps.makeCreatureEntity('grehlr', x, y, { scene, grid, cols, rows, areaId: mapId, state: 'idle' });
+        const genotype = global.CreatureGenetics?.makeDefaultGenotype?.('grehlr') || null; // Roll the normal wild coat and size once for this mine spawn.
+        const creature = deps.makeCreatureEntity('grehlr', x, y, { scene, grid, cols, rows, areaId: mapId, state: 'idle', genotype });
         if (creature) { deps.hostileObjects.add(creature); spawned++; }
         continue;
       }

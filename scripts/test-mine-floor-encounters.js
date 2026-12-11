@@ -18,8 +18,9 @@ function load(windowExtras = {}) {
 
 (async () => {
   const TILE = 55;
-  const made = [], creatures = [], builds = [], skeletons = [];
+  const made = [], creatures = [], builds = [], skeletons = [], genotypeRolls = []; // Record species and identity for each mine Grehlr roll.
   const ctx = load({
+    CreatureGenetics: { makeDefaultGenotype: kind => { const genotype = { base: { color: '#123456' }, sizeClass: 'medium' }; genotypeRolls.push({ kind, genotype }); return genotype; } },
     BanditCombat: {
       loadGangConfig: async () => ({ id: 'gang' }),
       makeEntity: async (config, rank, tier, x, y, options) => { made.push({ config, rank, tier, x, y, options }); return options.extra.isGhoulShadowknight && x < 0 ? null : { id: made.length }; },
@@ -42,6 +43,9 @@ function load(windowExtras = {}) {
   assert.equal(count, 4, 'every spawned roster enemy counts toward descent');
   assert.equal(hostile.size, 4);
   assert.deepEqual([creatures[0].key, creatures[0].x, creatures[0].y, creatures[0].opts.areaId], ['grehlr', 1.5 * TILE, 2.5 * TILE, 'map_i_town_mine_f_045']);
+  assert.equal(genotypeRolls.length, 1, 'only the Grehlr rolls a genotype');
+  assert.equal(genotypeRolls[0].kind, 'grehlr');
+  assert.equal(creatures[0].opts.genotype, genotypeRolls[0].genotype, 'factory receives the actual rolled genotype');
   const [ghoul, knight, witch] = made;
   assert.equal(ghoul.rank, 'grunt'); assert.equal(knight.rank, 'lieutenant'); assert.equal(ghoul.tier, 5);
   assert.equal(ghoul.options.defOverride.rangedWeaponKey, 'fishingspear');
@@ -72,6 +76,17 @@ function load(windowExtras = {}) {
   const bare = load({ BanditCombat: { loadGangConfig: async () => ({}), makeEntity: async () => null } });
   bare.MineFloorEncounters.init({ TILE, hostileObjects: new Set(), runStates: new Map(), makeCreatureEntity: () => null });
   assert.equal(await bare.MineFloorEncounters.spawn({ mapId: 'x', mapData: { ...flockData, mineEnemySpawns: [] } }), 0);
+
+  // New mine encounters roll fresh genes without rerolling other enemy types.
+  assert.equal(await ctx.MineFloorEncounters.spawn({ mapId: 'mine', mapData: { mineFloor: 1, mineEnemySpawns: [{ col: 1, row: 1, kind: 'grehlr' }, { col: 2, row: 2, kind: 'grehlr' }] } }), 2);
+  assert.equal(genotypeRolls.length, 3);
+  assert.equal(creatures[1].opts.genotype, genotypeRolls[1].genotype);
+  assert.equal(creatures[2].opts.genotype, genotypeRolls[2].genotype);
+  assert.notEqual(creatures[1].opts.genotype, creatures[2].opts.genotype, 'independent rolls per creature');
+  let fallbackOptions; // Verify the normal spawn still works without the optional genetics module.
+  bare.MineFloorEncounters.init({ TILE, hostileObjects: new Set(), runStates: new Map(), makeCreatureEntity: (kind, x, y, opts) => { fallbackOptions = opts; return { kind }; } });
+  assert.equal(await bare.MineFloorEncounters.spawn({ mapId: 'mine', mapData: { mineFloor: 1, mineEnemySpawns: [{ col: 1, row: 1, kind: 'grehlr' }] } }), 1);
+  assert.equal(fallbackOptions.genotype, null);
 
   // game.js keeps only the breadcrumb and the single call.
   const game = fs.readFileSync('docs/game.js', 'utf8');
