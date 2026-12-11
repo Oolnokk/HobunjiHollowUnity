@@ -27,7 +27,7 @@
   const CONFIG = {
     skeletonAggroMinTiles: 18, // Wave skeletons should notice players across the defense chamber.
     skeletonAggroMarginTiles: 6, // Extend the radius past the farthest authored spawner.
-    plantRangeTiles: 1.6,      // Leave 0.8 tiles of blast-radius margin for the carried sphere's offset and statue height.
+    plantRangeTiles: 1.2,      // Leave 0.8 tiles of blast-radius margin for the carried sphere's offset and statue height.
     carrierFuseSeconds: 90,    // en route the carried bomb must not go off on its own
     emergeSeconds: 0.9,        // a spawned enemy is held (no AI) for this long while it comes out of its pillar
     maxAlive: 8,               // enemies alive at once, across the encounter
