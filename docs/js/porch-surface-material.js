@@ -55,21 +55,25 @@
       const tintConfig = window.getPortraitTintingConfig;
       const rgb = typeof parse === 'function' ? parse(WOOD_TINT) : null;
 
-      if (rgb && typeof shadeFill === 'function' && typeof tintConfig === 'function') {
-        const canvas = shadeFill(texture.image, `${texturePath}|porch|${WOOD_TINT}`, {
-          mode: 'shadeFill',
-          rgb: [rgb.r, rgb.g, rgb.b],
-          options: tintConfig(),
-        });
-        finalTexture = new THREE.CanvasTexture(canvas);
-        material.color.setHex(0xffffff);
-        textureStatus.set(texturePath, 'loaded-shade-fill');
-      } else {
-        material.color.setHex(WOOD_TINT_HEX);
-        textureStatus.set(texturePath, 'loaded-color-multiply-fallback');
-      }
+      textureStatus.set(texturePath, 'loaded-color-multiply-fallback');
+      material.color.setHex(WOOD_TINT_HEX);
+      try {
+        if (rgb && typeof shadeFill === 'function' && typeof tintConfig === 'function') {
+          const canvas = shadeFill(texture.image, `${texturePath}|porch|${WOOD_TINT}`, {
+            mode: 'shadeFill',
+            rgb: [rgb.r, rgb.g, rgb.b],
+            options: tintConfig(),
+          });
+          if (canvas) {
+            finalTexture = new THREE.CanvasTexture(canvas);
+            material.color.setHex(0xffffff);
+            textureStatus.set(texturePath, 'loaded-shade-fill');
+          }
+        }
+      } catch (_) {} // Keep the decoded texture even if a tint helper is unavailable.
 
       if ('colorSpace' in finalTexture && THREE.SRGBColorSpace != null) finalTexture.colorSpace = THREE.SRGBColorSpace; // Same PNG color-space treatment as log atlases.
+      else if ('encoding' in finalTexture && THREE.sRGBEncoding != null) finalTexture.encoding = THREE.sRGBEncoding;
       finalTexture.wrapS = finalTexture.wrapT = THREE.ClampToEdgeWrapping;
       finalTexture.needsUpdate = true;
       material.map = finalTexture;

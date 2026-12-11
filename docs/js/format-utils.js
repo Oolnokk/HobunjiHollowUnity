@@ -85,7 +85,7 @@
   (function loadLogWallExtension() {
     if (typeof document === 'undefined') return;
     const extensionSrc = 'js/log-wall-extension.js?v=20261023h81e6928'; // Base generated/baked log-cabin wall runtime authority.
-    const woodSrc = 'js/wood-cut-surfaces.js?v=20261210ikmcWood2'; // Shared wavy_surface.png bark + log.png end-cap repair across walls/stumps/logs.
+    const woodSrc = 'js/wood-cut-surfaces.js?v=20261210ikmcWoodAudit3'; // Shared wavy_surface.png bark + log.png end-cap repair across walls/stumps/logs.
     const materialsSrc = 'js/log-wall-materials.js?v=20261014logwallmat2'; // One-material PNG atlas bridge layered over generated log geometry.
     const hasExtension = !!window.LogWallExtension || !!document.querySelector('script[data-log-wall-extension]'); // Existing base bridge state used to avoid duplicate script insertion.
     const hasWood = !!window.WoodCutSurfaces || !!document.querySelector('script[data-wood-cut-surfaces]'); // Shared cap/material repair state used by game and nested tools.

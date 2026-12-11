@@ -460,22 +460,36 @@
         image.crossOrigin = 'anonymous';
         const fail = () => {
           loadStatus[label] = 'load-failed';
-          window.__farmLog?.(`[log-wall] Could not load ${label} PNG: ${url}`, 'warn', 'render');
+          try { window.__farmLog?.(`[log-wall] Could not load ${label} PNG: ${url}`, 'warn', 'render'); } catch (_) {} // Logging must never prevent atlas completion.
           resolve();
         };
         image.onerror = fail;
         image.onload = () => {
           try {
-            const rgb = window.parseHexColor?.(hex); // Entrance wood uses the porch's authored shade-fill tint.
-            const tintConfig = window.getPortraitTintingConfig;
-            const shadeFill = window.getShadeFillCanvas;
-            const key = `log-atlas-${label}|${hex}|${finish}`;
-            const useShadeFill = finish === 'entranceWood' && rgb && typeof tintConfig === 'function' && typeof shadeFill === 'function';
-            const painted = useShadeFill
-              ? shadeFill(image, key, { mode: 'shadeFill', rgb: [rgb.r, rgb.g, rgb.b], options: { ...tintConfig(), preserveZeroSaturation: false } })
-              : tintCanvas(image, hex, key);
+            const key = `log-atlas-${label}|${hex}|${finish}`; // Stable key for the existing tint caches.
+            let painted = null;
+            let shadeFailed = false;
+            if (finish === 'entranceWood') {
+              try {
+                const rgb = window.parseHexColor?.(hex);
+                const tintConfig = window.getPortraitTintingConfig;
+                const shadeFill = window.getShadeFillCanvas;
+                if (rgb && typeof tintConfig === 'function' && typeof shadeFill === 'function') {
+                  painted = shadeFill(image, key, { mode: 'shadeFill', rgb: [rgb.r, rgb.g, rgb.b], options: tintConfig() });
+                }
+              } catch (_) { shadeFailed = true; } // A missing tint dependency must not discard a decoded PNG.
+            }
+            if (painted) loadStatus[label] = 'loaded-shade-fill';
+            else {
+              try {
+                painted = tintCanvas(image, hex, key);
+                loadStatus[label] = shadeFailed ? 'loaded-body-tint-fallback' : 'loaded-body-tint';
+              } catch (_) {
+                painted = image; // Last resort: retain the actual wood artwork, not a flat swatch.
+                loadStatus[label] = 'loaded-untinted-fallback';
+              }
+            }
             context.drawImage(painted, offset, 0, 256, 256);
-            loadStatus[label] = useShadeFill ? 'loaded-shade-fill' : 'loaded-body-tint';
             texture.needsUpdate = true; // Publish each successful half even if its partner fails.
             resolve();
           } catch (error) { fail(); }
