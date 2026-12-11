@@ -983,6 +983,7 @@
   window.CavernGenerator = {
     roofHeightAt,
     floorHeightAt,
+    floorSurfaceMap, // Shared batched floor sampler for mine map synthesis and authored/den caverns.
     forgetCavernFloor,
     init,
     generateCavernFloor,
