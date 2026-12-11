@@ -51,11 +51,13 @@
     }
     const definitions = window.EnchantmentSystem?.DEFINITIONS || {}; // Also recognizes normal weapons newly bearing an independently acquired Fey enchantment.
     for (const [key, enchantments] of Object.entries(gear.weaponEnchantments || {})) {
-      const weaponDef = inventoryDeps?.TOOL_ITEM_DEFS?.[key]; // Only actual owned weapon slots qualify; enchanting a hoe or other tool is not acquiring a Fey weapon.
-      if (!gear.tools?.[key] || !weaponDef?.slots?.includes('weapon') || !enchantments) continue;
+      const physicalKey = window.EnchantmentSystem?.itemKeyFor?.(key) || key; // Ranged enchantments belong to the same physical weapon.
+      const slot = window.EnchantmentSystem?.isRangedKey?.(key) ? 'ranged' : 'weapon';
+      const weaponDef = inventoryDeps?.TOOL_ITEM_DEFS?.[physicalKey]; // Only actual owned weapon slots qualify; enchanting a hoe or other tool is not acquiring a Fey weapon.
+      if (!gear.tools?.[physicalKey] || !weaponDef?.slots?.includes(slot) || !enchantments) continue;
       const normalized = window.EnchantmentSystem?.cleanWeaponState?.(enchantments) || enchantments; // Legacy Fey IDs are migrated before the quest checks the authoritative definition list.
       const ids = [...(Array.isArray(normalized.base) ? normalized.base : []), ...Object.values(normalized.flourishes || {})];
-      if (ids.some(id => definitions[id]?.alignment === 'Fey')) keys.add(key);
+      if (ids.some(id => definitions[id]?.alignment === 'Fey')) keys.add(physicalKey);
     }
     return [...keys];
   }

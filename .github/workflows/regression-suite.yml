@@ -138,6 +138,9 @@ jobs:
       - name: Controller mastery inventory browser regression
         if: steps.select.outputs.mastery == 'true'
         run: node scripts/test-controller-mastery-inventory-browser.js
+      - name: Compact Pack inventory geometry browser regression
+        if: steps.select.outputs.compact_pack == 'true'
+        run: node scripts/test-compact-pack-geometry-browser.js
       - name: Modular weapon editor Kylie cleanup mobile browser regression
         if: steps.select.outputs.modular == 'true'
         run: node scripts/test-modular-editor-ui-browser.js

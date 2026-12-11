@@ -145,7 +145,7 @@
     if (!load() || !gear) return;
     batch(() => {
       window.CombatProgression?.discoverDefaultEffects?.(gear, notify);
-      for (const [key, raw] of Object.entries(gear.weaponEnchantments || {})) if (gear.tools?.[key]) enchantments(raw, notify);
+      for (const [key, raw] of Object.entries(gear.weaponEnchantments || {})) if (gear.tools?.[window.EnchantmentSystem?.itemKeyFor?.(key) || key]) enchantments(raw, notify);
       for (const entry of gear.trinkets || []) {
         const effects = window.TrinketSystem?.DEFINITIONS?.[entry?.id]?.effects;
         for (const id of Object.keys(effects?.afflictions || {})) discoverEffect(id, notify);

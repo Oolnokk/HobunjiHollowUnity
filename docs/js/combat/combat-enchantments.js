@@ -221,12 +221,20 @@
     return window.Combat?.deps?.currentWeaponKey?.() || 'none';
   }
 
+  const RANGED_SUFFIX = '::ranged'; // Independent persisted ranged set.
+  const HEADSHOT_SLOT = 'headshot'; // One ranged Flourish.
+  const rangedKey = key => key && key !== 'none' ? (isRangedKey(key) ? key : String(key) + RANGED_SUFFIX) : null;
+  const isRangedKey = key => typeof key === 'string' && key.endsWith(RANGED_SUFFIX);
+  const itemKeyFor = key => isRangedKey(key) ? key.slice(0, -RANGED_SUFFIX.length) : key;
+  const meleeSlots = () => window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2'];
+  const slotsFor = key => isRangedKey(key) ? [HEADSHOT_SLOT] : meleeSlots();
+
   function allowsFlourishSlot(id, slotId) {
     const def = DEFINITIONS[id]; // Fixed slot families correspond to Combo, Quick and Held abilities.
-    return def?.type === 'Flourish' && (!def.allowedSlots || def.allowedSlots.includes(slotId));
+    return def?.type === 'Flourish' && (slotId === HEADSHOT_SLOT || !def.allowedSlots || def.allowedSlots.includes(slotId));
   }
 
-  function cleanWeaponState(raw) {
+  function cleanWeaponState(raw, key = null) {
     const base = []; // Preserve first valid unique entries, with no intermediate maps, filters or Set.
     if (Array.isArray(raw?.base)) for (const value of raw.base) {
       const id = migratedId(value);
@@ -234,7 +242,7 @@
       if (base.length >= BASE_LIMIT) break;
     }
     const flourishes = {};
-    for (const slotId of window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']) {
+    for (const slotId of key == null ? [...meleeSlots(), HEADSHOT_SLOT] : slotsFor(key)) {
       const id = migratedId(raw?.flourishes?.[slotId]);
       if (DEFINITIONS[id]?.type === 'Flourish') flourishes[slotId] = id;
     }
@@ -271,7 +279,7 @@
     const enemyState = window.BanditCaptainArmaments?.unlootedEnchantmentState?.(key); // Living enemy magic is not player gear and must never unlock a recipe or enchantment by spawning.
     if (enemyState) return enemyState;
     const all = store();
-    if (all[key]) all[key] = cleanWeaponState(all[key]);
+    if (all[key]) all[key] = cleanWeaponState(all[key], key);
     if (!all[key] && create) all[key] = { base: [], flourishes: {} };
     return all[key] || { base: [], flourishes: {} };
   }
@@ -286,7 +294,7 @@
     for (const key of Object.keys(all)) delete all[key];
     if (saved && typeof saved === 'object') {
       for (const [key, raw] of Object.entries(saved)) {
-        const clean = cleanWeaponState(raw);
+        const clean = cleanWeaponState(raw, key);
         if (clean.base.length || Object.keys(clean.flourishes).length) all[key] = clean;
       }
     }
@@ -329,7 +337,9 @@
   }
 
   function isFlourishUnlocked(id, slotId) {
-    return DEFINITIONS[id]?.type === 'Flourish' && unlockStore().flourish[flourishUnlockKey(id, slotId)] === true;
+    if (DEFINITIONS[id]?.type !== 'Flourish') return false;
+    const learned = unlockStore().flourish;
+    return learned[flourishUnlockKey(id, slotId)] === true || (slotId === HEADSHOT_SLOT && meleeSlots().some(slot => learned[flourishUnlockKey(id, slot)] === true)); // Reuse learned Flourishes.
   }
 
   const formulaIds=id=>{const bits=Number(unlockStore().formulas[id])&31;return [1,2,3,4,5].filter(n=>bits&(1<<(n-1)));};
@@ -433,7 +443,7 @@
     if(previous&&previous!==enchantmentId)writeLevel(state,previous,1);
     if(enchantmentId&&(previous!==enchantmentId||options.level!=null))writeLevel(state,enchantmentId,options.level);
     if (options.deferSave !== true) persist(); // Deferred only for a validated combined gear/member transaction.
-    if (options.deferSave !== true && def?.alignment === 'Fey' && gear()?.tools?.[key]) window.FeyArmamentQuest?.maybeStart?.(); // An owned ordinary weapon gaining Fey magic also starts the one-time investigation.
+    if (options.deferSave !== true && def?.alignment === 'Fey' && gear()?.tools?.[itemKeyFor(key)]) window.FeyArmamentQuest?.maybeStart?.(); // An owned ordinary weapon gaining Fey magic also starts the one-time investigation.
     return true;
   }
 
@@ -443,7 +453,7 @@
   }
 
   function setFlourish(key, slotId, enchantmentId, options = {}) {
-    if (!(window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']).includes(slotId)) return false;
+    if (!slotsFor(key).includes(slotId)) return false;
     const def = DEFINITIONS[enchantmentId];
     if (enchantmentId && !allowsFlourishSlot(enchantmentId, slotId) && !(options.importLegacySlot === true && def?.type === 'Flourish')) return false; // Only an already-owned bound relic may import a now-inactive legacy slot.
     const state = stateFor(key, true);
@@ -454,7 +464,7 @@
       if(previous!==enchantmentId||options.level!=null)writeLevel(state,flourishUnlockKey(enchantmentId,slotId),options.level);
     }else delete state.flourishes[slotId];
     if (options.deferSave !== true) persist(); // Garanki commits the entire transaction once after mutation.
-    if (options.deferSave !== true && def?.alignment === 'Fey' && gear()?.tools?.[key]) window.FeyArmamentQuest?.maybeStart?.(); // Flourish-only Fey equipment follows the same acquisition rule.
+    if (options.deferSave !== true && def?.alignment === 'Fey' && gear()?.tools?.[itemKeyFor(key)]) window.FeyArmamentQuest?.maybeStart?.(); // Flourish-only Fey equipment follows the same acquisition rule.
     return true;
   }
 
@@ -514,6 +524,7 @@
 
   function flourishQualifies(event) {
     switch (event.attackCategory) {
+      case 'ranged': return event.headshot === true && event.slotId === HEADSHOT_SLOT;
       case 'combo': return event.comboFinisher === true;
       case 'quickAttack': return event.quickBonusEffectProc === true;
       case 'offensiveHold':
@@ -640,7 +651,7 @@
 
   function applyFeyFlourish(event, def) {
     // Fey deliberately ignores ordinary positive Immundanity boosts. At a hard zero enchantment-power gate, illusions also fail.
-    return window.FeyIllusions?.apply?.(def.id, event.target, { weaponKey: event.weaponKey, attacker: event.attacker, actualDamage: event.actualDamage, effectMultiplier: levelMultiplier(event.weaponKey,def.id,event.slotId) }) ?? false;
+    return window.FeyIllusions?.apply?.(def.id, event.target, { weaponKey: event.weaponKey, attacker: event.attacker, actualDamage: event.actualDamage, effectMultiplier: levelMultiplier(event.weaponKey,def.id,event.slotId)*(event.headshot === true ? 2 : 1) }) ?? false;
   }
   // Planar effects share one data-driven application path; resource transactions own their unique behavior.
   function livingActor(actor) {
@@ -684,8 +695,8 @@
     const id = flourishForSlot(event.slotId, event.weaponKey);
     const def = DEFINITIONS[id];
     if (!allowsFlourishSlot(id, event.slotId) || !flourishQualifies(event)) return false;
-    if (id === 'fury' && !['combo', 'quickAttack'].includes(event.attackCategory)) return false;
-    if (id === 'ancestralMercy' && !['quickAttack', 'offensiveHold'].includes(event.attackCategory)) return false;
+    if (id === 'fury' && !['combo', 'quickAttack', 'ranged'].includes(event.attackCategory)) return false;
+    if (id === 'ancestralMercy' && !['quickAttack', 'offensiveHold', 'ranged'].includes(event.attackCategory)) return false;
 
     if (event.isFlurry) {
       if (def.flurryBehavior === 'numeric') {
@@ -700,9 +711,10 @@
 
     const handler = FLOURISH_HANDLERS[id];
     if (!handler) return false;
-    const power = getEnchantmentPowerMultiplier(event.weaponKey)*levelMultiplier(event.weaponKey,id,event.slotId);
+    const power = getEnchantmentPowerMultiplier(event.weaponKey)*levelMultiplier(event.weaponKey,id,event.slotId)*(event.headshot === true ? 2 : 1);
     if (handler(event, def, power * (event.flourishNumericMultiplier || 1)) === false) return false; // No false proc log when a new Flourish cannot apply its effect.
-    if (event.attackCategory === 'combo') logEvent('Combo Flourish triggered');
+    if (event.attackCategory === 'ranged') logEvent('Headshot Flourish triggered');
+    else if (event.attackCategory === 'combo') logEvent('Combo Flourish triggered');
     else if (event.attackCategory === 'quickAttack') logEvent('Quick Attack Flourish triggered');
     else if (event.isFlurry) logEvent('Flurry Flourish triggered');
     else logEvent('Held Flourish triggered');
@@ -781,14 +793,15 @@
     const coffin=event.attacker?.ruinWallCoffin===true; // Read actor-local magic, not player gear sharing a crafted item key.
     const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
     const baseIds=state?.base||[];
-    const gustBuildup = event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
+    const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
+    const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
     const ranks=coffin?null:state?.levels; // Reuse normalized state rather than rereading gear or allocating a per-hit closure.
     const alignment=coffin?DEFINITIONS[baseIds[0]]?.alignment:null; // Exactly one Base: one point of Immundanity for a planar enchantment.
     const power=coffin?1+(['Hronal','Tothal','Kanthic','Ohthic'].includes(alignment)?ENCHANTMENT_POWER_PER_IMMUNDANITY:0):getEnchantmentPowerMultiplier(key); // At most two equipped Base IDs; avoids scanning the expanded catalog on every hit.
     for (const id of baseIds) {
       const def = DEFINITIONS[id];
       if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id],id)*gustBuildup);
-      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)); // Weightless is a self-grant on every Base hit.
+      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)*headshotPower); // Weightless is a self-grant on every Base hit.
     }
 
     if (baseIds.includes('burning')) {
@@ -810,9 +823,34 @@
     }
 
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
-      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? 1 : gustBuildup) });
+      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? headshotPower : gustBuildup) });
     }
     if(!event.attacker?.ruinWallCoffin)applyFlourish(event);
+  }
+
+  // Reuse enchantment handlers without firing unrelated melee mastery listeners.
+  function prepareRangedAttack(attacker, itemKey) {
+    const key = rangedKey(itemKey);
+    if (!key || !attacker) return null;
+    const state = stateFor(key); // Capture source mode at release; no late switch can change which enchantment record is selected.
+    if (!state.base.length && !state.flourishes[HEADSHOT_SLOT]) return null;
+    const context = { attacker, weaponKey: key, attackCategory: 'ranged',
+      modifiers: { damage: 1, affliction: 1, knockback: 1, lunge: 1, cone: 1 }, metadata: {} };
+    if (state.base.includes('livingGust')) {
+      prepareLivingGust(context);
+      beginLivingGustImpact(context);
+      // Finish the self-knockdown after the release path completes, not while it still owns the held throw.
+    }
+    return context;
+  }
+
+  function applyRangedImpact(attacker, target, itemKey, actualDamage, headshot, context) {
+    const key = rangedKey(itemKey);
+    if (!key || !attacker || !target) return;
+    const state = stateFor(key);
+    if (!state.base.length && !state.flourishes[HEADSHOT_SLOT]) return;
+    onHit({ attacker, target, weaponKey: key, actualDamage, headshot: headshot === true,
+      attackCategory: 'ranged', slotId: HEADSHOT_SLOT, causedAttackerProne: context?.causedAttackerProne === true });
   }
 
   function onDefensive(event) {
@@ -911,9 +949,10 @@
     const wielder = detail.entity;
     const removed = Math.max(0, Number(detail.removed) || 0);
     const deps = window.Combat?.deps;
-    if (!deps?.player || wielder !== deps.player || !(removed > 0) || !hasBase('livingFlame')) return;
+    const key = deps?.getActiveTool?.() === 'ranged' ? rangedKey(window.RangedWeapons?.equippedRangedKey?.()) : weaponKey(); // Resolve the active weapon mode for the roll effect.
+    if (!deps?.player || wielder !== deps.player || !(removed > 0) || !key || !hasBase('livingFlame', key)) return;
     const radius = Math.max(0, Number(deps.TILE) || 64) * TUNING.LIVING_FLAME_ROLL_TRANSFER_RADIUS_TILES;
-    const amount = removed * TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER * getEnchantmentPowerMultiplier()*levelMultiplier(weaponKey(),'livingFlame');
+    const amount = removed * TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER * getEnchantmentPowerMultiplier(key)*levelMultiplier(key,'livingFlame');
     for (const target of deps.hostileObjects || []) {
       if (!target || target.health <= 0 || target.areaId !== deps.getCurrentArea?.()) continue;
       if (Math.hypot(target.x - wielder.x, target.y - wielder.y) > radius) continue;
@@ -923,6 +962,7 @@
   }
 
   function flourishTriggerText(slotId) {
+    if (slotId === HEADSHOT_SLOT) return 'Triggers on successful ranged headshots';
     const abilityId = window.Combat?.loadout?.getSlot?.(slotId);
     const category = window.Combat?.abilities?.get?.(abilityId)?.category;
     if (category === 'combo') return 'Combo Flourish — triggers on Combo III';
@@ -945,7 +985,7 @@
     if (def.type === 'Flourish' && !allowsFlourishSlot(id,slotId)) return 'Inactive legacy Flourish in this slot';
     const planar = 1 + immundanity * ENCHANTMENT_POWER_PER_IMMUNDANITY; // Same weapon-wide multiplier as real hits.
     const ranked = rankMultiplier(rank,id); // Shared formula policy; Fey deliberately ignores planar power.
-    const p = ranked * (def.alignment === 'Fey' ? 1 : planar);
+    const p = ranked * (def.alignment === 'Fey' ? 1 : planar) * (slotId === HEADSHOT_SLOT ? 2 : 1); // Show the actual Headshot Flourish grant, not its half-strength nominal value.
     const n = value => formatEffect(value * p); // Scales authored benefit constants only.
     const label = effect => window.ResourceSystem?.AFFLICTIONS?.[effect]?.name || window.ResourceSystem?.TIMED_DEBUFFS?.[effect]?.name || effect;
     const grant = (amount, name) => '+' + n(amount) + ' ' + name;
@@ -970,6 +1010,7 @@
     }
     if (def.type === 'Base') return summary ? (id === 'livingGust' || id === 'livingFlame' ? summary : summary + ' per successful hit') : 'Effect details unavailable';
     // Display only triggers that the selected slot can actually use.
+    if (slotId === HEADSHOT_SLOT) return summary + ' on ranged headshots';
     if (slotId === 'tap1') return summary + ' on combo finishers';
     if (slotId === 'tap2') return summary + ' on qualifying Quick Attack bonuses';
     if (slotId === 'hold1' || slotId === 'hold2') {
@@ -991,13 +1032,13 @@
   function previewSelection(key,id,slot) {
     const def = DEFINITIONS[id];
     if (!def) return null;
-    const state = cleanWeaponState(store()[key]); // Copy saved state; never normalize or edit the equipped record for a preview.
+    const state = cleanWeaponState(store()[key], key); // Copy saved state; never normalize or edit the equipped record for a preview.
     const previous = def.type === 'Base' ? state.base[slot] : state.flourishes[slot];
     if (def.type === 'Base') {
       if (!Number.isInteger(slot) || slot < 0 || slot >= BASE_LIMIT || (state.base.includes(id) && previous !== id)) return null;
       state.base[Math.min(slot,state.base.length)] = id;
     } else {
-      if (!(window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']).includes(slot) || !allowsFlourishSlot(id,slot)) return null;
+      if (!slotsFor(key).includes(slot) || !allowsFlourishSlot(id,slot)) return null;
       state.flourishes[slot] = id;
     }
     const rank = Math.max(formulaLevel(id)||1, previous === id ? appliedLevel(key,id,def.type === 'Flourish' ? slot : undefined) : 1); // Match upgrade-only service; never advertise a downgrade.
@@ -1028,7 +1069,7 @@
     return [
       `Weapon: ${key}`,
       `Base: ${state.base.map(id => `${id} Lv ${appliedLevel(key,id)} (${DEFINITIONS[id]?.alignment})`).join(', ') || 'none'}`,
-      ...(window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']).map(slot => `${slot} Flourish: ${state.flourishes?.[slot] ? `${state.flourishes[slot]} Lv ${appliedLevel(key,state.flourishes[slot],slot)} (${DEFINITIONS[state.flourishes[slot]]?.alignment})` : '—'}`),
+      ...slotsFor(key).map(slot => `${slot} Flourish: ${state.flourishes?.[slot] ? `${state.flourishes[slot]} Lv ${appliedLevel(key,state.flourishes[slot],slot)} (${DEFINITIONS[state.flourishes[slot]]?.alignment})` : '—'}`),
       `Tothal ${counts.Tothal} · Hronal ${counts.Hronal} · Kanthic ${counts.Kanthic} · Ohthic ${counts.Ohthic} · Fey ${counts.Fey} (neutral)`,
       `Immundanity: ${getWeaponImmundanity(key)}`,
       `Enchantment power: ×${getEnchantmentPowerMultiplier(key).toFixed(2)}`,
@@ -1047,14 +1088,16 @@
 
   function renderLoadoutUI(pane, key = weaponKey()) {
     if (!pane || typeof document === 'undefined') return;
-    pane.querySelector('.enchantment-loadout-section')?.remove();
+    const ranged = isRangedKey(key); // Separate melee and ranged equipment sections.
+    const sectionClass = ranged ? 'ranged-enchantment-loadout-section' : 'enchantment-loadout-section';
+    pane.querySelector('.'+sectionClass)?.remove();
     const section = document.createElement('div');
-    section.className = 'enchantment-loadout-section';
+    section.className = sectionClass;
     section.style.cssText = 'display:flex;flex-direction:column;gap:7px;margin-top:10px;padding-top:9px;border-top:1px solid rgba(255,255,255,.14);';
 
     const title = document.createElement('div');
     title.className = 'settings-section-title';
-    title.textContent = 'Enchantments & Immundanity';
+    title.textContent = ranged ? 'Ranged Enchantments & Immundanity' : 'Enchantments & Immundanity';
     section.appendChild(title);
 
     const state = stateFor(key);
@@ -1073,13 +1116,13 @@
       section.appendChild(row);
     }
 
-    for (const slotId of window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']) {
+    for (const slotId of slotsFor(key)) {
       const row = document.createElement('div');
       row.className = 'loadout-slot';
       const label = document.createElement('div');
       label.className = 'settings-label';
       const ability = window.Combat?.abilities?.get?.(window.Combat?.loadout?.getSlot?.(slotId));
-      label.innerHTML = `<div class="settings-name">${slotId.toUpperCase()} Flourish · ${ability?.label || 'Empty'}</div><div class="settings-desc">${flourishTriggerText(slotId)}</div>`;
+      label.innerHTML = `<div class="settings-name">${slotId === HEADSHOT_SLOT ? 'Headshot Flourish' : `${slotId.toUpperCase()} Flourish · ${ability?.label || 'Empty'}`}</div><div class="settings-desc">${flourishTriggerText(slotId)}</div>`;
       row.append(label, readOnlyValue(state.flourishes?.[slotId],key,slotId));
       section.appendChild(row);
     }
@@ -1094,7 +1137,7 @@
     diagnostics.appendChild(pre);
     section.appendChild(diagnostics);
     pane.appendChild(section);
-    lastUiWeaponKey = key;
+    if (!ranged) lastUiWeaponKey = key;
   }
 
   function renderLoadoutUiIfPresent() {
@@ -1143,7 +1186,7 @@
       const options = (type, slot) => [{ value: '', label: '— None —' }, ...definitionOptions(type).filter(def => !slot || allowsFlourishSlot(def.id, slot)).map(def => ({ value: def.id, label: `${def.displayName} · ${def.alignment}` }))]; // Shares the same authored options as the former player-menu editors.
       return { summary: key, actions: [
         ...Array.from({ length: BASE_LIMIT }, (_, index) => ({ id: 'base', label: `Base ${index + 1}`, args: { key, index }, value: state.base[index] || '', options: options('Base') })),
-        ...(window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']).map(slot => ({ id: 'flourish', label: `${slot.toUpperCase()} Flourish`, args: { key, slot }, value: state.flourishes?.[slot] || '', options: options('Flourish', slot) })),
+        ...slotsFor(key).map(slot => ({ id: 'flourish', label: `${slot.toUpperCase()} Flourish`, args: { key, slot }, value: state.flourishes?.[slot] || '', options: options('Flourish', slot) })),
       ] };
     },
     onAction: (action, args) => {
@@ -1191,6 +1234,7 @@
     finishLivingGustImpact,
     applyPeripheralGust,
     applyRangedSpiritHeal,
+    rangedKey, isRangedKey, itemKeyFor, slotsFor, prepareRangedAttack, applyRangedImpact,
     getCurrentSiccedTarget,
     enforceCompanionTargeting,
     renderLoadoutUI,

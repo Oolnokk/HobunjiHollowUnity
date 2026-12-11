@@ -13,7 +13,7 @@
     "js/ruin-layer-playable.js?v=20261202h2b6daec",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
     "js/ruin-v50-native-floors.js?v=20261206stoneBenchAudit2",
-    "js/ruin-shaft-connector.js?v=20261130wingPitClearance2",
+    "js/ruin-shaft-connector.js?v=20261211hallBounds1",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
     "js/ruin-multifloor-v50-style.js?v=20261130spikeDepthAudit2",

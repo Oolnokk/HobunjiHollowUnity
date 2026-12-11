@@ -186,11 +186,18 @@ function assertClosedPit(mesh, { minX, minZ, size, bottom, top }, label) {
   class Matrix4 { makeTranslation(x, y, z) { this.t = [x, y, z]; return this; } }
   class Plane extends Geometry { constructor(w, h) { super(); this.w = w; this.h = h; this.rx = 0; } rotateX(a) { this.rx += a; return this; } }
   class Box extends Geometry { constructor(w, h, d) { super(); Object.assign(this, { w, h, d }); } }
-  class Instanced extends Mesh { constructor(g, m, n) { super(g, m); this.at = []; this.count = n; } setMatrixAt(i, m) { this.at[i] = m.t.slice(); } }
+  class Instanced extends Mesh { constructor(g, m, n) { super(g, m); this.at = []; this.count = n; this.isInstancedMesh = true; this.instanceMatrix = {}; this.frustumCulled = true; } setMatrixAt(i, m) { this.at[i] = m.t.slice(); } }
   class StoneMaterial extends Material { clone() { return new StoneMaterial(this); } }
   const T = { Group:Node, Mesh, InstancedMesh:Instanced, Matrix4, PlaneGeometry:Plane, BoxGeometry:Box, MeshBasicMaterial:StoneMaterial, FrontSide:0 };
   const tiles = [[10, 5], [10, 6], [11, 6], [12, 6]], parent = new Node();
-  const dispose = Connector.corridorVisual(tiles, T, parent, 0, null);
+  const savedBounds=globalThis.InstancedMeshBounds, savedFaces=globalThis.RuinWallFaces;
+  const tagged=[], primed=[];
+  globalThis.InstancedMeshBounds={
+    tag(mesh, options) { assert.equal(options.track,false); assert.equal(mesh.at.length,mesh.count); tagged.push(mesh); },
+    localSphere(mesh) { assert.equal(mesh.instanceMatrix.needsUpdate,true); primed.push(mesh); return {}; },
+  };
+  const audit={};
+  const dispose = Connector.corridorVisual(tiles, T, parent, 0, null, false, audit);
   const hall = parent.children[0], roof = find(hall, 'ruin-corridor-ceiling'), walls = find(hall, 'ruin-corridor-east-west-walls');
   assert(roof, 'the hall has a ceiling');
   assert.equal(roof.count, tiles.length, 'one ceiling tile per hall cell');
@@ -199,7 +206,29 @@ function assertClosedPit(mesh, { minX, minZ, size, bottom, top }, label) {
   assert.equal(walls.geometry.h, Connector.CORRIDOR_HEIGHT, 'walls reach the ceiling');
   assert(Connector.CORRIDOR_HEIGHT > 2.35, 'the hall clears the V50 arch opening it starts from');
   assert.equal(roof.layers.mask & 2, 0, 'inked stone tile: no generated outline');
+  assert.deepEqual(audit.corridorInstanceBounds,{batches:4,bounded:4,unculled:0});
+  assert.deepEqual(tagged.map(mesh=>mesh.name).sort(),[
+    'ruin-corridor-carved-floor','ruin-corridor-ceiling','ruin-corridor-east-west-walls','ruin-corridor-north-south-walls',
+  ]);
+  assert.deepEqual(primed,tagged,'all populated batches are primed once after matrix writes');
+  assert(tagged.every(mesh=>mesh.frustumCulled),'valid aggregate bounds retain native culling');
   dispose();
+  // Kanthic ceiling is merged geometry, not a prototype instance batch.
+  globalThis.RuinWallFaces=Faces;
+  const kanthicAudit={}, kanthicParent=new Node();
+  const removeKanthic=Connector.corridorVisual(tiles,{...T,BufferGeometry,BufferAttribute},kanthicParent,0,null,true,kanthicAudit);
+  assert.deepEqual(kanthicAudit.corridorInstanceBounds,{batches:3,bounded:3,unculled:0});
+  assert(!find(kanthicParent,'ruin-corridor-ceiling').isInstancedMesh);
+  removeKanthic();
+  // When bounds are unavailable, never let the renderer use a prototype-sized sphere.
+  delete globalThis.InstancedMeshBounds;
+  const fallbackAudit={}, fallbackParent=new Node();
+  const removeFallback=Connector.corridorVisual(tiles,T,fallbackParent,0,null,false,fallbackAudit);
+  assert.deepEqual(fallbackAudit.corridorInstanceBounds,{batches:4,bounded:0,unculled:4});
+  assert(fallbackParent.children[0].children.every(mesh=>mesh.frustumCulled===false));
+  removeFallback();
+  globalThis.InstancedMeshBounds=savedBounds;
+  globalThis.RuinWallFaces=savedFaces;
   // A one-cell hall leaving a three-cell doorway: the doorway's side cells are walled off from the room.
   const room = [], hallTiles = [[5, 9], [5, 8], [5, 7]];
   for (let x = 2; x < 9; x++) for (let z = 10; z < 14; z++) room.push(key2(x, z));
