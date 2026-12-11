@@ -3097,6 +3097,8 @@
         const emitterVisuals = (authoredVfx?.particleEmitters || []).map(record => ({ record, visual: window.AuthoredFurniture.createEmitterVisual(mesh, record) }));
         let vfxT = 0;
         let burstRemaining = 0;
+        let vfxIdleSettled = false; // True once an idle frame has reset every warp and sampled the (constant) idle timeline; idle frames then skip that work.
+        let vfxIdleTimelineState = null; // Idle timeline overrides reused while settled so emitters keep their authored idle values.
         function vfxActive() { return ((isAging && !!job) || job?.kind === 'timed') && (!familyBatch() || jobRemainingHours() > 0) || burstRemaining > 0; }
         function triggerBurst() { if (!isAging) burstRemaining = PROCESS_BURST_S; }
         function jobRemainingHours() {
@@ -3161,12 +3163,18 @@
           const active = vfxActive();
           const timed = job?.kind === 'timed' && (!familyBatch() || jobRemainingHours() > 0);
           const progress = timed ? Math.max(0, Math.min(1, 1 - jobRemainingHours() / Math.max(0.1, Number(job.durationHours) || baseProcessingHours(def.method)))) : 0;
-          const liveTimeline = processTimeline ? { ...processTimeline, substanceColor: timed ? job.substanceColor : processTimeline.substanceColor } : null;
-          const timelineState = liveTimeline ? window.AuthoredFurniture.applyProcessTimeline(mesh, authoredVfx, liveTimeline, progress) : null;
-          for (const warp of authoredVfx.processingWarps || []) {
-            const liveWarp = Object.assign({}, warp, timelineState?.warpOverrides?.get(warp.id));
-            if (active) window.AuthoredFurniture.applyWarp(mesh, liveWarp, vfxT);
-            else window.AuthoredFurniture.resetWarp(mesh, warp);
+          let timelineState;
+          if (!active && !timed && vfxIdleSettled) timelineState = vfxIdleTimelineState; // Nothing can change while idle: skip per-frame Map/object rebuilds and warp resets.
+          else {
+            const liveTimeline = processTimeline ? { ...processTimeline, substanceColor: timed ? job.substanceColor : processTimeline.substanceColor } : null;
+            timelineState = liveTimeline ? window.AuthoredFurniture.applyProcessTimeline(mesh, authoredVfx, liveTimeline, progress) : null;
+            for (const warp of authoredVfx.processingWarps || []) {
+              const liveWarp = Object.assign({}, warp, timelineState?.warpOverrides?.get(warp.id));
+              if (active) window.AuthoredFurniture.applyWarp(mesh, liveWarp, vfxT);
+              else window.AuthoredFurniture.resetWarp(mesh, warp);
+            }
+            vfxIdleSettled = !active && !timed;
+            vfxIdleTimelineState = vfxIdleSettled ? timelineState : null;
           }
           for (const entry of emitterVisuals) entry.visual?.update(dt, active, timelineState?.emitterOverrides?.get(entry.record.id));
           if (timed) {
