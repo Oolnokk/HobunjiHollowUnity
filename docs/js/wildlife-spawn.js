@@ -1400,41 +1400,53 @@
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(x, y, radius)) return { x, y };
     const col = Math.floor(x / tile), row = Math.floor(y / tile);
-    for (let ring = 0; ring <= 3; ring++) {
-      for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-        const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
-        if (deps.canSpawnHerdAt(sx, sy, radius)) return { x: sx, y: sy };
-      }
+    let best = null, bestDistance = Infinity; // Compare actual distances, not the iteration order of square rings.
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
+      const distance = (sx - x) ** 2 + (sy - y) ** 2;
+      if (distance >= bestDistance || !deps.canSpawnHerdAt(sx, sy, radius)) continue;
+      best = {x:sx,y:sy}; bestDistance = distance;
     }
-    return null;
+    return best;
+  }
+
+  // Shared classification for ordinary ground wildlife movement and recovery.
+  // Ignore legitimate plateau caps: their gameplay ground is at the shell height.
+  function isEmbeddedPlateauCenter(zoneId, wx, wy, grid) {
+    if (!deps || !Number.isFinite(wx) || !Number.isFinite(wy)) return false;
+    const x = wx / deps.TILE, z = wy / deps.TILE; // Spatial index coordinates, not pixels.
+    const here = grid?.[Math.floor(z)]?.[Math.floor(x)];
+    if (!here) return false;
+    if (here.incline || here.mapBoundary) return true;
+    const shellY = window.ZonePlateauMesa?.surfaceYAt?.(zoneId, x, z);
+    const groundY = Number.isFinite(shellY) ? deps.worldSurfaceY?.(wx, wy) : null;
+    return Number.isFinite(groundY) && shellY > groundY + 0.08;
+  }
+
+  function isOrdinaryGroundWildlife(c) {
+    return !!c && !c.isBandit && !c.isCompanion && !c.banditCompanion && !c.def?.isFlyingSpecies &&
+      !!(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased);
   }
 
   // Recover only confirmed embedded ordinary ground animals, at the existing
   // two-second wildlife population cadence. No new frame loop or mesh raycasts.
   function recoverEmbeddedGroundWildlife(zoneId) {
-    const mesa = window.ZonePlateauMesa; // Spatially indexed real plateau triangles.
     const grid = window.GridTileAccessors?.getActiveGrid?.();
     if (!deps.canSpawnHerdAt || !grid || zoneId !== deps.getCurrentArea()) return 0;
     let recovered = 0;
     for (const c of deps.hostileObjects) {
-      if (c.areaId !== zoneId || !(c.health > 0) || c.isBandit || c.isCompanion || c.banditCompanion ||
-          !(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased) || c.def?.isFlyingSpecies ||
+      if (c.areaId !== zoneId || !(c.health > 0) || !isOrdinaryGroundWildlife(c) ||
           c._denHidden || c.onBranch || c.onPerch || c._cliffClimb || c._cliffRouteTravel || c._climbLeap ||
           c._grehlrBurrowProtected || c.tzatzulCapturedBy || c.prone || c.dodging || c._enemyDodge ||
-          c._knockbackLedgeFall || c._knockbackLedgeAir || c.knockbackT > 0 ||
-          !['idle','wander','return','herd-sleeping','herd-settling'].includes(c.state) ||
+          c._knockbackLedgeFall || c._knockbackLedgeAir || c.knockbackT > 0 || c._downed || c._deathTransitionStarted ||
           !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-      const x = c.x / deps.TILE, z = c.y / deps.TILE; // Probe the center, not harmless edge overlap of a moving actor.
-      const here = grid[Math.floor(z)]?.[Math.floor(x)];
-      if (!here) continue;
-      const shellY = mesa?.surfaceYAt?.(zoneId, x, z);
-      const groundY = Number.isFinite(shellY) ? deps.worldSurfaceY?.(c.x, c.y) : null;
-      if (!here.incline && !here.mapBoundary && !(Number.isFinite(groundY) && shellY > groundY + 0.08)) continue;
+      if (!isEmbeddedPlateauCenter(zoneId,c.x,c.y,grid)) continue;
+      if (window.Combat?.telegraph?.isBusy?.(c) || window.Combat?.animalAttacks?.isBusy?.(c)) continue; // Let committed attacks finish before repairing a position.
       const position = herdSpawnPosition(c.x, c.y);
       if (!position || (position.x === c.x && position.y === c.y)) continue;
       c.x = position.x; c.y = position.y; c.vx = 0; c.vy = 0;
-      c._travelPath = null; c._cliffEntryPath = null; c._cliffEntryKey = null; c.wanderTarget = null;
+      c._travelPath = null; c._travelPathFailure = null; c._travelStuckT = 0; c._travelWaypointStuckT = 0;
+      c._cliffEntryPath = null; c._cliffEntryKey = null; c.wanderTarget = null;
       c._wildlifeVisualLodJustWoke = true; // Snap the existing rig to the validated landing on its next presentation tick.
       c._collisionRepositionDebug = {active:true,mode:'wildlife-plateau-recovery',atMs:performance.now()};
       window.__farmLog?.(`[wildlife] Recovered ${c.creatureKey} from embedded plateau in ${zoneId}`, 'wildlife');
@@ -2263,10 +2275,10 @@
     if (!deps._isZoneArea(currentArea)) return;
     if (!deps.buildZoneScene(currentArea)) return;
     if (!blizzardShelter) {
-      recoverEmbeddedGroundWildlife(currentArea); // Repair retained actors before admitting new populations.
       ensureCurrentZoneDenPacks();
       ensureCurrentZoneRoamingHerds();
       ensureCurrentZoneNestTrees();
+      recoverEmbeddedGroundWildlife(currentArea); // Same cadence as population, never during storm shelter.
       window.TzatzulFlightRuntime?.ensureZone?.(currentArea); // Cliff birds spawn only where elevated natural ledge geometry exists.
       window.PingdortFlocks?.ensureZone?.(currentArea); // Exactly three birds per fertile nest in Cloud Forest and Eastern Mire.
       window.HoneyfuzzleHives?.ensureCurrentZone(); // Swarms come out of their hive stumps by day (js/honeyfuzzle-hives.js).
@@ -2375,6 +2387,7 @@
     ensureCurrentZoneDenPacks();
     ensureCurrentZoneRoamingHerds();
     ensureCurrentZoneNestTrees();
+    if (!window.TothalBlizzard?.isShelteringFor?.(currentArea)) recoverEmbeddedGroundWildlife(currentArea); // Arrival population also runs in a guest's scoped area.
     window.TzatzulFlightRuntime?.ensureZone?.(currentArea);
     window.PingdortFlocks?.ensureZone?.(currentArea);
     return true;
@@ -2412,6 +2425,8 @@
     updateHostileSpawning,
     prepareArrival: () => { if (_zoneEntryAnimalLogPending === deps.getCurrentArea()) updateHostileSpawning(0,true); }, // Due entry population, no flight simulation or extra clock.
     onZoneEntered,
+    isEmbeddedPlateauCenter,
+    isOrdinaryGroundWildlife,
     resolveGroundSpawnPosition: herdSpawnPosition, // Used by den emergence and exceptional ground recovery, not airborne wildlife.
     updateTothalWildlifeShelter, // Mobile/manual diagnostic and regression hook for the shared return-to-den policy.
     restoreHerdMotherVisuals: c => c?.isHerdMother ? attachRoamingHerdBabiesToMother(c, c.carriedBabyCount) : 0, // Rebuilds either species' babies after streamed visual promotion.
