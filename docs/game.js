@@ -7892,16 +7892,16 @@
           // inside it overnight (js/honeyfuzzle-hives.js) — hive-controlled
           // frames skip the generic wildlife AI entirely.
           if (c.hiveKey && window.HoneyfuzzleHives?.control(c, dt)) continue;
-          // Tucked inside its den for the off-shift/overnight branch below
-          // (see the denKey settle branch) — frozen and invisible rather
-          // than idling in the open, so no AI/vocalization/stamina tick
-          // runs for it until its shift or the day resumes, at which point
-          // it steps back out from exactly the mouth tile it went in at.
-          if (c._denHidden) {
+          if (c._denHidden) { // Ground wildlife must emerge onto valid terrain, not a solid den mouth.
             const stillOff = c.denKey && (window.Music?.isNightTime() || window.HobunjiCloudForestWildlife?.isPackOffShift?.(c));
             if (stillOff) continue;
-            c._denHidden = false;
-            if (c.avatarRef?.group) c.avatarRef.group.visible = true;
+            if (_isZoneArea(currentArea) && !c.isBandit && !c.def?.isFlyingSpecies) {
+              if (performance.now() < (c._denExitRetryAt || 0)) continue; // Retry an obstructed doorway at most once a second.
+              const position = window.WildlifeSpawn?.resolveGroundSpawnPosition?.(c.x, c.y);
+              if (!position) { c._denExitRetryAt = performance.now() + 1000; continue; }
+              c.x = position.x; c.y = position.y; c._wildlifeVisualLodJustWoke = true;
+            }
+            c._denHidden = false; if (c.avatarRef?.group) c.avatarRef.group.visible = true;
           }
           const initialDistanceTiles = Math.hypot(player.x - c.x, player.y - c.y) / TILE; // Wakes a far creature immediately when the player crosses the nearer LOD boundary.
           const initiallyLodSleeping = updateWildlifeVisualLod(c, initialDistanceTiles) && !simulationKeptAwakeByOtherPlayer(c); // Selects full-rate or accumulated coarse simulation for this frame.
@@ -8421,7 +8421,7 @@
               moving = travelCreatureToward(c, sleepX, sleepY, def.moveSpeed, entityDt);
               if (moving) aimAngle = creatureTravelAim(c);
             } else {
-              c.x = sleepX; c.y = sleepY; c.vx = 0; c.vy = 0;
+              if (c.state !== 'herd-sleeping' && canOccupyCreatureGround(sleepX, sleepY, TILE * 0.45)) { c.x = sleepX; c.y = sleepY; } c.vx = 0; c.vy = 0; // Never snap into an obstructed sleep slot.
               c.state = 'herd-sleeping';
               c._animalSleeping = true; // AnimalSleepPresentation closes eyes, picks run2, and preserves ground contact at render time.
               c.scaleY = 0.5; // Legacy authored sleep pose normalized to the shared 0.75 visible scale by AnimalSleepPresentation.
