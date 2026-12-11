@@ -208,7 +208,10 @@
 
   function getCavernEntrance(scene) {
     const source = scene ? cavernSources.get(scene) : null; // Weak scene ownership; an individually detached mesh no longer emits.
-    return source && rootOf(source.mesh) === scene ? source : null;
+    if (!source) return null;
+    if (rootOf(source.mesh) === scene) return source;
+    cavernSources.delete(scene); // Drop the detached mote and its disposed materials.
+    return null;
   }
 
   function registerCavernEntrance(scene, mesh, radiusTiles, paneGlowRadius, tintTargets = []) {
