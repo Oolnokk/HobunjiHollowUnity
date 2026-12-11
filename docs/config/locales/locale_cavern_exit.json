@@ -25,8 +25,8 @@
       "rot": 0,
       "visual": {
         "surface": "cliff",
-        "scaleX": 1.8,
-        "scaleY": 1.25,
+        "scaleX": 2.4,
+        "scaleY": 2,
         "scaleZ": 1.8,
         "sink": 0.08
       }

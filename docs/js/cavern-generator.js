@@ -214,7 +214,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261210he67d3c8'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261210caveFacadeAudit4'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -416,7 +416,7 @@
       }, (nestCandidates.length ? nestCandidates : floor)[0]); // Used to keep the den objective in the retained entrance component if malformed sculpt output ever isolates its original nest.
     }
 
-    const shell = { positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }; // Shared sculpted shell; only outdoor caves need appended mouth returns.
+    const shell = { positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }; // Shared sculpted shell; only outdoor caves need aperture metadata.
     const floorResult = {
       floor, cols, rows, outerRimTiles,
       exitCol, exitRow,
