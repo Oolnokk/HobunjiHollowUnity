@@ -162,5 +162,32 @@ const current = read('docs/js/town-mine.js');
       assert.equal(data.mineGenerationIssues.length, counts.includes(8) ? 0 : 1);
     } else assert.equal(warnings.length, 0, 'good caves require no recovery logging');
   }
+  // Kanthium and Hronium use the same bounded recovery without the flock planner.
+  for (const [tradition, floor, field, minimum, label] of [
+    ['kanthic', 85, 'plasmPatches', 3, 'plasm patches'],
+    ['hronal', 75, 'lavaTiles', 6, 'lava tiles'],
+  ]) {
+    for (const counts of [[0, minimum], [minimum], [0, minimum - 1, 1]]) {
+      let calls = 0; // Candidate hazard plans supplied to the production selection loop.
+      const logs = [];
+      const mine = loadMine(current, roomy, [12, 12], rngValues, {
+        window: {
+          UndergroundEnvironment: { mineTraditionForFloor: () => tradition },
+          MinePlanarEnvironment: { plan() {
+            const count = counts[calls++];
+            return { tradition, [field]: Array.from({ length: count }, (_, i) =>
+              tradition === 'kanthic' ? [[2 + i, 2, 0]] : { col: 2 + i, row: 2 }) };
+          } },
+          __farmLog: message => logs.push(message),
+        },
+      });
+      const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floor), { seed: 'planar-recovery' });
+      assert.equal(calls, counts.length);
+      assert.equal(data.planarEnvironment[field].length, Math.max(...counts));
+      assert.equal(data.mineGenerationAttempt, counts.indexOf(Math.max(...counts)) + 1);
+      assert.equal(data.mineGenerationIssues.length, counts.includes(minimum) ? 0 : 1);
+      if (!counts[0]) assert(logs.some(line => line.includes(label + ' 0/' + minimum)));
+    }
+  }
   console.log('town mine cramped enemy tiles: ok');
 })().catch(error => { console.error(error); process.exit(1); });

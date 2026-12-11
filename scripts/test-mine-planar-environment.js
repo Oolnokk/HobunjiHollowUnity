@@ -148,6 +148,11 @@ async function floorData(floor) {
   for (const patch of plasm.plasmPatches) assert(patch.length >= 1 && patch.length <= 12, 'puddle sizes stay irregular but bounded');
   assert(read('docs/js/dev-random-ruin-lich-themes.js').includes('const plasmHeightFactor = PS.plasmHeightFactor;'), 'ruin plasm shares the curved shoulder');
 
+  // Replay the actual CI failure in addition to the random seed above.
+  const replay = await mine.synthesizeFloorMapData(mine.mapIdForFloor(85), { seed: 'planar-regression-1796956070715-1501646881-85' });
+  assert(replay.planarEnvironment.plasmPatches.length >= 3, `previously failing Kanthium seed recovered (${replay.mineGenerationSeed})`);
+  assert(MPE.hazardKeepsFloorTraversable(new Set(replay.floor.map(([c, r]) => keyOf(c, r))), MPE.hazardKeys(replay.planarEnvironment), [replay.exitCol, replay.exitRow], MPE.maxJumpableGapTiles()));
+
   // ── Runtime: build, hazards, dispose ────────────────────────────────────
   const player = { x: 0, y: 0, health: 100 };
   const afflictions = [], damage = [];
