@@ -402,11 +402,6 @@
       window.__farmLog?.(`[mine-generation] ${seed}: ${issues.join('; ')}`, 'warn');
     }
     const data = chosen.data; // Only the accepted layout may mutate persistent camp or BGM state.
-    const surface = window.CavernGenerator.floorSurfaceMap?.(data.floor, data.mesh); // Sample only the accepted carve; the grid, walkable mesh and physical burdens share these heights.
-    if (surface) {
-      data.floorSurfaceByTile = surface.byTile;
-      data.floorSurfaceY = surface.median;
-    }
     if (data.mineGenerationIssues.length) window.__farmLog?.(`[mine-generation] exhausted ${maxAttempts} attempts for ${visitSeed}; selected ${data.mineGenerationSeed}: ${data.mineGenerationIssues.join('; ')}`, 'warn', 'mine');
     else if (data.mineGenerationAttempt > 1) window.__farmLog?.(`[mine-generation] recovered ${visitSeed} on attempt ${data.mineGenerationAttempt} (${data.mineGenerationSeed})`, 'info', 'mine');
     window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, chosen.safePlacementFloor);
@@ -452,6 +447,7 @@
   function buildFloorAttempt(mapId, floorNumber, config, visitSeed) {
     const chamberFootprint = isBoundaryFloor(floorNumber) ? window.MineKeystoneChamber?.footprint?.() : null; // Floors 10..90 reserve the keystone chamber before sculpting.
     const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, exteriorMouth: false, ...caveHeightOptionsForFloor(floorNumber), ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
+    const surface = window.CavernGenerator.floorSurfaceMap?.(generated.floor, generated.mesh); // One indexed sample per candidate, shared by placement, flight clearance and the accepted scene.
     const rng = seededRng(`${visitSeed}_content`);
     const tier = tierForFloor(floorNumber); // Used to select ore identity and enemy progression in ten-floor bands.
     const excluded = new Set(generated.exitTiles.map(([col, row]) => `${col},${row}`)); // Used to keep the entrance clear of rocks and enemies.
@@ -463,14 +459,14 @@
     // everything already reserved (exit, campfire, chamber). Hazard and icicle
     // tiles then leave the rock and enemy pools.
     const planarEnvironment = window.MinePlanarEnvironment?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
-      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_planar`) }) || null;
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, floorSurface: surface, rng: seededRng(`${visitSeed}_planar`) }) || null;
     for (const tile of planarEnvironment?.lavaTiles || []) excluded.add(`${tile.col},${tile.row}`);
     for (const spike of planarEnvironment?.icicles || []) excluded.add(`${spike.col},${spike.row}`);
     for (const [col, row] of (planarEnvironment?.plasmPatches || []).flat()) excluded.add(`${col},${row}`);
     const encounter = encounterPlan(floorNumber, rng); // Humanoid kinds + Skeeri count for this visit.
     // Skeeri roosts, flight clearance and (natural floors) the brood nest are computed once here.
     const skeeriFlock = encounter.skeeri > 0 ? window.MineSkeeriFlock?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
-      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed,
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, floorSurface: surface, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed,
       count: encounter.skeeri, tradition: encounter.tradition || 'natural', genotypes: encounter.tradition ? 3 : 1, nest: !encounter.tradition }) || null : null;
     if (encounter.skeeri > 0 && !skeeriFlock?.birds?.length) { // No roost fits this cave: those Skeeri become humanoids.
       encounter.kinds.push(...Array.from({ length: encounter.skeeri }, () => encounter.tradition ? 'mao-ao-skeleton' : 'ghoul'));
@@ -512,6 +508,8 @@
       cols: generated.cols,
       rows: generated.rows,
       floor: generated.floor,
+      floorSurfaceByTile: surface?.byTile,
+      floorSurfaceY: surface?.median,
       colliders: keystoneChamber ? keystoneChamber.colliders : [], // Door span, terminal and pillars.
       furniture: keystoneChamber ? keystoneChamber.furniture : [],
       mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
@@ -829,6 +827,8 @@
     const sceneInfo = floor ? deps?.buildingScenes?.get?.(area) : null; // Used to expose placement-clearance counts without requiring desktop developer tools.
     const descentProgress = floor ? window.TownMineDescent?.debugStatus?.(area) ?? null : null; // Used to expose this floor's cumulative next-rock odds in existing mobile-friendly diagnostics.
     const snapshot = { area, floor, tier: floor ? tierForFloor(floor) : null, isMine: !!floor, safeRoom: area === SAFE_ROOM_ID, placementSafeTiles: sceneInfo?.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: sceneInfo?.disconnectedFloorTilesRemoved ?? null, enemyPlan: sceneInfo?.mineEnemySpawns?.map(spawn => ({ kind: spawn.kind, spear: !!spawn.rangedWeaponKey, witchType: spawn.witchType })), witches: window.GhoulWyrmWitches?.debugSnapshot?.(), discoveredOreKeys: [...progression.discoveredOreKeys], descentChance: { rock: descentChance('rock'), enemy: descentChance('enemy'), rubble: descentChance('rubble') }, descentProgress };
+    const heights = (sceneInfo?.grid || []).flatMap(row => row.filter(tile => Number.isFinite(tile?.surfaceY)).map(tile => tile.surfaceY)); // On-demand mobile diagnostics, never a frame-loop scan.
+    snapshot.floorGrounding = heights.length ? { tiles: heights.length, minY: Math.min(...heights), maxY: Math.max(...heights) } : null;
     window.__farmLog?.(`[town-mine] ${JSON.stringify(snapshot)}`, 'info', 'mine');
     return snapshot;
   }
