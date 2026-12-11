@@ -3,7 +3,7 @@
 'use strict';
 self.window=self;
 self.__hobunjiPixelWorker=true;
-importScripts('color-fill.js?v=20261206h8727c70','sprite-recolor.js?v=20261210sw01d1','fish-catalog.js?v=20261210sw01d1');
+importScripts('color-fill.js?v=20261211hd4123d6','sprite-recolor.js?v=20261210sw01d1','fish-catalog.js?v=20261210sw01d1');
 self.onmessage=async event=>{
   const {id,kind,args,buffer,bitmap,width,height}=event.data;
   try{

@@ -58,6 +58,8 @@ const BROWSER = new Set([
   'test-ice-stalagmite-coverage-browser.js', // Needs three@0.128.0 + Chromium; runs in smoke-surface-foliage-semantic.yml.
   'test-pants-portrait-depth-browser.js', // Needs three + Chromium; runs in regression-suite.yml's browser steps.
   'test-clothing-fit-runtime-browser.js', // Needs a served game + Chromium; runs in regression-suite.yml's browser steps.
+  'test-portrait-silhouette-browser.js', // Real Chromium canvas pixels: the rear-face silhouette composite equals the old per-pixel loop; run locally: node scripts/test-portrait-silhouette-browser.js.
+  'test-gpu-color-fill-browser.js', // Real WebGL2 pixels (software GL opt-in) for the GPU shade fill against ColorFill on the production animal sprites; run locally: node scripts/test-gpu-color-fill-browser.js. The Node-side half, test-gpu-color-fill.js, is in the fast suite.
   'test-render-pass-budget-browser.js', // Needs a served game + Chromium; caps native renders/draws/triangles/nodes per frame (regression-suite.yml, render_budget).
 ]);
 
