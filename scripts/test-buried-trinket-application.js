@@ -37,7 +37,7 @@ const effects = [
   ['wanderersAnklet', 'staminaRegen', 1.25, 1],
   ['herbalistsPendant', 'healthRegen', 1.40, 1],
   ['rangersBeads', 'rangedDamage', 1.30, 2],
-  ['brawlersRing', 'outgoingFootingDamage', 1.30, 2],
+  ['brawlersRing', 'outgoingFootingDamage', 1.30, 3],
   ['guardiansBrooch', 'maxHealth', 1.20, 2],
   ['duelistsSignet', 'outgoingHealthDamage', 1.30, 3],
   ['wardensAmulet', 'maxFooting', 1.60, 3],

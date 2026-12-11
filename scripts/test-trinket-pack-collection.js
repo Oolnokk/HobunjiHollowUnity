@@ -12,7 +12,7 @@ window.GearMemberTransaction.init({inventory:bag,getGearInventory:()=>gear,captu
 t.bindInventory({inventory:bag,ITEM_DEFS:defs,inventoryItems:items});
 assert.equal(t.capacity(),8);
 assert.equal(t.maximumCapacity(),11);
-for (const [id,cap] of [['wanderersAnklet',11],['glassFang',5],['iconNaoung',3],['harlyaoWarCrown',2]]) assert.equal(t.collectionLimit(id),cap);
+for (const [id,cap] of [['wanderersAnklet',11],['glassFang',5],['iconNaoung',3],['harlyaoWarCrown',2],['brawlersRing',3],['fightersBelt',5],['harlyaoTirelessBead',3],['harlyaoBloodPact',5]]) assert.equal(t.collectionLimit(id),cap);
 const id = 'glassFang', key = 'trinket_'+id;
 assert.equal(defs[key].trinketId,id);
 const bundle = {[key]:7,gold:1};
@@ -42,6 +42,14 @@ saveOK=true;
 assert.equal(t.registerFromPack('wanderersAnklet').ok,true);
 assert.equal(bag.trinket_wanderersAnklet,undefined);
 assert.equal(t.usedAttunement(),0);
+// A price increase preserves copies registered under the former cheaper cost.
+for (let i=0;i<4;i++) gear.trinkets.push({uid:'legacy-brawler-'+i,id:'brawlersRing'});
+assert.equal(t.collectionStatus('brawlersRing').over,1);
+bag.trinket_brawlersRing=1;
+assert.equal(t.registerFromPack('brawlersRing').reason,'collection-full');
+assert.equal(bag.trinket_brawlersRing,1);
+assert.equal(gear.trinkets.filter(entry=>entry.id==='brawlersRing').length,4);
+assert.equal(defs.trinket_harlyaoWarCrown.desc,t.DEFINITIONS.harlyaoWarCrown.description,'Pack uses the numeric description');
 // A future capacity reduction never deletes legacy collection copies or permits extra registration.
 window.LichHeartSystem = { HEARTS: {}, count: () => 0 };
 assert.equal(t.maximumCapacity(),8);
