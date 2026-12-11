@@ -65,7 +65,7 @@
 
   function currentOutdoorLighting() {
     const base = window.HobunjiSkyDome?.getLightingState?.() || window.WeatherFX?.getLightingState?.() || { r: 255, g: 255, b: 255, a: 0 }; // Same authority used by the game's shared day/night overlay.
-    const lunarAddition = finite(window.CloudForestFog?.getDebugState?.()?.lunarDarknessAddition, 0); // Mirrors the full-day overlay's additional new-moon darkness without duplicating lunar math.
+    const lunarAddition = finite(window.CloudForestFog?.getLunarDarknessAddition ? window.CloudForestFog.getLunarDarknessAddition() : window.CloudForestFog?.getDebugState?.()?.lunarDarknessAddition, 0); // Mirrors the full-day overlay's additional new-moon darkness without duplicating lunar math.
     lastOutdoorState = {
       r: Math.max(0, Math.min(255, finite(base.r, 255))),
       g: Math.max(0, Math.min(255, finite(base.g, 255))),

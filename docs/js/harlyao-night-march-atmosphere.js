@@ -52,7 +52,7 @@
   }
 
   function lanternTuning() {
-    const live = window.CloudForestFog?.getDebugState?.()?.tuning?.lantern;
+    const live = window.CloudForestFog?.getLanternTuning ? window.CloudForestFog.getLanternTuning() : window.CloudForestFog?.getDebugState?.()?.tuning?.lantern;
     const base = live ? { ...FALLBACK_LANTERN, ...live } : { ...FALLBACK_LANTERN };
     const radiusMul = terrorLanternRadiusMultiplier();
     base.radiusTiles *= radiusMul;
@@ -184,7 +184,7 @@
   function currentOutdoorLighting() {
     const base = window.HobunjiSkyDome?.getLightingState?.() || window.WeatherFX?.getLightingState?.();
     if (!base || !Number.isFinite(Number(base.a))) return null;
-    const lunarAddition = Number(window.CloudForestFog?.getDebugState?.()?.lunarDarknessAddition) || 0;
+    const lunarAddition = Number(window.CloudForestFog?.getLunarDarknessAddition ? window.CloudForestFog.getLunarDarknessAddition() : window.CloudForestFog?.getDebugState?.()?.lunarDarknessAddition) || 0;
     return {
       r: Number(base.r) || 0,
       g: Number(base.g) || 0,

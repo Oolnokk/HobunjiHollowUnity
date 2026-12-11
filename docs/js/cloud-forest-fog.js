@@ -2322,6 +2322,9 @@
     // call sets group.visible from isCloudForestArea() itself.
     setEnabled: (enabled) => { if (!enabled && group) { group.visible = false; syncUndergroundFog(null); } },
     isActive: () => !!(group?.visible && attachedScene),
+    // Cheap per-frame accessors: callers that only need these two values must not build the full getDebugState() snapshot every frame.
+    getLunarDarknessAddition: () => currentLunarDarknessAddition(),
+    getLanternTuning: () => tuning.lantern,
     getDebugState: () => {
       const debugScene = skyPolicyDeps?.getActiveScene?.(); // Used below to expose the actual runtime player-lantern light state for mobile QA.
       const debugArea = skyPolicyDeps?.getCurrentArea?.() ?? deps?.getCurrentArea?.() ?? null; // Falls back to fog's own injected area if RainPlanes has not initialized its sky-policy hook.
@@ -2360,7 +2363,7 @@
         undergroundDarknessOverlayAlpha: enclosedDarknessOverlayAlpha(debugArea),
         undergroundFogLighting: { ...undergroundLightingForArea(debugArea) }, // Mobile Pixel Probe distinguishes the more legible Tzatzul nest fog from ordinary den darkness.
         lastInteriorDarknessDraw: lastInteriorDarknessDraw ? { ...lastInteriorDarknessDraw } : null, // Mobile QA shows whether a base mask was drawn for the active farmhouse.
-        playerLanternVisible: !!debugScene?.getObjectByName?.('mine_player_torch')?.visible,
+        playerLanternVisible: !!namedInScene(debugScene, 'mine_player_torch')?.visible, // Cached lookup: getDebugState is polled per frame by lighting consumers.
         outdoorLanternActivation: currentOutdoorLanternActivation(),
         outdoorLightVisibility: { ...outdoorLightStats, marginTiles: OUTDOOR_LIGHT_VISIBILITY_MARGIN_TILES, fadeTiles: OUTDOOR_LIGHT_FADE_TILES }, // Pixel Probe exposes how many wilderness lights were actually suppressed.
         outdoorWeatherTintRetention: currentOutdoorWeatherTintState()?.alpha ?? 0,
