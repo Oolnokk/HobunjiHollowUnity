@@ -11,6 +11,13 @@ assert(!intro.targetWorld);
 assert(meeting.stages.findIndex(s=>s.id==='meeting_hunundi_rise')<meeting.stages.findIndex(s=>s.id==='meeting_hark_intro'));
 assert(meeting.stages.findIndex(s=>s.id==='meeting_hunundi_reseat')>meeting.stages.findIndex(s=>s.id==='meeting_hark_sit'));
 assert.equal(meeting.furnitureTransforms[0].transform.rotationDeg.y,-90);
+const doorStages = meeting.stages.filter(s=>s.doorId==='door_11_5');
+assert.equal(doorStages.map(s=>s.doorState).join(','),'open,closed,open,closed');
+assert.equal(meeting.furnitureTransforms.find(s=>s.doorId==='door_11_5').doorState,'closed');
+assert(meeting.stages.indexOf(doorStages[0]) < meeting.stages.findIndex(s=>s.id==='meeting_hark_enter'));
+assert(meeting.stages.indexOf(doorStages[1]) > meeting.stages.findIndex(s=>s.id==='meeting_hark_to_seat'));
+assert(meeting.stages.indexOf(doorStages[2]) < meeting.stages.findIndex(s=>s.id==='meeting_hark_leave'));
+assert(meeting.stages.indexOf(doorStages[3]) > meeting.stages.findIndex(s=>s.id==='meeting_hark_hide'));
 assert.equal(meeting.stages.find(s=>s.id==='meeting_hunundi_no_leader').cameraMode,'pov');
 assert(story.window.OpeningStoryCutscene.buildRescueScene(new Map(),{}).randomCreatureDialogueAngles===true);
 for(const stage of meeting.stages.filter(s=>s.speakerId==='harkharash'))assert.equal(stage.cameraMode,'npcRelative');
@@ -29,6 +36,8 @@ const payloadContext={state:{project,mapMeta:{loaded:true,kind:'interior',id:mee
 const payloadStart=editor.indexOf('  function buildPreviewPayload()'),payloadEnd=editor.indexOf('  function previewInGame()',payloadStart);
 vm.runInNewContext(editor.slice(payloadStart,payloadEnd)+'\nresult=buildPreviewPayload();',payloadContext);
 assert.equal(payloadContext.result.payload.furnitureTransforms[0].furnitureId,'f_tbhunundi_chair');
+assert.equal(payloadContext.result.payload.stages.find(s=>s.id==='meeting_office_door_open').doorState,'open');
+assert.equal(payloadContext.result.payload.stages.find(s=>s.id==='meeting_office_door_open').doorId,'door_11_5');
 assert.equal(payloadContext.result.payload.actors.find(a=>a.id==='hunundi').seatTarget.furnitureId,'f_tbhunundi_chair');
 assert.equal(payloadContext.result.payload.stages.find(s=>s.id==='meeting_hark_to_seat').targetWorld.c,9);
 // Minimal deterministic Three-compatible math exercises the production interpolation/seat logic.
@@ -51,6 +60,16 @@ playback.update(.5);assert.equal(chair.position.x,12.5); // Repeated transforms 
 playback.update(.5);assert.equal(chair.position.x,13.5);
 assert.equal(playback.seat('chair',{x:11.5,y:.234,z:8.5,facingRad:0}).x,13.5);
 assert.equal(playback.set({furnitureId:'missing',duration:1}),false);
+const doorNode={userData:{cutsceneDoorId:'door_11_5'}};
+const commands=[]; let acquired=0, released=0;
+furniture.window.InteriorDoorTiles={acquireCutsceneDoor(node){assert.equal(node,doorNode);acquired++;return {set(open,duration){commands.push([open,duration]);return true;},release(){released++;}};}};
+const doorPlayback=furniture.window.CutsceneFurnitureRuntime.create({traverse:f=>f(doorNode)});
+assert(doorPlayback.set({doorId:'door_11_5',doorState:'open',duration:.55}));
+assert(doorPlayback.set({doorId:'door_11_5',doorState:'closed',duration:0}));
+assert.equal(acquired,1);
+assert.deepEqual(commands,[[true,.55],[false,0]]);
+assert.equal(doorPlayback.set({doorId:'door_11_5',doorState:'invalid'}),false);
+doorPlayback.restore();doorPlayback.restore();assert.equal(released,1);
 playback.restore();assert.equal(chair.position.x,11.5);assert.equal(chair.rotation.y,0);
 // Real actor tick uses wall time for smooth pose transitions, neck gaze and held-equipment updates.
 const actor={kind:'npc',root:{position:new V()},walker:{avatarHeight:1,neckJoint:{},applyFacingDeadzone(){}}},speaker={kind:'npc',root:{position:new V(2,0,1)},walker:{avatarHeight:1}};
