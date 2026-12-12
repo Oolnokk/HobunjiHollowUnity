@@ -162,4 +162,50 @@ const tletingan = JSON.parse(fs.readFileSync('docs/config/species/tletingan.json
 assert.strictEqual(tletingan.male.armLength, 0.612, 'anatomical arm length must remain intact');
 assert.strictEqual(tletingan.female.armLength, 0.603, 'anatomical arm length must remain intact');
 
+
+// Execute the real orbit helper at every cardinal heading, with positive/negative elevation
+// and a legitimate world-zero pivot (not the deliberately nonzero player fallback).
+{
+  const orbitSource = game.slice(game.indexOf('      function orbitScaledRangedToolPointTowardReticle('), game.indexOf('      window.HobunjiAttackArmReachDebug'));
+  const orbit = vm.runInNewContext(orbitSource + '\n orbitScaledRangedToolPointTowardReticle;', {
+    scaleToolWorldPointAroundPlayerCentroid() {},
+    _toolPoseCentroidDebug: { finalWorld: {} },
+    THREE: { MathUtils: { radToDeg: n => n * 180 / Math.PI } },
+    playerMesh: { position: { x: 9, y: 9, z: 9 } },
+  });
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    for (const pitch of [-Math.PI / 6, 0, Math.PI / 6]) {
+      const point = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw), set(x,y,z) { Object.assign(this,{x,y,z}); } };
+      orbit(point, { yawRad: yaw, pitchRad: pitch, pivotX: 0, pivotY: 0, pivotZ: 0 }, yaw);
+      assert(Math.abs(point.y - Math.sin(pitch)) < 1e-10, 'reticle elevation must raise/lower a forward weapon point at every heading');
+      assert(Math.abs(Math.hypot(point.x, point.y, point.z) - 1) < 1e-10, 'aim orbit preserves radius');
+    }
+  }
+}
+// Both reloadable bow definitions opt in; their authored ready and empty
+// stances remain distinct, and NPC recovery uses the opposite endpoint.
+{
+  const start = ranged.indexOf('  const POSE_CHANNELS =');
+  const end = ranged.indexOf('  function playerActionLabel(', start);
+  const source = ranged.slice(start, end);
+  const sample = vm.runInNewContext(source + '\n poseAtAction;', {
+    poseForAction: (def, kind) => kind === 'load' ? def.loadPose : def.firePose,
+    fireReleaseFrac: () => 0.08, fireWindupFrac: () => 0.05,
+  });
+  const neutral = { x: 0.23, y: 0.08, z: 0.14, pitch: 16, yaw: 65, roll: 11, bodyYaw: -52 };
+  const empty = { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, roll: 0, bodyYaw: 0 };
+  const def = { switchReadyOnRecovery: true, fireSequence: 'attack', reloadSequence: 'attack',
+    fireHoldFrac: 0.17, reloadHoldFrac: 0.692, firePose: { neutral, windup: neutral, strike: neutral },
+    loadPose: { neutral: empty, windup: empty, strike: empty } };
+  for (const [kind, from, to] of [['fire', neutral, empty], ['load', empty, neutral]]) {
+    for (const key of Object.keys(from)) {
+      assert(Math.abs(sample(def, kind, 0)[key] - from[key]) < 1e-10);
+      assert(Math.abs(sample(def, kind, 1)[key] - to[key]) < 1e-10);
+    }
+  }
+  assert.equal(sample({ ...def, switchReadyOnRecovery: false }, 'fire', 1).yaw, neutral.yaw, 'other ranged archetypes retain their own recovery');
+  assert.match(ranged, /returnNeutral: poseForAction\(def, kind === 'load' \? 'fire' : 'load'\)\?\.neutral/);
+  assert.match(game, /readyTransition === 'fire' \? 1 - recovery : readyTransition === 'load' \? recovery/);
+}
+
 console.log('species/gender authored pose orbit scaling regression: ok');
