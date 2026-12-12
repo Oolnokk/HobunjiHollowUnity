@@ -940,7 +940,7 @@
     if (!zi || !zoneData?.mesas?.length) return;
     const oldMeshes = deps._zoneMesaMeshGroups.get(mapId);
     disposeMesaBatches(mapId);
-    if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); }
+    if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); window.TerrainRenderChunks?.releaseBakedMaterials?.(mesh); } // Each baked mesa owns a jigsaw material clone and map; dropping the mesh alone leaked both.
     const activity=window.GameplayHitchRecorder?.beginActivity?.('terrain: physical mesa and cliff rebuild');
     const perf=window.PerfProfiler?.begin('terrain: physical mesa and cliff rebuild');
     try { deps._zoneMesaMeshGroups.set(mapId, buildZoneMesaMeshes(zi.scene, mapId, zoneData.mesas, zi.grid)); }

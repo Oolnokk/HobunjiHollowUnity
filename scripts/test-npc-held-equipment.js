@@ -110,13 +110,15 @@ class TestVector3 {
 }
 class TestQuaternion {
   constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }
+  set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }
+  normalize() { return this; }
   setFromEuler() { return this; }
   copy(other) { this.x = other.x; this.y = other.y; this.z = other.z; this.w = other.w; return this; }
   clone() { return new TestQuaternion(this.x, this.y, this.z, this.w); }
   multiply() { return this; }
   invert() { return this; }
 }
-class TestEuler { constructor(x = 0, y = 0, z = 0, order = 'XYZ') { this.x = x; this.y = y; this.z = z; this.order = order; } }
+class TestEuler { constructor(x = 0, y = 0, z = 0, order = 'XYZ') { this.set(x, y, z, order); } set(x, y, z, order = this.order) { this.x = x; this.y = y; this.z = z; this.order = order; return this; } }
 class TestGroup {
   constructor() {
     this.children = [];

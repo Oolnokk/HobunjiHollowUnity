@@ -1267,7 +1267,9 @@
   }
 
   window.RuinSites = Object.freeze({
-    init, registerWorkspace, sourceCensus, expandLocaleDefs, buildZoneMeshes, objectAt, completeActiveRuin, onRuinLeft, relocatedReturnAnchor,
+    init, registerWorkspace, sourceCensus, expandLocaleDefs, buildZoneMeshes, objectAt,
+    releaseZone: mapId => { const zoneId = String(mapId || ''); buildSerials.set(zoneId, (buildSerials.get(zoneId) || 0) + 1); return rendered.delete(zoneId); }, // Zone eviction: the old ruin group and its meshes must not outlive their scene; the next entry rebuilds them.
+ completeActiveRuin, onRuinLeft, relocatedReturnAnchor,
     openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
     authoredBuriedSites,authoredDigSpots,buriedReservations,knownBuriedReservations,authoredDigCheck,updateStoneSensing,stoneTargets,
     storyVaultSite, storyVaultDigCheck, refreshStoryVault,

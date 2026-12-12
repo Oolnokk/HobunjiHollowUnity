@@ -324,7 +324,10 @@
   <script src="js/item-processing.js?v=20261210trinketPackAudit3"></script>
   <script src="js/inventory-wheel-list.js?v=20261125deepHotpaths1"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <!-- Non-blocking: a plain rel="stylesheet" here holds back every script below it until the third-party host answers, so a slow or
+       blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <script src="debug.js?v=20261211h7d1f845"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
@@ -357,7 +360,7 @@
   <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261124hatOverflow3"></script>
-  <script src="js/png-plane-avatar.js?v=20261211h1c277c3"></script>
+  <script src="js/png-plane-avatar.js?v=20261212hdc8defa"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261115shoulders3"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -375,7 +378,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261202rigGaze1"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261210h1d40348"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261212h0d46df9"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261208lazyNpc4"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -393,7 +396,7 @@
   <!-- In-game pants garment: skinned onto the procedural legs (rig data in config/pants-rigs.js, maths in js/pants-rig-core.js) -->
   <script src="config/pants-rigs.js?v=20261015h74422e2"></script>
   <script src="js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
-  <script src="js/pants-garment-renderer.js?v=20261205h9d9d060"></script>
+  <script src="js/pants-garment-renderer.js?v=20261211h4f521e4"></script>
   <!-- Keeps the feet's outline/material-ID passes on the same matrix as their visible
        draw when PlayerBodyTransformComposer is composing a render-time body delta
        (mirrors procedural-hand-outline-parity.js's fix for the same class of bug). -->
@@ -536,7 +539,7 @@
   <script src="config/portrait-mouth-points.js?v=20261025mouth1"></script>
   <script src="js/combat/shared-attack-pose.js?v=20261210hf81a33d"></script>
   <script src="config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script> <!-- Authoritative multi-sprite weapon recipes shared with Tool Hub. -->
-  <script src="js/weapon-layer-effects.js?v=20261128h2e1628d"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
+  <script src="js/weapon-layer-effects.js?v=20261211he3d9514"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
   <script src="js/weapon-sprite-assemblies.js?v=20261205he61184a"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
@@ -941,7 +944,7 @@
   <script src="js/weather-wind.js?v=20261119katabaticWind2Tothal1127"></script> <!-- Authoritative per-zone wind strength shared by fog, foliage and BGS. -->
   <script src="js/emissive-light-orbs.js?v=20261128kanthicAudit5"></script> <!-- Blizzard-style glow circles above darkness/fog for emissive fake lights (mask eyes). -->
   <!-- Load after WeatherFX exists, but before game.js calls WeatherFX.init(), so daylight windows always capture the real overlay dependencies. -->
-  <script src="js/daylight-window-runtime.js?v=20261210denMoteAudit2"></script>
+  <script src="js/daylight-window-runtime.js?v=20261212ha92ee36"></script>
   <!-- Farmhouse windows mirror one ordinary inventory-owned wall object across the exterior/interior 2x coordinate systems and expose their silhouettes to both wall builders. -->
   <script src="js/house-window-linkage.js?v=20261101interiorfixture1"></script>
   <script src="js/daylight-window-overlay-scheduler.js?v=20260926rebase1"></script>
@@ -950,7 +953,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261210ghoulMidpointAudit2"></script>
+  <script src="js/cloud-forest-fog.js?v=20261212h19cd8bf"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -1058,7 +1061,7 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261210hb4f069f"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261212h5b43db9"></script>
   <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
@@ -3244,7 +3247,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261212festivalConsolidation1"></script>
+  <script src="game.js?v=20261212ha788f7a"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

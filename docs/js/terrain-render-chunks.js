@@ -162,6 +162,7 @@
   // per (source, wall) is shared while the source is unchanged (same material
   // version and map). Every other caller keeps independent ownership, because
   // wilderness chunk cleanup disposes the materials it owns.
+  const ownedJigsawClones = new WeakSet();
   const jigsawMaterialCache = new WeakMap(); // source material -> { wall, flat } of { version, map, clone }
   let jigsawMaterialReuses = 0;
   function cloneJigsawMaterial(mat, wallLike, shareChunkTexture = false, shareMaterial = false) {
@@ -171,6 +172,7 @@
       const entry = jigsawMaterialCache.get(mat)?.[slot];
       if (entry && entry.version === mat.version && entry.map === mat.map && entry.clone) { jigsawMaterialReuses++; return entry.clone; }
       const clone = cloneJigsawMaterialUncached(mat, wallLike, false);
+      ownedJigsawClones.delete(clone); // Shared by every farm tile with this source; never released per mesh.
       const bySlot = jigsawMaterialCache.get(mat) || {};
       bySlot[slot] = { version: mat.version, map: mat.map, clone };
       jigsawMaterialCache.set(mat, bySlot);
@@ -180,6 +182,7 @@
   }
   function cloneJigsawMaterialUncached(mat, wallLike, shareChunkTexture) {
     const out = mat.clone();
+    ownedJigsawClones.add(out); // Only these per-mesh clones may be released by releaseBakedMaterials; copies made from them may be shared.
     out.userData = Object.assign({}, mat.userData, { terrainJigsawMaterial: true });
     if (mat.map && shareChunkTexture) {
       const lease = retainChunkJigsawTexture(mat.map, wallLike); // This material owns exactly one texture reference until disposal.
@@ -198,6 +201,7 @@
       tex.matrixAutoUpdate = true;
       tex.needsUpdate = true;
       out.map = tex;
+      out.addEventListener('dispose', () => tex.dispose()); // The clone is private to this material, so its GPU copy must go with it.
     }
     out.needsUpdate = true;
     return out;
@@ -1240,6 +1244,19 @@
   chunkApi.noteGeometryOwner = noteGeometryOwner;
   chunkApi.noteSceneTopology = noteSceneTopology;
   chunkApi.prepareZoneGround = prepareZoneGround;
+  // A caller that replaces or drops a baked mesh's material for good frees the per-mesh clone the bake made, and with it
+  // the private map clone. Shared clones (farm tiles' cached per-source clone, chunk texture leases) are never released here.
+  chunkApi.releaseBakedMaterial = material => {
+    if (!ownedJigsawClones.has(material)) return 0;
+    ownedJigsawClones.delete(material);
+    material.dispose();
+    return 1;
+  };
+  chunkApi.releaseBakedMaterials = mesh => {
+    let released = 0;
+    for (const m of Array.isArray(mesh?.material) ? mesh.material : [mesh?.material]) released += chunkApi.releaseBakedMaterial(m);
+    return released;
+  };
   chunkApi.invalidateSpatialPlan = invalidateSpatialPlan;
 
   window.RenderHooks?.register({

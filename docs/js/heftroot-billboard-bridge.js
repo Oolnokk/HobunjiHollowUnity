@@ -103,7 +103,7 @@
     else if (camera.quaternion) cameraWorldQ.copy(camera.quaternion);
     else return;
 
-    for (const plane of [...planes]) {
+    for (const plane of planes) { // Deleting the current entry while iterating a Set is safe; no per-frame array copy.
       let root = plane; // Used to detect harvested/rebuilt crop groups that are no longer attached to the active render scene.
       while (root?.parent) root = root.parent;
       if (!plane?.parent || root !== scene) {

@@ -596,7 +596,12 @@
     if (!mesh?.isMesh || !mesh.geometry) return null;
     const before = mesh.geometry; // Used to detect whether this mapping call replaced geometry.
     const mapped = mapGeometry(before, options); // Used as the furniture-recognized, independently seamable, edge-preserving output geometry.
-    if (mapped !== before) { mesh.geometry = mapped; debugState.mappedMeshes++; }
+    if (mapped !== before) {
+      mesh.geometry = mapped; debugState.mappedMeshes++;
+      // The Jigsaw bake gave this mesh its own geometry; once replaced nothing can reach it, but WebGLGeometries still holds
+      // it (and its CPU arrays) until disposed, which kept ~1,000 mesa geometries alive per zone visit.
+      if (before.userData?.terrainJigsawBaked === true) before.dispose();
+    }
     const report = mesh.geometry?.userData?.hobunjiSurfaceStretch || null; // Used for mobile-visible mapping diagnostics.
     if (report) {
       const label = options.label || mesh.name || '(unnamed mesh)'; // Used to identify the mapped terrain piece without DevTools.

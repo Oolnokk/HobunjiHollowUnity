@@ -28,6 +28,19 @@
   const grips = () => window.HobunjiHandToolGrips || null;
   const profiles = () => window.HobunjiHandModelProfiles || null;
   const rad = value => (Number(value) || 0) * Math.PI / 180;
+  // Per-frame scratch (AGENTS.md "Per-frame waste"): setHolderPose/attachPrimaryHand/attachOffhandIdle run for every tool-holding NPC every frame
+  // and used to allocate ~25 THREE objects each. Nothing here is retained past its call; values handed to rig.placeHandWorld stay fresh clones.
+  let scratchBag = null;
+  function scratch() {
+    if (scratchBag) return scratchBag;
+    const three = T();
+    if (!three) return null;
+    return scratchBag = {
+      euler: new three.Euler(), poseQ: new three.Quaternion(), srcQ: new three.Quaternion(), parQ: new three.Quaternion(), gripQ: new three.Quaternion(),
+      p: new three.Vector3(), worldP: new three.Vector3(), centroid: new three.Vector3(), baseWorld: new three.Vector3(), floorWorld: new three.Vector3(), target: new three.Vector3(),
+      hand: { position: new three.Vector3(), quaternion: new three.Quaternion() }, socket: { position: new three.Vector3(), quaternion: new three.Quaternion() },
+    };
+  }
   const normalizeToolKey = value => grips()?.toolKeyFor?.(value) || String(value || '').trim().toLowerCase();
 
   function installBanditDepsCapture() {
@@ -144,7 +157,8 @@
     const three = T();
     if (!three) return null;
     const yaw = (Number(pose?.yaw) || 0) + (foldBodyYaw ? (Number(pose?.bodyYaw) || 0) : 0);
-    return new three.Quaternion().setFromEuler(new three.Euler(rad(pose?.pitch), rad(yaw), rad(pose?.roll), 'YXZ'));
+    const bag = scratch();
+    return bag.poseQ.setFromEuler(bag.euler.set(rad(pose?.pitch), rad(yaw), rad(pose?.roll), 'YXZ')); // Scratch result: consumed inside setHolderPose only.
   }
 
   function setHolderPose(state, holder, pose) {
@@ -158,7 +172,7 @@
     const holderParent = holder?.parent || walker?.root;
     if (!three || !sourceParent || !holderParent || !pose) return false;
     const anchor = anchorFor(walker);
-    const p = new three.Vector3(anchor.x + (Number(pose.x) || 0), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
+    const bag = scratch(), p = bag.p.set(anchor.x + (Number(pose.x) || 0), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
     const q = poseQuaternion(pose, !separatedBodyYaw); // Fallback only: if no body wrapper exists yet, preserve the old combined orientation temporarily.
     if (!q) return false;
     sourceParent.updateWorldMatrix?.(true, false);
@@ -181,11 +195,11 @@
       holder.position.copy(p); // Preserve the exact identity path without unnecessary world/local round-trips.
       holder.quaternion.copy(q);
     } else {
-      const sourceWorldQ = sourceParent.getWorldQuaternion(new three.Quaternion()); // Rig parent's world rotation: orients the pose and gives the orbit frame's yaw.
-      const worldP = sourceParent.localToWorld(p.clone()); // Finished point after the character hierarchy has contributed its real body scale once.
+      const sourceWorldQ = sourceParent.getWorldQuaternion(bag.srcQ); // Rig parent's world rotation: orients the pose and gives the orbit frame's yaw.
+      const worldP = sourceParent.localToWorld(bag.worldP.copy(p)); // Finished point after the character hierarchy has contributed its real body scale once.
       if (avatar && needsPoseMap) {
         avatar.updateWorldMatrix?.(true, false);
-        const centroidLocal = new three.Vector3(
+        const centroidLocal = bag.centroid.set(
           Number(avatar.userData?.visualCentroidLocalX) || 0,
           Number(avatar.userData?.visualCentroidLocalY) || 0,
           Number(avatar.userData?.visualCentroidLocalZ) || 0,
@@ -194,8 +208,8 @@
         // The pose is authored in the rig parent's frame; per-axis orbits scale its lateral/forward axes. Yaw of the
         // frame's +Z axis, read straight off the quaternion so no extra vector is allocated.
         const poseYawRad = Math.atan2(2 * (sourceWorldQ.x * sourceWorldQ.z + sourceWorldQ.w * sourceWorldQ.y), 1 - 2 * (sourceWorldQ.x * sourceWorldQ.x + sourceWorldQ.y * sourceWorldQ.y));
-        const baseWorld = sourceParent.localToWorld(new three.Vector3(anchor.x, anchor.y, 0)); // Actual already-scaled raw hand base.
-        const floorWorld = sourceParent.localToWorld(new three.Vector3(0, 0, 0)); // Actual already-scaled character floor.
+        const baseWorld = sourceParent.localToWorld(bag.baseWorld.set(anchor.x, anchor.y, 0)); // Actual already-scaled raw hand base.
+        const floorWorld = sourceParent.localToWorld(bag.floorWorld.set(0, 0, 0)); // Actual already-scaled character floor.
         if (scaler?.transformPosePoint) {
           scaler.transformPosePoint(worldP, {
             cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
@@ -208,7 +222,7 @@
         }
       }
       const worldQ = sourceWorldQ.multiply(q); // After the orbit's yaw above has been read from it.
-      const parentQ = holderParent.getWorldQuaternion(new three.Quaternion()).invert();
+      const parentQ = holderParent.getWorldQuaternion(bag.parQ).invert();
       holder.position.copy(holderParent.worldToLocal(worldP));
       holder.quaternion.copy(parentQ.multiply(worldQ));
     }
@@ -260,7 +274,8 @@
 
   function gripQuaternion(frame) {
     const three = T(), r = frame?.rotationDeg || {};
-    return three ? new three.Quaternion().setFromEuler(new three.Euler(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ')) : null;
+    const bag = three && scratch();
+    return bag ? bag.gripQ.setFromEuler(bag.euler.set(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ')) : null; // Scratch: callers multiply it in immediately.
   }
 
   function gripIdentity(walker) {
@@ -308,17 +323,20 @@
     const modelH = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const speciesScale = Number(profileApi.effectiveScaleFor?.(species, gender)) || 1;
     const unit = modelH * (Number(profileApi.data?.handHeightFraction) || .12) * speciesScale;
-    const rotation = q && [q.x, q.y, q.z, q.w].every(v => Number.isFinite(Number(v)))
-      ? new three.Quaternion(Number(q.x), Number(q.y), Number(q.z), Number(q.w)).normalize()
-      : new three.Quaternion().setFromEuler(new three.Euler(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ'));
-    return { position: new three.Vector3((Number(p.x) || 0) * unit, (Number(p.y) || 0) * unit, (Number(p.z) || 0) * unit), quaternion: rotation };
+    const bag = scratch(), frame = bag.hand; // Scratch frame: both callers finish with it before the next handFrame call.
+    if (q && [q.x, q.y, q.z, q.w].every(v => Number.isFinite(Number(v)))) frame.quaternion.set(Number(q.x), Number(q.y), Number(q.z), Number(q.w)).normalize();
+    else frame.quaternion.setFromEuler(bag.euler.set(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ'));
+    frame.position.set((Number(p.x) || 0) * unit, (Number(p.y) || 0) * unit, (Number(p.z) || 0) * unit);
+    return frame;
   }
 
   function worldFrame(holder) {
     const three = T();
     if (!three || !holder) return null;
     holder.updateWorldMatrix?.(true, true);
-    return { position: holder.getWorldPosition(new three.Vector3()), quaternion: holder.getWorldQuaternion(new three.Quaternion()) };
+    const frame = scratch().socket; // Scratch frame: consumed (and mutated) inside one attach call.
+    holder.getWorldPosition(frame.position); holder.getWorldQuaternion(frame.quaternion);
+    return frame;
   }
 
   function ensureClaims(rig) {
@@ -359,7 +377,7 @@
     const scale = gripScale(key, walker);
     const target = grips()?.itemPointToHolder?.(key, gripP, 'melee', gripIdentity(walker))
       || { x: (Number(gripP.x) || 0) * scale, y: (Number(gripP.y) || 0) * scale, z: (Number(gripP.z) || 0) * scale }; // Grip-anchored: the hand lands on base * grip for every body height.
-    socket.position.add(new (T().Vector3)(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
+    socket.position.add(scratch().target.set(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
     if (gripQ) socket.quaternion.multiply(gripQ);
 
     const rightP = socket.position.clone().add(hand.position.clone().applyQuaternion(socket.quaternion));
@@ -382,7 +400,7 @@
     const gripP = grip.position || {}, gripQ = gripQuaternion(grip), scale = gripScale(key, walker);
     const target = grips()?.itemPointToHolder?.(key, gripP, 'melee', gripIdentity(walker))
       || { x: (Number(gripP.x) || 0) * scale, y: (Number(gripP.y) || 0) * scale, z: (Number(gripP.z) || 0) * scale };
-    socket.position.add(new (T().Vector3)(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
+    socket.position.add(scratch().target.set(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
     if (gripQ) socket.quaternion.multiply(gripQ);
     const ctx = state.offhandCtx || (state.offhandCtx = {});
     ctx.plane = plane; ctx.holder = holder; ctx.bodyRoot = body; ctx.carriedPose = pose; ctx.offhandPose = null; // The watchman's carried pose IS its stance pose.

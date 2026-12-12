@@ -22,10 +22,24 @@
 
   const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+  // listInstrumentPerformers() scans every NPC walker, and this lock asks about each walker several times per frame (hide pass,
+  // patched applyFacingDeadzone, planner resolve): O(walkers^2) per frame. Share one list per browser frame. Without a scheduler
+  // frame id (standalone pages, tests) nothing is cached.
+  let performerCacheFrame = null, performerCacheList = null;
+  function currentPerformers() {
+    const frame = global.RuntimeFrameScheduler?.frameId?.();
+    if (!Number.isFinite(frame)) return global.NpcScheduling?.listInstrumentPerformers?.() || [];
+    if (performerCacheFrame !== frame || !performerCacheList) {
+      performerCacheList = global.NpcScheduling?.listInstrumentPerformers?.() || [];
+      performerCacheFrame = frame;
+    }
+    return performerCacheList;
+  }
+
   function performerFor(npcId, area = null) {
     const id = String(npcId || '');
     if (!id) return null;
-    const performers = global.NpcScheduling?.listInstrumentPerformers?.() || [];
+    const performers = currentPerformers();
     return performers.find(performer => {
       if (String(performer?.npcId || '') !== id) return false;
       if (!area || !performer?.area) return true;

@@ -154,6 +154,7 @@
       const materials = mesh.material.slice();
       materials[slot] = farmMaterial;
       mesh.material = materials;
+      if (!materials.includes(current) && farmMaterial.map !== current.map) window.TerrainRenderChunks?.releaseBakedMaterial?.(current); // The Jigsaw bake's private clone (and its map) has no other user; it leaked ~800 per zone visit.
       mesh.userData = Object.assign({}, mesh.userData, {
         naturalSurfaceCliffSlot: slot,
         wildernessCliffMaterialParity: 'farm-boundary-rock-slot',
@@ -171,7 +172,9 @@
     // proves the old pass was incomplete (lit, untextured, or double-tinted),
     // then let the canonical farm rock factory rebuild it.
     if (mesh.userData?.naturalSurface === 'rocks') delete mesh.userData.naturalSurface;
+    const replaced = mesh.material;
     natural.naturalizeMesh(mesh, 'rocks');
+    if (mesh.material !== replaced && mesh.material?.map !== replaced?.map) window.TerrainRenderChunks?.releaseBakedMaterial?.(replaced); // Same private-clone release as the slot path.
     if (!isFarmRockMaterial(mesh.material)) return false;
     window.FacetedNaturalSurfaceShellReduction?.suppressMesh?.(mesh, 'rocks');
     mesh.userData = Object.assign({}, mesh.userData, {
