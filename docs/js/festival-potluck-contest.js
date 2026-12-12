@@ -13,7 +13,7 @@
     return () => { x += 0x6D2B79F5; let t = Math.imul(x ^ x >>> 15, 1 | x); t ^= t + Math.imul(t ^ t >>> 7, 61 | t); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   }
   function dates(year, record) {
-    if (Number.isInteger(record?.startDay) && record.endDay === record.startDay+DAYS)
+    if (Number.isInteger(record?.startDay) && record.startDay>=year*336 && record.startDay<(year+1)*336 && record.endDay === record.startDay+DAYS)
       return {startDay:record.startDay,endDay:record.endDay};
     const def = window.FestivalCalendar?.get?.('gorkunash');
     // Undated historical contests were authored for Highheat 8.
@@ -25,7 +25,8 @@
     const def = defs?.[key] || {};
     const prototype = window.HobunjiCookingData?.items?.[key] || {};
     const tier = def.cookingProcessingTier || prototype.processingTier || 'raw';
-    const direct = (def.ingredientKeys || def.giftIngredientKeys || []).filter(x => x && x !== key);
+    const sourceKeys = Array.isArray(def.ingredientKeys)&&def.ingredientKeys.length?def.ingredientKeys:Array.isArray(def.giftIngredientKeys)?def.giftIngredientKeys:[]; // Legacy processing metadata may be absent or malformed.
+    const direct=sourceKeys.filter(x=>typeof x==='string'&&x&&x!==key);
     const processed = tier !== 'raw' || !!def.isCookedFood || direct.length > 0;
     if (!processed) return 0;
     const visited = new Set(seen); visited.add(key);
@@ -182,7 +183,11 @@
       const next=new Map();
       for(const [sum,ingredients] of totals) for(let stars=1;stars<=5;stars++){
         const points=Math.round(ingredientPoints(key,stars,defs,rarityMultiplier,processing)*100);
-        if(!next.has(sum+points))next.set(sum+points,[...ingredients,{key,stars,rarityMultiplier,processingMultiplier:processing}]);
+        // Prefer balanced input qualities at equal scores instead of always choosing the first low-star prefix.
+        const total=sum+points, candidate=[...ingredients,{key,stars,rarityMultiplier,processingMultiplier:processing}];
+        const previous=next.get(total);
+        const spread=items=>items.reduce((cost,item)=>cost+(item.stars-3)**2,0);
+        if(!previous||spread(candidate)<spread(previous))next.set(total,candidate);
       }
       totals=next;
     }
@@ -219,8 +224,8 @@
       .sort((a,b)=>a.id.localeCompare(b.id));
     const result=[], appearances=new Map(), cache=new Map(); // Annual fairness and score cache.
     for(let d=0;d<DAYS;d++){
-      const rotated=candidates.slice().sort((a,b)=>(appearances.get(a.id)||0)-(appearances.get(b.id)||0)
-        ||hash(year+':'+d+':'+a.id)-hash(year+':'+d+':'+b.id)||a.id.localeCompare(b.id));
+      const rotated=candidates.map(rec=>({rec,count:appearances.get(rec.id)||0,seed:hash(year+':'+d+':'+rec.id)}))
+        .sort((a,b)=>a.count-b.count||a.seed-b.seed||a.rec.id.localeCompare(b.rec.id)).map(item=>item.rec);
       result.push(rotated.slice(0,6).map((rec,i)=>{
         appearances.set(rec.id,(appearances.get(rec.id)||0)+1);
         return mealFor(rec,year+':'+d+':'+rec.id+':'+i,defs,cache);
@@ -230,8 +235,8 @@
   }
   function validDays(days,rivalCount=6) {
     return Number.isInteger(rivalCount)&&rivalCount>=1&&rivalCount<=6&&Array.isArray(days)&&days.length===DAYS
-      &&days.every(row=>Array.isArray(row)&&row.length===rivalCount
-        &&row.every(meal=>meal&&typeof meal.npcId==='string'&&meal.npcId&&Number.isFinite(meal.score)&&meal.score>=0));
+      &&Array.from(days).every(row=>Array.isArray(row)&&row.length===rivalCount
+        &&Array.from(row).every(meal=>meal&&typeof meal.npcId==='string'&&meal.npcId&&Number.isFinite(meal.score)&&meal.score>=0));
   }
   function winner(entry,days,rivalCount=6) {
     return !!entry&&Number.isFinite(entry.score)&&entry.score>=0&&validDays(days,rivalCount)
