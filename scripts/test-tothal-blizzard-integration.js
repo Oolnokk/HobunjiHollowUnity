@@ -6,7 +6,7 @@ const load=(file,window,extras={})=>{vm.runInNewContext(fs.readFileSync('docs/js
 const zones=['map_western_slope','map_northern_cliffs','map_southern_cloud_forest','map_eastern_mire'];
 {
   const calendar={day:12,isRaining:false,rainStrength:0}; // Real clock and unchanged rain forecast.
-  const win={WeatherFX:{getProjection:()=>({calendar})},CalendarSystem:{getHour:()=>0}};
+  const win={WeatherFX:{getProjection:()=>({calendar})},CalendarSystem:{getHour:()=>0,nextTothalShiftDay:day=>day<29?29:57}};
   load('tothal-blizzard.js',win);
   load('weather-wind.js',win);
   const outdoorAreas=[...zones,'town','farm']; // All six locations share the storm's presentation.

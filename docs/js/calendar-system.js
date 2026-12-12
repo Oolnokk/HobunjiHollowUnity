@@ -23,6 +23,7 @@
   const WEEKS_PER_YEAR = 48; // Used by the 336-day civil year and wrapped regional-season week math.
   const YEAR_LENGTH_DAYS = DAYS_PER_WEEK * WEEKS_PER_YEAR; // Used by civil-year and Tothal-cycle rollover math.
   const DAYS_PER_MONTH = 28; // Used by all 12 equal-length civil months and the Calendar tab grid.
+  const DEFAULT_TOTHAL_SHIFT_INTERVAL_DAYS = 24; // Author default; used by festival-safe recurrence and incompatible overrides.
   const FIRST_AOT_YEAR = 1154; // Used only for the player-facing AoT era number; Tothal's deterministic seed cycle stays 1-based internally.
   const MONTH_NAMES = [
     'Firstrise', 'Secondrise', 'Thirdrise',         // Spring — civil year begins here.
@@ -92,7 +93,7 @@
     registerDevCompanionPanel();
     debugLog('Sleep/Wait tap actions trigger on input release; hold selectors remain press-driven');
     debugLog(`calendar epoch ready: game day 1 = Waxingheat 1, ${FIRST_AOT_YEAR} AoT; Firstrise 1 begins each civil year`);
-    debugLog(`Tothal cycle ${tothalCycle()} (monthly) in ${aotYearNumber()} AoT; deterministic y${tothalCycle()} seed`);
+    debugLog(`Tothal cycle ${tothalCycle()} (every ${getTothalSchedule().intervalDays} days) in ${aotYearNumber()} AoT; deterministic y${tothalCycle()} seed`);
     debugLog(`world clock: ${FULL_DAY_HOURS}-hour cycle ${morningHour()}:00→${morningHour()}:00, ${TARGET_DAY_LENGTH_SECONDS}s per represented day at 1x`);
   }
 
@@ -143,21 +144,92 @@
   }
 
   // 1-based civil year cycle (increments on Firstrise 1). The Tothal seed
-  // cycle used to be this; it is now the monthly tothalCycle() below.
+  // cycle is now independently scheduled by tothalCycle() below.
   function yearNumber(day = deps?.calendar?.day ?? 1) {
     return Math.floor(civilDayOffset(day) / YEAR_LENGTH_DAYS) + 1;
   }
 
-  // Tothal generation cycle: the wilderness (and everything seeded from it --
-  // locales, dens, camps, ruins) now reshuffles every civil month instead of
-  // every year. Raw day 1 is still cycle 1, so an untouched cycle-1 world
-  // keeps rebuilding from seed y1; months start on raw days 1, 29, 57, ...
+  // Single recurrence owner for generation, forecast, weather and calendar.
+  // A complete orbit modulo the civil year proves the phase avoids all
+  // festivals indefinitely, including the preceding storm day.
+  let tothalScheduleCache = null; // Keeps festival scans out of hot weather and identity reads.
+  let tothalCycleOffset = 0; // Per-world seed offset preserves existing terrain during cadence migration.
+
+  function getTothalSchedule() {
+    const festivalCalendar = window.FestivalCalendar; // Authoritative festival dates.
+    const requested = window.SCRATCHBONES_CONFIG?.game?.tothalShiftIntervalDays ?? DEFAULT_TOTHAL_SHIFT_INTERVAL_DAYS; // Author setting in game days.
+    if (tothalScheduleCache?.festivalCalendar === festivalCalendar && tothalScheduleCache?.requested === requested) return tothalScheduleCache.schedule;
+    const valid = Number.isSafeInteger(requested) && requested >= 3 && requested <= 33600; // Bounds author input and avoids degenerate storm overlap.
+    // Standalone tools may load the calendar before the festival module.
+    // Never cache a provisional answer across installation of the authority.
+    if (!festivalCalendar?.forOrdinal) return { intervalDays: DEFAULT_TOTHAL_SHIFT_INTERVAL_DAYS, firstShiftDay: DEFAULT_TOTHAL_SHIFT_INTERVAL_DAYS, requestedIntervalDays: requested, provisional: true };
+    function safePhase(interval) {
+      // Prefer a late first shift for opening grace. Phase 1 is represented
+      // by interval+1 rather than the opening day. At most one year of candidates.
+      const count = Math.min(interval, YEAR_LENGTH_DAYS); // Distinct candidate residues.
+      for (let i = 0; i < count; i++) {
+        const phase = i === count - 1 && interval <= YEAR_LENGTH_DAYS ? interval + 1 : interval - i;
+        let residue = dayOfYear(phase); // Civil ordinal of this candidate.
+        const initial = residue; // Orbit closes when it returns here.
+        let safe = true;
+        do {
+          const previous = positiveModulo(residue - 2, YEAR_LENGTH_DAYS) + 1; // Storm starts on the preceding civil day.
+          if (festivalCalendar.forOrdinal(residue) || festivalCalendar.forOrdinal(previous)) { safe = false; break; }
+          residue = positiveModulo(residue - 1 + interval, YEAR_LENGTH_DAYS) + 1;
+        } while (residue !== initial);
+        if (safe) return phase;
+      }
+      return null;
+    }
+    let intervalDays = valid ? requested : DEFAULT_TOTHAL_SHIFT_INTERVAL_DAYS; // Effective cadence never drifts.
+    let firstShiftDay = safePhase(intervalDays); // Deterministic phase, not tied to weekdays.
+    if (firstShiftDay === null) {
+      intervalDays = DEFAULT_TOTHAL_SHIFT_INTERVAL_DAYS;
+      firstShiftDay = safePhase(intervalDays);
+    }
+    if (firstShiftDay === null) {
+      intervalDays = YEAR_LENGTH_DAYS;
+      firstShiftDay = safePhase(intervalDays);
+    }
+    if (firstShiftDay === null) throw new Error('No festival-free two-day Tothal Shift window exists');
+    const schedule = Object.freeze({ intervalDays, firstShiftDay, requestedIntervalDays: requested, fallback: intervalDays !== requested });
+    tothalScheduleCache = { festivalCalendar, requested, schedule };
+    if (schedule.fallback) debugLog(`Tothal cadence ${requested} is not festival-compatible; using ${intervalDays} days`, 'warn');
+    return schedule;
+  }
+
+  function scheduledTothalCycle(day) {
+    const { intervalDays, firstShiftDay } = getTothalSchedule();
+    return Math.max(0, Math.floor((day - firstShiftDay) / intervalDays) + 1) + 1;
+  }
+
   function tothalCycle(day = deps?.calendar?.day ?? 1) {
-    return Math.floor(civilDayOffset(day) / DAYS_PER_MONTH) - GAME_START_MONTH_INDEX + 1;
+    return Math.max(1, scheduledTothalCycle(day) + tothalCycleOffset);
   }
 
   function nextTothalShiftDay(day = deps?.calendar?.day ?? 1) {
-    return (tothalCycle(day)) * DAYS_PER_MONTH + 1;
+    const { intervalDays, firstShiftDay } = getTothalSchedule();
+    return firstShiftDay + Math.max(0, Math.floor((day - firstShiftDay) / intervalDays) + 1) * intervalDays;
+  }
+
+  function isTothalShiftDay(day) {
+    const { intervalDays, firstShiftDay } = getTothalSchedule();
+    return day >= firstShiftDay && (day - firstShiftDay) % intervalDays === 0;
+  }
+
+  function snapshotTothalSchedule() {
+    const { intervalDays, firstShiftDay } = getTothalSchedule();
+    return { intervalDays, firstShiftDay, cycleOffset: tothalCycleOffset }; // Persist alongside the world clock.
+  }
+
+  function restoreTothalSchedule(saved, savedCycle, day = deps?.calendar?.day ?? 1) {
+    const { intervalDays, firstShiftDay } = getTothalSchedule();
+    if (saved?.intervalDays === intervalDays && saved?.firstShiftDay === firstShiftDay && Number.isSafeInteger(saved.cycleOffset)) {
+      tothalCycleOffset = saved.cycleOffset; // Normal reload must not suppress a legitimately missed shift.
+    } else {
+      tothalCycleOffset = Number.isSafeInteger(savedCycle) && savedCycle >= 1 ? savedCycle - scheduledTothalCycle(day) : 0;
+    }
+    return snapshotTothalSchedule();
   }
 
   // Player-facing era number. This is intentionally separate from the stable
@@ -547,6 +619,14 @@
           cell.appendChild(marker);
           cell.title = `${festival.name}: ${festival.description}`;
           cell.setAttribute('aria-label', `${dayOfMonth(d)} ${MONTH_NAMES[calViewMonthIndex]} — ${festival.name}`);
+        }
+        if (isTothalShiftDay(d)) {
+          const marker = document.createElement('span'); // Visible on touch devices without relying on hover.
+          marker.textContent = '🌪 Tothal Shift';
+          marker.style.cssText = 'font-size:10px;line-height:1.2;white-space:normal;color:#91c8ff';
+          cell.appendChild(marker);
+          cell.title = 'Tothal Shift: wilderness reshapes at 06:00.';
+          cell.setAttribute('aria-label', `${dayOfMonth(d)} ${MONTH_NAMES[calViewMonthIndex]} — Tothal Shift`);
         }
         daysWrap.appendChild(cell);
       }
@@ -1046,7 +1126,7 @@
         const override = window.WeatherFX?.getDebugWeatherOwner?.() === 'dev-companion' ? window.WeatherFX.getDebugWeather() : null;
         return {
           summary: `${formatClockTime()} · ${band || '?'} · ${currentWeekdayName()} · ${currentSeason()?.name || '?'} · ${deps.calendar.weather}${override ? ' (forced)' : ''}`,
-          rows: [['Clock speed', `${devTimeSpeed}× normal (clock and water; reload resets to 1×)`]],
+          rows: [['Clock speed', `${devTimeSpeed}× normal (clock and water; reload resets to 1×)`], ['Tothal cadence', `Every ${getTothalSchedule().intervalDays} days`], ['Next Tothal Shift', formatCalendarDateFull(nextTothalShiftDay())]],
           note: _devAdvanceBusy ? 'Advancing time…' : 'Skips run the real hour-by-hour time passage (crops, schedules, day rollover).',
           actions: [
             ...[0, 0.25, 0.5, 1, 2, 5, 10, 30, 60].map(speed => ({ id: 'speed', label: speed === 0 ? 'Paused' : `${speed}×`, args: { speed }, active: devTimeSpeed === speed, group: 'Clock speed' })),
@@ -1113,6 +1193,7 @@
         rainStrength: deps.calendar.rainStrength,
         nextRainWindows: deps.calendar.nextRainWindows,
         lastRainDay: deps.calendar.lastRainDay,
+        tothalSchedule: snapshotTothalSchedule(), // Preserve the seed offset through same-day Sleep/Wait saves.
       };
       localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
     } catch (error) {
@@ -1429,6 +1510,7 @@
       regionalSeason: deps ? seasonForDay().name : null,
       regionalSeasonWeek: deps ? weekOfSeason() : null,
       isFirstriseNewYear: deps ? isCivilYearStart() : null,
+      tothalSchedule: { ...getTothalSchedule(), cycleOffset: tothalCycleOffset }, // Mobile Time Debug shows requested/effective cadence and migration.
       nextTothalShiftRawDay: deps ? nextShiftDay : null,
       nextTothalShiftDate: deps ? formatCalendarDateFull(nextShiftDay) : null,
       nextTothalSeedCycle: deps ? tothalCycle(nextShiftDay) : null,
@@ -1441,7 +1523,7 @@
       selectedHours: _selectedPassageHours,
       passageRunning: _passageRunning, passageCancelled: _passageCancelled, elapsedHours: _passageElapsedHours,
       naturalGameHoursPerSecond: getNaturalGameHoursPerSecond(), // Mobile time diagnostics expose the exact rate consumed by water simulation.
-      latestChange: 'Natural calendar and water simulation share clock speed and Sleep/Wait clock locks.',
+      latestChange: 'Festival-safe fixed-day Tothal shifts, calendar markers and synchronized blizzard timing.',
       preview: deps ? formatCalendarDateTimeFull(target.day, target.time01) : null,
       seatedWaitReady: isSeatedReady(),
       sleepTargetReady: !!findSleepActionButton(),
@@ -1473,8 +1555,9 @@
     getNaturalGameHoursPerSecond,
     dayOfYear,
     yearNumber, // Civil year cycle (1-based, rolls on Firstrise 1); drives the AoT era number.
-    tothalCycle, // Monthly 1-based Tothal generation cycle used by every wilderness reshuffle.
-    nextTothalShiftDay,
+    tothalCycle, // Stable world-specific seed identity for every scheduled wilderness reshuffle.
+    nextTothalShiftDay, isTothalShiftDay, getTothalSchedule,
+    snapshotTothalSchedule, restoreTothalSchedule,
     aotYearNumber,
     weekOfYear,
     seasonCycleWeek,

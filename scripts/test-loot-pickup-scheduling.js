@@ -22,7 +22,7 @@ let farmWrites = 0; // Counts layout serializations coalesced with member saves.
 const timers = []; let timerIds = 0; let clock = 1000; // The quiet-period timer that precedes the idle write.
 const runSave = () => { for (const t of timers.splice(0)) t.fn(); const fn = idle.shift(); if (fn) fn(); }; // Quiet period ends, then the idle write runs.
 const document = { hidden:false, addEventListener(name,fn){docListeners.set(name,fn);} };
-const window = {requestIdleCallback(fn){idle.push(fn);},addEventListener(name,fn){listeners.set(name,fn);},
+const window = {__hobunjiGameStarted:true,requestIdleCallback(fn){idle.push(fn);},addEventListener(name,fn){listeners.set(name,fn);},
   FarmEditor: { saveFarmLayout() { farmWrites++; return true; } },
 };
 const localStorage = {

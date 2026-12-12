@@ -56,7 +56,7 @@ assert(game.includes('window.RuinSites?.expandLocaleDefs?.(localeDefs, year'), '
 assert(game.includes('window.RuinSites?.registerWorkspace?.(zoneId, workspace)'), 'placed sites are registered per zone');
 assert(game.includes('window.RuinSites?.buildZoneMeshes?.(zScene, zGrid, mapId)'), 'zone builds render the sites');
 assert(game.includes('window.RuinSites?.objectAt?.(currentArea, col, row)'), 'site prompts are world objects');
-assert(game.includes('return window.CalendarSystem.tothalCycle(calendar.day);'), 'Tothal Shift is monthly');
+assert(game.includes('return window.CalendarSystem.tothalCycle(calendar.day);'), 'Tothal Shift uses the shared calendar cadence');
 assert(read('docs/js/stampable-locale-defs.js').includes("'ruin_entrance'"), 'ruin entrances are stamped');
 assert(read('docs/js/wild-treasure.js').includes('window.RuinSites.openHole(mapId, placement.col, placement.row)'), 'rare treasure opens a ruin hole');
 assert(read('docs/js/dev-random-ruin-sanctum.js').includes('window.RuinSites?.completeActiveRuin?.()'), 'exit ladder completes the site');
@@ -78,19 +78,20 @@ assert(gameScriptAt >= 0 && index.indexOf('src="js/ruin-sites.js?v=') < index.in
   'ruin sites and their dungeon runtime both load before game.js');
 for (const file of ['docs/js/ruin-sites.js', 'docs/js/stampable-locale-defs.js']) new vm.Script(read(file), { filename:file });
 
-// Monthly cycle: raw day 1 is cycle 1, day 29 starts cycle 2.
-const calendarSource = read('docs/js/calendar-system.js');
-const pick = pattern => { const match = calendarSource.match(pattern); assert(match, `calendar-system.js lost ${pattern}`); return match[0]; };
-const calendarMath = [
-  pick(/const WEEKDAY_NAMES = \[[^\]]*\];/), pick(/const DAYS_PER_WEEK = [^;]*;/), pick(/const DAYS_PER_MONTH = [^;]*;/),
-  pick(/const GAME_START_MONTH_INDEX = [^;]*;/), pick(/const GAME_START_CIVIL_DAY_OFFSET = [^;]*;/),
-  pick(/function civilDayOffset\(day[^)]*\) \{[^}]*\}/), pick(/function tothalCycle\(day[^)]*\) \{[^}]*\}/), pick(/function nextTothalShiftDay\(day[^)]*\) \{[^}]*\}/),
-].join('\n');
-const CS = vm.runInNewContext(`const deps = { calendar:{ day:1 } };\n${calendarMath}\n({ tothalCycle, nextTothalShiftDay });`);
-assert.strictEqual(CS.tothalCycle(1), 1, 'raw day 1 keeps Tothal cycle 1 (existing worlds keep seed y1)');
-assert.strictEqual(CS.tothalCycle(28), 1);
-assert.strictEqual(CS.tothalCycle(29), 2, 'the Tothal Shift rolls every 28-day civil month');
-assert.strictEqual(CS.nextTothalShiftDay(5), 29);
+// Exercise the real calendar and authored festival dates, not extracted source fragments.
+const calendarWindow = {};
+const calendarContext = vm.createContext({ window: calendarWindow, THREE: { Color: class { setHSL() { return this; } } }, console });
+vm.runInContext(read('docs/js/calendar-system.js'), calendarContext);
+vm.runInContext(read('docs/js/festival-calendar.js'), calendarContext);
+const CS = calendarWindow.CalendarSystem;
+const schedule = CS.getTothalSchedule();
+assert.strictEqual(schedule.intervalDays, 24);
+assert.strictEqual(schedule.firstShiftDay, 24);
+assert.strictEqual(CS.tothalCycle(1), 1, 'opening world keeps seed y1');
+assert.strictEqual(CS.tothalCycle(23), 1);
+assert.strictEqual(CS.tothalCycle(24), 2);
+assert.strictEqual(CS.nextTothalShiftDay(5), 24);
+assert.strictEqual(CS.nextTothalShiftDay(24), 48);
 async function testEntranceCollision() {
   const world = {}; // Runs the real registry and ruin-site builder with minimal mesh adapters.
   class Group {

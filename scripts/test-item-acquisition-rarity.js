@@ -185,16 +185,22 @@ assert.equal(rarity.lootPoolItem('rare','puzzleCave',{puzzleCave:{kind:'exclusiv
   'without reward tier, trinket-gated cave odds remain unknown');
 const festivalSource = fs.readFileSync('docs/js/festival-system.js','utf8');
 const ingredientStart = festivalSource.indexOf('  function contestIngredients(');
-const ingredientEnd = festivalSource.indexOf('  function contestData()',ingredientStart);
+const ingredientEnd = festivalSource.indexOf('\n  function ',ingredientStart+1); // Locate the next declaration, not a particular helper signature.
 assert(ingredientStart >= 0 && ingredientEnd > ingredientStart,'real festival source exposes source-preserving contestIngredients');
 const contestIngredients = vm.runInNewContext('(function(){'+festivalSource.slice(ingredientStart,ingredientEnd)+
-  '; return contestIngredients; })()', {window:{HobunjiCookingData:{recipes:[]}}});
+  '; return contestIngredients; })()', {window:{HobunjiCookingData:{recipes:[]},FestivalPotluckContest:contest},deps:{getItemDefs:()=>foodDefs}});
 const snap=contestIngredients({festivalIngredientQuality:[{key:'cv_heftroot_333333',stars:4,rarityMultiplier:1.234,
   slotId:'main',contributesEffects:true}]},4);
 assert.equal(snap.ingredients[0].rarityMultiplier,1.234,'festival recovery retains a cooked ingredient\'s exact historical rarity factor');
 assert.equal(contest.scoreIngredients(snap.ingredients,foodDefs),4.94,'judge scores the exact retained source multiplier');
 assert.equal(contestIngredients({festivalIngredientQuality:[{key:'plain',stars:4}]},4).ingredients[0].rarityMultiplier,undefined,
   'legacy ingredient without a snapshot is not fabricated into a saved certainty');
+const frozen=contestIngredients({festivalIngredientQuality:[{key:'flour',stars:4,rarityMultiplier:1.234,processingMultiplier:4}]},4,true);
+assert.equal(frozen.ingredients[0].processingMultiplier,4,'historical processing depth survives snapshot creation');
+assert.equal(contest.scoreIngredients(frozen.ingredients,foodDefs),19.74,'frozen rarity and processing are used together');
+const inferred=contestIngredients({ingredientKeys:['flour']},4,true);
+assert.equal(inferred.ingredients[0].processingMultiplier,contest.processingMultiplier('flour',foodDefs),'newly judged legacy foods freeze their current processing estimate');
+assert.equal(inferred.ingredients[0].rarityMultiplier,contest.ingredientRarity('flour',foodDefs),'newly judged legacy foods freeze their current source estimate');
 const cookingSource = fs.readFileSync('docs/js/cooking-system.js','utf8');
 assert(cookingSource.includes('festivalIngredientQuality:contestIngredients') &&
   cookingSource.includes('scoreIngredients?.(contestIngredients,deps.ITEM_DEFS)'),
