@@ -162,8 +162,10 @@ assert.equal(Overflow.hasHat(hatProfile), true);
   assert(/HatOverflowPlane\?\.attachToPlanes\?\.\(THREE, \{[\s\S]{0,400}headBone: frontNeckSkin\?\.headScaleBone[\s\S]{0,200}headBone: backNeckSkin\?\.headScaleBone/.test(banditSource),
     'Bandit portraits carry overflow on each plane\'s head bone');
   assert(banditSource.includes('window.HatOverflowPlane?.attach?.(THREE, upper, { profile, backCanvas })'), 'Mounted/compound riders get the ordinary overflow');
-  assert.equal((banditSource.match(/\{ width: portraitPlaneW, height: portraitPlaneH, sourceCanvas:/g) || []).length, 2,
-    'Both bandit neck skins use the scaled portrait size, so the back view matches the front');
+  assert.equal((banditSource.match(/\{ width: portraitPlaneW, height: portraitPlaneH, coverageCanvases, sourceCanvas:/g) || []).length, 2,
+    'Both bandit neck skins use the scaled portrait size and the same coverage sources, so the back view matches the front');
+  assert.match(banditSource, /const coverageCanvases = \[frontCanvas, backCanvas, neutralFrontCanvas, combatFrownCanvas, originalHeadRigFront, originalHeadRigBack\]/,
+    'Both hostile skins retain coverage for the front and rear artwork, alternate expressions and the unmasked head');
   for (const tool of ['attack-animation-editor/index.html', 'character-studio/index.html', 'cutscene-director/index.html', 'animation-author/index.html',
     'procedural-animation-editor/index.html', 'enemy-loadout-editor/preview.js', 'furniture-avatar-author/index.html'])
     assert(read('docs/tools/' + tool).includes('hat-overflow-plane.js'), 'Tool previews load the overflow module: ' + tool);

@@ -128,7 +128,9 @@ assert.match(sharedNeckRig, /y:\s*modelHeight \/ 2 - \(pivotPx\.y \/ pxH\) \* mo
 assert.doesNotMatch(sharedNeckRig, /neckLocal[\s\S]*- assemblyY/, 'shared neck pivot must not subtract the assembly placement twice');
 assert.match(portraitUtils, /onlyHeadSprite[\s\S]*fighter's undecorated base head only/, 'portrait renderer must support an undecorated base-head alpha mask');
 assert.match(pngAvatar, /function detectHeadRigPixels\([\s\S]*headMask\.centroidPx\.x[\s\S]*method: 'head-sprite-alpha-centroid'/, 'shared neck rig must derive its horizontal pivot from the base-head alpha centroid');
-assert.match(pngAvatar, /function buildSkinnedPlaneGeometry\([\s\S]*coverageMode: 'full-png-plane'/, 'shared neck geometry covers the full PNG plane grid');
+assert.match(pngAvatar, /function buildSkinnedPlaneGeometry\([\s\S]*coverageMode: cropped \? 'bounded-png-plane' : 'full-png-plane'/, 'shared neck geometry retains a full-plane fallback and reports bounded coverage');
+assert.match(pngAvatar, /const fullRows = neckBlendRows\(fullSegmentsY, pixelHeight, band\.topPx, band\.bottomPx\)/, 'bounded geometry starts with the original full-canvas neck-adaptive grid');
+assert.match(pngAvatar, /const x0 = \(firstColumn \+ column\) \/ fullSegmentsX \* pixelWidth/, 'bounded neck geometry preserves original source-space vertex positions');
 assert.match(pngAvatar, /planeBoundsPx:[\s\S]*planeCellCount:/, 'shared neck geometry must expose plane-coverage diagnostics');
 assert.match(pngAvatar, /const band = neckBlendBand\(neckLocal\.y, modelHeight, pixelHeight\)/,
   'shared player and NPC rigs anchor the broad blend to the exact species base-head bottom');

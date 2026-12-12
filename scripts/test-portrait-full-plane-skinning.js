@@ -15,17 +15,17 @@ assert.ok(sharedGeometryStart >= 0 && sharedGeometryEnd > sharedGeometryStart, '
 const sharedGeometry = sharedSource.slice(sharedGeometryStart, sharedGeometryEnd); // Used below to enforce opacity-independent mesh coverage.
 
 assert.doesNotMatch(sharedGeometry, /opaqueMask|cellHasOpaquePixel|visibleCells|alphaThreshold/,
-  'shared skin geometry never crops or weights the plane from texel opacity');
+  'retained cells remain opacity-independent; only the exterior rectangle may be trimmed');
 assert.match(sharedGeometry, /for \(let row = 0; row < segmentsY; row\+\+\)[\s\S]{0,140}for \(let column = 0; column < segmentsX; column\+\+\) appendCell\(\{ column, row \}, 1\);/,
   'every front-face cell in the rectangular PNG plane is emitted');
 assert.match(sharedGeometry, /const frontVertexCount = positions\.length \/ 3;[\s\S]{0,180}appendCell\(\{ column, row \}, -1\);/,
   'every rear-face cell in the rectangular PNG plane is emitted');
-assert.match(sharedGeometry, /coverageMode: 'full-png-plane'/,
-  'shared rig publishes its whole-plane coverage mode for visible diagnostics');
+assert.match(sharedGeometry, /coverageMode: cropped \? 'bounded-png-plane' : 'full-png-plane'/,
+  'shared rig publishes bounded coverage and the full-plane fallback');
 assert.match(sharedSource, /buildSkinnedPlaneGeometry\(THREE, modelWidth, modelHeight, neckLocal, \{\s*pixelWidth: pxW,\s*pixelHeight: pxH/,
   'shared rig maps the skin grid to the complete source-canvas dimensions');
 assert.doesNotMatch(sharedSource, /const opaqueMask = scanOpaquePixelMask\(config\.sourceCanvas/,
-  'the composed portrait alpha mask is not used as the skin mesh topology');
+  'a per-cell opacity mask must not fragment the continuous rectangular skin');
 
 const authorGeometryStart = authorSource.indexOf('function buildTwoSidedSkinnedPlaneGeometry'); // Used below to isolate the animation-author plane builder.
 const authorGeometryEnd = authorSource.indexOf('async function buildNpcNeckRig', authorGeometryStart);

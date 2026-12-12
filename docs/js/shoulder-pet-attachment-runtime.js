@@ -24,11 +24,12 @@
     function compile(mesh,u,v,pos,uv,indices,weights) {
       const geo=mesh.geometry,grid=geo.userData,rows=grid?.portraitGridRows;
       const sx=grid?.segmentsX,sy=grid?.segmentsY;
-      if(!rows || rows.length!==sy+1 || !sx || !sy || geo.index || u<0 || u>1 || v<0 || v>1
+      const u0=grid?.portraitGridU0??0,u1=grid?.portraitGridU1??1; // UVs remain in original canvas space.
+      if(!rows || rows.length!==sy+1 || !sx || !sy || geo.index || !(u1>u0) || u<u0 || u>u1 || v<rows[0] || v>rows[sy]
         || !pos || !uv || !indices || !weights || pos.count<sx*sy*6)return null;
       let lo=0,hi=sy;
       while(hi-lo>1){const mid=(lo+hi)>>1;if(v>=rows[mid])lo=mid;else hi=mid;}
-      const first=(lo*sx+Math.min(sx-1,Math.floor(u*sx)))*6;
+      const first=(lo*sx+Math.min(sx-1,Math.floor((u-u0)/(u1-u0)*sx)))*6;
       for(let i=first;i<first+6;i+=3) {
         const ax=uv.getX(i),ay=1-uv.getY(i),bx=uv.getX(i+1),by=1-uv.getY(i+1),cx=uv.getX(i+2),cy=1-uv.getY(i+2);
         const den=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
