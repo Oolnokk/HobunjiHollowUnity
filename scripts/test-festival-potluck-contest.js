@@ -50,6 +50,8 @@ assert.equal(rules.profileFor({species:'Engh Sho'}),'engh-sho');
 assert.equal(rules.buildDays([npcs[0]],1156,defs)[0].length,1);
 assert(!rules.winner({score:100},Array.from({length:7},()=>[])),'empty roster cannot win');
 assert(!rules.winner({score:100},days.map((row,i)=>i===2?row.slice(1):row)),'partial roster cannot win');
+assert(!rules.winner({score:100},days.map((row,i)=>i===2?Array(6).fill(row[0]):row)),'duplicated opponents cannot substitute for missing competitors');
+assert(!rules.winner({score:100},days.map((row,i)=>i===2?Array(6):row)),'sparse rows cannot qualify as valid opponents');
 assert.equal(rules.ingredientPoints('root',5,{root:{cookingProcessingTier:'raw'}},2,4),40,'frozen processing and rarity survive definition edits');
 const calendarDef={month:6,day:2};
 window.FestivalCalendar={get:()=>calendarDef,ordinal:(m,d)=>(m-1)*28+d};
