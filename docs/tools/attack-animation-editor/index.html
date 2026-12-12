@@ -150,6 +150,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
+    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">100% — Right</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="100"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
@@ -360,7 +361,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest5"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest6"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -579,7 +580,7 @@ function updateRotationPreview(dt, now) {
     const head = rotationPreviewHasHead() ? ' · head ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.yaw)) + '° yaw / ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.pitch)) + '° pitch' : '';
     const orbit = rotationPreviewHasCamera() ? ' · orbit ' + Math.floor(THREE.MathUtils.radToDeg(phase)) + '°' : '';
     const shoulder = shoulderRestPreviewSnapshot();
-    const rest = shoulder ? ' · ' + shoulder.lastReason + ' · clearance ' + (shoulder.clearanceDeg ?? 0).toFixed(1) + '° → ' + (shoulder.finalClearanceDeg ?? 0).toFixed(1) + '° · lead ' + (shoulder.leadDeg ?? 5).toFixed(0) + '° · pivot ' + (shoulder.angleDeg ?? 0).toFixed(1) + '°' : '';
+    const rest = shoulder ? ' · ' + shoulder.lastReason + ' · world yaw ' + (shoulder.yawDeg ?? 0).toFixed(1) + '° · local roll ' + (shoulder.rollDeg ?? 0).toFixed(1) + '° · shoulder ' + (shoulder.pivotPercent ?? 100).toFixed(0) + '%' : '';
     $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit + rest;
   }
 }
@@ -1756,6 +1757,9 @@ function flipPose(p) {
   if (p.flailLengthScale != null) flipped.flailLengthScale = SharedAttackPose.validFlailLength(p.flailLengthScale); // Mirroring a strike cannot erase its authored rope/chain reach.
   if (SharedAttackPose.isStrikePath(p.path)) flipped.path = p.path; // The path is re-derived from the mirrored endpoints.
   if (p.bodySink != null) flipped.bodySink = p.bodySink; // Sinking is symmetric about the midline; Backhand never mirrors it.
+  if (p.shoulderRested != null) flipped.shoulderRested = !!p.shoulderRested;
+  if (p.shoulderLeadDeg != null) flipped.shoulderLeadDeg = SharedAttackPose.shoulderLeadDeg(p.shoulderLeadDeg);
+  if (p.shoulderPivotPercent != null || p.shoulderRested) flipped.shoulderPivotPercent = 100-SharedAttackPose.shoulderPivotPercent(p.shoulderPivotPercent);
   if (p.shoulderAim) flipped.shoulderAim = { ...p.shoulderAim };
   if (p.secondaryGrip) flipped.secondaryGrip = { ...p.secondaryGrip };
   if (p.dualWield != null) flipped.dualWield = typeof p.dualWield === 'object' ? { ...p.dualWield } : p.dualWield;
@@ -1866,6 +1870,10 @@ function syncShoulderRestedUi() {
   $('shoulderRested').checked = anim.poses.neutral.shoulderRested === true;
   $('shoulderRested').disabled = anim.headRelative === true;
   $('shoulderLeadRow').style.display = currentActionId === 'heavy_idle' && anim.poses.neutral.shoulderRested && !anim.headRelative ? '' : 'none';
+  $('shoulderPivotRow').style.display = $('shoulderLeadRow').style.display;
+  $('shoulderPivot').value = SharedAttackPose.shoulderPivotPercent(anim.poses.neutral.shoulderPivotPercent);
+  const percent=Number($('shoulderPivot').value);
+  $('shoulderPivotVal').textContent = percent+'%'+(percent===0?' — Left':percent===50?' — Center':percent===100?' — Right':'');
   $('shoulderLead').value = SharedAttackPose.shoulderLeadDeg(anim.poses.neutral.shoulderLeadDeg);
   $('shoulderLeadVal').textContent = $('shoulderLead').value + '°';
 }
@@ -1882,6 +1890,13 @@ $('shoulderRested').addEventListener('change', () => {
   refreshJsonView();
   refreshPreviewDebug();
   logDebug('Shoulder-rested Heavy Neutral: ' + (anim.poses.neutral.shoulderRested ? 'on (one-sided head-plane limit)' : 'off'));
+});
+$('shoulderPivot').addEventListener('input', () => {
+  if(currentActionId !== 'heavy_idle')return;
+  anim.poses.neutral.shoulderPivotPercent=SharedAttackPose.shoulderPivotPercent($('shoulderPivot').value);
+  syncShoulderRestedUi();
+  window.AttackIdleStanceEditor?.setShoulderPivot?.(anim.poses.neutral.shoulderPivotPercent);
+  refreshJsonView();
 });
 $('shoulderLead').addEventListener('input', () => {
   if(currentActionId !== 'heavy_idle')return;
@@ -2026,6 +2041,7 @@ function sameWeaponIdlePose(actual, expected) {
   return WEAPON_IDLE_POSE_FIELDS.every(key => Number(actual?.[key]) === Number(expected?.[key]))
     && (actual?.shoulderRested === true) === (expected?.shoulderRested === true)
     && SharedAttackPose.shoulderLeadDeg(actual?.shoulderLeadDeg) === SharedAttackPose.shoulderLeadDeg(expected?.shoulderLeadDeg)
+    && SharedAttackPose.shoulderPivotPercent(actual?.shoulderPivotPercent) === SharedAttackPose.shoulderPivotPercent(expected?.shoulderPivotPercent)
     && Number(actual?.flailLengthScale ?? 1) === Number(expected?.flailLengthScale ?? 1); // Optional connector-only edits keep priority while old still presets without the channel remain compatible.
 }
 async function loadWeaponIdlePresets() {
@@ -2389,13 +2405,13 @@ function applyPoseToRig(pose) {
   toolHolder.quaternion.copy(qYaw).multiply(qPitch).multiply(qRoll);
   if (anim.worldUpright && previewT <= .00001)
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
-  const primaryGrip = editorToolGrip(); // Shared main-hand pivot for scale and shoulder pitch correction.
+  const primaryGrip = editorToolGrip(); // Scaling keeps its original main-hand pivot; shoulder rotations use the anatomical pivot.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, primaryGrip, toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
   applyWeaponGroundPreview();
   // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
   // authoring remains uncorrected so dragging does not bake avoidance into the pose.
   if (currentActionId === 'heavy_idle' && previewT <= .00001 && !anim.headRelative && !handCalibrationPresentationActive && gizmoMode === 'off') {
-    SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x),primaryGrip);
+    SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x));
   }
 }
 
@@ -2895,6 +2911,11 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
     refreshJsonView();
     return true;
   },
+  setShoulderPivot(value) {
+    if(currentActionId !== 'heavy_idle')return false;
+    anim.poses.neutral.shoulderPivotPercent=SharedAttackPose.shoulderPivotPercent(value);
+    syncShoulderRestedUi();refreshJsonView();return true;
+  },
   setShoulderLead(value) {
     if(currentActionId !== 'heavy_idle')return false;
     anim.poses.neutral.shoulderLeadDeg=SharedAttackPose.shoulderLeadDeg(value);
@@ -3125,6 +3146,7 @@ function loadAnimObject(data) {
     if (phase === 'neutral' && currentActionId === 'heavy_idle') {
       anim.poses[phase].shoulderRested = (raw.shoulderRested ?? data.shoulderRested ?? actionSource?.neutral?.shoulderRested) === true;
       anim.poses[phase].shoulderLeadDeg = SharedAttackPose.shoulderLeadDeg(raw.shoulderLeadDeg ?? actionSource?.neutral?.shoulderLeadDeg);
+      anim.poses[phase].shoulderPivotPercent = SharedAttackPose.shoulderPivotPercent(raw.shoulderPivotPercent ?? actionSource?.neutral?.shoulderPivotPercent);
     }
     if (raw?.bodySink != null && Number.isFinite(Number(raw.bodySink))) anim.poses[phase].bodySink = Math.max(0, Math.min(SharedAttackPose.MAX_BODY_SINK_PCT, Number(raw.bodySink)));
     anim.poses[phase].flailLengthScale = SharedAttackPose.validFlailLength(raw?.flailLengthScale); // Old exports default to the original full-length connector.
