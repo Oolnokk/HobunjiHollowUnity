@@ -224,10 +224,30 @@
     if (!api || api.__stableAnimalXpEventsWrapped) return api;
     if (typeof api.updateFogAroundPlayer === 'function') {
       const originalFog = api.updateFogAroundPlayer;
+      let localeCache = null; // { revision, keys } for the guarded locale-only save revision.
       api.updateFogAroundPlayer = function stableAnimalXpFog(...args) {
-        // Runs every frame in the wilderness. The full save meta is only
-        // parsed when the fog update actually rewrote it -- identical stored
-        // strings mean identical discovered-locale sets (nothing added).
+        // Runs every frame in the wilderness. Reading the save string itself
+        // (localStorage.getItem) twice a frame cost ~5.7 ms per frame on a
+        // 3 MB save. The storage guard's locale revision only advances when
+        // a write changes some discoveredLocales section, so the save is read
+        // and parsed only at the first call and after such a change.
+        const localeRevision = () => window.HobunjiStorageQuota?.getSaveMetaLocaleRevision?.();
+        const revisionBefore = localeRevision();
+        if (revisionBefore !== undefined) {
+          if (!localeCache || localeCache.revision !== revisionBefore) localeCache = { revision: revisionBefore, keys: discoveredLocaleKeys() };
+          const result = originalFog.apply(this, args);
+          const revisionAfter = localeRevision();
+          if (revisionAfter === revisionBefore || revisionAfter === undefined) return result;
+          const before = localeCache.keys;
+          const after = discoveredLocaleKeys();
+          localeCache = { revision: revisionAfter, keys: after };
+          let added = 0;
+          for (const key of after) if (!before.has(key)) added++;
+          if (added) awardRole('mount', XP.locationDiscovery * added, `discovered ${added} location${added === 1 ? '' : 's'}`);
+          return result;
+        }
+        // Unguarded storage (tests, previews): compare the stored strings.
+        // Identical strings mean identical discovered-locale sets.
         const beforeRaw = readSaveMetaRaw();
         const result = originalFog.apply(this, args);
         const afterRaw = readSaveMetaRaw();

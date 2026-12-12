@@ -218,7 +218,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261211prConflictBundle1"></script>
+  <script src="js/format-utils.js?v=20261212ha0a33bd"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -328,7 +328,7 @@
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
-  <script src="debug.js?v=20261211h7d1f845"></script>
+  <script src="debug.js?v=20261212h24f18ef"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
   <script src="config/scratchbones-config.js?v=20261211tothalCadence2"></script>
@@ -341,7 +341,7 @@
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261212closedPanelsHidden">
+  <link rel="stylesheet" href="style.css?v=20261212closedPanelsHidden2">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -590,7 +590,7 @@
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="cooking-runtime"></script>
-  <script src="js/key-item-system.js?v=20261205mail1"></script>
+  <script src="js/key-item-system.js?v=20261212h0dbb2c1"></script>
   <!-- Alchemy (reagent/effect defs, potion brewing, shared timed effects) —
        window.AlchemySystem. Self-contained aside from deps injected via
        init(), so load order relative to the other systems above doesn't
@@ -861,7 +861,7 @@
   <script src="js/modular-weapons.js?v=20261130flailRestAngle1"></script>
   <script src="js/bandit-captain-armaments.js?v=20261207custodyRecovery2"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261206fightClub1"></script>
-  <script src="js/mail-delivery.js?v=20261205mail2"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
+  <script src="js/mail-delivery.js?v=20261212h5ba6186"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/foundry-shop.js?v=20261202h2dacc22"></script>
   <script src="js/metal-reinforcement.js?v=20261202h3d2fc96"></script>
   <script src="js/metal-rarity.js?v=20261202rarity1"></script>

@@ -67,6 +67,8 @@
     return String(Math.round(n));
   }
 
+  let saveBlobLengthCache = { revision: null, length: 0 }; // Profiler overlay's save-size line, keyed by HobunjiStorageQuota's save revision.
+
   function ensureProfilerOverlay() {
     let el = document.getElementById('perfProfilerOverlay');
     if (el) return el;
@@ -457,8 +459,15 @@
       // reads its live size directly to confirm or rule that out.
       (() => {
         try {
-          const raw = root.localStorage?.getItem('hobunjiSaveMeta');
-          return raw ? `Save blob (hobunjiSaveMeta): ${(raw.length / 1e6).toFixed(2)} MB (${formatCount(raw.length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
+          // Re-read only when the storage guard reports a new save revision: a
+          // multi-MB getItem twice a second was itself a visible overlay cost.
+          const revision = root.HobunjiStorageQuota?.getSaveMetaRevision?.();
+          if (revision === undefined || revision !== saveBlobLengthCache.revision) {
+            const raw = root.localStorage?.getItem('hobunjiSaveMeta');
+            saveBlobLengthCache = { revision, length: raw ? raw.length : 0 };
+          }
+          const length = saveBlobLengthCache.length;
+          return length ? `Save blob (hobunjiSaveMeta): ${(length / 1e6).toFixed(2)} MB (${formatCount(length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
         } catch (_) { return 'Save blob (hobunjiSaveMeta): unavailable'; }
       })(),
     ].join('\n');
