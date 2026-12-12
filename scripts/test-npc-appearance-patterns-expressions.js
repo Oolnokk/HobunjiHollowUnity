@@ -36,11 +36,11 @@ async function main() {
   assert.deepEqual(surveyor.avatarEditor.rawExport, authored);
   const overridesRuntime = vm.createContext({ window: {}, console, URL }); // Loads the actual shared override owner without browser boot or network requests.
   vm.runInContext(read('docs/js/local-db-overrides.js'), overridesRuntime);
-  const staleDatabase = { npcs: [{ id: surveyor.id, name: 'Stale Surveyor', appearance: { speciesId: 'mao-ao' }, clothingPatterns: {}, restingExpression: 'smile' }] }; // Models a saved local NPC database predating the reviewed appearance.
+  const staleDatabase = { npcs: [{ id: surveyor.id, name: 'Stale Surveyor', appearance: { speciesId: 'mao-ao' }, clothingPatterns: {}, restingExpression: 'frown' }] }; // Models a saved local NPC database predating the reviewed appearance.
   const composed = overridesRuntime.window.LocalDBOverrides.applyNpcSpeciesOverrides(staleDatabase, reviewed).npcs[0]; // Runs the same composition used by game, studio and director.
   for (const field of fields) assert.deepEqual(copy(composed[field]), authored[field]);
   assert.deepEqual(staleDatabase.npcs[0].clothingPatterns, {}, 'composition leaves the saved source recoverable');
-  assert.equal(staleDatabase.npcs[0].restingExpression, 'smile');
+  assert.equal(staleDatabase.npcs[0].restingExpression, 'frown');
   if (process.argv[2]) {
     const supplied = JSON.parse(read(process.argv[2])); // Checks the supplied source exactly without committing a duplicate fixture.
     for (const field of fields) assert.deepEqual(authored[field], supplied[field]);
@@ -59,7 +59,7 @@ async function main() {
   }
   await window.NpcAvatarPreview.ensurePortraitCosmetics();
   const surveyorProfile = window.NpcAvatarPreview.buildProfileFromNpcExport(composed); // Runtime adapter must receive both authored cloth and metal treatment.
-  assert.equal(surveyorProfile.restingExpression, 'frown');
+  assert.equal(surveyorProfile.restingExpression, 'smile');
   assert.deepEqual(copy(surveyorProfile.bodyColors[window.MetalArmorSystem.PORTRAIT_MARKER_KEY][0].smithTreatment), authored.clothingPatterns.defaultClothing.pauldron.smithTreatment);
   const npc = { id: 'custom_npc', name: 'Custom NPC', restingExpression: ' FROWN ', appearance: { speciesId: 'mao-ao', gender: 'male', cosmetics: {} }, equippedCosmetics: ['rugged_poncho'], appliedDyes: {}, clothingPatterns: { defaultClothing: { overwear: { cosmeticId: 'rugged_poncho', weaving: { layers: { poncho: { patterns: [{ repoPatternId: 'a', motifUrl: 'assets/patterns/a.png' }] }, trim: { patterns: [{ repoPatternId: 'b', motifUrl: 'assets/patterns/b.png' }] } } }, colorC: { hex: '#123456' } } } } }; // Round-trip fixture includes distinct pattern-bearing sprite roles.
   const original = copy(npc); // Detects shared-definition mutation during profile construction.
