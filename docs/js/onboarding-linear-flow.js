@@ -592,8 +592,6 @@
 
   function install() {
     installStyle();
-    installInitResume();
-    document.addEventListener('hobunjiPlayerReady', onPlayerReadyFromCreator, { capture: true }); // Loaded before the existing reload-handoff, so the legacy temporary world cannot reach gameplay.
     bodyObserver = new MutationObserver(syncOverlayObserver);
     bodyObserver.observe(document.body, { childList: true });
     syncOverlayObserver();
@@ -607,6 +605,12 @@
     resumeKey: SETUP_KEY,
   }); // Exposed status/getters support mobile-visible diagnostic panels without requiring DevTools.
 
+  // Non-DOM hooks must retain parser order even while only the splash exists.
+  // The later reload handler would otherwise send the temporary world straight to gameplay.
+  installInitResume();
+  document.addEventListener('hobunjiPlayerReady', onPlayerReadyFromCreator, { capture: true });
+
+  // Body observers and styles still wait for the real interface boundary.
   if (document.body && !document.body.dataset?.hobunjiBootShell) install();
   else document.addEventListener('DOMContentLoaded', install, { once: true });
 })();
