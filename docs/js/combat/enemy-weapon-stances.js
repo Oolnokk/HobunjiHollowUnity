@@ -228,7 +228,7 @@
         toolPlane.updateMatrix?.();
       }
 
-      // Enemy idle uses the same one-time bake as the player; the normal
+      // Enemy idle uses the same one-sided pitch limit as the player; the normal
       // attack timeline remains authoritative while a stroke is in progress.
       const shoulderPose = prepared.stanceClass === 'heavy' ? stanceSourceFor(entity) : null;
       if (shoulderPose?.shoulderRested && neutralWeight === 1 && !entity._banditToolTimeline?.live &&
