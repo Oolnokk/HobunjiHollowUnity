@@ -36184,7 +36184,7 @@
         }
         if (needsLegacyAssignment('ranged') && usableStarterTool('crossbow')) equipmentSlots.ranged ||= 'crossbow';
         if (needsLegacyAssignment('whistle') && gearInventory.whistles.length) equipmentSlots.whistle ||= gearInventory.whistles[0].id;
-        // Preview profiles can inherit equipped gear from the real save.
+        // A cutscene preview's ephemeral profile can inherit equipped gear from the real save.
         // Keep the preview whistle slot clear; companion selection is owned
         // exclusively by the Stable and the preview manages its own actors.
         if (window.__hobunjiCutscenePreview) equipmentSlots.whistle = null;
