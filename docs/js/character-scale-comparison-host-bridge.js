@@ -295,10 +295,12 @@
     const defaults = window.HobunjiCharacterRigScaleDefaults;
     if (!defaults?.migrateLegacyPartAxes) return;
     const scalarMigrationKey = 'hobunjiAuthoredExtremityScalars.v1'; // One-time upgrade of untouched previous scalar defaults only.
+    const maoaoMigrationKey = 'hobunjiMaoaoExtremityScalars.v1'; // Only revisit Mao-ao's old defaults on existing migrated devices.
     try {
       const migrateAxes = !localStorage.getItem(migrationKey);
       const migrateScalars = !localStorage.getItem(scalarMigrationKey);
-      if (!migrateAxes && !migrateScalars) return;
+      const migrateMaoao = !localStorage.getItem(maoaoMigrationKey);
+      if (!migrateAxes && !migrateScalars && !migrateMaoao) return;
       const migrate = (key, anatomy) => {
         if (!anatomy) return false;
         const [species, gender] = key.split('::');
@@ -309,7 +311,8 @@
           const next = migrateAxes ? defaults.migrateLegacyPartAxes(species, gender, part, previous) : previous;
           if (next !== previous) { anatomy[field] = { ...next }; changed = true; }
           const scalarField = part + 'Scale';
-          if (migrateScalars && defaults.migrateLegacyLimbScalar) {
+          const isMaoao = ['mao-ao', 'ghoul', 'mao-ao-skeleton'].includes(species); // Transform-equivalent profiles share the new adult defaults.
+          if ((migrateScalars || (migrateMaoao && isMaoao)) && defaults.migrateLegacyLimbScalar) {
             const oldScalar = anatomy[scalarField];
             const scalar = defaults.migrateLegacyLimbScalar(species, gender, part, oldScalar, next);
             if (scalar !== oldScalar) { anatomy[scalarField] = scalar; changed = true; }
@@ -334,6 +337,7 @@
       }
       localStorage.setItem(migrationKey, '1');
       localStorage.setItem(scalarMigrationKey, '1');
+      localStorage.setItem(maoaoMigrationKey, '1');
     } catch (_) {} // Storage may be disabled; fresh runtime defaults still remain correct.
   }
 
