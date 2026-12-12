@@ -505,6 +505,7 @@
   }
 
   function resumePendingFarmSetup(marker, attempt = 0) {
+    if (resumeMarker !== marker) return; // A newer init or deliberate cancellation invalidates any queued retries.
     if (!marker?.characterId || attempt > 80) {
       if (attempt > 80) showError('Could not resume the new character at farm setup. Choose that character manually; no character data was lost.');
       return;
@@ -545,9 +546,16 @@
     if (!api?.init || api.init.__hobunjiLinearFlowResume) return !!api?.init;
     const originalInit = api.init.bind(api); // Preserved init remains authoritative; wrapper only continues an unfinished required farm setup afterward.
     const wrappedInit = function linearOnboardingInit(options) {
-      resumeMarker = readSetupMarker();
-      const result = originalInit(options); // Core builds its normal save-select/creator card first.
-      if (resumeMarker) queueMicrotask(() => resumePendingFarmSetup(resumeMarker));
+      const marker = resumeMarker = readSetupMarker(); // Bind this attempt to the specific pending character.
+      const result = originalInit(options); // The folder bridge may return a promise while reconciling saves.
+      if (marker) {
+        const resume = () => queueMicrotask(() => resumePendingFarmSetup(marker)); // Start the short DOM retry window only after preparation finishes.
+        if (result && typeof result.then === 'function') {
+          Promise.resolve(result).then(resume, error => {
+            if (resumeMarker === marker) showError(error?.message || String(error));
+          });
+        } else resume();
+      }
       return result;
     };
     wrappedInit.__hobunjiLinearFlowResume = true;
