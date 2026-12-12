@@ -67,6 +67,22 @@ assert.strictEqual(win.HobunjiPantsRig.decodeWeightGridRle(rigs.garments.pants_b
 assert(Renderer.hasRigFor('kenkari', 'male') && Renderer.hasRigFor('some-new-species', 'female'), 'every species resolves to a rig through __default');
 assert(Renderer.resolveCharacter('Mao_Ao', 'MALE'), 'species/gender keys are normalized');
 
+// The shipped species configs are the authority for clothing donor relationships.
+for (const species of ["ghoul","harlyao","harlyao-skeleton","mao-ao-skeleton","boney-shinjimi-skeleton","maskbound-guardian","porakaneki","nuhongan","longoran","rakakoan","mammakhbuur"]) {
+  const config = JSON.parse(fs.readFileSync(`docs/config/species/${species}.json`, 'utf8'));
+  const donor = config.inheritanceNotes?.wardrobeSpecies || config.parentSpecies;
+  for (const gender of config.genders || ['male', 'female']) {
+    const inherited = Renderer.resolveCharacter(species, gender);
+    const source = Renderer.resolveCharacter(donor, gender);
+    assert.strictEqual(inherited.species, species, 'inherited profile retains recipient identity');
+    assert.strictEqual(inherited.gender, gender);
+    for (const property of ['portraitBeltSpline', 'legThickness', 'legRollGain', 'skinSharpness']) {
+      assert.deepStrictEqual(inherited[property], source[property], `${species} ${gender}: ${property} matches clothing donor`);
+    }
+  }
+}
+assert(win.HobunjiPantsRig.validateProject(rigs).ok, 'imported waist fits and shipped garments validate');
+
 // The visible torso (not the stale belt spline) controls the in-game waistband width.
 {
   const authored = Renderer.resolveCharacter('nuhongan', 'male'); // Shipped Nuhongan belt remains unchanged in the registry.

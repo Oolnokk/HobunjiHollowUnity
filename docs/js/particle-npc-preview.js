@@ -39,7 +39,7 @@
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261203hachutukaraAudit1",
   "js/npc-wardrobe.js?v=20261119hwardrobeRefusal3",
-  "config/pants-rigs.js?v=20261028a",
+  "config/pants-rigs.js?v=20261212waistbandFits1",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
   "js/pants-garment-renderer.js?v=20261211h4f521e4",
   "js/perp-rotation.js?v=20261129perchedAudit1",
