@@ -824,16 +824,9 @@ function pixelDyeLayerImage(img, layer, rgb) {
   return canvas;
 }
 
-// Behind-view layers that need to cancel the later whole-canvas mirror (see
-// _cloneBehindLayer) carry a negative sx. Doing that via a canvas transform
-// (translate+scale) at the call site breaks as soon as the draw goes through
-// _drawPortraitLayerTriangle, which calls ctx.setTransform() -- an ABSOLUTE
-// assignment that silently discards whatever transform was active, so the
-// flip vanished and the layer's already-off-center "flipped" position (meant
-// to be interpreted post-translate) got used as an absolute canvas position
-// instead, sending it halfway off the portrait. Pre-flipping the pixel
-// content itself sidesteps that entirely: everything downstream keeps using
-// plain, always-positive positioning math.
+// Behind-view layers pre-flip their pixel source (see _cloneBehindLayer).
+// Keep that reflection explicit in image space, so both ordinary draws and
+// mesh-deformed draws share the same positive-sized source rectangle.
 const _flippedImageCache = new WeakMap();
 function _getFlippedImage(img) {
   let flipped = _flippedImageCache.get(img);
@@ -1171,7 +1164,7 @@ function drawPortraitLayer(ctx, img, xform, tint, sourceKey, imageForTint = _ima
   // whole-canvas mirror; see _cloneBehindLayer) is handled by pre-flipping the
   // pixel content via _getFlippedImage, not a canvas transform -- see its
   // comment for why a translate+scale here breaks as soon as a caller further
-  // down (e.g. the mesh-warp path) calls ctx.setTransform.
+  // down (e.g. the mesh-warp path) needs matching source coordinates.
   let drawImg = imageForTint(img, sourceKey, tint);
   if (sx < 0) drawImg = _getFlippedImage(drawImg);
   ctx.filter = 'none';
@@ -1202,7 +1195,7 @@ function _drawPortraitLayerTriangle(ctx, img, imgX, imgY, imgW, imgH, s0, s1, s2
   const m_d = (sx0 * (dy1 - dy2) + sx1 * (dy2 - dy0) + sx2 * (dy0 - dy1)) / det;
   const m_e = (dx0 * (sx1 * sy2 - sx2 * sy1) + dx1 * (sx2 * sy0 - sx0 * sy2) + dx2 * (sx0 * sy1 - sx1 * sy0)) / det;
   const m_f = (dy0 * (sx1 * sy2 - sx2 * sy1) + dy1 * (sx2 * sy0 - sx0 * sy2) + dy2 * (sx0 * sy1 - sx1 * sy0)) / det;
-  ctx.setTransform(m_a, m_b, m_c, m_d, m_e, m_f);
+  ctx.transform(m_a, m_b, m_c, m_d, m_e, m_f); // Compose with the canvas's existing logical-to-device scale and padding.
   ctx.drawImage(img, imgX, imgY, imgW, imgH);
   ctx.restore();
 }
@@ -1261,8 +1254,8 @@ function drawPortraitLayerWarped(ctx, img, xform, tint, breathingComposer, speci
   // See drawPortraitLayer's identical pre-flip: a negative sx (a behind-view
   // layer pre-flipped in _cloneBehindLayer) is handled by flipping the pixel
   // content itself via _getFlippedImage, not a canvas transform -- a transform
-  // here would get silently discarded by _drawPortraitLayerWarped's use of
-  // ctx.setTransform below. This path is the one hood/overwear/torso layers
+  // here would have to be coordinated with every mesh triangle's source
+  // and destination coordinates. This path is the one hood/overwear/torso layers
   // actually take (they're drawn via drawBreathingLayers, not drawEmoteLayers),
   // so it needs the same fix.
   let drawImg = imageForTint(img, sourceKey, tint);
@@ -2048,7 +2041,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     };
 
   // Pre-compute emote overlay deformation for this portrait (null when no emote is active).
-  const emoteDeformedPts = hatOnly ? null : (breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null); // The emote mesh warp uses an absolute setTransform, which would discard the overflow translate.
+  const emoteDeformedPts = hatOnly ? null : (breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null); // Hat overflow stays on the static authored headwear geometry.
   const emoteNeutralPts  = emoteDeformedPts ? _buildNeutralGrid(4, 6) : null;
 
   // Draws a single image with emote deformation if active, else plain.

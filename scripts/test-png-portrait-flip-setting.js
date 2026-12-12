@@ -133,6 +133,26 @@ assert.equal((portraitSource.match(/_behindPortraitXform\(getPortraitXformPreset
 
 // Asymmetric authored/breathing deformations need the same reflection,
 // including the triangle diagonal, not just a negated sprite offset.
+// Production triangle drawing must compose the logical-to-device transform,
+// not replace it: 400px canvases and padded previews otherwise clip/move the
+// warped portrait differently from its unwarped source.
+{
+  const triangle = new Function(extractFunctionRange(portraitSource,
+    'function _drawPortraitLayerTriangle(', '/**\n * Draw a portrait layer warped') +
+    '\nreturn _drawPortraitLayerTriangle;')();
+  const operations = [];
+  const context = {
+    save(){}, restore(){}, beginPath(){}, moveTo(){}, lineTo(){}, closePath(){}, clip(){},
+    transform(...matrix){operations.push(matrix);},
+    setTransform(){throw Error('warp must preserve the outer canvas transform');},
+    drawImage(){},
+  };
+  triangle(context, {}, 0, 0, 200, 200, [0,0], [100,0], [0,100],
+    [10,20], [110,20], [10,120]);
+  assert.equal(operations.length, 1);
+  assert(operations[0].every((n,i)=>Math.abs(n-[1,0,0,1,10,20][i])<1e-10));
+}
+
 const warpTriangles = [];
 const warp = new Function('_drawPortraitLayerTriangle',
   extractFunctionRange(portraitSource, 'function _drawPortraitLayerWarped(', '// Memoised neutral grid cache') +
