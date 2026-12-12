@@ -831,6 +831,12 @@
     const tabGroup = currentTarget.closest(TABS_SELECTOR); // Tab selection releases its chooser nest so directional input can enter the selected page.
     if (tabGroup) {
       if (!clickOnScreen(currentTarget, 'confirm')) return;
+      if (tabGroup.id === 'invPackBroadTabs' || tabGroup.id === 'invPackFilterTabs') {
+        // Confirm releases just this row, keeping the Inventory pane entered for the next row/grid gesture.
+        if (navigationRoot(panel) === tabGroup) leaveGroup(panel);
+        else setFocus(projectSingleChild(tabGroup, panel), { scroll: false });
+        return;
+      }
       clearGroups(panel, true);
       scrolledSelection = null;
       setFocus(groupTarget(tabGroup, panel, panel), { scroll: false });
@@ -931,6 +937,7 @@
     const panel = activePanel();
     if (!panel || panelOwnsAction(panel, delta < 0 ? 'previous' : 'next')) return;
     const local = localSubtabs(panel); // Existing controller focus owns page scope, rather than the presence of a mouse bar.
+    const packFilterGroup = currentTarget?.closest?.('#invPackBroadTabs, #invPackFilterTabs'); // Focus on either Pack row borrows bumpers for that row only.
     const stableTabOpen = panel.id === 'menuPanel' && !!panel.querySelector('.mp-tab.active[data-mpanel="stable"]') && !!currentTarget?.closest?.('#mpStable') && (!local || !!currentTarget.closest('#stableRoleTabs')); // Role strip cycles roles; inside an age page, bumpers cycle ages.
     if (stableTabOpen) {
       const pages = [...panel.querySelectorAll('#stableRoleTabs > .stable-role-tab')]; // Existing clickable/tappable buttons are the single role-page selection authority.
@@ -945,19 +952,24 @@
         return;
       }
     }
-    if (local) {
+    if (local && !packFilterGroup) {
       const state = subtabsByGroup.get(local.node); // The visible choice strip and bumpers share the same section owner.
       selectLocalSection(local.node, panel, (state.sections.indexOf(state.selected) + delta + state.sections.length) % state.sections.length);
       return;
     }
-    const group = findTabGroup(panel);
+    const group = packFilterGroup || findTabGroup(panel);
     if (!group) return;
-    const items = Array.from(group.children).filter(el => isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el)));
-    if (!items.length) return;
+    const items = Array.from(group.children).filter(el => !el.hidden && (isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el))));
+    if (!items.length || (packFilterGroup && items.length === 1)) return;
     let idx = items.findIndex(el => el === currentTarget || el.classList.contains('active'));
     if (idx < 0) idx = 0;
     const next = items[(idx + delta + items.length) % items.length];
     if (!clickOnScreen(next, 'tab')) return;
+    if (packFilterGroup) {
+      // Shoulder-button cycling stays in the focused row, including repeated presses.
+      setFocus(navigationRoot(panel) === group ? next : projectSingleChild(group, panel), { scroll: false });
+      return;
+    }
     clearGroups(panel, true);
     scrolledSelection = null;
     setFocus(groupTarget(group, panel, panel), { scroll: false });

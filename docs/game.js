@@ -276,14 +276,39 @@
       // Pixel Probe (Debug tab) now lives in js/pixel-probe.js
       // (window.PixelProbe) — see window.PixelProbe.init(...) below.
 
-      // Inventory category filter
-      document.querySelectorAll('.inv-cat').forEach(btn => {
-        btn.addEventListener('click', () => {
-          invActiveCat = btn.dataset.cat;
-          document.querySelectorAll('.inv-cat').forEach(b =>
-            b.classList.toggle('active', b.dataset.cat === invActiveCat));
-          buildInventoryGrid();
+      // Both Pack bars route to the same existing category/filter owner.
+      function bindPackCategoryTabs(root, onCategory) {
+        if (!root) return;
+        const groups = [...root.querySelectorAll('.inv-cat-group')]; // Broad buttons remain stable for controller navigation.
+        const filters = [...root.querySelectorAll('.inv-cat')]; // Each leaf belongs to exactly one broad category.
+        function select(group, filter) {
+          const parent = groups.find(button => button.dataset.packGroup === group);
+          if (!parent) return;
+          const choices = filters.filter(button => button.dataset.packParent === group);
+          const chosen = choices.find(button => button.dataset.cat === filter) || choices[0]; // A broad tab defaults to its first, aggregate filter.
+          if (!chosen || (parent.classList.contains('active') && chosen.classList.contains('active'))) return;
+          for (const button of groups) {
+            const active = button === parent;
+            button.classList.toggle('active', active);
+            if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
+          }
+          for (const button of filters) {
+            const visible = button.dataset.packParent === group;
+            const active = button === chosen;
+            if (button.hidden === visible) button.hidden = !visible;
+            button.classList.toggle('active', active);
+            if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
+          }
+          onCategory(chosen.dataset.cat);
+        }
+        for (const button of groups) button.addEventListener('click', () => select(button.dataset.packGroup));
+        for (const button of filters) button.addEventListener('click', () => {
+          if (!button.hidden) select(button.dataset.packParent, button.dataset.cat);
         });
+      }
+      bindPackCategoryTabs(document.getElementById('mpInventory'), cat => {
+        invActiveCat = cat;
+        buildInventoryGrid();
       });
 
 
@@ -1843,11 +1868,74 @@
       // Used by inventoryHud and planting/harvesting actions.
       // inventoryProxy reports live item gains and gold changes to WorldPopupText;
       // boot/save restoration is ignored until window.__hobunjiGameStarted is true.
+      // World-member acquisition history: one bounded entry per item type or physical garment.
+      function createPackRecent() {
+        const limit = 32; // Maximum distinct recent acquisitions retained in the member save.
+        let entries = []; // Newest first; stores identities, never mutable inventory quantities.
+        let seenClothing = new Set(); // Last authoritative garment identities.
+        let observedItems = null; // Detect common array mutations before a later item gain without scanning unchanged wardrobes.
+        let observedLength = 0; // Used with observedItems for a cheap acquisition-order check.
+        function record(kind, key) {
+          if (!['item', 'clothing'].includes(kind) || typeof key !== 'string' || !key || (kind === 'item' && key === 'gold')) return;
+          entries = [{ kind, key }, ...entries.filter(entry => entry.kind !== kind || entry.key !== key)].slice(0, limit);
+        }
+        function forget(kind, key) {
+          if (entries.some(entry => entry.kind === kind && entry.key === key))
+            entries = entries.filter(entry => entry.kind !== kind || entry.key !== key);
+        }
+        function observeClothing(items, onlyIfChanged = false) {
+          if (onlyIfChanged && observedItems === items && observedLength === (items?.length || 0)) return;
+          observedItems = items;
+          observedLength = items?.length || 0;
+          const next = new Set(); // Snapshot on Pack refresh/member capture, never on a render frame.
+          for (const item of items || []) {
+            if (typeof item?.uid !== 'string' || !item.uid) continue;
+            next.add(item.uid);
+            if (!seenClothing.has(item.uid)) record('clothing', item.uid);
+          }
+          for (const uid of seenClothing) if (!next.has(uid)) forget('clothing', uid);
+          seenClothing = next;
+        }
+        function restore(saved, items, ownedItems) {
+          entries = [];
+          observedItems = items;
+          observedLength = items?.length || 0;
+          seenClothing = new Set((items || []).map(item => item?.uid).filter(uid => typeof uid === 'string' && uid));
+          if (!Array.isArray(saved)) return;
+          for (const entry of saved) {
+            if (!entry || !['item', 'clothing'].includes(entry.kind) || typeof entry.key !== 'string' || !entry.key
+                || (entry.kind === 'item' && (entry.key === 'gold' || (ownedItems && !(ownedItems[entry.key] > 0))))
+                || (entry.kind === 'clothing' && !seenClothing.has(entry.key))
+                || entries.some(e => e.kind === entry.kind && e.key === entry.key)) continue;
+            entries.push({ kind: entry.kind, key: entry.key });
+            if (entries.length === limit) break;
+          }
+        }
+        function rank(kind, key) {
+          const index = entries.findIndex(entry => entry.kind === kind && entry.key === key); // Shared sort and filter lookup.
+          return index < 0 ? Infinity : index;
+        }
+        return {
+          record, forget, restore, observeClothing, rank,
+          has: (kind, key) => Number.isFinite(rank(kind, key)),
+          snapshot: items => { if (items) observeClothing(items); return entries.map(entry => ({ ...entry })); },
+          hasMatchingClothing: (items, search) => (items || []).some(item =>
+            Number.isFinite(rank('clothing', item.uid)) && (search?.matches?.(item.uid, { label: item.label }) ?? true)),
+        };
+      }
+      window.PackRecent = createPackRecent();
       const inventory = new Proxy({ ...STARTING_INVENTORY }, {
         set(target, key, value) {
           const before = Number(target[key]) || 0;
           const applied = Reflect.set(target, key, value);
           const delta = (Number(value) || 0) - before;
+          if (applied && delta && window.__hobunjiGameStarted && typeof key === 'string' && key !== 'gold') {
+            if (delta > 0) {
+              window.PackRecent.observeClothing(packClothing, true); // Keep garment grants ahead of later item gains even before the menu opens.
+              window.PackRecent.record('item', key);
+            }
+            else if (!(Number(value) > 0)) window.PackRecent.forget('item', key);
+          }
           if (applied && delta && window.__hobunjiGameStarted && window.WorldPopupText) {
             if (key === 'gold') {
               window.WorldPopupText.queueReward('currency', `${delta > 0 ? '+' : '-'}${Math.abs(delta)}g`);
@@ -1857,6 +1945,11 @@
               window.WorldPopupText.queueReward('loot', `+${delta} ${def?.label || key}`);
             }
           }
+          return applied;
+        },
+        deleteProperty(target, key) {
+          const applied = Reflect.deleteProperty(target, key); // Direct stack deletions also retire their Recent entries.
+          if (applied && typeof key === 'string') window.PackRecent.forget('item', key);
           return applied;
         },
       });
@@ -10279,6 +10372,7 @@
         if (skillProfile?.skillExperience) member.skillExperience = { ...skillProfile.skillExperience };
         member.nonGearInventory = { ...inventory };
         member.packClothing    = [...packClothing];
+        member.packRecent      = window.PackRecent?.snapshot?.(packClothing) || []; // Saved with the same world member as the Pack.
         member.npcRelationships = window.DialogueContent?.npcRelationshipsSnapshot();
         member.npcFavorRescaleApplied = window.DialogueContent?.npcFavorRescaleApplied?.() ?? true;
         member.questProgress    = { ...window.QuestProgressStore.snapshot() };
@@ -19206,26 +19300,37 @@
         const def = ITEM_DEFS[key]; // The same item metadata feeds regular Pack, filtered Pack and the item wheel.
         if (!def) return false;
         if (cat === 'all') return true;
+        if (cat === 'recent') return window.PackRecent?.has('item', key) === true;
         const tags = new Set((def.tags || []).map(tag => String(tag).toLowerCase())); // Classifies item families without changing their existing crafting/shipping categories.
-        if (cat !== 'other' && def.cat === cat) return true; // "Other" must never swallow items already covered by a more useful filter.
-        switch (cat) {
-          case 'food': return def.isCookedFood === true || def.cat === 'crop' || def.cat === 'ingredient'
-            || (Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
-            || ['food', 'meal', 'drink', 'beverage', 'alcohol', 'ingredient', 'meat', 'egg', 'milk', 'fish', 'fruit', 'berry', 'vegetable', 'grain', 'honey', 'wine', 'sake', 'vodka', 'airag', 'nectar', 'cheese', 'butter', 'cream', 'jam', 'juice', 'bread', 'lard'].some(tag => tags.has(tag));
-          case 'fish': return tags.has('fish') || key.startsWith('fish_');
-          case 'ore': return tags.has('ore') || tags.has('metal bar');
-          case 'reagent': return tags.has('reagent'); // "Alchemy" alone also labels finished potions and recipes.
-          case 'livestock': return tags.has('livestock') || (def.cat === 'material' && /Baby$/.test(key));
-          case 'tool': return ['instrument', 'weapon'].includes(def.cat) || tags.has('tool') || tags.has('weapon') || tags.has('instrument');
-          case 'plans': return ['blueprint', 'buildingPlan', 'scroll', 'tablet'].includes(def.cat)
-            || ['blueprint', 'plan', 'building plan', 'deed', 'recipe', 'scroll', 'tablet'].some(tag => tags.has(tag))
-            || /^(?:alchemy_recipe_|recipe_)/.test(key);
-          case 'dye': return tags.has('dye');
-          case 'other': return !['seed', 'crop', 'material', 'furniture', 'processed', 'food', 'ingredient', 'tool', 'weapon', 'instrument', 'livestock', 'blueprint', 'buildingPlan', 'scroll', 'tablet', 'dye'].includes(def.cat)
-            && !def.isCookedFood && !(Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
-            && !['food', 'fish', 'ore', 'metal bar', 'reagent', 'livestock', 'tool', 'weapon', 'instrument', 'plan', 'deed', 'blueprint', 'building plan', 'recipe', 'scroll', 'tablet', 'dye'].some(tag => tags.has(tag));
-          default: return false;
+        function matches(category) { // Broad categories reuse the same normalized metadata without allocating extra tag sets.
+          if (category !== 'other' && def.cat === category) return true; // "Other" must never swallow items already covered by a more useful filter.
+          switch (category) {
+            case 'food': return def.isCookedFood === true || def.cat === 'crop' || def.cat === 'ingredient'
+              || (Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
+              || ['food', 'meal', 'drink', 'beverage', 'alcohol', 'ingredient', 'meat', 'egg', 'milk', 'fish', 'fruit', 'berry', 'vegetable', 'grain', 'honey', 'wine', 'sake', 'vodka', 'airag', 'nectar', 'cheese', 'butter', 'cream', 'jam', 'juice', 'bread', 'lard'].some(tag => tags.has(tag));
+            case 'fish': return tags.has('fish') || key.startsWith('fish_');
+            case 'ore': return tags.has('ore') || tags.has('metal bar');
+            case 'reagent': return tags.has('reagent'); // "Alchemy" alone also labels finished potions and recipes.
+            case 'livestock': return tags.has('livestock') || (def.cat === 'material' && /Baby$/.test(key));
+            case 'equipment': return matches('trinket') || matches('weapon') || matches('clothing') || matches('tool');
+            case 'weapon': return tags.has('weapon') || tags.has('ranged weapon');
+            case 'trinket': return tags.has('trinket');
+            case 'clothing': return tags.has('clothing');
+            case 'foodFarm': return matches('food') || matches('crop') || matches('seed') || matches('processed') || matches('fish') || matches('livestock');
+            case 'resources': return matches('material') || matches('ore') || matches('reagent') || matches('dye');
+            case 'misc': return matches('furniture') || matches('plans') || matches('other');
+            case 'tool': return ['instrument', 'weapon'].includes(def.cat) || tags.has('tool') || tags.has('weapon') || tags.has('instrument');
+            case 'plans': return ['blueprint', 'buildingPlan', 'scroll', 'tablet'].includes(def.cat)
+              || ['blueprint', 'plan', 'building plan', 'deed', 'recipe', 'scroll', 'tablet'].some(tag => tags.has(tag))
+              || /^(?:alchemy_recipe_|recipe_)/.test(key);
+            case 'dye': return tags.has('dye');
+            case 'other': return !matches('equipment') && !['seed', 'crop', 'material', 'furniture', 'processed', 'food', 'ingredient', 'tool', 'weapon', 'instrument', 'livestock', 'blueprint', 'buildingPlan', 'scroll', 'tablet', 'dye'].includes(def.cat)
+              && !def.isCookedFood && !(Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
+              && !['food', 'fish', 'ore', 'metal bar', 'reagent', 'livestock', 'tool', 'weapon', 'instrument', 'plan', 'deed', 'blueprint', 'building plan', 'recipe', 'scroll', 'tablet', 'dye'].some(tag => tags.has(tag));
+            default: return false;
+          }
         }
+        return matches(cat);
       }
 
       function getInventoryStackKeys(cat = 'all') {
@@ -19235,7 +19340,8 @@
         return Object.keys(inventory)
           .filter(key => key !== 'gold' && ITEM_DEFS[key] && (inventory[key] || 0) > 0)
           .filter(key => matchesPackCategory(cat, key))
-          .sort((a, b) => (ranks.get(a) ?? 9999) - (ranks.get(b) ?? 9999) || ITEM_DEFS[a].label.localeCompare(ITEM_DEFS[b].label));
+          .sort((a, b) => (cat === 'recent' ? window.PackRecent.rank('item', a) - window.PackRecent.rank('item', b) : 0)
+            || (ranks.get(a) ?? 9999) - (ranks.get(b) ?? 9999) || ITEM_DEFS[a].label.localeCompare(ITEM_DEFS[b].label));
       }
 
       // The item wheel's list (owned, wheel-eligible stacks) and its cross-frame cache now live in js/inventory-wheel-list.js.
@@ -19368,6 +19474,7 @@
       }
 
       function buildInventoryGrid() {
+        if (window.__hobunjiGameStarted) window.PackRecent?.observeClothing(packClothing); // Detect garment grants even when the Pack is closed.
         if (!menuOpen) return; // Opening/switching to Pack rebuilds it; offscreen loot must not recreate dozens of DOM nodes.
         const grid = document.getElementById('invGrid');
         if (!grid) return;
@@ -19435,9 +19542,11 @@
         }
         else {
           window.EquipmentPanel.buildPackClothingSection();
-          const packClothingVisible = (invActiveCat === 'all' || invActiveCat === 'clothing')
-            && [...document.querySelectorAll('#invPackClothing .inv-pcloth-item')].some(button =>
-              window.InventorySearch?.matches?.(button.getAttribute('data-key'), { label:button.textContent }) ?? true); // Clothing may be the only thing matching a search/category.
+          const packClothingVisible = invActiveCat === 'recent'
+            ? window.PackRecent?.hasMatchingClothing(packClothing, window.InventorySearch) === true
+            : (invActiveCat === 'all' || invActiveCat === 'clothing' || invActiveCat === 'equipment')
+              && [...document.querySelectorAll('#invPackClothing .inv-pcloth-item')].some(button =>
+                window.InventorySearch?.matches?.(button.getAttribute('data-key'), { label:button.textContent }) ?? true); // Clothing may be the only thing matching a search/category.
           clearInventoryDetail(keys.length || packClothingVisible ? '← Select an item'
             : window.InventorySearch?.query ? 'No items match your search'
             : invActiveCat === 'clothing' ? 'No clothing in pack' : 'No items in this category');
@@ -30533,6 +30642,7 @@
         activeItemIndex = 0;
         // Reset equipment to defaults
         packClothing = [];
+        window.PackRecent.restore([], packClothing); // Reset grants must not become recent loot.
         Object.keys(equipmentSlots).forEach(k => { equipmentSlots[k] = null; });
         equipmentSlots.adventuring = 'torch'; // Starter torch survives equipment resets.
         if (gearInventory?.tools?.hoe_nativeCopper)      equipmentSlots.hoe    = 'hoe_nativeCopper';
@@ -34075,7 +34185,7 @@
         getGearInventory: () => gearInventory,
         saveGearInventory,
         getPackClothing: () => packClothing,
-        setPackClothing: (arr) => { packClothing = arr; },
+        setPackClothing: (arr) => { packClothing = arr; if (window.__hobunjiGameStarted) window.PackRecent.observeClothing(packClothing); },
         saveMemberWorldData,
         showToast,
         rebuildToolMeshes,
@@ -34127,7 +34237,7 @@
         getGearInventory: () => gearInventory,
         saveGearInventory,
         getPackClothing: () => packClothing,
-        setPackClothing: (arr) => { packClothing = arr; },
+        setPackClothing: (arr) => { packClothing = arr; if (window.__hobunjiGameStarted) window.PackRecent.observeClothing(packClothing); },
         refreshPlayerAvatar,
         inventory,
         clampInventoryStack,
@@ -36040,6 +36150,8 @@
         window.FestivalSystem?.restore?.(playerData.festivals);
         window.NpcGifting?.restoreDiscoveredPrefs?.(playerData.npcDiscoveredGiftTraits);
         packClothing = [...(playerData.packClothing || [])];
+        if (window.EquipmentPanel?.ensureUniquePackClothingUids?.(packClothing)) saveMemberWorldData.startupPending = true; // Normalize legacy identities before baselining history and persist once startup becomes authoritative.
+        window.PackRecent.restore(playerData.isNewWorld ? [] : playerData.packRecent, packClothing, inventory); // Existing saves without history start empty.
         window.CookingSystem.restore(playerData.cookingState);
         window.FestivalSystem?.refreshSavedCandy?.(); // Existing sweets use the current potent recipe, preserving saved count and quality.
         window.Rootledoots?.restore?.(playerData.rootledootState);
