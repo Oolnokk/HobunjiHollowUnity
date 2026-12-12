@@ -533,6 +533,20 @@
     });
   }
 
+  // Health regeneration sends hobunji-resource-change on every frame Health moves.
+  // Answering each one with a full snapshot + row rewrite cost about 1 ms per frame
+  // in a player trace while the menu was closed. Only the open Gear view shows these
+  // values; opening it refreshes through decorate(), clicks and the 1 s interval.
+  function gearEffectsVisible() {
+    const pane = document.getElementById('mpInventory');
+    return !!pane && pane.classList.contains('inv-mode-gear') && pane.classList.contains('active')
+      && !!document.getElementById('menuPanel')?.classList.contains('open');
+  }
+
+  function scheduleVisibleRefresh() {
+    if (gearEffectsVisible()) scheduleRefresh();
+  }
+
   function patchInventoryUi(api = window.InventoryUI) {
     if (!api || inventoryUiPatched || api.__characterEffectsPatched) {
       if (api?.__characterEffectsPatched) inventoryUiPatched = true;
@@ -573,7 +587,7 @@
       const pane = document.getElementById('mpInventory'); // Cheap gate prevents derived reads while the Gear inventory is absent/inactive.
       if (pane?.classList.contains('inv-mode-gear')) refresh();
     }, REFRESH_INTERVAL_MS) || null;
-    window.addEventListener?.('hobunji-resource-change', scheduleRefresh);
+    window.addEventListener?.('hobunji-resource-change', scheduleVisibleRefresh);
     window.addEventListener?.('hobunji-attack-values-loaded', scheduleRefresh);
     document.addEventListener?.('hobunji-alchemy-change', scheduleRefresh);
     document.getElementById('mpInventory')?.addEventListener?.('click', scheduleRefresh, true);

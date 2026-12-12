@@ -24864,28 +24864,8 @@
         }),
         setHeldPose: pose => playerSocialPoseRuntime?.start(pose) || { ok: false, message: 'Pose system unavailable.' },
       });
-      // healthPopupAccumulator merges frame-by-frame regen/DoT into readable
-      // Float+ events instead of emitting one plane every animation frame.
-      const healthPopupAccumulator = new Map();
-      window.addEventListener('hobunji-resource-change', event => {
-        const detail = event.detail || {};
-        const root = detail.entity === player ? playerMesh : detail.entity?.avatarRef?.group || detail.entity?.root;
-        if (!root || !detail.delta) return;
-        // Outgoing Health numbers belong to the attributed hit/impact owners, not general vitals events.
-        if (detail.delta < 0 && detail.entity !== player) return;
-        if (detail.immediate) {
-          window.WorldPopupText?.showChange(detail.delta < 0 ? 'damage' : 'healing', detail.delta, { root });
-          return;
-        }
-        const current = healthPopupAccumulator.get(root) || { delta: 0, timer: null };
-        current.delta += detail.delta;
-        clearTimeout(current.timer);
-        current.timer = setTimeout(() => {
-          healthPopupAccumulator.delete(root);
-          if (Math.abs(current.delta) >= 0.5) window.WorldPopupText?.showChange(current.delta < 0 ? 'damage' : 'healing', current.delta, { root });
-        }, 240);
-        healthPopupAccumulator.set(root, current);
-      });
+      // Floating Health-change numbers (immediate hits, summed regen/DoT) now live in js/health-change-popups.js.
+      window.HealthChangePopups.init({ getPlayer: () => player, getPlayerMesh: () => playerMesh });
       const playerGroundShadow = makeCharacterGroundShadow('player_ground_shadow');
       // Every drawn character, for visual systems (js/character-visuals.js):
       // the player, NPC walkers, humanoid enemies, creatures, companions,

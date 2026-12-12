@@ -220,9 +220,9 @@
     "owner": "FarmMenuLayout",
     "classification": "one-shot",
     "function": "restoreNurseryFocus",
-    "reason": "Defers nursery-list focus/scroll restoration to the next paint after a rerender, with a nested one-shot RAF (line 535) to reapply scroll on browsers that ignore preventScroll; neither RAF reschedules itself.",
+    "reason": "Defers nursery-list focus/scroll restoration to the next paint after a rerender, with a nested one-shot RAF (line 600) to reapply scroll on browsers that ignore preventScroll; neither RAF reschedules itself.",
     "migrationStage": "not-planned",
-    "line": 521
+    "line": 583
   },
   {
     "file": "docs/js/farm-panel-core.js",

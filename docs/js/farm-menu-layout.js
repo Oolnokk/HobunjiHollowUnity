@@ -270,7 +270,7 @@
       /* The Nursery's existing local sub-tab gets the whole Farm workspace.
          CSS follows navigator state, so Back/pointer input restore the overview.
          The state arrives as a class on #mpFarm (syncNurseryWorkspaceClass), not
-         as :has(#livestockNurserySection...): a descendant :has() made Chrome
+         as a descendant :has() test for the selected Nursery, which made Chrome
          restyle ~4,500 elements on unrelated DOM text writes anywhere in the page
          (113 ms each in a player trace). See performance-investigation-log.md. */
       #mpFarm.${NURSERY_WORKSPACE_CLASS} .farm-pane > .farm-header,

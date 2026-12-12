@@ -1,5 +1,19 @@
 # Performance investigation log
 
+## 12 Dec 2026: per-frame Health-regeneration listeners; what else is left in the player trace
+
+**The vitals wrapper chain is thin.** In the player trace the six wrappers around `ResourceSystem.tick` (temple, combat recovery, corroded, footing, prone, drunken) add almost nothing of their own. About 1 ms per frame of the 1.3 ms inside `tick` is `dispatchEvent('hobunji-resource-change')`. It fires on every tick in which Health moves, so on every frame of passive regeneration.
+
+**Its listeners did work every frame:**
+- `inventory-character-effects.js` scheduled a full gear-effects snapshot and row rewrite for each event, even with the menu closed. It now does that only while the Gear inventory is visible (`#mpInventory.active.inv-mode-gear` inside an open `#menuPanel`). Opening that view still refreshes through `decorate()`, clicks and the 1 s interval. Headless with the 3 MB save: 0 panel mutations during 5.5 s of regeneration with the menu closed.
+- `game.js`'s Health popup accumulator cleared and re-armed a `setTimeout` per event. It moved to `js/health-change-popups.js` (`HealthChangePopups.init({ getPlayer, getPlayerMesh })`), which keeps one timer per character and re-checks the last change time when it fires. The popup is unchanged: summed, shown 240 ms after the last change, silent under 0.5. `scripts/test-health-change-popups.js` covers 60 frames of regeneration producing one popup from at most a handful of timers. Headless: one "+5.9 healing" popup after a 55 → 60 regeneration.
+
+**Not changed, for the record:**
+- **Controller listener:** `controller-ui-nav.js`'s body `transitionend` listener shows about 2 ms per frame of self time in the trace. That is an artifact: one `transitionend` dispatch hosted the profiler's own 1.8 s startup (`CpuProfiler::StartProfiling`). The other 69 dispatches took about 0.1 ms.
+- **Player portrait:** it recomposites about 6 times a second (`WorldPortraitLife.tickPlayer`, `intervalS` 0.16), about 2 ms per frame in the trace at 10 fps. With a beard under a woven hood, each recomposite reruns `negotiateBeardHood` (two 200×200 `getImageData` reads, a mask pass and `putImageData`). `_BEARD_HOOD_RESULT_CACHE` deliberately bypasses breathing hoods. The cost is time-based, so its share per frame falls as the frame rate rises.
+- **Item wheel list:** `InventoryWheelList.getStackItems` validates its cache on each of its 2 reads per frame by walking the whole inventory and catalog, about 143 µs per read with this save headless.
+- **Pre-render visibility:** `suspendScopes` costs about 3.6 ms per frame (zone-prop batches 1.6 ms, wilderness distance cull 1.2 ms, instanced-mesh view cull 0.35 ms) and is already tuned. The main opaque draw is about 9 ms of three.js `project`/`renderObject` time.
+
 ## 12 Dec 2026: a player trace; descendant `:has()` rules turned overlay text writes into 113 ms full restyles
 
 **Source.** A 13 s Chrome Performance trace from a player's machine: a strong GPU, the 3 MB save above, Needlegrain Hollow. It ran at 10 fps (132 compositor commits), with the main thread busy 840 ms of every second.
