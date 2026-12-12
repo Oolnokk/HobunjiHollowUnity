@@ -26493,6 +26493,24 @@
         _toolPoseCentroidDebug.finalWorld.x = point.x; _toolPoseCentroidDebug.finalWorld.y = point.y; _toolPoseCentroidDebug.finalWorld.z = point.z;
         return point;
       }
+      // Stance matrix baking supplies the authored idle holder before species scaling.
+      // Rotate its existing frame without changing the pose values or mutating player facing.
+      const _qIdleStanceAim = new THREE.Quaternion(); // Dedicated scratch: render-time stance baking must not overwrite attack quaternions.
+      const _idleStanceAimAxis = new THREE.Vector3(); // World reticle-right axis for the idle pitch.
+      function aimPlayerMeleeIdleStance(holder, poseYawRad) {
+        if (!s_meleeStanceReticleOrbit || !holder?.visible || activeTool !== 'weapon' || heldMode !== 'tool' || combatSwingAnim || toolSwingT > 0 ||
+            window.CharacterActionLocks?.isLocked?.('player', 'pose')) return false;
+        const frame = playerRangedReticleOrbitFrame(); // Same finite reticle target and rendered body centroid as the attack orbit.
+        const yawDelta = frame.yawRad - playerFacing; // Preserve the existing authored yaw offset from the player's logical facing.
+        const x = holder.position.x - frame.pivotX, z = holder.position.z - frame.pivotZ;
+        const cos = Math.cos(yawDelta), sin = Math.sin(yawDelta);
+        holder.position.x = frame.pivotX + x * cos + z * sin;
+        holder.position.z = frame.pivotZ - x * sin + z * cos;
+        holder.quaternion.premultiply(_qIdleStanceAim.setFromAxisAngle(_idleStanceAimAxis.set(0, 1, 0), yawDelta));
+        orbitScaledRangedToolPointTowardReticle(holder.position, frame, poseYawRad + yawDelta); // Species scale in the rotated authored axes, then pitch around the centroid.
+        holder.quaternion.premultiply(_qIdleStanceAim.setFromAxisAngle(_idleStanceAimAxis.set(Math.cos(frame.yawRad), 0, -Math.sin(frame.yawRad)), -frame.pitchRad));
+        return true;
+      }
       window.HobunjiAttackArmReachDebug = Object.freeze({
         snapshot: () => ({
           speciesId: playerPoseIdentity().speciesId,
@@ -26508,7 +26526,8 @@
           finalScaledWorld: { ..._toolPoseCentroidDebug.finalWorld },
           authoredUnscaledLocal: { x: _toolPoseCentroidDebug.rawWorld.x - playerMesh.position.x, y: _toolPoseCentroidDebug.rawWorld.y - playerMesh.position.y, z: _toolPoseCentroidDebug.rawWorld.z - playerMesh.position.z },
           finalScaledLocal: { x: _toolPoseCentroidDebug.finalWorld.x - playerMesh.position.x, y: _toolPoseCentroidDebug.finalWorld.y - playerMesh.position.y, z: _toolPoseCentroidDebug.finalWorld.z - playerMesh.position.z },
-          experimentalMeleeReticleOrbit: s_devMode && s_meleeReticleOrbit, // Pixel Probe reports whether the comparison is enabled.
+          experimentalMeleeReticleOrbit: s_meleeReticleOrbit, // Retain the existing Pixel Probe field for attack aiming.
+          meleeStanceReticleOrbit: s_meleeStanceReticleOrbit, // Independent idle-stance preference.
           rangedReticleOrbit: { applied: _toolPoseCentroidDebug.reticleOrbitApplied, yawDeg: _toolPoseCentroidDebug.reticleOrbitYawDeg, pitchDeg: _toolPoseCentroidDebug.reticleOrbitPitchDeg, targetWorld: _toolPoseCentroidDebug.reticleTargetWorld ? { ..._toolPoseCentroidDebug.reticleTargetWorld } : null },
           mappingMode: _toolPoseCentroidDebug.reticleOrbitApplied ? 'species-scale-then-shared-reticle-orbit' : 'spherical-orbit-after-rigger-height',
           rule: _toolPoseCentroidDebug.reticleOrbitApplied
@@ -26707,7 +26726,7 @@
           // not the player's stale ground-facing frame. BodyYaw remains an
           // authored yaw delta while the tool path itself inherits reticle pitch.
           const reticleAligned = combatSwingAlignToReticle && (activeTool === 'ranged' || activeTool === 'harpoon' || activeTool === 'adventuring'); // A thrown torch follows the same pitched camera-reticle orbit as the hatchet.
-          const meleeOrbit = activeTool === 'weapon' && s_devMode && s_meleeReticleOrbit; // Opt-in visual comparison, never alters hit detection or lunge movement.
+          const meleeOrbit = activeTool === 'weapon' && s_meleeReticleOrbit; // Default-on visual alignment; never alters hit detection or lunge movement.
           const readyTransition = activeTool === 'ranged' ? combatSwingPose?.rangedReadyTransition : null; // Only authored crossbow/scatterbow transitions opt in.
           const recoveryStart = combatSwingSequence === 'load' ? WF : poseHoldFrac; // Windup-only reloads recover immediately after Windup.
           const recovery = readyTransition ? Math.max(0, Math.min(1, (progress - recoveryStart) / Math.max(1e-6, 1 - recoveryStart))) : 0; // Avoid computing a recovery blend for unrelated attacks.
@@ -27677,7 +27696,8 @@
       // state is cached across sessions (it's a dev tool you flip on once
       // and want to stay on, not a per-session visual preference).
       const HITBOX_DEBUG_STORAGE_KEY = 'hobunjiDebugHitboxes';
-      let s_meleeReticleOrbit = false; // Session-only dev experiment: updateToolMesh can align authored melee swings with their committed aim.
+      let s_meleeReticleOrbit = true; // Default-on authored melee attack alignment; session-local comparison switch.
+      let s_meleeStanceReticleOrbit = false; // Independent opt-in for authored idle weapon stances.
       let s_showHitboxes = false;
       try { s_showHitboxes = localStorage.getItem(HITBOX_DEBUG_STORAGE_KEY) === '1'; } catch {}
       const INTERACTION_RAY_DEBUG_STORAGE_KEY = 'hobunjiDebugInteractionRay'; // Persists the separate ray visualization toggle.
@@ -28010,10 +28030,15 @@
         });
       })();
 
-      const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Session-only checkbox, cleared with Dev Mode.
+      const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Attack setting works independently of Dev Mode.
       if (settingMeleeReticleOrbitEl) {
-        settingMeleeReticleOrbitEl.checked = false;
-        settingMeleeReticleOrbitEl.addEventListener('change', e => { s_meleeReticleOrbit = s_devMode && e.target.checked; });
+        settingMeleeReticleOrbitEl.checked = s_meleeReticleOrbit;
+        settingMeleeReticleOrbitEl.addEventListener('change', e => { s_meleeReticleOrbit = e.target.checked; });
+      }
+      const settingMeleeStanceReticleOrbitEl = document.getElementById('settingMeleeStanceReticleOrbit'); // Idle weapon stance A/B control.
+      if (settingMeleeStanceReticleOrbitEl) {
+        settingMeleeStanceReticleOrbitEl.checked = s_meleeStanceReticleOrbit;
+        settingMeleeStanceReticleOrbitEl.addEventListener('change', e => { s_meleeStanceReticleOrbit = e.target.checked; });
       }
       const settingShowHitboxesEl = document.getElementById('settingShowHitboxes');
       settingShowHitboxesEl.checked = s_showHitboxes;
@@ -28045,7 +28070,6 @@
       updateDevOnlySettingVisibility();
       settingDevModeEl.addEventListener('change', e => {
         s_devMode = e.target.checked;
-        if (!s_devMode) { s_meleeReticleOrbit = false; if (settingMeleeReticleOrbitEl) settingMeleeReticleOrbitEl.checked = false; }
         try { localStorage.setItem(DEV_MODE_STORAGE_KEY, s_devMode ? '1' : '0'); } catch {}
         updateDevOnlySettingVisibility();
         // Takes effect the next time a tool's item-info panel is opened
@@ -34101,6 +34125,7 @@
         toolMeshMap,
         toolHolder,
         scaleToolWorldPointAroundPlayerCentroid, // WeaponToolStances applies the identical finished-point transform to weapon idle stances.
+        aimPlayerMeleeIdleStance, // Optional idle reticle alignment, applied once to the temporary authored holder pose.
         getActiveTool: () => activeTool,
         getHeldMode: () => heldMode, // WeaponToolStances uses this so a holstered weapon cannot keep applying its idle body-yaw stance.
         refreshActionBar,
