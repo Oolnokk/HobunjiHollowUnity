@@ -80,7 +80,8 @@ for(const record of layout.decor){
 }
 function aimSurface(kind,index=0){const placement=servingData.itemPlacements.find(item=>item.service.kind===kind&&(kind!=='meal'||item.service.index===index));aimed={c:buffet.col+2+placement.position.u,r:buffet.row+.5+placement.position.v};return furniture.aimedService('town');}
 const api=W.FestivalSystem;
-api.init({getTownMap:()=>town,getNpcs:()=>residents,getWalkers:()=>walkers,getArea:()=> 'town',
+let contestReady=false; // Model complete-record readiness separately from the visible NPC list.
+api.init({getTownMap:()=>town,isContestReady:()=>contestReady,getNpcs:()=>residents,getWalkers:()=>walkers,getArea:()=> 'town',
  getPlayerTile:()=>player,getDecorSize:key=>({fw:['tableLong','servingTable'].includes(key)?4:key==='rug'?2:1,fd:key==='rug'?2:1}),
  getItemDefs:()=>itemDefs,inventory,save(){persisted++},refresh(){},toast(){},isBlocked:()=>false,
  getPlayerSeatedSeat:()=>currentSeat,getHeldMealChoice:()=>({key:'meal',stars:5}),getAimPosition:()=>aimed,getActiveItemKey:()=> 'meal',getHeldMode:()=>heldMode,isPlayerSeated:()=>isSeated,
@@ -137,7 +138,14 @@ for (const festivalHour of [14.999, 15, 17, 23.999, 0.999, 1]) {
 player={c:buffet.col+1,r:buffet.row+1};hour=17;
 assert.equal(api.actionButton(),null,'Gorkunash never becomes an activity input');
 assert.equal(aimSurface('bowls').provider.buttons(aimSurface('bowls'))[0].action,'obj_take_bowl','the actual bowl stack offers Take');
-hour=17;assert.equal(api.feastMenu().length,7,'six rotating NPC dishes and the reserved player pot');
+hour=17;
+assert(api.feastMenu().every(dish=>dish.id==='reserved'),'partially available records cannot generate competing pots before readiness');
+assert.equal(Object.keys(api.serialize().potluckContests).length,0,'unready roster is never saved');
+const premature=aimSurface('meal');
+assert.equal(premature.provider.onAction('obj_contribute_meal',premature).ok,false,'unready contest does not accept a meal');
+assert.equal(inventory.meal,1,'unready contest preserves held meal');
+contestReady=true;
+assert.equal(api.feastMenu().length,7,'six rotating NPC dishes and the reserved player pot');
 assert.equal(api.feastMenu()[6].id,'reserved','player pot stays empty before donation');
 assert.equal(api.takeFestivalBowl().ok,true);
 assert.equal(aimSurface('meal').provider.buttons(aimSurface('meal'))[0].action,'obj_fill_bowl','the actual pot offers Fill');
@@ -224,6 +232,13 @@ api.restore(state);
 assert.equal(api.currentFullness(),2,'fullness survives save/load after real drink-strike servings');
 assert.equal(api.festivalFoodStacks('speed'),api.feastDishDetails(0).foodEffects.speed || 0,'festival food buff survives save/load');
 const originalContest = Object.keys(state.potluckContests)[0]; // Upgrade a prize-entry record written by the initial potluck implementation.
+const archiveOnly=JSON.parse(JSON.stringify(state));
+delete archiveOnly.potluckContests[originalContest];
+api.restore(archiveOnly);
+api.feastMenu();
+assert.deepEqual(JSON.parse(JSON.stringify(api.serialize().potluckContests[originalContest].days)),state.potluckContests[originalContest].days,'claim-only restoration preserves the original opponent rolls');
+assert.deepEqual(JSON.parse(JSON.stringify(api.serialize().potluckContests[originalContest].entry)),state.potluckContests[originalContest].entry,'claim-only restoration preserves the actual submitted dish');
+api.restore(state);
 const legacyState = JSON.parse(JSON.stringify(state));
 const legacyEntry = legacyState.potluckContests[originalContest].entry;
 const previousScore = legacyEntry.score;
@@ -340,6 +355,13 @@ const awardCount = winGrants.length;
 realMs += 1000; api.update();
 assert.equal(awarded.filter(event=>event.reason==='festival_potluck_win').length,awardCount,'finished contest can never reward twice');
 assert.equal(api.serialize().potluckContests[championKey].favorAwarded,true,'judging persists across saves');
+const paidArchive=api.serialize();
+assert.equal(paidArchive.claims[championKey].potluck.contestArchive.favorAwarded,true,'claim archive remembers settled Favor');
+delete paidArchive.potluckContests[championKey];
+api.restore(paidArchive);
+realMs+=1000;api.update();
+assert.equal(api.serialize().potluckContests[championKey].favorAwarded,true,'claim-only recovery cannot pay the championship again');
+assert.equal(awarded.filter(event=>event.reason==='festival_potluck_win').length,awardCount,'claim-only recovery grants no duplicate Favor');
 
 // A new entry can be donated while the NPC database is still hydrating. Rebuilding it from
 // the persistent claim must not make this year's legitimate champion a legacy, ineligible winner.
