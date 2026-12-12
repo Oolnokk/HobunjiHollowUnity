@@ -23,8 +23,15 @@
           control = window.InteriorDoorTiles?.acquireCutsceneDoor?.(node);
           if (control) doorControls.set(stage.doorId, control);
         }
-        const ok = !!control?.set(stage.doorState === 'open', stage.duration == null ? null : Math.max(0, Number(stage.duration) || 0));
-        if (!ok) console.warn('[cutscene door] Unavailable doorway:', stage.doorId, stage.id);
+        const seconds = stage.duration == null ? null : Math.min(30, Math.max(0, Number(stage.duration) || 0)); // Matches the Director's duration bounds.
+        const ok = !!control?.set(stage.doorState === 'open', seconds);
+        if (!ok) {
+          control?.release(); // Failed mechanism lookup must not strand a proximity override.
+          doorControls.delete(stage.doorId);
+          const message = '[cutscene door] Unavailable doorway: ' + (stage.doorId || '(missing)') + ' (' + (stage.id || 'initial state') + ')'; // Visible in mobile logs as well as the console.
+          window.__farmLog?.(message, 'error');
+          console.warn(message);
+        }
         return ok;
       }
       const rec = records.get(stage.furnitureId); // Furniture is addressed by the same stable instance id as the Map Editor.
