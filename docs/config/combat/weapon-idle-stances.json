@@ -28,7 +28,8 @@
       "yaw": 104,
       "bodyYaw": -15,
       "roll": 89,
-      "shoulderRested": true
+      "shoulderRested": true,
+      "shoulderLeadDeg": 5
     },
     "lightWeapon": {
       "x": -0.09,
