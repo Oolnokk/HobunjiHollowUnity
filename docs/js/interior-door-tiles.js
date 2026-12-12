@@ -266,15 +266,44 @@
     window.FurniturePuzzleRuntime?.setMechanism?.(entry.puzzleMapId, entry.id, open);
   }
 
+  // Only explicitly addressed doors are held by cinematic playback.
+  function acquireCutsceneDoor(group) {
+    for (const state of maps.values()) {
+      const entry = state.doors.find(door => door.group === group);
+      if (!entry || entry.cutsceneOwner) continue;
+      const original = { active: entry.active, handOpened: entry.handOpened, idleFor: entry.idleFor }; // Restored on playback cleanup.
+      const owner = {}; // Prevents stale sessions from modifying replacement doors.
+      entry.cutsceneOwner = owner;
+      const valid = () => maps.get(state.mapId) === state && entry.cutsceneOwner === owner;
+      return {
+        set(open, duration) {
+          if (!valid() || typeof open !== 'boolean') return false;
+          if (!window.FurniturePuzzleRuntime?.setMechanism?.(entry.puzzleMapId, entry.id, open, duration)) return false;
+          entry.active = open;
+          return true;
+        },
+        release() {
+          if (!valid()) return;
+          delete entry.cutsceneOwner;
+          Object.assign(entry, original);
+          window.FurniturePuzzleRuntime?.setMechanism?.(entry.puzzleMapId, entry.id, original.active, 0);
+        },
+      };
+    }
+    return null;
+  }
+
   function interactableFor(entry) {
     return {
       navigationDoor: true, // Allows the travel provider to identify doors without querying unrelated furniture.
       getButtons() {
+        if (entry.cutsceneOwner) return [];
         if (!entry.active) return [{ icon: '🚪', label: 'Open Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         if (entry.handOpened) return [{ icon: '🚪', label: 'Close Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         return [];
       },
       onAction(action) {
+        if (entry.cutsceneOwner) return { ok: false, message: 'The door is controlled by a cutscene.' };
         if (action !== 'obj_door_toggle') return { ok: false, message: 'Unknown action.' };
         if (entry.active) {
           if (!entry.handOpened) return { ok: false, message: 'Someone is holding the door open.' };
@@ -345,7 +374,7 @@
       const placement = doorPosition(record); // Outside-of-floor authoring moves the door to the real wall edge without changing its walkable trigger.
       group.position.set(placement.x, Number(surfaceYAt?.(record.tiles[0].col, record.tiles[0].row)) || 0, placement.z);
       group.rotation.y = -facing.rotationDeg * Math.PI / 180;
-      group.userData = Object.assign(group.userData || {}, { interiorDoorTile: { col: c, row: r }, interiorDoorFacing: facing.facing, interiorDoorWidth: record.tiles.length });
+      group.userData = Object.assign(group.userData || {}, { cutsceneDoorId: id, interiorDoorTile: { col: c, row: r }, interiorDoorFacing: facing.facing, interiorDoorWidth: record.tiles.length });
       scene.add(group);
       decorate?.(group);
       const entry = { id, puzzleMapId: state.puzzleMapId, col: c, row: r, tiles: record.tiles, group, facing: facing.facing, active: false, handOpened: false, idleFor: 0, exitId: record.exitId || null }; // setOpen() addresses the mechanism through the entry's own puzzle map id.
@@ -383,6 +412,7 @@
     const state = maps.get(mapId);
     if (!state) return;
     for (const entry of state.doors) {
+      if (entry.cutsceneOwner) continue; // Authored state takes priority over proximity.
       let npcNear = false;
       if (!entry.jail) for (const actor of tileActors) { // A guard walking past a cell must not open its gate.
         if (entry.tiles.some(tile => Math.abs(Math.floor(actor[0]) - tile.col) + Math.abs(Math.floor(actor[1]) - tile.row) <= 1)) { npcNear = true; break; }
@@ -422,7 +452,7 @@
       mapId: state.mapId,
       jailBars: state.bars.map(record => [record.col, record.row, record.direction]),
       missingJailAssets: [...state.missingJailAssets],
-      doors: state.doors.map(entry => ({ col: entry.col, row: entry.row, width: entry.tiles.length, tiles: entry.tiles.map(tile => [tile.col, tile.row]), facing: entry.facing, jail: entry.jail, exitId: entry.exitId, open: entry.active, handOpened: entry.handOpened, blocked: !entry.exitId && isBlocked(entry), progress: Number(entry.group.userData.puzzleProgress) || 0 })),
+      doors: state.doors.map(entry => ({ col: entry.col, row: entry.row, width: entry.tiles.length, tiles: entry.tiles.map(tile => [tile.col, tile.row]), facing: entry.facing, jail: entry.jail, exitId: entry.exitId, open: entry.active, cutsceneControlled: !!entry.cutsceneOwner, handOpened: entry.handOpened, blocked: !entry.exitId && isBlocked(entry), progress: Number(entry.group.userData.puzzleProgress) || 0 })),
     }));
   }
 
@@ -456,5 +486,5 @@
     return records;
   }
 
-  window.InteriorDoorTiles = Object.freeze({ init, orientation, doorTilesOf, jailRecordsOf, jailBarPlacementId, doorRecordsOf, doorGroupsOf, doorPosition, insideFloorForExit, outsideTileForExit, getLightBlockers, doubleDoorData, exitSettings, recordOrientation, build, discard, tick, update, blocksBox, debug });
+  window.InteriorDoorTiles = Object.freeze({ init, orientation, doorTilesOf, jailRecordsOf, jailBarPlacementId, doorRecordsOf, doorGroupsOf, doorPosition, insideFloorForExit, outsideTileForExit, getLightBlockers, doubleDoorData, exitSettings, recordOrientation, build, acquireCutsceneDoor, discard, tick, update, blocksBox, debug });
 })();
