@@ -158,7 +158,7 @@
       script.addEventListener('error', () => reject(new Error(`Failed to load ${script.src}`)), { once: true });
       document.head.appendChild(script);
     });
-    load('procedural-pants-rig-author.js?v=20261211he49a6f5', PANTS_SCRIPT_ID)
+    load('procedural-pants-rig-author.js?v=20261212starterPantsAudit3', PANTS_SCRIPT_ID)
       .then(() => load('procedural-pants-rig-apply.js', 'proceduralPantsRigApplyScript')) // Apply-to-NPC needs the author host's header to exist first.
       .catch(error => console.error('[Pants Rig]', error));
   }

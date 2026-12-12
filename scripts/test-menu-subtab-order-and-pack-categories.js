@@ -38,6 +38,9 @@ const itemDefs = { // Representative existing and future item families exercise 
   nonReagentPotion: { cat: 'processed', tags: ['Alchemy'] },
   animalBaby: { cat: 'material', tags: [] },
   cookedMeal: { cat: 'food', tags: ['Cooked Food'] },
+  trinket: { cat: 'trinket', tags: ['Trinket'] },
+  rangedWeapon: { cat: 'tool', tags: ['Ranged Weapon'] },
+  meleeWeapon: { cat: 'tool', tags: ['Weapon'] },
 };
 const classifierSource = between(gameSource, '      function matchesPackCategory(cat, key) {', '      function getInventoryStackKeys(cat = \'all\') {'); // Uses actual shipping/pack classification helper.
 const matches = vm.runInNewContext(classifierSource + '\n matchesPackCategory', { ITEM_DEFS: itemDefs }); // Test the real function against an intentionally small catalog.
@@ -48,6 +51,9 @@ for (const [category, key, expected] of [
   ['food', 'bread', true], ['food', 'meat', true], ['processed', 'bread', true],
   ['material', 'fish', true], ['seed', 'seeds', true], ['livestock', 'crate', true],
   ['tool', 'pick', true], ['tool', 'lyre', true], ['plans', 'scroll', true],
+  ['equipment', 'trinket', true], ['equipment', 'rangedWeapon', true], ['equipment', 'meleeWeapon', true], ['equipment', 'log', false],
+  ['equipment', 'pick', true], ['weapon', 'pick', false], ['weapon', 'rangedWeapon', true], ['trinket', 'trinket', true], ['other', 'trinket', false], ['misc', 'trinket', false],
+  ['foodFarm', 'seeds', true], ['foodFarm', 'fish', true], ['resources', 'bronzeBar', true], ['resources', 'log', true], ['misc', 'deed', true],
   ['plans', 'deed', true], ['dye', 'dye', true], ['other', 'unknown', true],
   ['other', 'log', false], ['clothing', 'fish', false],
   ['other', 'taggedOther', false], ['food', 'taggedOther', true],
@@ -252,8 +258,49 @@ assert.equal(activeStableRole, 'companion', 'role strip retains its configured r
 assert.equal(stablePageClicks, 4);
 
 
+// A selected Pack row borrows bumpers without dropping the entered Inventory pane.
+// This fixture invokes the actual controller handler, not a copied navigation rule.
+const mockPackButton = (id, active = false, hidden = false) => ({
+  id, hidden, classList: { contains: name => name === 'active' && active }, matches: () => true,
+});
+const packBroadRow = { id:'invPackBroadTabs', children:[mockPackButton('all',true),mockPackButton('recent'),mockPackButton('equipment')] };
+const packLeafRow = { id:'invPackFilterTabs', children:[mockPackButton('equipment',true),mockPackButton('hiddenFood',false,true),mockPackButton('weapon')] };
+const singleLeafRow = { id:'invPackFilterTabs', children:[mockPackButton('recent',true),mockPackButton('hiddenFood',false,true)] };
+let packRow = packBroadRow, packRoot = packBroadRow, packFocus = null;
+let packClicks = [], packClears = 0, packPageTurns = 0;
+const packScope = vm.createContext({
+  activePanel: () => ({id:'menuPanel',querySelector:()=>null}),
+  panelOwnsAction:()=>false, localSubtabs:()=>({node:'inventory'}),
+  currentTarget:{closest:selector=>selector.includes('#invPackBroadTabs')?packRow:null},
+  subtabsByGroup:new Map([['inventory',{sections:['pack','keys'],selected:'pack'}]]),
+  selectLocalSection:()=>packPageTurns++, findTabGroup:()=>null,
+  isNavTarget:()=>true, isVisible:()=>true, isDisabled:()=>false, NAV_SELECTOR:'button',
+  clickOnScreen:button=>{packClicks.push(button.id);return true;},
+  clearGroups:()=>packClears++, navigationRoot:()=>packRoot,
+  projectSingleChild:group=>group, groupTarget:group=>group,
+  setFocus:node=>{packFocus=node;},
+});
+vm.runInContext(NAV_VISIBILITY_SHIM+stableCycleSource+'\nthis.cyclePackRow = cycleTabs',packScope);
+packScope.cyclePackRow(1);
+assert.equal(packFocus.id,'recent','Bumper selection stays inside the entered broad row');
+packRow=packLeafRow; packRoot=packLeafRow;
+packScope.cyclePackRow(1);
+assert.equal(packFocus.id,'weapon','Hidden subcategory is skipped');
+packScope.cyclePackRow(-1);
+assert.equal(packFocus.id,'weapon','Backward cycling skips the hidden subcategory as well');
+packRow=singleLeafRow; packRoot=singleLeafRow;
+packScope.cyclePackRow(1);
+assert.deepEqual(packClicks,['recent','weapon','weapon'],'Single visible filter never rebuilds on a bumper press');
+assert.equal(packClears,0,'Pack category cycling preserves entered parent navigation groups');
+packRow=null;
+packScope.cyclePackRow(1);
+assert.equal(packPageTurns,1,'Outside filter rows, bumpers retain normal Inventory page behavior');
+
+
 const categories = [...htmlSource.matchAll(/class="inv-cat(?: active)?" data-cat="([^"]+)"/g)].map(match => match[1]); // Matches the real Pack filter bar, not the shipping filters.
-assert.equal(new Set(categories).size, 16, 'Sixteen distinct Pack filters are present');
+assert.equal(new Set(categories).size, 23, 'Original filters plus broad aggregates and weapon/trinket leaves remain available');
+const broadCategories = [...htmlSource.matchAll(/data-pack-group="([^"]+)"/g)].map(match => match[1]); // DOM order drives controller navigation.
+assert.deepEqual(broadCategories, ['all','recent','equipment','foodFarm','resources','misc'], 'Prominent broad filters are ordered and unique');
 assert.equal(categories[0], 'all', 'All remains the default and first choice');
 for (const category of ['food', 'fish', 'ore', 'reagent', 'livestock', 'tool', 'clothing', 'plans', 'dye', 'other']) {
   assert(categories.includes(category), `Pack filter ${category} is reachable`);
@@ -322,6 +369,16 @@ syncClothingTiles();
 clothingGrid.tiles[0].click();
 assert.equal(sourceButtons[0].clicks, 1, 'Tile invokes the current clothing action after rerender');
 assert.equal(originalButton.clicks, 0, 'Tile does not invoke stale clothing actions');
+activeCategory = 'equipment';
+syncClothingTiles();
+assert.equal(clothingGrid.tiles[0].style.display, '', 'Equipment includes Pack clothing');
+activeCategory = 'recent';
+clothingWindow.PackRecent = { has: (kind, key) => kind === 'clothing' && key === 'jacket-1' };
+syncClothingTiles();
+assert.equal(clothingGrid.tiles[0].style.display, '', 'Recent includes the acquired garment');
+clothingWindow.PackRecent.has = () => false;
+syncClothingTiles();
+assert.equal(clothingGrid.tiles[0].style.display, 'none', 'Recent excludes older garments');
 activeCategory = 'other';
 syncClothingTiles();
 assert.equal(clothingGrid.tiles[0].style.display, 'none', 'Other does not show clothing');

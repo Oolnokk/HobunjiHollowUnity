@@ -1078,16 +1078,17 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     const Renderer = window.PantsGarmentRenderer;
     if (!THREE || !entry?.feet || !entry.model || !Renderer?.attachToLegs) return null;
     const exportNpc = entry.portraitExport; // The profile and skinned leg garment read the same resolved wardrobe.
-    const garmentId = Renderer.garmentForCosmetics?.(exportNpc.equippedCosmetics);
+    const bodyColors = entry.avatarProfile?.bodyColors || exportNpc.appearance?.bodyColors || {};
+    const presentation = Renderer.resolvePresentation?.({ speciesId: entry.species, gender: entry.gender, cosmetics: exportNpc.equippedCosmetics, bodyColors, noPants: exportNpc.noPants }); // Match gameplay without inventing equipped wardrobe items.
+    const garmentId = presentation?.garmentId;
     const source = garmentId ? window.HOBUNJI_PANTS_RIGS?.garments?.[garmentId] : null;
     if (!source) return null; // Pantless/unsupported species stay uncovered, exactly as in gameplay.
     const garmentRecord = clone(source);
     if (garmentRecord.image) garmentRecord.image = pantsAssetUrl(garmentRecord.image);
     if (Array.isArray(garmentRecord.imageLayers)) garmentRecord.imageLayers = garmentRecord.imageLayers.map(layer => ({ ...layer, url: pantsAssetUrl(layer?.url) }));
-    const bodyColors = entry.avatarProfile?.bodyColors || exportNpc.appearance?.bodyColors || {};
     const pants = Renderer.attachToLegs(THREE, entry.feet, {
       avatarGroup: entry.model, speciesId: entry.species, gender: entry.gender, garmentId, garmentRecord, meshBudget: 'npc',
-      appearance: Renderer.appearanceFromBodyColors?.(bodyColors) || {}, name: `${entry.group?.name || entry.key}_pants`,
+      appearance: presentation.appearance, name: `${entry.group?.name || entry.key}_pants`,
     }) || null;
     const front = frontCanvas || entry.frontCanvas;
     if (pants && front && entry.avatarProfile && Renderer.buildOverlayMask) {
@@ -1533,10 +1534,8 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
   }
 
   function previewPortraitExport(npc) {
-    const exportNpc = portraitExportFor(npc); // Normalize legacy data before the shared gameplay pants fallback runs.
-    const wardrobe = { ...npc, ...exportNpc, appliedDyes: { ...exportNpc.appliedDyes } }; // The fallback mutates its input; keep the repository record intact.
-    window.PantsGarmentRenderer?.ensureNpcPants?.(wardrobe);
-    return { ...exportNpc, equippedCosmetics: wardrobe.equippedCosmetics, appliedDyes: wardrobe.appliedDyes };
+    const exportNpc = portraitExportFor(npc); // Keep authored equipment unchanged; the actual renderer resolves missing pants.
+    return { ...exportNpc, noPants: npc.noPants === true };
   }
 
   async function buildPortrait(npc) {

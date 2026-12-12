@@ -21,7 +21,7 @@ for (const speciesId of ['mao-ao', 'ghoul', 'mao-ao-skeleton', 'harlyao-skeleton
     assert.equal(roster.equippedCosmetics.length, 2, 'rebuilding retains exactly one garment');
   }
 }
-for (const speciesId of ['omgurku', 'porakaneki']) {
+for (const speciesId of ['omgurku', 'porakaneki', 'kenkari', 'rakakoan', 'nohuknuk']) {
   const roster = { appearance: { speciesId } }; // Exempt species retain their existing wardrobe.
   assert.equal(window.BanditCombat.ensureEnemyPants(roster), null);
   assert.equal(roster.equippedCosmetics, undefined);
