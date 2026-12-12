@@ -20,7 +20,7 @@
 
 **Finding 1: full restyles.** 32 of the 132 frames had an `UpdateLayoutTree` of 4,513–4,519 elements, about 113 ms each. That is 3.7 s of the 13 s, and these frames are the visible hitches. The other 100 frames restyled 3–4 elements in under 1 ms.
 
-**Cause.** Matching CPU samples before each restyle gave a clean split: a `textContent` write came before all 32 large restyles and none of the small ones. The writes came from the profiler overlay (`updatePerformanceUI`, every 500 ms) and from the wilderness chunk debug text (`refreshDebugText`). A text write on one small box should restyle only that box.
+**Cause.** Matching CPU samples before each restyle gave a clean split: a `textContent` write came before all 32 large restyles and none of the small ones. The writes came from the FPS counter (`updatePerformanceUI` setting `#fpsCounter` text every 500 ms; the player had only the FPS counter on, not the Performance Profiler) and from the wilderness chunk status text (`refreshDebugText`, which refreshes even while its overlay is hidden). A text write on one small box should restyle only that box.
 
 **Bisect.** Headless, with the same save, one fixed `<pre>` whose text changes each frame:
 - unchanged page: 1,531 elements restyled per write (smaller DOM than the player's);
@@ -31,7 +31,7 @@ Deleting rule groups one at a time placed most of it in `farm-menu-layout.js`. T
 **Changes.**
 - `farm-menu-layout.js` mirrors the Nursery's selected state onto `#mpFarm` as `farm-nursery-workspace-open`. A class-only MutationObserver filtered to `#livestockNurserySection` sets it, as does `applyLayout`, which runs when the nursery is rebuilt. The workspace CSS keys off that class. Verified: selecting the nursery hides the farm header, and deselecting restores it.
 - `key-item-system.js` `renderPackKeys` sets `body.mail-unread-present` from the rendered unread chips, and `mail-delivery.js`'s pulse CSS keys off it. Verified: a granted unread probe letter turns the class on (the `#menuBtn` animation is `mail-unread-pulse`), and reading it turns it off.
-- Result: a text write restyles 9 elements instead of 1,531. With the profiler overlay on for 6 s, the largest restyle was 9 elements.
+- Result: a text write restyles 9 elements instead of 1,531. With the FPS counter and the Performance Profiler overlay both on for 6 s, the largest restyle was 9 elements.
 
 **Finding 2: a per-frame 3 MB read.** `stableAnimalXpFog` (`stable-animal-xp-events.js`) called `localStorage.getItem('hobunjiSaveMeta')` twice per frame to detect newly discovered locales. That cost 5.6–5.8 ms per frame in the trace. It now uses `HobunjiStorageQuota.getSaveMetaLocaleRevision()`: discovered-locale keys are cached per locale revision and recomputed only when it advances. The old string comparison remains for unguarded storage. The profiler overlay's "Save blob" line likewise rereads the save only when `getSaveMetaRevision()` changes.
 
