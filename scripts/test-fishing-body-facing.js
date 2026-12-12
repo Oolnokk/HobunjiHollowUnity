@@ -19,6 +19,7 @@ for (const angle of [0, Math.PI / 4, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.P
     activeTool: 'harpoon', fishingThrowSpinVisual: {},
     THREE: { MathUtils: { degToRad: value => value * Math.PI / 180 } },
     sampled: { bodyYawRad: -152 * Math.PI / 180 }, combatSwingAlignToReticle: true, combatSwingAimTargetOverride: target,
+    combatSwingPose: {}, combatSwingSequence: 'attack', WF: 0.49, progress: 0, poseHoldFrac: 0.82, s_devMode: false, s_meleeReticleOrbit: false, combatSwingCone: null, // Shared recovery/experimental visual inputs are inactive for fishing.
     playerRangedReticleOrbitFrame: point => ({ yawRad: Math.atan2(point.x - 3, point.z - 7), pitchRad: -0.2 }), θ: 2,
   }; // Deliberately stale facing and authored backward twist reproduce the reported bug.
   vm.createContext(context);
@@ -47,6 +48,22 @@ for (const angle of [0, Math.PI / 4, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.P
   vm.runInContext(`{${pose}}`, context);
   assert(Math.abs(context.playerMesh.rotation.y - (angle - 152 * Math.PI / 180)) < 1e-10, 'combat retains authored twist');
   assert.equal(context.playerLegs.group.rotation.y, 0, 'combat throws leave the legs with the body');
+  // Exercise the same production block for opt-in melee with a committed cone,
+  // deliberately pointing away from the camera (a rear-strike case).
+  context.activeTool = 'weapon';
+  context.combatSwingAlignToReticle = false;
+  context.s_devMode = true;
+  context.s_meleeReticleOrbit = false;
+  context.combatSwingCone = { angle: 0, pitch: 0.35 };
+  vm.runInContext(`{${pose}}`, context);
+  assert(Math.abs(context.playerMesh.rotation.y - (context.θ - 152 * Math.PI / 180)) < 1e-10, 'default melee preserves authored body-relative yaw');
+  context.s_meleeReticleOrbit = true;
+  vm.runInContext(`{${pose}}`, context);
+  assert(Math.abs(context.playerMesh.rotation.y - (Math.PI / 2 - 152 * Math.PI / 180)) < 1e-10, 'experimental melee uses the committed cone rather than the unrelated camera angle');
+  context.s_devMode = false;
+  vm.runInContext(`{${pose}}`, context);
+  assert(Math.abs(context.playerMesh.rotation.y - (context.θ - 152 * Math.PI / 180)) < 1e-10, 'leaving Dev Mode disables the experimental orbit');
+  context.activeTool = 'ranged';
   context.window.Fishing.state.phase = 'caught';
   context.playerFacing = 0.42;
   vm.runInContext(facing, context);

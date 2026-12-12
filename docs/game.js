@@ -26466,7 +26466,7 @@
       function orbitScaledRangedToolPointTowardReticle(point, reticleFrame = playerRangedReticleOrbitFrame(), poseYawRad = 0) {
         if (!point) return point;
         scaleToolWorldPointAroundPlayerCentroid(point, poseYawRad);
-        const pitch = -(Number(reticleFrame?.pitchRad) || 0); // Visual orbit uses the opposite X-axis sign: reticle-up must raise the authored weapon orbit, never lower it.
+        const pitch = Number(reticleFrame?.pitchRad) || 0; // This explicit forward/Y rotation uses positive elevation for upward motion (unlike a Three.js X rotation).
         const yaw = Number(reticleFrame?.yawRad) || 0; // Exact azimuth from body centroid to the shared reticle point.
         _toolPoseCentroidDebug.reticleOrbitPitchDeg = THREE.MathUtils.radToDeg(pitch);
         _toolPoseCentroidDebug.reticleOrbitYawDeg = THREE.MathUtils.radToDeg(yaw);
@@ -26474,9 +26474,9 @@
         _toolPoseCentroidDebug.reticleTargetWorld = reticleFrame?.target ? { ...reticleFrame.target } : null;
         if (Math.abs(pitch) < 1e-8) return point;
 
-        const pivotX = Number(reticleFrame?.pivotX) || playerMesh.position.x;
-        const pivotY = Number(reticleFrame?.pivotY) || playerMesh.position.y;
-        const pivotZ = Number(reticleFrame?.pivotZ) || playerMesh.position.z;
+        const pivotX = Number.isFinite(reticleFrame?.pivotX) ? reticleFrame.pivotX : playerMesh.position.x;
+        const pivotY = Number.isFinite(reticleFrame?.pivotY) ? reticleFrame.pivotY : playerMesh.position.y;
+        const pivotZ = Number.isFinite(reticleFrame?.pivotZ) ? reticleFrame.pivotZ : playerMesh.position.z;
         const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw); // Reticle-right axis: the pitch rotation axis for the entire scaled orbit.
         const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw); // Reticle-forward axis points horizontally toward the reticle.
         const dx = point.x - pivotX, dy = point.y - pivotY, dz = point.z - pivotZ; // Already species/gender-scaled centroid-relative weapon vector.
@@ -26508,6 +26508,7 @@
           finalScaledWorld: { ..._toolPoseCentroidDebug.finalWorld },
           authoredUnscaledLocal: { x: _toolPoseCentroidDebug.rawWorld.x - playerMesh.position.x, y: _toolPoseCentroidDebug.rawWorld.y - playerMesh.position.y, z: _toolPoseCentroidDebug.rawWorld.z - playerMesh.position.z },
           finalScaledLocal: { x: _toolPoseCentroidDebug.finalWorld.x - playerMesh.position.x, y: _toolPoseCentroidDebug.finalWorld.y - playerMesh.position.y, z: _toolPoseCentroidDebug.finalWorld.z - playerMesh.position.z },
+          experimentalMeleeReticleOrbit: s_devMode && s_meleeReticleOrbit, // Pixel Probe reports whether the comparison is enabled.
           rangedReticleOrbit: { applied: _toolPoseCentroidDebug.reticleOrbitApplied, yawDeg: _toolPoseCentroidDebug.reticleOrbitYawDeg, pitchDeg: _toolPoseCentroidDebug.reticleOrbitPitchDeg, targetWorld: _toolPoseCentroidDebug.reticleTargetWorld ? { ..._toolPoseCentroidDebug.reticleTargetWorld } : null },
           mappingMode: _toolPoseCentroidDebug.reticleOrbitApplied ? 'species-scale-then-shared-reticle-orbit' : 'spherical-orbit-after-rigger-height',
           rule: _toolPoseCentroidDebug.reticleOrbitApplied
@@ -26706,24 +26707,36 @@
           // not the player's stale ground-facing frame. BodyYaw remains an
           // authored yaw delta while the tool path itself inherits reticle pitch.
           const reticleAligned = combatSwingAlignToReticle && (activeTool === 'ranged' || activeTool === 'harpoon' || activeTool === 'adventuring'); // A thrown torch follows the same pitched camera-reticle orbit as the hatchet.
-          const reticleFrame = reticleAligned ? playerRangedReticleOrbitFrame(combatSwingAimTargetOverride) : null; // Fishing pins this to anchorWorld; combat ranged actions pass null and keep the live reticle frame.
-          const aimBaseYaw = reticleFrame?.yawRad ?? θ;
-          const aimPitchRad = -(reticleFrame?.pitchRad ?? 0); // Visual pose pitch is sign-corrected independently from the actual reticle/projectile aim ray.
+          const meleeOrbit = activeTool === 'weapon' && s_devMode && s_meleeReticleOrbit; // Opt-in visual comparison, never alters hit detection or lunge movement.
+          const readyTransition = activeTool === 'ranged' ? combatSwingPose?.rangedReadyTransition : null; // Only authored crossbow/scatterbow transitions opt in.
+          const recoveryStart = combatSwingSequence === 'load' ? WF : poseHoldFrac; // Windup-only reloads recover immediately after Windup.
+          const recovery = readyTransition ? Math.max(0, Math.min(1, (progress - recoveryStart) / Math.max(1e-6, 1 - recoveryStart))) : 0; // Avoid computing a recovery blend for unrelated attacks.
+          const aimWeight = readyTransition === 'fire' ? 1 - recovery : readyTransition === 'load' ? recovery : reticleAligned || meleeOrbit ? 1 : 0;
+          const reticleFrame = aimWeight > 0 ? playerRangedReticleOrbitFrame(combatSwingAimTargetOverride) : null; // Fishing pins this to anchorWorld.
+          if (meleeOrbit && reticleFrame && Number.isFinite(combatSwingCone?.angle) && Number.isFinite(combatSwingCone?.pitch)) {
+            reticleFrame.yawRad = Math.PI / 2 - combatSwingCone.angle; // Honor the actual authored attack bearing (including rear strikes), not a contradictory live camera turn.
+            reticleFrame.pitchRad = combatSwingCone.pitch;
+            reticleFrame.target = null; // Cone angles are authoritative here; the unrelated live reticle point must not be reported as the target.
+          }
+          const yawDelta = reticleFrame ? reticleFrame.yawRad - θ : 0; // Blend along the shortest yaw arc, including across ±π.
+          const aimBaseYaw = aimWeight === 1 && reticleFrame ? reticleFrame.yawRad : θ + Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * aimWeight;
+          if (reticleFrame && aimWeight !== 1) { reticleFrame.yawRad = aimBaseYaw; reticleFrame.pitchRad *= aimWeight; }
+          const aimPitchRad = -(reticleFrame?.pitchRad ?? 0); // Three.js rotation around reticle-right needs negative X angle for positive elevation.
           const vθ  = aimBaseYaw + bodyYawRad;
           const vRX =  Math.cos(vθ), vRZ = -Math.sin(vθ);
           const vFX =  Math.sin(vθ), vFZ =  Math.cos(vθ);
           playerMesh.rotation.y = vθ;
           if (fishingThrowHold && playerLegs?.group) playerLegs.group.rotation.y = -bodyYawRad; // Feet keep facing aimBaseYaw (the cast tile) under the twisted torso.
           _qFac.setFromAxisAngle(_tUp, vθ);
-          _qRangedAimPitch.setFromAxisAngle(_xAxis, -aimPitchRad);
+          _qRangedAimPitch.setFromAxisAngle(_swAxis.set(Math.cos(aimBaseYaw), 0, -Math.sin(aimBaseYaw)), aimPitchRad); // World reticle-right, not the twisted torso's local X.
           const headAnchored = sampled.headRelative && SharedAttackPose.headFrame(_headFrame, playerAvatarGroup); // Head-anchored poses take rotation, position and scale from the head's mouth frame alone; the camera only drives the head.
           if (sampled.headRelative && !headAnchored) reportHeadAnchorFallback();
           _qToolYaw.setFromAxisAngle(_tUp, yawRad);
           _qAnim.setFromAxisAngle(_xAxis, pitchRad);
           _qRoll.setFromAxisAngle(_zAxis, rollRad);
           toolHolder.quaternion.copy(_qFac);
-          if (reticleAligned) toolHolder.quaternion.multiply(_qRangedAimPitch);
           toolHolder.quaternion.multiply(_qToolYaw).multiply(_qAnim).multiply(_qRoll);
+          if (reticleFrame) toolHolder.quaternion.premultiply(_qRangedAimPitch); // Tilt the complete authored orientation in the same frame as its position.
           // Build the authored pose in its zero-pitch yaw frame first. Species/gender
           // scaling must happen before camera pitch so the complete scaled orbit,
           // including its vertical body proportion, rotates rigidly up/down.
@@ -26735,7 +26748,7 @@
           if (sampled.headRelative) toolHolder.userData.headRelativeBackPlane = _playerAvatarBackMesh;
           if (headAnchored) placePlayerToolAtMouth(sampled.x, sampled.y, sampled.z, pitchRad, yawRad, rollRad, sampled.scale);
           else {
-            if (reticleAligned) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, vθ);
+            if (reticleFrame) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, vθ);
             else scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ);
             anchorPlayerToolScaleAtGrip(sampled.scale, activeTool === 'ranged' ? 'ranged' : 'melee'); // Weapon scale pivots on the main-hand grip, not the holder origin.
           }
@@ -26766,15 +26779,16 @@
           const vRX = Math.cos(toolVθ), vRZ = -Math.sin(toolVθ);
           const vFX = Math.sin(toolVθ), vFZ = Math.cos(toolVθ);
           _qFac.setFromAxisAngle(_tUp, toolVθ);
-          _qRangedAimPitch.setFromAxisAngle(_xAxis, -toolAimPitchRad);
+          const reticleYaw = reticleFrame?.yawRad ?? θ; // Idle uses the same world pitch axis as firing, regardless of authored body yaw.
+          _qRangedAimPitch.setFromAxisAngle(_swAxis.set(Math.cos(reticleYaw), 0, -Math.sin(reticleYaw)), toolAimPitchRad);
           const headAnchored = neutral.headRelative && SharedAttackPose.headFrame(_headFrame, playerAvatarGroup); // Same mouth-frame rule as the pose-driven branch above.
           if (neutral.headRelative && !headAnchored) reportHeadAnchorFallback();
           _qToolYaw.setFromAxisAngle(_tUp, THREE.MathUtils.degToRad(neutral.yaw));
           _qAnim.setFromAxisAngle(_xAxis, THREE.MathUtils.degToRad(neutral.pitch));
           _qRoll.setFromAxisAngle(_zAxis, THREE.MathUtils.degToRad(neutral.roll));
           toolHolder.quaternion.copy(_qFac);
-          if (rangedTracksAim) toolHolder.quaternion.multiply(_qRangedAimPitch);
           toolHolder.quaternion.multiply(_qToolYaw).multiply(_qAnim).multiply(_qRoll);
+          if (rangedTracksAim) toolHolder.quaternion.premultiply(_qRangedAimPitch);
           toolHolder.position.set(
             playerMesh.position.x + vRX * (playerToolBaseX + neutral.x) + vFX * neutral.z,
             playerMesh.position.y + playerToolBaseY + neutral.y,
@@ -27663,6 +27677,7 @@
       // state is cached across sessions (it's a dev tool you flip on once
       // and want to stay on, not a per-session visual preference).
       const HITBOX_DEBUG_STORAGE_KEY = 'hobunjiDebugHitboxes';
+      let s_meleeReticleOrbit = false; // Session-only dev experiment: updateToolMesh can align authored melee swings with their committed aim.
       let s_showHitboxes = false;
       try { s_showHitboxes = localStorage.getItem(HITBOX_DEBUG_STORAGE_KEY) === '1'; } catch {}
       const INTERACTION_RAY_DEBUG_STORAGE_KEY = 'hobunjiDebugInteractionRay'; // Persists the separate ray visualization toggle.
@@ -27995,6 +28010,11 @@
         });
       })();
 
+      const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Session-only checkbox, cleared with Dev Mode.
+      if (settingMeleeReticleOrbitEl) {
+        settingMeleeReticleOrbitEl.checked = false;
+        settingMeleeReticleOrbitEl.addEventListener('change', e => { s_meleeReticleOrbit = s_devMode && e.target.checked; });
+      }
       const settingShowHitboxesEl = document.getElementById('settingShowHitboxes');
       settingShowHitboxesEl.checked = s_showHitboxes;
       settingShowHitboxesEl.addEventListener('change', e => {
@@ -28025,6 +28045,7 @@
       updateDevOnlySettingVisibility();
       settingDevModeEl.addEventListener('change', e => {
         s_devMode = e.target.checked;
+        if (!s_devMode) { s_meleeReticleOrbit = false; if (settingMeleeReticleOrbitEl) settingMeleeReticleOrbitEl.checked = false; }
         try { localStorage.setItem(DEV_MODE_STORAGE_KEY, s_devMode ? '1' : '0'); } catch {}
         updateDevOnlySettingVisibility();
         // Takes effect the next time a tool's item-info panel is opened
@@ -33051,6 +33072,11 @@
         getRangedWeaponWindupPoseProgress: getWeaponSwingWindupPoseProgress,
         releaseRangedWeaponHold: releaseWeaponSwingHold,
         cancelRangedWeaponHold: cancelWeaponSwingHold,
+        cancelRangedWeaponVisual: () => {
+          if (activeTool !== 'ranged' || combatSwingAnim !== 'ranged' || !combatSwingPose?.rangedReadyTransition) return;
+          cancelWeaponSwingHold();
+          cancelPlayerToolAnimationForInteraction(); // Clear the sampled bow pose before the next idle frame or weapon switch.
+        },
         getHeldRangedTexture: itemKey => {
           if (equipmentSlots.ranged !== itemKey) return null;
           const mesh = toolMeshMap.ranged;

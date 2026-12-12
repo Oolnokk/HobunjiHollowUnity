@@ -2626,6 +2626,13 @@
           </div>
           <label data-dev-only class="settings-row">
             <div class="settings-label">
+              <div class="settings-name">Experimental Melee Reticle Orbit</div>
+              <div class="settings-desc">Tilt and rotate authored melee attack animations toward their aim, like ranged weapons. Visual only; resets on reload or leaving Dev Mode.</div>
+            </div>
+            <span class="settings-toggle"><input type="checkbox" id="settingMeleeReticleOrbit"><span class="toggle-slider"></span></span>
+          </label>
+          <label data-dev-only class="settings-row">
+            <div class="settings-label">
               <div class="settings-name">Show Hitboxes</div>
               <div class="settings-desc">Show elevated portrait hitboxes and active 3D melee pie-prism colliders</div>
             </div>
@@ -3259,7 +3266,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261212explicitCompanion2"></script>
+  <script src="game.js?v=20261212crossbowAimAudit2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
