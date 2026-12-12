@@ -265,3 +265,32 @@ console.log('head-relative animation anchors and reused samples PASS');
   assert.deepEqual({ ...mouths.pixelFor('mao-ao', 'male', rig, { width: 512, height: 512 }) }, { x: 0.6145 * 512, y: 0.4676 * 512 }, 'authored mouth scales with the source canvas');
   assert.deepEqual({ ...mouths.pixelFor('nuhongan', 'male', rig, { width: 512, height: 512 }) }, { x: 7, y: 9 }, 'species with no mouth keep the head centroid');
 }
+
+ // Shoulder-rested head avoidance: the baked surface yields only on the threatened side.
+ {
+   class Bounds {
+     constructor(){this.min=new V3();this.max=new V3();}
+     makeEmpty(){this.min.set(Infinity,Infinity,Infinity);this.max.set(-Infinity,-Infinity,-Infinity);}
+     expandByPoint(p){for(const k of ['x','y','z']){this.min[k]=Math.min(this.min[k],p[k]);this.max[k]=Math.max(this.max[k],p[k]);}}
+   }
+   V3.prototype.applyMatrix4=function(){return this;}; // This fixture's neck parent is the identity body frame.
+   const T={...THREE,Box3:Bounds};
+   const corners=[]; // Thin head proxy extends forward from its neck pivot.
+   for(const x of [-.06,.06])for(const y of [.25,.55])for(const z of [.25,.45])corners.push(new V3(x,y,z));
+   const right=[new V3(.25,.15,-.2),new V3(.25,.8,-.2),new V3(.25,.8,.2),new V3(.25,.15,.2)];
+   const left=right.map(p=>new V3(-p.x,p.y,p.z));
+   const grid=attach.bakeShoulderGrid(T,corners,{},new V3(),[right],1,.01);
+   const mirrored=attach.bakeShoulderGrid(T,corners,{},new V3(),[left],-1,.01);
+   const sample=(yaw,pitch=0)=>attach.sampleShoulderGrid(grid,yaw*Math.PI/180,pitch*Math.PI/180);
+   assert.equal(grid.length,1200,'one cached yaw/pitch table');
+   assert(sample(90)>.15,'head turning into the weapon pushes it outward');
+   assert.equal(sample(-90),0,'head turning away never drags the weapon');
+   assert.equal(sample(0),0,'neutral clear pose stays exactly authored');
+   assert.equal(sample(90,-90),0,'pitching clear of the weapon returns to authored rest');
+   assert(Math.abs(sample(180)-sample(-180))<1e-8,'yaw wraps continuously');
+   assert(Math.abs(sample(90)-attach.sampleShoulderGrid(mirrored,-Math.PI/2,0))<1e-7,'opposite shoulder is symmetric');
+   for(let y=-90;y<=90;y+=5)for(let x=-180;x<=180;x+=5)assert(Number.isFinite(sample(x,y))&&sample(x,y)>=0,'every lookup is finite and unilateral');
+   const before=grid.slice();for(let i=0;i<1000;i++)sample(i*.31,15);
+   assert.deepEqual(grid,before,'live sampling never changes or rebuilds the table');
+ }
+ console.log('shoulder-rested baked blend space PASS');
