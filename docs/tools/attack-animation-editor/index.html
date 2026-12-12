@@ -482,6 +482,8 @@ let lastRawRigPose = { x: 0, y: 0, z: 0 }; // Debug copy of the pre-scale finish
 let lastScaledRigPose = { x: 0, y: 0, z: 0 }; // Debug copy of the final centroid-scaled rig-local point.
 let lastScaledWorldPose = { x: 0, y: 0, z: 0 }; // Debug copy of the same final pose in world space.
 let avatarModel = null;
+let anim = null; // Early neck/debug initialization can run before authored animation data is ready.
+let currentActionId = null; // Shared by early diagnostics and later action selection.
 let handCalibrationPresentationActive = false; // Dedicated hand-calibration tab hides every animation/tool visual while the neutral GLB↔paper workflow is active.
 let neckPreviewStrength = 1; // Used by applyPoseToRig() to scale the preview-only automatic head counter-turn.
 // Rotation tests are transient view state: never written to the animation, history, or statue.
@@ -563,7 +565,7 @@ function updateRotationPreview(dt, now) {
     rotationPreview.statusAt = now + 100; // Mobile-visible diagnostics at 10Hz, not every frame.
     const head = rotationPreviewHasHead() ? ' · head ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.yaw)) + '° yaw / ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.pitch)) + '° pitch' : '';
     const orbit = rotationPreviewHasCamera() ? ' · orbit ' + Math.floor(THREE.MathUtils.radToDeg(phase)) + '°' : '';
-    const shoulder = currentActionId === 'heavy_idle' && anim.poses.neutral.shoulderRested && !anim.headRelative ? SharedAttackPose.shoulderRestSnapshot?.() : null;
+    const shoulder = shoulderRestPreviewSnapshot();
     const rest = shoulder ? ' · clearance ' + shoulder.lastOffset.toFixed(3) + ' · bakes ' + shoulder.bakes : '';
     $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit + rest;
   }
@@ -779,7 +781,14 @@ function applyPreviewNeckWeights() {
   return true;
 }
 
+// Both diagnostics run during startup; do not read the later pose API alias or
+// assume the authored animation has been constructed yet.
+function shoulderRestPreviewSnapshot() {
+  return currentActionId === 'heavy_idle' && anim?.poses?.neutral?.shoulderRested === true && !anim.headRelative
+    ? window.SharedAttackPose?.shoulderRestSnapshot?.() ?? null : null;
+}
 function refreshPreviewDebug() {
+  const shoulder = shoulderRestPreviewSnapshot(); // Optional until a Heavy stance has been selected.
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
@@ -789,7 +798,7 @@ function refreshPreviewDebug() {
     'Rotation preview: ' + $('rotationPreviewStatus').textContent,
     `Neck preview: ${Math.round(neckPreviewStrength * 100)}% strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
     `Animation origin: ${$('headRelative').checked ? 'head' : 'hand'}`,
-    `Shoulder rest: ${anim.poses.neutral.shoulderRested === true ? JSON.stringify(SharedAttackPose.shoulderRestSnapshot()) : 'off'}`,
+    `Shoulder rest: ${shoulder ? JSON.stringify(shoulder) : 'off'}`,
     `Head vertex overlay: ${$('showHeadSkinVertices').checked ? `${headSkinVertexCount} unique weighted vertices shown` : 'hidden'}`,
     (() => { const h = window.HobunjiSpeciesPoseScale?.heightMetrics?.(currentSpeciesId, currentGender, currentAvatarModelHeight); return `Pose Y height: ×${(h?.heightRatio ?? 1).toFixed(5)} vs Mao'ao male · portraitH=${currentAvatarModelHeight.toFixed(4)} · rigY=×${(h?.rigScaleY ?? 1).toFixed(4)}`; })(),
     (() => {
@@ -1308,8 +1317,7 @@ const STYLE_NEUTRAL_POSE = {
 };
 function neutralPoseFor(style) { return STYLE_NEUTRAL_POSE[style] || { ...defaultPose(0, 0, 0, 0, 0, 0), scale: 1 }; }
 
-let currentActionId = null; // Initialized before the origin/shoulder toggle UI first synchronizes.
-let anim = {
+anim = {
   name: 'New Attack',
   style: 'sweep',
   sequence: 'attack',
