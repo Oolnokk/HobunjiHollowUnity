@@ -754,8 +754,12 @@
     if(Math.hypot(sx,sz)<1e-7||Math.hypot(nx,nz)<1e-7)return 0;
     const cross=sx*nz-sz*nx, dot=sx*nx+sz*nz;
     const bearing=Math.atan2(cross,dot);
-    const needed=Math.PI/2+lead-Math.abs(bearing);
-    return needed>1e-7?(Math.sign(bearing)||Math.sign(side)||1)*needed:0;
+    const limit=Math.PI/2+lead;
+    if(Math.abs(bearing)>=limit-1e-7)return 0;
+    // Keep yielding toward the original shoulder side even as the head
+    // passes directly over the shaft; shortest-arc sign would flip there.
+    const sign=Math.sign(side)||Math.sign(bearing)||1;
+    return sign*(limit-sign*bearing);
   }
   // Rotate about a point expressed in the holder's parent space. Unlike a
   // grip pivot, the shoulder is fixed while both hands follow the weapon.
@@ -784,7 +788,7 @@
     }
     let s=shoulderRestCache.get(holder);
     if(!s){
-      s={parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),
+      s={parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),bodyForward:new THREE.Vector3(),
         shaft:new THREE.Vector3(),shaftLocal:new THREE.Vector3(),normal:new THREE.Vector3(),headRight:new THREE.Vector3(),
         axis:new THREE.Vector3(),pivot:new THREE.Vector3(),left:new THREE.Vector3(),right:new THREE.Vector3(),
         deltaQ:new THREE.Quaternion(),offset:new THREE.Vector3()};
@@ -804,7 +808,10 @@
     if(s.shaft.y<0){s.shaft.negate();s.shaftLocal.negate();}
     const lead=shoulderLeadDeg(pose.shoulderLeadDeg)*Math.PI/180;
     const authoredClearance=shoulderPlaneClearance(s.shaft.dot(s.normal));
-    const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,sideHint);
+    body.getWorldQuaternion(s.bodyQ);
+    s.bodyForward.set(0,0,1).applyQuaternion(s.bodyQ);
+    const outwardSign=Math.sign(s.shaft.x*s.bodyForward.z-s.shaft.z*s.bodyForward.x)||Math.sign(sideHint)||1;
+    const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,outwardSign);
     // Evaluate pitch after yaw. Local roll changes the blade's orientation,
     // not the haft line; project the remaining pitch response onto the
     // actual longitudinal axis rather than inventing a world-pitch tilt.
