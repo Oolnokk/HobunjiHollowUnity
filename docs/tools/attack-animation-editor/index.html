@@ -2549,10 +2549,8 @@ function templateForAction(action) {
   // Keep the Heavy animation's authored shoulder settings when switching actions.
   if(action.id==='heavy_idle'){
     const authored=window.AttackIdleStanceEditor?.getConfig?.()?.stances?.heavyWeapon;
-    if(authored){
-      template.neutral={...template.neutral,...authored};
-      template.windup={...template.windup,...authored};
-      template.strike={...template.strike,...authored};
+    if(authored)for(const field of ['shoulderRested','shoulderLeadDeg','shoulderPivotPercent']){
+      if(authored[field]!=null)template.neutral[field]=authored[field];
     }
   }
   return template;
@@ -3204,6 +3202,11 @@ function loadAnimObject(data) {
   $('animStyle').value = anim.style;
   $('playbackSequence').value = anim.sequence;
   syncShoulderRestedUi();
+  if(currentActionId==='heavy_idle'){
+    window.AttackIdleStanceEditor?.setShoulderRested?.(anim.poses.neutral.shoulderRested);
+    window.AttackIdleStanceEditor?.setShoulderLead?.(anim.poses.neutral.shoulderLeadDeg);
+    window.AttackIdleStanceEditor?.setShoulderPivot?.(anim.poses.neutral.shoulderPivotPercent);
+  }
   syncStrikePathUi();
   $('windupFrac').value = anim.windupFrac;
   $('strikeFrac').value = anim.strikeFrac;
