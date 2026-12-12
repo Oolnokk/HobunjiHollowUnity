@@ -667,11 +667,14 @@
       const x = Number(factors?.x), y = Number(factors?.y); // Body width/height scales from the existing character-rig owner.
       return x > 0 && y > 0 && Number.isFinite(x) && Number.isFinite(y) ? (x + y) / (2 * x) : 1;
     };
-    if (!characterRecord && !hasAuthoredCharacter(speciesId, gender)) { // No authored beltline for this species: default to its posterior height (or the image edge if that is below the image).
+    const authoredWaist = !!characterRecord || hasAuthoredCharacter(speciesId, gender); // Explicit and registry fits own the waistband; only missing profiles auto-fit.
+    if (!authoredWaist) { // No authored beltline for this species: default to its posterior height (or the image edge if that is below the image).
       character = { ...character, portraitBeltSpline: Core.defaultBeltAtPosterior(posteriorPortraitY(THREE, avatarGroup, plane, nodes)) };
     }
-    const torsoSource = portraitSourceCanvas(avatarGroup, plane, sourceCanvas); // Preview and gameplay share the same fit; isolated torso measurements supersede the composite fallback.
-    const torsoFit = fitBeltToVisibleTorso(character, torsoSource);
+    const authoredXs = authoredWaist ? character.portraitBeltSpline.map(point => point.x) : null; // Normalized authored horizontal limits, reused on neutral rebinds.
+    const authoredBounds = authoredXs ? { left: Math.min(...authoredXs), right: Math.max(...authoredXs) } : null; // Explicit width and centre are authoritative.
+    const torsoSource = authoredWaist ? null : portraitSourceCanvas(avatarGroup, plane, sourceCanvas); // Avoid sampling pixels for an authored fit.
+    const torsoFit = authoredWaist ? null : fitBeltToVisibleTorso(character, torsoSource);
     // Keep the authored character fit as the baseline; apply a separate width field to the torso, not the entire trousers.
     const feet = (footObjects || ['left_foot', 'right_foot'].map(foot => legHandle.group?.getObjectByName?.(foot))).filter(Boolean); // The procedural foot models.
     const footLift = footFrontLift(THREE, avatarGroup, feet);
@@ -1246,8 +1249,8 @@
         for (const side of ['left', 'right']) for (const joint of ['hip', 'knee', 'ankle']) { const r = handle.rest[side][joint]; handle.bones2D[side][joint] = { x: r.x, y: r.y, z: r.z }; } // The 2D bones now lie on the 3D rest bones.
       }
       // Independent neutral fits: exact horizontal waist edges and independent foot-local X widths.
-      const measuredBounds = legHandle.getTorsoBeltBounds?.(); // Isolated base art is shared per species/gender.
-      const bounds = measuredBounds || (torsoFit && { left: torsoFit.center - torsoFit.width / 2, right: torsoFit.center + torsoFit.width / 2 });
+      const measuredBounds = authoredWaist ? null : legHandle.getTorsoBeltBounds?.(); // Isolated base art is only a fallback for missing profiles.
+      const bounds = authoredBounds || measuredBounds || (torsoFit && { left: torsoFit.center - torsoFit.width / 2, right: torsoFit.center + torsoFit.width / 2 });
       const beltSamples = handle.splineSpec.belt.samples;
       let waistTarget = null;
       if (bounds) {
@@ -1305,7 +1308,7 @@
         const xs = samples.map(sample => Core.sampleGridX(handle.basePositions, SEGMENTS, sample));
         return Math.max(...xs) - Math.min(...xs);
       };
-      handle.measuredFit = { waistSource: waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : 'authored', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
+      handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
       const restPosition = handle.geometry.getAttribute('position'); // CPU/debug preview also sees the latest rest hem immediately.
       restPosition.array.set(handle.basePositions);
       restPosition.needsUpdate = true;
@@ -1476,6 +1479,6 @@
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.() })), lastChange: 'Pants reuse local bone matrices and reject invalid pose or seam fits before upload.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.() })), lastChange: 'Authored waistbands retain width and centre; torso alpha fitting is reserved for missing profiles. Cuffs still fit the feet.' }),
   });
 })(window);

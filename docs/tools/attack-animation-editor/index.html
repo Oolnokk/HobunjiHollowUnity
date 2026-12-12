@@ -330,7 +330,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/procedural-leg-animation.js?v=20261127rootRigAudit19"></script>
 <script src="../../config/pants-rigs.js?v=20261212waistbandAuthority2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
-<script src="../../js/pants-garment-renderer.js?v=20261212starterPantsAudit3"></script>
+<script src="../../js/pants-garment-renderer.js?v=20261212waistbandAuthority3"></script>
 <!-- Shared local-transform dump utility (window.HobunjiTransformDump) — also
      loaded by the game's Pixel Probe, so this editor's preview dump and an
      in-game character dump use the exact same code/format. -->
@@ -740,7 +740,7 @@ async function attachPreviewLegs({ speciesId, gender, profile, frontCanvas, w, h
         imageUrl: new URL('../../assets/cosmetics/clothes/legs/pants_basic.png', location.href).href, // The renderer's default `./assets/...` is relative to this page, not docs/.
         overlayMask: await Pants.buildOverlayMask(frontCanvas, profile),
       });
-      logDebug(pants ? 'Preview pants attached' : 'Preview pants could not be built for this avatar');
+      logDebug(pants ? `Preview pants attached · ${pants.measuredFit?.waistSource || 'pending'} waist · target ${pants.measuredFit?.waistTarget?.toFixed(4) ?? '-'} · actual ${pants.measuredFit?.waistActual?.toFixed(4) ?? '-'}` : 'Preview pants could not be built for this avatar');
     } catch (error) { logDebug('Preview pants failed: ' + error.message); }
   }
   editorLegs.update(0, 0, false, null, {});

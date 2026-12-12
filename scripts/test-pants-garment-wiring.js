@@ -83,7 +83,7 @@ for (const species of ["ghoul","harlyao","harlyao-skeleton","mao-ao-skeleton","b
 }
 assert(win.HobunjiPantsRig.validateProject(rigs).ok, 'imported waist fits and shipped garments validate');
 
-// The visible torso (not the stale belt spline) controls the in-game waistband width.
+// The pure alpha fitting helper is retained for species without authored waist geometry.
 {
   const authored = Renderer.resolveCharacter('nuhongan', 'male'); // Shipped Nuhongan belt inherits the current Tletingan fit.
   const original = JSON.stringify(authored.portraitBeltSpline); // Guards against accidental mutation of shared authoring data.
