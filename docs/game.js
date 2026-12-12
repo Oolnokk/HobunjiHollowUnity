@@ -26508,6 +26508,7 @@
           finalScaledWorld: { ..._toolPoseCentroidDebug.finalWorld },
           authoredUnscaledLocal: { x: _toolPoseCentroidDebug.rawWorld.x - playerMesh.position.x, y: _toolPoseCentroidDebug.rawWorld.y - playerMesh.position.y, z: _toolPoseCentroidDebug.rawWorld.z - playerMesh.position.z },
           finalScaledLocal: { x: _toolPoseCentroidDebug.finalWorld.x - playerMesh.position.x, y: _toolPoseCentroidDebug.finalWorld.y - playerMesh.position.y, z: _toolPoseCentroidDebug.finalWorld.z - playerMesh.position.z },
+          experimentalMeleeReticleOrbit: s_devMode && s_meleeReticleOrbit, // Pixel Probe reports whether the comparison is enabled.
           rangedReticleOrbit: { applied: _toolPoseCentroidDebug.reticleOrbitApplied, yawDeg: _toolPoseCentroidDebug.reticleOrbitYawDeg, pitchDeg: _toolPoseCentroidDebug.reticleOrbitPitchDeg, targetWorld: _toolPoseCentroidDebug.reticleTargetWorld ? { ..._toolPoseCentroidDebug.reticleTargetWorld } : null },
           mappingMode: _toolPoseCentroidDebug.reticleOrbitApplied ? 'species-scale-then-shared-reticle-orbit' : 'spherical-orbit-after-rigger-height',
           rule: _toolPoseCentroidDebug.reticleOrbitApplied
@@ -26706,10 +26707,16 @@
           // not the player's stale ground-facing frame. BodyYaw remains an
           // authored yaw delta while the tool path itself inherits reticle pitch.
           const reticleAligned = combatSwingAlignToReticle && (activeTool === 'ranged' || activeTool === 'harpoon' || activeTool === 'adventuring'); // A thrown torch follows the same pitched camera-reticle orbit as the hatchet.
-          const recovery = Math.max(0, Math.min(1, (progress - poseHoldFrac) / Math.max(1e-6, 1 - poseHoldFrac))); // Crossbow actions blend toward the next idle aim state during recovery.
-          const readyTransition = activeTool === 'ranged' ? combatSwingPose.rangedReadyTransition : null; // Only authored crossbow/scatterbow transitions opt in.
-          const aimWeight = readyTransition === 'fire' ? 1 - recovery : readyTransition === 'load' ? recovery : reticleAligned ? 1 : 0;
+          const meleeOrbit = activeTool === 'weapon' && s_devMode && s_meleeReticleOrbit; // Opt-in visual comparison, never alters hit detection or lunge movement.
+          const readyTransition = activeTool === 'ranged' ? combatSwingPose?.rangedReadyTransition : null; // Only authored crossbow/scatterbow transitions opt in.
+          const recovery = readyTransition ? Math.max(0, Math.min(1, (progress - poseHoldFrac) / Math.max(1e-6, 1 - poseHoldFrac))) : 0; // Avoid computing a recovery blend for unrelated attacks.
+          const aimWeight = readyTransition === 'fire' ? 1 - recovery : readyTransition === 'load' ? recovery : reticleAligned || meleeOrbit ? 1 : 0;
           const reticleFrame = aimWeight > 0 ? playerRangedReticleOrbitFrame(combatSwingAimTargetOverride) : null; // Fishing pins this to anchorWorld.
+          if (meleeOrbit && reticleFrame && Number.isFinite(combatSwingCone?.angle) && Number.isFinite(combatSwingCone?.pitch)) {
+            reticleFrame.yawRad = Math.PI / 2 - combatSwingCone.angle; // Honor the actual authored attack bearing (including rear strikes), not a contradictory live camera turn.
+            reticleFrame.pitchRad = combatSwingCone.pitch;
+            reticleFrame.target = null; // Cone angles are authoritative here; the unrelated live reticle point must not be reported as the target.
+          }
           const yawDelta = reticleFrame ? reticleFrame.yawRad - θ : 0; // Blend along the shortest yaw arc, including across ±π.
           const aimBaseYaw = aimWeight === 1 && reticleFrame ? reticleFrame.yawRad : θ + Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * aimWeight;
           if (reticleFrame && aimWeight !== 1) { reticleFrame.yawRad = aimBaseYaw; reticleFrame.pitchRad *= aimWeight; }
@@ -27669,6 +27676,7 @@
       // state is cached across sessions (it's a dev tool you flip on once
       // and want to stay on, not a per-session visual preference).
       const HITBOX_DEBUG_STORAGE_KEY = 'hobunjiDebugHitboxes';
+      let s_meleeReticleOrbit = false; // Session-only dev experiment: updateToolMesh can align authored melee swings with their committed aim.
       let s_showHitboxes = false;
       try { s_showHitboxes = localStorage.getItem(HITBOX_DEBUG_STORAGE_KEY) === '1'; } catch {}
       const INTERACTION_RAY_DEBUG_STORAGE_KEY = 'hobunjiDebugInteractionRay'; // Persists the separate ray visualization toggle.
@@ -28001,6 +28009,11 @@
         });
       })();
 
+      const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Session-only checkbox, cleared with Dev Mode.
+      if (settingMeleeReticleOrbitEl) {
+        settingMeleeReticleOrbitEl.checked = false;
+        settingMeleeReticleOrbitEl.addEventListener('change', e => { s_meleeReticleOrbit = s_devMode && e.target.checked; });
+      }
       const settingShowHitboxesEl = document.getElementById('settingShowHitboxes');
       settingShowHitboxesEl.checked = s_showHitboxes;
       settingShowHitboxesEl.addEventListener('change', e => {
@@ -28031,6 +28044,7 @@
       updateDevOnlySettingVisibility();
       settingDevModeEl.addEventListener('change', e => {
         s_devMode = e.target.checked;
+        if (!s_devMode) { s_meleeReticleOrbit = false; if (settingMeleeReticleOrbitEl) settingMeleeReticleOrbitEl.checked = false; }
         try { localStorage.setItem(DEV_MODE_STORAGE_KEY, s_devMode ? '1' : '0'); } catch {}
         updateDevOnlySettingVisibility();
         // Takes effect the next time a tool's item-info panel is opened
