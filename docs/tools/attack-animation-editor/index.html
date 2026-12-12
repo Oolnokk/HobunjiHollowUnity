@@ -535,6 +535,12 @@ function startRotationPreview(mode) {
   if (!rotationPreviewModes.includes(mode) || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging) return;
   if (rotationPreview.mode === mode) { stopRotationPreview(); return; }
   stopRotationPreview();
+  // A head-clearance test must use the final rendered resting pose, not the
+  // raw gizmo transform or a previously scrubbed attack keyframe.
+  if ((mode === 'head' || mode === 'both') && currentActionId === 'heavy_idle' && anim?.poses?.neutral?.shoulderRested) {
+    if (gizmoMode !== 'off') setGizmoMode('off');
+    selectEditPhase('neutral');
+  }
   rotationPreview.mode = mode;
   rotationPreview.seconds = rotationPreview.yaw = rotationPreview.pitch = rotationPreview.statusAt = 0;
   rotationPreview.cameraStart.copy(camera.position);
@@ -566,7 +572,7 @@ function updateRotationPreview(dt, now) {
     const head = rotationPreviewHasHead() ? ' · head ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.yaw)) + '° yaw / ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.pitch)) + '° pitch' : '';
     const orbit = rotationPreviewHasCamera() ? ' · orbit ' + Math.floor(THREE.MathUtils.radToDeg(phase)) + '°' : '';
     const shoulder = shoulderRestPreviewSnapshot();
-    const rest = shoulder ? ' · clearance ' + shoulder.lastOffset.toFixed(3) + ' · bakes ' + shoulder.bakes : '';
+    const rest = shoulder ? ' · ' + shoulder.lastReason + ' · clearance ' + shoulder.lastOffset.toFixed(3) + '/' + (shoulder.maxOffset ?? 0).toFixed(3) + ' · bakes ' + shoulder.bakes : '';
     $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit + rest;
   }
 }
@@ -823,6 +829,8 @@ function syncNeckPreviewControls() {
   $('neckStrengthVal').textContent = `${Math.round(neckPreviewStrength * 100)}%`;
   $('neckRadiusVal').textContent = `${(neckPreviewRadiusFrac * 100).toFixed(1)}% height`;
   applyPreviewNeckWeights();
+  // The diagnostic skin radius changes the baked head geometry, not merely its live angle.
+  if (neckPreviewRadiusCustomized && anim) SharedAttackPose.invalidateShoulderRest(toolHolder);
 }
 
 $('neckStrength').addEventListener('input', syncNeckPreviewControls);
@@ -1857,6 +1865,10 @@ $('shoulderRested').addEventListener('change', () => {
   if (currentActionId !== 'heavy_idle' || anim.headRelative) return syncShoulderRestedUi();
   anim.poses.neutral.shoulderRested = $('shoulderRested').checked;
   SharedAttackPose.invalidateShoulderRest(toolHolder);
+  if (anim.poses.neutral.shoulderRested) {
+    if (gizmoMode !== 'off') setGizmoMode('off');
+    selectEditPhase('neutral');
+  }
   window.AttackIdleStanceEditor?.setShoulderRested?.(anim.poses.neutral.shoulderRested);
   refreshJsonView();
   refreshPreviewDebug();
@@ -2364,7 +2376,7 @@ function applyPoseToRig(pose) {
   applyWeaponGroundPreview();
   // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
   // authoring remains uncorrected so dragging does not bake avoidance into the pose.
-  if (currentActionId === 'heavy_idle' && !anim.headRelative && !handCalibrationPresentationActive && gizmoMode === 'off') {
+  if (currentActionId === 'heavy_idle' && previewT <= .00001 && !anim.headRelative && !handCalibrationPresentationActive && gizmoMode === 'off') {
     SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x));
   }
 }
