@@ -151,7 +151,7 @@
 
   function buildTextureSet(THREE, image, backImage) {
     const rearSource = backImage || image;
-    const rearOptions = backImage ? { flipX: true } : { flipX: true, blackSilhouette: true };
+    const rearOptions = backImage ? { flipX: true } : { blackSilhouette: true }; // An explicit rear canvas is mirrored; a front-source silhouette is already canonical.
     return {
       frontOriginal: trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(image), 'npc_avatar_front_texture'), 'front'),
       backForOriginal: trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(rearSource, rearOptions), backImage ? 'npc_avatar_back_assembled_texture' : 'npc_avatar_back_silhouette_texture'), 'back'),
@@ -1253,7 +1253,7 @@
       const y = toModelY(pixelY);
       positions.push(x, y, 0);
       normals.push(0, 0, normalZ);
-      uvs.push(pixelX / pixelWidth, 1 - pixelY / pixelHeight);
+      uvs.push(options.reversePortraitU ? 1 - pixelX / pixelWidth : pixelX / pixelWidth, 1 - pixelY / pixelHeight);
       humanoidSpineSkinAt(y, neckLocal.y, modelHeight, pixelX, headBoundsPx, blendHeight, blendHeight, options.spineBaseY, options.posteriorY, skin);
       skinIndices.push(skin.a, NECK_BONE, HEAD_BONE, skin.b);
       skinWeights.push(skin.wa, skin.turn, skin.scale, skin.wb);
@@ -1467,7 +1467,7 @@
     const hostileMasked = !!headBounds?.headMask; // Preserve the finer masked-head grid at every density.
     const neckLocal = { x: pivotLocalX, y: pivotLocalY, z: 0 };
     const skinOptions = {
-      frontOnly: true, posteriorY, spineBaseY: spineBase.y, pixelWidth, pixelHeight: sourceCanvas?.height || 1,
+      frontOnly: true, reversePortraitU: plane.userData?.hobunjiPortraitReverseU === true, posteriorY, spineBaseY: spineBase.y, pixelWidth, pixelHeight: sourceCanvas?.height || 1,
       headBoundsPx: headBounds && mirrorX ? { ...headBounds, left: pixelWidth - headBounds.right, right: pixelWidth - headBounds.left } : headBounds,
     };
     const weightedGeometry = buildSkinnedPlaneGeometry(THREE, planeWidth, planeHeight, neckLocal, {
@@ -1511,6 +1511,16 @@
     return { mesh: skinned, get weightedGeometry() { return skinned.geometry; }, skeleton, headOffsetBone, neckBone, headScaleBone, splineNodes, spinePosteriorY: posteriorY, spineBase, shoulderLocalY: shoulderLocal.y, neckLocal };
   }
 
+  // A rigid rear card is rotated 180 degrees, unlike the shared skinned geometry.
+  // Keep the texture in canonical front-space and reverse only the card's U coordinates.
+  function reversePortraitGeometryU(geometry) {
+    const uv = geometry?.getAttribute?.('uv'); // Geometry-local sampling; the global portrait flip still applies independently.
+    if (!uv) return geometry;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    uv.needsUpdate = true;
+    return geometry;
+  }
+
   function createSinglePlaneAssembly(THREE, config) {
     const group = new THREE.Group();
     group.name = config.name || 'npc_avatar_single_plane_assembly';
@@ -1523,8 +1533,9 @@
     frontMesh.renderOrder = 2;
     group.add(frontMesh);
 
-    const backMesh = new THREE.Mesh(planeGeo.clone(), makeSpriteMaterial(THREE, config.textures.backForOriginal, 'npc_avatar_back_material'));
+    const backMesh = new THREE.Mesh(reversePortraitGeometryU(planeGeo.clone()), makeSpriteMaterial(THREE, config.textures.backForOriginal, 'npc_avatar_back_material'));
     backMesh.name = 'npc_avatar_back_plane';
+    backMesh.userData.hobunjiPortraitReverseU = true; // Split hostile skin upgrades must preserve the rotated card's mapping.
     backMesh.userData.noOutline = true; // Only the separate volumetric hands and feet need generated outlines.
     backMesh.position.z = config.anchorZ - (cfg().backPlaneOffsetZ ?? 0.001);
     backMesh.rotation.y = Math.PI;
@@ -2296,7 +2307,7 @@
       root.userData.backTexture.needsUpdate = true;
       root.userData.backTextureUsesSilhouette = false;
     } else if (options.refreshSilhouette && root.userData.backTexture && root.userData.backTextureUsesSilhouette) {
-      drawVariantCanvas(root.userData.backTexture.image, nextSource, { flipX: true, blackSilhouette: true });
+      drawVariantCanvas(root.userData.backTexture.image, nextSource, { blackSilhouette: true });
       root.userData.backTexture.needsUpdate = true;
     }
     return true;
@@ -2386,6 +2397,7 @@
     makePortraitSurfaceSampler,
     makePortraitAnchorTracker,
     trackPortraitTexture,
+    reversePortraitGeometryU,
     getPortraitsFlipped: () => portraitsFlipped,
     setPortraitsFlipped,
     getPortraitFlipDebugState: () => ({ enabled: portraitsFlipped, trackedTextureCount: trackedPortraitTextures.size }),

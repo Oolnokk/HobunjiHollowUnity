@@ -67,12 +67,28 @@ assert.strictEqual(win.HobunjiPantsRig.decodeWeightGridRle(rigs.garments.pants_b
 assert(Renderer.hasRigFor('kenkari', 'male') && Renderer.hasRigFor('some-new-species', 'female'), 'every species resolves to a rig through __default');
 assert(Renderer.resolveCharacter('Mao_Ao', 'MALE'), 'species/gender keys are normalized');
 
-// The visible torso (not the stale belt spline) controls the in-game waistband width.
+// The shipped species configs are the authority for clothing donor relationships.
+for (const species of ["ghoul","harlyao","harlyao-skeleton","mao-ao-skeleton","boney-shinjimi-skeleton","maskbound-guardian","porakaneki","nuhongan","longoran","rakakoan","mammakhbuur"]) {
+  const config = JSON.parse(fs.readFileSync(`docs/config/species/${species}.json`, 'utf8'));
+  const donor = config.inheritanceNotes?.wardrobeSpecies || config.parentSpecies;
+  for (const gender of config.genders || ['male', 'female']) {
+    const inherited = Renderer.resolveCharacter(species, gender);
+    const source = Renderer.resolveCharacter(donor, gender);
+    assert.strictEqual(inherited.species, species, 'inherited profile retains recipient identity');
+    assert.strictEqual(inherited.gender, gender);
+    for (const property of ['portraitBeltSpline', 'legThickness', 'legRollGain', 'skinSharpness']) {
+      assert.deepStrictEqual(inherited[property], source[property], `${species} ${gender}: ${property} matches clothing donor`);
+    }
+  }
+}
+assert(win.HobunjiPantsRig.validateProject(rigs).ok, 'imported waist fits and shipped garments validate');
+
+// The pure alpha fitting helper is retained for species without authored waist geometry.
 {
-  const authored = Renderer.resolveCharacter('nuhongan', 'male'); // Shipped Nuhongan belt remains unchanged in the registry.
+  const authored = Renderer.resolveCharacter('nuhongan', 'male'); // Shipped Nuhongan belt inherits the current Tletingan fit.
   const original = JSON.stringify(authored.portraitBeltSpline); // Guards against accidental mutation of shared authoring data.
   const canvas = { width: 200, height: 200, getContext: () => ({ getImageData: (_x, y, width) => { // Mock the real 1-row alpha scan without browser canvas.
-    const pixels = new Uint8Array(width * 4); // Body is an opaque central 100-pixel torso, much wider than its old 64-pixel authored belt.
+    const pixels = new Uint8Array(width * 4); // Body is an opaque central 100-pixel torso, wider than the authored belt.
     if (y <= 183) for (let x = 50; x < 150; x++) pixels[x * 4 + 3] = 255;
     return { data: pixels };
   } }) };
@@ -83,14 +99,14 @@ assert(Renderer.resolveCharacter('Mao_Ao', 'MALE'), 'species/gender keys are nor
   assert(result.character.portraitBeltSpline.every((p, i) => p.y === authored.portraitBeltSpline[i].y), 'fitting the torso width never moves the belt vertically');
   assert(JSON.stringify(authored.portraitBeltSpline) === original, 'runtime silhouette fit does not mutate the authored Nuhongan rig');
   const garment = rigs.garments.pants_basic; // The shipped leg bones define where upper-torso width must stop affecting trousers.
-  const point = { x: .34, y: .91 }; // Left authored waist edge in portrait space before the alpha correction.
+  const point = { ...authored.portraitBeltSpline[0] }; // Actual left authored waist edge before the alpha correction.
   const waist = Renderer.taperTorsoBeltPoint(point, { x: .34, y: .28 }, garment, result); // Exact connected-alpha edge at the garment waist.
   const midLeg = Renderer.taperTorsoBeltPoint(point, { x: .34, y: .39 }, garment, result); // Transitional region between belt and knees.
   const kneeY = (garment.legBones.left.knee.y + garment.legBones.right.knee.y) / 2; // Current authored knee row, never a legacy fixed image coordinate.
   const knee = Renderer.taperTorsoBeltPoint(point, { x: .34, y: kneeY + 0.005 }, garment, result); // Immediately below the real knee: zero waist influence.
   const cuff = Renderer.taperTorsoBeltPoint(point, { x: .34, y: garment.legBones.left.ankle.y }, garment, result); // Existing foot opening is independent of waist.
   assert(Math.abs(waist.x - .25) < 1e-9 && waist.y === point.y, 'only waist width changes to match visible torso, not waist height');
-  assert(midLeg.x > .25 && midLeg.x < .34 && midLeg.y === point.y, 'torso width eases smoothly into thigh width');
+  assert(midLeg.x > .25 && midLeg.x < point.x && midLeg.y === point.y, 'torso width eases smoothly into thigh width');
   assert(knee.x === point.x && cuff.x === point.x && knee.y === point.y && cuff.y === point.y,
     'knees, cuffs, and all vertical positions retain their independently authored fit');
   assert(Renderer.fitBeltToVisibleTorso(authored, { width: 200, height: 200, getContext: () => ({ getImageData: () => ({ data: new Uint8Array(800) }) }) }) === null,
