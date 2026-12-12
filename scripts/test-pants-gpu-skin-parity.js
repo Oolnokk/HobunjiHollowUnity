@@ -298,7 +298,7 @@ for (const meshBudget of ['player', 'npc']) {
 
 // The exact authored waist wins over either automatic torso source in game and tools.
 for (const budget of ['npc', 'player']) {
-  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male']]) {
+  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male'], ['kenkari','male'], ['kenkari','female']]) {
     const character = rigs.characters[species + '::' + gender];
     const actor = makeAvatar(), control = makeAvatar();
     let scans = 0, revision = 0;
