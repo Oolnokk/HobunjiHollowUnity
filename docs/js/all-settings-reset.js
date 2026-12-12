@@ -26,6 +26,7 @@
     'hobunji_disable_backdrop_blur_v1', 'hobunji_force_hidden_panels_v1',
     'hobunji_gpu_sync_diagnostic_v1', 'hobunji_cloud_forest_tree_wall_v1',
     'hobunjiMaxFrameDtMs', 'hobunjiFacetedRocks', 'hobunjiStatueDebris',
+    'hobunjiTreeInstancingOptIn', 'hobunjiWildernessResidency',
     'hobunjiOffAreaNpcTick', 'hobunjiRemoteAreaTick', 'hobunji.xrayHierarchy.v1',
     'hobunji.xrayHierarchy.diagnostics.v1',
     // Developer controls and UI preferences, even when hidden.
@@ -34,11 +35,25 @@
     'hobunji_debug_categories_v1', 'hobunji_dev_switchbox_v1',
     'toolMetalRecolorDebug', 'hobunjiTapDebug', 'hobunji.glErrorTrap',
     'hobunjiGroundPoseTrace', 'hobunjiFishingDebug',
+    'hobunji.devRandomRuinPuzzleOptions.v2', 'hobunji.devRuinSingleRoomPuzzle.v1',
+    'hobunji.devRandomRuinDarkness.v1', 'hobunji.devRandomRuinDebugMarkers.v2',
+    'hobunji.devRandomRuinConfigOverride.v1', 'hobunjiRuinDebugBadge',
+    'hobunji_baby_head_warp_scale_v1', 'hobunji_baby_head_shortening_v2',
+    'hobunji_baby_head_shortening_v1',
   ]);
   const SESSION_KEYS = Object.freeze([
     'hobunji_ui_element_editor_overrides_v1', 'hobunjiAutosavePause.v1',
     'hobunjiFestivalTestPrefs.v1',
   ]); // Session-only preferences; never remove pending save/restore handoffs.
+
+  function pendingSaveTransition(local, session) {
+    // Recovery and quick-load transactions are save state, not preferences.
+    if (session.getItem('hobunjiFestivalTestSession.v1') || local.getItem('hobunjiFestivalTestRecovery.v1')) {
+      return 'Exit the festival test before resetting settings.';
+    }
+    if (session.getItem('hobunjiQuickLoadPending.v1')) return 'Finish the pending quick load before resetting settings.';
+    return '';
+  }
 
   function scheduleReset(session) {
     // Verify the handoff was actually written before the guard reloads.
@@ -54,10 +69,10 @@
   function applyPendingReset(local, session) {
     try {
       if (session.getItem(MARKER) !== '1') return null;
-      // Festival tests carry a recovery transaction and autosave pause; never disturb it.
-      if (session.getItem('hobunjiFestivalTestSession.v1') || local.getItem('hobunjiFestivalTestRecovery.v1')) {
+      const blocker = pendingSaveTransition(local, session); // Recheck before touching any stored preferences.
+      if (blocker) {
         session.removeItem(MARKER);
-        return { ok: false, error: 'Exit the festival test before resetting settings.' };
+        return { ok: false, error: blocker };
       }
       // Read all existing values first so a storage access failure cannot leave
       // a partially reset set without a way to restore it.
@@ -116,8 +131,9 @@
           status.textContent = 'Exit the festival test before resetting settings.';
           return;
         }
-        if (root.sessionStorage.getItem('hobunjiFestivalTestSession.v1') || root.localStorage.getItem('hobunjiFestivalTestRecovery.v1')) {
-          status.textContent = 'Exit the festival test before resetting settings.';
+        const blocker = pendingSaveTransition(root.localStorage, root.sessionStorage); // Protect durable recovery even before the quick-save owner initializes.
+        if (blocker) {
+          status.textContent = blocker;
           return;
         }
       } catch (error) {
@@ -129,6 +145,8 @@
       try {
         await guard.guardedQuit(button, {
           beforeReload() {
+            const blocker = pendingSaveTransition(root.localStorage, root.sessionStorage); // Save awaits may have started a new transition.
+            if (blocker) throw new Error(blocker);
             scheduleReset(root.sessionStorage);
             status.textContent = 'Settings reset scheduled. Reloading…';
           },

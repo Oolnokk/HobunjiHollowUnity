@@ -246,6 +246,9 @@ async function main() {
     vm.runInContext(source, context, { filename: 'folder-save-quit-guard.js' });
     await context.window.FolderSaveQuitGuard.guardedQuit(button);
     assert.deepEqual(sequence, ['runtime', 'folder', 'reload'], 'Quit must save runtime → folder → reload, in that order');
+    sequence.length = 0;
+    await context.window.FolderSaveQuitGuard.guardedQuit(button, { beforeReload: () => sequence.push('reset') });
+    assert.deepEqual(sequence, ['runtime', 'folder', 'reset', 'reload'], 'Settings reset is scheduled only after both real save owners succeed');
     for (const lastAction of ['saved-primary-recovery-error', 'autosaved-primary-recovery-error']) {
       sequence.length = 0;
       folderStatus.lastAction = lastAction;
@@ -260,6 +263,9 @@ async function main() {
     context.alert = message => { sequence.push('alert'); assert.match(message, /disk write failed/); };
     await context.window.FolderSaveQuitGuard.guardedQuit(button);
     assert.deepEqual(sequence, ['runtime', 'folder', 'alert'], 'a real primary save failure still blocks quit');
+    sequence.length = 0;
+    await context.window.FolderSaveQuitGuard.guardedQuit(button, { beforeReload: () => sequence.push('reset') });
+    assert.deepEqual(sequence, ['runtime', 'folder', 'alert'], 'Failed primary save never schedules a settings reset');
     console.log('OK  guarded Quit distinguishes primary failure from recovery warnings');
   }
 

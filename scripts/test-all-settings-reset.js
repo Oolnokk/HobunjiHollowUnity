@@ -14,6 +14,9 @@ const local = storage({
   hobunjiSaveMeta: 'worlds and characters',
   hobunjiPlayerProfile: 'active player',
   'hobunji.kurrayaPuzzleSongs.v1': 'authored song',
+  'hobunji.kurrayaCustomSample.v1': 'authored audio sample',
+  'hobunjiSaveCheckpoint.manual.v1': 'recovery checkpoint',
+  'hobunji_farm_layout_v3:w': 'farm layout',
   'hobunji_local_db_override_v1_items': 'authored database',
   'scratchbones.inputBindings.v1': 'custom bindings',
   'hobunji.audioMix.v1': 'custom audio',
@@ -64,6 +67,9 @@ function boot(overrides = {}) {
   assert.equal(local.getItem('hobunjiSaveMeta'), 'worlds and characters');
   assert.equal(local.getItem('hobunjiPlayerProfile'), 'active player');
   assert.equal(local.getItem('hobunji.kurrayaPuzzleSongs.v1'), 'authored song');
+  assert.equal(local.getItem('hobunji.kurrayaCustomSample.v1'), 'authored audio sample');
+  assert.equal(local.getItem('hobunjiSaveCheckpoint.manual.v1'), 'recovery checkpoint');
+  assert.equal(local.getItem('hobunji_farm_layout_v3:w'), 'farm layout');
   assert.equal(local.getItem('hobunji_local_db_override_v1_items'), 'authored database');
   assert.equal(session.getItem('hobunjiOnboardingPendingFarmSetup.v1'), 'save handoff');
   local.setItem('hobunjiDevMode', '1');
@@ -98,6 +104,14 @@ function boot(overrides = {}) {
   assert.equal(local.getItem('hobunjiFestivalTestRecovery.v1'), 'recovery');
   session.removeItem('hobunjiFestivalTestSession.v1');
   local.removeItem('hobunjiFestivalTestRecovery.v1');
+  session.setItem('hobunjiQuickLoadPending.v1', 'pending restore');
+  await button.click();
+  assert.equal(scheduled, false);
+  assert.match(status.textContent, /pending quick load/);
+  api.scheduleReset(session);
+  assert.equal(boot().snapshot().result.ok, false);
+  assert.equal(session.getItem('hobunjiQuickLoadPending.v1'), 'pending restore');
+  session.removeItem('hobunjiQuickLoadPending.v1');
 
   // Storage errors must not leave a partly reset preference set.
   const failing = storage({ 'scratchbones.inputBindings.v1': 'custom', 'hobunjiRenderer': 'webgl' });
