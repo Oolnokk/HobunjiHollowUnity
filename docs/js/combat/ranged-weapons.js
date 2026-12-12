@@ -470,18 +470,18 @@
     const wf = kind === 'load' ? (def.reloadWindupFrac ?? 0.55) : fireWindupFrac(def);
     const sf = kind === 'load' ? (def.reloadStrikeFrac ?? 0.56) : fireStrikeFrac;
     const hf = kind === 'load' ? (def.reloadHoldFrac ?? sf) : (def.fireHoldFrac ?? sf);
+    const returnNeutral = (def.switchReadyOnRecovery ? poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral : poses.neutral) || poses.neutral; // Recovery ends at the new loaded state, including the windup-only load sequence.
     if (sequence === 'attack') {
       if (t <= wf) return lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf));
       if (t <= sf) return lerpPose(poses.windup, poses.strike, (t - wf) / Math.max(0.0001, sf - wf));
     } else if (sequence === 'load') {
       if (t <= wf) return lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf));
-      return lerpPose(poses.windup, poses.neutral, (t - wf) / Math.max(0.0001, 1 - wf));
+      return lerpPose(poses.windup, returnNeutral, (t - wf) / Math.max(0.0001, 1 - wf));
     } else if (t <= sf) {
       return lerpPose(poses.neutral, poses.strike, t / Math.max(0.0001, sf));
     }
     if (t <= hf) return { ...poses.strike };
-    const returnNeutral = def.switchReadyOnRecovery ? poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral : poses.neutral; // NPC recovery ends at the new loaded state, just like the player.
-    return lerpPose(poses.strike, returnNeutral || poses.neutral, (t - hf) / Math.max(0.0001, 1 - hf));
+    return lerpPose(poses.strike, returnNeutral, (t - hf) / Math.max(0.0001, 1 - hf));
   }
 
   function playerActionLabel(itemKey) {
@@ -627,6 +627,7 @@
     restoreHeldThrownWeapon(cancelled);
     if (cancelled?.kind === 'load') setRangedLoadRegenBlocked(deps?.player, false);
     if (cancelled?.def?.rangedType === 'thrown') window.ProceduralHandGripRuntime?.clear?.();
+    if (cancelled?.def?.switchReadyOnRecovery && !cancelled.suppressVisual) deps?.cancelRangedWeaponVisual?.(); // Interruptions must not finish a transition into a state the weapon never reached.
     playerAction = null;
     deps?.refreshActionBar?.();
   }
