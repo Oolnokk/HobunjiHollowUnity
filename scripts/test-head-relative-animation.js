@@ -306,6 +306,53 @@ console.log('head-relative animation anchors and reused samples PASS');
    const diagonal=backBlade.map(p=>new V3(p.x-.32,p.y,p.z));
    const diagonalDirection=attach.shoulderEscapeDirection([diagonal],new V3(0,.325,0),.25,-1);
    assert(diagonalDirection.x<0&&diagonalDirection.z<0,'diagonal shoulder placement escapes both sideways and backward');
+   // Exercise the complete production bake and apply path with a rigid
+   // scene fixture: a real plane behind the neck, a hidden source material
+   // (as on a visible dual copy), and a changing live neck quaternion.
+   {
+     class M4 {
+       constructor(){this.set(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);}
+       set(...rows){this.elements=Array.from({length:16},(_,i)=>rows[(i%4)*4+Math.floor(i/4)]);return this;}
+       copy(m){this.elements=m.elements.slice();return this;}
+       invert(){return this;} // Body and holder parent are identity in this fixture.
+       multiplyMatrices(a,b){const e=[];for(let c=0;c<4;c++)for(let row=0;row<4;row++){let v=0;for(let k=0;k<4;k++)v+=a.elements[k*4+row]*b.elements[c*4+k];e[c*4+row]=v;}this.elements=e;return this;}
+     }
+     const originalApply=V3.prototype.applyMatrix4;
+     V3.prototype.applyMatrix4=function(m){if(!m.elements)return originalApply.call(this,m);const a=m.elements,{x,y,z}=this;return this.set(a[0]*x+a[4]*y+a[8]*z+a[12],a[1]*x+a[5]*y+a[9]*z+a[13],a[2]*x+a[6]*y+a[10]*z+a[14]);};
+     V3.prototype.clone=function(){return new V3().copy(this);};
+     V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
+     V3.prototype.length=function(){return Math.hypot(this.x,this.y,this.z);};
+     V3.prototype.setFromMatrixScale=function(m){const a=m.elements;return this.set(Math.hypot(a[0],a[1],a[2]),Math.hypot(a[4],a[5],a[6]),Math.hypot(a[8],a[9],a[10]));};
+     Q4.prototype.clone=function(){return new Q4().copy(this);};
+     Q4.prototype.identity=function(){return this.set(0,0,0,1);};
+     const T3={...T,Matrix4:M4};
+     const root={matrixWorld:new M4(),updateWorldMatrix(){}};
+     const neck={parent:root,position:new V3(),scale:new V3(1,1,1),quaternion:new Q4(),updateWorldMatrix(){},worldToLocal(p){return p;}};
+     const avatar={userData:{neckRig:{neckJoint:neck,headBoundsPx:{left:0,right:1,top:0,bottom:1}}},updateMatrixWorld(){}};
+     const weapon={parent:root,position:new V3(0,0,-.23),scale:new V3(1,1,1),updateWorldMatrix(){},getWorldPosition(p){return p.copy(this.position);}};
+     const plane={isMesh:true,visible:true,material:{visible:false},rotation:{z:0},geometry:{boundingBox:{min:new V3(-.17,.12,0),max:new V3(.17,.7,0),isEmpty:()=>false}},matrixWorld:new M4().set(1,0,0,0,0,1,0,0,0,0,1,-.23,0,0,0,1)};
+     let walks=0,reads=0;const mesh={userData:{toolPlane:plane},scale:new V3(1,1,1),updateWorldMatrix(){},traverse(fn){walks++;fn(plane);}};
+     plane.parent=mesh;
+     const originalApi=mathContext.window.PNGPlaneAvatar;
+     mathContext.window.PNGPlaneAvatar={resolveSkinnedPixelWorldPosition(_avatar,p,out){reads++;return out.set((p.x-.5)*.24,.5-p.y*.35,0);}};
+     const rest={shoulderRested:true};
+     const setPitch=deg=>{neck.quaternion.setFromEuler({x:deg*Math.PI/180,y:0,z:0});weapon.position.set(0,0,-.23);};
+     setPitch(-45);
+     assert(attach.applyShoulderRest(T3,weapon,mesh,avatar,root,rest,-1),'production rearward bake applies a correction');
+     assert(weapon.position.z<-.26,'visible holder moves rearward');
+     assert.equal(walks,1,'first frame walks the source geometry only once');
+     assert.equal(reads,4,'first bake samples four head landmarks');
+     const count=attach.shoulderRestSnapshot().bakes;
+     setPitch(45);
+     assert.equal(attach.applyShoulderRest(T3,weapon,mesh,avatar,root,rest,-1),false,'opposite pitch uses a cached zero correction');
+     assert.equal(weapon.position.z,-.23,'opposite pitch preserves the authored position exactly');
+     for(let i=0;i<120;i++){setPitch(Math.sin(i*.1)*45);attach.applyShoulderRest(T3,weapon,mesh,avatar,root,rest,-1);}
+     assert.equal(attach.shoulderRestSnapshot().bakes,count,'head movement never rebakes the live table');
+     assert.equal(walks,1,'no per-frame geometry traversal');
+     assert.equal(reads,4,'no per-frame skinned head landmark sampling');
+     mathContext.window.PNGPlaneAvatar=originalApi;
+     V3.prototype.applyMatrix4=originalApply;
+   }
    const before=grid.slice();for(let i=0;i<1000;i++)sample(i*.31,15);
    assert.deepEqual(grid,before,'live sampling never changes or rebuilds the table');
  }
