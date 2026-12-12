@@ -1893,14 +1893,12 @@
         return COMPANION_AI_TYPE_BY_KIND[kind] || 'vigilantProtector';
       }
 
-      // Auto-equips a freshly-stabled entry into its Size-appropriate slot if
-      // that slot is currently empty (mirrors the old "first companion is
-      // automatically active" convenience, generalized to 3 slots).
+      // Auto-equips freshly-stabled mounts and shoulder pets into empty slots.
+      // Ground companions require an explicit Stable selection.
       function _autoAssignStableRole(entry) {
         const role = window.CreatureGenetics.stableEntryRole(entry);
         if (role === 'mount' && !activeMountId) activeMountId = entry.id;
         else if (role === 'shoulderPet' && !activeShoulderPetId) activeShoulderPetId = entry.id;
-        else if (role === 'companion' && !activeCompanionId) activeCompanionId = entry.id;
       }
 
       // Tool item definitions: sprite path, compatible slots, animation style
@@ -10018,9 +10016,8 @@
 
       // Spawns/despawns the given master's active companion/shoulder-pet (one
       // per Size-gated stable role — see STABLE_ROLE_META) to match the
-      // stable's designated active entry for each slot, or (companion slot
-      // only, falling back for any legacy whistle not represented in the
-      // stable) its equipped whistle. Called every playable-area frame for
+      // stable's designated active entry for each slot. An equipped legacy
+      // whistle never substitutes for an empty slot. Called every playable-area frame for
       // the real player (master defaults to `player`); cheap no-op once in
       // sync. Also re-spawns into the new area's scene whenever the master
       // travels, including farmhouse and building interiors. Takes an
@@ -10057,24 +10054,24 @@
           // X" — only species with a matching CREATURE_DB entry (and
           // therefore a companion AI type) can actually be summoned; a
           // stabled animal of a not-yet-companion-capable kind just means
-          // nothing is spawned for that slot, rather than falling through to
-          // the legacy whistle.
+          // nothing is spawned for that slot.
           const activeStabled = activeId ? stable.find(s => s.id === activeId) : null;
-          const stableCompanion = (activeStabled && CREATURE_DB[activeStabled.kind])
+          const desired = (activeStabled && CREATURE_DB[activeStabled.kind])
             ? { creatureKey: activeStabled.kind, name: activeStabled.name, genotype: activeStabled.genotype, swarmColor: activeStabled.swarmColor, stableId: activeStabled.id }
-            : null;
-          // Only the companion slot honors the legacy whistle fallback —
-          // mount/shoulder-pet have no equivalent item-based summon path.
-          const whistle = (role === 'companion' && !activeStabled && equipmentSlots.whistle)
-            ? (gearInventory?.whistles || []).find(w => w.id === equipmentSlots.whistle)
-            : null;
-          const desired = stableCompanion || (whistle ? { ...whistle, stableId: `whistle:${whistle.id}` } : null); // stableId keys downed-companion state (js/companion-downed.js).
+            : null; // stableId keys downed-companion state (js/companion-downed.js).
 
           const roleObjects = role === 'shoulderPet' ? shoulderPetObjects : companionObjects; // The role selects its registry once, before spawn/despawn.
           let existing = null; // Reused for the stable synchronization without building an array each frame.
           for (const c of roleObjects) { if (c.master === master && c.stableRole === role) { existing = c; break; } }
           if (!desired) {
-            if (existing) despawnCompanions(master, role);
+            if (existing) {
+              if (role === 'companion') {
+                window.Combat?.animalAttacks?.cancel(existing);
+                window.Combat?.telegraph?.cancel(existing);
+              }
+              despawnCompanions(master, role);
+              window.__farmLog?.(`[companion] removed ${role}: no valid Stable selection`, 'wildlife');
+            }
             continue;
           }
           // Swapping between two stabled specimens of the same species (e.g.
@@ -36136,9 +36133,8 @@
         if (!stable.length) {
           const starter = { id: 'stable_bingo', kind: 'dabinggi-hound', name: 'Bingo', genotype: window.CreatureGenetics.makeDefaultGenotype('dabinggi-hound'), aiType: companionAiTypeForKind('dabinggi-hound'), level: 0, stabledAt: Date.now() };
           stable.push(starter);
-          activeCompanionId = starter.id;
         }
-        // A saved null companion slot is intentional. Never reactivate the first Stable animal on reload.
+        // Starter ownership does not imply selection. A saved null companion slot stays empty.
         // Backfill genotype-less stable entries from older saves (e.g. a
         // starter Bingo saved before pattern genes existed) so they render
         // real genes instead of the plain uncolored sprite forever. Also
@@ -36188,14 +36184,9 @@
         }
         if (needsLegacyAssignment('ranged') && usableStarterTool('crossbow')) equipmentSlots.ranged ||= 'crossbow';
         if (needsLegacyAssignment('whistle') && gearInventory.whistles.length) equipmentSlots.whistle ||= gearInventory.whistles[0].id;
-        // A cutscene preview's ephemeral profile can inherit gearInventory
-        // (and an already-equipped whistle) straight from the real local
-        // save via docs/index.html's onboarding-profile handoff, and the
-        // line above auto-equips the starter whistle for any profile that
-        // has none — either way, an uninvited companion animal would spawn
-        // and compete for camera framing in a scene the Director never
-        // authored one for. A scene's own creature actors are unaffected;
-        // this only clears the real player's own companion slot.
+        // Preview profiles can inherit equipped gear from the real save.
+        // Keep the preview whistle slot clear; companion selection is owned
+        // exclusively by the Stable and the preview manages its own actors.
         if (window.__hobunjiCutscenePreview) equipmentSlots.whistle = null;
         rebuildToolMeshes();
         // Restore the tool actually held last session (see saveEquipmentSlots)
