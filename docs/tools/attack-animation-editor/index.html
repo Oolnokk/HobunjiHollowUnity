@@ -149,6 +149,7 @@ canvas{display:block;width:100%;height:100%}
     <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
+    <label class="fieldRow" id="shoulderRestedRow" hidden><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (baked head clearance)</label>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
     <div class="compactGrid">
@@ -786,6 +787,7 @@ function refreshPreviewDebug() {
     'Rotation preview: ' + $('rotationPreviewStatus').textContent,
     `Neck preview: ${Math.round(neckPreviewStrength * 100)}% strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
     `Animation origin: ${$('headRelative').checked ? 'head' : 'hand'}`,
+    `Shoulder rest: ${anim.poses.neutral.shoulderRested === true ? JSON.stringify(SharedAttackPose.shoulderRestSnapshot()) : 'off'}`,
     `Head vertex overlay: ${$('showHeadSkinVertices').checked ? `${headSkinVertexCount} unique weighted vertices shown` : 'hidden'}`,
     (() => { const h = window.HobunjiSpeciesPoseScale?.heightMetrics?.(currentSpeciesId, currentGender, currentAvatarModelHeight); return `Pose Y height: ×${(h?.heightRatio ?? 1).toFixed(5)} vs Mao'ao male · portraitH=${currentAvatarModelHeight.toFixed(4)} · rigY=×${(h?.rigScaleY ?? 1).toFixed(4)}`; })(),
     (() => {
@@ -1824,6 +1826,7 @@ function convertHeadRelative(next) {
     previewT = savedT;
     playing = savedPlaying;
     $('headRelative').checked = anim.headRelative;
+    syncShoulderRestedUi();
     syncStrikePathUi();
     syncPosePanelFromState(editPhase);
     applyPoseToRig(poseAt(previewT).pose);
@@ -1833,8 +1836,23 @@ function convertHeadRelative(next) {
     refreshPreviewDebug();
   }
 }
+function syncShoulderRestedUi() {
+  $('shoulderRestedRow').hidden = currentActionId !== 'heavy_idle';
+  $('shoulderRested').checked = anim.poses.neutral.shoulderRested === true;
+  $('shoulderRested').disabled = anim.headRelative === true;
+}
+$('shoulderRested').addEventListener('change', () => {
+  if (currentActionId !== 'heavy_idle' || anim.headRelative) return syncShoulderRestedUi();
+  anim.poses.neutral.shoulderRested = $('shoulderRested').checked;
+  SharedAttackPose.invalidateShoulderRest(toolHolder);
+  window.AttackIdleStanceEditor?.setShoulderRested?.(anim.poses.neutral.shoulderRested);
+  refreshJsonView();
+  refreshPreviewDebug();
+  logDebug('Shoulder-rested Heavy Neutral: ' + (anim.poses.neutral.shoulderRested ? 'on (bake on next preview)' : 'off'));
+});
 function syncToolEndFlipUi() {
   $('headRelative').checked = anim.headRelative === true;
+  syncShoulderRestedUi();
   const btn = $('toolEndFlipBtn');
   if (!btn) return;
   btn.textContent = `↕ Tool End Flip: ${anim.toolEndFlip ? 'On' : 'Off'}`;
@@ -1901,7 +1919,7 @@ const TOOL_PRESETS = [
   // Exact weapon-slot Neutral stances from weapon-idle-stances.json. These
   // are distinct from the same sprites' ordinary farming-tool rests.
   { id: 'heavy_weapon_idle', label: 'Heavy Weapon — Idle (still)', style: 'sweep', toolKey: 'hatchet', still: true,
-    neutral: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89),
+    neutral: { ...defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), shoulderRested: true },
     windup: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), strike: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89),
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'light_weapon_idle', label: 'Light Weapon — Idle (still)', style: 'thrust', toolKey: 'pickshovel', still: true,
@@ -1966,6 +1984,7 @@ let weaponIdlePresetRetryCount = 0; // Diagnostic retry count for transient stan
 let weaponIdlePresetRetryTimer = null; // One editor-owned recovery timer, separate from the idle-stance sidebar.
 function sameWeaponIdlePose(actual, expected) {
   return WEAPON_IDLE_POSE_FIELDS.every(key => Number(actual?.[key]) === Number(expected?.[key]))
+    && (actual?.shoulderRested === true) === (expected?.shoulderRested === true)
     && Number(actual?.flailLengthScale ?? 1) === Number(expected?.flailLengthScale ?? 1); // Optional connector-only edits keep priority while old still presets without the channel remain compatible.
 }
 async function loadWeaponIdlePresets() {
@@ -1997,6 +2016,7 @@ async function loadWeaponIdlePresets() {
           anim.poses[phase] = { ...anim.poses[phase], ...pose };
           syncPosePanelFromState(phase);
         }
+        syncShoulderRestedUi();
         refreshJsonView();
         refreshPreviewDebug();
       }
@@ -2330,6 +2350,11 @@ function applyPoseToRig(pose) {
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, editorToolGrip(), toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
   applyWeaponGroundPreview();
+  // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
+  // authoring remains uncorrected so dragging does not bake avoidance into the pose.
+  if (currentActionId === 'heavy_idle' && !anim.headRelative && !handCalibrationPresentationActive && gizmoMode === 'off') {
+    SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x));
+  }
 }
 
 // ── Unified gameplay Action registry + practical effects ─────────────────
@@ -2808,6 +2833,14 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   renderer,
   camera,
   get toolHolder() { return toolHolder; },
+  setShoulderRested(active) {
+    if (currentActionId !== 'heavy_idle') return false;
+    anim.poses.neutral.shoulderRested = !!active;
+    syncShoulderRestedUi();
+    SharedAttackPose.invalidateShoulderRest(toolHolder);
+    refreshJsonView();
+    return true;
+  },
   get freeOffhandAnchor() { return toolBase; }, // The invisible 1H offhand is body-relative, never head-relative.
   get bodyRoot() { return rig; }, // Dual Wield mirrors the offhand anchor in this already-body-yawed frame without changing bodyYaw itself.
   get toolPlaneMesh() { return toolPlaneMesh; },
@@ -3030,6 +3063,7 @@ function loadAnimObject(data) {
   if (SharedAttackPose.isStrikePath(s.path)) anim.poses.strike.path = s.path;
   for (const [phase, raw] of [['neutral', n], ['windup', w], ['strike', s]]) {
     anim.poses[phase].headRelative = anim.headRelative;
+    if (phase === 'neutral' && currentActionId === 'heavy_idle') anim.poses[phase].shoulderRested = (raw.shoulderRested ?? data.shoulderRested ?? actionSource?.neutral?.shoulderRested) === true;
     if (raw?.bodySink != null && Number.isFinite(Number(raw.bodySink))) anim.poses[phase].bodySink = Math.max(0, Math.min(SharedAttackPose.MAX_BODY_SINK_PCT, Number(raw.bodySink)));
     anim.poses[phase].flailLengthScale = SharedAttackPose.validFlailLength(raw?.flailLengthScale); // Old exports default to the original full-length connector.
     if (raw?.shoulderAim && typeof raw.shoulderAim === 'object') anim.poses[phase].shoulderAim = { ...raw.shoulderAim };
@@ -3064,6 +3098,7 @@ function loadAnimObject(data) {
   $('animName').value = action.label;
   $('animStyle').value = anim.style;
   $('playbackSequence').value = anim.sequence;
+  syncShoulderRestedUi();
   syncStrikePathUi();
   $('windupFrac').value = anim.windupFrac;
   $('strikeFrac').value = anim.strikeFrac;
