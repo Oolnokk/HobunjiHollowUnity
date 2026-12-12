@@ -631,7 +631,7 @@
             savedPosition ||= beforePosition; savedQuaternion ||= beforeQuaternion;
           }
         } else clearance?.clear?.(); // Unequip, unsupported assemblies or A/B disable restore the original geometry.
-        // Only Heavy Neutral may use the cached head-clearance blend.
+        // Only Heavy Neutral may use the one-sided head/haft pitch limit.
         if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
           const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
           const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
@@ -704,7 +704,7 @@
       toolWorkStyle: state.def?.modular ? window.ToolActivityStages?.workStyleFor?.(state.activeSlot) || state.def.animStyle : null, // Reports the live head/shaft work style without opening a console.
       sourceAnimStyle: state.def?.animStyle || null,
       stanceApplied,
-      shoulderRest: SAP.shoulderRestSnapshot?.(), // Cached clearance-bake and interpolation counters.
+      shoulderRest: SAP.shoulderRestSnapshot?.(), // Live head/haft pitch and correction angles.
       worldUprightApplied, // Existing mobile debug inspector can distinguish corrected torch art from an absent sprite plane.
       hook: holderHookInstalled ? 'toolHolder.updateMatrixWorld' : 'missing',
       holderMotionBasis: 'explicit-authored-tool-action', // Movement rotation is never treated as tool work.
