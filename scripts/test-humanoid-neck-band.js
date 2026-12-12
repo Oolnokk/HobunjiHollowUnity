@@ -84,9 +84,13 @@ assert.match(editor, /window\.PNGPlaneAvatar\.detectHeadRigPixels\(headCanvas, a
 
 // The attack editor can explore wider turn falloff without altering the native mesh default.
 const attackEditor = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
-assert.match(attackEditor, /id="neckRadius"[^>]*max="0\.60"[^>]*value="0\.30"/);
+assert.match(attackEditor, /id="neckRadius"[^>]*max="2\.00"[^>]*value="0\.30"/);
 assert.match(attackEditor, /Math\.min\(Number\(\$\('neckRadius'\)\.max\), Number\(\$\('neckRadius'\)\.value\)/);
 const belowShoulder = -.24; // Outside the native 16.5% below-pivot band, inside the wider 33% band.
 assert.equal(context.neckBlendWeight(belowShoulder, 0, .30, 1), 0);
 assert.ok(context.neckBlendWeight(belowShoulder, 0, .60, 1) > 0);
 assert.equal(context.neckBlendWeight(-.34, 0, .60, 1), 0);
+// At the expanded maximum, even a vertex 80% of portrait height below the pivot can turn.
+assert.ok(context.neckBlendWeight(-.80, 0, 2, 1) > 0);
+assert.equal(context.neckBlendWeight(-1.11, 0, 2, 1), 0);
+assert.ok(context.neckBlendWeight(.35, 0, 2, 1) < 1, "extremely broad symmetric blends also soften head rotation");
