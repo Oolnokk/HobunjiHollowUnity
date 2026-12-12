@@ -148,7 +148,8 @@
       projectileEmbedOnTerrain:false,toolEndFlip:false,
     },
     crossbow: {
-      label: 'Crossbow', projectileSprite: 'assets/toolsprites/arrow_long.png',
+      label: 'Crossbow', switchReadyOnRecovery: true, // Fire/load recovery ends in the opposite authored idle stance.
+      projectileSprite: 'assets/toolsprites/arrow_long.png',
       projectileCount: 1, spreadDeg: 0, damage: 16, speedPxS: 720,
       projectileSpeedMultiplier: 1.15, projectileDropStartTiles: Infinity, projectileGravityWorldS2: 0,
       rangeTiles: 9, projectileRadiusPx: 7, knockbackPxS: 130,
@@ -159,7 +160,8 @@
       loadPose: clonePoseSet(AUTHORED_LOAD_POSE),
     },
     scatterbow: {
-      label: 'Scatterbow', projectileSprite: 'assets/toolsprites/arrow_short.png',
+      label: 'Scatterbow', switchReadyOnRecovery: true, // Uses the same paired ready/empty stance convention.
+      projectileSprite: 'assets/toolsprites/arrow_short.png',
       projectileCount: 6, spreadDeg: 28, damage: 5, speedPxS: 650,
       projectileSpeedMultiplier: 1.15, projectileDropStartTiles: Infinity, projectileGravityWorldS2: 0,
       rangeTiles: 6.5, projectileRadiusPx: 4, knockbackPxS: 55,
@@ -478,7 +480,8 @@
       return lerpPose(poses.neutral, poses.strike, t / Math.max(0.0001, sf));
     }
     if (t <= hf) return { ...poses.strike };
-    return lerpPose(poses.strike, poses.neutral, (t - hf) / Math.max(0.0001, 1 - hf));
+    const returnNeutral = def.switchReadyOnRecovery ? poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral : poses.neutral; // NPC recovery ends at the new loaded state, just like the player.
+    return lerpPose(poses.strike, returnNeutral || poses.neutral, (t - hf) / Math.max(0.0001, 1 - hf));
   }
 
   function playerActionLabel(itemKey) {
@@ -578,7 +581,12 @@
       : (window.RangedWeapons?.playerAttackSpeed?.(itemKey) ?? (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
     const durationS = Math.max(0.05, (kind === 'fire' ? def.fireDurationS : def.reloadDurationS) / attackSpeed);
     const startedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : (typeof performance !== 'undefined' ? performance.now() : 0);
-    const pose = poseForAction(def, kind);
+    const actionPose = poseForAction(def, kind);
+    const pose = def.switchReadyOnRecovery && actionPose ? {
+      ...actionPose,
+      returnNeutral: poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral, // SharedAttackPose already interpolates this endpoint after Strike/Hold.
+      rangedReadyTransition: kind, // The player renderer blends reticle alignment with the same recovery progress.
+    } : actionPose;
     const rawDamageScale = Number(options?.damageScale);
     const damageScale = Number.isFinite(rawDamageScale) ? Math.max(0, Math.min(1, rawDamageScale)) : 1;
     playerAction = {
