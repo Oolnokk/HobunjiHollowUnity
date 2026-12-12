@@ -1095,13 +1095,19 @@ transformControls.addEventListener('objectChange', () => {
     refreshJsonView();
     return;
   }
-  SharedAttackPose.anchorScaleAtPoint(toolHolder, editorToolGrip(), 2 - toolHolder.scale.x); // Undo the grip-pivot shift (exact inverse: same shift with the sign flipped) before reading the authored origin.
+  readHandRelativeHolderPose(p, toolHolder);
+  syncPosePanelFromState(editPhase);
+  refreshJsonView();
+});
+
+// The hand-space inverse is shared by the gizmo and origin switching.
+function readHandRelativeHolderPose(p, holder) {
+  // Undo the grip-scale pivot without mutating the holder.
   const rawBaseY = editorUnscaledToolBaseY(); // Use the inverse of the same floor-relative frame that gameplay uses.
-  poseOrbitScratch.set(
-    toolBase.position.x + toolHolder.position.x,
-    toolBase.position.y + toolHolder.position.y,
-    toolBase.position.z + toolHolder.position.z
-  ); // Concrete selected-species point in rig space.
+  poseOrbitScratch.copy(holder.position);
+  const grip = editorToolGrip(); // The same holder-space pivot used by the forward transform.
+  if (grip) poseOrbitScratch.add(poseWorldDebugScratch.set(grip.x, grip.y, grip.z).multiplyScalar(holder.scale.x - 1).applyQuaternion(holder.quaternion));
+  poseOrbitScratch.add(toolBase.position);
   window.HobunjiSpeciesPoseScale?.untransformPosePoint?.(poseOrbitScratch, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY: editorUnscaledToolBaseY(),
     speciesId: currentSpeciesId, gender: currentGender,
@@ -1114,14 +1120,11 @@ transformControls.addEventListener('objectChange', () => {
   p.x = poseOrbitScratch.x;
   p.y = poseOrbitScratch.y;
   p.z = poseOrbitScratch.z;
-  const e = new THREE.Euler().setFromQuaternion(toolHolder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
+  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
   p.pitch = THREE.MathUtils.radToDeg(e.x);
   p.yaw = THREE.MathUtils.radToDeg(e.y);
   p.roll = THREE.MathUtils.radToDeg(e.z);
-  syncPosePanelFromState(editPhase);
-  refreshJsonView();
-});
-
+}
 function setGizmoMode(mode, target = 'tool') {
   gizmoMode = mode;
   gizmoTargetMode = target; // Existing toolbar returns to tool; Nut/Bridge and Free Hand buttons deliberately select a different target.
@@ -1735,13 +1738,82 @@ function flipPose(p) {
   }
   return flipped;
 }
-$('headRelative').onchange = () => {
-  anim.headRelative = $('headRelative').checked;
-  syncStrikePathUi();
-  for (const pose of Object.values(anim.poses)) pose.headRelative = anim.headRelative;
-  refreshJsonView();
-  logDebug(`Animation origin: ${anim.headRelative ? 'head (arm scaling bypassed)' : 'hand'}`);
-};
+$('headRelative').onchange = () => convertHeadRelative($('headRelative').checked);
+
+// Convert all authored endpoints in the currently previewed species/tool frame.
+// Nothing is written until every endpoint has a valid inverse.
+function convertHeadRelative(next) {
+  const previous = anim.headRelative === true;
+  if (next === previous) return;
+  const original = anim.poses; // Rollback source if a conversion fails.
+  const savedT = previewT, savedPlaying = playing; // Restore the current timeline and playback state.
+  const phases = ['neutral', 'windup', 'strike'];
+  const samples = {}; // World transforms of the original authored endpoints.
+  const scratchHolder = new THREE.Object3D(); // Unparented scratch for the hand inverse.
+  try {
+    if (!avatarModel || !toolPlaneMesh || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging) throw Error('Avatar/weapon not ready or calibration/gizmo active.');
+    if (currentSpeciesId !== $('avatarSpecies').value || currentGender !== $('avatarGender').value || currentToolKey !== $('toolSpriteSelect').value) throw Error('Preview is still loading.');
+    for (const phase of phases) {
+      previewT = phasePreviewT(phase);
+      applyPoseToRig(original[phase]);
+      if (!SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) throw Error('No usable mouth/head frame for this avatar.');
+      toolHolder.updateWorldMatrix(true, false);
+      samples[phase] = {
+        position: toolHolder.getWorldPosition(new THREE.Vector3()),
+        quaternion: toolHolder.getWorldQuaternion(new THREE.Quaternion()),
+        scale: toolHolder.getWorldScale(new THREE.Vector3()).x,
+        headScale: editorHeadFrame.scale,
+      };
+    }
+    // A single neutral scale sizes the entire animation. Match the currently
+    // visible sample's size; use each endpoint's actual destination aperture scale.
+    previewT = savedT;
+    applyPoseToRig(poseAt(savedT).pose);
+    if (!SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) throw Error('Head frame unavailable.');
+    toolHolder.updateWorldMatrix(true, false);
+    const nextScale = toolHolder.getWorldScale(new THREE.Vector3()).x / (next ? editorHeadFrame.scale : 1);
+    if (!(nextScale > 0) || !Number.isFinite(nextScale)) throw Error('Invalid preview scale.');
+    const converted = {}; // Preserve body yaw/sink, elbows, free hands, grip and other metadata.
+    for (const phase of phases) {
+      const sample = samples[phase];
+      previewT = phasePreviewT(phase);
+      applyPoseToRig(original[phase]);
+      if (!SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) throw Error('Head frame unavailable.');
+      const pose = { ...original[phase], headRelative: next };
+      if (next) {
+        SharedAttackPose.poseFromHolderWorld(pose, editorHeadFrame, sample.position, sample.quaternion, nextScale * editorHeadFrame.scale, editorToolAperture());
+      } else {
+        toolBase.updateWorldMatrix(true, false);
+        scratchHolder.position.copy(sample.position);
+        toolBase.worldToLocal(scratchHolder.position);
+        toolBase.getWorldQuaternion(scratchHolder.quaternion).invert().multiply(sample.quaternion);
+        scratchHolder.scale.setScalar(nextScale);
+        readHandRelativeHolderPose(pose, scratchHolder);
+      }
+      if (!['x','y','z','pitch','yaw','roll'].every(key => Number.isFinite(pose[key]))) throw Error('Non-finite converted coordinates.');
+      converted[phase] = pose;
+    }
+    converted.neutral.scale = nextScale;
+    anim.poses = converted;
+    anim.headRelative = next;
+    logDebug('Animation origin: ' + (next ? 'head' : 'hand') + ' · converted all 3 keyframes, scale ' + nextScale.toFixed(4));
+  } catch (error) {
+    anim.poses = original;
+    anim.headRelative = previous;
+    logDebug('Head relative conversion cancelled: ' + error.message);
+  } finally {
+    previewT = savedT;
+    playing = savedPlaying;
+    $('headRelative').checked = anim.headRelative;
+    syncStrikePathUi();
+    syncPosePanelFromState(editPhase);
+    applyPoseToRig(poseAt(previewT).pose);
+    if (transformControls.object === gizmoProxy) syncGizmoProxy();
+    window.HobunjiDualWieldWeaponVisuals?.resetPoseHistory?.();
+    refreshJsonView();
+    refreshPreviewDebug();
+  }
+}
 function syncToolEndFlipUi() {
   $('headRelative').checked = anim.headRelative === true;
   const btn = $('toolEndFlipBtn');
@@ -2717,6 +2789,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   renderer,
   camera,
   get toolHolder() { return toolHolder; },
+  get freeOffhandAnchor() { return toolBase; }, // The invisible 1H offhand is body-relative, never head-relative.
   get bodyRoot() { return rig; }, // Dual Wield mirrors the offhand anchor in this already-body-yawed frame without changing bodyYaw itself.
   get toolPlaneMesh() { return toolPlaneMesh; },
   // Offhand idle authoring: where the visible offhand copy's origin sits relative to the saved (hidden source) pose,
