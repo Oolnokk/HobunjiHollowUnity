@@ -13405,12 +13405,15 @@
           ? selfEyeWorldOverride.clone()
           : _dialogueEyeWorldPosition(selfRootPosition, selfModelHeight);
         if (debugEntity) debugEntity._lookAtDebug = { head: { x: selfEyeWorld.x, y: selfEyeWorld.y, z: selfEyeWorld.z }, target: { x: targetWorld.x, y: targetWorld.y, z: targetWorld.z } };
-        const direction = neckJoint.parent.worldToLocal(targetWorld.clone()).sub(neckJoint.parent.worldToLocal(selfEyeWorld));
+        const direction = (exactGaze && window.PlayerBodyTransformComposer?.dialogueLocalDirection?.(neckJoint, selfEyeWorld, targetWorld))
+          || neckJoint.parent.worldToLocal(targetWorld.clone()).sub(neckJoint.parent.worldToLocal(selfEyeWorld)); // Exact dialogue uses rotation-only local axes, consistent with the player and mirrored portraits.
         const horizontal = Math.hypot(direction.x, direction.z);
         if (!_finiteNpcFacePoint(direction) || direction.lengthSq() < 1e-8) return false;
-        const yawDeg = Math.max(-maxYawDeg, Math.min(maxYawDeg, Math.atan2(direction.x, direction.z) * 180 / Math.PI));
+        const rawYawDeg = Math.atan2(direction.x, direction.z) * 180 / Math.PI; // Dialogue transfers yaw into the body at render time rather than truncating gaze.
+        const yawDeg = exactGaze ? rawYawDeg : Math.max(-maxYawDeg, Math.min(maxYawDeg, rawYawDeg));
         if (debugEntity?.perpState) window.PerpRotation.setHeadtrackHint?.(debugEntity.perpState, Math.atan2(targetWorld.x - selfEyeWorld.x, targetWorld.z - selfEyeWorld.z)); // World gaze bearing: 'headtrack' tier of the body's dead-zone corrective direction.
-        const pitchDeg = Math.max(-maxPitchDeg, Math.min(maxPitchDeg, -Math.atan2(direction.y, Math.max(.0001, horizontal)) * 180 / Math.PI));
+        const rawPitchDeg = -Math.atan2(direction.y, exactGaze ? horizontal : Math.max(.0001, horizontal)) * 180 / Math.PI; // Vertical dialogue gaze is unrestricted.
+        const pitchDeg = exactGaze ? rawPitchDeg : Math.max(-maxPitchDeg, Math.min(maxPitchDeg, rawPitchDeg));
         // A conversation partner's gaze keeps its target bearing even through the camera's edge-on zone.
         const localYaw = exactGaze ? yawDeg * Math.PI / 180
           : window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180;
@@ -13536,15 +13539,30 @@
         const walker = _dialogueRenderWalker();
         if (!_dialogueNpcCanAim(walker) || !walker.root?.parent) return;
         const target = _playerFaceWorldPosition(); // Player body and neck have now received their final draw-only transformations.
-        const origin = _npcFaceWorldPosition(walker);
+        let origin = _npcFaceWorldPosition(walker); // Re-sampled after transferring yaw into the body.
         if (!_finiteNpcFacePoint(target) || !_finiteNpcFacePoint(origin)) return;
         const cfg = npcDialogueStagingConfig();
+        const maxYawDeg = Math.max(75, cfg.npcHeadMaxYawDeg ?? 75); // Relax older dialogue limits to a 75-degree soft budget.
+        const participantId = window.NpcCharacterState?.participantId?.(walker.rec?.id) || 'npc:' + String(walker.rec?.id || 'unknown'); // Preserve authored facing ownership.
+        const compositor = window.ActorRigCompositor;
+        let bodyYaw = 0; // Accumulated render-only turn for Pixel Probe.
+        if (!walker.animalDef && !window.CharacterActionLocks?.isLocked?.(participantId, 'facing')
+            && !walker.neckJoint.userData?.maskboundHeadtakerNeckControlled
+            && (!compositor || compositor.canWriteSolvedTransform(walker.neckJoint, 'quaternion'))) {
+          for (let i = 0; i < 2; i++) {
+            const delta = window.PlayerBodyTransformComposer?.transferNpcDialogueYaw?.(walker.root, walker.neckJoint, origin, target, maxYawDeg, undo) || 0; // Bounded correction for the shifted face centroid.
+            if (!delta) break;
+            bodyYaw += delta;
+            origin = _npcFaceWorldPosition(walker);
+            if (!_finiteNpcFacePoint(origin)) return;
+          }
+        }
         if (_aimNeckAtWorldPoint(walker.neckJoint, walker.root.position, walker.avatarHeight, target,
-            cfg.npcHeadMaxYawDeg ?? 45, cfg.npcHeadMaxPitchDeg ?? 45, null, origin, true, undo)) {
+            maxYawDeg, 180, null, origin, true, undo)) {
           renderDebug.npcDialogueGaze = { origin: { x: origin.x, y: origin.y, z: origin.z },
             target: { x: target.x, y: target.y, z: target.z },
             pitchDeg: THREE.MathUtils.radToDeg(walker.neckJoint.rotation.x),
-            yawDeg: THREE.MathUtils.radToDeg(walker.neckJoint.rotation.y) }; // Existing Pixel Probe composer snapshot.
+            yawDeg: THREE.MathUtils.radToDeg(walker.neckJoint.rotation.y), bodyYawTransferDeg: THREE.MathUtils.radToDeg(bodyYaw), maxYawDeg }; // Existing Pixel Probe composer snapshot.
         }
       }
 
@@ -13571,8 +13589,8 @@
         playerMesh.updateMatrixWorld(true);
         const playerFaceWorld = _playerFaceWorldPosition(); // Used by the NPC neck target below.
         let npcFaceWorld = _npcFaceWorldPosition(walker); // Re-sampled after the NPC neck has turned, if it owns that pose.
-        const maxYawDeg = cfg.npcHeadMaxYawDeg ?? 45;
-        const maxPitchDeg = cfg.npcHeadMaxPitchDeg ?? 45;
+        const maxYawDeg = Math.max(75, cfg.npcHeadMaxYawDeg ?? 75); // Soft horizontal budget shared with the render solve.
+        const maxPitchDeg = 180; // No vertical dialogue restriction.
         if (_dialogueNpcCanAim(walker) && _finiteNpcFacePoint(playerFaceWorld)) {
           const npcAimed = _aimNeckAtWorldPoint(
             walker.neckJoint,

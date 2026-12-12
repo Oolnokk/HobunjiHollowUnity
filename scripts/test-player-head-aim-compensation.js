@@ -42,7 +42,7 @@ const neck = { parent, rotation: rotation(0.1,0.2,0), get quaternion(){return eu
   getWorldPosition(out) { return out.copy(new V(0,1.4,0).applyQuaternion(root.quaternion)); } }; // Neck pivot follows the leaned body.
 const context = { THREE: { Vector3: V, Quaternion: Q, MathUtils: { radToDeg: v => v*180/Math.PI, degToRad: v => v*Math.PI/180, clamp: (v,min,max) => Math.max(min,Math.min(max,v)) } },
   headAimTarget: new V(), headAimOrigin: new V(), headAimDirection: new V(), headAimParentQuaternion: new Q(),
-  headAimEnabled: false, headAimSource: null, headAimFaces: null, headAimMaxYaw: Math.PI, headAimMaxPitch: Math.PI, currentPlayerNeckJoint: () => neck }; // Supplies only IO/state; all aim math below is production code.
+  headAimEnabled: false, headAimSource: null, headAimFaces: null, headAimMaxYaw: Math.PI, headAimMaxPitch: Math.PI, playerMesh: null, currentPlayerNeckJoint: () => neck }; // Supplies only IO/state; all aim math below is production code.
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('  function hierarchyWorldQuaternion('), source.indexOf('  function quaternionEulerDegrees(')), context);
 vm.runInContext(source.slice(source.indexOf('  function applyPlayerNeckYawLimit('), source.indexOf('  function setHeadAimTarget(')), context);
@@ -77,6 +77,30 @@ for (let i = 0; i < 8; i++) {
     assert.deepStrictEqual([neck.rotation.x,neck.rotation.y,neck.rotation.z,neck.rotation.order],[before.x,before.y,before.z,before.order],'temporary counter-lean is restored after each draw');
   }
 }
+// Body transfer is progressive and symmetric; the final world ray remains exact.
+const budget = 75*Math.PI/180;
+assert.equal(context.dialogueYawTransfer(0,budget),0);
+assert.equal(context.dialogueYawTransfer(40*Math.PI/180,budget),0);
+assert(Math.abs(context.dialogueYawTransfer(150*Math.PI/180,budget)-budget)<1e-10);
+assert(Math.abs(context.dialogueYawTransfer(-150*Math.PI/180,budget)+budget)<1e-10);
+const actualTransfer = context.transferPlayerDialogueYaw; // Stub only the scene-graph body application.
+let transfers = 0;
+context.transferPlayerDialogueYaw = (yaw,undo) => {
+  const before=root.quaternion.clone();undo.push(()=>{root.quaternion=before;});
+  root.quaternion=eulerQ(0,yaw,0).multiply(root.quaternion);transfers+=yaw;return true;
+};
+root.quaternion=new Q();parent.quaternion=new Q();
+const steepBehind=new V(0,12,-2);
+context.setHeadAimTarget(steepBehind,'npc-dialogue',75,5);
+const turnUndo=[],turnDebug={};context.applyPlayerHeadAim(turnUndo,turnDebug);
+assert(Math.abs(transfers)>0,'body follows a target behind the character');
+assert(Math.abs(turnDebug.headAim.yawDeg)<=75+1e-8,'neck no longer absorbs the whole horizontal turn');
+assert(Math.abs(turnDebug.headAim.pitchDeg)>45,'vertical look is unrestricted');
+const actualTurn=new V(0,0,1).applyQuaternion(root.quaternion.clone().multiply(eulerQ(neck.rotation.x,neck.rotation.y,0)));
+const expectedTurn=new V().copy(steepBehind).sub(neck.getWorldPosition(new V()));const turnLength=Math.sqrt(expectedTurn.lengthSq());
+assert(Math.hypot(actualTurn.x-expectedTurn.x/turnLength,actualTurn.y-expectedTurn.y/turnLength,actualTurn.z-expectedTurn.z/turnLength)<1e-10);
+turnUndo.reverse().forEach(fn=>fn());assert.equal(root.quaternion.y,0,'temporary body yaw restores');
+context.transferPlayerDialogueYaw=actualTransfer;
 // Dialogue uses actual live face-to-face coordinates after render-only body transforms.
 root.quaternion=new Q();parent.quaternion=new Q();
 const faceOrigin=new V(.2,1.8,.1);let liveTarget=new V(1,2.1,4);

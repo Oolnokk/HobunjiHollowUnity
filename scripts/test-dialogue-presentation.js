@@ -204,6 +204,9 @@ assert.match(
   assert.equal(neck.rotation.order,'YXZ','combined yaw/pitch uses the same forward-axis order as the player');
   const {x:p,y:y}=neck.rotation;const forward=[Math.sin(y)*Math.cos(p),-Math.sin(p),Math.cos(y)*Math.cos(p)];
   const len=Math.sqrt(6);assert.ok(Math.hypot(forward[0]-1/len,forward[1]-1/len,forward[2]-2/len)<1e-10,'off-axis pitch/yaw reaches the actual target');
+  assert.equal(api.aim(neck,actor.root.position,1,new V(0,20,-2),45,5,null,origin,true),true);
+  assert.ok(Math.abs(neck.rotation.x)>Math.PI/4,'exact dialogue never clamps vertical gaze');
+  assert.ok(Math.abs(neck.rotation.y)>Math.PI/2,'exact dialogue yaw is not clipped even if the body is locked');
   const before=neck.rotation.clone(),undo=[];
   assert.equal(api.aim(neck,actor.root.position,1,new V(0,0,3),65,45,null,origin,true,undo),true);
   assert.equal(captures,1);undo.reverse().forEach(fn=>fn());
