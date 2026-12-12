@@ -1,5 +1,26 @@
 # Performance investigation log
 
+## 12 Dec 2026: Jigsaw-baked plateau tiers share materials and join the mesa batches (−81 draws per frame in the Cloud Forest)
+
+**What was wrong.** Of the Southern Cloud Forest's 644 plateau tiers, the cross-mesh cliff UV solve claims about 520 (tagged `terrainJigsawIgnore`). The mesa batcher (`zone-plateau-mesa.js`) merges those into per-cell batches. The other 121–129 tiers are left to the render-time Jigsaw scan (`terrain-render-chunks.js`). The scan gave each tier a private clone of both slot materials, each with a private texture copy (242 unique materials and maps). It also baked them after the batching job had already skipped them as unfinished. Every such tier stayed a separate draw in every pass that draws ground: main, outline, held-ground replays.
+
+**Change.**
+- Tiers carry `userData.terrainJigsawShareMaterial`. The bake then reuses one clone per source material and wall slot, the path farm tiles already use. Shared clones are not in `ownedJigsawClones`, so rebuild and parity releases leave them alone.
+- `batchKeyFor` accepts `terrainJigsawBaked` meshes as final. The scan never re-bakes them, and the batch copy keeps the flag.
+- The batch job bakes any tier that the scan would still bake (`TerrainJigsawUV.isAutoBakeCandidate`, same baker) before capturing its state. Usually the scan has already done it.
+- A/B switch: `ZonePlateauMesa.setBakedTierBatchingEnabled(false)`, applied at the next `rebuildZoneMesaMeshes`.
+
+**Measured** (headless, exact `_renderObjectDirect` counts, same session, rebuild per state, off/on/off/on):
+
+| | mesa-named draws per frame | solo tiers | mesa batches |
+|---|---|---|---|
+| off | 204, 203 | 124 | 136 |
+| on | 122, 122 | 20 | 150 |
+
+The whole frame at the dense camp view went from about 1,202 draws to 1,121–1,172, about 7%. At the device's ~46 µs of CPU per draw that is roughly 3.7 ms per frame. GPU textures held by the renderer fell to 121, where the baked tiers alone used to hold 242 private maps. The texture and geometry counts stay flat across three rebuilds.
+
+**Parity.** An isolated render of only the mesa meshes was made from a fixed overhead camera into a 2048² target. Its pixels are identical (0 differing) between off and on, and between repeated renders of each. Old and new code cannot be pixel-compared across reloads, because **the Cloud Forest layout is regenerated on every load** (the river moves). That is a measurement trap for any cross-reload visual A/B there. Material sharing is the norm for the other 520 tiers already. The per-material flips that remain (held-object depth replays) are pass-local and restored.
+
 ## 12 Dec 2026: what the Cloud Forest frame is built from; Base cost A/B construction categories
 
 **Draw attribution** (headless WebGPU over SwiftShader Vulkan, `renderer._renderObjectDirect` wrapped for one frame, after all batching; counts are exact, timings are not). Cloud Forest: main pass 1,219 draws, screen outline mask 248, everything else under 10. Main-pass draws by top-level owner: wilderness vegetation chunks 352 (15 chunks, 1,355 meshes), mesa tiers 121 + mesa render batches 67, unnamed groups 142 (berry bushes at 3 meshes each, forage reagent billboards, tents), puzzle cave cliff doors 74 (6 doors, 8 to 35 meshes each), year-round landmarks 61, foliage-furniture stumps 56 and fallen logs 24, root totem visuals 36, zone path ground 29, zone prop batches 29, house pieces 27, bonfires 26, rain 15. Stumps, logs and bonfires are drawn again in the outline pass (56, 24, 22). Characters are under 20 draws. Town for comparison: main 284 (87 procedural trees ≈ 81 draws, house-piece batches 74, NPC rigs 28, grass 25, rain 15, sky 13, path bricks 12, player 10), outline mask 119 (house pieces 68, trees 40).
