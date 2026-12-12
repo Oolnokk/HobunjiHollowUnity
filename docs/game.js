@@ -10009,6 +10009,11 @@
         for (const c of visualCompanionObjects) {
           if (master && c.master !== master) continue;
           if (role && c.stableRole !== role) continue;
+          if (c.stableRole === 'companion') { // Combat actions can outlive removal from the companion update registry.
+            window.Combat?.animalAttacks?.cancel?.(c);
+            window.Combat?.telegraph?.cancel?.(c);
+            window.Combat?.cancelStagedForAttacker?.(c);
+          }
           despawnCreature(c);
           (c.stableRole === 'shoulderPet' ? shoulderPetObjects : companionObjects).delete(c);
         }
@@ -10017,8 +10022,8 @@
       // Spawns/despawns the given master's active companion/shoulder-pet (one
       // per Size-gated stable role — see STABLE_ROLE_META) to match the
       // stable's designated active entry for each slot. An equipped legacy
-      // whistle never substitutes for an empty slot. Called every playable-area frame for
-      // the real player (master defaults to `player`); cheap no-op once in
+      // whistle never substitutes for an empty slot. Called every playable-area
+      // frame for the real player (master defaults to `player`); cheap no-op once in
       // sync. Also re-spawns into the new area's scene whenever the master
       // travels, including farmhouse and building interiors. Takes an
       // explicit `master` (rather than always reading the
@@ -10041,11 +10046,6 @@
 
         for (const role of ['companion', 'shoulderPet']) {
           if (master === player && role === 'companion' && (window.CombatTutorial?.originalEquipment() || window.FestivalDuels?.originalEquipment?.())) {
-            for (const companion of companionObjects) { // Cancel pending hits before removing the player's combat companion.
-              if (companion.master !== master || companion.stableRole !== role) continue;
-              window.Combat?.animalAttacks?.cancel(companion);
-              window.Combat?.telegraph?.cancel(companion);
-            }
             despawnCompanions(master, role); // Stable selection is preserved; ordinary sync restores it when training ends.
             continue;
           }
@@ -10065,10 +10065,6 @@
           for (const c of roleObjects) { if (c.master === master && c.stableRole === role) { existing = c; break; } }
           if (!desired) {
             if (existing) {
-              if (role === 'companion') {
-                window.Combat?.animalAttacks?.cancel(existing);
-                window.Combat?.telegraph?.cancel(existing);
-              }
               despawnCompanions(master, role);
               window.__farmLog?.(`[companion] removed ${role}: no valid Stable selection`, 'wildlife');
             }
