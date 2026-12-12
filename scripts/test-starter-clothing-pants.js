@@ -73,7 +73,7 @@ for(const id of ['pants_basic','draped_pants','layered_skirt']){
   const item=fixture.makeClothingItem(catalog.find(i=>i.id===id),{...primary.color,hex:primary.hex,label:primary.label,dyeId:primary.id},{...secondary.color,hex:secondary.hex,label:secondary.label,dyeId:secondary.id});
   assert.equal(p.garmentId,id);
   assert.equal(p.appearance.primaryHex,item.colorA.hex);
-  if(id==='draped_pants')assert.equal(p.appearance.secondaryHex,item.colorB.hex);
+  assert.equal(p.appearance.secondaryHex,item.colorB?.hex || item.colorA.hex, id + ' preview uses exactly the saved dye channels');
   assert.equal(fixture.selected(selected)[0],id);
 }
 const groom=fixture.build({...state,previewGearInventory:{clothing:{pants:woven}}},null,null,{cosmeticsOnly:true}).pantsPresentation;
