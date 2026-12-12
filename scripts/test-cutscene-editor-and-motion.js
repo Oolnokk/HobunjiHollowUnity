@@ -38,6 +38,23 @@ vm.runInNewContext(editor.slice(payloadStart,payloadEnd)+'\nresult=buildPreviewP
 assert.equal(payloadContext.result.payload.furnitureTransforms[0].furnitureId,'f_tbhunundi_chair');
 assert.equal(payloadContext.result.payload.stages.find(s=>s.id==='meeting_office_door_open').doorState,'open');
 assert.equal(payloadContext.result.payload.stages.find(s=>s.id==='meeting_office_door_open').doorId,'door_11_5');
+const officeMap = JSON.parse(read('docs/config/maps/map_i_temple_basement_hunundi.json'));
+const doorValidation = {window:{},console,state:{project,mapMeta:{kind:'interior',raw:officeMap,exits:officeMap.exits,floorSet:new Set(officeMap.floor.map(tile=>tile.join(',')))}}};
+vm.runInNewContext(read('docs/js/interior-door-tiles.js'),doorValidation);
+const optionsStart=editor.indexOf('  function directorDoorOptions()'),optionsEnd=editor.indexOf('  function addStage(',optionsStart);
+const validationStart=editor.indexOf('  function validateDoorInstructions()'),validationEnd=editor.indexOf('  function validateProject()',validationStart);
+vm.runInNewContext(editor.slice(optionsStart,optionsEnd)+editor.slice(validationStart,validationEnd)+'\noptions=directorDoorOptions(); validate=validateDoorInstructions;',doorValidation);
+assert.equal(doorValidation.options.length,1);
+assert.equal(doorValidation.options[0].id,'door_11_5','authored office exit matches the cinematic door id');
+assert.equal(doorValidation.validate().length,0);
+const editedDoor=project.stages.find(s=>s.id==='meeting_office_door_open'); // Test bad imports without changing the original scene.
+editedDoor.doorId='missing';
+assert.equal(doorValidation.validate().length,1);
+editedDoor.doorId='door_11_5';
+editedDoor.doorState='invalid';
+assert.equal(doorValidation.validate().length,1);
+editedDoor.doorState='open';
+assert.equal(doorValidation.validate().length,0);
 assert.equal(payloadContext.result.payload.actors.find(a=>a.id==='hunundi').seatTarget.furnitureId,'f_tbhunundi_chair');
 assert.equal(payloadContext.result.payload.stages.find(s=>s.id==='meeting_hark_to_seat').targetWorld.c,9);
 // Minimal deterministic Three-compatible math exercises the production interpolation/seat logic.
@@ -70,6 +87,11 @@ assert.equal(acquired,1);
 assert.deepEqual(commands,[[true,.55],[false,0]]);
 assert.equal(doorPlayback.set({doorId:'door_11_5',doorState:'invalid'}),false);
 doorPlayback.restore();doorPlayback.restore();assert.equal(released,1);
+furniture.window.InteriorDoorTiles={acquireCutsceneDoor(){return {set(){return false;},release(){released++;}};}};
+const failingDoorPlayback=furniture.window.CutsceneFurnitureRuntime.create({traverse:f=>f(doorNode)});
+assert.equal(failingDoorPlayback.set({doorId:'door_11_5',doorState:'open',duration:.55}),false);
+assert.equal(released,2,'a failed mechanism command releases the exclusive owner immediately');
+failingDoorPlayback.restore();assert.equal(released,2);
 playback.restore();assert.equal(chair.position.x,11.5);assert.equal(chair.rotation.y,0);
 // Real actor tick uses wall time for smooth pose transitions, neck gaze and held-equipment updates.
 const actor={kind:'npc',root:{position:new V()},walker:{avatarHeight:1,neckJoint:{},applyFacingDeadzone(){}}},speaker={kind:'npc',root:{position:new V(2,0,1)},walker:{avatarHeight:1}};
