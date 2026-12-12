@@ -283,18 +283,17 @@ function nakedProfile() {
 
 async function renderPortraitSource() {
   if (!state.fighter || !window.NpcAvatarPreview?.renderProfileToCanvas) return;
-  const source = $('portraitSource'); // Hidden canonical 200×200 torso bake, also read by waistband shrinkwrap.
+  const source = $('portraitSource'); // Hidden canonical 200×200 portrait backing canvas.
   source.width = source.height = 200;
   state.portraitReady = false;
   try {
     const rendered = await window.NpcAvatarPreview.renderProfileToCanvas(source, nakedProfile(), {
       forceEyesOpen: true,
       portraitView: 'front',
-      onlyTorsoSprite: true, // Reuse the game's unoccluded torso bake; arms and head cannot obscure the waistband.
     });
     if (!rendered) throw new Error('Portrait renderer returned false.');
     state.portraitReady = true;
-    log(`Rendered ${fighterKey()} torso only through NpcAvatarPreview (waistband and shrinkwrap).`);
+    log(`Rendered ${fighterKey()} through NpcAvatarPreview · arm mask: ${window.PortraitArmCloudMask?.mode || 'unavailable'}.`);
   } catch (error) {
     log(`Portrait render failed: ${error?.message || error}`);
   }
@@ -538,7 +537,7 @@ function renderPortrait() {
   const canvas = $('portraitCanvas'); // Species/gender beltline authoring canvas.
   const context = canvas.getContext('2d'); // Portrait + beltline renderer.
   checker(context, canvas);
-  const source = $('portraitSource'); // Canonical 200×200 torso rendered by NpcAvatarPreview.
+  const source = $('portraitSource'); // Canonical 200×200 portrait rendered by NpcAvatarPreview.
   const rect = containRect(canvas, source.width || 200, source.height || 200); // Portrait rectangle used for normalized belt points.
   state.portraitImageRect = rect;
   if (state.portraitReady) context.drawImage(source, rect.x, rect.y, rect.width, rect.height);
