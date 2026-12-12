@@ -51,7 +51,7 @@
       const context = global.HobunjiAttackEditorToolContext;
       const visual = context?.toolPlaneMesh || null;
       const plane = visual?.userData?.toolPlane || null;
-      return { visual, plane, holder: context?.toolHolder || null, bodyRoot: context?.bodyRoot || null, source: 'attack-editor' };
+      return { visual, plane, holder: context?.toolHolder || null, bodyRoot: context?.bodyRoot || null, freeOffhandAnchor: context?.freeOffhandAnchor || null, source: 'attack-editor' };
     }
     const deps = global.ProceduralHandAttachments?.gameDeps || null;
     const snapshot = global.WeaponToolStances?.getRuntimeState?.() || global.WeaponToolStances?.debugSnapshot?.() || null;
@@ -368,7 +368,7 @@
     // holder is scene-level, so deriving the anchor from the baked holder pose is
     // more reliable than assuming a particular parent hierarchy.
     const bakedHolderWorld = !inAttackEditor() && current.source === 'runtime' ? global.WeaponToolStances?.lastHolderMatrixWorld?.() : null; // Only the player's holder goes through the stance owner's baked matrix; an actor's holder matrix is its own.
-    const authored = global.HeldGroundPose?.authoredFrameFor?.(current.holder); // Reconstruct the opposite stance before floor rotation or grip lift.
+    const authored = current.invisible && current.freeOffhandAnchor ? null : global.HeldGroundPose?.authoredFrameFor?.(current.holder); // Reconstruct the opposite stance before floor rotation or grip lift.
     const holderWorld = s.holderWorld.copy(authored?.holderWorld || bakedHolderWorld || current.holder.matrixWorld);
     const holderPosition = s.holderPosition;
     const holderQuaternion = s.holderQuaternion;
@@ -380,6 +380,14 @@
       Number(poses.main.z) || 0,
     ).applyQuaternion(baseQuaternion);
     const basePosition = s.basePosition.copy(holderPosition).sub(mainPoseOffset);
+    // In the editor the actual hand anchor is available. Do not reconstruct it
+    // from the main weapon when the free hand has no 2H or dual-wield grip.
+    const independentAnchor = current.invisible && current.freeOffhandAnchor;
+    if (independentAnchor) {
+      independentAnchor.updateWorldMatrix(true, false);
+      independentAnchor.getWorldPosition(basePosition);
+      independentAnchor.getWorldQuaternion(baseQuaternion);
+    }
 
     // Mirror that anchor across the character's left/right midline. Because the
     // body root itself owns the normal body yaw, reflecting in its current local X
@@ -621,7 +629,16 @@
     const targetQuaternion = idleTransform
       ? scratch.offTargetQuaternion.identity().slerp(idleTransform.quaternion, idleAmount)
       : scratch.offTargetQuaternion.identity();
-    setRootToward(current.offRoot, targetPosition, targetQuaternion, current.influence); // Attack root stays identity; only idle authoring moves it.
+    if (invisible && current.freeOffhandAnchor && idleTransform) {
+      // Keep the complete relative matrix: dropping its scale/shear makes the
+      // invisible hand socket move as the main holder changes size or orientation.
+      // The hand driver already blends this independent target with its fallback.
+      const root = current.offRoot;
+      root.matrix.copy(scratch.planeRelative);
+      root.matrix.decompose(root.position, root.quaternion, root.scale);
+      root.matrixAutoUpdate = false;
+      root.matrixWorldNeedsUpdate = true;
+    } else setRootToward(current.offRoot, targetPosition, targetQuaternion, current.influence); // Real dual-wield and runtime legacy behavior unchanged.
 
     if (!active) {
       current.mainRoot.position.set(0, 0, 0);
@@ -643,7 +660,7 @@
     if(key===PLAYER_KEY){
       const clearance=global.HeldGroundPose;
       if(!active){clearance?.releaseDualCopy?.(current.mainMesh);clearance?.releaseDualCopy?.(current.offMesh);}
-      if(active||invisible)clearance?.constrainDualCopies?.(current);
+      if(active||(invisible&&!current.freeOffhandAnchor))clearance?.constrainDualCopies?.(current); // Editor free-hand target does not inherit the main weapon's clearance fit.
     }
     if(current.mirrorOffhand)mirrorSolvedWeapon(current);
     current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
