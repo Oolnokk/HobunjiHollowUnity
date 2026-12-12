@@ -147,6 +147,7 @@ assert.equal(inventory.meal,1,'unready contest preserves held meal');
 contestReady=true;
 assert.equal(api.feastMenu().length,7,'six rotating NPC dishes and the reserved player pot');
 assert.equal(api.feastMenu()[6].id,'reserved','player pot stays empty before donation');
+aimSurface('bowls'); // Restore bowl-stack aim after the deliberate premature pot action.
 assert.equal(api.takeFestivalBowl().ok,true);
 assert.equal(aimSurface('meal').provider.buttons(aimSurface('meal'))[0].action,'obj_fill_bowl','the actual pot offers Fill');
 const inspected = aimSurface('meal',2);
