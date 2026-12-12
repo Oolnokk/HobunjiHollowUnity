@@ -94,3 +94,19 @@ assert.equal(context.neckBlendWeight(-.34, 0, .60, 1), 0);
 assert.ok(context.neckBlendWeight(-.80, 0, 2, 1) > 0);
 assert.equal(context.neckBlendWeight(-1.11, 0, 2, 1), 0);
 assert.ok(context.neckBlendWeight(.35, 0, 2, 1) < 1, "extremely broad symmetric blends also soften head rotation");
+
+// Execute the editor's actual strength remap, separate from its unchanged neck angle.
+vm.runInContext(extract(attackEditor, 'applyNeckPreviewWeightStrength'), context);
+const weightAt = (turn, scale, strength, spine = .25) => context.applyNeckPreviewWeightStrength({scale}, turn, strength, spine);
+for (const turn of [0, .1, .4, 1]) for (const scale of [0, .2, 1]) for (const strength of [0, .5, 1, 2, 4]) {
+  const w = weightAt(turn, scale, strength);
+  assert.equal(w.scale, scale, 'painted head-scale influence remains independent');
+  assert.ok([w.wa,w.wb,w.turn,w.scale].every(v => v >= 0 && v <= 1));
+  assert.ok(Math.abs(w.wa + w.wb + w.turn + w.scale - 1) < 1e-9, 'four normalized influences');
+  assert.ok(Math.abs(w.turn + w.scale - Math.max(scale, Math.min(1, turn * strength))) < 1e-9);
+}
+assert.equal(weightAt(.2, 0, 2).turn, .4);
+assert.equal(weightAt(0, 0, 4).turn, 0, 'strength never expands the radius');
+assert.match(attackEditor, /id="neckStrength"[^>]*max="4"[^>]*value="1"/);
+assert.match(attackEditor, /neckJoint\.rotation\.y = handCalibrationPresentationActive \? 0 : -rig\.rotation\.y;/);
+assert.match(attackEditor, /neckPreviewRadiusCustomized \|\| neckPreviewWeightStrength !== 1/);
