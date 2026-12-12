@@ -12,6 +12,7 @@
   let socialParticipationS = 0; // Counts played wheel dance/music seconds, independent of marked festival activity regions.
   let seatedMeal = null; // Runs one existing drink animation every few seconds while seated at the feast.
   let feastCache = null; // Avoid regenerating and scanning the cooking recipe list in the 60-fps action-bar path.
+  let potluckFeastRefreshPending = false; // Refresh rendered pot contents once after late roster creation/recovery.
   let potluckRecoveryPending = false; // Completed migrations must not scan annual claims on every serving-pot/action-bar read.
   let lastTick = 0; // Low-frequency game-loop work and dance elapsed time.
   let effectiveCache = null; // Reused by activity and NPC queries until the raw map or resolved layout changes.
@@ -178,7 +179,7 @@
   }
   function contestIngredients(definition, stars, freeze = false) {
     const exact = Array.isArray(definition?.festivalIngredientQuality) && definition.festivalIngredientQuality.length;
-    const entries = exact ? definition.festivalIngredientQuality : (definition?.ingredientKeys || []).map(key=>({key,stars})); // Legacy dishes know their ingredient keys but not their input tiers.
+    const entries = (exact ? definition.festivalIngredientQuality : (Array.isArray(definition?.ingredientKeys)?definition.ingredientKeys:[]).map(key=>({key,stars}))).filter(item=>item&&typeof item.key==='string'&&item.key); // Legacy dishes know their ingredient keys but not their input tiers.
     const recipe = window.HobunjiCookingData?.recipes?.find(item=>item.id === definition?.recipeId); // Restore structural/no-buff slot rules for old cooked item definitions.
     const orderedSlots = recipe?.slots?.length === entries.length ? recipe.slots : null;
     const ingredients = entries.map((item,index) => {
@@ -214,6 +215,7 @@
       if(!existing.entry&&!state.claims[key]?.potluck&&!existing.rewarded&&!existing.favorAwarded&&existing.startDay!==currentDates.startDay){
         Object.assign(existing,currentDates);
         feastCache=null;
+        potluckFeastRefreshPending=true;
         if(persist)deps?.save?.();
       }
       return existing;
@@ -221,6 +223,7 @@
     const created=createContest(startingYear);
     if(!created)return null;
     state.potluckContests[key]=created;
+    potluckFeastRefreshPending=true;
     if(persist)deps?.save?.();
     return created;
   }
@@ -276,7 +279,7 @@
       changed = true;
     }
     potluckRecoveryPending = retry;
-    if (changed) deps.save?.(); // One save after recovery, including overdue claims from previous civil years.
+    if(changed){feastCache=null;potluckFeastRefreshPending=true;deps.save?.();} // One save after recovery, including overdue claims from previous civil years.
   }
   const BLOSSOM_DISHES = Object.freeze([ // The same seven real serving-pot positions stay filled for all seven festival days.
     {id:'petal-roots',label:'Five Blossom Root Medley',keys:['heftroot','ongyums','garlink','greenMustard']},
@@ -305,7 +308,7 @@
     recoverPotluckEntries();
     const contest = contestData();
     if (contest?.entry && (!Array.isArray(contest.entry.ingredients) ||
-        contest.entry.ingredients.some(item=>typeof item.contributesEffects !== 'boolean') ||
+        contest.entry.ingredients.some(item=>!item||typeof item.contributesEffects !== 'boolean') ||
         contest.entry.foodEffects === undefined)) {
       const entry = contest.entry; // Upgrade entries saved by earlier versions of this PR without rerolling their contest totals.
       const definition = deps?.getItemDefs?.()?.[entry.key] || {};
@@ -941,7 +944,7 @@
   function restore(saved) {
     residentCacheAt = -Infinity; effectiveCache = null;
     state = { claims: {}, blessing: null, festivalFun: {}, festivalFunEarned: {}, festivalFunPaid: {}, festivalMealPortions: {}, funDay: null, feastBuffs: [], fullness:{stacks:0,expiresHour:0,durationHours:FULLNESS_DURATION_HOURS}, feastBuffDurationHours:FOOD_PORTION_HOURS, potluckContests:{},animalReleases:[] };
-    heldBowl=null; seatedMeal=null; feastCache=null; remembrance=null; musicParticipation=null;
+    heldBowl=null; seatedMeal=null; feastCache=null; potluckFeastRefreshPending=false; remembrance=null; musicParticipation=null;
     window.NpcSharedMeals?.clear?.();
     window.FestivalLocaleActivities?.clear?.();
     window.FestivalDuels?.clear?.();
@@ -1286,7 +1289,11 @@
     window.FestivalBlossomHunt?.update?.(); // Share this existing 200ms tick; expiry/trees never add a second frame loop.
     settlePotluckWinnings(); // A finished contest is paid once, after the final festival day, even if no doorstep visit occurs.
     if(festival()?.id==='gorkunash'&&deps?.getArea?.()==='town'&&deps?.isContestReady?.()!==false&&!state.potluckContests[contestYear()+':gorkunash']){
-      if(contestData())window.FestivalProps?.refreshFeast?.(); // Refresh previously empty rendered pots once the roster is ready.
+      contestData(); // Create once even when no menu interaction happens.
+    }
+    if(potluckFeastRefreshPending&&festival()?.id==='gorkunash'&&deps?.getArea?.()==='town'){
+      potluckFeastRefreshPending=false;
+      window.FestivalProps?.refreshFeast?.(); // Refresh even if a hot-path menu read created the roster before this tick.
     }
     updateDanceInvitation(elapsed);
     registerCupProvider();
