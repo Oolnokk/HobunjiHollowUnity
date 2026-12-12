@@ -108,6 +108,14 @@ assert.match(portraitBootstrapSource, /getPortraitFighters/);
 assert.match(portraitBootstrapSource, /fighterKeys/);
 assert.match(appBaseSource, /window\.getPortraitFighters/);
 assert.match(appBaseSource, /NpcAvatarPreview\.renderProfileToCanvas/);
+const scriptPaths = Array.from(htmlSource.matchAll(/<script src="([^"?]+)(?:\?[^"]*)?"/g), match => match[1]); // Browser script order for the shared mask wrapper.
+const maskIndex = scriptPaths.indexOf('../../js/portrait-arm-cloud-mask.js');
+assert(maskIndex > scriptPaths.indexOf('../../js/npc-avatar-preview-utils.js') && scriptPaths.includes('../../js/npc-avatar-preview-utils.js'), 'arm mask must load after the canonical preview API');
+assert(maskIndex < scriptPaths.indexOf('app.js'), 'arm mask must be installed before the editor boots');
+assert(scriptPaths.indexOf('../../js/beard-hood-cutout.js') >= 0 && scriptPaths.indexOf('../../js/beard-hood-cutout.js') < scriptPaths.indexOf('../../js/portrait-utils.js'), 'shared portrait prerequisites must load in gameplay order');
+assert.doesNotMatch(appBaseSource, /onlyTorsoSprite:\s*true/, 'waistband preview must retain head and shoulder artwork');
+assert.match(read('docs/tools/pants-rig-author/belt-transform-tools.js'), /getElementById\('portraitSource'\)/, 'shrinkwrap must sample the same arm-masked portrait');
+assert.match(appBaseSource, /PortraitArmCloudMask\?\.mode/, 'mobile author log should identify the installed gameplay mask');
 assert.match(appBaseSource, /Core\.buildLegOpeningFitControls/);
 assert.match(appBaseSource, /Core\.encodeWeightGridRle/);
 assert.match(appBaseSource, /window\.__pantsRigAuthorDebug/);

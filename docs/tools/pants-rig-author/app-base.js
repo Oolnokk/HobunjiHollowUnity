@@ -293,7 +293,7 @@ async function renderPortraitSource() {
     });
     if (!rendered) throw new Error('Portrait renderer returned false.');
     state.portraitReady = true;
-    log(`Rendered ${fighterKey()} through NpcAvatarPreview.`);
+    log(`Rendered ${fighterKey()} through NpcAvatarPreview · arm mask: ${window.PortraitArmCloudMask?.mode || 'unavailable'}.`);
   } catch (error) {
     log(`Portrait render failed: ${error?.message || error}`);
   }
