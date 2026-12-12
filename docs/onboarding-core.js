@@ -696,7 +696,7 @@
   }
 
   function starterClothingAllowed(item, appearance = _state?.appearance) {
-    if (!item || item.smithOnly || !(item.price > 0) || /fur[-_\s]/i.test(`${item.id} ${item.label}`)) return false; // Excludes craft-only fur, forged armor and free reward entries, not plain leather.
+    if (!item || item.smithOnly || item.craftOnly || item.starterAllowed === false || item.material === 'fur' || !(item.price > 0) || /(?:^|[^a-z])fur(?:[-_\s]|$)/i.test(`${item.id} ${item.label}`)) return false; // Excludes craft-only fur, forged armor and free reward entries, not plain leather.
     return item.category !== 'pants' || !!window.PantsGarmentRenderer?.canWearPants?.(appearance?.speciesId, appearance?.gender, item.id);
   }
 
@@ -849,7 +849,7 @@
 
   // ── Default state ─────────────────────────────────────────────────────
   function makeDefaultState(speciesId, gender) {
-    _pantsDyeId = null; // Fresh characters start with Cream.
+    _clothDyeAId = null; _clothDyeBId = null; _pantsDyeId = null; // Fresh characters must not inherit the previous creator session's dyes.
     speciesId = speciesId || 'mao-ao';
     gender    = gender    || 'male';
     const spec = creatorSpeciesData(speciesId) || SPECIES_DATA['mao-ao'];
@@ -1815,7 +1815,7 @@
         <div class="ob-section-label" style="margin-top:8px;">Secondary Dye</div>
         <div class="ob-swatches">${dyeSwatchRow(dyeB, 'data-ob-cloth-dye-b')}</div>
         ${window.PantsGarmentRenderer?.canWearPants?.(ap.speciesId, ap.gender) ? `<div class="ob-section-label" style="margin-top:8px;">Pants Dye</div><div class="ob-swatches">${dyeSwatchRow(pantsDye, 'data-ob-pants-dye')}</div>` : ''}
-        <div class="ob-muted" style="font-size:10px;margin-top:6px;">Draped Pants use Pants Dye for the base and Secondary Dye for the drape. Default pants stay Cream. Every hue's Dusty shade is free to pick — brighter/darker variants unlock later.</div>
+        <div class="ob-muted" style="font-size:10px;margin-top:6px;">Rugged Poncho, Fine Poncho and Fine Hood use both dyes. Draped Pants use Pants Dye and Secondary Dye. Default pants stay Cream. Dusty shades are free; brighter/darker variants unlock later.</div>
       </div>`;
   }
 
@@ -1946,6 +1946,11 @@
         return item?.category !== cat;
       });
       if (val && starterClothingAllowed(catalog.find(i => i.id === val))) _state.equippedCosmetics.push(val);
+      if (cat === 'pants' && !val) {
+        _pantsDyeId = null;
+        const cream = selectedClothDye('PANTS'); // Keep the live swatch aligned with the fallback without replacing the randomizer's select elements.
+        _el.querySelectorAll('[data-ob-pants-dye]').forEach(btn => btn.classList.toggle('ob-active', btn.dataset.obPantsDye === cream?.id));
+      }
       schedulePreviewRender();
     }));
 
@@ -2343,6 +2348,7 @@
     }
     if (Array.isArray(options.equippedCosmetics)) _state.equippedCosmetics = [...options.equippedCosmetics];
     if (options.appliedDyes) _state.appliedDyes = JSON.parse(JSON.stringify(options.appliedDyes));
+    if (_creatorSession.cosmeticsOnly && options.gearInventory) _state.previewGearInventory = options.gearInventory; // Grooming previews literal worn pants including their weave, without modifying the item.
     if (_creatorSession.cosmeticsOnly && options.resolvedProfile) {
       for (const { slot } of currentGenderData()?.slots || []) {
         const cosmetic = options.resolvedProfile[slot]; // Freeze current visible defaults so editing one cosmetic cannot reroll untouched slots.

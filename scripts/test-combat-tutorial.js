@@ -317,16 +317,19 @@ function harness() {
   const master = { x: 0, y: 0, angle: 0 }; // Player identity for the actual companion synchronization function.
   const companions = new Set([{ master, stableRole: 'companion' }, { master: {}, stableRole: 'companion' }]); // Other owners must retain their companions.
   const perched = new Set(); // Presentation-only shoulder registry mirrors the production sync dependencies.
+  let companionId = 'pet'; // Explicit Stable selection can be cleared independently of the legacy whistle.
   let shoulderId = 'perched-a'; // Exercise same-coat stable replacement and removal without touching combat companions.
   let training = true, attackCancels = 0; // Exercise suppression and automatic restoration with the stable selection unchanged.
-  const syncStart = gameSource.indexOf('      function syncCompanionFromWhistle('); // Extract the real synchronization boundary.
+  const syncStart = gameSource.indexOf('      function despawnCompanions('); // Exercise real teardown as well as synchronization.
+  const disposedCompanionActors = [], companionStagedCancels = [], companionTelegraphCancels = []; // Track each combat/visual cleanup on exactly the retired actor.
   const syncEnd = gameSource.indexOf('      // Mount ride logic', syncStart); // Next top-level section delimits the existing function.
   const sync = vm.runInNewContext(gameSource.slice(syncStart, syncEnd) + '\nsyncCompanionFromWhistle', {
     player: master, companionObjects: companions, shoulderPetObjects: perched, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
-    stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }, { id: 'perched-a', kind: 'skeeri', name: 'First pet' }, { id: 'perched-b', kind: 'skeeri', name: 'Second pet' }], CREATURE_DB: { 'gar-wolf': {}, skeeri: {} }, equipmentSlots: {}, gearInventory: {},
-    despawnCompanions(owner, role) { const registry = role === 'shoulderPet' ? perched : companions; for (const entity of registry) if (entity.master === owner && entity.stableRole === role) registry.delete(entity); },
+    stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }, { id: 'perched-a', kind: 'skeeri', name: 'First pet' }, { id: 'perched-b', kind: 'skeeri', name: 'Second pet' }], CREATURE_DB: { 'gar-wolf': {}, skeeri: {} }, equipmentSlots: { whistle: 'whistle_bingo' }, gearInventory: { whistles: [{ id: 'whistle_bingo', creatureKey: 'dabinggi-hound', name: 'Bingo' }] },
+    visualCompanionObjects: { *[Symbol.iterator]() { yield* companions; yield* perched; } },
+    despawnCreature(entity) { disposedCompanionActors.push(entity); },
     makeCreatureEntity(kind, x, y, extra) { return { creatureKey: kind, areaId: 'arena', ...extra }; },
-    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? 'pet' : shoulderId }, Combat: { animalAttacks: { cancel() { attackCancels++; } } } },
+    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? companionId : shoulderId }, Combat: { animalAttacks: { cancel() { attackCancels++; } }, telegraph: { cancel(entity) { companionTelegraphCancels.push(entity); } }, cancelStagedForAttacker(entity) { companionStagedCancels.push(entity); } } },
   });
   sync();
   assert.equal(companions.size, 1, 'only the player combat companion is suppressed');
@@ -344,6 +347,18 @@ function harness() {
   assert.equal(perched.size, 0, 'deselecting removes the presentation attachment');
   training = false; sync();
   assert.equal([...companions].find(entity => entity.master === master).name, 'My Hound', 'the original stable choice returns after training');
+
+  const selectedCompanionActor = [...companions].find(entity => entity.master === master); // Track the exact actor retired on deselect.
+  companionId = null; sync();
+  assert(disposedCompanionActors.includes(selectedCompanionActor) && companionStagedCancels.includes(selectedCompanionActor) && companionTelegraphCancels.includes(selectedCompanionActor), 'all pending actions and visuals are retired for the deselected actor');
+  assert(companionStagedCancels.every(entity => entity.master === master && entity.stableRole === 'companion'), 'cleanup never cancels another owner or shoulder pet');
+  assert.equal(companions.size, 1, 'deselecting removes the player companion without replacing it with the equipped whistle');
+  assert.equal(attackCancels, 2, 'deselecting cancels pending companion attacks');
+  sync(); assert.equal(companions.size, 1, 'empty selection remains empty on repeated frames');
+  companionId = 'missing'; sync();
+  assert.equal(companions.size, 1, 'stale Stable id does not fall back to the whistle');
+  companionId = 'pet'; sync();
+  assert.equal([...companions].find(entity => entity.master === master).stableId, 'pet', 'explicit selection still summons the chosen animal');
 
   const bountySource = fs.readFileSync('docs/js/bounty-board.js', 'utf8'); // Tests the naming wrapper that previously overwrote Oddclaw.
   const namingStart = bountySource.indexOf('  function _applyOrdinaryBanditCulturalName('); // Function is reused intact beneath a stub cultural-name forge.

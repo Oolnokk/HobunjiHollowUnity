@@ -29,6 +29,7 @@
   const DOUBLE_SIDE = 2;
   const MESH_NAME = 'PantsGarmentMesh';
   const handles = new Set(); // Live garments, for diagnostics.
+  const boundLegHandles = new WeakSet(); // A wardrobe swap reuses one leg update/dispose wrapper rather than stacking another.
   const REST_RECHECK_FRAMES = 30; // A still garment re-checks its legs' rest stance this often (any leg motion checks at once).
   const LEG_SIDES = Object.freeze(['left', 'right']), LEG_JOINTS = Object.freeze(['hip', 'knee', 'ankle']), BONE_NAMES = Object.freeze(['thigh', 'calf']); // Shared per-frame loop lists (no per-frame array literals).
 
@@ -1161,6 +1162,7 @@
       if (handle.disposed) return;
       handle.disposed = true;
       handles.delete(handle);
+      if (legHandle.pants === handle) { legHandle.pants = null; legHandle.setFootDepthPush?.(0); } // Removing the garment also removes its render-only foot displacement.
       handle.mesh?.parent?.remove?.(handle.mesh);
       handle.geometry?.dispose?.();
       handle.material?.dispose?.();
@@ -1317,7 +1319,7 @@
     handle.alignToRest();
     handles.add(handle);
     handle.readyPromise = handle.setAppearance({}); // Hostile builders wait for the garment before applying ghost or mine-light materials.
-    if (overlayMask) Promise.resolve(overlayMask).then(canvas => { if (!handle.disposed) handle.setOverlayMask(canvas); }).catch(() => {});
+    if (overlayMask) Promise.resolve(overlayMask).then(canvas => { if (!handle.disposed && !handle.maskRevision) handle.setOverlayMask(canvas); }).catch(() => {}); // Later wardrobe mask generations take priority.
     return handle;
   }
 
@@ -1359,21 +1361,50 @@
   // disposes the legs (NPC walkers, player, ragdoll playback, scene teardown) drives the garment without any other change:
   // legs.update() also updates the pants, legs.dispose() also disposes them.
   function attachToLegs(THREE, legs, options = {}) {
-    if (!legs || legs.pants) return legs?.pants || null;
+    if (!legs || (legs.pants && !legs.pants.disposed)) return legs?.pants || null;
     const pants = attach(THREE, { ...options, legHandle: legs });
     if (!pants) return null;
-    const originalUpdate = legs.update, originalDispose = legs.dispose;
     legs.pants = pants;
-    legs.update = function updateWithPants(...args) {
-      const result = typeof originalUpdate === 'function' ? originalUpdate.apply(this, args) : undefined;
-      pants.update();
-      return result;
-    };
-    legs.dispose = function disposeWithPants(...args) {
-      pants.dispose();
-      return typeof originalDispose === 'function' ? originalDispose.apply(this, args) : undefined;
-    };
+    pants.presentationAppearance = options.appearance; // Compare only the visible dye/weave inputs, not renderer-internal identity fields.
+    if (!boundLegHandles.has(legs)) {
+      const originalUpdate = legs.update, originalDispose = legs.dispose; // Preserve the native rig lifecycle exactly once.
+      boundLegHandles.add(legs);
+      legs.update = function updateWithPants(...args) {
+        const result = typeof originalUpdate === 'function' ? originalUpdate.apply(this, args) : undefined;
+        legs.pants?.update();
+        return result;
+      };
+      legs.dispose = function disposeWithPants(...args) {
+        legs.pants?.dispose();
+        legs.pants = null;
+        return typeof originalDispose === 'function' ? originalDispose.apply(this, args) : undefined;
+      };
+    }
     return pants;
+  }
+
+  // Wardrobe edits run outside the animation tick. Reuse compatible geometry and dispose obsolete garments.
+  function syncPresentation(THREE, legs, presentation, options = {}) {
+    if (!legs) return null;
+    const prior = legs.pants; // Current garment is the only owner of its geometry and async render token.
+    if (!presentation || prior?.disposed || prior?.garmentId !== presentation.garmentId) {
+      prior?.dispose();
+      legs.pants = null;
+      if (!presentation) return null;
+      return attachToLegs(THREE, legs, { ...options, garmentId: presentation.garmentId, appearance: presentation.appearance });
+    }
+    if (!prior) return attachToLegs(THREE, legs, { ...options, garmentId: presentation.garmentId, appearance: presentation.appearance });
+    const next = presentation.appearance; // Only change the texture when appearance actually changes.
+    if (JSON.stringify(prior.presentationAppearance) !== JSON.stringify(next)) {
+      prior.presentationAppearance = next;
+      prior.readyPromise = prior.setAppearance(next);
+    }
+    const maskRevision = (prior.maskRevision || 0) + 1; // Prevent older wardrobe masks from overwriting newer ones.
+    prior.maskRevision = maskRevision;
+    if (options.overlayMask) Promise.resolve(options.overlayMask).then(mask => {
+      if (!prior.disposed && legs.pants === prior && prior.maskRevision === maskRevision) prior.setOverlayMask(mask);
+    }).catch(() => {});
+    return prior;
   }
 
   // Dye/weave inputs for one worn garment. Player: the equipped gear item. NPC: the PANTS body color its record's appliedDyes produce.
@@ -1387,11 +1418,9 @@
     return { primaryHex: primary, secondaryHex: secondary, patternHex: bodyColors?.PANTS_C?.hex || '#ffffff', weaving: null };
   }
 
-  // Pants and their dye are AUTHORED per NPC (equippedCosmetics 'pants_basic' + appliedDyes.PANTS in the NPC database, via the
-  // authoring tools), so a record from the database is never touched here. This is only the fallback for runtime-generated
-  // humanoids that have no authored record (no avatarEditor): they get the free pants, dyed like their overwear (brown without).
+  // Lookup for explicitly authored or physically equipped garments. Visual-only defaults are resolved separately.
   function garmentForCosmetics(cosmetics) {
-    return (cosmetics || []).find(id => !!rigConfig().garments?.[id]) || null;
+    return (Array.isArray(cosmetics) ? cosmetics : []).find(id => !!rigConfig().garments?.[id]) || null;
   }
 
   // Resolve visual clothing without writing to equipped cosmetics, wardrobe records or inventory.
@@ -1404,14 +1433,16 @@
   }
 
   function resolvePresentation({ speciesId, gender, item, cosmetics, bodyColors, noPants = false } = {}) {
-    const garmentId = item?.cosmeticId || garmentForCosmetics(cosmetics); // Physical gear or explicitly authored NPC clothing takes priority.
+    const wornItem = item?.archived !== true ? item : null; // Archived clothing is not a physical wearer.
+    const garmentId = wornItem ? (wornItem.baseCosmeticId || wornItem.cosmeticId) : garmentForCosmetics(cosmetics); // Woven instances resolve through their authored base; archived articles are not worn.
     if (garmentId && canWearPants(speciesId, gender, garmentId)) {
-      return { garmentId, appearance: item ? appearanceFromItem(item) : appearanceFromBodyColors(bodyColors), fallback: false };
+      return { garmentId, appearance: wornItem ? appearanceFromItem(wornItem) : appearanceFromBodyColors(bodyColors), fallback: false };
     }
     if (noPants || !allowsDefaultPants(speciesId, gender)) return null;
     return { garmentId: DEFAULT_GARMENT_ID, appearance: DEFAULT_PANTS_APPEARANCE, fallback: true };
   }
 
+  // Legacy equipment generator retained for hostile loot rolls; not the visual-only fallback.
   function ensureNpcPants(rec, { garmentId = DEFAULT_GARMENT_ID, isAnimal = false, preferSpeciesGarment = true } = {}) {
     if (!rec || isAnimal || rec.noPants === true || rec.kind === 'animal' || rec.avatarEditor || isPantlessSpecies(rec.appearance?.speciesId || rec.speciesId || rec.species)) return false;
     if (!Array.isArray(rec.equippedCosmetics)) rec.equippedCosmetics = [];
@@ -1427,6 +1458,7 @@
   global.PantsGarmentRenderer = Object.freeze({
     attach,
     attachToLegs,
+    syncPresentation,
     buildOverlayMask,
     appearanceFromItem,
     appearanceFromBodyColors,

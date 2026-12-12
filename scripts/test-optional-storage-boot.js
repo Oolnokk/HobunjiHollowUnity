@@ -42,7 +42,19 @@ assert.notEqual(emptyRoles.stable[0], stored[0], 'boot creates a separate charac
 const chosen = restoredStable({ stable: stored, activeCompanionId: 'sleeping_hound', activeMountId: 'mount_one' });
 assert.equal(chosen.activeCompanionId, 'sleeping_hound', 'valid explicitly saved assignment remains readable');
 assert.equal(chosen.activeMountId, 'mount_one', 'valid mount selection is preserved');
-// Existing first-character starter granting remains intentionally separate from restoring an already-owned Stable.
+const fresh = restoredStable({ stable: [], activeCompanionId: null });
+assert.equal(fresh.stable[0].id, 'stable_bingo', 'starter remains available in the Stable');
+assert.equal(fresh.activeCompanionId, null, 'starter ownership never auto-selects a ground companion');
+const legacyStable = restoredStable({});
+assert.equal(legacyStable.activeCompanionId, null, 'legacy missing selection stays empty');
+
+const assignRole = between('function _autoAssignStableRole(entry)', '// Tool item definitions:'); // Uses the real acquisition policy.
+const assignContext = { activeCompanionId: null, activeMountId: null, activeShoulderPetId: null,
+  window: { CreatureGenetics: { stableEntryRole: entry => entry.role } } };
+vm.runInNewContext(assignRole + "\n_autoAssignStableRole({ id: 'dog', role: 'companion' }); _autoAssignStableRole({ id: 'mount', role: 'mount' }); _autoAssignStableRole({ id: 'pet', role: 'shoulderPet' });", assignContext);
+assert.equal(assignContext.activeCompanionId, null, 'acquiring a companion does not select it');
+assert.equal(assignContext.activeMountId, 'mount', 'mount auto-assignment remains unchanged');
+assert.equal(assignContext.activeShoulderPetId, 'pet', 'shoulder pet auto-assignment remains unchanged');
 
 const gearBoot = between(
   "const savedEquipmentSlots = playerData.equipmentSlots && typeof playerData.equipmentSlots === 'object'",

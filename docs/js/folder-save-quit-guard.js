@@ -250,7 +250,7 @@
     return { ok: true, fallbackOnly: false };
   }
 
-  async function guardedQuit(button) {
+  async function guardedQuit(button, { beforeReload } = {}) {
     if (busy) return;
     busy = true;
     quitAttempts++;
@@ -286,6 +286,8 @@
         }
       }
 
+      // Optional caller action runs only after the canonical browser/folder save succeeds.
+      if (beforeReload) beforeReload();
       setBusy(button, true, 'Opening Saves…');
       location.reload();
     } catch (error) {

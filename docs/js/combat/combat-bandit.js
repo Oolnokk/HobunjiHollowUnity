@@ -339,10 +339,9 @@
   }
 
   function ensureEnemyPants(roster) {
-    const speciesId = String(roster?.appearance?.speciesId || '').trim().toLowerCase().replace(/_/g, '-'); // Both excluded lower-body anatomies bypass the hostile garment fallback.
-    if (!roster || roster.enemyLoadoutAuthoredPants || ['omgurku', 'porakaneki', 'kenkari', 'rakakoan', 'rakako-an', 'nohuknuk'].includes(speciesId)) return null;
-    const renderer = window.PantsGarmentRenderer; // Existing garment registry and NPC dye fallback.
-    if (!renderer) return null;
+    if (!roster || roster.enemyLoadoutAuthoredPants || roster.noPants === true) return null;
+    const renderer = window.PantsGarmentRenderer; // Central species policy; existing hostile loot rolls remain separate from visual defaults.
+    if (!renderer?.allowsDefaultPants?.(roster.appearance?.speciesId, roster.appearance?.gender)) return null;
     if (!renderer.garmentForCosmetics(roster.equippedCosmetics)) {
       renderer.ensureNpcPants(roster, { garmentId: deps.rnd() < 0.5 ? 'pants_basic' : 'draped_pants', preferSpeciesGarment: false });
     }
