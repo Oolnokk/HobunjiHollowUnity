@@ -136,7 +136,7 @@
     const planeFor=(canvas,behind)=>makeOverflowMesh(THREE,canvas,behind,modelWidth*canvas.width/src.width,modelHeight*canvas.height/src.height);
     try{
       if(front){const mesh=planeFor(front,false);group.add(mesh);mesh.position.z=FACE_OFFSET;}
-      if(back){const mesh=planeFor(back,true);group.add(mesh);mesh.position.z=-FACE_OFFSET;mesh.rotation.y=Math.PI;if(mirrorBackX)mesh.scale.x=-1;}
+      if(back){const mesh=planeFor(back,true);group.add(mesh);mesh.position.z=-FACE_OFFSET;mesh.rotation.y=Math.PI;if(mirrorBackX)mesh.scale.x=-1;else window.PNGPlaneAvatar.reversePortraitGeometryU?.(mesh.geometry);}
       return group.children.length?group:null;
     }catch(error){disposeOverflow(group);throw error;}
   }
@@ -244,6 +244,7 @@
         attached.push(holder);
         const mesh=makeOverflowMesh(THREE,canvas,behind,planeW*canvas.width/src.width,planeH*canvas.height/src.height);
         holder.add(mesh);mesh.position.z=FACE_OFFSET;
+        if (behind && plane.mesh.userData?.hobunjiPortraitReverseU) window.PNGPlaneAvatar.reversePortraitGeometryU?.(mesh.geometry); // Follow the split rear card's canonical texture mapping.
         const target = plane.mesh, bone = plane.headBone;
         const skeleton = target.isSkinnedMesh ? target.skeleton : null;
         const boneIndex = bone && skeleton ? skeleton.bones.indexOf(bone) : -1;
