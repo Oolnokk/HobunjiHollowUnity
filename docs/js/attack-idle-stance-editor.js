@@ -65,6 +65,7 @@
     if (source.shoulderRested != null || fallback.shoulderRested != null) {
       out.shoulderRested = (source.shoulderRested ?? fallback.shoulderRested) === true;
       out.shoulderLeadDeg = window.SharedAttackPose?.shoulderLeadDeg?.(source.shoulderLeadDeg ?? fallback.shoulderLeadDeg) ?? 5;
+      out.shoulderPivotPercent = window.SharedAttackPose?.shoulderPivotPercent?.(source.shoulderPivotPercent ?? fallback.shoulderPivotPercent) ?? 100;
     }
     for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'elbows']) {
       const value = source[key] ?? fallback[key]; // Existing attack-pose metadata is not represented by the seven stance sliders.
@@ -299,6 +300,7 @@
       if (heavyPreview) {
         window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
         window.HobunjiAttackEditorToolContext?.setShoulderLead?.(pose.shoulderLeadDeg);
+        window.HobunjiAttackEditorToolContext?.setShoulderPivot?.(pose.shoulderPivotPercent);
       }
       lastNeutralSignature = JSON.stringify(readNeutralPose());
       return true;
@@ -633,6 +635,9 @@
       setShoulderRested(active) {
         workingConfig.stances.heavyWeapon.shoulderRested = !!active;
         if (selectedKey === 'heavyWeapon') syncFieldsFromPose();
+      },
+      setShoulderPivot(value) {
+        workingConfig.stances.heavyWeapon.shoulderPivotPercent=window.SharedAttackPose?.shoulderPivotPercent?.(value) ?? 100;
       },
       setShoulderLead(value) {
         workingConfig.stances.heavyWeapon.shoulderLeadDeg=window.SharedAttackPose?.shoulderLeadDeg?.(value) ?? 5;
