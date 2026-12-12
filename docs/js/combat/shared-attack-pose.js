@@ -738,8 +738,8 @@
   const SHOULDER_FIELDS = ['x','y','z','pitch','yaw','roll','bodyYaw','bodySink','scale']; // Authoring invalidation only.
   const shoulderRestStats = { bakes: 0, samples: 0, lastOffset: 0, lastReason: 'off' };
 
-  // Clip a convex weapon silhouette to the head's Y/Z slabs. Only the
-  // remaining polygon can intersect the head when sliding laterally.
+  // Clip a convex weapon silhouette to the head's vertical and transverse
+  // slabs in a baked escape frame. X is the outward shoulder/rear direction.
   function shoulderClip(poly, axis, limit, sign) {
     const out = [];
     for (let i = 0; i < poly.length; i++) {
@@ -801,6 +801,33 @@
     }
     return envelope;
   }
+  // Find the weapon's closest horizontal surface in the head's height band.
+  // This chooses the escape frame from the actual resting artwork, not just
+  // the hand socket (which can be on the opposite side of a long axe blade).
+  function shoulderEscapeDirection(polygons, center, halfHeight, side) {
+    let best = Infinity, dx = 0, dz = 0;
+    for (const polygon of polygons) {
+      let p = shoulderClip(polygon,'y',center.y-halfHeight,1);
+      p = shoulderClip(p,'y',center.y+halfHeight,-1);
+      if (!p.length) continue;
+      for(let i=0;i<p.length;i++) {
+        const a=p[i],b=p[(i+1)%p.length],x=b.x-a.x,z=b.z-a.z;
+        const len=x*x+z*z;
+        const t=len>1e-12 ? Math.max(0,Math.min(1,((center.x-a.x)*x+(center.z-a.z)*z)/len)) : 0;
+        const vx=a.x+x*t-center.x,vz=a.z+z*t-center.z;
+        const d=vx*vx+vz*vz;
+        if(d<best){best=d;dx=vx;dz=vz;}
+      }
+    }
+    // If the resting silhouette crosses the head center, preserve the
+    // authored shoulder side instead of inventing an unstable sign.
+    const length=Math.hypot(dx,dz);
+    if(length<1e-5) return {x:side,z:0};
+    // Never cross the body's midline to escape. Rear/front motion is allowed.
+    if(dx*side<0) dx=0;
+    const allowed=Math.hypot(dx,dz);
+    return allowed>1e-5 ? {x:dx/allowed,z:dz/allowed} : {x:side,z:0};
+  }
   function bakeShoulderRest(THREE, holder, mesh, avatar, body, neck, sideHint) {
     const rig = avatar.userData.neckRig, b = rig.headBoundsPx;
     const resolve = window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition;
@@ -828,14 +855,14 @@
     }
     const width = Math.max(...headPoints.map(p=>p.x))-Math.min(...headPoints.map(p=>p.x));
     if (!(width>0)) return null;
-    const depth = width*.12; // Thin but nonzero portrait-head proxy.
+    const depth = width*.32; // A head is volumetric even when the artwork is a flat plane; reserve space for rearward pitch.
     const corners = headPoints.flatMap(p=>[p.clone().add(new THREE.Vector3(0,0,-depth)),p.clone().add(new THREE.Vector3(0,0,depth))]);
     holder.updateWorldMatrix(true,false);
     mesh.updateWorldMatrix(true,true);
     const polygons = [];
     const matrix = new THREE.Matrix4(); // Reused for each rigid authored weapon layer.
     mesh.traverse(node=>{
-      if (!node.isMesh || !node.geometry || node.visible===false || node.userData?.hobunjiDualWieldDuplicate || node.userData?.hobunjiDualWieldRoot || node.material?.visible===false) return;
+      if (!node.isMesh || !node.geometry || node.visible===false || node.userData?.hobunjiDualWieldDuplicate || node.userData?.hobunjiDualWieldRoot) return; // Hidden source material can still own the drawn dual-wield silhouette.
       for(let p=node.parent;p&&p!==mesh;p=p.parent) if(p.visible===false || p.userData?.hobunjiDualWieldRoot) return;
       const geometry = window.HeldGroundPose?.originalGeometryFor?.(node.geometry) || node.geometry;
       if (!geometry.boundingBox) geometry.computeBoundingBox?.();
@@ -855,13 +882,32 @@
     const radius = Math.max(...corners.map(p=>p.length()));
     const scale = new THREE.Vector3().setFromMatrixScale(parentToBody);
     const margin = (width*.035 + radius*SHOULDER_STEP*.75)*Math.max(scale.x,scale.y,scale.z);
-    const grid = bakeShoulderGrid(THREE,corners,parentToBody,neck.position,polygons,side,margin);
+    const headCenter = new THREE.Vector3();
+    let minY=Infinity,maxY=-Infinity;
+    for(const p of headPoints) {
+      const world=p.clone().add(neck.position).applyMatrix4(parentToBody);
+      headCenter.add(world);
+      minY=Math.min(minY,world.y);maxY=Math.max(maxY,world.y);
+    }
+    headCenter.multiplyScalar(1/headPoints.length);
+    const direction=shoulderEscapeDirection(polygons,headCenter,(maxY-minY)/2+margin,side);
+    // Transform once into the outward frame. This allows the identical
+    // conservative scalar grid to slide toward the back, front or shoulder.
+    const escape = new THREE.Matrix4().set(
+      direction.x,0,direction.z,0,
+      0,1,0,0,
+      -direction.z,0,direction.x,0,
+      0,0,0,1);
+    const projected = polygons.map(poly=>poly.map(p=>p.clone().applyMatrix4(escape)));
+    const projectedParent=new THREE.Matrix4().multiplyMatrices(escape,parentToBody);
+    const grid = bakeShoulderGrid(THREE,corners,projectedParent,neck.position,projected,1,margin);
     shoulderRestStats.bakes++;
-    return { grid, side, euler:new THREE.Euler(), delta:new THREE.Vector3(), parentInverse:new THREE.Matrix4(), basis:new THREE.Matrix4() };
+    let maxOffset=0; for(const value of grid) maxOffset=Math.max(maxOffset,value);
+    return { grid, direction, maxOffset, euler:new THREE.Euler(), delta:new THREE.Vector3(), parentInverse:new THREE.Matrix4(), basis:new THREE.Matrix4() };
   }
   function applyShoulderRest(THREE, holder, mesh, avatar, body, pose, sideHint=0) {
     const neck = avatar?.userData?.neckRig?.neckJoint;
-    if (!pose?.shoulderRested || !neck || !body || !mesh?.userData?.toolPlane || !holder?.parent) return false;
+    if (!pose?.shoulderRested || !neck || !body || !mesh?.userData?.toolPlane || !holder?.parent) { shoulderRestStats.lastReason=!pose?.shoulderRested?'off':'waiting-for-rig'; shoulderRestStats.lastOffset=0; return false; }
     const plane = mesh.userData.toolPlane;
     let slots = shoulderRestCache.get(holder);
     if (!slots) { slots = [null,null]; shoulderRestCache.set(holder,slots); }
@@ -871,7 +917,8 @@
     const slot = mirror<0 ? 1 : 0; // Preserve both Heavy Neutral mirror variants across attacks.
     let cache = slots[slot];
     const image = plane.material?.map?.image; // Texture readiness and replacement invalidate only the bake.
-    let stale = !cache || cache.avatar!==avatar || cache.neck!==neck || cache.mesh!==mesh || cache.plane!==plane ||
+    const endFlip=plane.rotation.z; // Exact visible neutral orientation, including the editor's end-flip toggle.
+    let stale = !cache || cache.avatar!==avatar || cache.neck!==neck || cache.mesh!==mesh || cache.plane!==plane || cache.endFlip!==endFlip ||
       cache.mirror!==mirror || cache.sideHint!==sideHint || cache.size!==holder.scale.x || cache.image!==image ||
       cache.imageWidth!==(image?.naturalWidth||image?.width||0);
     if (!stale) for(let i=0;i<SHOULDER_FIELDS.length;i++) if(cache.values[i]!==pose[SHOULDER_FIELDS[i]]) { stale=true; break; }
@@ -879,7 +926,7 @@
       let baked = null; // A failed optional correction must never break the ordinary pose renderer.
       try { baked = bakeShoulderRest(THREE,holder,mesh,avatar,body,neck,sideHint); }
       catch (error) { shoulderRestStats.lastError = String(error?.message || error); }
-      cache = { avatar,neck,mesh,plane,mirror,sideHint,size:holder.scale.x,image,imageWidth:image?.naturalWidth||image?.width||0,
+      cache = { avatar,neck,mesh,plane,mirror,sideHint,endFlip,size:holder.scale.x,image,imageWidth:image?.naturalWidth||image?.width||0,
         values:SHOULDER_FIELDS.map(key=>pose[key]),baked };
       slots[slot]=cache;
     }
@@ -892,20 +939,25 @@
     shoulderRestStats.samples++;
     shoulderRestStats.lastOffset=amount;
     shoulderRestStats.lastReason='cached-blend';
+    shoulderRestStats.maxOffset=state.maxOffset;
+    shoulderRestStats.directionX=state.direction.x;
+    shoulderRestStats.directionZ=state.direction.z;
+    shoulderRestStats.yawDeg=state.euler.y*180/Math.PI;
+    shoulderRestStats.pitchDeg=state.euler.x*180/Math.PI;
     if (amount<=1e-7) return false;
     body.updateWorldMatrix(true,false);
     holder.parent.updateWorldMatrix(true,false);
     state.parentInverse.copy(holder.parent.matrixWorld).invert();
     state.basis.multiplyMatrices(state.parentInverse,body.matrixWorld);
-    const m=state.basis.elements, x=amount*state.side;
-    holder.position.add(state.delta.set(m[0]*x,m[1]*x,m[2]*x));
+    const m=state.basis.elements, x=amount*state.direction.x,z=amount*state.direction.z;
+    holder.position.add(state.delta.set(m[0]*x+m[8]*z,m[1]*x+m[9]*z,m[2]*x+m[10]*z));
     return true;
   }
   function invalidateShoulderRest(holder) { if(holder) shoulderRestCache.delete(holder); }
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, sampleShoulderGrid, bakeShoulderGrid, shoulderClearance,
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, sampleShoulderGrid, bakeShoulderGrid, shoulderClearance, shoulderEscapeDirection,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
