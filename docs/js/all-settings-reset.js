@@ -90,12 +90,23 @@
         if (session.getItem(MARKER) !== null) throw new Error('Could not consume reset request.');
         return { ok: true, removed: removed.length };
       } catch (error) {
-        for (const entry of removed) {
-          try { entry.storage.setItem(entry.key, entry.value); } catch (_) { /* best effort */ }
-        }
+        const rollbackFailures = []; // Expose a partial rollback on mobile rather than silently claiming recovery.
+        const rollback = () => {
+          for (const entry of removed) {
+            try {
+              if (entry.storage.getItem(entry.key) !== entry.value) entry.storage.setItem(entry.key, entry.value);
+              if (entry.storage.getItem(entry.key) !== entry.value) rollbackFailures.push(entry.key);
+            } catch (_) { rollbackFailures.push(entry.key); }
+          }
+        };
+        // A quota failure restoring a preference must never evict a save checkpoint.
+        if (root.HobunjiStorageQuota?.withoutRecoveryEviction) root.HobunjiStorageQuota.withoutRecoveryEviction(rollback);
+        else rollback();
         // Clear the marker on failure; never repeat a destructive action silently.
         try { session.removeItem(MARKER); } catch (_) {}
-        return { ok: false, error: String(error?.message || error) };
+        return { ok: false, error: String(error?.message || error)
+          + (rollbackFailures.length ? '; could not restore ' + rollbackFailures.length + ' preference(s).' : ''),
+          rollbackFailures };
       }
     } catch (error) {
       try { session.removeItem(MARKER); } catch (_) {}

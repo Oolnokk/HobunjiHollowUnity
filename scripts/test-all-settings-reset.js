@@ -122,6 +122,18 @@ function boot(overrides = {}) {
   assert.equal(failing.getItem('scratchbones.inputBindings.v1'), 'custom');
   assert.equal(failing.getItem('hobunjiRenderer'), 'webgl');
   assert.equal(api.applyPendingReset(failing, session), null);
+  let protectedRollbacks = 0;
+  api = boot({ HobunjiStorageQuota: { withoutRecoveryEviction(callback) { protectedRollbacks++; return callback(); } } });
+  const failedRestore = storage({ 'scratchbones.inputBindings.v1': 'custom', hobunjiRenderer: 'webgl' });
+  const originalFailedRemove = failedRestore.removeItem;
+  failedRestore.removeItem = key => { if (key === 'hobunjiRenderer') throw Error('blocked'); originalFailedRemove(key); };
+  failedRestore.setItem = () => { throw Error('quota'); };
+  api.scheduleReset(session);
+  const failure = api.applyPendingReset(failedRestore, session);
+  assert.equal(protectedRollbacks, 1);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.rollbackFailures.length, 1);
+  assert.match(failure.error, /could not restore 1 preference/);
   const html = fs.readFileSync('docs/index.html', 'utf8');
   const positions = ['id="hobunjiBootSplash"', 'js/storage-quota-guard.js?', 'js/precreator-arena.js?', 'js/all-settings-reset.js?', "localStorage.getItem('hobunjiRenderer')"].map(value => html.indexOf(value));
   assert(positions.every((position, i) => position >= 0 && (i === 0 || position > positions[i-1])),

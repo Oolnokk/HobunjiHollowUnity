@@ -37,6 +37,7 @@
   const folderStaging = new Map(); // Canonical values that no longer fit in the browser, read by the existing folder snapshot pipeline.
   let importingFolder = false; // Allows a validated folder import to stage before autosync is armed.
   let recoveryMigrationProtected = false; // Legacy recovery copies cannot be evicted before IndexedDB confirms migration.
+  let recoveryEvictionSuppressed = false; // Scoped safety for non-save writes that must never displace checkpoints.
   let browserPersistenceRequired = false; // Browser-only restores must not report transient folder staging as durable storage.
 
   function canStageForFolder(key) {
@@ -55,7 +56,7 @@
   }
 
   function evictionCandidates(key) {
-    if (recoveryMigrationProtected) return []; // A failed migration must not sacrifice the only surviving recovery history.
+    if (recoveryMigrationProtected || recoveryEvictionSuppressed) return []; // Recovery history is protected during migration and explicitly scoped writes.
     const rank = CHECKPOINT_EVICTION_ORDER.indexOf(String(key));
     return rank < 0 ? CHECKPOINT_EVICTION_ORDER : CHECKPOINT_EVICTION_ORDER.slice(0, rank);
   }
@@ -202,6 +203,11 @@
     isQuotaError,
     protectRecoveryMigration() { recoveryMigrationProtected = true; },
     finishRecoveryMigration() { recoveryMigrationProtected = false; },
+    withoutRecoveryEviction(callback) {
+      const previous = recoveryEvictionSuppressed; // Nested callers keep the outer checkpoint protection active.
+      recoveryEvictionSuppressed = true;
+      try { return callback(); } finally { recoveryEvictionSuppressed = previous; }
+    },
     CHECKPOINT_EVICTION_ORDER,
     hasStagedValues: () => folderStaging.size > 0,
     getSaveMetaRevision() {
