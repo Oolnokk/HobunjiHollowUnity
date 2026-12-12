@@ -39,7 +39,7 @@ function slice(source, from, to) {
     ${forgetFn}
     this.api = { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene: scene => { actorXrayScene = scene; }, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, horizontalWaterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry } };`, context);
   const { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene, registries } = context.api;
-  const scene = children => ({ children, traverse(fn) { children.forEach(fn); } });
+  const scene = children => { const root = { isScene: true, children, traverse(fn) { children.forEach(fn); } }; children.forEach(c => { c.parent = root; }); return root; }; // Members must reach a real scene root, or the registry's detached sweep drops them.
   const meshesA = [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }], meshesB = [{ id: 'b1' }, { id: 'b2' }];
   const sceneA = scene(meshesA), sceneB = scene(meshesB);
 
@@ -73,6 +73,15 @@ function slice(source, from, to) {
     assert.equal(registry.has(meshesA[2]), false, `${name}: a late add cannot retain an old mesh`);
   }
   assert.equal(forgetScene(sceneA), 0, 'forgetting twice is harmless');
+  { // A member whose ancestor chain no longer reaches a scene must not stay pinned by any registry.
+    const root = { isScene: true }, group = {}, attached = { parent: root }, orphan = { parent: group };
+    const registry = registries.groundRegistry;
+    registry.add(attached); registry.add(orphan);
+    assert.equal(registry.sweepDetached(), 1, 'sweep drops only the detached member');
+    assert.equal(registry.has(orphan), false);
+    assert.equal(registry.has(attached), true);
+    registry.delete(attached);
+  }
   assert.equal(forgetScene(null), 0, 'a missing scene is ignored');
 }
 

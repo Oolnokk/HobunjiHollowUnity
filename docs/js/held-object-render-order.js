@@ -78,14 +78,30 @@
   // that moves with the player into another scene gets re-bucketed.
   const retiredScenes = new WeakSet(); // A discarded scene may still render briefly while its replacement is generated.
   let registryDirectScenePlacements = 0; // Mobile diagnostics: registrations that skip a second root walk during full scene classification.
+  const SCENE_REGISTRY_SWEEP_MIN = 2048; // Registry size that first triggers a detached-member sweep; doubles with the survivors.
   class SceneRegistry {
     constructor() {
       this.all = new Set();
       this.pending = new Set(); // Members whose scene is unknown or may have changed.
       this.byScene = new Map(); // Scene -> Set of members last found under it.
       this.sceneOf = new Map(); // Member -> scene key in byScene.
+      this.sweepAt = SCENE_REGISTRY_SWEEP_MIN;
+    }
+    // Members whose meshes were removed from their scene without ever being rendered through this registry (chunk unloads,
+    // mesa rebuilds, parked NPCs) are otherwise only pruned when this registry's scene is next drawn; a long-lived pending set
+    // pinned ~15,000 meshes with their geometry per zone round trip. A re-attached subtree is classified again by the add hooks.
+    sweepDetached() {
+      let removed = 0;
+      for (const object of this.all) {
+        let root = object;
+        while (root.parent) root = root.parent;
+        if (!root.isScene && this.delete(object)) removed++;
+      }
+      this.sweepAt = Math.max(SCENE_REGISTRY_SWEEP_MIN, this.all.size * 2);
+      return removed;
     }
     add(object, knownScene = null) {
+      if (this.all.size >= this.sweepAt) this.sweepDetached();
       this.all.add(object);
       if (knownScene?.isScene && !knownScene.parent) {
         // A full root-scene walk has already established ancestry. Place in
@@ -4791,6 +4807,7 @@
       pendingClassification.delete(object); // A queued add must not restore references after scene disposal.
       for (const registry of registries) if (registry.delete(object)) removed++;
     });
+    for (const registry of registries) removed += registry.sweepDetached(); // Meshes removed from this scene before eviction are no longer reachable by traversal.
     lastSceneScan.delete(scene);
     scanJobs.delete(scene);
     return removed;

@@ -198,6 +198,7 @@
       tex.matrixAutoUpdate = true;
       tex.needsUpdate = true;
       out.map = tex;
+      out.addEventListener('dispose', () => tex.dispose()); // The clone is private to this material, so its GPU copy must go with it.
     }
     out.needsUpdate = true;
     return out;
@@ -1240,6 +1241,16 @@
   chunkApi.noteGeometryOwner = noteGeometryOwner;
   chunkApi.noteSceneTopology = noteSceneTopology;
   chunkApi.prepareZoneGround = prepareZoneGround;
+  // A caller that detaches a baked mesh for good (rebuild/replace) frees the material clone the bake gave it, and with it the
+  // private map clone. Farm tiles share one cached clone per source, so those are left to their cache.
+  chunkApi.releaseBakedMaterials = mesh => {
+    if (!mesh || mesh.userData?.hobunjiFarmTile === true) return 0;
+    let released = 0;
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (m?.userData?.terrainJigsawMaterial && !m.userData.terrainJigsawReleased) { m.userData.terrainJigsawReleased = true; m.dispose(); released++; }
+    }
+    return released;
+  };
   chunkApi.invalidateSpatialPlan = invalidateSpatialPlan;
 
   window.RenderHooks?.register({
