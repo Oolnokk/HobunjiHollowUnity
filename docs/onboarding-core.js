@@ -1035,9 +1035,10 @@
     if (pantsRenderer) {
       const isSavedPreview = Object.hasOwn(_state, 'previewGearInventory'); // Saved gear is authoritative even when explicitly unequipped.
       const pantsId = pantsRenderer.garmentForCosmetics(equipped);
-      const pantsDye = selectedClothDye('PANTS');
-      const creatorPants = !isSavedPreview && !_creatorSession?.cosmeticsOnly && pantsId && starterClothingAllowed(catalog.find(item => item.id === pantsId))
-        ? { cosmeticId: pantsId, colorA: pantsDye, colorB: clothDyeB || pantsDye } : null;
+      const pantsDye = selectedClothDye('PANTS') || { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' }; // Match the persisted starter garment when dye configuration is unavailable.
+      const pantsCatalogItem = catalog.find(item => item.id === pantsId); // Use the catalog's actual single/dual-dye rules in the preview as well as the save.
+      const creatorPants = !isSavedPreview && !_creatorSession?.cosmeticsOnly && pantsId && starterClothingAllowed(pantsCatalogItem)
+        ? makeClothingItem(pantsCatalogItem, pantsDye, clothDyeB || pantsDye) : null;
       profile.pantsPresentation = pantsRenderer.resolvePresentation({ speciesId, gender,
         item: isSavedPreview ? _state.previewGearInventory?.clothing?.pants : creatorPants,
         cosmetics: !isSavedPreview && _creatorSession?.cosmeticsOnly ? equipped : null,
