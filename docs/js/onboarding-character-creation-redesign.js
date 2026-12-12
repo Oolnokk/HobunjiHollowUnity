@@ -356,6 +356,7 @@
 
       clickRandomDye('data-ob-cloth-dye-a', restrictOrdinaryKasaDyes);
       clickRandomDye('data-ob-cloth-dye-b', restrictOrdinaryKasaDyes);
+      if (creatorOverlay()?.querySelector('[data-ob-slot="pants"]')?.value) clickRandomDye('data-ob-pants-dye');
 
       current = creatorOverlay();
       current?.querySelector('[data-ob-tab="appearance"]')?.click();
@@ -805,6 +806,12 @@
       profile,
       portraitSize,
     }) || null;
+    const pants = profile?.pantsPresentation; // Shared renderer selects real equipped pants or the cream visual fallback.
+    const pantsHandle = feet && pants ? window.PantsGarmentRenderer?.attachToLegs(THREE, feet, {
+      avatarGroup: model, speciesId: identity.speciesId, gender: identity.gender, name: `${group.name}_pants`,
+      garmentId: pants.garmentId, appearance: pants.appearance,
+      overlayMask: window.PantsGarmentRenderer.buildOverlayMask(frontCanvas, profile, { forceEyesOpen: true }),
+    }) : null; // The feet handle owns garment update and disposal on every preview rebuild.
     feet?.update?.(0, 0, false, null);
 
     sceneState.root.add(group);
@@ -826,7 +833,7 @@
     status.gender = identity.gender;
     status.scale = { x: Number(scale.x) || 1, y: Number(scale.y) || 1 };
     status.lastError = null;
-    setPreviewStatus(`3D preview: ready · ${LORE[identity.speciesId]?.label || identity.speciesId} ${identity.gender} · scale ${status.scale.x.toFixed(3)}×${status.scale.y.toFixed(3)} · runtime shell`);
+    setPreviewStatus(`3D preview: ready · ${LORE[identity.speciesId]?.label || identity.speciesId} ${identity.gender} · scale ${status.scale.x.toFixed(3)}×${status.scale.y.toFixed(3)} · pants ${pantsHandle ? pants.garmentId + (pants.fallback ? ' (default)' : '') : pants ? 'not attached' : 'none'} · runtime shell`);
     setPreviewLoading('Preview ready', 'ready');
   }
 

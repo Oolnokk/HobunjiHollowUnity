@@ -339,6 +339,7 @@
     { key: 'pauldron', label: '🛡 Pauldrons', category: 'pauldron' },
     { key: 'torso',    label: '👘 Torso',    category: 'torso' },
     { key: 'overwear', label: '🧥 Overwear', category: 'overwear' },
+    { key: 'pants',    label: 'Pants',      category: 'pants' },
   ];
   const CLOTHING_USES_B = new Set(['rugged_poncho', 'fine_poncho', 'fine_hood']);
 
@@ -356,6 +357,7 @@
   // selectedClothDye) rather than defaulting to a body color at all.
   let _clothDyeAId = null;
   let _clothDyeBId = null;
+  let _pantsDyeId = null; // Independent primary dye for explicitly selected starter pants.
   let _el          = null;
   let _renderTimer = null;
   // In-game creator session (openCreator below): the same creator UI reused
@@ -440,8 +442,8 @@
   function selectedClothDye(which) {
     if (_creatorSession?.cosmeticsOnly) return null; // Existing clothing dyes remain unchanged in grooming previews and results.
     const dyes = starterClothDyes();
-    const id = which === 'B' ? _clothDyeBId : _clothDyeAId;
-    return dyes.find(d => d.id === id) || dyes[0] || null;
+    const id = which === 'PANTS' ? _pantsDyeId : which === 'B' ? _clothDyeBId : _clothDyeAId;
+    return dyes.find(d => d.id === id) || (which === 'PANTS' ? dyes.find(d => d.id === 'dye:CLOTH:cream' || d.id === 'cream') : null) || dyes[0] || null;
   }
 
   function swatchStyle(h, s, v, speciesId) {
@@ -693,8 +695,18 @@
     return true;
   }
 
+  function starterClothingAllowed(item, appearance = _state?.appearance) {
+    if (!item || item.smithOnly || !(item.price > 0) || /fur[-_\s]/i.test(`${item.id} ${item.label}`)) return false; // Excludes craft-only fur, forged armor and free reward entries, not plain leather.
+    return item.category !== 'pants' || !!window.PantsGarmentRenderer?.canWearPants?.(appearance?.speciesId, appearance?.gender, item.id);
+  }
+
+  function starterEquippedCosmetics() {
+    const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []; // Revalidate stale selections when changing species or confirming a new character.
+    return _state.equippedCosmetics.filter(id => starterClothingAllowed(catalog.find(item => item.id === id)));
+  }
+
   function makeClothingItem(catalogItem, colorA, colorB) {
-    const usesB = CLOTHING_USES_B.has(catalogItem.id);
+    const usesB = catalogItem.usesB === true || CLOTHING_USES_B.has(catalogItem.id);
     const dyeLabel = usesB && colorB ? (colorA.label + ' & ' + colorB.label) : colorA.label;
     return {
       cosmeticId: catalogItem.id,
@@ -837,6 +849,7 @@
 
   // ── Default state ─────────────────────────────────────────────────────
   function makeDefaultState(speciesId, gender) {
+    _pantsDyeId = null; // Fresh characters start with Cream.
     speciesId = speciesId || 'mao-ao';
     gender    = gender    || 'male';
     const spec = creatorSpeciesData(speciesId) || SPECIES_DATA['mao-ao'];
@@ -1017,6 +1030,18 @@
       };
     }
 
+    const pantsRenderer = window.PantsGarmentRenderer; // The 3D preview uses the gameplay garment mesh, not a baked portrait layer.
+    if (pantsRenderer) {
+      const isSavedPreview = Object.hasOwn(_state, 'previewGearInventory'); // Saved gear is authoritative even when explicitly unequipped.
+      const pantsId = pantsRenderer.garmentForCosmetics(equipped);
+      const pantsDye = selectedClothDye('PANTS');
+      const creatorPants = !isSavedPreview && !_creatorSession?.cosmeticsOnly && pantsId && starterClothingAllowed(catalog.find(item => item.id === pantsId))
+        ? { cosmeticId: pantsId, colorA: pantsDye, colorB: clothDyeB || pantsDye } : null;
+      profile.pantsPresentation = pantsRenderer.resolvePresentation({ speciesId, gender,
+        item: isSavedPreview ? _state.previewGearInventory?.clothing?.pants : creatorPants,
+        cosmetics: !isSavedPreview && _creatorSession?.cosmeticsOnly ? equipped : null,
+        bodyColors: profile.bodyColors });
+    }
     return profile;
   }
 
@@ -1046,7 +1071,7 @@
     const previewCosmetics = Array.isArray(equippedCosmetics) ? equippedCosmetics.filter(id => id !== FIVE_BLOSSOM_CROWN_ID) : []; // Keeps source metadata unchanged and rejects a stale unequipped crown.
     const wornHat = gearInventory?.clothing?.hat; // Only the currently equipped physical reward belongs on the save-select portrait.
     if (wornHat?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID || wornHat?.cosmeticId === FIVE_BLOSSOM_CROWN_ID) previewCosmetics.push(FIVE_BLOSSOM_CROWN_ID);
-    _state = { appearance: appearance || {}, equippedCosmetics: previewCosmetics, appliedDyes: appliedDyes || {} };
+    _state = { appearance: appearance || {}, equippedCosmetics: previewCosmetics, appliedDyes: appliedDyes || {}, previewGearInventory: gearInventory };
     try { return buildPreviewProfile(); }
     finally { _state = prev; }
   }
@@ -1745,7 +1770,7 @@
 
     let slotsHtml = '';
     for (const slot of CLOTHING_SLOTS) {
-      const byCategory  = catalog.filter(i => i.category === slot.category && !i.smithOnly);
+      const byCategory  = catalog.filter(i => i.category === slot.category && starterClothingAllowed(i, ap));
       const equippedId  = catalog.find(i => i.category === slot.category && !i.smithOnly && equipped.includes(i.id))?.id ?? null;
       // Deduplicate by label+material, prefer species/gender match
       const deduped = new Map();
@@ -1758,7 +1783,7 @@
       }
       const items = [...deduped.values()];
       const opts  = [
-        `<option value="">None</option>`,
+        `<option value="">${slot.category === 'pants' && window.PantsGarmentRenderer?.allowsDefaultPants?.(ap.speciesId, ap.gender) ? 'Default (Cream Basic Pants)' : 'None'}</option>`,
         ...items.map(i => `<option value="${esc(i.id)}"${i.id === equippedId ? ' selected' : ''}>${esc(i.label)}</option>`),
       ].join('');
       slotsHtml += `<div class="ob-row">
@@ -1770,6 +1795,7 @@
     const dyes = starterClothDyes();
     const dyeA = selectedClothDye('A');
     const dyeB = selectedClothDye('B');
+    const pantsDye = selectedClothDye('PANTS'); // Separate swatches keep trouser dye independent of the upper garments.
     const dyeSwatchRow = (selected, attr) => dyes.map(d =>
       `<button class="ob-swatch${d.id === selected?.id ? ' ob-active' : ''}" ${attr}="${esc(d.id)}"
                style="background:${esc(d.hex)}" title="${esc(d.label)}"></button>`
@@ -1788,7 +1814,8 @@
         <div class="ob-swatches">${dyeSwatchRow(dyeA, 'data-ob-cloth-dye-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Dye</div>
         <div class="ob-swatches">${dyeSwatchRow(dyeB, 'data-ob-cloth-dye-b')}</div>
-        <div class="ob-muted" style="font-size:10px;margin-top:6px;">Rugged Poncho, Fine Poncho &amp; Fine Hood use both dyes. Every hue's Dusty shade is free to pick — brighter/darker variants unlock later.</div>
+        ${window.PantsGarmentRenderer?.canWearPants?.(ap.speciesId, ap.gender) ? `<div class="ob-section-label" style="margin-top:8px;">Pants Dye</div><div class="ob-swatches">${dyeSwatchRow(pantsDye, 'data-ob-pants-dye')}</div>` : ''}
+        <div class="ob-muted" style="font-size:10px;margin-top:6px;">Draped Pants use Pants Dye for the base and Secondary Dye for the drape. Default pants stay Cream. Every hue's Dusty shade is free to pick — brighter/darker variants unlock later.</div>
       </div>`;
   }
 
@@ -1918,7 +1945,7 @@
         const item = catalog.find(i => i.id === id);
         return item?.category !== cat;
       });
-      if (val) _state.equippedCosmetics.push(val);
+      if (val && starterClothingAllowed(catalog.find(i => i.id === val))) _state.equippedCosmetics.push(val);
       schedulePreviewRender();
     }));
 
@@ -1936,6 +1963,17 @@
       rerender();
     }));
 
+    _el.querySelectorAll('[data-ob-pants-dye]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.obPantsDye;
+      if (!starterClothDyes().some(d => d.id === id)) return;
+      _pantsDyeId = id;
+      // Dyeing the visible fallback makes it an explicitly selected starter garment.
+      if (!window.PantsGarmentRenderer?.garmentForCosmetics(_state.equippedCosmetics) && window.PantsGarmentRenderer?.canWearPants(_state.appearance.speciesId, _state.appearance.gender)) {
+        _state.equippedCosmetics.push('pants_basic');
+      }
+      rerender();
+    }));
+
     const nicknameEl = _el.querySelector('#ob-nickname');
     if (nicknameEl) nicknameEl.addEventListener('input', () => { _state.nickname = nicknameEl.value; });
 
@@ -1950,7 +1988,7 @@
     const playerData = {
       nickname:          (_state.nickname || '').trim() || 'Farmer',
       appearance:        { ..._state.appearance, cosmetics: { ..._state.appearance.cosmetics }, bodyColors: { ..._state.appearance.bodyColors } },
-      equippedCosmetics: [..._state.equippedCosmetics],
+      equippedCosmetics: starterEquippedCosmetics(),
       appliedDyes:       { ..._state.appliedDyes },
     };
 
@@ -1975,9 +2013,11 @@
           const dyeB   = selectedClothDye('B');
           const colorA = dyeA ? { ...dyeA.color, hex: dyeA.hex, dyeId: dyeA.id, label: dyeA.label } : { h: 0, s: -0.70, v: -0.30, label: 'Default' };
           const colorB = dyeB ? { ...dyeB.color, hex: dyeB.hex, dyeId: dyeB.id, label: dyeB.label } : colorA;
-          for (const slot of ['hat', 'hood', 'pauldron', 'torso', 'overwear']) {
+          const pantsDye = selectedClothDye('PANTS'); // The saved garment matches the creator's independent primary dye.
+          const pantsColor = pantsDye ? { ...pantsDye.color, hex: pantsDye.hex, dyeId: pantsDye.id, label: pantsDye.label } : { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' };
+          for (const slot of ['hat', 'hood', 'pauldron', 'torso', 'overwear', 'pants']) {
             const catItem = catalog.find(i => i.category === slot && !i.smithOnly && playerData.equippedCosmetics.includes(i.id));
-            if (catItem) gear.clothing[slot] = makeClothingItem(catItem, colorA, colorB);
+            if (catItem) gear.clothing[slot] = makeClothingItem(catItem, slot === 'pants' ? pantsColor : colorA, colorB);
           }
           return gear;
         })(),
@@ -2316,6 +2356,7 @@
     _colorBIdx = options.appearance ? colorIndex('B') : 0;
     _clothDyeAId = null;
     _clothDyeBId = null;
+    _pantsDyeId = null;
     _el = mountOnboardingOverlay();
     _el.classList.add('ob-in-game-session');
     document.dispatchEvent(new CustomEvent('hobunji-creator-session', { detail: { phase: 'open', mode: _creatorSession.mode, child: _creatorSession.child } }));
@@ -2346,10 +2387,15 @@
     // NPC records carry clothing dyes as tint-slot → dye id (the same tint
     // namespace buildPreviewProfile previews them in).
     const clothDyes = dyeA ? { HAT: dyeA.id, HOOD: dyeA.id, MASK: dyeA.id, PAULDRON: dyeA.id, TORSO: dyeA.id, CLOTH: dyeA.id, HOOD_B: dyeB.id, MASK_B: dyeB.id, CLOTH_B: dyeB.id } : {};
+    const pantsDye = selectedClothDye('PANTS'); // NPC/dream-child sessions persist the same selected pants dyes.
+    if (pantsDye && window.PantsGarmentRenderer?.garmentForCosmetics(starterEquippedCosmetics())) {
+      clothDyes.PANTS = pantsDye.id;
+      clothDyes.PANTS_B = (dyeB || pantsDye).id;
+    }
     const result = {
       nickname: (_state.nickname || '').trim(),
       appearance: { ..._state.appearance, cosmetics: { ..._state.appearance.cosmetics }, bodyColors: { ..._state.appearance.bodyColors } },
-      equippedCosmetics: _state.equippedCosmetics.map(id => window.canonicalRiverlandKasaId?.(id) || id),
+      equippedCosmetics: (_creatorSession?.cosmeticsOnly ? _state.equippedCosmetics : starterEquippedCosmetics()).map(id => window.canonicalRiverlandKasaId?.(id) || id),
       appliedDyes: { ...(_state.appliedDyes || {}), ...clothDyes },
     };
     _creatorSession = null;

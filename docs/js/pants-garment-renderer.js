@@ -21,7 +21,9 @@
   const NPC_SEGMENTS = 32; // Fallback for meshBudget:'npc' when PNGPlaneAvatar.meshBudget is absent; its table is the one place to tune this.
   const segmentsForBudget = mode => (mode === 'npc' ? (global.PNGPlaneAvatar?.meshBudget?.table?.npc?.pantsSegments || NPC_SEGMENTS) : DEFAULT_SEGMENTS);
   const NPC_DEFAULT_PANTS_DYE = 'dye:CLOTH:brown'; // Same dye-reference format as the NPC overwear dye (appliedDyes.CLOTH).
-  const PANTLESS_SPECIES = new Set(['omgurku']); // The hybrid lower body has no humanoid leg/pants rig.
+  const PANTLESS_SPECIES = new Set(['omgurku', 'nohuknuk']); // Anatomies without ordinary humanoid pants geometry.
+  const NO_DEFAULT_PANTS = new Set([...PANTLESS_SPECIES, 'kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Species that retain bare legs unless explicitly dressed.
+  const DEFAULT_PANTS_APPEARANCE = Object.freeze({ primaryHex: '#FFF0CC', secondaryHex: '#FFF0CC', patternHex: '#ffffff', weaving: null }); // Canonical starter Cream dye; never creates an inventory article.
   const DEFAULT_GARMENT_ID = 'pants_basic';
   const FALLBACK_CHARACTER_KEY = '__default'; // Species/gender without their own authored record share this fit.
   const DOUBLE_SIDE = 2;
@@ -1392,6 +1394,24 @@
     return (cosmetics || []).find(id => !!rigConfig().garments?.[id]) || null;
   }
 
+  // Resolve visual clothing without writing to equipped cosmetics, wardrobe records or inventory.
+  function canWearPants(speciesId, gender, garmentId = DEFAULT_GARMENT_ID) {
+    return !!normalizeSpecies(speciesId) && !isPantlessSpecies(speciesId) && !!rigConfig().garments?.[garmentId] && !!resolveCharacter(speciesId, gender);
+  }
+
+  function allowsDefaultPants(speciesId, gender) {
+    return !NO_DEFAULT_PANTS.has(normalizeSpecies(speciesId)) && canWearPants(speciesId, gender);
+  }
+
+  function resolvePresentation({ speciesId, gender, item, cosmetics, bodyColors, noPants = false } = {}) {
+    const garmentId = item?.cosmeticId || garmentForCosmetics(cosmetics); // Physical gear or explicitly authored NPC clothing takes priority.
+    if (garmentId && canWearPants(speciesId, gender, garmentId)) {
+      return { garmentId, appearance: item ? appearanceFromItem(item) : appearanceFromBodyColors(bodyColors), fallback: false };
+    }
+    if (noPants || !allowsDefaultPants(speciesId, gender)) return null;
+    return { garmentId: DEFAULT_GARMENT_ID, appearance: DEFAULT_PANTS_APPEARANCE, fallback: true };
+  }
+
   function ensureNpcPants(rec, { garmentId = DEFAULT_GARMENT_ID, isAnimal = false, preferSpeciesGarment = true } = {}) {
     if (!rec || isAnimal || rec.noPants === true || rec.kind === 'animal' || rec.avatarEditor || isPantlessSpecies(rec.appearance?.speciesId || rec.speciesId || rec.species)) return false;
     if (!Array.isArray(rec.equippedCosmetics)) rec.equippedCosmetics = [];
@@ -1412,6 +1432,9 @@
     appearanceFromBodyColors,
     ensureNpcPants,
     garmentForCosmetics,
+    canWearPants,
+    allowsDefaultPants,
+    resolvePresentation,
     setGpuSkinning: enabled => { gpuSkinGlobal = enabled !== false; return gpuSkinGlobal; }, // Diagnostics/A-B: false forces every garment back onto the CPU skin.
     gpuSkinningEnabled: () => gpuSkinGlobal,
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
