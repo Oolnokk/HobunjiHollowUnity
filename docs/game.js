@@ -34314,6 +34314,7 @@
         getActiveScene: window.GridTileAccessors.getActiveScene,
         playerMesh, playerGroundShadow, toolHolder, getHeldItemHandTarget, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup,
         _isBuildingArea,
+        enterBuilding, // Empty Test Room teleport enters its authored interior through the ordinary door path.
         setCurrentBuildingMapId: (v) => { _currentBuildingMapId = v; },
         startSceneTransition,
         player,

@@ -85,6 +85,40 @@
     });
   }
 
+  // Empty Test Room: a bare authored interior (docs/config/maps/map_i_dev_empty_room.json: a 10x10 floor, four walls, no
+  // furniture, NPCs, vegetation or props). It exists to answer "can this machine reach 30 fps at all": every outdoor-only cost
+  // (sky, terrain, grass, weather) is absent, so what the frame still costs is the renderer's fixed per-frame work.
+  // Pressing the Settings button again warps back to where the player was.
+  const EMPTY_ROOM_MAP_ID = 'map_i_dev_empty_room';
+  let _emptyRoomReturnAnchor = null;
+  function teleportToEmptyRoom() {
+    if (deps.getCurrentArea() === EMPTY_ROOM_MAP_ID) {
+      const back = _emptyRoomReturnAnchor || { area: 'farm', x: (deps.COLS / 2) * deps.TILE, y: (deps.ROWS / 2) * deps.TILE };
+      _emptyRoomReturnAnchor = null;
+      deps.startSceneTransition(() => {
+        const fromScene = deps.getActiveScene();
+        if (fromScene) { fromScene.remove(deps.playerMesh); fromScene.remove(deps.playerGroundShadow); fromScene.remove(deps.toolHolder); }
+        deps.setCurrentBuildingMapId(deps._isBuildingArea(back.area) ? back.area : null);
+        deps.setCurrentArea(back.area);
+        deps.player.x = back.x; deps.player.y = back.y;
+        deps.player.vx = 0; deps.player.vy = 0;
+        deps._snapCameraTarget();
+        _addPlayerToScene(deps.getActiveScene());
+        deps.refreshActionBar();
+        deps.showToast('Left the Empty Test Room.', true);
+        deps.closeMenu();
+      });
+      return;
+    }
+    _emptyRoomReturnAnchor = { area: deps.getCurrentArea(), x: deps.player.x, y: deps.player.y };
+    deps.startSceneTransition(() => {
+      deps.enterBuilding(EMPTY_ROOM_MAP_ID, 5, 5); // Ordinary interior entry; the cached scene is kept for repeat visits.
+      deps.refreshActionBar();
+      deps.showToast('Empty Test Room: nothing in here. Check the frame rate; press the same Settings button to leave.', true);
+      deps.closeMenu();
+    });
+  }
+
   // Wilderness Chunk Lab: a real (procedurally generated, chunk-streamed)
   // wilderness zone sized down to a few chunks instead of a full 200x200-tile
   // zone — see EXTERIOR_ZONES.map_wilderness_lab and game.js's
@@ -685,6 +719,7 @@
   }
   function _bindListeners() {
     document.getElementById('devTeleportArenaBtn')?.addEventListener('click', teleportToDevArena);
+    document.getElementById('devTeleportEmptyRoomBtn')?.addEventListener('click', teleportToEmptyRoom);
     document.getElementById('devTeleportWildernessLabBtn')?.addEventListener('click', teleportToWildernessLab);
     document.getElementById('devRegenerateWildernessLabBtn')?.addEventListener('click', regenerateWildernessLabInPlace);
     document.getElementById('devSpawnSpeciesGrid')?.addEventListener('click', (e) => {
@@ -754,6 +789,8 @@
     WILDERNESS_LAB_ZONE_ID,
     getArenaSpawnedCreatures: () => _arenaSpawnedCreatures,
     teleportToDevArena,
+    teleportToEmptyRoom,
+    EMPTY_ROOM_MAP_ID,
     teleportToWildernessLab,
     regenerateWildernessLabInPlace,
     toggle,

@@ -1,5 +1,17 @@
 # Performance investigation log
 
+## 12 Dec 2026: Empty Test Room and a per-group draw census (headless, software GL; nothing optimized)
+
+**New dev map.** Settings → Dev Tools → "Teleport to Empty Test Room" enters `map_i_dev_empty_room` (`config/maps/map_i_dev_empty_room.json`): a 10x10 interior with no furniture, NPCs, vegetation, sky or weather. Press the button again to return. Use it (plus Debug → Base cost A/B) to see whether a device reaches 30 fps at all; if it does not, the limit is fixed per-frame cost, not world content.
+
+**WorldRenderPipeline.captureFrame(), 640x360, same session.** Town: 402 draws / 539,664 triangles in 8 native renders (main 269 draws / 388k, screenOutlineMask 116 draws / 150k, pngDepth 12, five fullscreen composite/painterly passes of 2 triangles). Empty room: 87 draws / 68,582 triangles in the same 8 native renders (main 72, outline mask 5, pngDepth 5). The fullscreen painterly/composite passes are a fixed 5 renders in every map.
+
+**Per-entity cost (subtree census).** NPC walker: 10-11 draws, ~9,700 triangles, 36-37 distinct materials each. Player rig: 10 draws, ~16,000 triangles, 37 materials. Dabinggi hound: 2 draws, 240 triangles. So a humanoid costs about five times an animal in draws and forty times in triangles, and none of its materials are shared with another NPC.
+
+**World census traps.** A scene walk between frames reports 2,110 draws in town, because `farm-tile-render-batches.js` hides the batched sources only during the render (`suspendForRender`). 1,074 of those are house-piece wall faces (2 triangles each, 23 materials, tagged `hobunjiStaticBatchable`) and 414 are NPC farm plot pieces (~55 triangles each, 88 materials): real per-frame draws are the captured 269. `renderer.info.render.calls` reads 1 per render on the WebGPU-over-WebGL2 backend, so use the pipeline capture.
+
+**Not found:** the constant sub-30 fps cause. Headless software GL cannot show GPU or driver cost. The WebGPU headless run spent 94% of the main thread in `gpu-color-fill.js` `drawImage` (GPU canvas readback for creature coat recolors, via pixel-work-yield); likely a sandbox artifact, but device captures also show pixel-work-yield callbacks up to 90 ms, so it is a hitch suspect.
+
 ## Issue 2509 — repeatable Southern Cloud Forest render baseline
 
 Source parent: `e4e8421ba9d45cd77a907cb759f35594a5055d3a`. Record the **tested commit** separately for every build. The Dec 6 trace on `a49fc382` is historical. A preliminary player-device capture is recorded below. Controlled pairs, target-device overhead, and a device noise floor remain pending.
