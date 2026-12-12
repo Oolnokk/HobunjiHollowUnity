@@ -19,6 +19,7 @@ for (const angle of [0, Math.PI / 4, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.P
     activeTool: 'harpoon', fishingThrowSpinVisual: {},
     THREE: { MathUtils: { degToRad: value => value * Math.PI / 180 } },
     sampled: { bodyYawRad: -152 * Math.PI / 180 }, combatSwingAlignToReticle: true, combatSwingAimTargetOverride: target,
+    combatSwingPose: {}, progress: 0, poseHoldFrac: 0.82, s_devMode: false, s_meleeReticleOrbit: false, combatSwingCone: null, // Shared recovery/experimental visual inputs are inactive for fishing.
     playerRangedReticleOrbitFrame: point => ({ yawRad: Math.atan2(point.x - 3, point.z - 7), pitchRad: -0.2 }), θ: 2,
   }; // Deliberately stale facing and authored backward twist reproduce the reported bug.
   vm.createContext(context);
