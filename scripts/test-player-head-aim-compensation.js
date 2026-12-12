@@ -42,7 +42,7 @@ const neck = { parent, rotation: rotation(0.1,0.2,0), get quaternion(){return eu
   getWorldPosition(out) { return out.copy(new V(0,1.4,0).applyQuaternion(root.quaternion)); } }; // Neck pivot follows the leaned body.
 const context = { THREE: { Vector3: V, Quaternion: Q, MathUtils: { radToDeg: v => v*180/Math.PI, degToRad: v => v*Math.PI/180, clamp: (v,min,max) => Math.max(min,Math.min(max,v)) } },
   headAimTarget: new V(), headAimOrigin: new V(), headAimDirection: new V(), headAimParentQuaternion: new Q(),
-  headAimEnabled: false, headAimSource: null, headAimMaxYaw: Math.PI, headAimMaxPitch: Math.PI, currentPlayerNeckJoint: () => neck }; // Supplies only IO/state; all aim math below is production code.
+  headAimEnabled: false, headAimSource: null, headAimFaces: null, headAimMaxYaw: Math.PI, headAimMaxPitch: Math.PI, currentPlayerNeckJoint: () => neck }; // Supplies only IO/state; all aim math below is production code.
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('  function hierarchyWorldQuaternion('), source.indexOf('  function quaternionEulerDegrees(')), context);
 vm.runInContext(source.slice(source.indexOf('  function applyPlayerNeckYawLimit('), source.indexOf('  function setHeadAimTarget(')), context);
@@ -77,6 +77,23 @@ for (let i = 0; i < 8; i++) {
     assert.deepStrictEqual([neck.rotation.x,neck.rotation.y,neck.rotation.z,neck.rotation.order],[before.x,before.y,before.z,before.order],'temporary counter-lean is restored after each draw');
   }
 }
+// Dialogue uses actual live face-to-face coordinates after render-only body transforms.
+root.quaternion=new Q();parent.quaternion=new Q();
+const faceOrigin=new V(.2,1.8,.1);let liveTarget=new V(1,2.1,4);
+const faces={origin:()=>faceOrigin,target:()=>liveTarget};
+context.setHeadAimTarget(new V(0,0,1),'npc-dialogue',65,45,faces);
+const faceUndo=[],faceDebug={};context.applyPlayerHeadAim(faceUndo,faceDebug);
+assert.deepStrictEqual([faceDebug.headAim.origin.x,faceDebug.headAim.origin.y,faceDebug.headAim.origin.z],[.2,1.8,.1]);
+assert.deepStrictEqual([faceDebug.headAim.target.x,faceDebug.headAim.target.y,faceDebug.headAim.target.z],[1,2.1,4]);
+const faceActual=new V(0,0,1).applyQuaternion(eulerQ(neck.rotation.x,neck.rotation.y,neck.rotation.z));
+const faceExpected=new V().copy(liveTarget).sub(faceOrigin),faceLen=Math.sqrt(faceExpected.lengthSq());
+assert(Math.hypot(faceActual.x-faceExpected.x/faceLen,faceActual.y-faceExpected.y/faceLen,faceActual.z-faceExpected.z/faceLen)<1e-10);
+faceUndo.reverse().forEach(fn=>fn());liveTarget=null;
+const closedUndo=[];context.applyPlayerHeadAim(closedUndo,{});assert.equal(closedUndo.length,0,'detached/closed conversation has no render target');
+context.setHeadAimTarget(new V(1,2,4),'fishing-water',180,180,faces);
+const fishingUndo=[],fishingDebug={};context.applyPlayerHeadAim(fishingUndo,fishingDebug);
+assert.deepStrictEqual([fishingDebug.headAim.origin.x,fishingDebug.headAim.origin.y,fishingDebug.headAim.origin.z],[0,1.4,0],'non-dialogue aim still originates at neck pivot');
+fishingUndo.reverse().forEach(fn=>fn());
 const busy=context.window.ActorRigCompositor.createAbsoluteSession('authored-gaze');
 assert(busy.capture(neck,['quaternion']));
 context.setHeadAimTarget(new V(4,2,4));

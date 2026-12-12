@@ -51,12 +51,12 @@ assert.match(
 );
 assert.match(
   game,
-  /const playerFaceWorld = _playerFaceWorldPosition\(\);[\s\S]{0,300}const npcFaceWorld = _npcFaceWorldPosition\(walker\);/,
+  /const playerFaceWorld = _playerFaceWorldPosition\(\);[\s\S]{0,300}let npcFaceWorld = _npcFaceWorldPosition\(walker\);/,
   'dialogue must resolve both participants actual face positions each frame',
 );
 assert.match(
   game,
-  /_aimNeckAtWorldPoint\([\s\S]{0,500}walker\.neckJoint[\s\S]{0,900}playerFaceWorld[\s\S]{0,1200}_aimNeckAtWorldPoint\([\s\S]{0,500}playerNeckJoint[\s\S]{0,900}npcFaceWorld/,
+  /const npcAimed = _aimNeckAtWorldPoint\([\s\S]{0,500}walker\.neckJoint[\s\S]{0,900}playerFaceWorld[\s\S]{0,1800}_aimNeckAtWorldPoint\([\s\S]{0,500}playerNeckJoint[\s\S]{0,900}npcFaceWorld/,
   'NPC and player necks must both aim at the other participant face height',
 );
 assert.match(
@@ -67,7 +67,7 @@ assert.match(
 
 assert.match(
   game,
-  /function _aimNeckAtWorldPoint\([\s\S]{0,2400}compositor\.setSolvedEuler\(neckJoint, pitchDeg \* Math\.PI \/ 180, localYaw, 0\)/,
+  /function _aimNeckAtWorldPoint\([\s\S]{0,4200}compositor\.setSolvedEuler\(neckJoint, pitchDeg \* Math\.PI \/ 180, localYaw, 0, 'YXZ'\)/,
   'dialogue eye contact must author both neck pitch and yaw',
 );
 assert.match(
@@ -125,14 +125,14 @@ assert.match(
  // Exercise the actual dialogue face resolver rather than a copied formula.
 {
   const vm = require('node:vm');
-  const start = game.indexOf('function _playerFaceWorldPosition()');
+  const start = game.indexOf('function _finiteNpcFacePixel(pixel)');
   const end = game.indexOf('// Shared core behind _aimNeckAtEyeContact', start);
   const finiteStart = game.indexOf('function _finiteNpcFacePoint(point)');
   const finiteEnd = game.indexOf('\n      }', finiteStart) + '\n      }'.length;
   assert.ok(start >= 0 && end > start && finiteStart >= 0 && finiteEnd > finiteStart);
   const centroid = { x: 37, y: 19 }; // Off-center authored base-head pixel.
   const pose = { x: 8.2, y: 4.7, z: -1.6 }; // Actual skinned head after scaling, seating, etc.
-  let sampled = 0, fallback = 0, result = pose;
+  let sampled = 0, fallback = 0, result = pose, fallbackHeight = 3.76;
   const group = { userData: { neckRig: { available: true, headCentroidPx: centroid } } };
   const sandbox = {
     playerAvatarGroup: group, player: { x: 80, y: -10 },
@@ -142,7 +142,7 @@ assert.match(
       PNGPlaneAvatar: { resolveSkinnedPixelWorldPosition(root, pixel) {
         assert.equal(root, group); assert.equal(pixel, centroid); sampled++; return result;
       } },
-      CreatureHeadCache: { getHeadWorld() { fallback++; return {worldY: 3.76}; } },
+      CreatureHeadCache: { getHeadWorld() { fallback++; return {worldY: fallbackHeight}; } },
     },
     _dialogueEyeWorldPosition(root, height) { return { x: root.x, y: root.y + height * .76, z: root.z }; },
   };
@@ -153,9 +153,65 @@ assert.match(
   assert.equal(resolve(),result,'new pose updates all three target coordinates');
   result = {x: NaN, y: 4.7, z: -1.6};
   assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'invalid skin sample uses the safe cached estimate');
+  result = {x: null, y: 4.7, z: -1.6};
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'null coordinates are not world-space zeroes');
+  result = pose;
+  group.userData.maskboundHeadHidden = true;
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'hidden head does not target an invisible skinned face');
+  group.userData.maskboundHeadHidden = false;
+  group.userData.portraitDisposed = true;
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'disposed avatar is never sampled');
+  group.userData.portraitDisposed = false;
+  centroid.y = null;
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'invalid centroid never reaches the sampler');
+  centroid.y = 19;
   group.userData.neckRig.available = false;
   assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'unrigged loading portrait remains supported');
+  fallbackHeight = null;
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'null cached height falls back instead of looking at ground zero');
   sandbox.window.CreatureHeadCache = null;
   assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'missing cache uses ordinary height fallback');
   console.log('Dialogue player face: skinned XYZ, moving pose, invalid sample and loading fallback passed.');
+}
+
+{
+  // Execute the production NPC neck solver with a real off-axis direction.
+  const vm = require('node:vm');
+  class V {
+    constructor(x,y,z){Object.assign(this,{x,y,z});}
+    clone(){return new V(this.x,this.y,this.z);}
+    sub(b){this.x-=b.x;this.y-=b.y;this.z-=b.z;return this;}
+    lengthSq(){return this.x*this.x+this.y*this.y+this.z*this.z;}
+  }
+  function rot(x=0,y=0,z=0,order='XYZ'){
+    return {x,y,z,order,set(a,b,c,d=this.order){Object.assign(this,{x:a,y:b,z:c,order:d});},clone(){return rot(this.x,this.y,this.z,this.order);},copy(r){this.set(r.x,r.y,r.z,r.order);}};
+  }
+  const neck={parent:{updateMatrixWorld(){},worldToLocal(v){return v;}},rotation:rot(),userData:{}};
+  const actor={root:{position:new V(0,0,0)},avatarHeight:1,neckJoint:neck,rec:{id:'test'}};
+  let locked=false, writesAllowed=true, captures=0;
+  const window={PerpRotation:{},CharacterActionLocks:{isLocked(id,channel){return locked && id==='npc:test' && channel==='head';}},
+    ActorRigCompositor:{canWriteSolvedTransform(){return writesAllowed;},setSolvedEuler(n,x,y,z,order){n.rotation.set(x,y,z,order);return true;},
+      captureRenderTransforms(nodes,owner,undo){assert.equal(owner,'npc-dialogue-render-gaze');captures++;const before=neck.rotation.clone();undo.push(()=>neck.rotation.copy(before));return true;}}};
+  const sandbox={window,THREE:{Vector3:V},camera:{position:new V(0,0,1)},
+    _dialogueEyeWorldPosition(root,h){return new V(root.x,root.y+h*.76,root.z);}};
+  const finiteStart=game.indexOf('function _finiteNpcFacePoint(point)');
+  const finiteEnd=game.indexOf('\n      }',finiteStart)+'\n      }'.length;
+  const aimStart=game.indexOf('function _aimNeckAtWorldPoint('),aimEnd=game.indexOf('function _aimNeckAtEyeContact(',aimStart);
+  const lockStart=game.indexOf('function _dialogueNpcCanAim('),lockEnd=game.indexOf('// Keep the render-time inputs live',lockStart);
+  const api=vm.runInNewContext(game.slice(finiteStart,finiteEnd)+'\n'+game.slice(aimStart,aimEnd)+'\n'+game.slice(lockStart,lockEnd)+'\n({aim:_aimNeckAtWorldPoint,canAim:_dialogueNpcCanAim})',sandbox);
+  const target=new V(1,2,2),origin=new V(0,1,0);
+  assert.equal(api.aim(neck,actor.root.position,1,target,65,45,null,origin,true),true);
+  assert.equal(neck.rotation.order,'YXZ','combined yaw/pitch uses the same forward-axis order as the player');
+  const {x:p,y:y}=neck.rotation;const forward=[Math.sin(y)*Math.cos(p),-Math.sin(p),Math.cos(y)*Math.cos(p)];
+  const len=Math.sqrt(6);assert.ok(Math.hypot(forward[0]-1/len,forward[1]-1/len,forward[2]-2/len)<1e-10,'off-axis pitch/yaw reaches the actual target');
+  const before=neck.rotation.clone(),undo=[];
+  assert.equal(api.aim(neck,actor.root.position,1,new V(0,0,3),65,45,null,origin,true,undo),true);
+  assert.equal(captures,1);undo.reverse().forEach(fn=>fn());
+  assert.deepEqual([neck.rotation.x,neck.rotation.y,neck.rotation.order],[before.x,before.y,before.order],'render-only NPC gaze restores original pose');
+  writesAllowed=false;assert.equal(api.aim(neck,actor.root.position,1,target,65,45,null,origin,true,[]),false,'claimed neck is untouched');
+  assert.equal(captures,1);writesAllowed=true;
+  assert.equal(api.aim(neck,actor.root.position,1,new V(NaN,0,0),65,45,null,origin,true,[]),false);
+  assert.equal(api.canAim(actor),true);locked=true;assert.equal(api.canAim(actor),false,'scoped head owner wins');
+  locked=false;actor.rec.id='banubu';assert.equal(api.canAim(actor),false,'sleeping Banubu retains authored pose');
+  console.log('Dialogue NPC gaze: exact local axes, render rollback, invalid targets and ownership passed.');
 }

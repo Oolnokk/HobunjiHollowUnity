@@ -36,6 +36,7 @@
   const headAimParentQuaternion = new THREE.Quaternion(); // Inverts final body yaw/pitch/roll without treating mirrored scale as rotation.
   let headAimEnabled = false; // Cutscene, inspection, and ragdoll owners clear this target.
   let headAimSource = null; // Exposed through existing mobile render diagnostics.
+  let headAimFaces = null; // Optional dialogue-only live origin and target providers, cleared with the ordinary aim target.
   let headAimMaxYaw = Math.PI, headAimMaxPitch = Math.PI; // Optional physical range for staged eye contact.
   let pendingCapture = null; // One-shot callback fired mid-render, after the temporary delta lands but before it's undone — see captureNextRenderTransforms().
 
@@ -261,9 +262,10 @@
     };
   }
 
-  function setHeadAimTarget(point, source = 'interaction-ray', maxYawDeg = 180, maxPitchDeg = 180) {
+  function setHeadAimTarget(point, source = 'interaction-ray', maxYawDeg = 180, maxPitchDeg = 180, faces = null) {
     headAimEnabled = !!point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
     headAimSource = headAimEnabled ? source : null;
+    headAimFaces = headAimEnabled && source === 'npc-dialogue' ? faces : null;
     if (headAimEnabled) {
       headAimTarget.copy(point);
       headAimMaxYaw = THREE.MathUtils.degToRad(maxYawDeg);
@@ -287,7 +289,15 @@
     if (!neck?.parent || neck.userData?.maskboundHeadtakerNeckControlled) return;
     neck.updateWorldMatrix(true, false);
     neck.getWorldPosition(headAimOrigin);
-    headAimDirection.copy(headAimTarget).sub(headAimOrigin);
+    let target = headAimTarget; // Non-dialogue sources retain their existing neck-pivot aim.
+    if (headAimFaces) {
+      const liveTarget = headAimFaces.target?.();
+      if (!liveTarget || !Number.isFinite(liveTarget.x) || !Number.isFinite(liveTarget.y) || !Number.isFinite(liveTarget.z)) return;
+      target = liveTarget;
+      const liveOrigin = headAimFaces.origin?.();
+      if (liveOrigin && Number.isFinite(liveOrigin.x) && Number.isFinite(liveOrigin.y) && Number.isFinite(liveOrigin.z)) headAimOrigin.copy(liveOrigin);
+    }
+    headAimDirection.copy(target).sub(headAimOrigin);
     if (headAimDirection.lengthSq() < 1e-12) return;
     hierarchyWorldQuaternion(neck.parent, headAimParentQuaternion).invert();
     headAimDirection.applyQuaternion(headAimParentQuaternion);
@@ -303,7 +313,8 @@
     neck.rotation.set(THREE.MathUtils.clamp(pitch, -headAimMaxPitch, headAimMaxPitch),
       THREE.MathUtils.clamp(yaw, -headAimMaxYaw, headAimMaxYaw), 0, 'YXZ');
     renderDebug.headAim = {
-      source: headAimSource, target: { x: headAimTarget.x, y: headAimTarget.y, z: headAimTarget.z },
+      source: headAimSource, target: { x: target.x, y: target.y, z: target.z },
+      origin: { x: headAimOrigin.x, y: headAimOrigin.y, z: headAimOrigin.z },
       pitchDeg: THREE.MathUtils.radToDeg(neck.rotation.x),
     }; // Mobile Pixel Probe can verify both the selected water point and the counter-lean pitch.
   }
@@ -817,8 +828,10 @@
       }
     }
 
-    if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    // The conversation target can also have a render-only lean. Apply it
+    // before the live face providers and the subsequent NPC gaze correction.
     composeOtherWindblownTilts(scene, undo, renderDebug);
+    if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
     lastRenderDebug = renderDebug;
     if (pantsDuringRender?.update) {
       try { pantsDuringRender.update(true); renderDebug.pantsPoseResynced = true; }
