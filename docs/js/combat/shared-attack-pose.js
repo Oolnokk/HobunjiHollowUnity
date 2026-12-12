@@ -733,8 +733,9 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // One cached blend space per live holder.
-  const SHOULDER_STEP = Math.PI / 12; // 15° grid, periodic yaw and bounded pitch.
-  const SHOULDER_YAW_COUNT = 24, SHOULDER_PITCH_COUNT = 13;
+  const SHOULDER_STEP = Math.PI / 24; // 7.5° grid; periodic yaw and bounded pitch.
+  const SHOULDER_YAW_COUNT = 48, SHOULDER_PITCH_COUNT = 25;
+  const SHOULDER_FIELDS = ['x','y','z','pitch','yaw','roll','bodyYaw','bodySink','scale']; // Authoring invalidation only.
   const shoulderRestStats = { bakes: 0, samples: 0, lastOffset: 0, lastReason: 'off' };
 
   // Clip a convex weapon silhouette to the head's Y/Z slabs. Only the
@@ -770,8 +771,8 @@
     return offset;
   }
   function sampleShoulderGrid(grid, yaw, pitch) {
-    const u = ((yaw / SHOULDER_STEP + 12) % SHOULDER_YAW_COUNT + SHOULDER_YAW_COUNT) % SHOULDER_YAW_COUNT;
-    const v = Math.max(0, Math.min(SHOULDER_PITCH_COUNT-1, pitch / SHOULDER_STEP + 6));
+    const u = ((yaw / SHOULDER_STEP + SHOULDER_YAW_COUNT/2) % SHOULDER_YAW_COUNT + SHOULDER_YAW_COUNT) % SHOULDER_YAW_COUNT;
+    const v = Math.max(0, Math.min(SHOULDER_PITCH_COUNT-1, pitch / SHOULDER_STEP + (SHOULDER_PITCH_COUNT-1)/2));
     const x = Math.floor(u), y = Math.floor(v), nx = (x+1)%SHOULDER_YAW_COUNT, ny = Math.min(y+1, SHOULDER_PITCH_COUNT-1);
     const a = u-x, b = v-y, i = y*SHOULDER_YAW_COUNT, j = ny*SHOULDER_YAW_COUNT;
     return (grid[i+x]*(1-a)+grid[i+nx]*a)*(1-b)+(grid[j+x]*(1-a)+grid[j+nx]*a)*b;
@@ -781,14 +782,26 @@
     const q = new THREE.Quaternion(), e = new THREE.Euler(), point = new THREE.Vector3();
     const bounds = new THREE.Box3(); // Scratch used only during the bake.
     for (let y=0;y<SHOULDER_PITCH_COUNT;y++) for (let x=0;x<SHOULDER_YAW_COUNT;x++) {
-      q.setFromEuler(e.set((y-6)*SHOULDER_STEP,(x-12)*SHOULDER_STEP,0,'YXZ'));
+      q.setFromEuler(e.set((y-(SHOULDER_PITCH_COUNT-1)/2)*SHOULDER_STEP,(x-SHOULDER_YAW_COUNT/2)*SHOULDER_STEP,0,'YXZ'));
       bounds.makeEmpty();
       for (const p of headPoints) bounds.expandByPoint(point.copy(p).applyQuaternion(q).add(neckPosition).applyMatrix4(parentToBody));
       grid[y*SHOULDER_YAW_COUNT+x] = shoulderClearance(polygons,bounds,side,margin);
     }
-    return grid;
+    // A neighbor envelope keeps interpolation conservative around the onset
+    // of contact. Clear regions remain exactly zero (no rigid head following).
+    const envelope = new Float32Array(grid.length);
+    for (let y=0;y<SHOULDER_PITCH_COUNT;y++) for(let x=0;x<SHOULDER_YAW_COUNT;x++) {
+      let max = 0;
+      for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
+        const row=Math.max(0,Math.min(SHOULDER_PITCH_COUNT-1,y+dy));
+        const col=(x+dx+SHOULDER_YAW_COUNT)%SHOULDER_YAW_COUNT;
+        max=Math.max(max,grid[row*SHOULDER_YAW_COUNT+col]);
+      }
+      envelope[y*SHOULDER_YAW_COUNT+x]=max;
+    }
+    return envelope;
   }
-  function bakeShoulderRest(THREE, holder, mesh, avatar, body, neck, pose, sideHint) {
+  function bakeShoulderRest(THREE, holder, mesh, avatar, body, neck, sideHint) {
     const rig = avatar.userData.neckRig, b = rig.headBoundsPx;
     const resolve = window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition;
     const plane = mesh.userData?.toolPlane;
@@ -804,7 +817,7 @@
       for (const x of [b.left,b.right]) for (const y of [b.top,b.bottom]) {
         const p = resolve(avatar,{x,y},new THREE.Vector3());
         if (!p) return null;
-        headPoints.push(neck.worldToLocal(p));
+        headPoints.push(neck.worldToLocal(p).multiply(neck.scale));
       }
       neck.parent.updateWorldMatrix(true,false);
       parentToBody.multiplyMatrices(bodyInverse,neck.parent.matrixWorld);
@@ -839,7 +852,9 @@
     const side = Math.sign(sideHint || holderCenter.x-neckCenter.x) || -1;
     // The margin covers the thin sprite volume and softens the grid's
     // interpolation between sampled angles; it is not a per-frame collision test.
-    const margin = width*.08;
+    const radius = Math.max(...corners.map(p=>p.length()));
+    const scale = new THREE.Vector3().setFromMatrixScale(parentToBody);
+    const margin = (width*.035 + radius*SHOULDER_STEP*.75)*Math.max(scale.x,scale.y,scale.z);
     const grid = bakeShoulderGrid(THREE,corners,parentToBody,neck.position,polygons,side,margin);
     shoulderRestStats.bakes++;
     return { grid, side, euler:new THREE.Euler(), delta:new THREE.Vector3(), parentInverse:new THREE.Matrix4(), basis:new THREE.Matrix4() };
@@ -851,12 +866,16 @@
     let cache = shoulderRestCache.get(holder);
     // A new model/weapon or authored stance edit invalidates the bake. The
     // moving head, camera and body heading never participate in this key.
-    const fields = ['x','y','z','pitch','yaw','roll','bodyYaw','bodySink','scale'];
     const mirror = Math.sign(mesh.scale.x)||1;
-    if (!cache || cache.avatar!==avatar || cache.neck!==neck || cache.mesh!==mesh || cache.plane!==plane || cache.mirror!==mirror ||
-        cache.sideHint!==sideHint || fields.some((key,i)=>cache.values[i]!==pose[key]) || cache.size!==holder.scale.x) {
-      const baked = bakeShoulderRest(THREE,holder,mesh,avatar,body,neck,pose,sideHint);
-      cache = { avatar,neck,mesh,plane,mirror,sideHint,size:holder.scale.x,values:fields.map(key=>pose[key]),baked };
+    const image = plane.material?.map?.image; // Texture readiness and replacement invalidate only the bake.
+    let stale = !cache || cache.avatar!==avatar || cache.neck!==neck || cache.mesh!==mesh || cache.plane!==plane ||
+      cache.mirror!==mirror || cache.sideHint!==sideHint || cache.size!==holder.scale.x || cache.image!==image ||
+      cache.imageWidth!==(image?.naturalWidth||image?.width||0);
+    if (!stale) for(let i=0;i<SHOULDER_FIELDS.length;i++) if(cache.values[i]!==pose[SHOULDER_FIELDS[i]]) { stale=true; break; }
+    if (stale) {
+      const baked = bakeShoulderRest(THREE,holder,mesh,avatar,body,neck,sideHint);
+      cache = { avatar,neck,mesh,plane,mirror,sideHint,size:holder.scale.x,image,imageWidth:image?.naturalWidth||image?.width||0,
+        values:SHOULDER_FIELDS.map(key=>pose[key]),baked };
       shoulderRestCache.set(holder,cache);
     }
     const state = cache.baked;
