@@ -36150,7 +36150,7 @@
         window.FestivalSystem?.restore?.(playerData.festivals);
         window.NpcGifting?.restoreDiscoveredPrefs?.(playerData.npcDiscoveredGiftTraits);
         packClothing = [...(playerData.packClothing || [])];
-        window.EquipmentPanel?.ensureUniquePackClothingUids?.(packClothing); // Normalize legacy identities before baselining history, not as new loot.
+        if (window.EquipmentPanel?.ensureUniquePackClothingUids?.(packClothing)) saveMemberWorldData.startupPending = true; // Normalize legacy identities before baselining history and persist once startup becomes authoritative.
         window.PackRecent.restore(playerData.isNewWorld ? [] : playerData.packRecent, packClothing, inventory); // Existing saves without history start empty.
         window.CookingSystem.restore(playerData.cookingState);
         window.FestivalSystem?.refreshSavedCandy?.(); // Existing sweets use the current potent recipe, preserving saved count and quality.

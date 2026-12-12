@@ -831,6 +831,12 @@
     const tabGroup = currentTarget.closest(TABS_SELECTOR); // Tab selection releases its chooser nest so directional input can enter the selected page.
     if (tabGroup) {
       if (!clickOnScreen(currentTarget, 'confirm')) return;
+      if (tabGroup.id === 'invPackBroadTabs' || tabGroup.id === 'invPackFilterTabs') {
+        // Confirm releases just this row, keeping the Inventory pane entered for the next row/grid gesture.
+        if (navigationRoot(panel) === tabGroup) leaveGroup(panel);
+        else setFocus(projectSingleChild(tabGroup, panel), { scroll: false });
+        return;
+      }
       clearGroups(panel, true);
       scrolledSelection = null;
       setFocus(groupTarget(tabGroup, panel, panel), { scroll: false });
@@ -959,6 +965,11 @@
     if (idx < 0) idx = 0;
     const next = items[(idx + delta + items.length) % items.length];
     if (!clickOnScreen(next, 'tab')) return;
+    if (packFilterGroup) {
+      // Shoulder-button cycling stays in the focused row, including repeated presses.
+      setFocus(navigationRoot(panel) === group ? next : projectSingleChild(group, panel), { scroll: false });
+      return;
+    }
     clearGroups(panel, true);
     scrolledSelection = null;
     setFocus(groupTarget(group, panel, panel), { scroll: false });

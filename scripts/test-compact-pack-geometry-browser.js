@@ -117,6 +117,24 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
       await page.evaluate(width => { document.querySelector('#menuPanel').style.width=width+'px'; }, 27*size.col);
       const narrow = await measure();
       validate(narrow);
+      // Mouse/touch mode exposes Key Items and the grid simultaneously; neither may cover the other.
+      await page.evaluate(() => {
+        document.querySelector('#mpInventory').classList.remove('ctrl-nav-subtabs');
+        document.querySelector('#invGridArea').classList.remove('ctrl-nav-subtab-selected');
+        document.querySelector('#invKeySection').classList.remove('ctrl-nav-subtab-hidden');
+      });
+      const mouseGeometry = await page.evaluate(() => {
+        const key=document.getElementById('invKeySection').getBoundingClientRect();
+        const grid=document.getElementById('invGridArea').getBoundingClientRect();
+        const filters=document.getElementById('invPackFilterTabs').getBoundingClientRect();
+        return {keyTop:key.top,keyBottom:key.bottom,gridTop:grid.top,gridHeight:grid.height,filterBottom:filters.bottom};
+      });
+      assert(mouseGeometry.keyTop >= mouseGeometry.filterBottom-1 && mouseGeometry.gridTop >= mouseGeometry.keyBottom-1 && mouseGeometry.gridHeight>0,'Mouse/touch Key Items, category rows and grid are independently visible');
+      await page.evaluate(() => {
+        document.querySelector('#mpInventory').classList.add('ctrl-nav-subtabs');
+        document.querySelector('#invGridArea').classList.add('ctrl-nav-subtab-selected');
+        document.querySelector('#invKeySection').classList.add('ctrl-nav-subtab-hidden');
+      });
       const groupCounts = {all:1,recent:1,equipment:5,foodFarm:7,resources:5,misc:4}; // Exercise every broad category at the smallest tested pane width.
       for (const [group,count] of Object.entries(groupCounts)) {
         await page.evaluate(group => document.querySelector('[data-pack-group="'+group+'"]').click(),group);
