@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Tropical Wet/Dry Trench Farm</title>
+  <!-- Apply confirmed settings resets before any preference owner reads storage. -->
+  <script src="js/all-settings-reset.js?v=20261212resetAll1"></script>
   <!-- First paint is independent of game scripts and assets; the authored font swaps in asynchronously. -->
   <style>
     /* Same face as style.css, declared early so cold startup can use the authored lettering. */
@@ -2057,6 +2059,16 @@
       <!-- ── Settings pane ──────────────────────────────── -->
       <div class="mp-pane" id="mpSettings">
         <div class="settings-pane">
+          <div data-ctrl-subtab id="settingsSectionResetAll" aria-label="Reset All Settings">
+            <div class="settings-row settings-row--stacked">
+              <div class="settings-label">
+                <div class="settings-name">Reset All Settings</div>
+                <div class="settings-desc">Restore the game’s current defaults, including controls, audio, graphics, UI edits and hidden developer settings. Saves your game and returns to save selection. Your characters, worlds and save folder are kept.</div>
+              </div>
+              <button type="button" id="resetAllSettingsBtn" class="settings-small-btn">Reset All Settings to Default</button>
+              <div id="resetAllSettingsStatus" class="settings-desc" role="status" aria-live="polite"></div>
+            </div>
+          </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Dev Companion Window</div>

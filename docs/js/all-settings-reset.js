@@ -1,0 +1,122 @@
+// Global game preference reset. Startup is the single place where all owners
+// reconstruct their defaults; never copy DOM values or clear save storage wholesale.
+(function (root) {
+  'use strict';
+  const MARKER = 'hobunji.resetAllSettings.pending.v1'; // One-shot handoff across the guarded reload.
+  // Only explicitly audited preference keys. Never include character/world records,
+  // folder/cloud identities, checkpoints, authored editor drafts or authored songs.
+  const LOCAL_KEYS = Object.freeze([
+    // Controls, camera, combat and HUD.
+    'scratchbones.inputBindings.v1', 'scratchbones.controllerLookSensitivity.v1',
+    'scratchbones.controllerInvertY.v1', 'hobunjiTapHoldExtraDelayMs.v1',
+    'hobunji.qolHotkeys.v1', 'hobunji.lyreNoteKeys.v1', 'musicSystemDemoSettingsV13',
+    'hobunji.kurrayaPuzzleSettings.v1', 'hobunjiMobileAutoTargetEnabled',
+    'hobunjiScreenShake', 'hobunjiRuinTracker', 'hobunjiVitalsAnimations',
+    'hobunjiVitalsNames', 'hobunjiCombatAfterimages', 'hobunji.dungeonMist.enabled',
+    // Audio.
+    'hobunji.audioMix.v1', 'hobunjiMusicTrackGains.v2', 'hobunjiMusicTrackGains.v1',
+    'hobunjiMusicTrackGainSelected.v1',
+    // Rendering, performance and visual diagnostics.
+    'hobunjiRenderOptimizations', 'hobunjiPainterlyPostprocessMode',
+    'hobunjiGeometryDetailTier.v1', 'hobunjiGeometryQualityProfiles.v1',
+    'hobunjiGlobalGeometryOptimize60.v1', 'hobunjiWildlifeWakeTiles',
+    'hobunjiWildlifeCombatReleaseTiles', 'hobunjiRenderContext',
+    'hobunjiPngPortraitsFlipped', 'hobunji_player_mesh_budget_v1',
+    'hobunji_fps_counter_v1', 'hobunji_perf_profiler_v1', 'hobunji_tree_asset_mode_v1',
+    'hobunji_disable_backdrop_blur_v1', 'hobunji_force_hidden_panels_v1',
+    'hobunji_gpu_sync_diagnostic_v1', 'hobunji_cloud_forest_tree_wall_v1',
+    'hobunjiMaxFrameDtMs', 'hobunjiFacetedRocks', 'hobunjiStatueDebris',
+    'hobunjiOffAreaNpcTick', 'hobunjiRemoteAreaTick', 'hobunji.xrayHierarchy.v1',
+    'hobunji.xrayHierarchy.diagnostics.v1',
+    // Developer controls and UI preferences, even when hidden.
+    'hobunjiDevMode', 'hobunjiDebugHitboxes', 'hobunjiDebugInteractionRay',
+    'hobunjiDebugShoulderPetAttachmentPoints', 'hobunji_ui_element_editor_show_v1',
+    'hobunji_debug_categories_v1', 'hobunji_dev_switchbox_v1',
+    'toolMetalRecolorDebug', 'hobunjiTapDebug', 'hobunji.glErrorTrap',
+    'hobunjiGroundPoseTrace', 'hobunjiFishingDebug',
+  ]);
+  const SESSION_KEYS = Object.freeze([
+    'hobunji_ui_element_editor_overrides_v1', 'hobunjiAutosavePause.v1',
+    'hobunjiFestivalTestPrefs.v1',
+  ]); // Session-only preferences; never remove pending save/restore handoffs.
+
+  function scheduleReset(session) {
+    // Verify the handoff was actually written before the guard reloads.
+    session.setItem(MARKER, '1');
+    if (session.getItem(MARKER) !== '1') throw new Error('Could not schedule settings reset.');
+  }
+
+  function applyPendingReset(local, session) {
+    try {
+      if (session.getItem(MARKER) !== '1') return null;
+      // Read all existing values first so a storage access failure cannot leave
+      // a partially reset set without a way to restore it.
+      const entries = [ [local, LOCAL_KEYS], [session, SESSION_KEYS] ]
+        .flatMap(([storage, keys]) => keys.map(key => ({ storage, key, value: storage.getItem(key) })))
+        .filter(entry => entry.value !== null);
+      const removed = []; // Roll back preferences if any removal fails.
+      try {
+        for (const entry of entries) {
+          entry.storage.removeItem(entry.key);
+          removed.push(entry);
+          if (entry.storage.getItem(entry.key) !== null) throw new Error('Could not remove ' + entry.key);
+        }
+        session.removeItem(MARKER);
+        return { ok: true, removed: removed.length };
+      } catch (error) {
+        for (const entry of removed) {
+          try { entry.storage.setItem(entry.key, entry.value); } catch (_) { /* best effort */ }
+        }
+        // Clear the marker on failure; never repeat a destructive action silently.
+        try { session.removeItem(MARKER); } catch (_) {}
+        return { ok: false, error: String(error?.message || error) };
+      }
+    } catch (error) {
+      try { session.removeItem(MARKER); } catch (_) {}
+      return { ok: false, error: String(error?.message || error) };
+    }
+  }
+
+  let result = null; // Mobile-facing receipt, available after the fresh boot.
+  try { result = applyPendingReset(root.localStorage, root.sessionStorage); } catch (_) {}
+
+  function install() {
+    const button = root.document.getElementById('resetAllSettingsBtn');
+    const status = root.document.getElementById('resetAllSettingsStatus');
+    if (!button || !status) return;
+    if (result) status.textContent = result.ok
+      ? 'All settings restored to defaults (' + result.removed + ' stored overrides removed).'
+      : 'Settings reset could not finish: ' + result.error;
+    button.addEventListener('click', async () => {
+      const guard = root.FolderSaveQuitGuard; // Reuse the same save safety checks as Quit.
+      if (!guard?.guardedQuit) {
+        status.textContent = 'Reset unavailable: safe save-and-quit has not loaded.';
+        return;
+      }
+      if (!root.confirm('Reset ALL game settings to their current defaults, including keyboard/controller bindings and developer settings? Your characters, worlds and save folder will be kept. The game will save and return to save selection.')) return;
+      status.textContent = 'Saving before resetting settings…';
+      try {
+        await guard.guardedQuit(button, {
+          beforeReload() {
+            scheduleReset(root.sessionStorage);
+            status.textContent = 'Settings reset scheduled. Reloading…';
+          },
+        });
+      } catch (error) {
+        status.textContent = 'Settings reset failed: ' + String(error?.message || error);
+      }
+      // The guard returns without reloading on a failed/cancelled save.
+      if (status.textContent === 'Saving before resetting settings…') {
+        status.textContent = 'Reset cancelled or save failed. Settings were not changed.';
+      }
+    });
+  }
+
+  root.AllSettingsReset = Object.freeze({
+    applyPendingReset, scheduleReset,
+    snapshot: () => ({ result, localKeys: LOCAL_KEYS.length, sessionKeys: SESSION_KEYS.length,
+      latestChange: 'One confirmed reset reloads all game preference owners from shipped defaults without erasing saves.' }),
+  });
+  if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', install, { once: true });
+  else install();
+})(window);
