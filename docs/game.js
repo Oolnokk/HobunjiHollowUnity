@@ -26709,7 +26709,8 @@
           const reticleAligned = combatSwingAlignToReticle && (activeTool === 'ranged' || activeTool === 'harpoon' || activeTool === 'adventuring'); // A thrown torch follows the same pitched camera-reticle orbit as the hatchet.
           const meleeOrbit = activeTool === 'weapon' && s_devMode && s_meleeReticleOrbit; // Opt-in visual comparison, never alters hit detection or lunge movement.
           const readyTransition = activeTool === 'ranged' ? combatSwingPose?.rangedReadyTransition : null; // Only authored crossbow/scatterbow transitions opt in.
-          const recovery = readyTransition ? Math.max(0, Math.min(1, (progress - poseHoldFrac) / Math.max(1e-6, 1 - poseHoldFrac))) : 0; // Avoid computing a recovery blend for unrelated attacks.
+          const recoveryStart = combatSwingSequence === 'load' ? WF : poseHoldFrac; // Windup-only reloads recover immediately after Windup.
+          const recovery = readyTransition ? Math.max(0, Math.min(1, (progress - recoveryStart) / Math.max(1e-6, 1 - recoveryStart))) : 0; // Avoid computing a recovery blend for unrelated attacks.
           const aimWeight = readyTransition === 'fire' ? 1 - recovery : readyTransition === 'load' ? recovery : reticleAligned || meleeOrbit ? 1 : 0;
           const reticleFrame = aimWeight > 0 ? playerRangedReticleOrbitFrame(combatSwingAimTargetOverride) : null; // Fishing pins this to anchorWorld.
           if (meleeOrbit && reticleFrame && Number.isFinite(combatSwingCone?.angle) && Number.isFinite(combatSwingCone?.pitch)) {
@@ -33071,6 +33072,11 @@
         getRangedWeaponWindupPoseProgress: getWeaponSwingWindupPoseProgress,
         releaseRangedWeaponHold: releaseWeaponSwingHold,
         cancelRangedWeaponHold: cancelWeaponSwingHold,
+        cancelRangedWeaponVisual: () => {
+          if (activeTool !== 'ranged' || combatSwingAnim !== 'ranged' || !combatSwingPose?.rangedReadyTransition) return;
+          cancelWeaponSwingHold();
+          cancelPlayerToolAnimationForInteraction(); // Clear the sampled bow pose before the next idle frame or weapon switch.
+        },
         getHeldRangedTexture: itemKey => {
           if (equipmentSlots.ranged !== itemKey) return null;
           const mesh = toolMeshMap.ranged;
