@@ -1569,20 +1569,27 @@ function _getBehindLayerUrl(layer, group, gender) {
 // it looks on the front -- an asymmetric hair tuft curls the wrong way, a
 // knot points the wrong way, a head's own asymmetric features face the wrong
 // way -- whether or not the layer got dedicated back-view art. Negating sx
-// pre-flips just the sprite content so the two flips cancel out and
+// pre-flips the sprite content. Its horizontal centre (ay) must also be
+// reflected about the logical canvas centre before the full-canvas mirror so
+// both the pixels and their placement cancel out and
 // front/back silhouettes match. This has to apply uniformly to every layer
 // drawn behind -- cosmetics AND the base head/arms/torso -- or the ones that
 // get it end up consistent with the front while the ones that don't (the
 // head, previously) stick out as the one thing still mirrored.
 // Cosmetic and body layers alike carry a fixed xformPreset:'B' (see
 // _extractLayersFromParts) that resolveXform reads *instead of* the layer's
-// own ax/ay/sx/sy whenever it's set, so the negated sx has to be baked into
+// own ax/ay/sx/sy whenever it's set, so the negated sx and ay must be baked into
 // explicit ax/ay/sx/sy fields with xformPreset cleared, or it's ignored.
+function _behindPortraitXform(xform) {
+  // Reflect the complete horizontal transform into rear-view canvas coordinates.
+  return { ...xform, ay: -xform.ay, sx: -xform.sx };
+}
+
 function _behindFlippedLayer(layer) {
   const preset = layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : {
     ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1,
   };
-  return { ...layer, xformPreset: null, ax: preset.ax, ay: preset.ay, sx: -preset.sx, sy: preset.sy };
+  return { ...layer, xformPreset: null, ..._behindPortraitXform(preset) };
 }
 
 function _isFurLinedHood(hood) {
@@ -2184,7 +2191,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       const image = imgMap.get(headUrl);
       if (image) {
         const headPreset = getPortraitXformPreset('B'); // Match the behind-view head's mirrored transform when generating rear alpha masks.
-        drawLayerWithEmote(image, renderBehindView ? { ...headPreset, sx: -headPreset.sx } : headPreset, tintA, 1, headUrl);
+        drawLayerWithEmote(image, renderBehindView ? _behindPortraitXform(headPreset) : headPreset, tintA, 1, headUrl);
       }
     }
     if (_needsScale) ctx.restore();
@@ -2225,7 +2232,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         drawEmoteLayers(maskLayers); // The far-side face mask must remain behind the rear skull.
         if (headUrl && !skipHeadSprite) {
           const img = imgMap.get(headUrl);
-          if (img) drawLayerWithEmote(img, { ...getPortraitXformPreset('B'), sx: -getPortraitXformPreset('B').sx }, tintA, 1, headUrl);
+          if (img) drawLayerWithEmote(img, _behindPortraitXform(getPortraitXformPreset('B')), tintA, 1, headUrl);
         }
         // Back-view layers use the same head preset and pre-flip as the rear
         // skull so the final back-plane texture unflips each asymmetric horn.
@@ -2233,7 +2240,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         for (const layer of behindUrLayers) {
           const img = imgMap.get(layer.url);
           if (img) drawLayerWithEmote(img,
-            { ...getPortraitXformPreset('B'), sx: -getPortraitXformPreset('B').sx },
+            _behindPortraitXform(getPortraitXformPreset('B')),
             'none', 1, layer.url);
         }
       },
