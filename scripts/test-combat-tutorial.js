@@ -321,15 +321,15 @@ function harness() {
   let shoulderId = 'perched-a'; // Exercise same-coat stable replacement and removal without touching combat companions.
   let training = true, attackCancels = 0; // Exercise suppression and automatic restoration with the stable selection unchanged.
   const syncStart = gameSource.indexOf('      function despawnCompanions('); // Exercise real teardown as well as synchronization.
-  const disposed = [], stagedCancels = [], telegraphCancels = []; // Track each combat/visual cleanup on exactly the retired actor.
+  const disposedCompanionActors = [], companionStagedCancels = [], companionTelegraphCancels = []; // Track each combat/visual cleanup on exactly the retired actor.
   const syncEnd = gameSource.indexOf('      // Mount ride logic', syncStart); // Next top-level section delimits the existing function.
   const sync = vm.runInNewContext(gameSource.slice(syncStart, syncEnd) + '\nsyncCompanionFromWhistle', {
     player: master, companionObjects: companions, shoulderPetObjects: perched, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
     stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }, { id: 'perched-a', kind: 'skeeri', name: 'First pet' }, { id: 'perched-b', kind: 'skeeri', name: 'Second pet' }], CREATURE_DB: { 'gar-wolf': {}, skeeri: {} }, equipmentSlots: { whistle: 'whistle_bingo' }, gearInventory: { whistles: [{ id: 'whistle_bingo', creatureKey: 'dabinggi-hound', name: 'Bingo' }] },
     visualCompanionObjects: { *[Symbol.iterator]() { yield* companions; yield* perched; } },
-    despawnCreature(entity) { disposed.push(entity); },
+    despawnCreature(entity) { disposedCompanionActors.push(entity); },
     makeCreatureEntity(kind, x, y, extra) { return { creatureKey: kind, areaId: 'arena', ...extra }; },
-    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? companionId : shoulderId }, Combat: { animalAttacks: { cancel() { attackCancels++; } }, telegraph: { cancel(entity) { telegraphCancels.push(entity); } }, cancelStagedForAttacker(entity) { stagedCancels.push(entity); } } },
+    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? companionId : shoulderId }, Combat: { animalAttacks: { cancel() { attackCancels++; } }, telegraph: { cancel(entity) { companionTelegraphCancels.push(entity); } }, cancelStagedForAttacker(entity) { companionStagedCancels.push(entity); } } },
   });
   sync();
   assert.equal(companions.size, 1, 'only the player combat companion is suppressed');
@@ -348,10 +348,10 @@ function harness() {
   training = false; sync();
   assert.equal([...companions].find(entity => entity.master === master).name, 'My Hound', 'the original stable choice returns after training');
 
-  const selected = [...companions].find(entity => entity.master === master); // Track the exact actor retired on deselect.
+  const selectedCompanionActor = [...companions].find(entity => entity.master === master); // Track the exact actor retired on deselect.
   companionId = null; sync();
-  assert(disposed.includes(selected) && stagedCancels.includes(selected) && telegraphCancels.includes(selected), 'all pending actions and visuals are retired for the deselected actor');
-  assert(stagedCancels.every(entity => entity.master === master && entity.stableRole === 'companion'), 'cleanup never cancels another owner or shoulder pet');
+  assert(disposedCompanionActors.includes(selectedCompanionActor) && companionStagedCancels.includes(selectedCompanionActor) && companionTelegraphCancels.includes(selectedCompanionActor), 'all pending actions and visuals are retired for the deselected actor');
+  assert(companionStagedCancels.every(entity => entity.master === master && entity.stableRole === 'companion'), 'cleanup never cancels another owner or shoulder pet');
   assert.equal(companions.size, 1, 'deselecting removes the player companion without replacing it with the equipped whistle');
   assert.equal(attackCancels, 2, 'deselecting cancels pending companion attacks');
   sync(); assert.equal(companions.size, 1, 'empty selection remains empty on repeated frames');
