@@ -108,6 +108,7 @@
       if (key === 'heavyWeapon') {
         idleStances[key].shoulderRested = (authored?.shoulderRested ?? baseline?.shoulderRested) === true;
         idleStances[key].shoulderLeadDeg = SAP.shoulderLeadDeg(authored?.shoulderLeadDeg ?? baseline?.shoulderLeadDeg);
+        idleStances[key].shoulderPivotPercent = SAP.shoulderPivotPercent(authored?.shoulderPivotPercent ?? baseline?.shoulderPivotPercent);
       }
       if (key === 'torchHold') {
         const scale = Number(authored?.scale ?? baseline?.scale ?? 1); // Used by the holder matrix hook to match the current authored neutral size.
@@ -638,8 +639,7 @@
         if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
           const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
           const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-          const grip=clearanceContext?.primary?.position || window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(itemKey,'melee',clearanceContext?.scaleIdentity);
-          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,grip);
+          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose);
         }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
