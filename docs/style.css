@@ -2366,9 +2366,13 @@
       background: rgba(0,0,0,0.62);
       backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
       opacity: 0; pointer-events: none;
-      transition: opacity 0.22s;
+      /* Closed = not painted. An opacity-0 layer with a backdrop blur is still
+         painted and composited every frame; visibility flips only after the
+         fade-out finishes, and back at once when opening. */
+      visibility: hidden;
+      transition: opacity 0.22s, visibility 0s linear 0.22s;
     }
-    #menuBackdrop.open { opacity: 1; pointer-events: all; }
+    #menuBackdrop.open { opacity: 1; pointer-events: all; visibility: visible; transition: opacity 0.22s, visibility 0s; }
 
     /* Panel */
     #menuPanel {
@@ -2387,9 +2391,10 @@
       overflow: hidden;
       opacity: 0; pointer-events: none;
       transform: scale(0.97) translateY(6px);
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Closed = not painted (~6,600 elements); see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
     }
-    #menuPanel.open { opacity: 1; pointer-events: all; transform: scale(1) translateY(0); }
+    #menuPanel.open { opacity: 1; pointer-events: all; transform: scale(1) translateY(0); visibility: visible; transition: opacity 0.2s, transform 0.2s, visibility 0s; }
 
     /* Header */
     .mp-header {
@@ -2877,9 +2882,10 @@
       display: flex; align-items: center; justify-content: center;
       background: rgba(0,0,0,0.55);
       opacity: 0; pointer-events: none;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Closed = not painted; see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
-    .dye-panel.open { opacity: 1; pointer-events: auto; }
+    .dye-panel.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     .dye-panel-inner {
       width: min(560px, 92vw); max-height: 84vh;
       display: flex; flex-direction: column; gap: 10px;

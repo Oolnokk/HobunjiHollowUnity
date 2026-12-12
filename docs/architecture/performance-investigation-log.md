@@ -1,5 +1,18 @@
 # Performance investigation log
 
+## 12 Dec 2026: CPU-only frame with a large save; closed menus are no longer painted
+
+**Method: stub the GPU work to see the CPU frame.** In the sandbox, SwiftShader holds the frame rate at about 3 fps, so every time-throttled system looks like per-frame work. Examples: the item-wheel list (500 ms cache), the camera shoulder clearance (`SHOULDER_RADIAL_REFRESH_MS`), portrait "life" redraws (`intervalS`) and NPC pathfinding (time budget plus failure backoff). Replacing `WorldRenderPipeline.renderFrame` and `renderer.render` with no-ops for 20 s lets the game loop run at full CPU speed, so throttles behave as on a real machine. The remaining main-thread cost is then real per-frame CPU (headless, 2.1 GHz Xeon).
+
+**With a long-played 3 MB save, farmhouse interior, rendering stubbed:** the loop ran 36 fps (27.6 ms per frame average, p95 50 ms), main thread busy 865 ms per second. A Chrome trace (`devtools.timeline`, normalized per compositor `Commit`) splits it into:
+- about 7–9 ms of `FunctionCall` (the game's own rAF/timer script);
+- about 5–6 ms of compositor `Commit`;
+- about 1 ms of 2D canvas resource production.
+
+Style recalculation and layout are negligible: 25k DOM nodes, about 0.1 ms per frame, no per-frame layout. Pathfinding over 20 s did 15 searches (3,818 nodes) with only the player and a hound in the area, so it is not a per-frame cost.
+
+**Change: closed panels get `visibility: hidden`.** `#menuPanel` (about 6,600 elements, `backdrop-filter: blur(8px)`), `#menuBackdrop` (full-screen blur) and `.dye-panel` were closed only with `opacity: 0`. They stayed painted and composited every frame. Each now gets `visibility: hidden` when closed. A delayed visibility transition keeps the fade-out, and opening is immediate. Measured in the same session with rendering stubbed, settled and alternated in reverse order: 421 and 426 commits per 8 s with the change against 378 and 380 without it, about 12% more frames. The headless check confirms the menu opens with the inventory and returns to `visibility: hidden` after the close fade. Other overlays in `gameplay-ui-theme.css` share the opacity-0 plus backdrop-blur pattern and are candidates for the same treatment.
+
 ## 12 Dec 2026: a 3 MB player save; hourly calendar flush trimmed
 
 **Save shape.** A long-played save (one character, one world) is 3 MB in `hobunjiSaveMeta`:
