@@ -287,7 +287,7 @@ W.SocialActionWheel.startDance=()=>{throw Error('festival NPC dance must not use
 const partner=walkers.find(walker=>walker.rec.id==='sloomi');
 partner.currentScheduleTarget={festivalLocaleKind:'dance'};
 partner.root.position={x:37,z:42};player={c:37,r:42};hour=17;
-api.init({getTownMap:()=>town,getNpcs:()=>residents,getWalkers:()=>walkers,getArea:()=> 'town',
+api.init({getTownMap:()=>town,isContestReady:()=>contestReady,getHeldMealChoice:()=>({key:'meal',stars:5}),getNpcs:()=>residents,getWalkers:()=>walkers,getArea:()=> 'town',
  getPlayerTile:()=>player,getPlayerMesh:()=>({name:'player-root'}),getDecorSize:key=>({fw:['tableLong','servingTable'].includes(key)?4:key==='rug'?2:1,fd:key==='rug'?2:1}),
  getItemDefs:()=>itemDefs,inventory,save(){persisted++},refresh(){},toast(){},isBlocked:()=>false});
 const danceReplies=[];W.AmbientDialogue={showSocialResponse:(_walker,response)=>danceReplies.push(response)}; // Explicit invitation result uses the same ambient dialogue owner.
