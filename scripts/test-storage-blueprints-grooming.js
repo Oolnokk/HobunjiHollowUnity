@@ -151,10 +151,11 @@ assert.equal(legacyResult.appearance.bodyColors.A.h, appearance.bodyColors.A.h);
 // A station edit persists only cosmetics/body colors and refreshes the live player.
 const liveProfile = { characterId: 'farmer', appearance: JSON.parse(JSON.stringify(appearance)), equippedCosmetics: ['actual-hat'], equipmentSlots: { weapon: 'sword' } }; // Character identity/equipment must survive grooming.
 const savedCharacter = { appearance: liveProfile.appearance, equipmentSlots: { weapon: 'sword' } }; // Real metadata seam receives only the appearance mutation.
+const wornGear = Object.freeze({ clothing: Object.freeze({ pants: Object.freeze({ cosmeticId: 'woven-pants', baseCosmeticId: 'draped_pants', colorA: { hex: '#123456' }, weaving: { patternId: 'test' } }) }) }); // Actual worn garment must reach the read-only grooming preview.
 let sessionOptions = null; // Captures the existing creator's in-game session callbacks.
 let avatarRefreshes = 0; // Successful Apply must rebuild the live avatar.
 const station = vm.createContext({
-  console, _playerData: liveProfile, menuOpen: false, paused: false, player: {}, input: {},
+  console, _playerData: liveProfile, gearInventory: wornGear, menuOpen: false, paused: false, player: {}, input: {},
   isPlayerInCombat: () => false, closeMenu() { station.menuOpen = false; station.paused = false; },
   refreshPlayerAvatar() { avatarRefreshes++; }, saveMemberWorldData: noop, showToast: noop, releaseShoulderSurfPointerLock: noop,
   window: { __hobunjiPlayerProfile: liveProfile,
@@ -166,6 +167,7 @@ const station = vm.createContext({
 vm.runInContext(functionSource(game, 'makeGroomingInteractable'), station);
 assert.equal(station.makeGroomingInteractable().onAction('obj_interact').ok, true);
 assert.equal(station.paused, true, 'grooming pauses world time');
+assert.equal(sessionOptions.gearInventory, wornGear, 'grooming forwards actual worn gear, including woven pants');
 assert.equal(station.menuOpen, true, 'grooming blocks world actions/movement');
 sessionOptions.onComplete({ appearance: { ...appearance, speciesId: 'changed', gender: 'female', cosmetics: { hairFront: 'new-hair' }, bodyColors: { ...appearance.bodyColors, A: { h: 99, s: 0, v: 0 }, HAT: { h: 123 } } } });
 assert.equal(savedCharacter.appearance.speciesId, 'mao-ao');

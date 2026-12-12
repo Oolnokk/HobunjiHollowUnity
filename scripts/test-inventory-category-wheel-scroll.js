@@ -6,20 +6,21 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'inventory-ui.js'), 'utf8');
-assert(source.includes('scrollbar-width:thin') && !source.includes('.inv-cats::-webkit-scrollbar { display:none; }'), 'inventory categories expose a thin scrollbar rather than hiding it');
+assert(source.includes('.inv-cats-broad') && source.includes('.inv-cats-specific'), 'Pack categories use two equal-width rows');
 const listeners = []; // Records registered wheel listeners so repeated InventoryUI init-style registration can be checked.
 const strip = {
   scrollLeft: 0, clientWidth: 220, scrollWidth: 980, // Simulates a visible category row wider than the Pack filter viewport.
   addEventListener(type, listener, options) { listeners.push({ type, listener, options }); },
 };
-const scope = { window: {}, document: { querySelector(selector) {
-  return selector === '#mpInventory .inv-cats' ? strip : null;
+const secondStrip = { ...strip, addEventListener(type, listener, options) { listeners.push({ type, listener, options }); } }; // Subcategory row.
+const scope = { window: {}, document: { querySelectorAll(selector) {
+  return selector === '#mpInventory .inv-cats' ? [strip, secondStrip] : [];
 } } }; // Isolates just the real module's category wheel owner from unrelated inventory rendering.
 vm.runInNewContext(source, scope, { filename: 'inventory-ui.js' });
 const { installCategoryScroll } = scope.window.InventoryUI.__test;
 installCategoryScroll();
 installCategoryScroll();
-assert.equal(listeners.length, 1, 'repeated inventory initialization must not double-register wheel handling');
+assert.equal(listeners.length, 2, 'both rows get one listener, even after repeated initialization');
 assert.equal(listeners[0].type, 'wheel');
 assert.equal(listeners[0].options.passive, false, 'the scroll owner must be able to prevent native vertical scrolling');
 

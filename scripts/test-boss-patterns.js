@@ -103,7 +103,8 @@ assert.match(armorSource, /cannot be re-patterned/, 'painted plating cannot be r
   assert.equal(await liches.prepareHeadFire(profile, { name: 'bandit' }, render, 200), null, 'only named guardians');
   const bandit = fs.readFileSync('docs/js/combat/combat-bandit.js', 'utf8');
   assert.match(bandit, /group\.userData\.specialHeadFire = await window\.SpecialHarlyaoLiches\.prepareHeadFire/, 'the hostile builder requests the emitter data');
-  assert.match(bandit, /appearance: pantsAppearanceWithForcedPattern\(window\.PantsGarmentRenderer\.appearanceFromBodyColors\(profile\.bodyColors\), roster\)/, 'the hostile pants renderer receives the forced woven pattern');
+  assert.match(bandit, /resolvePresentation\(\{[^\n]*cosmetics: roster\.equippedCosmetics[^\n]*bodyColors: profile\.bodyColors/, 'hostile pants resolve the authored outfit and dyes');
+  assert.match(bandit, /appearance: enemyPants\.fallback \? enemyPants\.appearance : pantsAppearanceWithForcedPattern\(enemyPants\.appearance, roster\)/, 'authored hostile pants receive the forced woven pattern; render-only cream pants remain plain');
   assert.match(bandit, /forced\.baseUsesPatternColor \? \{ primaryHex: patternHex, secondaryHex: appearance\.primaryHex/, 'the base takes the pattern color and the drape the main color');
   assert.match(bandit, /roster\.clothingPatterns\?\.forcedOverpassBySlot\) \{ \/\/ Woven pattern config/, 'patterned enemies warm the weave caches before their real portraits');
   assert.match(bandit, /forcedOverpassPattern: window\.NpcWardrobe\?\.forcedPatternForRender\?\.\(roster, 'pants', forced\)/, 'pants weave data comes from the shared per-piece pattern policy');
