@@ -268,67 +268,87 @@ console.log('head-relative animation anchors and reused samples PASS');
 
 
 
- // Shoulder-rest is a unilateral pitch limit, not a geometry/collision solver.
+
+ // Shoulder-rest is a one-sided 3D head-plane limit, not a collision solver.
  {
    const rad=n=>n*Math.PI/180;
    const near=(a,b,message)=>assert(Math.abs(a-b)<1e-7,message+' ('+a+' vs '+b+')');
-   const pitch=(y,z)=>attach.shoulderHaftPitch(y,z);
-   near(pitch(Math.cos(rad(25)),-Math.sin(rad(25))),rad(25),'backward lean is positive');
-   near(pitch(-Math.cos(rad(25)),Math.sin(rad(25))),rad(25),'haft end reversal preserves line pitch');
-   near(pitch(Math.cos(rad(10)),Math.sin(rad(10))),rad(-10),'forward lean is negative');
-   assert.equal(pitch(0,0),null,'purely lateral shaft has no sagittal pitch');
-   for(let haft=-90;haft<=90;haft+=5)for(let head=-90;head<=90;head+=5){
-     const correction=attach.shoulderPitchCorrection(rad(haft),rad(head));
-     near(rad(haft)+correction,rad(Math.max(haft,head)),'exact parallel limit or original obtuse orientation');
-     assert(correction>=0,'never pulls the weapon forward');
+   const clearance=dot=>attach.shoulderPlaneClearance(dot);
+   for(let c=-90;c<=90;c+=3)for(const lead of [0,5,15,30]){
+     const dot=-Math.sin(rad(c)),correction=attach.shoulderAngularCorrection(dot,rad(lead));
+     near(clearance(dot)+correction,rad(Math.max(c,lead)),'exact angular clearance or unchanged rest');
+     assert(correction>=0,'never pulls a clear weapon toward the head');
    }
+   assert.equal(attach.shoulderLeadDeg(undefined),5,'legacy stance gets a small lead');
+   assert.equal(attach.shoulderLeadDeg(0),0,'zero lead retains the exact parallel boundary');
+   assert.equal(attach.shoulderLeadDeg(-10),0,'negative lead cannot delay correction past parallel');
+   assert.equal(attach.shoulderLeadDeg(90),30,'lead is bounded');
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
-   V3.prototype.length=function(){return Math.hypot(this.x,this.y,this.z);};
+   V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
+   V3.prototype.length=function(){return Math.sqrt(this.lengthSq());};
+   V3.prototype.normalize=function(){return this.multiplyScalar(1/(this.length()||1));};
+   V3.prototype.negate=function(){return this.multiplyScalar(-1);};
+   V3.prototype.dot=function(v){return this.x*v.x+this.y*v.y+this.z*v.z;};
+   V3.prototype.crossVectors=function(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);};
    Q4.prototype.clone=function(){return new Q4().copy(this);};
    Q4.prototype.identity=function(){return this.set(0,0,0,1);};
    Q4.prototype.setFromAxisAngle=function(a,t){const k=Math.sin(t/2);return this.set(a.x*k,a.y*k,a.z*k,Math.cos(t/2));};
-   const T=THREE, q=(x,y=0,z=0)=>new Q4().setFromEuler({x:rad(x),y:rad(y),z:rad(z)});
-   // Body and holder have different parents, like the game; camera/body yaw
-   // must cancel out without causing the shaft to follow head yaw.
+   const T=THREE,q=(x,y=0,z=0)=>new Q4().setFromEuler({x:rad(x),y:rad(y),z:rad(z)});
    const bodyRotation=q(0,35),parentRotation=q(0,-20);
    const body={getWorldQuaternion(out){return out.copy(bodyRotation);}};
    const root={getWorldQuaternion(out){return out.copy(parentRotation);}};
-   const neck={quaternion:q(0)};
+   const neckParent=q(8,12,4);
+   const neck={quaternion:q(0),getWorldQuaternion(out){return out.copy(bodyRotation).multiply(neckParent).multiply(this.quaternion);}};
    const avatar={userData:{neckRig:{neckJoint:neck}}};
    const holder={parent:root,position:new V3(1,2,3),quaternion:new Q4(),scale:new V3(1.4,1.4,1.4)};
    const plane={quaternion:q(-90),rotation:{z:0}};
    const mesh={userData:{toolPlane:plane},scale:new V3(1,1,1),quaternion:new Q4()};
-   const pose={shoulderRested:true},grip=new V3(.02,.04,.25);
-   // Build an authored haft that leans back 20 degrees, with substantial
-   // lateral angle. Rotating about body X must leave that lateral component.
-   const restQ=q(-20,0,35).multiply(q(90));
+   const pose={shoulderRested:true,shoulderLeadDeg:5},grip=new V3(.02,.04,.25);
+   const restQ=q(-23,104,89); // Actual authored Heavy Neutral rotation.
    const reset=()=>{holder.position.set(1,2,3);holder.quaternion.copy(parentRotation.clone().invert()).multiply(bodyRotation).multiply(restQ);};
-   const shaft=()=>new V3(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale).applyQuaternion(mesh.quaternion).multiply(holder.scale)
-     .applyQuaternion(holder.quaternion).applyQuaternion(parentRotation).applyQuaternion(bodyRotation.clone().invert());
+   const rawShaft=()=>new V3(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale).applyQuaternion(mesh.quaternion).multiply(holder.scale)
+     .applyQuaternion(holder.quaternion).applyQuaternion(parentRotation).normalize();
+   const bodyUp=new V3(0,1,0).applyQuaternion(bodyRotation);
+   const headNormal=()=>new V3(0,0,1).applyQuaternion(neck.getWorldQuaternion(new Q4())).normalize();
    const gripPosition=()=>grip.clone().multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
-   // Compute actual authored pitch rather than assuming the Euler X of an
-   // obliquely rolled weapon equals its shaft's measured pitch.
-   reset();const original=shaft(),restPitch=pitch(original.y,original.z);
-   assert(restPitch>0&&restPitch<rad(45),'fixture has modest backward tilt');
-   for(const yaw of [-120,-60,0,60,120])for(const head of [-60,-30,0,30,60]){
+   let corrections=0,unchanged=0,yawOnly=0;
+   for(const yaw of [-90,-60,-30,0,30,60,90])for(const head of [-45,-20,0,20,45]){
      reset();neck.quaternion.copy(q(-head,yaw));
+     const original=rawShaft(),sign=original.dot(bodyUp)<0?-1:1;
+     const n=headNormal(),c=clearance(original.multiplyScalar(sign).dot(n));
      const p=gripPosition(),before=holder.quaternion.clone();
      const applied=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-     const final=shaft(),expected=Math.max(restPitch,rad(head));
-     near(pitch(final.y,final.z),expected,'rendered haft obeys pitch limit for every head yaw');
-     near(final.x,original.x,'lateral shaft component preserved');
-     assert(gripPosition().sub(p).length()<1e-9,'grip is fixed at every head pitch');
-     assert.equal(applied,rad(head)>restPitch+1e-7,'correction runs only when head crosses authored tilt');
-     if(!applied)near(holder.quaternion.angleTo(before),0,'clear authored pose is untouched');
+     const final=rawShaft().multiplyScalar(sign),expected=Math.max(c,rad(5));
+     near(clearance(final.dot(n)),expected,'actual rendered shaft meets the fully rotated head plane');
+     assert(gripPosition().sub(p).length()<1e-9,'main-hand grip stays fixed');
+     assert.equal(applied,c<rad(5)-1e-7,'correction only when authored clearance is insufficient');
+     if(!applied){unchanged++;near(holder.quaternion.angleTo(before),0,'clear pose is untouched');}
+     else {corrections++;if(head===0&&yaw!==0)yawOnly++;}
    }
-   // Both a reversed sprite and mirror must produce the same pitch limit.
+   assert(corrections>0&&unchanged>0&&yawOnly>0,'actual Heavy pose exercises both yaw-only correction and clear directions');
+   // Independent pure pitch and yaw with known geometry and exact threshold.
+   neckParent.identity();bodyRotation.identity();parentRotation.identity();
+   restQ.copy(q(-20,0,0)).multiply(q(90)); // Shaft leans 20 degrees back.
+   for(const [head,lead,expected] of [[10,5,0],[15,5,0],[18,5,3],[25,0,5],[25,5,10],[35,10,25]]){
+     reset();neck.quaternion.copy(q(-head));pose.shoulderLeadDeg=lead;
+     attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
+     near(attach.shoulderRestSnapshot().angleDeg,expected,'pitch starts correcting at the chosen angular lead');
+   }
+   restQ.copy(q(0,0,35)).multiply(q(90)); // Shaft leans laterally.
+   pose.shoulderLeadDeg=0;
+   reset();neck.quaternion.copy(q(0,-45));
+   const toward=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
+   reset();neck.quaternion.copy(q(0,45));
+   const away=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
+   assert(toward&&!away,'yaw toward the haft rotates it; yaw away leaves it alone');
+   // A reversed plane end preserves the line and the same signed clearance.
+   reset();neck.quaternion.copy(q(0,-45));
+   attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
+   const originalAngle=attach.shoulderRestSnapshot().angleDeg;
    reset();mesh.scale.x=-1;plane.quaternion.copy(q(-90,0,180));plane.rotation.z=Math.PI;
-   neck.quaternion.copy(q(-60,45));
-   assert(attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip),'reversed mirrored sprite still corrects');
-   const flipped=shaft();near(pitch(flipped.y,flipped.z),rad(60),'reversed line reaches parallel');
-   const snapshot=attach.shoulderRestSnapshot();
-   near(snapshot.finalHaftPitchDeg,60,'mobile diagnostics show the final constrained pitch');
+   attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
+   near(attach.shoulderRestSnapshot().angleDeg,originalAngle,'end reversal and mirror do not invert the constraint');
    assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false},0,grip),false,'toggle off bypasses the limit');
  }
- console.log('shoulder-rested one-sided haft pitch limit PASS');
+ console.log('shoulder-rested full head-plane limit PASS');
