@@ -342,7 +342,10 @@ async function checkPendingFarmSetup(delayed) {
     assert.equal(timers.length, 0, 'folder reconciliation must not consume the DOM retry budget');
     finishPrepare();
     await result;
-    await Promise.resolve();
+    // The production module runs in a separate VM realm. Its Promise.resolve
+    // adopts the host promise asynchronously; drain native promise reactions
+    // before inspecting our simulated DOM microtask queue.
+    await new Promise(setImmediate);
   }
   drain();
   while (timers.length) { timers.shift()(); drain(); }
