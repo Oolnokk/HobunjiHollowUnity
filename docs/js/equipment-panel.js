@@ -980,26 +980,7 @@
     renderClothingIcon(iconEl, item, 'ii-cloth-sprite');
   }
 
-  // Every character gets one free pair of Basic Pants, exactly once (new characters and existing saves alike). The flag
-  // lives on the gear record so selling or unequipping the pants never grants a second pair.
-  function ensureStarterPants(gearInventory) {
-    if (gearInventory.starterPantsGranted) return false;
-    const catalogEntry = (window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []).find(entry => entry?.id === 'pants_basic');
-    if (!catalogEntry) return false; // Config not loaded yet: try again next time instead of burning the one-time grant.
-    gearInventory.starterPantsGranted = true;
-    if (gearInventory.clothing?.pants || gearInventory.clothingItems.some(item => item?.cosmeticId === 'pants_basic')) return true;
-    // The starter pants match the player's overwear dye (the one picked in character creation, or the worn overwear's colour);
-    // with no overwear they are brown.
-    const dyeSystem = window.DyeSystem;
-    const overwearDye = gearInventory.clothing?.overwear?.colorA || dyeSystem?.toClothingColor?.(dyeSystem.getById?.(window.__hobunjiPlayerProfile?.appliedDyes?.CLOTH)) || null;
-    const brown = dyeSystem?.toClothingColor?.(dyeSystem.getById?.('dye:CLOTH:brown'));
-    const colorA = overwearDye ? { ...overwearDye } : brown || { h: -113, s: -0.45, v: -0.45, label: 'Brown' };
-    const entry = makeClothingGearEntry({ cosmeticId: 'pants_basic', slot: 'pants', label: `${colorA.label} ${catalogEntry.label}`, baseLabel: catalogEntry.label, description: catalogEntry.description, colorA, colorB: null });
-    gearInventory.clothing.pants = entry;
-    gearInventory.clothingItems.push(entry);
-    return true;
-  }
-
+  // Unequipped pants now have a render-only fallback; previously granted physical items remain owned.
   function ensureGearClothingCollection() {
     const gearInventory = deps.getGearInventory();
     if (!gearInventory) return false;
@@ -1022,7 +1003,6 @@
       gearInventory.clothing.hood=null;
       changed=true;
     }
-    if (ensureStarterPants(gearInventory)) changed = true;
     for (const slot of CLOTHING_SLOTS) {
       const worn = gearInventory.clothing[slot];
       if (!worn) continue;

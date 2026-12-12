@@ -373,7 +373,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261210particlePreviewFix1"></script>
+  <script src="js/held-action-animations.js?v=20261212starterPantsAudit3"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -398,7 +398,7 @@
   <!-- In-game pants garment: skinned onto the procedural legs (rig data in config/pants-rigs.js, maths in js/pants-rig-core.js) -->
   <script src="config/pants-rigs.js?v=20261015h74422e2"></script>
   <script src="js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
-  <script src="js/pants-garment-renderer.js?v=20261211h4f521e4"></script>
+  <script src="js/pants-garment-renderer.js?v=20261212starterPantsAudit3"></script>
   <!-- Keeps the feet's outline/material-ID passes on the same matrix as their visible
        draw when PlayerBodyTransformComposer is composing a render-time body delta
        (mirrors procedural-hand-outline-parity.js's fix for the same class of bug). -->
@@ -512,7 +512,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261210bootHandoff3"></script>
+  <script src="onboarding.js?v=20261212starterPantsAudit3"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -1005,7 +1005,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261211compactPackAudit2"></script>
+  <script src="js/equipment-panel.js?v=20261212starterPantsAudit3"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -3259,7 +3259,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261212explicitCompanion2"></script>
+  <script src="game.js?v=20261212starterPantsAudit3"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

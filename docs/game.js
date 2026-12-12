@@ -5263,6 +5263,7 @@
               title: 'Grooming Kit', confirmLabel: 'Apply Appearance', hideName: true, cosmeticsOnly: true, mode: 'grooming',
               speciesId: profile.appearance.speciesId, gender: profile.appearance.gender,
               resolvedProfile, appearance: previewProfile.appearance, equippedCosmetics: previewProfile.equippedCosmetics, appliedDyes: previewProfile.appliedDyes,
+              gearInventory, // Exact worn pants, including woven-item identity and dye, for read-only grooming preview.
               onCancel: closeMenu,
               onComplete(result) {
                 closeMenu();
@@ -14151,7 +14152,6 @@
       }
 
       async function makeNpcWalker(rec, initialTarget, { deferLoad = false } = {}) {
-        window.PantsGarmentRenderer?.ensureNpcPants?.(rec); // Nearly every humanoid NPC wears the free default pants (js/pants-garment-renderer.js); animals and opted-out records are skipped.
         window.NpcWardrobe?.captureDefaultOutfitTraits?.(rec); // Covers direct/late walker construction paths that do not pass through the initial database loop.
         window.NpcWardrobe?.applyOutfitOverrideToRecord?.(rec); // Applies a restored manual outfit before profile construction, including deferred/visitor NPCs that had no walker when save restoration ran.
         const guessSpecies = (rec?.species || '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
@@ -14291,11 +14291,11 @@
         }) || null;
         // Pants are a skinned mesh on the avatar that follows these procedural legs; attachToLegs hooks them into
         // legs.update()/dispose(), so every existing leg tick/teardown site drives them (js/pants-garment-renderer.js).
-        const npcPants = window.PantsGarmentRenderer?.garmentForCosmetics(rec?.equippedCosmetics); // Resolves skirts and layered pants through the same authored rig registry.
+        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
         if (legs && npcPants) {
           window.PantsGarmentRenderer?.attachToLegs(THREE, legs, {
-            avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec?.id || rec?.name || 'npc', garmentId: npcPants, meshBudget: 'npc', // Town NPCs use the capped garment grid.
-            appearance: window.PantsGarmentRenderer.appearanceFromBodyColors(profile?.bodyColors),
+            avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec?.id || rec?.name || 'npc', garmentId: npcPants.garmentId, meshBudget: 'npc', // Town NPCs use the capped garment grid.
+            appearance: npcPants.appearance,
             overlayMask: window.PantsGarmentRenderer.buildOverlayMask(frontCanvas, profile, { forceEyesOpen: true }), // Arm clothing/overwear/pauldron/hood art stays in front of the pants.
           });
         }
@@ -20054,11 +20054,11 @@
         // Stagger/Footing ragdoll playback (see docs/js/combat/impact-ragdoll-
         // playback.js) writes directly into this same legs handle — re-attach
         // it every time the avatar (and therefore playerLegs) refreshes.
-        const wornPants = gearInventory?.clothing?.pants; // The equipped pants item carries its dye/weave (js/pants-garment-renderer.js).
+        const wornPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: _playerData?.appearance?.speciesId, gender: _playerData?.appearance?.gender, item: gearInventory?.clothing?.pants }); // Actual gear wins; otherwise render cream pants without granting an item.
         if (playerLegs && wornPants) {
           window.PantsGarmentRenderer?.attachToLegs(THREE, playerLegs, {
-            avatarGroup, speciesId: _playerData?.appearance?.speciesId, gender: _playerData?.appearance?.gender, name: 'player', garmentId: wornPants.cosmeticId, meshBudget: window.PNGPlaneAvatar?.meshBudget?.forPlayer?.(), // Player rig follows the Settings mesh-cap choice.
-            appearance: window.PantsGarmentRenderer.appearanceFromItem(wornPants),
+            avatarGroup, speciesId: _playerData?.appearance?.speciesId, gender: _playerData?.appearance?.gender, name: 'player', garmentId: wornPants.garmentId, meshBudget: window.PNGPlaneAvatar?.meshBudget?.forPlayer?.(), // Player rig follows the Settings mesh-cap choice.
+            appearance: wornPants.appearance,
             overlayMask: window.PantsGarmentRenderer.buildOverlayMask(frontCanvas, profile, staticRenderOptions),
           });
         }

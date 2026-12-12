@@ -22,6 +22,7 @@ assembly.add(new Group()); assembly.add(new Group()); portrait.add(assembly);
 const renderer = {
   garmentForCosmetics: ids => ids?.find(id => id === 'draped_pants'),
   appearanceFromBodyColors: colors => ({ primaryHex: colors.PANTS.hex }),
+  resolvePresentation: ({ cosmetics, bodyColors }) => cosmetics?.includes('draped_pants') ? { garmentId: 'draped_pants', appearance: { primaryHex: bodyColors.PANTS.hex }, fallback: false } : null,
   buildOverlayMask: () => 'cloth-mask',
   attachToLegs(_THREE, handle, options) {
     assert.equal(options.avatarGroup.rotation.y, legParent.rotation.y, 'portrait and legs share a rest frame before pants bind');

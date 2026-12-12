@@ -356,6 +356,7 @@
 
       clickRandomDye('data-ob-cloth-dye-a', restrictOrdinaryKasaDyes);
       clickRandomDye('data-ob-cloth-dye-b', restrictOrdinaryKasaDyes);
+      if (creatorOverlay()?.querySelector('[data-ob-equip-cat="pants"]')?.value) clickRandomDye('data-ob-pants-dye');
 
       current = creatorOverlay();
       current?.querySelector('[data-ob-tab="appearance"]')?.click();
@@ -806,7 +807,6 @@
       portraitSize,
     }) || null;
     feet?.update?.(0, 0, false, null);
-
     sceneState.root.add(group);
     const scale = runtimeScaleFor(identity.speciesId, identity.gender);
     if (window.HobunjiCharacterRigScale?.applyToParent) {
@@ -817,16 +817,25 @@
     window.ProceduralHandFrameDriver?.syncNow?.();
 
     sceneState.avatarGroup = group;
-    fitPreviewCamera(sceneState, group); // Fit after child and species scaling.
     sceneState.model = model;
-    sceneState.feet = feet;
+    sceneState.feet = feet; // Publish ownership before any await so a newer build or close disposes the pending mesh.
+    const pants = profile?.pantsPresentation; // Shared renderer selects explicit gear or the Cream visual fallback.
+    const pantsHandle = feet && pants ? window.PantsGarmentRenderer?.attachToLegs(THREE, feet, {
+      avatarGroup: model, speciesId: identity.speciesId, gender: identity.gender, name: `${group.name}_pants`,
+      garmentId: pants.garmentId, appearance: pants.appearance,
+      overlayMask: window.PantsGarmentRenderer.buildOverlayMask(frontCanvas, profile, { forceEyesOpen: true }),
+    }) : null;
+    const pantsReady = pantsHandle ? await pantsHandle.readyPromise : false; // Report real texture readiness, not just a handle allocation.
+    if (buildGeneration !== previewBuildGeneration || previewScene !== sceneState || sceneState.model !== model || !sceneState.canvas.isConnected) return;
+    feet?.update?.(0, 0, false, null);
+    fitPreviewCamera(sceneState, group); // Fit after child/species scaling and the pants mesh is visible.
     installFacingDiagnostics(sceneState, model, profile);
     status.preview = 'ready';
     status.speciesId = identity.speciesId;
     status.gender = identity.gender;
     status.scale = { x: Number(scale.x) || 1, y: Number(scale.y) || 1 };
     status.lastError = null;
-    setPreviewStatus(`3D preview: ready · ${LORE[identity.speciesId]?.label || identity.speciesId} ${identity.gender} · scale ${status.scale.x.toFixed(3)}×${status.scale.y.toFixed(3)} · runtime shell`);
+    setPreviewStatus(`3D preview: ready · ${LORE[identity.speciesId]?.label || identity.speciesId} ${identity.gender} · scale ${status.scale.x.toFixed(3)}×${status.scale.y.toFixed(3)} · pants ${pantsReady ? pants.garmentId + (pants.fallback ? ' (default)' : '') : pants ? 'not attached or texture failed' : 'none'} · runtime shell`);
     setPreviewLoading('Preview ready', 'ready');
   }
 
