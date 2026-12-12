@@ -510,7 +510,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261210bootHandoff3"></script>
+  <script src="onboarding.js?v=20261212packRecentTabs1"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -1003,7 +1003,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261211compactPackAudit2"></script>
+  <script src="js/equipment-panel.js?v=20261212packRecentTabs1"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1551,6 +1551,8 @@
         <!-- Category tab bar (Pack only): x:1/54 y:3/28 w:35 h:3 -->
         <div class="inv-cats" data-ctrl-tabs>
           <button class="inv-cat active" data-cat="all">All</button>
+          <button class="inv-cat" data-cat="equipment" title="Weapons, trinkets and clothing">Equipment</button>
+          <button class="inv-cat" data-cat="recent" title="Recently acquired Pack items">Recent</button>
           <button class="inv-cat" data-cat="food">Food</button>
           <button class="inv-cat" data-cat="material">Materials</button>
           <button class="inv-cat" data-cat="crop">Crops</button>
@@ -3247,7 +3249,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261212ha788f7a"></script>
+  <script src="game.js?v=20261212packRecentTabs1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

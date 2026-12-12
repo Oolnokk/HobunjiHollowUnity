@@ -69,20 +69,23 @@
       #mpInventory .inv-sub-tab:active { transform:translateY(1px) scale(.975); }
       #mpInventory .inv-sub-tab.active { color:#1a211b; border-color:var(--inv-ui-accent); background:linear-gradient(#ffefa4fa,#e7cb63f0); box-shadow:0 2px 8px #0004,inset 0 1px #fff8; }
 
-      /* Only the category row scrolls horizontally; keep a small, draggable scrollbar below the tabs. */
-      #mpInventory .inv-cats { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; scrollbar-color:#f9e28a99 #ffffff12; justify-content:flex-start; -webkit-overflow-scrolling:touch; }
-      #mpInventory .inv-cats::-webkit-scrollbar { height:5px; }
-      #mpInventory .inv-cats::-webkit-scrollbar-track { background:#ffffff12; border-radius:999px; }
-      #mpInventory .inv-cats::-webkit-scrollbar-thumb { background:#f9e28a99; border-radius:999px; }
-      #mpInventory .inv-cats::-webkit-scrollbar-thumb:hover { background:#f9e28add; }
-      #mpInventory .inv-cat { flex:0 0 auto; border-color:#ffffff24; background:#ffffff09; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,color 100ms ease; }
+      /* The Pack shows every filter at once. Reserve vertical space for the matrix and search before the scrollable items. */
+      #mpInventory { --pack-cat-columns:6; --pack-cat-rows:3; --pack-cat-gap:2px; --pack-cat-row:max(22px,calc(1.75 * var(--inv-row))); --pack-cat-height:calc(var(--pack-cat-rows) * var(--pack-cat-row) + (var(--pack-cat-rows) - 1) * var(--pack-cat-gap)); --pack-search-height:max(20px,calc(1.85 * var(--inv-row))); --pack-search-top:calc(3 * var(--inv-row) + var(--pack-cat-height) + var(--pack-cat-gap)); --pack-grid-top:calc(var(--pack-search-top) + var(--pack-search-height) + 2 * var(--pack-cat-gap)); }
+      @media (max-width:760px) { #mpInventory { --pack-cat-columns:4; --pack-cat-rows:5; --pack-cat-row:max(20px,calc(1.65 * var(--inv-row))); } }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats { display:grid; grid-template-columns:repeat(var(--pack-cat-columns),minmax(0,1fr)); grid-auto-rows:var(--pack-cat-row); gap:var(--pack-cat-gap); width:calc(35 * var(--inv-col)); height:var(--pack-cat-height); padding:0; box-sizing:border-box; align-items:stretch; overflow:visible; }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cat { height:100%; min-width:0; padding:1px 2px; line-height:1; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; text-transform:none; letter-spacing:0; border-radius:5px; }
+      #menuPanel #mpInventory.inv-mode-pack #invSearch { left:calc(1 * var(--inv-col)); top:var(--pack-search-top); width:calc(35 * var(--inv-col)); height:var(--pack-search-height); }
+      #menuPanel #mpInventory.inv-mode-pack #invGridArea,
+      #menuPanel #mpInventory.inv-mode-pack #invPgScroll { top:var(--pack-grid-top); bottom:0; height:auto; max-height:none; }
+      #mpInventory .inv-cat { border-color:#ffffff24; background:#ffffff09; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,color 100ms ease; }
+      #mpInventory .inv-cat:is([data-cat="equipment"],[data-cat="recent"]):not(.active) { border-color:#f9e28a77; color:var(--text); font-weight:700; }
       #mpInventory .inv-cat:hover { color:var(--text); background:#ffffff13; }
       #mpInventory .inv-cat:active { transform:translateY(1px) scale(.97); }
       #mpInventory .inv-cat.active { color:#192019; border-color:var(--inv-ui-accent); background:rgba(249,226,138,.86); font-weight:700; box-shadow:0 1px 5px #0004; }
 
       /* Pack clothing now participates in the normal grid. The old dedicated clothing strip stays as a hidden data/event source. */
       #mpInventory .inv-pack-clothing { display:none !important; }
-      #mpInventory.inv-mode-pack #invGridArea.inv-grid-area--short:not(.ctrl-nav-subtab-selected) { max-height:calc(14 * var(--inv-row)); }
+      #menuPanel #mpInventory.inv-mode-pack #invGridArea.inv-grid-area--short:not(.ctrl-nav-subtab-selected) { max-height:none; }
       #mpInventory .inv-grid-area { border:1px solid #ffffff12; border-radius:var(--inv-radius); background:#0000001a; }
       #mpInventory .inv-item-box { border-color:#ffffff24; background:linear-gradient(#ffffff11,#ffffff08); box-shadow:inset 0 1px #ffffff09,0 1px 3px #0003; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,box-shadow 100ms ease; }
       #mpInventory .inv-item-box:not(.empty):hover { transform:translateY(-1px); border-color:#ffffff4d; background:linear-gradient(#ffffff1c,#ffffff0e); box-shadow:inset 0 1px #ffffff0f,0 3px 8px #0004; }
@@ -551,11 +554,12 @@
     }
 
     const activeCategory = document.querySelector('#mpInventory .inv-cat.active')?.dataset.cat || 'all'; // Pack clothing belongs to All and the dedicated Clothing tab.
-    const showClothing = activeCategory === 'all' || activeCategory === 'clothing'; // Regular game.js stack filtering stays unchanged for clothing, which has no ITEM_DEFS entry.
+    const showClothing = activeCategory === 'all' || activeCategory === 'clothing' || activeCategory === 'equipment' || activeCategory === 'recent'; // Clothing is stored separately from the item definitions.
     const searchQuery = window.InventorySearch?.query || ''; // Clothing tiles now honor the same pack search as ordinary stacks.
     grid.querySelectorAll('.pack-clothing-tile').forEach((tile) => {
       const matchesSearch = !searchQuery || (window.InventorySearch?.matches?.(tile.dataset.key, { label:tile.title }) ?? (tile.title + ' ' + tile.dataset.key).toLowerCase().includes(searchQuery)); // Uses exactly the ordinary Pack search normalization (including accents).
-      tile.style.display = showClothing && matchesSearch ? '' : 'none';
+      const recentMatch = activeCategory !== 'recent' || window.PackRecent?.has('clothing', tile.dataset.key) === true;
+      tile.style.display = showClothing && recentMatch && matchesSearch ? '' : 'none';
     });
     // decorate() (this function's ultimate caller) reruns on every childList change
     // inside the pane. Unlike classList.toggle(), .remove()/.add() re-serialize and
@@ -573,26 +577,37 @@
   }
 
   function syncPackClothingNests(grid, equipment) {
-    const revision = String(equipment.getPackClothingRevision()); // Rebuild only when the inventory owner rebuilds its clothing source or the grid is replaced.
+    const category = document.querySelector('#mpInventory .inv-cat.active')?.dataset.cat || 'all'; // Recent gets an exact UID-filtered nest list.
+    const recent = category === 'recent'; // Other filters share the full clothing projection.
+    const revision = String(equipment.getPackClothingRevision()) + (recent ? ':recent' : ''); // Rebuild when the source or Recent projection changes.
     const oldRoots = [...grid.querySelectorAll(':scope > .clothing-nest-pack')];
     if (grid.dataset.clothingNestRevision !== revision || (grid.dataset.clothingNestCount !== String(oldRoots.length))) {
       oldRoots.forEach(root => root.remove());
-      const roots = equipment.buildPackClothingNests();
-      const fragment = document.createDocumentFragment();
-      roots.forEach(root => fragment.appendChild(root));
+      const roots = equipment.buildPackClothingNests(recent ? item => window.PackRecent?.has('clothing', item.uid) === true : undefined);
       const firstEmpty = grid.querySelector('.inv-item-box.empty');
-      if (firstEmpty?.parentNode === grid) grid.insertBefore(fragment, firstEmpty);
-      else grid.appendChild(fragment);
+      if (recent) {
+        const rank = root => Math.min(...(root.clothingItemUids || []).map(uid => window.PackRecent.rank('clothing', uid))); // Group by the newest member of that garment nest.
+        const ordinary = [...grid.querySelectorAll(':scope > .inv-item-box[data-key]:not(.pack-clothing-tile)')]; // Already ordered by item acquisition.
+        let index = 0; // Merge the two sorted projections without rebuilding ordinary item tiles.
+        for (const root of roots.sort((a,b) => rank(a) - rank(b))) {
+          while (index < ordinary.length && window.PackRecent.rank('item', ordinary[index].dataset.key) <= rank(root)) index++;
+          grid.insertBefore(root, ordinary[index] || firstEmpty || null);
+        }
+      } else {
+        const fragment = document.createDocumentFragment();
+        roots.forEach(root => fragment.appendChild(root));
+        if (firstEmpty?.parentNode === grid) grid.insertBefore(fragment, firstEmpty);
+        else grid.appendChild(fragment);
+      }
       grid.dataset.clothingNestRevision = revision;
       grid.dataset.clothingNestCount = String(roots.length);
     }
-    const category = document.querySelector('#mpInventory .inv-cat.active')?.dataset.cat || 'all';
     const search = window.InventorySearch?.query || '';
     let occupied = 0;
     for (const root of grid.querySelectorAll(':scope > .clothing-nest-pack')) {
       const matches = !search || (root.clothingSearchLabels || []).some(label =>
         window.InventorySearch?.matches?.(root.dataset.key, { label }) ?? String(label).toLowerCase().includes(search));
-      const visible = (category === 'all' || category === 'clothing') && matches;
+      const visible = (category === 'all' || category === 'clothing' || category === 'equipment' || recent) && matches;
       root.style.display = visible ? '' : 'none';
       if (!visible && root.classList.contains('clothing-nest-open')) equipment.closeClothingNests?.();
       if (visible) occupied++;
@@ -1133,9 +1148,11 @@
       orphanTrinketGroups: document.querySelectorAll('#invEquipSection > .gear-owned-trinkets').length,
       infoHasDescription: !!document.getElementById('iiDesc')?.textContent?.trim(),
       lastControllerPackPreview, // Reports the most recently highlighted Pack stack/clothing for in-game diagnostics.
+      recentPack: window.PackRecent?.snapshot?.() || [], // In-menu diagnostic for acquisition ordering and persistence.
+      latestChange: 'All Pack filters visible; Equipment and Recent near the front.',
       categoryScroll: (() => {
         const strip = document.querySelector('#mpInventory .inv-cats'); // Used by the existing in-game Inventory debug snapshot to diagnose hidden category tabs.
-        return strip ? { left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth) } : null;
+        return strip ? { left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length } : null;
       })(),
       selectedToolMasteryBar: masteryPanel && !masteryPanel.hidden ? masteryPanel.dataset.toolKey || true : false,
       masteryDataAccess: {

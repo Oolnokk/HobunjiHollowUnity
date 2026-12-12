@@ -38,6 +38,9 @@ const itemDefs = { // Representative existing and future item families exercise 
   nonReagentPotion: { cat: 'processed', tags: ['Alchemy'] },
   animalBaby: { cat: 'material', tags: [] },
   cookedMeal: { cat: 'food', tags: ['Cooked Food'] },
+  trinket: { cat: 'trinket', tags: ['Trinket'] },
+  rangedWeapon: { cat: 'tool', tags: ['Ranged Weapon'] },
+  meleeWeapon: { cat: 'tool', tags: ['Weapon'] },
 };
 const classifierSource = between(gameSource, '      function matchesPackCategory(cat, key) {', '      function getInventoryStackKeys(cat = \'all\') {'); // Uses actual shipping/pack classification helper.
 const matches = vm.runInNewContext(classifierSource + '\n matchesPackCategory', { ITEM_DEFS: itemDefs }); // Test the real function against an intentionally small catalog.
@@ -48,6 +51,7 @@ for (const [category, key, expected] of [
   ['food', 'bread', true], ['food', 'meat', true], ['processed', 'bread', true],
   ['material', 'fish', true], ['seed', 'seeds', true], ['livestock', 'crate', true],
   ['tool', 'pick', true], ['tool', 'lyre', true], ['plans', 'scroll', true],
+  ['equipment', 'trinket', true], ['equipment', 'rangedWeapon', true], ['equipment', 'meleeWeapon', true], ['equipment', 'log', false],
   ['plans', 'deed', true], ['dye', 'dye', true], ['other', 'unknown', true],
   ['other', 'log', false], ['clothing', 'fish', false],
   ['other', 'taggedOther', false], ['food', 'taggedOther', true],
@@ -253,7 +257,8 @@ assert.equal(stablePageClicks, 4);
 
 
 const categories = [...htmlSource.matchAll(/class="inv-cat(?: active)?" data-cat="([^"]+)"/g)].map(match => match[1]); // Matches the real Pack filter bar, not the shipping filters.
-assert.equal(new Set(categories).size, 16, 'Sixteen distinct Pack filters are present');
+assert.equal(new Set(categories).size, 18, 'Eighteen distinct Pack filters are present');
+assert.deepEqual(categories.slice(0, 3), ['all', 'equipment', 'recent'], 'Equipment and Recent are easy to find');
 assert.equal(categories[0], 'all', 'All remains the default and first choice');
 for (const category of ['food', 'fish', 'ore', 'reagent', 'livestock', 'tool', 'clothing', 'plans', 'dye', 'other']) {
   assert(categories.includes(category), `Pack filter ${category} is reachable`);
@@ -322,6 +327,16 @@ syncClothingTiles();
 clothingGrid.tiles[0].click();
 assert.equal(sourceButtons[0].clicks, 1, 'Tile invokes the current clothing action after rerender');
 assert.equal(originalButton.clicks, 0, 'Tile does not invoke stale clothing actions');
+activeCategory = 'equipment';
+syncClothingTiles();
+assert.equal(clothingGrid.tiles[0].style.display, '', 'Equipment includes Pack clothing');
+activeCategory = 'recent';
+clothingWindow.PackRecent = { has: (kind, key) => kind === 'clothing' && key === 'jacket-1' };
+syncClothingTiles();
+assert.equal(clothingGrid.tiles[0].style.display, '', 'Recent includes the acquired garment');
+clothingWindow.PackRecent.has = () => false;
+syncClothingTiles();
+assert.equal(clothingGrid.tiles[0].style.display, 'none', 'Recent excludes older garments');
 activeCategory = 'other';
 syncClothingTiles();
 assert.equal(clothingGrid.tiles[0].style.display, 'none', 'Other does not show clothing');

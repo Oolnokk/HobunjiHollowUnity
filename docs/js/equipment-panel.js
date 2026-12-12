@@ -221,7 +221,7 @@
     inventoryUiLoadStarted = true;
     // Versioned source is loaded here so Pack presentation can be decoupled without editing game.js or index.html.
     const script = document.createElement('script');
-    script.src = 'js/inventory-ui.js?v=20261211compactPackAudit2';
+    script.src = 'js/inventory-ui.js?v=20261212packRecentTabs1';
     script.async = false;
     script.onload = () => window.InventoryUI?.init?.(inventoryUiDeps());
     script.onerror = () => {
@@ -585,6 +585,7 @@
         }, gear));
         for (const item of group.patterned.slice().reverse()) body.appendChild(renderLeaf(item));
       }, gear);
+      root.clothingItemUids = group.items.map(item => item.uid); // Recent merges garment nests with the ordinary stack order.
       root.clothingSearchLabels = [group.label, ...group.items.map(item => item.label || group.label)]; // Used by Pack search without expanding every nest.
       return root;
     });
@@ -1939,7 +1940,10 @@
     transferPackClothingToNpcWardrobe,
     getPackClothingRevision: () => packClothingRevision,
     closeClothingNests, // The visible Pack filter closes any expanded path that becomes hidden.
-    buildPackClothingNests: () => buildClothingNameNests(deps?.getPackClothing?.() || [], 'pack', renderPackClothingLeaf),
+    buildPackClothingNests: filter => {
+      const items = deps?.getPackClothing?.() || []; // Only the requested view is filtered; ownership remains unchanged.
+      return buildClothingNameNests(typeof filter === 'function' ? items.filter(filter) : items, 'pack', renderPackClothingLeaf);
+    },
     previewPackClothingItem: (uid, individual = false) => selectPackClothingItem(uid, true, individual), // Clothing detail-only path used by controller focus.
     buildEquipmentSlots,
     getClothingStackDebug: () => { // Compact diagnostic usable on mobile without developer tools.

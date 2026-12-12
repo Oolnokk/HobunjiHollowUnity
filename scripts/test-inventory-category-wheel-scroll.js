@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'inventory-ui.js'), 'utf8');
-assert(source.includes('scrollbar-width:thin') && !source.includes('.inv-cats::-webkit-scrollbar { display:none; }'), 'inventory categories expose a thin scrollbar rather than hiding it');
+assert(source.includes('grid-template-columns:repeat(var(--pack-cat-columns),minmax(0,1fr))'), 'Pack categories use an all-visible grid');
 const listeners = []; // Records registered wheel listeners so repeated InventoryUI init-style registration can be checked.
 const strip = {
   scrollLeft: 0, clientWidth: 220, scrollWidth: 980, // Simulates a visible category row wider than the Pack filter viewport.

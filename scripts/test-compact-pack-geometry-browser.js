@@ -63,7 +63,10 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         const grid = document.querySelector('#invGrid');
         const area = document.querySelector('#invGridArea');
         const rect = node => { const r=node.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}; };
-        return {menu:rect(document.querySelector('#menuPanel')), backdrop:rect(document.querySelector('#menuBackdrop')),
+        const categories = document.querySelector('.inv-cats'); // Actual filter grid, with every category in the DOM.
+        return {categories:rect(categories), categoryScrollWidth:categories.scrollWidth, categoryClientWidth:categories.clientWidth,
+          tabs:[...categories.children].map(rect), search:rect(document.querySelector('#invSearch')),
+          menu:rect(document.querySelector('#menuPanel')), backdrop:rect(document.querySelector('#menuBackdrop')),
           pane:rect(document.querySelector('#mpInventory')), info:rect(document.querySelector('#invInfo')), area:rect(area),
           columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
           scrollHeight:area.scrollHeight, clientHeight:area.clientHeight, gridWidth:grid.scrollWidth, gridClient:grid.clientWidth,
@@ -75,6 +78,12 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
       const validate = v => {
         close(v.pane.right,v.info.right,'Item detail stays inside the actual pane');
         assert(v.area.right <= v.info.left, 'Pack and detail do not overlap');
+        assert.equal(v.tabs.length,18,'All categories remain in the navigation order');
+        assert(v.categoryScrollWidth <= v.categoryClientWidth + 1,'Category grid has no horizontal scroll');
+        for (const tab of v.tabs) {
+          assert(tab.width > 0 && tab.height > 0 && tab.left >= v.categories.left - 1 && tab.right <= v.categories.right + 1 && tab.bottom <= v.categories.bottom + 1, 'Every tab fits inside the visible category grid');
+        }
+        assert(v.categories.bottom <= v.search.top + 1 && v.search.bottom <= v.area.top + 1,'Categories, search and item grid do not overlap');
         assert(v.area.bottom <= v.pane.bottom + 1.1, 'Scrollable Pack ends inside the pane');
         assert(v.clientHeight > 0 && v.scrollHeight > v.clientHeight, 'Populated Pack can scroll');
         assert(v.gridWidth <= v.gridClient + 1, 'Grid has no horizontal overflow');

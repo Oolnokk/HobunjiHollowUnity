@@ -531,7 +531,7 @@
       if ((w.farmhands || []).some(f => !validId(f.characterId) || !optionalObject(f.permissions))) return 'Invalid farmhand grant';
       if ((w.livestock || []).some(a => !textField(a.kind) || !textField(a.name) || !optionalObject(a.genotype))) return 'Invalid livestock record';
       if (Object.entries(w.members || {}).some(([id,m]) => !validId(id) || !record(m)
-        || validateFields(m, ['packClothing','alchemyKnownRecipes','alchemyActiveEffects','knownFurnitureBlueprints'], optionalArray))) return 'Invalid world membership';
+        || validateFields(m, ['packClothing','packRecent','alchemyKnownRecipes','alchemyActiveEffects','knownFurnitureBlueprints'], optionalArray))) return 'Invalid world membership';
       try {
         const layout = readLayout(w.id);
         if (layout != null) { const value = JSON.parse(layout); if (!value || typeof value !== 'object') return 'Invalid farm layout'; }
@@ -720,6 +720,7 @@
       skillExperience:  {},           // Cumulative XP for this world member only.
       nonGearInventory: {},           // general resource inventory (seeds/crops/gold/etc.)
       packClothing:     [],           // unequipped clothing sitting in this world's pack
+      packRecent:       [],           // recently acquired Pack identities, scoped to this member
       npcRelationships: {},           // { [npcId]: { favor, memory: [{event, day, ts}] } }
       questProgress:    {},           // { [questId]: { status, progress, completedAt } }
       alcoholBottleSwigs: {},         // { [itemKey]: remainingSwigs } for the currently open bottle in each stack
@@ -1630,6 +1631,7 @@
       farmhandPermissions: getFarmhandPermissions(world, char.id),
       nonGearInventory:  { ...(memberState.nonGearInventory || {}) },
       packClothing:      [...(memberState.packClothing || [])],
+      packRecent:        [...(memberState.packRecent || [])],
       npcRelationships:  { ...(memberState.npcRelationships || {}) },
       npcFavorRescaleApplied: !!memberState.npcFavorRescaleApplied,
       questProgress:     { ...(memberState.questProgress || {}) },
@@ -2021,6 +2023,7 @@
       playerData.activeShoulderPetId = newChar.activeShoulderPetId;
       playerData.nonGearInventory = { ...memberState.nonGearInventory };
       playerData.packClothing   = [...memberState.packClothing];
+      playerData.packRecent     = [...(memberState.packRecent || [])];
       playerData.npcRelationships = { ...memberState.npcRelationships };
       playerData.npcFavorRescaleApplied = !!memberState.npcFavorRescaleApplied;
       playerData.questProgress  = { ...memberState.questProgress };
