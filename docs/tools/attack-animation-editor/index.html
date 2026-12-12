@@ -146,7 +146,7 @@ canvas{display:block;width:100%;height:100%}
         </select>
       </div>
     </div>
-    <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto">Head relative</label>
+    <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
@@ -1625,7 +1625,12 @@ function syncPosePanelFromState(phase = editPhase) {
   if (phase !== editPhase || !$('activePosePanel')) return;
   for (const f of poseFieldDefs(editPhase)) {
     const v = f.key === 'bodySink' ? sinkPctForPhase(editPhase) : safeNum(anim.poses[editPhase][f.key], ['scale', 'flailLengthScale'].includes(f.key) ? 1 : 0); // An unauthored sink shows the value it inherits.
-    $(`pose_${f.key}`).value = v;
+    const slider = $(`pose_${f.key}`); // Converted coordinates may exceed the default authoring slider bounds.
+    if (['x', 'y', 'z', 'scale'].includes(f.key)) {
+      slider.min = Math.min(f.min, Math.floor(v / f.step) * f.step);
+      slider.max = Math.max(f.max, Math.ceil(v / f.step) * f.step);
+    }
+    slider.value = v;
     $(`pose_${f.key}_val`).textContent = f.angle ? `${v.toFixed(0)}°` : f.percent ? `${v.toFixed(1)}%` : v.toFixed(2);
   }
   const freeHand = anim.poses[editPhase].rightHand || {};
@@ -1745,14 +1750,18 @@ $('headRelative').onchange = () => convertHeadRelative($('headRelative').checked
 function convertHeadRelative(next) {
   const previous = anim.headRelative === true;
   if (next === previous) return;
+  if (!avatarModel || !toolPlaneMesh || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging ||
+      currentSpeciesId !== $('avatarSpecies').value || currentGender !== $('avatarGender').value || currentToolKey !== $('toolSpriteSelect').value) {
+    $('headRelative').checked = previous;
+    logDebug('Head relative conversion cancelled: preview loading, calibration, capture or gizmo drag active.');
+    return;
+  }
   const original = anim.poses; // Rollback source if a conversion fails.
   const savedT = previewT, savedPlaying = playing; // Restore the current timeline and playback state.
   const phases = ['neutral', 'windup', 'strike'];
   const samples = {}; // World transforms of the original authored endpoints.
   const scratchHolder = new THREE.Object3D(); // Unparented scratch for the hand inverse.
   try {
-    if (!avatarModel || !toolPlaneMesh || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging) throw Error('Avatar/weapon not ready or calibration/gizmo active.');
-    if (currentSpeciesId !== $('avatarSpecies').value || currentGender !== $('avatarGender').value || currentToolKey !== $('toolSpriteSelect').value) throw Error('Preview is still loading.');
     for (const phase of phases) {
       previewT = phasePreviewT(phase);
       applyPoseToRig(original[phase]);
@@ -1761,8 +1770,6 @@ function convertHeadRelative(next) {
       samples[phase] = {
         position: toolHolder.getWorldPosition(new THREE.Vector3()),
         quaternion: toolHolder.getWorldQuaternion(new THREE.Quaternion()),
-        scale: toolHolder.getWorldScale(new THREE.Vector3()).x,
-        headScale: editorHeadFrame.scale,
       };
     }
     // A single neutral scale sizes the entire animation. Match the currently
@@ -1796,7 +1803,19 @@ function convertHeadRelative(next) {
     converted.neutral.scale = nextScale;
     anim.poses = converted;
     anim.headRelative = next;
-    logDebug('Animation origin: ' + (next ? 'head' : 'hand') + ' · converted all 3 keyframes, scale ' + nextScale.toFixed(4));
+    // Verify the converted endpoints through the real forward preview, including
+    // any optional ground-fit or upright constraints which may override the pose.
+    let maxPositionError = 0, maxRotationError = 0;
+    const checkPosition = new THREE.Vector3(), checkQuaternion = new THREE.Quaternion();
+    for (const phase of phases) {
+      previewT = phasePreviewT(phase);
+      applyPoseToRig(converted[phase]);
+      toolHolder.updateWorldMatrix(true, false);
+      maxPositionError = Math.max(maxPositionError, toolHolder.getWorldPosition(checkPosition).distanceTo(samples[phase].position));
+      maxRotationError = Math.max(maxRotationError, THREE.MathUtils.radToDeg(toolHolder.getWorldQuaternion(checkQuaternion).angleTo(samples[phase].quaternion)));
+    }
+    logDebug('Animation origin: ' + (next ? 'head' : 'hand') + ' · converted all 3 keyframes, scale ' + nextScale.toFixed(4) + ' · max world drift ' + maxPositionError.toFixed(5) + ' / ' + maxRotationError.toFixed(3) + '°');
+    if (maxPositionError > .001 || maxRotationError > .1) logDebug('Reference switch: an active weapon constraint changed the resulting transform. Check the ground-fit/upright settings.');
   } catch (error) {
     anim.poses = original;
     anim.headRelative = previous;
