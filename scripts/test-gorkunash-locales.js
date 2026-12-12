@@ -7,7 +7,7 @@ const town = JSON.parse(fs.readFileSync('docs/config/maps/hobunji_hollow_town.ma
 const W = {}; // Shared browser-style global used by the actual production scripts.
 const context = vm.createContext({window:W,performance:{now:()=>realMs},document:{hidden:false},console}); // Isolated runtime for all modules.
 const load = id => vm.runInContext(fs.readFileSync('docs/js/'+id+'.js','utf8'),context,{filename:id}); // Execute actual shipped code.
-let civilDay = 120, hour=16, realMs=1000, persisted=0; // Independent civil time and real duration clocks.
+let civilYear=1156, civilDay = 120, hour=16, realMs=1000, persisted=0; // Independent civil time and real duration clocks.
 const favors = new Map([['foroji_funji',120],['kaboku_kunji',80],['sloomi',120],['friend',80]]); // Heart-sized Favor test values.
 const awarded = []; // Tracks real potluck gifts and Festival Fun rollover.
 const residents = [
@@ -20,7 +20,7 @@ const walkers = residents.map(rec=>({rec,area:'town',state:'idle',root:{position
 load('festival-calendar');load('map-layout-system'); // Load before injecting CalendarSystem, avoiding wrapping an incomplete stub.
 W.CalendarSystem={
  isInitialized:()=>true,monthNumber:()=>Math.floor((civilDay-1)/28)+1,dayOfMonth:()=>((civilDay-1)%28)+1,
- aotYearNumber:()=>1156,getHour:()=>hour,currentWeekdayName:()=> 'Anan'
+ aotYearNumber:()=>civilYear,getHour:()=>hour,currentWeekdayName:()=> 'Anan'
 }; // Same public civil-day contract used by production.
 W.HobunjiCookingData={
  recipes:[{id:'stew',name:'Stew',baseOutputName:'Stew',slots:[{accepts:['vegetable']},{accepts:['meat']}]}],
@@ -382,4 +382,44 @@ W.DialogueContent.adjustNpcFavor = favorAdjust;
 realMs += 1100; api.update();
 assert.equal(api.serialize().potluckContests[claimOnlyEvent].favorAwarded,true,'recovered new entry gets judged after services become ready');
 assert(awarded.filter(entry => entry.reason === 'festival_potluck_win').length > earlierWins,'recovered champion receives Favor once NPCs and dialogue services load');
+// Move the real festival definition across New Year and test the full annual entry/settlement path.
+const gorkunash=W.FestivalCalendar.get('gorkunash');
+const oldDate={month:gorkunash.month,day:gorkunash.day};
+gorkunash.month=12;gorkunash.day=26;
+civilYear=1157;civilDay=334;hour=17;
+api.restore({});
+inventory.meal=1;itemDefs.meal.festivalContestScore=999999;
+const movedPot=aimSurface('meal');
+assert.equal(movedPot.provider.onAction('obj_contribute_meal',movedPot).ok,true,'moved festival accepts a meal on the actual opening day');
+const movedEvent='1157:gorkunash';
+assert.equal(api.contestStandings().day,1);
+assert.equal(api.serialize().potluckContests[movedEvent].endDay,1158*336+4);
+civilYear=1158;civilDay=1;
+assert.equal(api.contestStandings().day,4,'new year continues the same seven-day roster');
+assert.equal(api.claimed('potluck'),true,'New Year cannot reset the contribution claim');
+assert.equal(movedPot.provider.onAction('obj_contribute_meal',movedPot).ok,false,'cannot donate twice across New Year');
+civilDay=4;realMs+=1000;api.update();
+assert.equal(api.serialize().potluckContests[movedEvent].favorAwarded,false,'last festival day still cannot pay championship Favor');
+civilDay=5;
+const beforeInterruption=awarded.filter(entry=>entry.reason==='festival_potluck_win').length;
+let firstPaid=null, shouldInterrupt=true;
+W.DialogueContent.adjustNpcFavor=(id,amount,reason)=>{
+  if(reason==='festival_potluck_win'&&firstPaid&&shouldInterrupt){shouldInterrupt=false;throw new Error('simulated interruption before mutation');}
+  if(reason==='festival_potluck_win'&&!firstPaid)firstPaid=id;
+  return favorAdjust(id,amount,reason);
+};
+realMs+=1000;api.update();
+const interrupted=api.serialize();
+assert.equal(interrupted.potluckContests[movedEvent].favorAwarded,false,'interrupted payout remains pending');
+assert.equal(interrupted.potluckContests[movedEvent].favorPaid.length,1,'one successful recipient is recorded');
+delete interrupted.potluckContests[movedEvent]; // Exercise recovery from the separate archive too.
+api.restore(interrupted);
+W.DialogueContent.adjustNpcFavor=favorAdjust;
+realMs+=1000;api.update();
+const completed=api.serialize().potluckContests[movedEvent];
+assert.equal(completed.favorAwarded,true,'interrupted payout resumes after reload');
+const resumedGrants=awarded.filter(entry=>entry.reason==='festival_potluck_win').slice(beforeInterruption);
+assert.equal(resumedGrants.length,completed.favorRecipients.length,'every recipient receives one payout');
+assert.equal(new Set(resumedGrants.map(entry=>entry.id)).size,resumedGrants.length,'no recipient receives a duplicate after recovery');
+Object.assign(gorkunash,oldDate);
 console.log('Gorkunash locale placement, schedule shifts, seven-pot contest food, potluck, save, and heart conversion passed.');
