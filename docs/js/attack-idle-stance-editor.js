@@ -192,7 +192,7 @@
       </div>`).join('');
 
     fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow"><input id="idle_worldUpright" type="checkbox" style="width:auto">World-up rotation (held sprite points vertically)</label>');
-    fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow" id="idle_shoulderRestedRow"><input id="idle_shoulderRested" type="checkbox" style="width:auto">Shoulder rested (baked head clearance)</label>');
+    fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow" id="idle_shoulderRestedRow"><input id="idle_shoulderRested" type="checkbox" style="width:auto">Shoulder rested (haft pitch limit)</label>');
     const shoulderCheckbox = $('idle_shoulderRested'); // Heavy stance metadata, not an animation channel.
     const uprightCheckbox = $('idle_worldUpright'); // Authorable world-space pose mode, persisted by normalizePose.
 
