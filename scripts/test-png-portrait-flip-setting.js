@@ -130,6 +130,24 @@ assert.equal(rearLayer.sx, -2.49);
 assert.match(portraitSource, /renderBehindView \? _behindPortraitXform\(headPreset\) : headPreset/);
 assert.equal((portraitSource.match(/_behindPortraitXform\(getPortraitXformPreset\('B'\)\)/g) || []).length, 2, 'rear skull and anatomical overlays share the same transform');
 
+
+// Asymmetric authored/breathing deformations need the same reflection,
+// including the triangle diagonal, not just a negated sprite offset.
+const warpTriangles = [];
+const warp = new Function('_drawPortraitLayerTriangle',
+  extractFunctionRange(portraitSource, 'function _drawPortraitLayerWarped(', '// Memoised neutral grid cache') +
+  '\nreturn _drawPortraitLayerWarped;'
+)((_ctx, _img, _x, _y, _w, _h, ...points) => warpTriangles.push(points));
+const neutralGrid = [[0,0],[1,0],[0,1],[1,1]];
+const deformedGrid = [[.1,.05],[.95,-.07],[-.03,.94],[1.12,1.03]];
+warp(null,null,20,30,120,80,neutralGrid,deformedGrid,2,2,false);
+warp(null,null,60,30,120,80,neutralGrid,deformedGrid,2,2,true);
+assert.equal(warpTriangles.length,4);
+for (let i=0;i<2;i++) for (let j=0;j<6;j++) {
+  assert(Math.abs(warpTriangles[i][j][0] + warpTriangles[i+2][j][0] - 200) < 1e-9);
+  assert.equal(warpTriangles[i][j][1],warpTriangles[i+2][j][1]);
+}
+
 // The shared skinned back face and a 180-degree rotated rigid back face sample
 // the same canonical pixels in world space under either global portrait setting.
 const reverseU = legacySandbox.window.PNGPlaneAvatar.reversePortraitGeometryU;
