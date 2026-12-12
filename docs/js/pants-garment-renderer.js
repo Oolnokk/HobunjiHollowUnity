@@ -1019,7 +1019,7 @@
     // portrait's lower edge (no seam, no separate plane), and everything at or below the posterior, where the curve is pinned to the root, is
     // unchanged. The overlay mask that keeps arm/overwear art in front of the pants lives in portrait space, so the shader samples it at the
     // vertex's un-displaced position (pantsSpineShift) to stay lined up with the portrait art, which has moved the same way.
-    const neckPortraitRoot = global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(handle.model); // Current live portrait, if this garment has a humanoid skin.
+    let neckPortraitRoot = global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(handle.model); // Current live portrait, if this garment has a humanoid skin.
     const neckCache = { mesh: null, geometry: null, weightVersion: -1, baseVersion: -1, entries: [], last: null, applied: false }; // Recompile only on a rest fit or actual portrait-weight change.
     let neckScratch = null; // Lazily allocated only for garments whose waist has nonzero neck influence.
     let spineBaseShift = null; // Unturned spine displacement, retained independently of the combined shader attribute.
@@ -1051,22 +1051,27 @@
       handle.spineShift = spineBaseShift = shifts;
     };
 
+    const restoreNeckShift = () => {
+      if (!neckCache.applied) return false;
+      const attr = handle.geometry.getAttribute('pantsSpineShift');
+      if (spineBaseShift) attr.array.set(spineBaseShift); else attr.array.fill(0);
+      attr.needsUpdate = true; handle.spineShift = spineBaseShift;
+      neckCache.applied = false; neckCache.last = null;
+      return true;
+    };
     const updateNeckShift = () => {
+      if (!neckPortraitRoot) return restoreNeckShift();
+      if (neckPortraitRoot !== handle.model && !neckPortraitRoot.parent) {
+        neckPortraitRoot = global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(handle.model); // Only revisit the hierarchy if the cached portrait detached.
+      }
       const rig = neckPortraitRoot?.userData?.neckRig, mesh = rig?.skinnedPlane, neck = rig?.neckJoint;
       const geo = mesh?.geometry, sample = global.PNGPlaneAvatar?.compilePortraitNeckTurnSample;
-      if (!sample || !geo || !neck?.parent || !mesh.skeleton?.boneInverses) return false;
+      if (!sample || !geo || !neck?.parent || !mesh.skeleton?.boneInverses) return restoreNeckShift();
       const attr = handle.geometry.getAttribute('pantsSpineShift');
-      const restore = () => {
-        if (!neckCache.applied) return false;
-        if (spineBaseShift) attr.array.set(spineBaseShift); else attr.array.fill(0);
-        attr.needsUpdate = true; handle.spineShift = spineBaseShift;
-        neckCache.applied = false; neckCache.last = null;
-        return true;
-      };
       let changed = false;
       const version = geo.getAttribute('skinWeight')?.version ?? 0;
       if (neckCache.mesh !== mesh || neckCache.geometry !== geo || neckCache.weightVersion !== version || neckCache.baseVersion !== handle.baseVersion) {
-        changed = restore();
+        changed = restoreNeckShift();
         Object.assign(neckCache, { mesh, geometry: geo, weightVersion: version, baseVersion: handle.baseVersion, last: null });
         handle.model.updateWorldMatrix?.(true, false);
         mesh.updateWorldMatrix?.(true, false);
@@ -1082,13 +1087,14 @@
           for (let k = 0; k < 8; k++) samples.push(weighted[k] * fade);
         }
         neckCache.entries = indices;
+        handle.neckTurnSampleCount = indices.length; // Mobile diagnostic, updated only when the weight recipe changes.
         neckCache.samples = new Float64Array(samples);
       }
       // Most native waists are below the neck band. No per-frame vertex work,
       // skeleton traversal, buffer upload or new matrix scratch for those.
       if (!neckCache.entries.length) return changed;
       const q = neck.quaternion;
-      if (Math.hypot(q.x, q.y, q.z) < 1e-8) return restore() || changed;
+      if (Math.hypot(q.x, q.y, q.z) < 1e-8) return restoreNeckShift() || changed;
       neckScratch ||= {
         modelInverse: new THREE.Matrix4(), neutral: new THREE.Matrix4(), correction: new THREE.Matrix4(),
         toModel: new THREE.Matrix4(), bone: new THREE.Matrix4(), posed: new THREE.Matrix4(), unturned: new THREE.Matrix4(),
@@ -1576,6 +1582,6 @@
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.() })), lastChange: 'Authored waistbands retain width and centre; torso alpha fitting is reserved for missing profiles. Cuffs still fit the feet.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0 })), lastChange: 'Authored waistbands retain width and centre; torso alpha fitting is reserved for missing profiles. Cuffs still fit the feet; waistband follows portrait neck rotation.' }),
   });
 })(window);

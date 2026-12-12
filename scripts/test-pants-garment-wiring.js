@@ -389,6 +389,8 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
 }
 
 // Both pants skin paths consume the same additive portrait shift, and a neck-only update invalidates a still garment.
+{
+const source = fs.readFileSync('docs/js/pants-garment-renderer.js', 'utf8');
 assert.match(source, /if \(updateNeckShift\(\)\) handle\.dirty = true/);
 assert.match(source, /compilePortraitNeckTurnSample/);
 assert.match(source, /weightedNeckDelta\(neckCache\.samples/);
@@ -399,4 +401,5 @@ assert.match(source, /weightedNeckDelta\(neckCache\.samples/);
   const matrices=new Float64Array(32); matrices[12]=2; matrices[16+12]=4;
   assert.ok(Math.abs(delta(sample,0,matrices,0)-1.6)<1e-10,'both rotation-owned bones contribute their weighted translation');
   assert.equal(delta(sample,0,matrices,1),0,'unmodified axes remain unchanged');
+}
 }
