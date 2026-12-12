@@ -728,7 +728,160 @@
     return out;
   }
 
+  // Shoulder-rested idle: bake a one-sided clearance blend space from the
+  // authored holder and the species' head bounds. Like shoulder pets, the
+  // head and body are separate frames; unlike a fixed body/neck midpoint,
+  // a clear head angle contributes exactly zero movement.
+  const shoulderRestCache = new WeakMap(); // One cached blend space per live holder.
+  const SHOULDER_STEP = Math.PI / 12; // 15° grid, periodic yaw and bounded pitch.
+  const SHOULDER_YAW_COUNT = 24, SHOULDER_PITCH_COUNT = 13;
+  const shoulderRestStats = { bakes: 0, samples: 0, lastOffset: 0, lastReason: 'off' };
+
+  // Clip a convex weapon silhouette to the head's Y/Z slabs. Only the
+  // remaining polygon can intersect the head when sliding laterally.
+  function shoulderClip(poly, axis, limit, sign) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const da = (a[axis] - limit) * sign, db = (b[axis] - limit) * sign;
+      if (da >= 0) out.push(a);
+      if ((da >= 0) !== (db >= 0)) {
+        const t = da / (da - db);
+        out.push({ x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*t, z: a.z + (b.z-a.z)*t });
+      }
+    }
+    return out;
+  }
+  function shoulderClearance(polygons, bounds, side, margin) {
+    let offset = 0;
+    for (const polygon of polygons) {
+      let p = shoulderClip(polygon, 'y', bounds.min.y-margin, 1);
+      p = shoulderClip(p, 'y', bounds.max.y+margin, -1);
+      p = shoulderClip(p, 'z', bounds.min.z-margin, 1);
+      p = shoulderClip(p, 'z', bounds.max.z+margin, -1);
+      if (!p.length) continue;
+      let near = Infinity, far = -Infinity;
+      for (const v of p) { near = Math.min(near, v.x*side); far = Math.max(far, v.x*side); }
+      const headNear = Math.min(bounds.min.x*side,bounds.max.x*side)-margin;
+      const headFar = Math.max(bounds.min.x*side,bounds.max.x*side)+margin;
+      if (far < headNear || near >= headFar) continue; // No contact, especially when the head turns away.
+      offset = Math.max(offset, headFar-near);
+    }
+    return offset;
+  }
+  function sampleShoulderGrid(grid, yaw, pitch) {
+    const u = ((yaw / SHOULDER_STEP + 12) % SHOULDER_YAW_COUNT + SHOULDER_YAW_COUNT) % SHOULDER_YAW_COUNT;
+    const v = Math.max(0, Math.min(SHOULDER_PITCH_COUNT-1, pitch / SHOULDER_STEP + 6));
+    const x = Math.floor(u), y = Math.floor(v), nx = (x+1)%SHOULDER_YAW_COUNT, ny = Math.min(y+1, SHOULDER_PITCH_COUNT-1);
+    const a = u-x, b = v-y, i = y*SHOULDER_YAW_COUNT, j = ny*SHOULDER_YAW_COUNT;
+    return (grid[i+x]*(1-a)+grid[i+nx]*a)*(1-b)+(grid[j+x]*(1-a)+grid[j+nx]*a)*b;
+  }
+  function bakeShoulderGrid(THREE, headPoints, parentToBody, neckPosition, polygons, side, margin) {
+    const grid = new Float32Array(SHOULDER_YAW_COUNT*SHOULDER_PITCH_COUNT);
+    const q = new THREE.Quaternion(), e = new THREE.Euler(), point = new THREE.Vector3();
+    const bounds = new THREE.Box3(); // Scratch used only during the bake.
+    for (let y=0;y<SHOULDER_PITCH_COUNT;y++) for (let x=0;x<SHOULDER_YAW_COUNT;x++) {
+      q.setFromEuler(e.set((y-6)*SHOULDER_STEP,(x-12)*SHOULDER_STEP,0,'YXZ'));
+      bounds.makeEmpty();
+      for (const p of headPoints) bounds.expandByPoint(point.copy(p).applyQuaternion(q).add(neckPosition).applyMatrix4(parentToBody));
+      grid[y*SHOULDER_YAW_COUNT+x] = shoulderClearance(polygons,bounds,side,margin);
+    }
+    return grid;
+  }
+  function bakeShoulderRest(THREE, holder, mesh, avatar, body, neck, pose, sideHint) {
+    const rig = avatar.userData.neckRig, b = rig.headBoundsPx;
+    const resolve = window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition;
+    const plane = mesh.userData?.toolPlane;
+    if (!b || !resolve || !plane?.geometry || !neck.parent) return null;
+    const bodyInverse = new THREE.Matrix4(), parentToBody = new THREE.Matrix4();
+    body.updateWorldMatrix(true,false);
+    bodyInverse.copy(body.matrixWorld).invert();
+    const saved = neck.quaternion.clone(), headPoints = [];
+    // Read the real neutral skinned head once, then restore the live joint.
+    try {
+      neck.quaternion.identity();
+      neck.updateWorldMatrix(true,true);
+      for (const x of [b.left,b.right]) for (const y of [b.top,b.bottom]) {
+        const p = resolve(avatar,{x,y},new THREE.Vector3());
+        if (!p) return null;
+        headPoints.push(neck.worldToLocal(p));
+      }
+      neck.parent.updateWorldMatrix(true,false);
+      parentToBody.multiplyMatrices(bodyInverse,neck.parent.matrixWorld);
+    } finally {
+      neck.quaternion.copy(saved);
+      neck.updateWorldMatrix(true,true);
+      avatar.updateMatrixWorld(true);
+    }
+    const width = Math.max(...headPoints.map(p=>p.x))-Math.min(...headPoints.map(p=>p.x));
+    if (!(width>0)) return null;
+    const depth = width*.12; // Thin but nonzero portrait-head proxy.
+    const corners = headPoints.flatMap(p=>[p.clone().add(new THREE.Vector3(0,0,-depth)),p.clone().add(new THREE.Vector3(0,0,depth))]);
+    holder.updateWorldMatrix(true,false);
+    mesh.updateWorldMatrix(true,true);
+    const polygons = [];
+    const matrix = new THREE.Matrix4(); // Reused for each rigid authored weapon layer.
+    mesh.traverse(node=>{
+      if (!node.isMesh || !node.geometry || node.visible===false || node.userData?.hobunjiDualWieldDuplicate || node.userData?.hobunjiDualWieldRoot || node.material?.visible===false) return;
+      for(let p=node.parent;p&&p!==mesh;p=p.parent) if(p.visible===false || p.userData?.hobunjiDualWieldRoot) return;
+      const geometry = window.HeldGroundPose?.originalGeometryFor?.(node.geometry) || node.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox?.();
+      const box = geometry.boundingBox;
+      if (!box || box.isEmpty()) return;
+      const alpha = window.HeldGroundPose?.autoContact?.(node.material?.map?.image,box,[]);
+      const outline = alpha?.length>=3 ? alpha : [{x:box.min.x,z:-box.max.y},{x:box.max.x,z:-box.max.y},{x:box.max.x,z:-box.min.y},{x:box.min.x,z:-box.min.y}];
+      matrix.multiplyMatrices(bodyInverse,node.matrixWorld);
+      polygons.push(outline.map(p=>new THREE.Vector3(p.x,-p.z,0).applyMatrix4(matrix)));
+    });
+    if (!polygons.length) return null;
+    const neckCenter = new THREE.Vector3().copy(neck.position).applyMatrix4(parentToBody);
+    const holderCenter = holder.getWorldPosition(new THREE.Vector3()).applyMatrix4(bodyInverse);
+    const side = Math.sign(sideHint || holderCenter.x-neckCenter.x) || -1;
+    // The margin covers the thin sprite volume and softens the grid's
+    // interpolation between sampled angles; it is not a per-frame collision test.
+    const margin = width*.08;
+    const grid = bakeShoulderGrid(THREE,corners,parentToBody,neck.position,polygons,side,margin);
+    shoulderRestStats.bakes++;
+    return { grid, side, euler:new THREE.Euler(), delta:new THREE.Vector3(), parentInverse:new THREE.Matrix4(), basis:new THREE.Matrix4() };
+  }
+  function applyShoulderRest(THREE, holder, mesh, avatar, body, pose, sideHint=0) {
+    const neck = avatar?.userData?.neckRig?.neckJoint;
+    if (!pose?.shoulderRested || !neck || !body || !mesh?.userData?.toolPlane || !holder?.parent) return false;
+    const plane = mesh.userData.toolPlane;
+    let cache = shoulderRestCache.get(holder);
+    // A new model/weapon or authored stance edit invalidates the bake. The
+    // moving head, camera and body heading never participate in this key.
+    const fields = ['x','y','z','pitch','yaw','roll','bodyYaw','bodySink','scale'];
+    const mirror = Math.sign(mesh.scale.x)||1;
+    if (!cache || cache.avatar!==avatar || cache.neck!==neck || cache.mesh!==mesh || cache.plane!==plane || cache.mirror!==mirror ||
+        cache.sideHint!==sideHint || fields.some((key,i)=>cache.values[i]!==pose[key]) || cache.size!==holder.scale.x) {
+      const baked = bakeShoulderRest(THREE,holder,mesh,avatar,body,neck,pose,sideHint);
+      cache = { avatar,neck,mesh,plane,mirror,sideHint,size:holder.scale.x,values:fields.map(key=>pose[key]),baked };
+      shoulderRestCache.set(holder,cache);
+    }
+    const state = cache.baked;
+    if (!state) { shoulderRestStats.lastReason='missing-geometry'; return false; }
+    // Steady state: angles -> four cached numbers -> one lateral offset.
+    // No pixel reads, bounds, collision tests, or blend-space regeneration.
+    state.euler.setFromQuaternion(neck.quaternion,'YXZ');
+    const amount = sampleShoulderGrid(state.grid,state.euler.y,state.euler.x);
+    shoulderRestStats.samples++;
+    shoulderRestStats.lastOffset=amount;
+    shoulderRestStats.lastReason='cached-blend';
+    if (amount<=1e-7) return false;
+    body.updateWorldMatrix(true,false);
+    holder.parent.updateWorldMatrix(true,false);
+    state.parentInverse.copy(holder.parent.matrixWorld).invert();
+    state.basis.multiplyMatrices(state.parentInverse,body.matrixWorld);
+    const m=state.basis.elements, x=amount*state.side;
+    holder.position.add(state.delta.set(m[0]*x,m[1]*x,m[2]*x));
+    return true;
+  }
+  function invalidateShoulderRest(holder) { if(holder) shoulderRestCache.delete(holder); }
+  function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
+
   window.SharedAttackPose = Object.freeze({
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, sampleShoulderGrid, bakeShoulderGrid, shoulderClearance,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
