@@ -38,3 +38,7 @@ The Attack Animation Editor diagnostic radius uses the same pivot-centered curve
 The multi-actor author's neck pivot now comes from the same alpha centroid and last opaque base-head row as gameplay, rather than its former independent bottom-row X estimate. Attachment vectors and frames can be constructed from the live mesh when Three is imported as an ES module.
 
 The runtime geometry and Attack Animation Editor now call `humanoidSpineSkinAt`; the independent three-bone Animation Author calls `humanoidBlendWeightsAt`. Both share the same turn, scale and placement calculation; only the actual bone layout differs. The spine projection uses the exported rotation falloff when available.
+
+## Bounded runtime portrait grids
+
+Runtime humanoid meshes retain the full source PNG coordinate system and original neck-adaptive grid. They omit only complete exterior cells outside the padded, symmetric union of the front/rear portrait and known expression variants. A species/gender/source-size envelope grows as additional appearances are built; existing meshes validate omitted strips on texture uploads and expand without changing bones or texture coordinates if new visible pixels appear. Unreadable canvases keep full coverage. The existing developer portrait-density readout reports actual cropped meshes, saved triangles, expansion counts, and mean upload-check cost. The independent three-bone author remains full-canvas; the full-spine gameplay/attack-editor geometry shares the bounded builder. Indexed geometry is intentionally a separate optimization.
