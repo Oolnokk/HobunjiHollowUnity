@@ -805,7 +805,7 @@
     const rig = avatar.userData.neckRig, b = rig.headBoundsPx;
     const resolve = window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition;
     const plane = mesh.userData?.toolPlane;
-    if (!b || !resolve || !plane?.geometry || !neck.parent) return null;
+    if (!b || ![b.left,b.right,b.top,b.bottom].every(Number.isFinite) || !resolve || !plane?.geometry || !neck.parent) return null;
     const bodyInverse = new THREE.Matrix4(), parentToBody = new THREE.Matrix4();
     body.updateWorldMatrix(true,false);
     bodyInverse.copy(body.matrixWorld).invert();
@@ -863,23 +863,28 @@
     const neck = avatar?.userData?.neckRig?.neckJoint;
     if (!pose?.shoulderRested || !neck || !body || !mesh?.userData?.toolPlane || !holder?.parent) return false;
     const plane = mesh.userData.toolPlane;
-    let cache = shoulderRestCache.get(holder);
+    let slots = shoulderRestCache.get(holder);
+    if (!slots) { slots = [null,null]; shoulderRestCache.set(holder,slots); }
     // A new model/weapon or authored stance edit invalidates the bake. The
     // moving head, camera and body heading never participate in this key.
     const mirror = Math.sign(mesh.scale.x)||1;
+    const slot = mirror<0 ? 1 : 0; // Preserve both Heavy Neutral mirror variants across attacks.
+    let cache = slots[slot];
     const image = plane.material?.map?.image; // Texture readiness and replacement invalidate only the bake.
     let stale = !cache || cache.avatar!==avatar || cache.neck!==neck || cache.mesh!==mesh || cache.plane!==plane ||
       cache.mirror!==mirror || cache.sideHint!==sideHint || cache.size!==holder.scale.x || cache.image!==image ||
       cache.imageWidth!==(image?.naturalWidth||image?.width||0);
     if (!stale) for(let i=0;i<SHOULDER_FIELDS.length;i++) if(cache.values[i]!==pose[SHOULDER_FIELDS[i]]) { stale=true; break; }
     if (stale) {
-      const baked = bakeShoulderRest(THREE,holder,mesh,avatar,body,neck,sideHint);
+      let baked = null; // A failed optional correction must never break the ordinary pose renderer.
+      try { baked = bakeShoulderRest(THREE,holder,mesh,avatar,body,neck,sideHint); }
+      catch (error) { shoulderRestStats.lastError = String(error?.message || error); }
       cache = { avatar,neck,mesh,plane,mirror,sideHint,size:holder.scale.x,image,imageWidth:image?.naturalWidth||image?.width||0,
         values:SHOULDER_FIELDS.map(key=>pose[key]),baked };
-      shoulderRestCache.set(holder,cache);
+      slots[slot]=cache;
     }
     const state = cache.baked;
-    if (!state) { shoulderRestStats.lastReason='missing-geometry'; return false; }
+    if (!state) { shoulderRestStats.lastReason='missing-geometry'; shoulderRestStats.lastOffset=0; return false; }
     // Steady state: angles -> four cached numbers -> one lateral offset.
     // No pixel reads, bounds, collision tests, or blend-space regeneration.
     state.euler.setFromQuaternion(neck.quaternion,'YXZ');
