@@ -64,5 +64,21 @@ vm.runInContext(fs.readFileSync('docs/js/interior-door-tiles.js', 'utf8'), conte
 
   assert.equal(door.onAction('obj_door_toggle').ok, true);
   assert.deepEqual(calls.pop(), { mapId: 'interiorDoors:map_i_test', id: 'door_3_3', active: false }, 'closing drives the registered mechanism');
+  const scripted = window.InteriorDoorTiles.acquireCutsceneDoor(scene.door);
+  assert.ok(scripted, 'cinematic control resolves the exact generated door');
+  assert.equal(window.InteriorDoorTiles.acquireCutsceneDoor(scene.door), null, 'one owner per door');
+  assert.equal(scripted.set(true, 0.55), true);
+  assert.equal(calls.pop().active, true);
+  window.InteriorDoorTiles.tick('map_i_test', 5, [], null);
+  assert.equal(calls.length, 0, 'normal auto-close cannot override the cutscene');
+  assert.equal(scripted.set(false, 0.55), true);
+  assert.equal(calls.pop().active, false);
+  window.InteriorDoorTiles.tick('map_i_test', 5, [[3.5,3.5]], null);
+  assert.equal(calls.length, 0, 'nearby NPC cannot open a scripted closed door');
+  scripted.release();
+  assert.equal(calls.pop().active, false);
+  window.InteriorDoorTiles.tick('map_i_test', 1, [[3.5,3.5]], null);
+  assert.equal(calls.pop().active, true, 'normal proximity resumes');
+  assert.equal(scripted.set(false, 0), false, 'released ownership cannot mutate the door');
   console.log('interior door mechanism ok');
 })().catch(error => { console.error(error); process.exit(1); });
