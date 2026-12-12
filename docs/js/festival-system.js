@@ -208,6 +208,7 @@
     const startingYear=contestYear(), key=startingYear+':gorkunash'; // Stable annual member identity.
     const existing=state.potluckContests[key];
     if(existing){
+      if(existing.entry||state.claims[key]?.potluck||existing.rewarded||existing.favorAwarded)return existing; // Avoid date work for a locked annual entry.
       const currentDates=window.FestivalPotluckContest.dates(startingYear);
       // A calendar edit may move an unentered competition; never alter a submitted result.
       if(!existing.entry&&!state.claims[key]?.potluck&&!existing.rewarded&&!existing.favorAwarded&&existing.startDay!==currentDates.startDay){
@@ -223,6 +224,12 @@
     if(persist)deps?.save?.();
     return created;
   }
+  function archiveContestProgress(event,contest) {
+    const claim=state.claims[event]?.potluck; // Only new-format claims own a redundant contest archive.
+    if(!claim?.contestArchive)return;
+    Object.assign(claim.contestArchive,{favorAwarded:!!contest.favorAwarded,rewarded:!!contest.rewarded,
+      favorRecipients:contest.favorRecipients?.slice(),favorPaid:contest.favorPaid?.slice()});
+  }
   function recoverPotluckEntries() {
     if (!potluckRecoveryPending || !deps || !window.FestivalPotluckContest) return;
     const defs = deps.getItemDefs?.() || {};
@@ -231,12 +238,29 @@
     for (const [event, annualClaims] of Object.entries(state.claims)) {
       const match = /^(\d+):gorkunash$/.exec(event);
       const donated = annualClaims?.potluck;
-      if (!match || !donated || state.potluckContests[event]?.entry) continue;
+      if (!match || !donated) continue;
+      const existing=state.potluckContests[event];
+      const archive=donated.contestArchive;
+      const rules=window.FestivalPotluckContest;
+      const archivedRoster=archive&&rules.validDays(archive.days,archive.rivalCount);
+      // Recover only an exact archived roster when the original is missing or structurally invalid.
+      if(archivedRoster&&(!existing||!rules.validDays(existing.days,existing.rivalCount))){
+        const restored=JSON.parse(JSON.stringify(archive));
+        state.potluckContests[event]={...restored,...rules.dates(Number(match[1]),archive),
+          entry:existing?.entry||donated.entry||null,
+          rewarded:!!(existing?.rewarded||archive.rewarded),
+          favorAwarded:!!(existing?.favorAwarded||archive.favorAwarded),
+          favorRecipients:existing?.favorRecipients||archive.favorRecipients,
+          favorPaid:[...new Set([...(existing?.favorPaid||[]),...(archive.favorPaid||[])])]};
+        changed=true;
+      }
+      if(state.potluckContests[event]?.entry)continue;
       const definition = defs[donated.key];
       const archived=donated.entry?.key===donated.key&&Number.isFinite(donated.entry.score)?donated.entry:null;
       if (!archived&&!definition?.isCookedFood) { retry = true; continue; } // Cooking definitions hydrate after festivals; retry rather than saving a guessed score.
       let contest = state.potluckContests[event];
       if (!contest) {
+        if(archive){retry=true;continue;} // Never substitute new opponents for a missing or corrupt exact archive.
         contest=createContest(Number(match[1]),true);
         if(!contest){retry=true;continue;}
         Object.assign(contest,window.FestivalPotluckContest.dates(Number(match[1]),donated));
@@ -515,7 +539,7 @@
       const match = /^(\d+):gorkunash$/.exec(key); // This saved seven-day entry is judged only after the gathering ends.
       const rules=window.FestivalPotluckContest;
       if(!match||!contest?.entry||contest.favorAwarded||day()<rules.dates(Number(match[1]),contest).endDay)continue;
-      if(!rules.validDays(contest.days,contest.rivalCount))continue; // Never settle a corrupt/incomplete roster.
+      if(!rules.validDays(contest.days,contest.rivalCount)||!Number.isFinite(contest.entry.score)||contest.entry.score<0)continue; // Never settle corrupt/incomplete judging data.
       if(!window.DialogueContent?.adjustNpcFavor||deps.isContestReady?.()===false||!residents().length)continue;
       if(rules.winner(contest.entry,contest.days,contest.rivalCount)){
         if(!contest.favorRecipients){residentCacheAt=-Infinity;contest.favorRecipients=[...new Set(residents().map(rec=>rec.id))];} // Freeze recipients for interruption-safe retries.
@@ -524,13 +548,14 @@
         for(const id of contest.favorRecipients){
           if(paid.has(id))continue;
           try { giveFavor(id,FESTIVAL_MAX_FAVOR,'potluck_win'); }
-          catch(error){window.__farmLog?.('[Gorkunash] Favor settlement interrupted: '+String(error),'social');deps.save?.();break;}
+          catch(error){window.__farmLog?.('[Gorkunash] Favor settlement interrupted: '+String(error),'social');archiveContestProgress(key,contest);deps.save?.();break;}
           contest.favorPaid.push(id); paid.add(id);
         }
         if(contest.favorRecipients.some(id=>!paid.has(id)))continue;
         contest.favorAwarded=true;
+        archiveContestProgress(key,contest);
         commit('Gorkunash potluck champion! +'+FESTIVAL_MAX_FAVOR+' Favor with each resident.');
-      }else{contest.favorAwarded=true;deps.save?.();}
+      }else{contest.favorAwarded=true;archiveContestProgress(key,contest);deps.save?.();}
     }
   }
   function danceStartMessage() {
@@ -1260,6 +1285,9 @@
     lastTick = now;
     window.FestivalBlossomHunt?.update?.(); // Share this existing 200ms tick; expiry/trees never add a second frame loop.
     settlePotluckWinnings(); // A finished contest is paid once, after the final festival day, even if no doorstep visit occurs.
+    if(festival()?.id==='gorkunash'&&deps?.getArea?.()==='town'&&deps?.isContestReady?.()!==false&&!state.potluckContests[contestYear()+':gorkunash']){
+      if(contestData())window.FestivalProps?.refreshFeast?.(); // Refresh previously empty rendered pots once the roster is ready.
+    }
     updateDanceInvitation(elapsed);
     registerCupProvider();
     watchStage();
@@ -1407,7 +1435,7 @@
       recoverPotluckEntries(); // Farmhouse exits recover overdue donations even after the feast has closed.
       return state.potluckContests;
     },event=>{
-      if (state.potluckContests[event]) state.potluckContests[event].rewarded = true;
+      if(state.potluckContests[event]){state.potluckContests[event].rewarded=true;archiveContestProgress(event,state.potluckContests[event]);}
     },day); // Shared doorstep queue awards the prize only on natural dialogue completion.
     const socialConfig = () => window.SCRATCHBONES_CONFIG?.game?.socialRelationships;
     window.NpcFestivalDance?.init?.({
@@ -1532,7 +1560,9 @@
       estimatedEffects:snapshot.estimatedEffects,foodEffects:{...(definition.foodEffects||{})}};
     if(!consumeChoice('potluck',payload))return fail('Choose a cooked meal and a quality you still have.');
     contest.entry=entry; // Assignment and claim precede the single normal save.
-    mark('potluck',{key:payload.key,stars:payload.stars,day:day(),favorRewardVersion:1,startDay:contest.startDay,endDay:contest.endDay,entry:JSON.parse(JSON.stringify(entry))}); // Redundant immutable entry permits claim-only recovery.
+    mark('potluck',{key:payload.key,stars:payload.stars,day:day(),favorRewardVersion:1,startDay:contest.startDay,endDay:contest.endDay,
+      entry:JSON.parse(JSON.stringify(entry)),contestArchive:{startDay:contest.startDay,endDay:contest.endDay,
+        rivalCount:contest.rivalCount,days:JSON.parse(JSON.stringify(contest.days)),favorAwarded:false,rewarded:false}}); // Restore the exact submitted competition, not just the dish.
     feastCache = null; // The seventh physical serving pot becomes available immediately.
     return commit(`Entered ${definition?.label||payload.key} in the potluck. The seven-day winner receives ${FESTIVAL_MAX_FAVOR} Favor with each resident.`);
   });
