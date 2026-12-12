@@ -81,3 +81,12 @@ assert.match(spine, /\(y - \(neckY - blend \* below\)\) \/ blend/,
 console.log('Species-specific pivots, restored blending, mesh rows, editor and spine contracts passed');
 
 assert.match(editor, /window\.PNGPlaneAvatar\.detectHeadRigPixels\(headCanvas, avatarCanvas, 12\)/, 'editor and gameplay use the same horizontal and vertical base-head pivot');
+
+// The attack editor can explore wider turn falloff without altering the native mesh default.
+const attackEditor = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
+assert.match(attackEditor, /id="neckRadius"[^>]*max="0\.60"[^>]*value="0\.30"/);
+assert.match(attackEditor, /Math\.min\(Number\(\$\('neckRadius'\)\.max\), Number\(\$\('neckRadius'\)\.value\)/);
+const belowShoulder = -.24; // Outside the native 16.5% below-pivot band, inside the wider 33% band.
+assert.equal(context.neckBlendWeight(belowShoulder, 0, .30, 1), 0);
+assert.ok(context.neckBlendWeight(belowShoulder, 0, .60, 1) > 0);
+assert.equal(context.neckBlendWeight(-.34, 0, .60, 1), 0);

@@ -161,7 +161,7 @@ canvas{display:block;width:100%;height:100%}
       </div>
       <div class="field">
         <label>Neck weight radius <span id="neckRadiusVal">30% height</span></label>
-        <input id="neckRadius" type="range" min="0.005" max="0.30" step="0.001" value="0.30">
+        <input id="neckRadius" type="range" min="0.005" max="0.60" step="0.001" value="0.30">
       </div>
       <label class="fieldRow" style="cursor:pointer"><input type="checkbox" id="showHeadSkinVertices" style="width:auto;margin-right:6px">Show head-skinned vertices</label>
       <div class="help">These controls affect only the preview rig and are never exported with the animation.</div>
@@ -660,13 +660,17 @@ function applyPreviewNeckWeights() {
     if (turnWeight > .01) influenced++;
     if (turnWeight > .99) fullWeight++;
   }
+  const sourceHeight = Number(avatarModel?.userData?.sourceCanvas?.height) || 200; // Source pixels for the effective preview turn band, not the native mesh row band.
+  const pivotPx = (0.5 - neckRig.neckLocal.y / modelHeight) * sourceHeight;
+  const previewTopPx = Math.max(0, pivotPx - radius / modelHeight * sourceHeight * .45);
+  const previewBottomPx = Math.min(sourceHeight, pivotPx + radius / modelHeight * sourceHeight * .55);
   const centroid = neckRig.headCentroidPx; // Mobile-visible diagnostic verifies the base-head scan stayed at this species' source pixels.
   const centroidSummary = centroid ? ` · head centroid ${centroid.x.toFixed(1)},${centroid.y.toFixed(1)} px` : '';
   const planeCellCount = Number(geometry.userData?.planeCellCount) || 0; // Original plane topology stays intact.
   const coverageMode = geometry.userData?.coverageMode || 'unknown coverage';
   const materials = Array.isArray(neckRig.skinnedPlane.material) ? neckRig.skinnedPlane.material : [neckRig.skinnedPlane.material];
   const skinShaderSummary = `${materials.filter(material => material?.skinning === true).length}/${materials.length} skin shaders`;
-  neckWeightSummary = `${Math.round(influenced / positions.count * 100)}% rotating · ${Math.round(fullWeight / positions.count * 100)}% full · ${planeCellCount} grid cells · ${coverageMode} · ${skinShaderSummary} · joint ${geometry.userData.neckPivotPx?.toFixed(1) ?? '?'} px · blend top ${geometry.userData.neckBandPx?.top?.toFixed(1) ?? '?'} px, bottom ${geometry.userData.neckBandPx?.bottom?.toFixed(1) ?? '?'} px · ${neckPreviewRadiusCustomized ? 'radius override' : 'native'}${centroidSummary}`;
+  neckWeightSummary = `${Math.round(influenced / positions.count * 100)}% rotating · ${Math.round(fullWeight / positions.count * 100)}% full · ${planeCellCount} grid cells · ${coverageMode} · ${skinShaderSummary} · joint ${geometry.userData.neckPivotPx?.toFixed(1) ?? '?'} px · turn blend top ${previewTopPx.toFixed(1)} px, bottom ${previewBottomPx.toFixed(1)} px · ${neckPreviewRadiusCustomized ? 'radius override' : 'native'}${centroidSummary}`;
   rebuildHeadSkinVertexOverlay();
   refreshPreviewDebug();
   return true;
@@ -701,7 +705,7 @@ function refreshPreviewDebug() {
 
 function syncNeckPreviewControls() {
   neckPreviewStrength = Math.max(0, Math.min(2, Number($('neckStrength').value) || 0));
-  neckPreviewRadiusFrac = Math.max(0.005, Math.min(0.30, Number($('neckRadius').value) || 0.30));
+  neckPreviewRadiusFrac = Math.max(Number($('neckRadius').min), Math.min(Number($('neckRadius').max), Number($('neckRadius').value) || 0.30));
   $('neckStrengthVal').textContent = `${Math.round(neckPreviewStrength * 100)}%`;
   $('neckRadiusVal').textContent = `${(neckPreviewRadiusFrac * 100).toFixed(1)}% height`;
   applyPreviewNeckWeights();

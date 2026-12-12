@@ -25,7 +25,7 @@ The **spine's top node** and the **head-turn pivot** remain distinct but **almos
 
 ## Mobile diagnostics and regression
 
-The Multi-Avatar Animation Author inspector displays each portrait's base-head bend top and bottom in source pixels. The Attack Animation Editor defaults to the restored 30% neck-radius preview; its radius slider is a **diagnostic override only**. Normal gameplay anchors the broad blend at the actual head sprite.
+The Multi-Avatar Animation Author inspector displays each portrait's base-head bend top and bottom in source pixels. The Attack Animation Editor defaults to the restored 30% neck-radius preview; its radius slider is a **diagnostic override only** (0.5–60% of portrait height; native remains 30%). The editor reports the effective turn band separately from its unchanged mesh row placement. Normal gameplay anchors the broad blend at the actual head sprite.
 
 Use `node scripts/run-tests.js humanoid-neck-band humanoid-neck-offset-geometry animation-author-portrait-mesh-controls head-centroid-skinning skinned-pixel-output head-gate character-rig-scale character-spine hostile-presentation` for targeted checks. Tests cover distinct head positions, correct GPU/CPU landmark parity, adaptive neck rows, and independent head scaling.
 
