@@ -359,7 +359,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest1"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest2"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -494,7 +494,7 @@ const rotationPreview = {
   orbitStart: new THREE.Spherical(), orbitSample: new THREE.Spherical(), orbitOffset: new THREE.Vector3(), // Reused orbit math, no frame allocations.
 };
 const rotationPreviewModes = ['head', 'camera', 'both']; // Maps the three corner buttons to test modes.
-const rotationPreviewPeriod = 8; // Seconds per repeatable head sweep / full camera orbit.
+const rotationPreviewPeriod = 12; // Seconds per repeatable independent yaw, pitch and combined sweep / full camera orbit.
 function rotationPreviewHasHead() { return rotationPreview.mode === 'head' || rotationPreview.mode === 'both'; }
 function rotationPreviewHasCamera() { return rotationPreview.mode === 'camera' || rotationPreview.mode === 'both'; }
 function syncRotationPreviewButtons() {
@@ -555,8 +555,14 @@ function updateRotationPreview(dt, now) {
   rotationPreview.seconds = (rotationPreview.seconds + Math.min(Math.max(dt, 0), .25)) % rotationPreviewPeriod;
   const phase = rotationPreview.seconds * 2 * Math.PI / rotationPreviewPeriod; // Shared repeatable phase.
   if (rotationPreviewHasHead()) {
-    rotationPreview.yaw = Math.sin(phase) * Math.PI / 2;
-    rotationPreview.pitch = Math.sin(phase * 2) * Math.PI / 6;
+    // Three continuous test sections: pure yaw, pure pitch, combined angles.
+    // Both channels return to zero at each boundary; a backward tilt is no
+    // longer hidden by a simultaneous large yaw that can clear the weapon.
+    const section = rotationPreview.seconds / rotationPreviewPeriod * 3;
+    const cycle = (section % 1) * 2 * Math.PI;
+    const step = Math.floor(section);
+    rotationPreview.yaw = step === 1 ? 0 : Math.sin(cycle) * Math.PI / 2;
+    rotationPreview.pitch = step === 0 ? 0 : Math.sin(cycle * (step === 2 ? 2 : 1)) * Math.PI / 4;
   }
   if (rotationPreviewHasCamera()) {
     const start = rotationPreview.orbitStart;
