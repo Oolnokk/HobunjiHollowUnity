@@ -52,6 +52,8 @@ for (const [category, key, expected] of [
   ['material', 'fish', true], ['seed', 'seeds', true], ['livestock', 'crate', true],
   ['tool', 'pick', true], ['tool', 'lyre', true], ['plans', 'scroll', true],
   ['equipment', 'trinket', true], ['equipment', 'rangedWeapon', true], ['equipment', 'meleeWeapon', true], ['equipment', 'log', false],
+  ['equipment', 'pick', true], ['weapon', 'pick', false], ['weapon', 'rangedWeapon', true], ['trinket', 'trinket', true],
+  ['foodFarm', 'seeds', true], ['foodFarm', 'fish', true], ['resources', 'bronzeBar', true], ['resources', 'log', true], ['misc', 'deed', true],
   ['plans', 'deed', true], ['dye', 'dye', true], ['other', 'unknown', true],
   ['other', 'log', false], ['clothing', 'fish', false],
   ['other', 'taggedOther', false], ['food', 'taggedOther', true],
@@ -257,8 +259,9 @@ assert.equal(stablePageClicks, 4);
 
 
 const categories = [...htmlSource.matchAll(/class="inv-cat(?: active)?" data-cat="([^"]+)"/g)].map(match => match[1]); // Matches the real Pack filter bar, not the shipping filters.
-assert.equal(new Set(categories).size, 18, 'Eighteen distinct Pack filters are present');
-assert.deepEqual(categories.slice(0, 3), ['all', 'equipment', 'recent'], 'Equipment and Recent are easy to find');
+assert.equal(new Set(categories).size, 23, 'Original filters plus broad aggregates and weapon/trinket leaves remain available');
+const broadCategories = [...htmlSource.matchAll(/data-pack-group="([^"]+)"/g)].map(match => match[1]); // DOM order drives controller navigation.
+assert.deepEqual(broadCategories, ['all','recent','equipment','foodFarm','resources','misc'], 'Prominent broad filters are ordered and unique');
 assert.equal(categories[0], 'all', 'All remains the default and first choice');
 for (const category of ['food', 'fish', 'ore', 'reagent', 'livestock', 'tool', 'clothing', 'plans', 'dye', 'other']) {
   assert(categories.includes(category), `Pack filter ${category} is reachable`);

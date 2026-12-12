@@ -931,6 +931,7 @@
     const panel = activePanel();
     if (!panel || panelOwnsAction(panel, delta < 0 ? 'previous' : 'next')) return;
     const local = localSubtabs(panel); // Existing controller focus owns page scope, rather than the presence of a mouse bar.
+    const packFilterGroup = currentTarget?.closest?.('#invPackBroadTabs, #invPackFilterTabs'); // Focus on either Pack row borrows bumpers for that row only.
     const stableTabOpen = panel.id === 'menuPanel' && !!panel.querySelector('.mp-tab.active[data-mpanel="stable"]') && !!currentTarget?.closest?.('#mpStable') && (!local || !!currentTarget.closest('#stableRoleTabs')); // Role strip cycles roles; inside an age page, bumpers cycle ages.
     if (stableTabOpen) {
       const pages = [...panel.querySelectorAll('#stableRoleTabs > .stable-role-tab')]; // Existing clickable/tappable buttons are the single role-page selection authority.
@@ -945,14 +946,14 @@
         return;
       }
     }
-    if (local) {
+    if (local && !packFilterGroup) {
       const state = subtabsByGroup.get(local.node); // The visible choice strip and bumpers share the same section owner.
       selectLocalSection(local.node, panel, (state.sections.indexOf(state.selected) + delta + state.sections.length) % state.sections.length);
       return;
     }
-    const group = findTabGroup(panel);
+    const group = packFilterGroup || findTabGroup(panel);
     if (!group) return;
-    const items = Array.from(group.children).filter(el => isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el)));
+    const items = Array.from(group.children).filter(el => !el.hidden && (isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el))));
     if (!items.length) return;
     let idx = items.findIndex(el => el === currentTarget || el.classList.contains('active'));
     if (idx < 0) idx = 0;

@@ -276,14 +276,39 @@
       // Pixel Probe (Debug tab) now lives in js/pixel-probe.js
       // (window.PixelProbe) — see window.PixelProbe.init(...) below.
 
-      // Inventory category filter
-      document.querySelectorAll('.inv-cat').forEach(btn => {
-        btn.addEventListener('click', () => {
-          invActiveCat = btn.dataset.cat;
-          document.querySelectorAll('.inv-cat').forEach(b =>
-            b.classList.toggle('active', b.dataset.cat === invActiveCat));
-          buildInventoryGrid();
+      // Both Pack bars route to the same existing category/filter owner.
+      function bindPackCategoryTabs(root, onCategory) {
+        if (!root) return;
+        const groups = [...root.querySelectorAll('.inv-cat-group')]; // Broad buttons remain stable for controller navigation.
+        const filters = [...root.querySelectorAll('.inv-cat')]; // Each leaf belongs to exactly one broad category.
+        function select(group, filter) {
+          const parent = groups.find(button => button.dataset.packGroup === group);
+          if (!parent) return;
+          const choices = filters.filter(button => button.dataset.packParent === group);
+          const chosen = choices.find(button => button.dataset.cat === filter) || choices[0]; // A broad tab defaults to its first, aggregate filter.
+          if (!chosen) return;
+          for (const button of groups) {
+            const active = button === parent;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+          }
+          for (const button of filters) {
+            const visible = button.dataset.packParent === group;
+            const active = button === chosen;
+            if (button.hidden === visible) button.hidden = !visible;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+          }
+          onCategory(chosen.dataset.cat);
+        }
+        for (const button of groups) button.addEventListener('click', () => select(button.dataset.packGroup));
+        for (const button of filters) button.addEventListener('click', () => {
+          if (!button.hidden) select(button.dataset.packParent, button.dataset.cat);
         });
+      }
+      bindPackCategoryTabs(document.getElementById('mpInventory'), cat => {
+        invActiveCat = cat;
+        buildInventoryGrid();
       });
 
 
@@ -19276,8 +19301,13 @@
           case 'ore': return tags.has('ore') || tags.has('metal bar');
           case 'reagent': return tags.has('reagent'); // "Alchemy" alone also labels finished potions and recipes.
           case 'livestock': return tags.has('livestock') || (def.cat === 'material' && /Baby$/.test(key));
-          case 'equipment': return ['trinket', 'weapon', 'clothing'].includes(def.cat)
-            || tags.has('trinket') || tags.has('weapon') || tags.has('ranged weapon') || tags.has('clothing');
+          case 'equipment': return ['trinket', 'weapon', 'clothing', 'tool'].some(category => matchesPackCategory(category, key));
+          case 'weapon': return tags.has('weapon') || tags.has('ranged weapon');
+          case 'trinket': return tags.has('trinket');
+          case 'clothing': return tags.has('clothing');
+          case 'foodFarm': return ['food', 'crop', 'seed', 'processed', 'fish', 'livestock'].some(category => matchesPackCategory(category, key));
+          case 'resources': return ['material', 'ore', 'reagent', 'dye'].some(category => matchesPackCategory(category, key));
+          case 'misc': return ['furniture', 'plans', 'other'].some(category => matchesPackCategory(category, key));
           case 'tool': return ['instrument', 'weapon'].includes(def.cat) || tags.has('tool') || tags.has('weapon') || tags.has('instrument');
           case 'plans': return ['blueprint', 'buildingPlan', 'scroll', 'tablet'].includes(def.cat)
             || ['blueprint', 'plan', 'building plan', 'deed', 'recipe', 'scroll', 'tablet'].some(tag => tags.has(tag))

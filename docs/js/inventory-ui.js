@@ -69,19 +69,29 @@
       #mpInventory .inv-sub-tab:active { transform:translateY(1px) scale(.975); }
       #mpInventory .inv-sub-tab.active { color:#1a211b; border-color:var(--inv-ui-accent); background:linear-gradient(#ffefa4fa,#e7cb63f0); box-shadow:0 2px 8px #0004,inset 0 1px #fff8; }
 
-      /* The Pack shows every filter at once. Reserve vertical space for the matrix and search before the scrollable items. */
-      #mpInventory { --pack-cat-columns:6; --pack-cat-rows:3; --pack-cat-gap:2px; --pack-cat-row:max(22px,calc(1.75 * var(--inv-row))); --pack-cat-height:calc(var(--pack-cat-rows) * var(--pack-cat-row) + (var(--pack-cat-rows) - 1) * var(--pack-cat-gap)); --pack-search-height:max(20px,calc(1.85 * var(--inv-row))); --pack-search-top:calc(3 * var(--inv-row) + var(--pack-cat-height) + var(--pack-cat-gap)); --pack-grid-top:calc(var(--pack-search-top) + var(--pack-search-height) + 2 * var(--pack-cat-gap)); }
-      @media (max-width:760px) { #mpInventory { --pack-cat-columns:4; --pack-cat-rows:5; --pack-cat-row:max(20px,calc(1.65 * var(--inv-row))); } }
-      #menuPanel #mpInventory.inv-mode-pack .inv-cats { display:grid; grid-template-columns:repeat(var(--pack-cat-columns),minmax(0,1fr)); grid-auto-rows:var(--pack-cat-row); gap:var(--pack-cat-gap); width:calc(35 * var(--inv-col)); height:var(--pack-cat-height); padding:0; box-sizing:border-box; align-items:stretch; overflow:visible; }
-      #menuPanel #mpInventory.inv-mode-pack .inv-cat { height:100%; min-width:0; padding:1px 2px; line-height:1; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; text-transform:none; letter-spacing:0; border-radius:5px; }
-      #menuPanel #mpInventory.inv-mode-pack #invSearch { left:calc(1 * var(--inv-col)); top:var(--pack-search-top); width:calc(35 * var(--inv-col)); height:var(--pack-search-height); }
+      /* Two original-width category bars share the same left edge; search stays alongside them. */
+      #mpInventory { --pack-cat-gap:2px; --pack-cat-row:max(30px,calc(1.85 * var(--inv-row))); --pack-cat-top:calc(3 * var(--inv-row)); --pack-cat-bottom:calc(var(--pack-cat-top) + 2 * var(--pack-cat-row) + 2 * var(--pack-cat-gap)); }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats { display:flex; gap:var(--pack-cat-gap); width:calc(26 * var(--inv-col)); height:var(--pack-cat-row); padding:0; box-sizing:border-box; align-items:stretch; overflow:hidden; }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats-broad { top:var(--pack-cat-top); }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats-specific { top:calc(var(--pack-cat-top) + var(--pack-cat-row) + var(--pack-cat-gap)); }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats :is(.inv-cat,.inv-cat-group) { flex:1 1 0; height:100%; min-width:0; padding:1px 2px; line-height:1; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; text-transform:none; letter-spacing:0; border-radius:5px; font-family:inherit; font-size:var(--inv-font-xs); color:var(--muted); border:1px solid #ffffff24; background:#ffffff09; cursor:pointer; box-sizing:border-box; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,color 100ms ease; }
+      #menuPanel #mpInventory .inv-cats [hidden] { display:none!important; }
+      #mpInventory .pack-cat-short { display:none; }
+      @container (max-width:640px) {
+        #mpInventory .pack-cat-full { display:none; }
+        #mpInventory .pack-cat-short { display:inline; }
+      }
+      #menuPanel #mpInventory.inv-mode-pack #invSearch { left:calc(27 * var(--inv-col)); top:var(--pack-cat-top); width:calc(9 * var(--inv-col)); height:calc(2 * var(--pack-cat-row) + var(--pack-cat-gap)); }
       #menuPanel #mpInventory.inv-mode-pack #invGridArea,
-      #menuPanel #mpInventory.inv-mode-pack #invPgScroll { top:var(--pack-grid-top); bottom:0; height:auto; max-height:none; }
-      #mpInventory .inv-cat { border-color:#ffffff24; background:#ffffff09; transition:transform 80ms ease,background 100ms ease,border-color 100ms ease,color 100ms ease; }
-      #mpInventory .inv-cat:is([data-cat="equipment"],[data-cat="recent"]):not(.active) { border-color:#f9e28a77; color:var(--text); font-weight:700; }
-      #mpInventory .inv-cat:hover { color:var(--text); background:#ffffff13; }
-      #mpInventory .inv-cat:active { transform:translateY(1px) scale(.97); }
-      #mpInventory .inv-cat.active { color:#192019; border-color:var(--inv-ui-accent); background:rgba(249,226,138,.86); font-weight:700; box-shadow:0 1px 5px #0004; }
+      #menuPanel #mpInventory.inv-mode-pack #invPgScroll { top:var(--pack-cat-bottom); bottom:0; height:auto; max-height:none; }
+      /* The non-controller Pack also contains Key Items above the grid; keep both independent and reachable. */
+      #menuPanel #mpInventory.inv-mode-pack:not(.ctrl-nav-subtabs) #invKeySection { top:var(--pack-cat-bottom); }
+      #menuPanel #mpInventory.inv-mode-pack:not(.ctrl-nav-subtabs) :is(#invGridArea,#invPgScroll) { top:calc(var(--pack-cat-bottom) + 7 * var(--inv-row)); }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats-broad [data-pack-group="equipment"]:not(.active),
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats-broad [data-pack-group="recent"]:not(.active) { border-color:#f9e28a77; color:var(--text); font-weight:700; }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats :is(.inv-cat,.inv-cat-group):hover { color:var(--text); background:#ffffff13; }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats :is(.inv-cat,.inv-cat-group):active { transform:translateY(1px) scale(.97); }
+      #menuPanel #mpInventory.inv-mode-pack .inv-cats :is(.inv-cat,.inv-cat-group).active { color:#192019; border-color:var(--inv-ui-accent); background:rgba(249,226,138,.86); font-weight:700; box-shadow:0 1px 5px #0004; }
 
       /* Pack clothing now participates in the normal grid. The old dedicated clothing strip stays as a hidden data/event source. */
       #mpInventory .inv-pack-clothing { display:none !important; }
@@ -231,16 +241,17 @@
         #mpInventory .gear-loadout-grid { grid-template-columns:minmax(48px,.55fr) minmax(96px,1.45fr) minmax(48px,.55fr) minmax(96px,1.45fr); gap:2px; }
         #mpInventory .gear-owned-section .inv-equip-row { grid-template-columns:repeat(3,minmax(0,1fr)); }
       }
-      @media (prefers-reduced-motion:reduce) { #mpInventory .inv-sub-tab,#mpInventory .inv-cat,#mpInventory .inv-item-box,#mpInventory .inv-equip-slot,#mpInventory .ii-btn,#mpInventory .ii-tool-mastery-fill { transition:none!important; } }
+      @media (prefers-reduced-motion:reduce) { #mpInventory .inv-sub-tab,#mpInventory .inv-cat,#mpInventory .inv-cat-group,#mpInventory .inv-item-box,#mpInventory .inv-equip-slot,#mpInventory .ii-btn,#mpInventory .ii-tool-mastery-fill { transition:none!important; } }
     `;
     document.head.appendChild(style);
   }
 
   function installCategoryScroll() {
-    const strip = document.querySelector('#mpInventory .inv-cats'); // The existing Pack category row owns mouse-wheel navigation; item lists keep their normal vertical wheel behavior.
-    if (!strip || categoryWheelStrips.has(strip)) return;
-    categoryWheelStrips.add(strip);
-    strip.addEventListener('wheel', onCategoryWheel, { passive:false });
+    for (const strip of document.querySelectorAll('#mpInventory .inv-cats')) { // Both Pack rows share the overflow guard.
+      if (categoryWheelStrips.has(strip)) continue;
+      categoryWheelStrips.add(strip);
+      strip.addEventListener('wheel', onCategoryWheel, { passive:false });
+    }
   }
 
   function onCategoryWheel(event) {
@@ -273,7 +284,7 @@
     pane.addEventListener('hobunji-controller-focus', previewControllerPackItem); // The pad's focus event previews Pack items without entering their actions.
     pane.addEventListener('click', scheduleDecorate, true);
     pane.addEventListener('click', event => {
-      const categoryButton = event.target.closest?.('.inv-cat'); // Keeps the chosen filter in view when gamepad bumpers or touch move along the wider category row.
+      const categoryButton = event.target.closest?.('.inv-cat, .inv-cat-group'); // Both category levels retain their native selection behavior.
       categoryButton?.scrollIntoView?.({ block:'nearest', inline:'nearest', behavior:'auto' });
     }, true);
   }
@@ -495,7 +506,7 @@
     // aria-label/class/title MutationObserver; writing the same value on every
     // decorate() pass still queues a mutation record and needlessly re-triggers its
     // full action-bar relabel pass, so every write here is now conditional.
-    document.querySelectorAll('#mpInventory .inv-cat').forEach((button) => {
+    document.querySelectorAll('#mpInventory .inv-cat, #mpInventory .inv-cat-group').forEach((button) => {
       const pressed = String(button.classList.contains('active'));
       if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     });
@@ -1149,10 +1160,10 @@
       infoHasDescription: !!document.getElementById('iiDesc')?.textContent?.trim(),
       lastControllerPackPreview, // Reports the most recently highlighted Pack stack/clothing for in-game diagnostics.
       recentPack: window.PackRecent?.snapshot?.() || [], // In-menu diagnostic for acquisition ordering and persistence.
-      latestChange: 'All Pack filters visible; Equipment and Recent near the front.',
+      latestChange: 'Two original-width Pack filter bars; broad group controls visible subcategories.',
       categoryScroll: (() => {
-        const strip = document.querySelector('#mpInventory .inv-cats'); // Used by the existing in-game Inventory debug snapshot to diagnose hidden category tabs.
-        return strip ? { left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length } : null;
+        const rows = [...document.querySelectorAll('#mpInventory .inv-cats')]; // Explicit diagnostics only; verify both bars and active filters.
+        return rows.map(strip => ({ id: strip.id, left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length, active: strip.querySelector('.active')?.dataset || null }));
       })(),
       selectedToolMasteryBar: masteryPanel && !masteryPanel.hidden ? masteryPanel.dataset.toolKey || true : false,
       masteryDataAccess: {
