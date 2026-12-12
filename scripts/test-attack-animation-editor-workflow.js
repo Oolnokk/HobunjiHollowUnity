@@ -110,3 +110,34 @@ assert.match(heldActions, /window\.HeldActionAnimations = Object\.freeze\(/, 'sh
 assert.doesNotMatch(heldActions, /_sharedHeldActionPoseBridge|installCounterShieldRuntimePoseBridge/, 'runtime must not replace the combat callback');
 
 console.log('attack animation editor unified workflow regression: ok');
+
+
+// The first neck-control sync renders debug text before constructing animation
+// state. Execute the real debug function in that startup state, then in Heavy
+// and non-Heavy modes. Parse checks alone cannot catch temporal dead zones.
+{
+  const declarations = editor.match(/let anim = null;[^\n]*\nlet currentActionId = null;[^\n]*/);
+  assert(declarations, 'startup diagnostics have initialized nullable state');
+  const firstSync = editor.indexOf('\nsyncNeckPreviewControls();');
+  assert(firstSync > declarations.index && firstSync < editor.indexOf('\nanim = {'), 'fixture exercises the actual early startup order');
+  const start = editor.indexOf('function shoulderRestPreviewSnapshot()');
+  const end = editor.indexOf('function syncNeckPreviewControls()', start);
+  assert(start >= 0 && end > start, 'production debug functions exist');
+  const debugSource = editor.slice(start,end);
+  const run = new Function('assert', declarations[0] + '\n' + debugSource + '\n' + [
+    'let output = "";',
+    'const window = {SharedAttackPose:{shoulderRestSnapshot:()=>({bakes:1,lastOffset:.2})}};',
+    'const $ = () => ({checked:false,textContent:"idle"});',
+    'const setDebug = value => {output=value;};',
+    'const neckPreviewStrength=1,neckPreviewRadiusFrac=.3,neckWeightSummary="pending",headSkinVertexCount=0;',
+    'const currentSpeciesId="mao-ao",currentGender="male",currentAvatarModelHeight=.9,currentArmLength=.558;',
+    'const lastAuthoredPose={x:0,y:0,z:0},lastRawRigPose=lastAuthoredPose,lastScaledRigPose=lastAuthoredPose,lastScaledWorldPose=lastAuthoredPose;',
+    'refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'currentActionId="heavy_idle"; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'anim={poses:{neutral:{shoulderRested:true}},headRelative:false}; refreshPreviewDebug(); assert.match(output,/"bakes":1/);',
+    'anim.headRelative=true; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'anim.headRelative=false;currentActionId="light_idle";refreshPreviewDebug();assert.match(output,/Shoulder rest: off/);',
+    'const SharedAttackPose=window.SharedAttackPose; // Still in its TDZ during all previous calls.'
+  ].join('\n'));
+  run(assert);
+}
