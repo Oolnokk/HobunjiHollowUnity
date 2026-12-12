@@ -56,13 +56,16 @@ for (const angle of [0, Math.PI / 4, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.P
   context.s_meleeReticleOrbit = false;
   context.combatSwingCone = { angle: 0, pitch: 0.35 };
   vm.runInContext(`{${pose}}`, context);
-  assert(Math.abs(context.playerMesh.rotation.y - (context.θ - 152 * Math.PI / 180)) < 1e-10, 'default melee preserves authored body-relative yaw');
+  assert(Math.abs(context.playerMesh.rotation.y - (context.θ - 152 * Math.PI / 180)) < 1e-10, 'disabled melee aiming preserves authored body-relative yaw');
   context.s_meleeReticleOrbit = true;
   vm.runInContext(`{${pose}}`, context);
   assert(Math.abs(context.playerMesh.rotation.y - (Math.PI / 2 - 152 * Math.PI / 180)) < 1e-10, 'experimental melee uses the committed cone rather than the unrelated camera angle');
   context.s_devMode = false;
   vm.runInContext(`{${pose}}`, context);
-  assert(Math.abs(context.playerMesh.rotation.y - (context.θ - 152 * Math.PI / 180)) < 1e-10, 'leaving Dev Mode disables the experimental orbit');
+  assert(Math.abs(context.playerMesh.rotation.y - (Math.PI / 2 - 152 * Math.PI / 180)) < 1e-10, 'melee aim remains enabled outside Dev Mode');
+  context.s_meleeReticleOrbit = false;
+  vm.runInContext(`{${pose}}`, context);
+  assert(Math.abs(context.playerMesh.rotation.y - (context.θ - 152 * Math.PI / 180)) < 1e-10, 'attack aiming can still be disabled outside Dev Mode');
   context.activeTool = 'ranged';
   context.window.Fishing.state.phase = 'caught';
   context.playerFacing = 0.42;
