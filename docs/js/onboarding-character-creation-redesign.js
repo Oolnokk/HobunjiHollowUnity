@@ -356,7 +356,7 @@
 
       clickRandomDye('data-ob-cloth-dye-a', restrictOrdinaryKasaDyes);
       clickRandomDye('data-ob-cloth-dye-b', restrictOrdinaryKasaDyes);
-      if (creatorOverlay()?.querySelector('[data-ob-slot="pants"]')?.value) clickRandomDye('data-ob-pants-dye');
+      if (creatorOverlay()?.querySelector('[data-ob-equip-cat="pants"]')?.value) clickRandomDye('data-ob-pants-dye');
 
       current = creatorOverlay();
       current?.querySelector('[data-ob-tab="appearance"]')?.click();
