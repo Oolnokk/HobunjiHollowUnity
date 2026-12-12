@@ -10136,7 +10136,7 @@
       }
 
       function currentTothalYear() {
-        return window.CalendarSystem.tothalCycle(calendar.day); // Monthly since the ruin-locale update; the name stays for save compatibility (lastTothalYear).
+        return window.CalendarSystem.tothalCycle(calendar.day); // Fixed-day festival-safe cycle; the legacy field name remains for saved worlds.
       }
 
       function _tothalWorldId() {
@@ -10190,6 +10190,7 @@
           day: calendar.day, time01: calendar.time01, weather: calendar.weather,
           isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
           nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
+          tothalSchedule: window.CalendarSystem.snapshotTothalSchedule(), // Preserve wilderness seed identity through cadence changes and reloads.
         };
       }
 
@@ -10251,6 +10252,10 @@
       // character record — this is the data that stays behind in the world
       // when a character leaves, rather than following them.
       function captureMemberWorldData(meta, saveClock = false) {
+        // Both browser and direct-folder callers must wait for every member owner to hydrate.
+        if (window.__hobunjiGameStarted !== true || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
+          throw new Error('Member save capture blocked: player state is not authoritative yet.');
+        }
         const worldId = _tothalWorldId(); // Active world whose live member data replaces the snapshot's saved copy.
         const charId = (window.__hobunjiPlayerProfile || _playerData)?.characterId; // Active farmer captured by both browser and direct folder saves.
         if (!worldId || !charId) throw new Error('The active farmer/world is unavailable for save capture.');
@@ -10272,7 +10277,8 @@
         member.alcoholBottleSwigs = window.HobunjiDrunkGameplayBridge?.serializeBottleSwigs?.() || {};
         member.npcAlcoholState = window.HobunjiDrunkGameplayBridge?.serializeNpcAlcoholState?.() || {};
         member.npcWardrobeState = window.NpcWardrobe?.serialize?.() || {};
-        member.festivals = window.FestivalSystem?.serialize?.() || {};
+        if (window.FestivalSystem?.serialize) member.festivals = window.FestivalSystem.serialize(); // Missing script must not erase an existing festival ledger.
+        window.LivestockItemGenotypePersistence?.captureStagedOffering?.(member); // A juvenile offering commits its lineage with the bag and blessing, never in a separate write.
         member.npcDiscoveredGiftTraits = window.NpcGifting?.serializeDiscoveredPrefs?.() || {};
         member.alchemyKnownEffects = window.AlchemySystem.serializeKnownEffects();
         member.alchemyKnownRecipes = window.AlchemySystem.serializeKnownRecipes();
@@ -10314,13 +10320,25 @@
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
       function saveMemberWorldData(saveClock = false) {
+        if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
+        if (window.__hobunjiGameStarted !== true) {
+          if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
+            if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
+            saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
+          }
+          return false; // A deferred write is not yet a successful transaction.
+        }
+        saveClock = saveClock === true || !!saveMemberWorldData.startupPending?.saveClock;
         try {
           const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw });
-          else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
-          window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
+          if (window.CharacterMetaSave?.commitWithPending) {
+            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+          saveMemberWorldData.startupPending = null;
+          // A receipt-cleanup failure must not report a committed transaction as failed.
+          try { window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); } catch (error) { window.__farmLog?.('[member-save] Receipt cleanup: ' + String(error?.message || error), 'warn'); }
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
         } catch (error) {
@@ -10711,6 +10729,13 @@
       // from devtools) — useful for testing, since a world that already
       // shifted this year otherwise stays untouched for the rest of it.
       function checkTothalShift(force = false) {
+        // Keep the actual generation promise published during rapid day skips.
+        // The in-flight job reconciles the latest cycle before resolving; only
+        // an explicit developer force needs another generation afterward.
+        if (_tothalShiftPromise) {
+          if (!force) return _tothalShiftPromise;
+          return _tothalShiftPromise.then(() => checkTothalShift(true), () => checkTothalShift(true));
+        }
         const year = currentTothalYear();
         const forceQuery = new URLSearchParams(location.search).get('tothal') === 'force';
         const forceRegenerate = force || forceQuery; // Explicit dev/query forcing bypasses the deterministic same-year terrain cache.
@@ -10719,10 +10744,17 @@
         // Same year as last save but nothing built yet this session (a fresh
         // page load) — silently rebuild the same deterministic map instead of
         // announcing a "shift" that, from the player's perspective, never happened.
-        const silent = !forceRegenerate && alreadyCurrent;
+        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftDay(calendar.day)); // Opening generation and missed-cycle catch-up are not calendar events.
         const activeForcedZone = forceRegenerate && typeof WildernessMapGenerator !== 'undefined' && WildernessMapGenerator.zoneMapIds().includes(currentArea)
           ? currentArea : null; // Procedural zone whose already-built THREE.Scene must visibly follow a forced regeneration.
-        const shiftPromise = performTothalShift(year, { silent, forceRegenerate }); // Raw generation promise lets enterZone wait for generation without waiting on its own later live refresh.
+        const shiftPromise = (async () => {
+          await performTothalShift(year, { silent, forceRegenerate });
+          let generatedYear = year; // Latest completed seed; the clock may have crossed another shift during async generation.
+          while (generatedYear !== currentTothalYear()) {
+            generatedYear = currentTothalYear();
+            await performTothalShift(generatedYear, { silent: !window.CalendarSystem.isTothalShiftDay(calendar.day) });
+          }
+        })(); // Wait for the latest raw generation, not for a later forced-zone refresh that itself enters a zone.
         _tothalShiftPromise = shiftPromise;
         const completionPromise = shiftPromise
           .then(async () => {
@@ -11293,6 +11325,7 @@
       const routeGraphsByArea  = new Map();
       const npcWalkers         = [];
       const scheduledNpcRecords = new Map(); // Used to respawn recurring visitors at their authored entrance on later visits.
+      let festivalNpcRecordsReady = false; // Gates annual contest generation until the authored roster is fully registered.
       const npcSpawnDiagnostics = new Map(); // Retains scheduled-avatar build outcomes for mobile doorstep diagnostics.
       const visitorSpawnPending = new Set(); // Used to prevent duplicate asynchronous visitor avatar builds.
       const npcSpawnPromises = new Map(); // Shared in-flight avatar builds prevent overlapping startup, retry and event recovery spawns.
@@ -13762,6 +13795,7 @@
           if (!target) { if (!window.NpcScheduling.hasPresenceSchedule(rec)) deferred.push(rec); continue; }
           spawnable.push({ rec, target });
         }
+        if (!extraRecords && dbNpcs.length) festivalNpcRecordsReady = true; // Records are all registered; avatar builds need not finish.
         // Each makeNpcWalker is a long async build (portrait composite, world
         // frames, image loads). Building them strictly one after another left
         // a fresh world visibly filling in with NPCs for minutes on slow
@@ -30455,6 +30489,7 @@
           return;
         }
         const expansionClock = window.CalendarSystem.getAbsoluteGameHour(); // Preserve paid work across a calendar reset.
+        window.CalendarSystem.restoreTothalSchedule(null, null, 1); // A full farm reset starts the original seed sequence.
         window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' }); // A reset is not time passing: no hour/day effects run.
         farmExpansion.rebaseClock(expansionClock, window.CalendarSystem.getAbsoluteGameHour());
         calendar.weather = 'rain';
@@ -34125,6 +34160,7 @@
         inventory,
         getItemDefs: () => ITEM_DEFS,
         getNpcs: () => [...new Map([...scheduledNpcRecords.values(), ...npcWalkers.filter(w => !w._doorstepVisitor).map(w => w.rec)].filter(Boolean).map(rec => [rec.id, rec])).values()], // Festival residents must not include temporary doorstep avatar proxies as extra townsfolk.
+        isContestReady: () => festivalNpcRecordsReady && !!window.HobunjiCookingData && !!window.CookingSystem && !!window.ItemAcquisitionRarity, // Use the authored roster and initialized source-scoring modules.
         getWalkers: () => npcWalkers,
         ensureNpcWalker: ensureScheduledNpcWalker, // Festival guests whose initial avatar failed can be recovered after station warm-up.
         getPlayerMesh: () => playerMesh, // Passes the real player avatar root into authored pair animation without registering a clone.
@@ -35875,10 +35911,12 @@
         // the world actually left off.
         const _savedCalendar = _loadWorldCalendar();
         if (_savedCalendar) {
-          const { day: savedDay, time01: savedTime01, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
+          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
           Object.assign(calendar, savedWeather);
           window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
         }
+        window.CalendarSystem.restoreTothalSchedule(_savedCalendar?.tothalSchedule, _loadTothalYear()); // Migrate before generation and cycle-scoped state restoration.
+        _saveWorldCalendar(); // Persist migration before another shift can change the seed.
         restoreFarmExpansion();
         pendingOrders = window.WorldMetaStore?.loadPendingSupplyOrders?.(_tothalWorldId()) || []; // Load paid Supply Box orders before any normal-play save can replace them.
         pendingOrdersWorldId = _tothalWorldId();
@@ -36214,6 +36252,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        if (saveMemberWorldData.startupPending) saveMemberWorldData(); // Only now may queued startup writes replace the selected member snapshot.
         fullBootRequested = !window.__hobunjiCutscenePreview && window.WildernessChunks?.isFullMode?.() === true;
         bootResidencyPending = !window.__hobunjiCutscenePreview; // Prepare the current arrival even in ordinary streamed mode.
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);

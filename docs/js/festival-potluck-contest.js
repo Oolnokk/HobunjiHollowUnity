@@ -2,7 +2,6 @@
 (() => {
   'use strict';
   const HELM_ID = 'replica_bzabag_helm'; // Used by the Hreesh doorstep reward and the cosmetic catalog.
-  const FESTIVAL_START = 4 * 28 + 8 - 1; // Zero-based Highheat 8; used to gate the post-festival visit.
   const DAYS = 7; // One week of six NPC pots plus the player's seventh pot.
   const SPICES = Object.freeze(['travelSpice', 'drySeasonSpice', 'cloudSaffron', 'starpepper', 'nightCardamom']); // Imported seasoning available to wealthy cooks and Engh-sho.
   const MOTHERS = new Set(['gikali_ginju', 'aliri_ginju', 'dzahiri_khibu', 'kinami_kunji']); // Authored family elders with a raised minimum.
@@ -13,16 +12,25 @@
     let x = hash(seed) || 1; // Local seeded RNG; menu opening/reloading cannot reroll a rival.
     return () => { x += 0x6D2B79F5; let t = Math.imul(x ^ x >>> 15, 1 | x); t ^= t + Math.imul(t ^ t >>> 7, 61 | t); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   }
+  function dates(year, record) {
+    if (Number.isInteger(record?.startDay) && record.startDay>=year*336 && record.startDay<(year+1)*336 && record.endDay === record.startDay+DAYS)
+      return {startDay:record.startDay,endDay:record.endDay};
+    const def = window.FestivalCalendar?.get?.('gorkunash');
+    // Undated historical contests were authored for Highheat 8.
+    const startDay = year*336 + (record || !def ? 4*28+7 : window.FestivalCalendar.ordinal(def.month,def.day)-1);
+    return {startDay,endDay:startDay+DAYS};
+  }
   function processingDepth(key, defs, seen = new Set()) {
     if (!key || seen.has(key) || seen.size > 8) return 0;
     const def = defs?.[key] || {};
     const prototype = window.HobunjiCookingData?.items?.[key] || {};
     const tier = def.cookingProcessingTier || prototype.processingTier || 'raw';
-    const direct = (def.ingredientKeys || def.giftIngredientKeys || []).filter(x => x && x !== key);
+    const sourceKeys = Array.isArray(def.ingredientKeys)&&def.ingredientKeys.length?def.ingredientKeys:Array.isArray(def.giftIngredientKeys)?def.giftIngredientKeys:[]; // Legacy processing metadata may be absent or malformed.
+    const direct=sourceKeys.filter(x=>typeof x==='string'&&x&&x!==key);
     const processed = tier !== 'raw' || !!def.isCookedFood || direct.length > 0;
     if (!processed) return 0;
     const visited = new Set(seen); visited.add(key);
-    return Math.min(3, 1 + (direct.length ? Math.max(...direct.map(input => processingDepth(input, defs, visited))) : 0));
+    return 1 + (direct.length ? Math.max(...direct.map(input => processingDepth(input, defs, visited))) : 0);
   }
   function ingredientRarity(key, defs, recorded = null) {
     const saved = Number(recorded); // Saved source factors survive future economy tuning without rewriting historical scores.
@@ -30,19 +38,23 @@
     const live = window.ItemAcquisitionRarity?.foodRarity?.(key, defs)?.factor;
     return Number.isFinite(live) && live >= 1 ? live : 1; // Unknown provenance stays neutral.
   }
-  function ingredientPoints(key, stars, defs, recordedRarity = null) {
+  function processingMultiplier(key, defs, recorded = null) {
+    return Number.isFinite(recorded) && recorded>=1 && Number.isInteger(Math.log2(recorded))
+      ? recorded : 2 ** processingDepth(key,defs);
+  }
+  function ingredientPoints(key, stars, defs, recordedRarity = null, recordedProcessing = null) {
     const quality = Math.max(1, Math.min(5, Math.trunc(Number(stars) || 1)));
     const rarity = ingredientRarity(key, defs, recordedRarity);
-    return Math.round(quality * (2 ** processingDepth(key, defs)) * rarity * 100) / 100;
+    return Math.round(quality * processingMultiplier(key,defs,recordedProcessing) * rarity * 100) / 100;
   }
   function scoreIngredients(entries, defs) {
-    const total = (entries || []).reduce((sum, item) => sum + ingredientPoints(item.key, item.stars, defs, item.rarityMultiplier), 0);
+    const total = (entries || []).reduce((sum, item) => sum + ingredientPoints(item.key, item.stars, defs, item.rarityMultiplier, item.processingMultiplier), 0);
     return Math.round(total * 100) / 100; // Fractional rarity points are preserved with a stable two-decimal contest total.
   }
   function scoreCooked(def, stars, defs) {
     if (!def) return 0;
     if (Number.isFinite(def.festivalContestScore)) return Math.max(0, Math.round(def.festivalContestScore * 100) / 100); // Do not discard the player's fractional rarity bonus.
-    const entries = Array.isArray(def.festivalIngredientQuality) ? def.festivalIngredientQuality
+    const entries = Array.isArray(def.festivalIngredientQuality) && def.festivalIngredientQuality.length ? def.festivalIngredientQuality
       : (def.ingredientKeys || []).map(key => ({ key, stars }));
     return entries.length ? scoreIngredients(entries, defs) : Math.max(1, Math.min(5, Number(stars) || 1));
   }
@@ -80,19 +92,19 @@
     return (ingredients || []).map(entry => {
       const def = ingredientDefinition(entry.key,defs);
       const stars = Math.max(1,Math.min(5,Math.trunc(Number(entry.stars) || 1)));
-      const processingMultiplier = 2 ** processingDepth(entry.key,defs); // The existing doubled processing factor remains separately inspectable.
+      const processing = processingMultiplier(entry.key,defs,entry.processingMultiplier); // The existing doubled processing factor remains separately inspectable.
       const rarityMultiplier = ingredientRarity(entry.key,defs,entry.rarityMultiplier); // Prefer frozen cooking/contest source rarity over recalculating older scores.
-      const multiplier = Math.round(processingMultiplier * rarityMultiplier * 10000) / 10000; // Display-only combined multiplier; score uses full precision.
+      const multiplier = Math.round(processing * rarityMultiplier * 10000) / 10000; // Display-only combined multiplier; score uses full precision.
       const raritySource = entry.rarityMultiplier != null ? 'saved' : 'current estimate'; // Mobile inspector distinguishes archived values from inferred ones.
-      return {key:entry.key,label:def.label,icon:def.icon,stars,multiplier,processingMultiplier,rarityMultiplier,raritySource,
-        points:ingredientPoints(entry.key,stars,defs,entry.rarityMultiplier),
+      return {key:entry.key,label:def.label,icon:def.icon,stars,multiplier,processingMultiplier:processing,rarityMultiplier,raritySource,
+        points:ingredientPoints(entry.key,stars,defs,entry.rarityMultiplier,entry.processingMultiplier),
         contributesEffects:entry.contributesEffects !== false,
         effects:entry.contributesEffects === false ? {} : ingredientEffects(entry.key,stars,defs)};
     });
   }
   function profileFor(rec) {
     const id = String(rec?.id || '').toLowerCase();
-    const species = String(rec?.speciesId || rec?.species || '').toLowerCase();
+    const species = String(rec?.speciesId || rec?.species || '').trim().toLowerCase().replace(/[\s_]+/g,'-');
     const role = String(rec?.role || rec?.occupation || rec?.job || '').toLowerCase();
     if (id === 'harkharash' || id.includes('kharkanash') || /surveyor/.test(role)) return 'surveyor';
     if (id === 'jubmir') return 'trader';
@@ -161,48 +173,74 @@
     return String(rec?.name || rec?.displayName || rec?.id || 'Villager')
       .replace(/_[a-z]+$/i, '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   }
-  function mealFor(rec, seed, defs) {
-    const rng = random(seed); // One independent daily RNG per NPC; score stays stable even if other villagers leave.
-    const profile = profileFor(rec), variants = MENUS[profile] || MENUS.town;
-    const selection = variants[Math.floor(rng() * variants.length)];
-    const allowed = selection.keys.filter(key => defs?.[key] || window.HobunjiCookingData?.items?.[key]);
-    const fallback = Object.keys(window.HobunjiCookingData?.items || {}).filter(key => defs?.[key] || window.HobunjiCookingData?.items?.[key]).slice(0,4); // Reduced cooking fixtures still serve real registered ingredients.
-    const keys = allowed.length ? allowed : (fallback.length ? fallback : selection.keys);
-    const rarityByKey = Object.fromEntries(keys.map(key => [key,ingredientRarity(key,defs)])); // Cache source multipliers once for this NPC's 160 seeded scoring attempts.
-    const limits = bounds(rec);
-    const target = limits.min + Math.floor(rng() * (limits.max - limits.min + 1)); // One rolled strength target per dish; experienced cooks have higher floors.
-    let best = null; // Closest *achievable* ingredient sum, never a fabricated clamped rating.
-    for (let attempt = 0; attempt < 160; attempt++) {
-      const ingredients = keys.map(key => ({ key, stars:1 + Math.floor(rng() * 5), rarityMultiplier:rarityByKey[key] })); // Save the same source multiplier used when judging.
-      const score = scoreIngredients(ingredients, defs);
-      const inBounds = score >= limits.min && score <= limits.max;
-      const distance = inBounds ? Math.abs(score - target) : 1000 + Math.max(limits.min - score, score - limits.max, 0);
-      if (!best || distance < best.distance || (distance === best.distance && rng() < .3)) best = { ingredients, score, distance };
-      if (inBounds && score === target) break;
+  // Cache reachable exact cent totals once per recipe during annual roster generation.
+  function reachableScores(keys,defs,cache) {
+    const signature=JSON.stringify(keys); // Recipe cache identity.
+    if(cache.has(signature)) return cache.get(signature);
+    let totals=new Map([[0,{ingredients:[],cost:0}]]); // One deterministic quality assignment per reachable score.
+    for(const key of keys) {
+      const rarityMultiplier=ingredientRarity(key,defs), processing=processingMultiplier(key,defs);
+      const next=new Map();
+      for(const [sum,assignment] of totals) for(let stars=1;stars<=5;stars++){
+        const points=Math.round(ingredientPoints(key,stars,defs,rarityMultiplier,processing)*100);
+        // Prefer balanced input qualities at equal scores instead of always choosing the first low-star prefix.
+        const total=sum+points,cost=assignment.cost+(stars-3)**2;
+        const previous=next.get(total);
+        if(!previous||cost<previous.cost)next.set(total,{cost,ingredients:[...assignment.ingredients,{key,stars,rarityMultiplier,processingMultiplier:processing}]});
+      }
+      totals=next;
     }
-    // Never display an invented rating different from the constituent ingredient arithmetic.
-    const actual = best || { ingredients:[], score:0 };
-    const effects = mealEffects(actual.ingredients,defs); // Actual eating benefits scale with quality and processing, independent of contest ranking.
-    return { id:'npc:' + seed, npcId:rec.id, owner:npcName(rec), dish:selection.name,
-      label:npcName(rec) + "'s " + selection.name, icon:'🍲', ingredients:actual.ingredients,
-      score:actual.score, cap:limits.max, minimum:limits.min, foodEffects:effects };
+    const scores=[...totals].map(([cents,assignment])=>({score:cents/100,ingredients:assignment.ingredients}));
+    cache.set(signature,scores);
+    return scores;
   }
-  function buildDays(records, year, defs) {
-    const candidates = (records || []).filter(rec => rec?.id && !rec.dead && !rec.deceased).slice().sort((a,b)=>a.id.localeCompare(b.id));
-    const result = []; // Seven saved daily menus: 6 rotating contributors per day, no per-frame generation.
-    for (let d = 0; d < DAYS; d++) {
-      const rotated = candidates.map((rec,index) => ({ rec, sort:hash(year + ':' + d + ':' + rec.id) }))
-        .sort((a,b)=>a.sort-b.sort).map(x=>x.rec);
-      result.push(Array.from({ length:6 }, (_,i) => {
-        const rec = rotated[i % rotated.length] || { id:'town_cook_' + i, name:'Town Cook ' + (i+1) };
-        return mealFor(rec, year + ':' + d + ':' + rec.id + ':' + i, defs);
+  function mealFor(rec,seed,defs,cache) {
+    const rng=random(seed), variants=MENUS[profileFor(rec)]||MENUS.town;
+    const first=Math.floor(rng()*variants.length), limits=bounds(rec);
+    const target=limits.min+Math.floor(rng()*(limits.max-limits.min+1)); // Seeded desired score.
+    let best=null;
+    for(let i=0;i<variants.length;i++){
+      const selection=variants[(first+i)%variants.length];
+      const allowed=selection.keys.filter(key=>defs?.[key]||window.HobunjiCookingData?.items?.[key]);
+      const fallback=Object.keys(window.HobunjiCookingData?.items||{}).slice(0,4);
+      const keys=allowed.length?allowed:(fallback.length?fallback:selection.keys);
+      for(const candidate of reachableScores(keys,defs,cache)){
+        const inBounds=candidate.score>=limits.min&&candidate.score<=limits.max;
+        const distance=inBounds?Math.abs(candidate.score-target):1000+Math.max(limits.min-candidate.score,candidate.score-limits.max,0);
+        if(!best||distance<best.distance||(distance===best.distance&&rng()<.3))best={...candidate,selection,distance,inBounds};
+      }
+      if(best?.inBounds)break;
+    }
+    const actual=best||{ingredients:[],score:0,selection:variants[first],inBounds:false};
+    const selection=actual.selection;
+    // Never invent points for impossible authored bounds; diagnostics expose such recipes.
+    return {id:'npc:'+seed,npcId:rec.id,owner:npcName(rec),dish:selection.name,
+      label:npcName(rec)+"'s "+selection.name,icon:'🍲',ingredients:actual.ingredients.map(item=>({...item})),
+      score:actual.score,cap:limits.max,minimum:limits.min,boundsMet:actual.inBounds,foodEffects:mealEffects(actual.ingredients,defs)};
+  }
+  function buildDays(records,year,defs) {
+    const candidates=[...new Map((records||[]).filter(rec=>rec?.id&&!rec.dead&&!rec.deceased).map(rec=>[rec.id,rec])).values()]
+      .sort((a,b)=>a.id.localeCompare(b.id));
+    const result=[], appearances=new Map(), cache=new Map(); // Annual fairness and score cache.
+    for(let d=0;d<DAYS;d++){
+      const rotated=candidates.map(rec=>({rec,count:appearances.get(rec.id)||0,seed:hash(year+':'+d+':'+rec.id)}))
+        .sort((a,b)=>a.count-b.count||a.seed-b.seed||a.rec.id.localeCompare(b.rec.id)).map(item=>item.rec);
+      result.push(rotated.slice(0,6).map((rec,i)=>{
+        appearances.set(rec.id,(appearances.get(rec.id)||0)+1);
+        return mealFor(rec,year+':'+d+':'+rec.id+':'+i,defs,cache);
       }));
     }
     return result;
   }
-  function winner(entry, days) {
-    if (!entry || !Number.isFinite(entry.score)) return false;
-    return entry.score >= Math.max(0, ...((days || []).flat().map(meal => Number(meal.score) || 0)));
+  function validDays(days,rivalCount=6) {
+    return Number.isInteger(rivalCount)&&rivalCount>=1&&rivalCount<=6&&Array.isArray(days)&&days.length===DAYS
+      &&Array.from(days).every(row=>Array.isArray(row)&&row.length===rivalCount
+        &&Array.from(row).every(meal=>meal&&typeof meal.npcId==='string'&&meal.npcId&&Number.isFinite(meal.score)&&meal.score>=0)
+        &&new Set(row.map(meal=>meal.npcId)).size===rivalCount); // Duplicated contestants cannot substitute for missing rivals.
+  }
+  function winner(entry,days,rivalCount=6) {
+    return !!entry&&Number.isFinite(entry.score)&&entry.score>=0&&validDays(days,rivalCount)
+      &&entry.score>=Math.max(...days.flat().map(meal=>meal.score));
   }
   function registerRewardVisit(deps, getContests, markRewarded, worldDay) {
     rewardDeps = deps;
@@ -212,15 +250,15 @@
         const contests = getContests() || {};
         const pending = Object.entries(contests).filter(([key,data]) => {
           const match = /^(\d+):gorkunash$/.exec(key);
-          return match && worldDay() >= Number(match[1]) * 336 + FESTIVAL_START + DAYS
+          return match && worldDay() >= dates(Number(match[1]),data).endDay
             && data?.entry && !data.rewarded && !window.DoorstepVisits?.isDone?.('gorkunash-potluck:' + key)
-            && winner(data.entry, data.days);
+            && winner(data.entry, data.days, data.rivalCount);
         }).sort((a,b)=>Number(b[0].split(':')[0])-Number(a[0].split(':')[0]));
         if (!pending.length) return null;
         const [event,data] = pending[0];
         const lines = [
           "There you are! I have the results of the Gorkunash potluck.",
-          "Your " + data.entry.label + " earned " + data.entry.score + " stars. That's the highest total of the whole week.",
+          "Your " + data.entry.label + " earned " + data.entry.score + " points. That's the highest total of the whole week.",
           "It's a replica, mind you, but it's a fine one. The Replica Helm of Bzabag is yours. Wear it proudly!",
         ];
         return { key:'gorkunash-potluck:' + event, npcId:'hreesh', tree:{
@@ -231,16 +269,21 @@
       },
       onComplete(visit) {
         // Grant only after natural dialogue completion; a failed inventory grant leaves the visit pending.
+        const current=getContests()?.[visit?.event]; // Revalidate the exact pending member prize.
+        const match=/^(\d+):gorkunash$/.exec(visit?.event||'');
+        if(!match||visit.key!=='gorkunash-potluck:'+visit.event||!current||current.rewarded
+          ||window.DoorstepVisits?.isDone?.(visit.key)||worldDay()<dates(Number(match[1]),current).endDay
+          ||!winner(current.entry,current.days,current.rivalCount))return false;
         if (!rewardDeps?.grantMask?.(HELM_ID)) return false;
+        markRewarded(visit.event); // Mark before metal preparation can save the world containing the new item.
         window.MetalArmorSystem?.prepareFestivalHelmPrize?.(); // Convert the ordinary festival cosmetic reward into a metal faceguard + wool cap article, with town-gated chest alloy.
         window.HobunjiQuickSave?.recordFestivalMask?.(HELM_ID); // The potluck prize is awarded by this doorstep provider, not FestivalSystem.grantItem.
-        markRewarded(visit.event);
         rewardDeps.save?.();
         window.DoorstepVisits?.markDone?.(visit.key);
         return true;
       }
     });
   }
-  window.FestivalPotluckContest = Object.freeze({ HELM_ID, DAYS, SPICES, profileFor, bounds, processingDepth,
+  window.FestivalPotluckContest = Object.freeze({ HELM_ID, DAYS, SPICES, profileFor, bounds, dates, processingDepth, processingMultiplier, validDays,
     ingredientRarity, ingredientPoints, scoreIngredients, scoreCooked, ingredientEffects, mealEffects, ingredientBreakdown, buildDays, winner, registerRewardVisit });
 })();

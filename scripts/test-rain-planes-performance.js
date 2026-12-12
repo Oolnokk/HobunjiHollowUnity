@@ -247,7 +247,7 @@ calendar.day = 28;
 calendar.isRaining = false;
 calendar.rainStrength = 0;
 window.WeatherFX = { getProjection: () => ({ calendar }) };
-window.CalendarSystem = { getHour: () => shiftHour };
+window.CalendarSystem = { getHour: () => shiftHour, nextTothalShiftDay: day => day < 29 ? 29 : 57 };
 vm.runInNewContext(fs.readFileSync('docs/js/tothal-blizzard.js','utf8'), { window });
 for (const settlement of ['town', 'farm']) {
   calendar.day = 28; shiftHour = 0;

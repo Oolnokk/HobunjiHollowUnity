@@ -580,8 +580,9 @@
         key:selected.key,stars:selected.stars,slotId:slot.id,contributesEffects:slot.contributesEffects !== false,
         rarityMultiplier:window.FestivalPotluckContest?.ingredientRarity?.(selected.key,deps.ITEM_DEFS)
           ?? window.ItemAcquisitionRarity?.foodRarity?.(selected.key,deps.ITEM_DEFS)?.factor ?? 1,
+        processingMultiplier:window.FestivalPotluckContest?.processingMultiplier?.(selected.key,deps.ITEM_DEFS),
       })); // Freeze source rarity with each ingredient before this dish becomes an inventory/save item.
-      const signature = selections.map(({ slot, selected }) => `${slot.id}:${selected.key}:${selected.stars}`).join('|'); // Used to stack identical dishes only.
+      const signature = JSON.stringify(contestIngredients.map(({slotId,key,stars,rarityMultiplier,processingMultiplier})=>[slotId,key,stars,rarityMultiplier,processingMultiplier])); // Used to stack identical dishes only.
       const key = `food_${recipe.id}_${hash(signature + `|${stars}|${JSON.stringify(effects)}`)}`;
       const label = foodName(recipe, effects, batchSlots);
       const cookingYieldRank = window.PerkSystem?.rank?.('cooking', 'increaseCookingYield') || 0; // Used by the Cooking perk tree; one purchased rank grants the authored extra-serving chance.
@@ -604,8 +605,7 @@
         ingredientKeys: selections.map(({ selected }) => selected.key), // Used by ordinary item-trait inheritance for this cooked stack.
         giftIngredientKeys: selections.map(({ selected }) => selected.key), // Used by specific NPC food preferences; cooked stack identity is unique to this exact ingredient signature.
         festivalIngredientQuality:contestIngredients, // Source quality, slot effects and rarity snapshots all survive cooked-food saves.
-        festivalContestScore:window.FestivalPotluckContest?.scoreIngredients?.(contestIngredients,deps.ITEM_DEFS)
-          ?? selections.reduce((sum,{selected})=>sum+selected.stars,0), // Judge the same frozen ingredient factors later shown in the festival inspector.
+        festivalContestScore:window.FestivalPotluckContest?.scoreIngredients?.(contestIngredients,deps.ITEM_DEFS), // Judge the same frozen ingredient factors later shown in the festival inspector.
       });
       deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[key] || 0) + servings);
       recordItemQuality(key, stars, servings); // Both servings share the same completed dish quality/effects because the perk increases batch yield, not recipe resolution.

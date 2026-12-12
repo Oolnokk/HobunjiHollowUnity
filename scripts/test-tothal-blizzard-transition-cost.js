@@ -153,6 +153,7 @@ let day=28,hour=0;
 const calendar={get day(){return day;},isRaining:false,rainStrength:0};
 win.WeatherFX={getProjection:()=>({calendar})};
 win.CalendarSystem.getHour=()=>hour;
+ win.CalendarSystem.nextTothalShiftDay=d=>d<29?29:57; // Inject the shift boundary for this performance fixture.
 vm.runInNewContext(fs.readFileSync('docs/js/tothal-blizzard.js','utf8'),{window:win});
 let time=25000; // Monotonically advances the real surface scheduler.
 for(const settlement of ['farm','town']){
