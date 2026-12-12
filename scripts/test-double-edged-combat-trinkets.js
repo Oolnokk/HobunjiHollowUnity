@@ -53,6 +53,30 @@ for(const [risk,clean] of discountedPairs){
   assert(T.DEFINITIONS[risk].attunementCost<T.DEFINITIONS[clean].attunementCost,
     risk+' must cost less Attunement than clean '+clean);
 }
+// Player-facing descriptions describe actual math, not synthetic equipment ranks.
+const numericDescriptions = [
+  ["harlyaoReachShard", "Melee attack cone width +20%; reach is unchanged."],
+  ["harlyaoStridingBone", "Attack lunge distance +24%."],
+  ["harlyaoTopplingKnuckle", "Outgoing Footing damage +20%."],
+  ["harlyaoRootedAnklet", "Incoming Footing damage −16%."],
+  ["harlyaoQuickFang", "Quick Attack Health and Footing damage +24%."],
+  ["harlyaoCrushingWeight", "Heavy attack Health and Footing damage +24%."],
+  ["harlyaoWardingPlate", "Defensive (Counter Shield) attack Health and Footing damage +24%."],
+  ["harlyaoTirelessBead", "All Stamina costs −16%."],
+  ["harlyaoAfflictionCenser", "Damage-family and control-family affliction buildup +24%."],
+  ["harlyaoHexSigil", "Offensive and defensive debuff affliction buildup +24%."],
+  ["harlyaoBloodPact", "Outgoing Health and Footing damage +32%; maximum Health −20%."],
+  ["harlyaoWarCrown", "Outgoing Health damage +16%, outgoing Footing damage +26%, maximum Health +8%, maximum Stamina +8%."],
+]; // All twelve formerly rank-labelled Harlyao trinkets.
+for (const [id, description] of numericDescriptions) {
+  assert.equal(T.DEFINITIONS[id].description, description, id + ' lists the direct effect');
+  assert(!/\\branks?\\b/i.test(description), id + ' must not mention ranks');
+}
+assert.equal(T.costOf('brawlersRing') / T.costOf('harlyaoTopplingKnuckle'), 30 / 20, 'clean Footing bonuses have equal cost per percentage point');
+assert.equal(T.costOf('fightersBelt'), 2, 'attack-only stamina discount');
+assert.equal(T.costOf('harlyaoTirelessBead'), 3, 'broader stamina discount costs more');
+assert.equal(T.costOf('harlyaoBloodPact'), 2, 'raw damage tradeoff price');
+assert.equal(T.costOf('harlyaoWarCrown'), 4, 'multi-stat bundle price');
 // Reuse unequipped copies across builds; acquire new copies only when testing simultaneous duplicates.
 const wear=id=>{
   const equipped = new Set(T.equippedEntries().map(entry=>entry.uid)); // Available owned copies are not consumed by equipping.
@@ -383,6 +407,33 @@ const mixedHit=(options={})=>{
   result.footing*=P.footingDamageMultiplier(packet.options);
   return {packet,target,...result};
 };
+// Check each advertised percentage against the real equipment channel with no purchased ranks.
+const numericChannels = [
+  ['harlyaoReachShard', [['perk:increaseAoe',1.20]]],
+  ['harlyaoStridingBone', [['perk:increaseLungeDistance',1.24]]],
+  ['harlyaoTopplingKnuckle', [['perk:increaseFootingDamage',1.20]]],
+  ['harlyaoRootedAnklet', [['perk:increaseFootingResistance',.84]]],
+  ['harlyaoQuickFang', [['perk:empowerQuickAttacks',1.24]]],
+  ['harlyaoCrushingWeight', [['perk:empowerHeavyAttacks',1.24]]],
+  ['harlyaoWardingPlate', [['perk:empowerDefensiveAttacks',1.24]]],
+  ['harlyaoTirelessBead', [['perk:reduceStaminaUse',.84]]],
+  ['harlyaoAfflictionCenser', [['perk:empowerDamageEffects',1.24],['perk:empowerControlEffects',1.24]]],
+  ['harlyaoHexSigil', [['perk:empowerOffensiveDebuffs',1.24],['perk:empowerDefensiveDebuffs',1.24]]],
+  ['harlyaoBloodPact', [['perk:empowerRawDamage',1.32],['maxHealth',.80]]],
+  ['harlyaoWarCrown', [['perk:empowerRawDamage',1.16],['perk:increaseFootingDamage',1.10],['perk:increaseHealth',1.08],['perk:increaseStamina',1.08]]],
+]; // Independent expected values from the new player-facing descriptions.
+for (const [id, channels] of numericChannels) {
+  mixedBuild([id]);
+  for (const [channel, expected] of channels) {
+    close(T.statMultiplier(player,channel),expected,id+' individual '+channel);
+    close(T.combinedStatMultiplier(player,[channel]),expected,id+' grouped '+channel);
+  }
+  if (id === 'harlyaoWarCrown') {
+    close(T.combinedStatMultiplier(player,['perk:empowerRawDamage','perk:increaseFootingDamage']),1.26,'Crown actual combined Footing bonus');
+  }
+  mixedBuild([]);
+  for (const [channel] of channels) close(T.statMultiplier(player,channel),1,id+' unequip '+channel);
+}
 mixedBuild(['harlyaoWarCrown','iconNaoung'],{increaseHealth:2,increaseStamina:2});
 close(R.getEffectiveMax(player,'health'),100*1.16*1.33,'Crown Health +8% and Icon +25% add before purchased +16%');
 close(R.getEffectiveMax(player,'stamina'),100*1.16*1.08,'Crown Stamina rank is a separate equipment factor');

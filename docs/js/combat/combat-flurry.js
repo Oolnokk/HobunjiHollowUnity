@@ -27,7 +27,7 @@
   let nextLungeMultiplier = 1; // Cached for the next committed strike and the read-only melee HUD.
   let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 }; // Used by mobile-friendly diagnostics.
 
-  function now() { return performance.now() / 1000; }
+  function now() { return window.Combat.playerAttackClockSeconds?.() ?? performance.now() / 1000; }
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
 
   function glowIntensityForHold(heldSeconds) {
@@ -75,7 +75,7 @@
       if (window.Combat.isStaggered(deps.player)) return;
       // Native movement owns the previous lunge until it ends. Do not spend
       // another strike while that lunge is still active (including frame quantization).
-      if (strikePending || window.FeyHypedAttacks?.isReplaying?.(deps.player) || (LUNGE_TILE_MUL > 0 && deps.player.lunging)) return; // A held input must not bypass the paid second strike's lock.
+      if (strikePending || window.Combat.hasPlayerStagedAction?.() || window.FeyHypedAttacks?.isReplaying?.(deps.player) || (LUNGE_TILE_MUL > 0 && deps.player.lunging)) return; // A held input must not bypass the paid second strike's lock.
 
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Held flurry strikes share the current weapon's physical stat profile.
       const effects = window.CombatProgression?.getEffects(
@@ -91,7 +91,7 @@
         { actionKind: 'offensiveHeldFlurry', abilityId: 'acceleratingFlurry' },
       );
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, 'acceleratingFlurry') || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
-      const timeScale = 1 / ((window.ResourceSystem?.getExhaustionSpeed(deps.player) ?? 1) * (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo));
+      const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo)));
       const windupS = WINDUP_S * timeScale / fundedTempo;
       const strikeS = STRIKE_S * timeScale / fundedTempo;
       const nextStrikeDelayS = Math.max(NEXT_STRIKE_MIN_S, NEXT_STRIKE_BASE_S - (count + 1) * NEXT_STRIKE_DECAY_PER_STRIKE) * timeScale / fundedTempo; // Shared cadence for the lunge duration cap and next strike.
@@ -142,7 +142,7 @@
         windupFrac: windupS / (windupS + strikeS),
         strikeFrac: 1,
         pose: window.AttackPoseTemplates?.poseFor('hatchet_swing'), // The editor's Flurry template.
-        holdS: HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
+        holdS: HOLD_S * timeScale / fundedTempo,
         afflictionIds: Object.keys(attackAfflictions),
         coneRangePx: rangePx,
         coneHalfConeRad: halfConeRad,
@@ -161,9 +161,11 @@
       window.Combat.beginStagedAction({
         // Combat fires onStrike at windupS, not at windupS + strikeS.
         // Like combo attacks, resolve damage at the visual/lunge endpoint.
+        playerAttackTiming: true,
+        useVisualRecovery: false, // The authored accelerating cadence, not the decorative hold, owns the repeat lock.
         windupS: attackDurationS,
         strikeS: 0,
-        recoverS: 0,
+        recoverS: Math.max(0, nextStrikeDelayS - attackDurationS),
         onComplete: () => { strikePending = false; },
         onCancel: () => { strikePending = false; },
         attackContext,
@@ -243,7 +245,8 @@
       count = 0;
       nextLungeMultiplier = 1;
       startedAt = now();
-      nextStrikeAt = startedAt + FIRST_STRIKE_DELAY_S / (window.WeaponShapeStats?.current?.()?.speed || 1);
+      const openingShapeSpeed = window.WeaponShapeStats?.current?.()?.speed || 1; // No unpaid Furious/Hyped bonus on the initial wait.
+      nextStrikeAt = startedAt + FIRST_STRIKE_DELAY_S / (window.Combat.playerAttackSpeed?.(openingShapeSpeed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (openingShapeSpeed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1)));
       debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 };
       setGlow(0);
       window.Combat.setMovementSpeedMul(speedMul);

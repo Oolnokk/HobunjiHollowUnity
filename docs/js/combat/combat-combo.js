@@ -199,7 +199,7 @@
       const unshackledTempo = window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'combatCombo') ?? 1; // Snapshot before the combo payment consumes the reserve.
       window.ResourceSystem?.spendStamina(deps.player, (step.staminaCost * (1 + (activeStats.staminaCostMul || 0)) / shapeStats.efficiency), step.name, { actionKind: 'combatCombo', abilityId: id, heavy: !!step.heavy }); // Weapon-only Stamina trade-offs preserve the latest active stage multipliers.
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
-      const timeScale = 1 / ((window.ResourceSystem?.getExhaustionSpeed(deps.player) ?? 1) * shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo * unshackledTempo); // Bloodrush changes weapon tempo, not lunge distance.
+      const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo))); // Bloodrush changes weapon tempo, not lunge distance.
       const windupS = step.windupS * timeScale;
       const strikeS = step.strikeS * timeScale;
       const returnS = (step.returnS || 0) * timeScale;
@@ -265,6 +265,7 @@
       // the animation editor (which has no hit event) never showed.
       const impactAtS = windupS + strikeS;
       const stagedAction = window.Combat.beginStagedAction({ // Capture the engine return before claiming a busy action: it may cancel synchronously for player action locks.
+        playerAttackTiming: true,
         windupS: impactAtS,
         strikeS: 0,
         recoverS: 0,

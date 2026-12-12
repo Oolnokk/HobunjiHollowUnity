@@ -236,3 +236,102 @@ bird.onPerch={dimension:0};bird.skeeriFlightPose='flap';assert(!flightAuthority.
 assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'synthetic hover support qualifies');
 bird.skeeriFlightPose='perched';assert(!flightAuthority.isAirborne(bird));assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike);
 context.Mounts={isMountedActor:actor=>actor===bird};assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'mounted actor is queried from the mount authority regardless of attacker identity');
+
+
+// Real cone-lunge movement zeroes ordinary velocity. Momentum Breaker must
+// qualify the active travel, not windup, a departing target or a finished leg.
+context.Mounts=null;
+let conditionClock=20000; // Monotonic test clock for exact opportunity boundaries.
+context.performance.now=()=>conditionClock;
+const runner=makeTarget();runner.x=256;runner.health=100;runner.stamina=100;
+const runnerCondition=()=>Combat.getQuickAttackConditions(testDeps,runner,attackerNew,'momentumBreaker').momentumBreaker;
+const attacks=Combat.animalAttacks;
+const lungeState={stage:'windup',airborne:true};
+runner._animalAttack={id:'pounce',state:lungeState};
+attacks.beginConeLunge(runner,lungeState,{target:attackerNew},testDeps,{rangePx:20,halfConeRad:1,maxDistancePx:192,speedPxS:400});
+assert.equal(runner.vx,0);assert(!runnerCondition(),'authored windup is not actual approach');
+lungeState.stage='leap';
+assert(runnerCondition(),'real Pounce motion qualifies despite zero ordinary velocity');
+const oldX=runner.x;
+attacks.advanceConeLunge(runner,lungeState,.05,testDeps);
+assert(runner.x<oldX,'the actual cone lunge advanced');
+assert(runnerCondition(),'live movement remains eligible after physical travel');
+lungeState.lungeAngle=0;assert(!runnerCondition(),'away-moving leap does not qualify');
+lungeState.lungeAngle=Math.PI;lungeState.lungeContact=attackerNew;assert(!runnerCondition(),'contact stops the movement owner');
+lungeState.lungeContact=null;lungeState.stage='recover';assert(!runnerCondition(),'finished leap cannot lend stale motion');
+runner._animalAttack={id:'guardCharge',state:{}};
+attacks.beginConeLunge(runner,runner._animalAttack.state,{target:attackerNew},testDeps,{rangePx:20,halfConeRad:1,maxDistancePx:192,speedPxS:400});
+assert(runnerCondition(),'Guard Charge has no stage field but is already moving');
+runner._animalAttack=null;
+runner._freeJump={phase:'air',vx:-3,vz:0};assert(runnerCondition(),'ballistic X/Z tile velocity is converted to pixels');
+runner._freeJump.motionVxPxS=0;runner._freeJump.motionVyPxS=0;assert(!runnerCondition(),'measured obstruction takes precedence over nominal jump velocity');
+runner._freeJump=null;
+context.Mounts={isMountedActor:a=>a===runner,rideEntity:{vx:-200,vy:0}};assert(runnerCondition(),'rider reads actual carrier speed');
+context.Mounts=null;
+runner.isBandit=true;runner.avatarRef={riderMount:{}};
+assert(Combat.getQuickAttackConditions(testDeps,runner,attackerNew,'groundingStrike').groundingStrike,'compound mounted humanoid qualifies independently of the player mount');
+runner.avatarRef={};assert(!Combat.getQuickAttackConditions(testDeps,runner,attackerNew,'groundingStrike').groundingStrike,'ordinary humanoid is not mounted');
+runner.isBandit=false;
+
+bird.x=128;bird.y=0;
+const inbound=flightAuthority.start(bird,'inbound',{x:128,y:0,worldY:2},{x:0,y:0,worldY:2},{unit:64,speed:8,minDuration:.2,poseKey:'skeeriFlightPose',pitchKey:'skeeriDivePitchRad'});
+assert(inbound);assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'momentumBreaker').momentumBreaker,'real bird flight leg publishes horizontal velocity');
+flightAuthority.progress(inbound,inbound.duration);assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'momentumBreaker').momentumBreaker,'arrived bird cannot qualify from old flight');
+flightAuthority.markHover(bird);assert.equal(flightAuthority.getVelocity(bird).x,0,'hover has no travel velocity');
+bird.onPerch=null;assert.equal(flightAuthority.getVelocity(bird),null,'lost support invalidates flight velocity');
+
+// Expanded history windows are inclusive at their boundary and expire on the next millisecond.
+const history=makeTarget(), actor=makeTarget(), bystander={id:'window-source'};
+history.id='history';actor.id='window-attacker';actor.x=0;
+const historyCondition=key=>Combat.getQuickAttackConditions({player:actor,TILE:64},history,actor,key)[key];
+ResourceSystem.resolveTrackedStrike(history,()=>{});
+ResourceSystem.recordCombatImpact(history,{attacker:bystander},1);
+ResourceSystem.recordCombatImpact(actor,{attacker:history},1);
+conditionClock=22000;
+assert(historyCondition('opportunistJab'));assert(historyCondition('crossStrike'));assert(historyCondition('retaliator'));
+conditionClock=22001;assert(!historyCondition('opportunistJab'));assert(!historyCondition('crossStrike'));assert(historyCondition('retaliator'));
+conditionClock=23000;assert(historyCondition('retaliator'));conditionClock=23001;assert(!historyCondition('retaliator'));
+
+vm.runInContext(fs.readFileSync('docs/js/combat/knockback-collision-impact.js','utf8'),context);
+const collisions=context.KnockbackCollisionImpact; // Exercise actual horizontal collision, even with capped resource effects.
+const realSpend=ResourceSystem.spendFooting, realAdd=ResourceSystem.addAffliction;
+ResourceSystem.spendFooting=()=>0;ResourceSystem.addAffliction=()=>0;
+collisions.begin(history,128,.5);
+const collision=collisions.resolve(history,{kind:'stone'},64,{dealHealthDamage:()=>({applied:0})});
+assert.equal(Object.keys(collision.appliedEffects).length,0);assert(historyCondition('crushingCorner'),'physical collision qualifies without a secondary damage transaction');
+conditionClock=25501;assert(historyCondition('crushingCorner'));
+conditionClock=25502;assert(!historyCondition('crushingCorner'));
+collisions.resolveStrength(history,{kind:'stone'},1,64,{}, {mode:'aerial-lunge'});
+assert(!historyCondition('crushingCorner'),'self-inflicted aerial collision is not horizontal knockback');
+collisions.begin(history,128,.5);collisions.resolve(history,{kind:'stone'},64,{dealHealthDamage:()=>({applied:0})});
+assert(historyCondition('crushingCorner'));
+ResourceSystem.spendFooting=realSpend;ResourceSystem.addAffliction=realAdd;
+ResourceSystem.initEntity(history);
+assert(!historyCondition('crushingCorner'),'actor life reset clears old obstacle history');
+
+// Grace belongs to one actual strike and victim, not the reticle or a replacement actor.
+const qa=Combat.quickAttackData;
+runner._freeJump={phase:'air'};runner.knockbackT=.1;
+const reserved=qa.captureTransientConditions(testDeps,runner,attackerNew,'groundingStrike','reelingStrike',conditionClock);
+assert(reserved);runner._freeJump=null;runner.knockbackT=0;
+const live=()=>Combat.getQuickAttackConditions(testDeps,runner,attackerNew,'groundingStrike','reelingStrike');
+assert(!live().groundingStrike&&!live().reelingStrike,'uncaptured HUD evaluation is still live');
+assert(qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+500).groundingStrike);
+assert(qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+500).reelingStrike);
+assert(!qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+501).groundingStrike);
+assert(!qa.applyCommittedConditions(live(),reserved,history,attackerNew,conditionClock+100).groundingStrike);
+assert(!qa.applyCommittedConditions(live(),reserved,runner,actor,conditionClock+100).groundingStrike);
+runner.prone=true;assert(!qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+100).reelingStrike);
+runner.prone=false;runner.dodging=true;assert(!qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+100).groundingStrike);
+runner.dodging=false;runner.areaId='moved';assert(!qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+100).groundingStrike);
+runner.areaId=reserved.areaId;ResourceSystem.initEntity(runner);
+assert(!qa.applyCommittedConditions(live(),reserved,runner,attackerNew,conditionClock+100).groundingStrike,'pooled victim cannot inherit an old reservation');
+qa.beginBonusEffectCooldown(runner,qa.TECHNIQUES.groundingStrike,conditionClock);
+assert(!qa.isBonusEffectReady(runner,conditionClock));
+ResourceSystem.initEntity(runner);
+assert(qa.isBonusEffectReady(runner,conditionClock),'new actor life cannot inherit old bonus cooldown');
+runner._freeJump={phase:'air'};
+const newReservation=qa.captureTransientConditions(testDeps,runner,attackerNew,'groundingStrike',null,conditionClock);
+runner._freeJump=null;ResourceSystem.initEntity(attackerNew);
+assert(!qa.applyCommittedConditions(live(),newReservation,runner,attackerNew,conditionClock+100).groundingStrike,'a new attacker life cannot inherit an old reservation');
+console.log('Native motion owners, history boundaries, collision life reset and bounded commitment grace passed.');

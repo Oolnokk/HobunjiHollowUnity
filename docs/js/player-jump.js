@@ -577,6 +577,7 @@
     }
     const nativeDodge=!!player.dodging && (state.phase==='air'||state.phase==='supported'); // Gravity/support remain here, but game.js must advance the real dodge timer and swept dash after this tick.
     let remaining = clamp(number(dt, 0), 0, CONFIG.maxFrameSeconds);
+    const motionSeconds = remaining, motionStartX = player.x, motionStartY = player.y; // Measure collision-tested native horizontal movement once per tick for combat conditions.
     if (state.phase === 'supported' && player.prone) {
       setElevation(player, state);
       return true; // The settled ragdoll stays where it landed; no grounded steering until recovery.
@@ -654,6 +655,12 @@
       }
     }
     if (player._freeJump === state) {
+      if (!nativeDodge && motionSeconds > 0) {
+        state.motionVxPxS = (player.x - motionStartX) / motionSeconds; // Momentum Breaker reads actual swept travel, not the zeroed walking velocity.
+        state.motionVyPxS = (player.y - motionStartY) / motionSeconds;
+      } else if (nativeDodge) {
+        delete state.motionVxPxS; delete state.motionVyPxS; // Native dodge owns its own displacement.
+      }
       setElevation(player, state);
       player.vx = 0; player.vy = 0;
     }

@@ -10144,7 +10144,7 @@
       }
 
       function currentTothalYear() {
-        return window.CalendarSystem.tothalCycle(calendar.day); // Monthly since the ruin-locale update; the name stays for save compatibility (lastTothalYear).
+        return window.CalendarSystem.tothalCycle(calendar.day); // Fixed-day festival-safe cycle; the legacy field name remains for saved worlds.
       }
 
       function _tothalWorldId() {
@@ -10198,6 +10198,7 @@
           day: calendar.day, time01: calendar.time01, weather: calendar.weather,
           isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
           nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
+          tothalSchedule: window.CalendarSystem.snapshotTothalSchedule(), // Preserve wilderness seed identity through cadence changes and reloads.
         };
       }
 
@@ -10259,6 +10260,10 @@
       // character record — this is the data that stays behind in the world
       // when a character leaves, rather than following them.
       function captureMemberWorldData(meta, saveClock = false) {
+        // Both browser and direct-folder callers must wait for every member owner to hydrate.
+        if (window.__hobunjiGameStarted !== true || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
+          throw new Error('Member save capture blocked: player state is not authoritative yet.');
+        }
         const worldId = _tothalWorldId(); // Active world whose live member data replaces the snapshot's saved copy.
         const charId = (window.__hobunjiPlayerProfile || _playerData)?.characterId; // Active farmer captured by both browser and direct folder saves.
         if (!worldId || !charId) throw new Error('The active farmer/world is unavailable for save capture.');
@@ -10280,7 +10285,8 @@
         member.alcoholBottleSwigs = window.HobunjiDrunkGameplayBridge?.serializeBottleSwigs?.() || {};
         member.npcAlcoholState = window.HobunjiDrunkGameplayBridge?.serializeNpcAlcoholState?.() || {};
         member.npcWardrobeState = window.NpcWardrobe?.serialize?.() || {};
-        member.festivals = window.FestivalSystem?.serialize?.() || {};
+        if (window.FestivalSystem?.serialize) member.festivals = window.FestivalSystem.serialize(); // Missing script must not erase an existing festival ledger.
+        window.LivestockItemGenotypePersistence?.captureStagedOffering?.(member); // A juvenile offering commits its lineage with the bag and blessing, never in a separate write.
         member.npcDiscoveredGiftTraits = window.NpcGifting?.serializeDiscoveredPrefs?.() || {};
         member.alchemyKnownEffects = window.AlchemySystem.serializeKnownEffects();
         member.alchemyKnownRecipes = window.AlchemySystem.serializeKnownRecipes();
@@ -10322,13 +10328,25 @@
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
       function saveMemberWorldData(saveClock = false) {
+        if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
+        if (window.__hobunjiGameStarted !== true) {
+          if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
+            if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
+            saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
+          }
+          return false; // A deferred write is not yet a successful transaction.
+        }
+        saveClock = saveClock === true || !!saveMemberWorldData.startupPending?.saveClock;
         try {
           const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw });
-          else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
-          window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
+          if (window.CharacterMetaSave?.commitWithPending) {
+            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+          saveMemberWorldData.startupPending = null;
+          // A receipt-cleanup failure must not report a committed transaction as failed.
+          try { window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); } catch (error) { window.__farmLog?.('[member-save] Receipt cleanup: ' + String(error?.message || error), 'warn'); }
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
         } catch (error) {
@@ -10719,6 +10737,13 @@
       // from devtools) — useful for testing, since a world that already
       // shifted this year otherwise stays untouched for the rest of it.
       function checkTothalShift(force = false) {
+        // Keep the actual generation promise published during rapid day skips.
+        // The in-flight job reconciles the latest cycle before resolving; only
+        // an explicit developer force needs another generation afterward.
+        if (_tothalShiftPromise) {
+          if (!force) return _tothalShiftPromise;
+          return _tothalShiftPromise.then(() => checkTothalShift(true), () => checkTothalShift(true));
+        }
         const year = currentTothalYear();
         const forceQuery = new URLSearchParams(location.search).get('tothal') === 'force';
         const forceRegenerate = force || forceQuery; // Explicit dev/query forcing bypasses the deterministic same-year terrain cache.
@@ -10727,10 +10752,17 @@
         // Same year as last save but nothing built yet this session (a fresh
         // page load) — silently rebuild the same deterministic map instead of
         // announcing a "shift" that, from the player's perspective, never happened.
-        const silent = !forceRegenerate && alreadyCurrent;
+        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftDay(calendar.day)); // Opening generation and missed-cycle catch-up are not calendar events.
         const activeForcedZone = forceRegenerate && typeof WildernessMapGenerator !== 'undefined' && WildernessMapGenerator.zoneMapIds().includes(currentArea)
           ? currentArea : null; // Procedural zone whose already-built THREE.Scene must visibly follow a forced regeneration.
-        const shiftPromise = performTothalShift(year, { silent, forceRegenerate }); // Raw generation promise lets enterZone wait for generation without waiting on its own later live refresh.
+        const shiftPromise = (async () => {
+          await performTothalShift(year, { silent, forceRegenerate });
+          let generatedYear = year; // Latest completed seed; the clock may have crossed another shift during async generation.
+          while (generatedYear !== currentTothalYear()) {
+            generatedYear = currentTothalYear();
+            await performTothalShift(generatedYear, { silent: !window.CalendarSystem.isTothalShiftDay(calendar.day) });
+          }
+        })(); // Wait for the latest raw generation, not for a later forced-zone refresh that itself enters a zone.
         _tothalShiftPromise = shiftPromise;
         const completionPromise = shiftPromise
           .then(async () => {
@@ -11214,6 +11246,7 @@
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
+        player._combatLungeStartedAtMs = activeTool === 'weapon' ? getWeaponAttackTimeline()?.startedAtMs : undefined; // Share the committed visual start boundary.
         player._windLungeIntegrated = false; // Preserve accepted incremental travel once any modifier bends the path.
         player._lungeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Reticle already inherits camera yaw.
         player.lungeStartX = player.x;
@@ -11300,6 +11333,7 @@
       const routeGraphsByArea  = new Map();
       const npcWalkers         = [];
       const scheduledNpcRecords = new Map(); // Used to respawn recurring visitors at their authored entrance on later visits.
+      let festivalNpcRecordsReady = false; // Gates annual contest generation until the authored roster is fully registered.
       const npcSpawnDiagnostics = new Map(); // Retains scheduled-avatar build outcomes for mobile doorstep diagnostics.
       const visitorSpawnPending = new Set(); // Used to prevent duplicate asynchronous visitor avatar builds.
       const npcSpawnPromises = new Map(); // Shared in-flight avatar builds prevent overlapping startup, retry and event recovery spawns.
@@ -13769,6 +13803,7 @@
           if (!target) { if (!window.NpcScheduling.hasPresenceSchedule(rec)) deferred.push(rec); continue; }
           spawnable.push({ rec, target });
         }
+        if (!extraRecords && dbNpcs.length) festivalNpcRecordsReady = true; // Records are all registered; avatar builds need not finish.
         // Each makeNpcWalker is a long async build (portrait composite, world
         // frames, image loads). Building them strictly one after another left
         // a fresh world visibly filling in with NPCs for minutes on slow
@@ -20755,7 +20790,8 @@
           player.angle = committedLungeAngle;
 
           const priorProgress = 1 - Math.pow(player.lungeT / player.lungeDur, 3); // Delta of the authored ease-out curve, not an independent wind animation.
-          const travelDt = Math.min(Math.max(0, dt), Math.max(0, player.lungeT)); // The ease-out and Footing charge share the same remaining action time.
+          const lungeDt = activeTool === 'weapon' ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, player._combatLungeStartedAtMs) ?? dt) : dt;
+          const travelDt = Math.min(Math.max(0, lungeDt), Math.max(0, player.lungeT)); // The ease-out and Footing charge share the same remaining action time.
           player.lungeT = Math.max(0, player.lungeT - travelDt);
           const t = 1 - player.lungeT / player.lungeDur;
           const eased = 1 - Math.pow(1 - t, 3); // ease-out: fast off the top, settles into the landing
@@ -25212,6 +25248,7 @@
         const timeline = SharedAttackPose.swingTimeline(_swingTimelineScratch, durationS, windupFrac, strikeFrac, holdS);
         toolSwingDur = timeline.totalS;
         toolSwingT = toolSwingDur;
+        toolSwingStartedAtMs = performance.now();
         strikeFired = false;
         pendingAction = null;
         combatSwingAnim = opts.anim || null;
@@ -25245,8 +25282,10 @@
         const gateFrac = Math.max(combatSwingStrikeFrac, (combatSwingStrikeFrac + holdEndFrac) / 2); // The next attack may start halfway through the Strike hold.
         return {
           remainingS: toolSwingT,
+          totalS: toolSwingDur, windupFrac: combatSwingWindupFrac, strikeFrac: combatSwingStrikeFrac, holdEndFrac,
+          startedAtMs: typeof toolSwingStartedAtMs === 'number' ? toolSwingStartedAtMs : undefined,
           activeRemainingS: Math.max(0, toolSwingDur * gateFrac - elapsedS),
-          strikeRemainingS: Math.max(0, toolSwingDur * combatSwingStrikeFrac - elapsedS), // Attack inputs only queue once the Strike pose is reached.
+          strikeRemainingS: Math.max(0, toolSwingDur * combatSwingStrikeFrac - elapsedS), // Diagnostic strike-pose boundary; buffering is available earlier.
           holdEndRemainingS: Math.max(0, toolSwingDur * Math.max(combatSwingStrikeFrac, holdEndFrac) - elapsedS), // The release voice is mapped through the whole hold.
           windupRemainingS: Math.max(0, toolSwingDur * combatSwingWindupFrac - elapsedS),
           held: combatSwingHeld,
@@ -25260,6 +25299,7 @@
         if (activeTool !== requiredTool) return false;
         toolSwingDur = Math.max(0.05, durationS);
         toolSwingT = toolSwingDur;
+        toolSwingStartedAtMs = Number.isFinite(opts.startedAtMs) ? opts.startedAtMs : performance.now();
         combatSwingAnim = 'ranged';
         combatSwingPose = opts.pose || null;
         combatSwingSign = 1;
@@ -25369,10 +25409,22 @@
           // boundary with the current partial pose. The next frame therefore
           // proceeds directly into Strike with no hidden remainder of windup
           // and no visual snap.
+          const strikeS = Number(options.strikeS); // Optional released melee phase duration; thrown/fishing calls retain their authored timeline.
+          if (Number.isFinite(strikeS) && strikeS > 0 && activeTool === 'weapon') {
+            const elapsedWindupS = toolSwingDur * combatSwingWindupFrac;
+            const durationS = elapsedWindupS + strikeS;
+            const holdS = Math.max(0, Number(options.holdS) || 0);
+            const timeline = SharedAttackPose.swingTimeline(_swingTimelineScratch, durationS, elapsedWindupS / durationS, 1, holdS);
+            toolSwingDur = timeline.totalS;
+            combatSwingWindupFrac = timeline.wf;
+            combatSwingStrikeFrac = timeline.sf;
+            combatSwingHoldS = holdS;
+          }
           toolSwingT = toolSwingDur * (1 - combatSwingWindupFrac);
           combatSwingWindupPoseProgress = poseProgress;
           combatSwingWindupSlowdown = 0;
         }
+        if (combatSwingHeld) toolSwingStartedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : performance.now();
         combatSwingHeld = false;
       }
 
@@ -25469,6 +25521,7 @@
       // toolSwingT counts down from toolSwingDur; progress = 1 - t/dur (0→1→0 arc).
       // Per-tool swing durations: thrust fast, chop medium, sweep slow.
       let toolSwingT   = 0;
+      let toolSwingStartedAtMs = 0; // Monotonic start of the current local attack or its released phase.
       let toolSwingDur = 0.22;
       // Full rotations a "spinning" harpoon sprite (e.g. the fishing mace) twirls through over
       // one complete swing; spear-mode harpoon items leave their `spinning` flag false/unset.
@@ -26562,11 +26615,13 @@
         // clears the flag and lets the remaining strike/return time play out.
         let progress = 0;
         if (toolSwingT > 0) {
+          const swingDt = combatSwingAnim && (activeTool === 'weapon' || activeTool === 'ranged')
+            ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
           if (combatSwingHeld) {
             const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            toolSwingT = Math.max(holdFloorT, toolSwingT - dt);
+            toolSwingT = Math.max(holdFloorT, toolSwingT - swingDt);
           } else {
-            toolSwingT = Math.max(0, toolSwingT - dt);
+            toolSwingT = Math.max(0, toolSwingT - swingDt);
           }
           progress   = 1 - toolSwingT / toolSwingDur;
         }
@@ -28197,6 +28252,7 @@
       }
 
       function gameLoop(now) {
+        window.Combat?.setPlayerAttackFrameDelta?.(null); // Discard any stale scope if a previous frame threw.
         if (window.MobileRenderBudget?.shouldSuspend()) { lastTime = now; return; }
         // Brackets the ENTIRE function so 'frame ms' (measured independently by
         // performance-debug.js's own rAF loop, i.e. real wall-clock time between
@@ -28211,7 +28267,7 @@
         // which calls it exactly once per browser frame and keeps calling it
         // even if a given frame throws.
         const gameLoopTotalPerf = window.PerfProfiler?.begin('gameLoop total');
-        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Real elapsed time is used only by the screen transition; simulation remains capped.
+        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Screen transitions and the bounded local attack clock use elapsed time; world simulation stays capped.
         const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, elapsedFrameDt); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
@@ -28280,6 +28336,9 @@
         // the world, the clock and everyone else keep running (a conversation never paused the world either).
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
         const localPaused = paused;
+        const attackDt = localPaused ? 0 : (window.Combat?.playerAttackFrameDelta?.(elapsedFrameDt, dt, rawFrameDt, now) ?? dt); // Bounded real-time local action progression, retaining hit-stop.
+        window.Combat?.setPlayerAttackFrameDelta?.(attackDt, now, rawFrameDt > 0 ? dt / rawFrameDt : 0);
+        try { // The scoped local clock must never leak if a renderer or callback throws.
         if (!worldPaused()) {
           updateCalendar(dt);
           _layoutCheckAccumS += dt;
@@ -28757,7 +28816,10 @@
             || window.HobunjiTitleScreen.releaseBackdrop('first-world-frame') === true;
         }
         window.PerfProfiler?.end(overlayPerf);
-        window.PerfProfiler?.end(gameLoopTotalPerf);
+        } finally {
+          window.Combat?.setPlayerAttackFrameDelta?.(null);
+          window.PerfProfiler?.end(gameLoopTotalPerf);
+        }
       }
 
       // gameLoop's world render — render-scoped culls/batches, the world-frame
@@ -30436,6 +30498,7 @@
           return;
         }
         const expansionClock = window.CalendarSystem.getAbsoluteGameHour(); // Preserve paid work across a calendar reset.
+        window.CalendarSystem.restoreTothalSchedule(null, null, 1); // A full farm reset starts the original seed sequence.
         window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' }); // A reset is not time passing: no hour/day effects run.
         farmExpansion.rebaseClock(expansionClock, window.CalendarSystem.getAbsoluteGameHour());
         calendar.weather = 'rain';
@@ -34106,6 +34169,7 @@
         inventory,
         getItemDefs: () => ITEM_DEFS,
         getNpcs: () => [...new Map([...scheduledNpcRecords.values(), ...npcWalkers.filter(w => !w._doorstepVisitor).map(w => w.rec)].filter(Boolean).map(rec => [rec.id, rec])).values()], // Festival residents must not include temporary doorstep avatar proxies as extra townsfolk.
+        isContestReady: () => festivalNpcRecordsReady && !!window.HobunjiCookingData && !!window.CookingSystem && !!window.ItemAcquisitionRarity, // Use the authored roster and initialized source-scoring modules.
         getWalkers: () => npcWalkers,
         ensureNpcWalker: ensureScheduledNpcWalker, // Festival guests whose initial avatar failed can be recovered after station warm-up.
         getPlayerMesh: () => playerMesh, // Passes the real player avatar root into authored pair animation without registering a clone.
@@ -35856,10 +35920,12 @@
         // the world actually left off.
         const _savedCalendar = _loadWorldCalendar();
         if (_savedCalendar) {
-          const { day: savedDay, time01: savedTime01, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
+          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
           Object.assign(calendar, savedWeather);
           window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
         }
+        window.CalendarSystem.restoreTothalSchedule(_savedCalendar?.tothalSchedule, _loadTothalYear()); // Migrate before generation and cycle-scoped state restoration.
+        _saveWorldCalendar(); // Persist migration before another shift can change the seed.
         restoreFarmExpansion();
         pendingOrders = window.WorldMetaStore?.loadPendingSupplyOrders?.(_tothalWorldId()) || []; // Load paid Supply Box orders before any normal-play save can replace them.
         pendingOrdersWorldId = _tothalWorldId();
@@ -36195,6 +36261,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        if (saveMemberWorldData.startupPending) saveMemberWorldData(); // Only now may queued startup writes replace the selected member snapshot.
         fullBootRequested = !window.__hobunjiCutscenePreview && window.WildernessChunks?.isFullMode?.() === true;
         bootResidencyPending = !window.__hobunjiCutscenePreview; // Prepare the current arrival even in ordinary streamed mode.
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);

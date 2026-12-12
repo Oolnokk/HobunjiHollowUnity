@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261210quickForms').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json?v=20261211quickConditionAudit2').then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -89,7 +89,7 @@
     ['js/porch-surface-material.js?v=20261210ikmcWoodAudit3', () => !!window.HobunjiPorchSurfaceMaterial],
     ['js/drunk-locomotion.js?v=20261117hRigDrunk1', () => !!window.HobunjiDrunkWalk],
     ['js/crop-sprite-art.js?v=20261206h11ff86f', () => !!window.HobunjiCropSpriteArt],
-    ['js/heftroot-billboard-bridge.js?v=20261211h1ddb650', () => !!window.HobunjiHeftrootBillboardBridge],
+    ['js/heftroot-billboard-bridge.js?v=20261212h1ddb650', () => !!window.HobunjiHeftrootBillboardBridge],
     ['js/crop-billboard-presentation.js?v=20261119he999a5e', () => !!window.HobunjiCropBillboardPresentation],
     ['js/crop-ready-presentation.js?v=20261119h72d3ebf', () => !!window.HobunjiCropReadyPresentation],
     ['js/mastery-policy.js?v=20261124babyFollowRebase1', () => !!window.HobunjiMasteryPolicy],
@@ -101,7 +101,7 @@
     ['js/inventory-character-effects.js?v=20261209additivePerkTrinkets1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261207quickAudit6', () => !!window.TechniqueScrolls],
-    ['js/combat/combat-vocalizations.js?v=20261210hb24fa94', () => Number(window.CombatVocalizations?.version) >= 7],
+    ['js/combat/combat-vocalizations.js?v=20261211attackTiming1', () => Number(window.CombatVocalizations?.version) >= 8],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20261202inputAudit5', () => !!window.HobunjiHeldSeedDesktopCapture],
     ['js/held-item-action-input.js?v=20261116holdReleaseAudit3', () => !!window.HeldItemActionInput],
@@ -127,8 +127,8 @@
     ['js/performance-loop-optimizations.js?v=20261203h51163af', () => !!window.HobunjiPerformanceLoopOptimizations],
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
     ['js/combat/enemy-weapon-stances.js?v=20261122heldPreviewAudit1', () => !!window.EnemyWeaponStances],
-    ['js/npc-held-equipment-v4.js?v=20261211hb0bf5f8', () => Number(window.NpcHeldEquipment?.version) >= 4],
-    ['js/combat/ranged-weapon-archetypes.js?v=20261202inputAudit5', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 17],
+    ['js/npc-held-equipment-v4.js?v=20261212hb0bf5f8', () => Number(window.NpcHeldEquipment?.version) >= 4],
+    ['js/combat/ranged-weapon-archetypes.js?v=20261211attackTiming1', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 17],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
     ['js/combat/ranged-camera-focus.js?v=20261128torchAimAudit2', () => Number(window.HobunjiRangedCameraFocus?.version) >= 14],
     ['js/combat/combat-camera-alignment-bridge.js?v=20261210smoothstrideMerge1', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 9],

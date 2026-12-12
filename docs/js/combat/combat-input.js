@@ -25,6 +25,7 @@
   function makeSlotState() {
     return {
       down: false, downAt: 0, deliveredAtMs: 0, holding: false, // deliveredAtMs lets the hold threshold await a delayed physical release after a browser stall.
+      lastTransition: null, lastTransitionAtMs: 0, lastQueuedAtMs: null, lastQueueWaitMs: null, // Input handoff timestamps for mobile diagnostics.
       pressDeliveryLagMs: 0, releaseDeliveryLagMs: 0, // Measured physical-event delivery lag shown in getState() for mobile diagnostics.
       alignmentRequest: null, // Cancel handle for an offensive hold that is still aligning before windup.
       holdAbility: null, // Ability captured at the hold threshold so loadout swaps cannot change the pending action.
@@ -33,7 +34,7 @@
     };
   }
   const slots = { 1: makeSlotState(), 2: makeSlotState() };
-  const queuedAttacks = new Map(); // At most one buffered start per weapon input; repeated taps refresh that slot instead of building a backlog.
+  const queuedAttacks = new Map(); // One shared pending offensive start across both weapon inputs; first accepted input owns the buffer.
   let lastAlignmentHandoff = { phase: 'idle', startedAtMs: 0, releasedAtMs: 0 };
 
   function now() {
@@ -143,14 +144,22 @@
       pressDeliveryLagMs: s.pressDeliveryLagMs,
       releaseDeliveryLagMs: s.releaseDeliveryLagMs,
       holdThresholdS: holdThresholdS(),
+      lastTransition: s.lastTransition, lastTransitionAtMs: s.lastTransitionAtMs,
+      lastQueuedAtMs: s.lastQueuedAtMs, lastQueueWaitMs: s.lastQueueWaitMs,
     };
   }
 
   // Announces only real state-machine transitions so the arch coin-flip can
   // happen on the same frame the input becomes a hold on every device.
   function emitState(slotIndex, reason) {
+    const s = slots[slotIndex];
+    if (!s) return;
+    const atMs = performance.now(); // Only transitions, never a new polling loop.
+    s.lastTransition = reason;
+    s.lastTransitionAtMs = atMs;
+    if (reason === 'attack-queued') { s.lastQueuedAtMs = atMs; s.lastQueueWaitMs = null; }
+    if (reason === 'attack-dequeued' && s.lastQueuedAtMs !== null) s.lastQueueWaitMs = Math.max(0, atMs - s.lastQueuedAtMs);
     const detail = getState(slotIndex);
-    if (!detail) return;
     detail.reason = reason;
     window.dispatchEvent(new CustomEvent('hobunji-combat-input-state', { detail }));
   }
@@ -165,8 +174,7 @@
     deps.fireLegacyWeaponAction(slotIndex);
   }
 
-  function abilityForSlot(slotId) {
-    const abilityId = window.Combat.loadout.getSlot(slotId);
+  function abilityForId(abilityId) {
     return abilityId ? window.Combat.abilities.get(abilityId) : null;
   }
 
@@ -189,16 +197,36 @@
     return true;
   }
 
-  function runAfterAttackAlignment(callback, slotIndex) {
-    if ((window.CombatVocalizations?.attackStartDelayS?.() || 0) > 0) {
-      if (window.CombatVocalizations?.attackQueueOpen?.() === false) { // Before the current attack's Strike pose: ignored, not buffered.
-        emitState(slotIndex, 'attack-ignored');
-        return null;
-      }
-      const request = { // Re-enters alignment only after the shared grunt/attack duration allows another start.
+  function attackStartDelayS() {
+    return window.Combat.attackStartDelayS?.() ?? window.CombatVocalizations?.attackStartDelayS?.() ?? 0; // Compatibility for isolated older editor hosts.
+  }
+
+  function runAfterAttackAlignment(callback, slotIndex, slotId) {
+    if (queuedAttacks.size) dropStaleQueuedAttacks(); // Expired or invalid reservations must not swallow the next deliberate input.
+    if (queuedAttacks.size) {
+      // Even if the gate just cleared between frames, the reserved input runs first.
+      emitState(slotIndex, 'attack-buffer-full');
+      return null;
+    }
+    if (attackStartDelayS() > 0) {
+      const deps = window.Combat.deps; // Capture equipment context so a delayed action cannot use a replacement weapon.
+      const request = { // Accept during any phase; dispatch only when the existing attack gate clears.
         callback,
         queuedAtMs: now() * 1000,
-        cancel() { if (queuedAttacks.get(slotIndex) === request) queuedAttacks.delete(slotIndex); },
+        slotId, // Identifies the reserved tap or hold, independently of registry object identity.
+        abilityId: window.Combat.loadout.getSlot(slotId),
+        weaponKey: deps?.currentWeaponKey?.(),
+        mounted: !!window.Combat.loadout?.isMounted?.(),
+        cancel() {
+          if (queuedAttacks.get(slotIndex) !== request) return;
+          queuedAttacks.delete(slotIndex);
+          const s = slots[slotIndex]; // A canceled pending hold owns no later release.
+          if (s?.alignmentRequest === request) {
+            s.alignmentRequest = null;
+            s.releaseQueued = false;
+            s.holdAbility = null;
+          }
+        },
       };
       queuedAttacks.set(slotIndex, request);
       emitState(slotIndex, 'attack-queued');
@@ -220,8 +248,9 @@
     const requestAlignment = window.Combat.deps?.requestMeleeAttackAlignment;
     if (!requestAlignment) { callback(); return null; }
     let attackStarted = false;
+    let alignmentCancelled = false; // Prevents an obsolete asynchronous alignment callback from starting a newer press.
     const startAttackOnce = () => {
-      if (attackStarted) return;
+      if (attackStarted || alignmentCancelled) return;
       attackStarted = true;
       lastAlignmentHandoff = { phase: 'windup-started', startedAtMs: performance.now(), releasedAtMs: 0 };
       callback();
@@ -236,15 +265,17 @@
     let releaseQueued = false;
     lastAlignmentHandoff = { phase: 'aligning', startedAtMs: 0, releasedAtMs: 0 };
     handle.runAttack = () => {
-      if (releaseQueued) return;
+      if (releaseQueued || alignmentCancelled) return;
       releaseQueued = true;
       startAttackOnce();
       requestAnimationFrame(() => {
+        if (alignmentCancelled) return;
         lastAlignmentHandoff = { phase: 'released-after-windup', startedAtMs: lastAlignmentHandoff.startedAtMs, releasedAtMs: performance.now() };
         finishAlignment();
       });
     };
     handle.cancel = () => {
+      alignmentCancelled = true;
       lastAlignmentHandoff = { phase: 'cancelled', startedAtMs: lastAlignmentHandoff.startedAtMs, releasedAtMs: performance.now() };
       cancelAlignment?.();
     };
@@ -254,39 +285,45 @@
   function fireTap(slotIndex) {
     if (window.GameplayInputRouter?.isAttackBlocked?.()) return; // Shared context ownership outranks every tap-slot attack, including delayed legacy attacks.
     window.BandageSystem?.cancel?.('attack');
-    if (blockedByActionLock() || blockedByStagger()) return;
+    if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone) return;
     const slotId = 'tap' + slotIndex;
-    const ability = abilityForSlot(slotId);
+    const abilityId = window.Combat.loadout.getSlot(slotId); // Stable identity checked when the queued tap commits.
+    const ability = abilityForId(abilityId);
+    if (!ability?.onTap && window.Combat.loadout?.isMounted?.()) return; // An empty mounted slot cannot reserve the shared offensive buffer.
     runAfterAttackAlignment(() => {
-      if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || window.GameplayInputRouter?.isAttackBlocked?.()) return;
+      if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || window.GameplayInputRouter?.isAttackBlocked?.() || window.Combat.loadout.getSlot(slotId) !== abilityId) return;
       if (ability?.onTap) ability.onTap({ slotIndex, slotId });
       else if (!window.Combat.loadout?.isMounted?.()) legacyTapFallback(slotIndex); // An empty mounted slot never triggers an ordinary cut/slash as a fallback.
-    }, slotIndex);
+    }, slotIndex, slotId);
   }
 
   function startHold(slotIndex) {
     const s = slots[slotIndex];
     if (!s || blockedByActionLock() || blockedByStagger() || window.GameplayInputRouter?.isAttackBlocked?.()) return;
     const slotId = 'hold' + slotIndex;
-    const ability = abilityForSlot(slotId);
+    const abilityId = window.Combat.loadout.getSlot(slotId); // Captures the held technique without relying on repeated lookup object identity.
+    const ability = abilityForId(abilityId);
     s.holdAbility = ability;
     s.holdStarted = false;
     s.releaseQueued = false;
     const start = () => {
       s.alignmentRequest = null;
-      if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || (!s.down && !s.releaseQueued) || !ability?.onHoldStart || window.GameplayInputRouter?.isAttackBlocked?.()) return;
+      if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || (!s.down && !s.releaseQueued) || !ability?.onHoldStart || window.GameplayInputRouter?.isAttackBlocked?.() || window.Combat.loadout.getSlot(slotId) !== abilityId) {
+        s.holdAbility = null;
+        s.releaseQueued = false;
+        return;
+      }
       s.holdStarted = true;
       ability.onHoldStart({ slotIndex, slotId });
-      if (s.releaseQueued) {
-        ability.onHoldEnd?.({ slotIndex, slotId });
-        s.holdStarted = false;
-        s.releaseQueued = false;
-      }
+      if (s.releaseQueued) endHold(slotIndex); // Use the normal finally-protected release cleanup, including when a callback throws.
     };
     if (ability?.category === 'offensiveHold') {
       let resolvedSynchronously = false;
-      const handle = runAfterAttackAlignment(() => { resolvedSynchronously = true; start(); }, slotIndex);
-      if (!resolvedSynchronously) s.alignmentRequest = handle;
+      const handle = runAfterAttackAlignment(() => { resolvedSynchronously = true; start(); }, slotIndex, slotId);
+      if (!resolvedSynchronously) {
+        s.alignmentRequest = handle;
+        if (!handle) s.holdAbility = null; // A rejected second hold owns no pending ability.
+      }
     } else {
       start();
     }
@@ -327,7 +364,12 @@
     if (window.GameplayInputRouter?.isAttackBlocked?.()) return; // No attack state and no bandage cancellation on a context-owned press.
     window.BandageSystem?.cancel?.('attack');
     const s = slots[slotIndex];
-    if (!s || s.down || blockedByActionLock()) return;
+    if (!s || s.down || blockedByActionLock() || window.Combat.deps?.player?.prone) return;
+    if (queuedAttacks.size) dropStaleQueuedAttacks();
+    if (queuedAttacks.has(slotIndex) && s.alignmentRequest === queuedAttacks.get(slotIndex)) {
+      emitState(slotIndex, 'attack-buffer-full'); // A new press cannot displace a released but reserved offensive hold.
+      return;
+    }
     const pressedAtMs = inputTimeMs('press', physicalEvent); // The same event timestamp follows the input through delayed frame processing.
     s.down = true;
     s.downAt = pressedAtMs / 1000;
@@ -411,12 +453,15 @@
   function dropStaleQueuedAttacks() {
     const deps = window.Combat.deps;
     const tool = deps?.getActiveTool?.(); // Hosts without the dep (headless harnesses) are treated as weapon-out.
-    const weaponOut = (tool === undefined || tool === 'weapon') && deps?.getHeldMode?.() !== 'item';
+    const heldMode = deps?.getHeldMode?.(); // Explicitly stowed equipment is not a live attack context.
+    const weaponOut = (tool === undefined || tool === 'weapon') && heldMode !== 'item' && heldMode !== 'none';
     const nowMs = now() * 1000;
     for (const [slotIndex, request] of [...queuedAttacks]) {
-      if (weaponOut && nowMs - request.queuedAtMs <= QUEUED_ATTACK_MAX_AGE_MS) continue;
+      if (weaponOut && request.weaponKey === deps?.currentWeaponKey?.()
+          && request.mounted === !!window.Combat.loadout?.isMounted?.()
+          && request.abilityId === window.Combat.loadout.getSlot(request.slotId)
+          && nowMs - request.queuedAtMs <= QUEUED_ATTACK_MAX_AGE_MS) continue;
       request.cancel();
-      if (slots[slotIndex]?.alignmentRequest === request) slots[slotIndex].alignmentRequest = null;
       emitState(slotIndex, 'attack-queue-dropped');
     }
   }
@@ -433,11 +478,11 @@
       return;
     }
     if (queuedAttacks.size) dropStaleQueuedAttacks();
-    if (queuedAttacks.size && !(window.CombatVocalizations?.attackStartDelayS?.() > 0)) {
+    if (queuedAttacks.size && !(attackStartDelayS() > 0)) {
       const [slotIndex, request] = queuedAttacks.entries().next().value; // Drain one start per frame so it can establish its own duration gate.
       queuedAttacks.delete(slotIndex);
       const wasPendingHold = slots[slotIndex]?.alignmentRequest === request; // Transfer cancellation ownership if the buffered hold now needs target alignment.
-      const alignment = runAfterAttackAlignment(request.callback, slotIndex);
+      const alignment = runAfterAttackAlignment(request.callback, slotIndex, request.slotId);
       if (wasPendingHold && slots[slotIndex].alignmentRequest === request) slots[slotIndex].alignmentRequest = alignment;
       emitState(slotIndex, 'attack-dequeued');
     }

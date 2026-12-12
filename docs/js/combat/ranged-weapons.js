@@ -554,6 +554,12 @@
     return progress <= strikeBoundary;
   }
 
+  function playerAttackSpeed(itemKey) {
+    const definition = window.Combat?.deps?.getWeaponDefinition?.(itemKey); // Use the equipped ranged item, never the other melee slot.
+    const stats = window.WeaponShapeStats?.forKey?.(itemKey, definition);
+    const shapeSpeed = Number(stats?.speed) || 1;
+    return window.Combat?.playerAttackSpeed?.(shapeSpeed) ?? shapeSpeed * (window.ResourceSystem?.getExhaustionSpeed?.(deps?.player) ?? 1) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1);
+  }
   function startPlayerAction(itemKey, options = {}) {
     if (window.GameplayInputRouter?.isAttackBlocked?.()) return false; // Shared contextual Action 1/2 replaces ranged firing as well.
     window.BandageSystem?.cancel?.('attack');
@@ -567,18 +573,23 @@
       spendRangedLoadStamina(deps.player, itemKey, def);
       setRangedLoadRegenBlocked(deps.player, true);
     }
-    const durationS = (kind === 'fire' ? def.fireDurationS : def.reloadDurationS) / (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1);
+    const requestedSpeed = Number(options.attackSpeed); // Charged throws retain their original tempo through release.
+    const attackSpeed = Number.isFinite(requestedSpeed) && requestedSpeed > 0 ? requestedSpeed
+      : (window.RangedWeapons?.playerAttackSpeed?.(itemKey) ?? (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
+    const durationS = Math.max(0.05, (kind === 'fire' ? def.fireDurationS : def.reloadDurationS) / attackSpeed);
+    const startedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : (typeof performance !== 'undefined' ? performance.now() : 0);
     const pose = poseForAction(def, kind);
     const rawDamageScale = Number(options?.damageScale);
     const damageScale = Number.isFinite(rawDamageScale) ? Math.max(0, Math.min(1, rawDamageScale)) : 1;
     playerAction = {
-      itemKey, def, kind, t: 0, durationS, fired: false,
+      itemKey, def, kind, t: 0, durationS, attackSpeed, startedAtMs, fired: false,
       damageScale,
       suppressVisual: options?.suppressVisual === true,
       heldHidden: false,
     };
     if (!playerAction.suppressVisual) {
       triggerPlayerVisual(durationS, {
+        startedAtMs,
         sequence: kind === 'fire' ? (def.fireSequence || 'fire') : (def.reloadSequence || 'attack'),
         pose,
         gripMode: def.gripMode || null,
@@ -620,7 +631,7 @@
       cancelPlayerAction(); // A prompt arriving during windup must not release a projectile after its input was claimed.
       return;
     }
-    action.t += dt;
+    action.t += window.Combat?.getPlayerAttackFrameDelta?.(dt, action.startedAtMs) ?? dt;
     if (action.kind === 'fire' && !action.fired && action.t >= action.durationS * fireReleaseFrac(action.def)) {
       action.fired = true;
       setLoaded(action.itemKey, false);
@@ -1959,7 +1970,7 @@
         return { kind: 'cover', t: coverHit.t, coverHit };
       }
       if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
+        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}}); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
         playProjectileImpactSfx(p,shatterHit.t);
         return {kind:'actor',t:shatterHit.t,shattercask:true};
       }
@@ -2013,7 +2024,7 @@
       return { kind: 'cover', t: coverHit.t, coverHit };
     }
     if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-      window.Shattercasks.hitProjectile(shatterHit, false, p.owner);
+      window.Shattercasks.hitProjectile(shatterHit, false, p.owner, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}});
       playProjectileImpactSfx(p,shatterHit.t);
       return {kind:'actor',t:shatterHit.t,shattercask:true};
     }
@@ -2772,7 +2783,7 @@
 
   window.RangedWeapons = {
     init, applyConfig, traceLiquidSegment, throwAdventuringTorch, startPlayerAction, cancelPlayerAction, playerActionLabel,
-    triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold,
+    triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold, playerAttackSpeed,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.
     isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual,

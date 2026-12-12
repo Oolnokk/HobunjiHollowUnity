@@ -346,9 +346,9 @@
     const dt = Math.max(0, (now - state.lastNow) / 1000);
     state.lastNow = now;
     const windupEndS = state.wf * state.totalS;
-    // game.js owns the swing clock and caps its frame dt, so on slow frames the body/tool fall
-    // behind wall time. Follow its timeline whenever it is live; a wall-clock step would run the
-    // hands, grips and Neutral blend ahead of the pose the editor shows for the same phase.
+    // game.js owns the swing clock, including hit-stop and bounded stall catch-up.
+    // Follow its live timeline; an independent wall-clock step could put the hands,
+    // grips and Neutral blend ahead of the authored weapon pose.
     const gameRemainingS = Number(window.Combat?.deps?.getWeaponAttackTimeline?.(state.slot === 'adventuring')?.remainingS);
     if (Number.isFinite(gameRemainingS) && gameRemainingS > 0) {
       const gameElapsedS = Math.max(0, state.totalS - gameRemainingS);
@@ -436,7 +436,18 @@
           combatVisualState.lastNow = performance.now();
         }
         combatHoldActive = false;
-        return originalRelease.apply(this, args);
+        const result = originalRelease.apply(this, args);
+        const state = combatVisualState; // The authoritative remaining phase may have been rescaled at release.
+        const live = state && combatDeps.getWeaponAttackTimeline?.(state.slot === 'adventuring');
+        if (live && live.totalS > 0 && Number.isFinite(live.windupFrac) && Number.isFinite(live.strikeFrac) && Number.isFinite(live.holdEndFrac)) {
+          state.totalS = live.totalS;
+          state.wf = live.windupFrac;
+          state.sf = live.strikeFrac;
+          state.hf = live.holdEndFrac;
+          state.elapsedS = Math.max(0, state.totalS - live.remainingS);
+          state.progress = Math.max(0, Math.min(1, state.elapsedS / state.totalS));
+        }
+        return result;
       };
     }
 

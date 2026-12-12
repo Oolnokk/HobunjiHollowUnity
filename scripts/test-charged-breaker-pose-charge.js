@@ -30,7 +30,7 @@ assert.match(gameSource, /releaseWeaponSwingHold\(options = \{\}\)[\s\S]{0,1800}
   'partial release jumps directly from the current partial pose into Strike instead of secretly finishing Windup');
 assert.match(breakerSource, /const poseCharge = poseChargeFromRuntime\(\)/,
   'Charged Breaker release derives gameplay charge from the live pose-progress seam');
-assert.match(breakerSource, /releaseWeaponSwingHold\(\{ poseProgress: poseCharge \}\)/,
+assert.match(breakerSource, /releaseWeaponSwingHold\(\{ poseProgress: poseCharge, strikeS, holdS: HOLD_S \* timeScale \}\)/,
   'Charged Breaker sends that same pose percentage back to the weapon renderer on release');
 assert.match(coreSource, /upwardDistanceScale = 1 - 0\.5 \* upwardPitchFraction[\s\S]{0,700}distancePx: directDistancePx \* straightHorizontalScale[\s\S]{0,260}verticalTravelUnits: directDistanceWorld \* Math\.sin\(pitch\)[\s\S]{0,220}hopUnits: 0/,
   'full forward/upward direct flight first scales total distance by pitch, then splits it into exact reticle-vector XZ/Y components with no curved hop');

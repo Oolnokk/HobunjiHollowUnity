@@ -125,7 +125,7 @@ assert.equal(tapCount,beforeInterruptTap+2,'direct/mobile tap interrupts bandagi
 
 let gruntDelay = 1; // Simulates the vocal runtime's shared duration gate.
 context.window.CombatVocalizations = {attackStartDelayS:()=>gruntDelay};
-const beforeQueued = tapCount; // Repeated taps refresh the pending slot instead of firing or accumulating attacks.
+const beforeQueued = tapCount; // Repeated taps retain the first pending start instead of firing or accumulating attacks.
 input.fireTap(1); input.fireTap(1); input.update(0.01);
 assert.equal(tapCount,beforeQueued);
 assert.equal(input.queueSnapshot().length,1);
@@ -160,18 +160,96 @@ gruntDelay=1; input.fireTap(1); gruntDelay=0; input.update(0.01);
 assert.equal(tapCount,tapsBeforeSwitch+1,'ordinary buffered taps still fire');
 console.log('grunt-duration input queue checks passed');
 
-let queueOpen = false; // Before the current attack's Strike pose, presses are ignored rather than buffered.
+let queueOpen = false; // Legacy strike-pose readiness must no longer prevent buffering during windup.
 context.window.CombatVocalizations = {attackStartDelayS:()=>gruntDelay, attackQueueOpen:()=>queueOpen};
-const tapsBeforeWindow = tapCount;
-gruntDelay=1; input.fireTap(1);
-assert.equal(input.queueSnapshot().length,0,'press before the Strike pose is ignored');
+const tapsBeforeWindow = tapCount; // The first accepted attack wins across both weapon inputs.
+gruntDelay=1; input.fireTap(1); input.fireTap(2); input.fireTap(1);
+assert.equal(input.queueSnapshot().join(','),'1','windup accepts exactly one shared buffered attack');
+input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow,'buffered attack cannot interrupt the current windup');
+gruntDelay=0; input.fireTap(2); // A fresh press between gate clearance and queue drain cannot overtake the reservation.
+assert.equal(tapCount,tapsBeforeWindow);
+input.update(0.01); input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+1,'first buffered press fires once when the gate clears');
+assert.equal(input.queueSnapshot().length,0);
+gruntDelay=1; queueOpen=true; input.fireTap(2); input.fireTap(1);
+assert.equal(input.queueSnapshot().join(','),'2','either slot can reserve the shared buffer during the strike hold');
 gruntDelay=0; input.update(0.01); input.update(0.01);
-assert.equal(tapCount,tapsBeforeWindow,'ignored press never fires later');
-gruntDelay=1; queueOpen=true; input.fireTap(1);
-assert.equal(input.queueSnapshot().length,1,'press after the Strike pose queues');
-gruntDelay=0; input.update(0.01); input.update(0.01);
-assert.equal(tapCount,tapsBeforeWindow+1,'queued press fires at the hold midpoint');
-console.log('attack inputs queue only after the Strike pose: ok');
+assert.equal(tapCount,tapsBeforeWindow+2,'strike-hold buffer fires once at the existing gate');
+
+gruntDelay=1; queueOpen=false;
+const holdsBeforeBuffer=holdStarts; // A buffered heavy can release early without being replaced by further presses.
+hold(1); input.pressEnd(1); input.fireTap(2); input.pressStart(1); input.pressEnd(1);
+assert.equal(input.queueSnapshot().join(','),'1');
+assert(input.getState(1).releaseQueued);
+gruntDelay=0; input.update(0.01);
+assert.equal(holdStarts,holdsBeforeBuffer+1);
+assert.equal(holdActive,false);
+assert.equal(input.getState(1).releaseQueued,false);
+
+gruntDelay=1; hold(2); input.pressEnd(2); clock+=10000; input.update(0.01);
+assert.equal(input.queueSnapshot().length,0,'expired hold drops the reservation');
+assert.equal(input.getState(2).releaseQueued,false,'expired hold clears its early release');
+assert.equal(input.getState(2).alignmentPending,false);
+gruntDelay=0; input.update(0.01);
+assert.equal(holdStarts,holdsBeforeBuffer+1,'expired heavy cannot start after the gate clears');
+
+let currentWeaponKey = 'hatchet'; // Direct weapon swaps can leave the tool category unchanged.
+context.window.Combat.deps.currentWeaponKey = () => currentWeaponKey;
+gruntDelay=1; input.fireTap(1); currentWeaponKey='fishingspear'; gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+2,'a reservation cannot transfer to a different weapon');
+assert.equal(input.queueSnapshot().length,0);
+delete context.window.Combat.deps.currentWeaponKey;
+
+let contextOwnsInput=false; // Preserve interaction precedence even for a windup-buffered tap.
+context.window.GameplayInputRouter={isAttackBlocked:()=>contextOwnsInput};
+gruntDelay=1; input.fireTap(1); contextOwnsInput=true; input.update(0.01);
+contextOwnsInput=false; gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+2,'context takeover cancels the early buffer');
+delete context.window.GameplayInputRouter;
+// An expired reservation must not eat the first input after a stall, even before update().
+gruntDelay=1; input.fireTap(1); clock+=10000; input.fireTap(2);
+assert.equal(input.queueSnapshot().join(','),'2','new input replaces an expired reservation without waiting for a frame');
+gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+3);
+
+const previousSlotLookup=context.window.Combat.loadout.getSlot; // Simulate an actual loadout edit without replacing the equipped weapon.
+let tapAbilityId='test';
+context.window.Combat.loadout.getSlot=slot=>slot==='tap1'?tapAbilityId:previousSlotLookup(slot);
+gruntDelay=1; input.fireTap(1); tapAbilityId='different'; input.fireTap(2);
+assert.equal(input.queueSnapshot().join(','),'2','changed loadout frees the pending slot');
+gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+4);
+context.window.Combat.loadout.getSlot=previousSlotLookup;
+
+const previousAbilityLookup=context.window.Combat.abilities.get; // A registry may return a fresh object for the same stable ID.
+context.window.Combat.abilities.get=id=>({...previousAbilityLookup(id)});
+gruntDelay=1; hold(1); input.pressEnd(1); gruntDelay=0; input.update(0.01);
+assert.equal(holdStarts,holdsBeforeBuffer+2,'same-ID ability lookups do not reject a legitimate hold');
+assert.equal(holdActive,false);
+context.window.Combat.abilities.get=previousAbilityLookup;
+
+gruntDelay=1; hold(1); input.pressEnd(1); throwsOnEnd=true; gruntDelay=0;
+assert.throws(()=>input.update(0.01),/release failed/);
+assert.equal(input.getState(1).holdStarted,false,'throwing buffered release cannot strand the held state');
+assert.equal(input.getState(1).releaseQueued,false);
+assert.equal(input.queueSnapshot().length,0);
+throwsOnEnd=false;
+
+gruntDelay=1; hold(2); input.pressEnd(2); input.setAutoTargetEnabled(true,{persist:false}); gruntDelay=0; input.update(0.01);
+const obsoleteAlignment=alignment; // Even if a cancelled callback arrives during a later press, it cannot start its stale hold.
+input.cancelPress(2); input.pressStart(2); const startsBeforeObsolete=holdStarts;
+obsoleteAlignment.runAttack();
+assert.equal(holdStarts,startsBeforeObsolete,'cancelled alignment cannot resurrect during a newer press');
+input.cancelPress(2); input.setAutoTargetEnabled(false,{persist:false});
+
+gruntDelay=1; input.fireTap(1); context.window.Combat.deps.getHeldMode=()=> 'none'; gruntDelay=0; input.update(0.01);
+assert.equal(tapCount,tapsBeforeWindow+4,'stowed equipment cancels even if activeTool is still weapon');
+delete context.window.Combat.deps.getHeldMode;
+context.window.Combat.deps.player.prone=true; gruntDelay=1; input.fireTap(1);
+assert.equal(input.queueSnapshot().length,0,'prone direct taps cannot reserve a future attack');
+context.window.Combat.deps.player.prone=false; gruntDelay=0;
+console.log('single shared attack buffer across windup, strike and hold: ok');
 
 // A fixed mounted loadout has an intentionally empty Action 2 tap slot.
 // Empty must mean no attack, not a fallback to the ordinary melee swing.

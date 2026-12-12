@@ -8,9 +8,8 @@
 // gets its own conditional verdict/damage instead of inheriting a button-press
 // verdict from whichever creature happened to be the auto-target.
 //
-// "enemyStriking" (Opportunist Strike's bonus) recognizes both the generic
-// enemy telegraph's windup/strike stages and named modular animal attacks.
-// The legacy condition key stays stable for saved loadouts and readiness cues.
+// The legacy enemyStriking diagnostic still describes an active telegraph.
+// Opportunist Strike now uses a resolved missed attack; saved technique IDs remain stable.
 (() => {
   "use strict";
   if (!window.Combat?.abilities) { console.error('combat-quickattacks.js requires combat-core.js + combat-loadout.js to load first'); return; }
@@ -25,7 +24,8 @@
 
   // Only live motion owners qualify: standing on an elevated support is not airborne.
   function ungroundedTarget(deps, target) {
-    if (window.Mounts?.isMountedActor?.(target) || (!window.Mounts?.isMountedActor && target === deps?.player && window.Mounts?.rideState === 'mounted')) return true;
+    if (!target.prone && !target._downed && !target._denHidden && (window.Mounts?.isMountedActor?.(target) || (!window.Mounts?.isMountedActor && target === deps?.player && window.Mounts?.rideState === 'mounted'))) return true;
+    if (target.isBandit && target.avatarRef?.riderMount && !target._downed && !target.prone && !target._denHidden) return true; // Compound humanoids ride their own carrier independently of the player's Mounts singleton.
     if (target.tzatzulCapturedBy || target._knockbackLedgeAir || target._knockbackLedgeFall || target._climbFall || target._cliffClimb?.phase === 'fall') return true;
     if (target._freeJump?.phase === 'air' || target._freeJump?.phase === 'rope' || target._mountHop) return true;
     if (target.lungeLandingPending && Number.isFinite(target.lungeFlightWorldY)) return true;
@@ -48,7 +48,31 @@
     const dx = Number(attacker.x) - Number(target.x), dy = Number(attacker.y) - Number(target.y);
     const distanceSq = dx * dx + dy * dy;
     if (!(distanceSq > 0.0001)) return false;
+    if (target.prone || target._downed || target._denHidden) return false;
     let vx = Number(target.vx) || 0, vy = Number(target.vy) || 0; // Ordinary motion already uses gameplay pixels/sec.
+    const riderCarrier = window.Mounts?.isMountedActor?.(target) ? window.Mounts.rideEntity : null; // Player rider inherits collision-tested carrier motion.
+    if (riderCarrier) { vx = Number(riderCarrier.vx) || 0; vy = Number(riderCarrier.vy) || 0; }
+    const flightVelocity = window.FlyingAnimalFlight?.getVelocity?.(target); // Native bird legs move their perch support, not ordinary velocity.
+    if (flightVelocity) { vx = flightVelocity.x; vy = flightVelocity.y; }
+    const jump = target._freeJump; // External and rope-release flights integrate X/Z in tiles/sec rather than pixels/sec.
+    if (jump?.phase === 'air' && !target.dodging) {
+      const tile = Math.max(1, Number(deps?.TILE) || 64);
+      vx = Number.isFinite(jump.motionVxPxS) ? jump.motionVxPxS : (Number(jump.vx) || 0) * tile;
+      vy = Number.isFinite(jump.motionVyPxS) ? jump.motionVyPxS : (Number(jump.vz) || 0) * tile;
+    }
+    const animal = target._animalAttack; // Modular specials zero ordinary velocity and move through their cone-lunge owner.
+    const animalStage = animal?.state?.stage; // A committed windup may already have a motion budget, but is not moving yet.
+    const animalMotion = animal?.approach || (animalStage === 'leap' || animalStage === 'lunge' || animal?.id === 'guardCharge' ? animal.state : null); // Guard Charge moves immediately and has no stage field.
+    if (animalMotion && !animalMotion.lungeContact && Number(animalMotion.lungeTraveledPx) < Number(animalMotion.lungeMaxDistancePx) && Number(animalMotion.lungeSpeedPxS) > 0 && Number.isFinite(animalMotion.lungeAngle)) {
+      const speed = animalMotion.lungeSpeedPxS;
+      vx = Math.cos(animalMotion.lungeAngle) * speed;
+      vy = Math.sin(animalMotion.lungeAngle) * speed;
+      const rs = window.ResourceSystem; // Read wind/steering only when active, avoiding extra status work on normal lunges.
+      if (rs?.hasWindblown?.(target) || window.FeyIllusions?.hasRuntime?.(target)) {
+        const motion = rs?.composeMovement?.(target, vx, vy, { mode: 'lunge', scalarApplied: true, airborne: animalMotion.airborne === true, reference: speed, dt: 0 });
+        if (motion) { vx = motion.x; vy = motion.y; }
+      }
+    }
     const playerLunge = target.lunging, banditLunge = target._banditLunging; // Native attack lunges use cubic ease-out, not ordinary velocity.
     if (playerLunge || banditLunge) {
       const duration = Number(playerLunge ? target.lungeDur : target._banditLungeDur);
@@ -66,22 +90,48 @@
       }
     }
     const radial = vx * dx + vy * dy;
-    const minimumSpeed = Math.max(1, Number(deps?.TILE) || 64) * 2.5; // Fast approach threshold, in tiles/sec; no angle or square-root query.
+    const tile = Math.max(1, Number(deps?.TILE) || 64); // Convert native pixels to the condition's tile scale.
+    const minimumSpeed = tile * 2.5;
+    if (window.Combat?.quickAttackData) {
+      const debug = window.Combat.quickAttackData.lastApproachCheck ||= {}; // Reuse the mobile diagnostic record instead of allocating per target.
+      debug.targetId = target.id || target.name || null;
+      debug.source = playerLunge ? 'playerLunge' : banditLunge ? 'humanoidLunge' : animalMotion ? 'animalLunge' : jump?.phase === 'air' ? 'jump' : flightVelocity ? 'birdFlight' : riderCarrier ? 'mount' : 'velocity';
+      debug.radialTilesPerSecond = radial / Math.sqrt(distanceSq) / tile;
+    }
     return radial > 0 && radial * radial >= minimumSpeed * minimumSpeed * distanceSq;
+  }
+
+  // Short-lived physical openings are reserved only by a committed attack, never by rendering.
+  const TRANSIENT_KEYS = ['groundingStrike', 'momentumBreaker', 'reelingStrike']; // Eligible conditions for the bounded commitment grace.
+  const COMMIT_GRACE_MS = 500; // Covers ordinary/mounted windup without banking an opportunity indefinitely.
+  function transientKeys(primary, secondary) {
+    return TRANSIENT_KEYS.filter(key => key === primary || key === secondary);
+  }
+  function captureTransientConditions(deps, target, attacker, primary, secondary, atMs = performance.now()) {
+    const keys = transientKeys(primary, secondary); // Only the equipped transient tracks are sampled.
+    if (!keys.length || !target || !attacker || target.prone || target._downed || target._denHidden || target.dodging || target._enemyDodge) return null;
+    const live = additionalConditions(deps, target, attacker, primary, secondary);
+    const matched = keys.filter(key => live[key]); // Per-victim snapshot; no borrowing another target's opening.
+    return matched.length ? { target, attacker, matched, atMs, areaId: target.areaId, attackerAreaId: attacker.areaId, targetLife: window.ResourceSystem?.combatLifeVersion?.(target), attackerLife: window.ResourceSystem?.combatLifeVersion?.(attacker) } : null;
+  }
+  function applyCommittedConditions(live, snapshot, target, attacker, atMs = performance.now()) {
+    if (!snapshot || snapshot.target !== target || snapshot.attacker !== attacker || snapshot.areaId !== target.areaId || snapshot.attackerAreaId !== attacker.areaId || snapshot.targetLife !== window.ResourceSystem?.combatLifeVersion?.(target) || snapshot.attackerLife !== window.ResourceSystem?.combatLifeVersion?.(attacker) || atMs < snapshot.atMs || atMs - snapshot.atMs > COMMIT_GRACE_MS || target.prone || target._downed || target._denHidden || target.dodging || target._enemyDodge) return live;
+    for (const key of snapshot.matched) live[key] = true;
+    return live;
   }
 
   function additionalConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
     if (!target || !attacker) return {};
     const rs = window.ResourceSystem;
     const result = {}; // Only equipped condition(s) are evaluated in the cue/AI path; callers without a filter retain full diagnostics.
-    if (!primary || primary === 'opportunistJab' || secondary === 'opportunistJab') result.opportunistJab = !!rs?.hasRecentAttackMiss?.(target, 1500);
-    if (!primary || primary === 'balanceBreaker' || secondary === 'balanceBreaker') result.balanceBreaker = !target.prone && target.maxFooting > 0 && Number(target.footing) <= target.maxFooting * .25;
-    if (!primary || primary === 'crossStrike' || secondary === 'crossStrike') result.crossStrike = !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000);
+    if (!primary || primary === 'opportunistJab' || secondary === 'opportunistJab') result.opportunistJab = !!rs?.hasRecentAttackMiss?.(target, 2000);
+    if (!primary || primary === 'balanceBreaker' || secondary === 'balanceBreaker') result.balanceBreaker = !target.prone && target.maxFooting > 0 && Number.isFinite(target.footing) && target.footing <= target.maxFooting * .25;
+    if (!primary || primary === 'crossStrike' || secondary === 'crossStrike') result.crossStrike = !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 2000);
     if (!primary || primary === 'groundingStrike' || secondary === 'groundingStrike') result.groundingStrike = ungroundedTarget(deps, target);
     if (!primary || primary === 'momentumBreaker' || secondary === 'momentumBreaker') result.momentumBreaker = rapidlyApproaching(deps, target, attacker);
-    if (!primary || primary === 'retaliator' || secondary === 'retaliator') result.retaliator = !!rs?.hasRecentCombatImpactFrom?.(attacker, target, 2000);
+    if (!primary || primary === 'retaliator' || secondary === 'retaliator') result.retaliator = !!rs?.hasRecentCombatImpactFrom?.(attacker, target, 3000);
     if (!primary || primary === 'reelingStrike' || secondary === 'reelingStrike') result.reelingStrike = !target.prone && (!!window.Combat?.isStaggered?.(target) || Number(target.knockbackT) > 0);
-    if (!primary || primary === 'crushingCorner' || secondary === 'crushingCorner') result.crushingCorner = !!window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(target, 1500);
+    if (!primary || primary === 'crushingCorner' || secondary === 'crushingCorner') result.crushingCorner = !!window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(target, 2500);
     if (!primary || primary === 'bloodiedResolve' || secondary === 'bloodiedResolve') {
       const health = rs?.getDepletionEquivalentCurrent?.(attacker, 'health') ?? attacker.health; // The extra affliction scan occurs only for this specific equipped condition.
       result.bloodiedResolve = attacker.maxHealth > 0 && attacker.health > 0 && Number(health) <= attacker.maxHealth * .25;
@@ -97,8 +147,9 @@
     const toPlayerX = attacker.x - target.x;
     const toPlayerY = attacker.y - target.y;
     const dist = Math.max(0.001, Math.hypot(toPlayerX, toPlayerY));
-    const forwardX = Math.cos(target.facing || 0);
-    const forwardY = Math.sin(target.facing || 0);
+    const facing = target === deps?.player && Number.isFinite(target.angle) ? target.angle : Number.isFinite(target.facing) ? target.facing : Number(target.angle) || 0; // Player and creature facing conventions.
+    const forwardX = Math.cos(facing);
+    const forwardY = Math.sin(facing);
     const behindDot = forwardX * (toPlayerX / dist) + forwardY * (toPlayerY / dist);
     const staminaForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(target, 'stamina') ?? target.stamina; // Used by Exhaustion Strike: the visible Stamina bar, including any affliction band extending past current.
     const healthForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(target, 'health') ?? target.health; // Used by Mercy Strike: the visible Health bar (affliction bands inside current are never double-counted).
@@ -109,9 +160,9 @@
       // bands sit inside current, so they are not added on top); explicit max
       // reducers stay real depletion because that helper caps at the live
       // effective maximum.
-      exhausted: !!target.exhaustion?.active || staminaForCondition <= target.maxStamina * 0.20,
+      exhausted: !!target.exhaustion?.active || (target.maxStamina > 0 && staminaForCondition <= target.maxStamina * 0.20),
       behind: behindDot < -0.35,
-      lowHealth: target.health > 0 && healthForCondition <= target.maxHealth * 0.30,
+      lowHealth: target.health > 0 && target.maxHealth > 0 && healthForCondition <= target.maxHealth * 0.30,
       ...additionalConditions(deps, target, attacker, primary, secondary),
     };
     if (window.Combat?.quickAttackData) {
@@ -138,17 +189,17 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
-    opportunistJab: { label: 'Opportunist Strike', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 1.5 seconds' },
+    opportunistJab: { label: 'Opportunist Strike', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 2 seconds' },
     balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
-    crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 1 second"},
+    crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 2 seconds"},
     groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
     momentumBreaker: {"label":"Momentum Breaker","condKey":"momentumBreaker","halfConeDeg":20,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target is rapidly approaching"},
-    retaliator: {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 2 seconds"},
+    retaliator: {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 3 seconds"},
     reelingStrike: {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
-    crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 1.5 seconds"},
+    crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 2.5 seconds"},
     bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
     exhaustCutter: { label: 'Exhaustion Strike', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
-      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.9, knockbackMul: 2.5 }, bonusText: 'bonus: target stamina was empty' },
+      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.9, knockbackMul: 2.5 }, bonusText: 'bonus: target is Exhausted or has 20% Stamina or less' },
     backstabFlick: { label: 'Blindside Strike', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
       base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 4.5, knockbackMul: 3.0 }, bonusText: 'bonus: player was behind target' },
     mercySpike: { label: 'Mercy Strike', condKey: 'lowHealth', halfConeDeg: 14, rangeMul: 1.5,
@@ -227,7 +278,7 @@
   function bonusEffectCooldownRemaining(target, atMs = performance.now()) {
     if (!target) return 0;
     const clock = bonusCooldowns.get(target); // The triggering attack owns this duration even when equipment or config changes.
-    const until = clock?.untilMs || 0;
+    const until = clock && clock.life === window.ResourceSystem?.combatLifeVersion?.(target) ? clock.untilMs : 0; // A pooled/respawned actor starts a new cooldown life.
     if (!(until > atMs)) {
       if (clock) bonusCooldowns.delete(target);
       return 0;
@@ -237,7 +288,7 @@
 
   function bonusEffectCooldownProgress(target, atMs = performance.now()) {
     const clock = bonusCooldowns.get(target); // Absolute timestamps let the cue resume at the correct size after culling or a missed frame.
-    if (!clock || !(clock.untilMs > atMs)) return 1;
+    if (!clock || clock.life !== window.ResourceSystem?.combatLifeVersion?.(target) || !(clock.untilMs > atMs)) return 1;
     return Math.max(0, Math.min(1, (atMs - clock.startedMs) / (clock.untilMs - clock.startedMs)));
   }
 
@@ -251,7 +302,7 @@
     const cooldownS = bonusEffectCooldownS(def);
     for (const [enemy, clock] of bonusCooldowns) if (!(clock.untilMs > atMs)) bonusCooldowns.delete(enemy); // Despawned enemies never hold an expired entry for long.
     if (!target) return cooldownS;
-    if (cooldownS > 0) bonusCooldowns.set(target, { startedMs: atMs, untilMs: atMs + cooldownS * 1000 });
+    if (cooldownS > 0) bonusCooldowns.set(target, { startedMs: atMs, untilMs: atMs + cooldownS * 1000, life: window.ResourceSystem?.combatLifeVersion?.(target) });
     else bonusCooldowns.delete(target);
     return cooldownS;
   }
@@ -365,7 +416,7 @@
       const spendResult = window.ResourceSystem?.spendStamina(deps.player, requestedCost, def.label, { actionKind: 'combatQuickAttack', abilityId: id }) || { spent: 0, excess: 0 };
       const actualCost = round1((Number(spendResult.spent) || 0) + (Number(spendResult.excess) || 0)); // Actual post-perk/alchemy resource commitment used to calculate the conditional refund.
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
-      const timeScale = 1 / ((window.ResourceSystem?.getExhaustionSpeed(deps.player) ?? 1) * (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo));
+      const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo)));
       const windupS = WINDUP_S * timeScale * (mounted ? MOUNTED_QUICK_WINDUP_SCALE : 1); // Mounted windup lasts ~0.39s at normal attack speed, enough time for gradual physical acceleration.
       const strikeS = STRIKE_S * timeScale;
       window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS); // Align 1°-per-Stamina perceived turn to this jab's actual doubled-speed timeline.
@@ -384,6 +435,19 @@
         metadata: { attackAngle: deps.player.angle, mounted },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       const lungePx = mounted ? 0 : baseLungePx * (attackContext.modifiers?.lunge || 1);
+      const committedOpenings = transientKeys(def.condKey, secondaryKey).length ? new Map() : null; // No additional scan or allocation for stable conditions.
+      if (committedOpenings) {
+        const committedAt = performance.now();
+        const area = deps.getCurrentArea();
+        const reach = lungePx + rangePx + (Number(deps.TILE) || 64) * (mounted ? 5 : 2); // Broadphase only; actual hit cone remains authoritative.
+        for (const target of deps.hostileObjects || []) {
+          if (!(target.health > 0) || target.areaId !== area) continue;
+          const dx = target.x - deps.player.x, dy = target.y - deps.player.y;
+          if (dx * dx + dy * dy > reach * reach) continue;
+          const opening = captureTransientConditions(deps, target, deps.player, def.condKey, secondaryKey, committedAt);
+          if (opening) committedOpenings.set(target, opening);
+        }
+      }
       let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
 
@@ -395,7 +459,7 @@
         pose: visualPose,
         windupFrac: windupS / (windupS + strikeS),
         strikeFrac: 1,
-        holdS: HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
+        holdS: HOLD_S * timeScale,
         afflictionIds: Object.keys(attackAfflictions),
         afflictions: attackAfflictions,
         coneRangePx: rangePx,
@@ -409,6 +473,7 @@
       else deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx, halfConeRad });
 
       busyAction = window.Combat.beginStagedAction({
+        playerAttackTiming: true,
         windupS,
         strikeS,
         recoverS: 0,
@@ -448,6 +513,7 @@
           const bonusPackages = secondaryPackage ? [primaryPackage, secondaryPackage] : [primaryPackage];
           const combinedAfflictions = secondaryPackage ? mergeEffectMaps(primaryPackage.afflictions, secondaryPackage.afflictions) : primaryPackage.afflictions;
           const conditionScales = []; // Per-target mastery strength for the mobile combat diagnostics.
+          const reservedOpenings = []; // Only physical openings that would otherwise have expired before contact.
           const appliedDebuffs = []; // Mobile-readable list of real duration effects applied by this resolution.
           const appliedInstantEffects = []; // Mobile-readable list of one-shot effects, including exact Bleeding consumed by Bleedout.
           for (const c of deps.hostileObjects) {
@@ -462,8 +528,16 @@
             // Resolve the conditional NOW, against the creature actually hit.
             // This is deliberately before damage so Mercy Strike reads the
             // target's pre-impact health and every other condition reads the
-            // exact state/facing at contact.
+            // exact state/facing at contact, except a bounded reserved physical opening.
             const hitConditions = window.Combat.getQuickAttackConditions(deps, c, deps.player, def.condKey, secondaryKey);
+            const opening = committedOpenings?.get(c); // This strike's own commitment snapshot for this victim only.
+            if (opening) {
+              const expired = opening.matched.filter(key => !hitConditions[key]);
+              applyCommittedConditions(hitConditions, opening, c, deps.player, strikeAtMs);
+              const restored = expired.filter(key => hitConditions[key]);
+              if (restored.length) reservedOpenings.push({ target: c.id || c.name || 'enemy', keys: restored });
+            }
+            if (window.Combat.quickAttackData.lastConditionCheck) Object.assign(window.Combat.quickAttackData.lastConditionCheck, hitConditions); // Mobile readout matches the resolved strike, including reserved openings.
             const cooldownReady = isBonusEffectReady(c, strikeAtMs);
             const hitTech = buildTechnique(def, hitConditions, cooldownReady); // Only the primary condition grants native attack damage, knockback and refund.
             const primaryFraction = cooldownReady ? conditionTrackFraction(def.condKey, secondaryKey, hitConditions) : 0;
@@ -586,7 +660,7 @@
             cooldownRemainingS: round1(Math.max(0, ...procTargets.map(target => bonusEffectCooldownRemaining(target)))), // Longest clock started by this strike.
             cooldownTargets: procTargets.map(target => ({ target: target.id || target.name || target.def?.label || 'enemy', remainingS: round1(bonusEffectCooldownRemaining(target)) })),
             bonusEffectPowerMultiplier: BONUS_EFFECT_POWER_MULTIPLIER,
-            secondaryCondition: secondaryKey, conditionScales,
+            secondaryCondition: secondaryKey, conditionScales, reservedOpenings,
             appliedDebuffs,
             appliedInstantEffects,
             lungeTiles: LUNGE_TILE_MUL,
@@ -601,6 +675,7 @@
             yaw: deps.player.angle,
             lungePx,
             source: def.label,
+            burdenKnockbackMultiplier: def.base.knockbackMul, // A loose bomb is not an enemy and cannot satisfy a conditional attack bonus.
           }),
         },
       });
@@ -621,7 +696,7 @@
   window.Combat.quickAttackData = {
     TECHNIQUES, WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
-    RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, refundStamina, quickAttackPose, getReachProfile,
+    RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, captureTransientConditions, applyCommittedConditions, refundStamina, quickAttackPose, getReachProfile,
     bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale, conditionTrackFraction, secondaryConditionMatched, conditionMasteryStacks, conditionMasteryPower, STANDARD_MASTERY_STACKS, CONDITION_MASTERY_STACKS,
     cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,

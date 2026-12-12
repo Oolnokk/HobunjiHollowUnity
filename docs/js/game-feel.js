@@ -39,6 +39,7 @@
   let trauma = 0;
   let shakeTime = 0;
   let hitStopUntil = 0;
+  const localHitStopWindows = []; // Merged recent intervals, used only to integrate the bounded local attack clock.
   let applied = false;
   const savedPosition = { x: 0, y: 0, z: 0 };
   let savedRoll = 0;
@@ -193,8 +194,25 @@
   function hitStop(seconds) {
     const s = Math.max(0, Math.min(0.14, Number(seconds) || 0));
     if (!s || reveal || !shakeEnabled()) return;
-    hitStopUntil = Math.max(hitStopUntil, performance.now() + s * 1000);
+    const startMs = performance.now();
+    const endMs = startMs + s * 1000;
+    hitStopUntil = Math.max(hitStopUntil, endMs);
+    // Keep only intervals that can overlap the bounded 250ms local combat frame.
+    while (localHitStopWindows.length && localHitStopWindows[0].endMs <= startMs - 250) localHitStopWindows.shift();
+    const last = localHitStopWindows[localHitStopWindows.length - 1];
+    if (last && last.endMs >= startMs) last.endMs = Math.max(last.endMs, endMs);
+    else localHitStopWindows.push({ startMs, endMs });
     debug.hitStops++;
+  }
+  function localAttackFrameDelta(elapsedS, frameAtMs) {
+    const spanS = Math.max(0, Math.min(0.25, Number(elapsedS) || 0));
+    const fromMs = frameAtMs - spanS * 1000;
+    if (hitStopUntil <= fromMs || !spanS) return spanS; // Common case: no recent stop.
+    let overlapMs = 0; // Integrate even a hit-stop that began and ended between two slow frames.
+    for (const interval of localHitStopWindows) {
+      overlapMs += Math.max(0, Math.min(frameAtMs, interval.endMs) - Math.max(fromMs, interval.startMs));
+    }
+    return Math.max(0, spanS - overlapMs / 1000 * (1 - HIT_STOP_SCALE));
   }
   function frameDt(dt) {
     tick(dt);
@@ -548,7 +566,7 @@
   }
 
   window.GameFeel = Object.freeze({
-    init, frameDt, maxFrameDt, setMaxFrameDtMs, addTrauma, hitStop, playerHurt, puzzleSolved, mechanismMoved, solveChime, progressNote, blip, treasureFanfare, sinkAway, cancelSink,
+    init, frameDt, localAttackFrameDelta, maxFrameDt, setMaxFrameDtMs, addTrauma, hitStop, playerHurt, puzzleSolved, mechanismMoved, solveChime, progressNote, blip, treasureFanfare, sinkAway, cancelSink,
     beginReveal, endReveal, isRevealing: () => !!reveal,
     shakeEnabled, setShakeEnabled,
     debugSnapshot: () => ({ ...debug, trauma, revealing: !!reveal, hitStopActive: performance.now() < hitStopUntil }),

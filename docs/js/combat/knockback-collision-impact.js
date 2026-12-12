@@ -113,6 +113,7 @@
 
   function applyResolvedImpact(entity, descriptor, tilePx, hooks, strengthTiles, measure, meta = {}) {
     const strength = Math.max(0, finite(strengthTiles));
+    if (meta.mode === 'horizontal' && strength > 0) recentObstacleImpacts.set(entity, performance.now()); // Record real obstruction before callbacks can reset a lethal impact's victim.
     const effects = effectsFor(descriptor, strength);
     const appliedEffects = {}; // Pixel Probe reports what actually landed after resource caps/lethality, separate from the full scaled profile.
     const resource = window.ResourceSystem;
@@ -143,7 +144,6 @@
       resource?.enforceCaps?.(entity);
     }
 
-    if (meta.mode === 'horizontal' && strength > 0 && Object.keys(appliedEffects).length) recentObstacleImpacts.set(entity, performance.now()); // Exclude ordinary falls and self-inflicted aerial lunge collisions.
     let impactSfx = null; // Requested cue in mobile impact diagnostics; null means no sound was requested.
     if (soundSource && Object.keys(appliedEffects).length > 0 && window.AudioSystem?.playCollisionImpactSfx) {
       try {
@@ -254,6 +254,7 @@
 
   window.KnockbackCollisionImpact = {
     hasRecentObstacleImpact,
+    clearRecentObstacleImpact: entity => recentObstacleImpacts.delete(entity), // Reset on actor life reuse, not on ordinary knockback cancellation.
     begin,
     cancel,
     impactStrength,

@@ -75,7 +75,7 @@
     if (!action || action.cancelled || action.phase === 'done') return null;
     const elapsed = Math.max(0, finite(action.t)); // Live staged-action clock used instead of relying on its legacy phase label.
     const windupS = Math.max(0, finite(action.windupS)); // Boundary before the attack becomes an active strike.
-    const strikeS = Math.max(0, finite(action.strikeS)); // Length of the actual Opportunist-valid strike window.
+    const strikeS = Math.max(0, finite(action.strikeS)); // Length of the actual legacy attack telegraph window.
     if (elapsed < windupS) return 'windup';
     if (elapsed < windupS + strikeS) return 'strike';
     return 'recover';
@@ -141,7 +141,7 @@
     if (actor.telegraphState === 'strike' || actor.telegraphState === 'windup') return actor.telegraphState;
     const banditPhase = actionPhase(actor._banditAction); // Compatibility for an already-started humanoid action created before this wrapper installed.
     if (banditPhase) return banditPhase;
-    const rangedPhase = rangedAttackPhase(actor); // Crossbows, scatterbows, blowguns, and held thrown weapons participate in Opportunist too.
+    const rangedPhase = rangedAttackPhase(actor); // Crossbows, scatterbows, blowguns, and held thrown weapons participate in the legacy attack-phase diagnostic.
     if (rangedPhase) return rangedPhase;
     return modularAnimalPhase(actor);
   }
@@ -270,7 +270,7 @@
     const healthForCondition = depletionCurrent(target, 'health'); // Mercy Spike reads pre-impact effective visible/usable Health.
     const maxStamina = Math.max(0, finite(target.maxStamina)); // Authored maximum remains the depletion threshold baseline, preserving max-reducer semantics.
     const maxHealth = Math.max(0, finite(target.maxHealth)); // Authored maximum remains the low-Health threshold baseline.
-    const attackWindow = attackOpportunityPhase(target); // Opportunist is true only during windup/strike, never recovery/idle.
+    const attackWindow = attackOpportunityPhase(target); // Legacy enemyStriking diagnostic; Opportunist itself uses completed attack misses.
     const conditions = {
       enemyStriking: attackWindow === 'windup' || attackWindow === 'strike',
       exhausted: !!target.exhaustion?.active || (maxStamina > 0 && staminaForCondition <= maxStamina * 0.20),

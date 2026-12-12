@@ -46,6 +46,13 @@ target.x += 1;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), true);
 assert.equal(c._enemyLastSeenX, seenX, 'last-seen coordinates only advance on a geometry sample');
 console.log(`crowd sight queries: ${queries} vs 1800 unleased`);
+const waveGuard={x:0,y:0,areaId:'arena',facing:0,ruinWaveAwareness:true}; // Only defense-wave guards ignore facing, not geometry or range.
+cone=false;
+assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,target,100),true,'a wave guard sees a player behind it in open space');
+assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,{...target,x:500},100),false,'wave awareness respects range');
+visible=false;now+=101;
+assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,target,100),false,'wave awareness never sees through walls');
+cone=true;visible=true;
 
 // Execute actorHitbox itself. Wall-clock expiry in a slow frame must not
 // rebuild every enemy volume for each reticle/AI consumer.

@@ -668,14 +668,16 @@ same(TS.equippedEntries().map(e => e.id), ['iconNaoung', 'iconNarShangBo']);
 reset();
 const crown = TS._grantRegistered('harlyaoWarCrown'), bead = TS._grantRegistered('harlyaoTirelessBead'), knuckle = TS._grantRegistered('harlyaoTopplingKnuckle');
 assert.equal(TS.equip(crown).ok, true);
-assert.equal(TS.equip(bead).ok, true, '5 + 3 = 8 is legal');
-assert.equal(TS.equip(knuckle).ok, false, '5 + 3 + 2 rejected');
+assert.equal(TS.equip(bead).ok, true, '4 + 3 = 7 is legal');
+assert.equal(TS.equip(knuckle).ok, false, '4 + 3 + 2 rejected');
+assert.equal(TS.equip(TS._grantRegistered('harlyaoReachShard')).ok, true, '4 + 3 + 1 = 8 is legal');
 reset();
 const crown2 = TS._grantRegistered('harlyaoWarCrown'), bead2 = TS._grantRegistered('harlyaoTirelessBead'), bone = TS._grantRegistered('harlyaoStridingBone');
 assert.equal(TS.equip(crown2).ok, true);
 assert.equal(TS.equip(bone).ok, true);
-assert.equal(TS.equip(bead2).ok, false, '5 + 4 (War Crown + Striding Bone + Tireless Bead = 9) is rejected');
-assert.equal(TS.usedAttunement(), 6);
+assert.equal(TS.equip(bead2).ok, true, '4 + 1 + 3 = 8 is legal');
+assert.equal(TS.equip(TS._grantRegistered('harlyaoTopplingKnuckle')).ok, false, '4 + 1 + 3 + 2 rejected');
+assert.equal(TS.usedAttunement(), 8);
 
 // 24. Town Icons modify their intended stats through ResourceSystem.
 reset();
@@ -739,10 +741,10 @@ assert.equal(oldSave.tools.hatchet_nativeCopper, true, '27. nothing removed');
 // Over-budget save: preserved, but equipping more is blocked.
 const overA = { uid: 'a', id: 'harlyaoWarCrown' }, overB = { uid: 'b', id: 'harlyaoBloodPact' }, overC = { uid: 'c', id: 'harlyaoReachShard' };
 gear = { trinkets: [overA, overB, overC], equippedTrinkets: ['a', 'b'] };
-assert.equal(TS.usedAttunement(), 8);
+assert.equal(TS.usedAttunement(), 6);
 gear.trinkets.push({ uid: 'd', id: 'harlyaoHexSigil' });
 gear.equippedTrinkets.push('d');
-assert.equal(TS.usedAttunement(), 11, 'over-budget loadout is preserved');
+assert.equal(TS.usedAttunement(), 9, 'over-budget loadout is preserved');
 assert.equal(TS.equip('c').ok, false, 'no further equips while over budget');
 assert.equal(gear.equippedTrinkets.length, 3, 'nothing was silently unequipped');
 

@@ -67,7 +67,13 @@ assert.equal(requestContext.meleeAttackFacingCommit.angle,0.9,'manual heavy drag
 assert.doesNotMatch(game,/function updateMeleeAttackAlignment\(/,'player has no target-facing alignment simulation');
 assert.match(core, /configuredEase\(progress, targetingConfig\.alignmentEasing\)/, 'player alignment easing is configurable');
 assert.match(core, /configuredEase\(t, targetingConfig\.postAttackTurnEasing\)/, 'post-attack recovery easing is configurable');
-assert.match(enemySearch, /function enemyCanSeeTarget\([\s\S]{0,500}targetInsideAttackCone/, 'enemy sight uses the same shared cone');
+const sightStart = enemySearch.indexOf('  function enemyCanSeeTarget('); // Inspect the actual sight function, not an arbitrary character window.
+const sightEnd = enemySearch.indexOf('\n  function ', sightStart + 1);
+assert(sightStart >= 0 && sightEnd > sightStart, 'the shared sight function exists');
+const sightBody = enemySearch.slice(sightStart, sightEnd);
+assert.match(sightBody, /targetInsideAttackCone\?\.\(c, target, c\.facing \|\| 0\)/, 'ordinary enemy sight uses the same shared cone');
+assert.match(sightBody, /c\.ruinWaveAwareness === true \|\|/, 'only explicitly opted-in wave guards bypass facing');
+assert.match(sightBody, /hasLineOfSight\?\.\(c, target, true\)/, 'all observers still use shared geometry visibility');
 assert.match(enemySearch, /state = 'searching'/, 'enemies search after losing sight');
 assert.match(enemySearch, /function updateEnemySearch\(/, 'enemy scanning can reacquire the player');
 assert.match(game, /postAttackTurnMultiplier\?\.\(player\)/, 'player look inputs are rate-scaled after attacks');

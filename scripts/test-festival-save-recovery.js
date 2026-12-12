@@ -37,7 +37,7 @@ api.init({getItemDefs:()=>{definitionReads++;return definitionsReady?defs:{};},g
 const days = rules.buildDays(residents,1156,defs);
 const entry = {key:'meal',stars:5,label:'Test Pie',score:50,ingredients:defs.meal.festivalIngredientQuality,foodEffects:{vigor:2}};
 const claim = {potluck:{key:'meal',stars:5,day:1156*336+122}};
-const savedFestivals = {claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,entry,rewarded:false}}};
+const savedFestivals = {claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,rivalCount:2,entry,rewarded:false}}, blessing:{stat:'treasureFortune',level:3,expiresDay:1156*336+220}};
 
 // Follow the actual save-selection handoff, restore, and gameplay-save callbacks.
 const member = {festivals:clone(savedFestivals),cookingState:{cookedDefinitions:{meal:defs.meal}},
@@ -71,12 +71,23 @@ vm.runInContext(fs.readFileSync('docs/js/quest-progress-store.js','utf8'),captur
 captureContext.window.QuestProgressStore.restore(playerData.questProgress); // The live quest store now owns the member field captured by game.js.
 for (const name of ['captureMemberWorldData','saveMemberWorldData'])
   vm.runInContext(functionSource(game,name,'      '),captureContext);
-captureContext.saveMemberWorldData();
+const beforeHydration = storage.get('hobunjiSaveMeta'); // A deliberately empty live festival runtime must never overwrite the real saved blessing.
+W.__hobunjiGameStarted = false;
+api.restore({});
+assert.throws(()=>captureContext.captureMemberWorldData(JSON.parse(beforeHydration)),/not authoritative/,'direct folder capture must reject startup defaults');
+assert.equal(captureContext.saveMemberWorldData(),false,'early browser writes report that they are not committed');
+assert.equal(storage.get('hobunjiSaveMeta'),beforeHydration,'startup write preserves the complete save byte-for-byte');
+assert(captureContext.saveMemberWorldData.startupPending,'startup write is queued for the completed restore');
+api.restore(playerData.festivals);
+W.__hobunjiGameStarted = true;
+assert.equal(captureContext.saveMemberWorldData(),true);
+assert.equal(captureContext.saveMemberWorldData.startupPending,null);
 const resaved = JSON.parse(storage.get('hobunjiSaveMeta')).worlds[0].members.char_test;
 assert.equal(resaved.festivals.potluckContests['1156:gorkunash'].favorAwarded,true,'legacy contest saves must not grant a second 19.2-Favor championship reward');
 assert.deepEqual(resaved.festivals.potluckContests['1156:gorkunash'].days,clone(savedFestivals.potluckContests['1156:gorkunash'].days),'the next gameplay save must retain the original contest roster');
 assert.deepEqual(resaved.festivals.potluckContests['1156:gorkunash'].entry,clone(savedFestivals.potluckContests['1156:gorkunash'].entry),'the winning entry is preserved');
 assert.deepEqual(resaved.festivals.claims,clone(savedFestivals.claims));
+assert.equal(resaved.festivals.blessing.expiresDay,savedFestivals.blessing.expiresDay,'the actual member writer preserves the blessing after hydration');
 api.restore(resaved.festivals);
 const visit = provider.next();
 assert(provider.onComplete(visit));
@@ -100,12 +111,37 @@ assert.equal(definitionReads,previousDefinitionReads,'completed recovery does no
 
 // Existing rolls, result flags, and an already-recorded score are authoritative.
 const legacyRoster = clone(days); legacyRoster[0][0].score = 12;
-api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days:legacyRoster,entry:null,rewarded:true}}});
+api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days:legacyRoster,rivalCount:2,entry:null,rewarded:true}}});
 assert.equal(provider.next(),null,'recovering an already-awarded entry never creates another prize');
 assert.deepEqual(clone(api.serialize().potluckContests['1156:gorkunash'].days),legacyRoster,'existing opponent rolls are never regenerated');
-api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,entry:{...entry,score:47},rewarded:false}}});
+api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{days,rivalCount:2,entry:{...entry,score:47},rewarded:false}}});
 provider.next();
 assert.equal(api.serialize().potluckContests['1156:gorkunash'].entry.score,47,'recorded contest scores are not recalculated from a newer item definition');
+
+// Both copies may survive while the annual record has stale payout metadata.
+const eventKey = '1156:gorkunash';
+const archivedContest = {startDay:1156*336+119,endDay:1156*336+126,days:clone(days),rivalCount:2,
+  rewarded:true,favorAwarded:true,favorRecipients:residents.map(rec=>rec.id),favorPaid:[residents[0].id]};
+const archivedClaim = {potluck:{...claim.potluck,favorRewardVersion:1,entry:clone(entry),contestArchive:archivedContest}};
+const staleContest = {days:clone(days),rivalCount:2,entry:clone(entry),rewarded:false,favorAwarded:false,favorPaid:[residents[1].id]};
+api.restore(clone({claims:{[eventKey]:archivedClaim},potluckContests:{[eventKey]:staleContest}}));
+assert.equal(provider.next(),null,'a surviving newer claim prevents replay of a helm despite a valid stale annual roster');
+const reconciled = api.serialize();
+assert.equal(reconciled.potluckContests[eventKey].favorAwarded,true,'newer claim prevents replay of Favor');
+assert.deepEqual([...reconciled.potluckContests[eventKey].favorPaid].sort(),residents.map(rec=>rec.id).sort(),'partial payment receipts merge without duplicates');
+assert.deepEqual(clone(reconciled.claims[eventKey].potluck.contestArchive.favorPaid),clone(reconciled.potluckContests[eventKey].favorPaid));
+assert.deepEqual(clone(reconciled.potluckContests[eventKey].days),clone(days),'reconciling receipts does not replace a valid roster');
+const afterReconciliation = writes;
+api.restore(clone(reconciled));
+assert.equal(provider.next(),null);
+assert.equal(writes,afterReconciliation,'reloading matching payout records needs no additional save');
+const unpaidClaim = clone(archivedClaim);
+Object.assign(unpaidClaim.potluck.contestArchive,{rewarded:false,favorAwarded:false,favorPaid:[]});
+const missingFlag = clone(staleContest);
+delete missingFlag.favorAwarded;
+api.restore(clone({claims:{[eventKey]:unpaidClaim},potluckContests:{[eventKey]:missingFlag}}));
+assert(provider.next(),'unpaid modern contest stays eligible');
+assert.equal(api.serialize().potluckContests[eventKey].favorAwarded,false,'missing modern payout flag must not suppress a legitimately unpaid award');
 
 // Hydration may reach festival restoration before cooking definitions/residents.
 definitionsReady = false;
