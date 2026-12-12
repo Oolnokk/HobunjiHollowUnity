@@ -177,21 +177,20 @@
   function reachableScores(keys,defs,cache) {
     const signature=JSON.stringify(keys); // Recipe cache identity.
     if(cache.has(signature)) return cache.get(signature);
-    let totals=new Map([[0,[]]]); // One deterministic quality assignment per reachable score.
+    let totals=new Map([[0,{ingredients:[],cost:0}]]); // One deterministic quality assignment per reachable score.
     for(const key of keys) {
       const rarityMultiplier=ingredientRarity(key,defs), processing=processingMultiplier(key,defs);
       const next=new Map();
-      for(const [sum,ingredients] of totals) for(let stars=1;stars<=5;stars++){
+      for(const [sum,assignment] of totals) for(let stars=1;stars<=5;stars++){
         const points=Math.round(ingredientPoints(key,stars,defs,rarityMultiplier,processing)*100);
         // Prefer balanced input qualities at equal scores instead of always choosing the first low-star prefix.
-        const total=sum+points, candidate=[...ingredients,{key,stars,rarityMultiplier,processingMultiplier:processing}];
+        const total=sum+points,cost=assignment.cost+(stars-3)**2;
         const previous=next.get(total);
-        const spread=items=>items.reduce((cost,item)=>cost+(item.stars-3)**2,0);
-        if(!previous||spread(candidate)<spread(previous))next.set(total,candidate);
+        if(!previous||cost<previous.cost)next.set(total,{cost,ingredients:[...assignment.ingredients,{key,stars,rarityMultiplier,processingMultiplier:processing}]});
       }
       totals=next;
     }
-    const scores=[...totals].map(([cents,ingredients])=>({score:cents/100,ingredients}));
+    const scores=[...totals].map(([cents,assignment])=>({score:cents/100,ingredients:assignment.ingredients}));
     cache.set(signature,scores);
     return scores;
   }
@@ -236,7 +235,8 @@
   function validDays(days,rivalCount=6) {
     return Number.isInteger(rivalCount)&&rivalCount>=1&&rivalCount<=6&&Array.isArray(days)&&days.length===DAYS
       &&Array.from(days).every(row=>Array.isArray(row)&&row.length===rivalCount
-        &&Array.from(row).every(meal=>meal&&typeof meal.npcId==='string'&&meal.npcId&&Number.isFinite(meal.score)&&meal.score>=0));
+        &&Array.from(row).every(meal=>meal&&typeof meal.npcId==='string'&&meal.npcId&&Number.isFinite(meal.score)&&meal.score>=0)
+        &&new Set(row.map(meal=>meal.npcId)).size===rivalCount); // Duplicated contestants cannot substitute for missing rivals.
   }
   function winner(entry,days,rivalCount=6) {
     return !!entry&&Number.isFinite(entry.score)&&entry.score>=0&&validDays(days,rivalCount)
