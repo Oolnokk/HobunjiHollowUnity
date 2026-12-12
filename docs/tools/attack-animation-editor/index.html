@@ -2065,7 +2065,6 @@ function updateGroundPreviewStatus(now){
 function applyPoseToRig(pose) {
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
-  applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw);
   // Body rotation (rig) is applied first/separately from the tool's own local pose —
   // toolBase/toolHolder are children of rig, so this automatically carries the tool
   // along with the body, same as game.js's playerMesh.rotation.y for sweep swings.
@@ -2075,6 +2074,7 @@ function applyPoseToRig(pose) {
   // the preview head keeps facing the fixed forward/aim direction.
   const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;
   if (neckJoint) neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -rig.rotation.y;
+  applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw); // Leg/pants update samples the final neck pose, not the previous frame.
   toolHolder.scale.setScalar(safeNum(anim.poses.neutral.scale, 1));
   const toolPlane = toolPlaneMesh?.userData?.toolPlane;
   if (toolPlane) {

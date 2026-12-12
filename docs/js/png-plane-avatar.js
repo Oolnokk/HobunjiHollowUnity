@@ -2031,6 +2031,51 @@
     return null;
   }
 
+  // Compile the rotation-owned portion of a rest-plane landmark. Store the
+  // homogeneous weighted point for each of the neck and its head-scale child,
+  // not just a scalar influence: this reproduces the actual triangle's
+  // interpolation of already-skinned vertices, including at a waistband seam.
+  // Outside the cropped mesh, extend the same falloff into attached clothing.
+  function compilePortraitNeckTurnSample(root, point, out) {
+    out.fill(0);
+    const rig = root?.userData?.neckRig, mesh = rig?.skinnedPlane, geo = mesh?.geometry;
+    const bones = mesh?.skeleton?.bones;
+    if (!geo || !bones || !rig.neckJoint || !rig.neckLocal) return false;
+    const neck = bones.indexOf(rig.neckJoint), scale = bones.indexOf(rig.headScaleJoint);
+    const width = Number(root.userData.portraitModelWidth), height = Number(root.userData.portraitModelHeight);
+    if (neck < 0 || !(width > 0 && height > 0) || ![point.x, point.y, point.z].every(Number.isFinite)) return false;
+    const u = point.x / width + .5, v = .5 - point.y / height;
+    const triangle = findPortraitSurfaceTriangle(geo, u, v);
+    if (triangle) {
+      const pos = geo.attributes.position, indices = geo.attributes.skinIndex, weights = geo.attributes.skinWeight;
+      for (let k = 0; k < 3; k++) {
+        const j = triangle.first + k, share = Math.max(0, k === 0 ? triangle.a : k === 1 ? triangle.b : triangle.c);
+        for (let slot = 0; slot < 4; slot++) {
+          const i = j * 4 + slot, bone = indices.array[i], w = weights.array[i] * share;
+          if (!(w > 0) || (bone !== neck && bone !== scale)) continue;
+          const o = bone === neck ? 0 : 4;
+          out[o] += pos.getX(j) * w; out[o+1] += pos.getY(j) * w;
+          out[o+2] += (pos.getZ(j) + point.z) * w; out[o+3] += w;
+        }
+      }
+    } else {
+      const nativeRadius = Number(geo.userData?.blendHeight) || neckBlendBand(rig.neckLocal.y, height).height;
+      const preview = geo.userData?.previewNeckWeight; // The editor's live diagnostic only; game meshes never set this.
+      const radius = preview?.radius || nativeRadius;
+      const raw = neckBlendWeight(point.y, rig.neckLocal.y, radius, height, true);
+      const pixelWidth = Number(root.userData.sourceCanvas?.width) || 1;
+      const headScale = scale >= 0 && u >= 0 && u <= 1 && v >= 0 && v <= 1
+        ? headScaleWeightAt(point.y, rig.neckLocal.y, height, u * pixelWidth, rig.headBoundsPx, raw, nativeRadius) : 0;
+      const total = Math.max(headScale, Math.min(1, raw * (preview?.strength ?? 1)));
+      const turn = total - headScale;
+      for (const [offset, weight] of [[0, turn], [4, headScale]]) {
+        out[offset] = point.x * weight; out[offset+1] = point.y * weight;
+        out[offset+2] = point.z * weight; out[offset+3] = weight;
+      }
+    }
+    return out[3] + out[7] > 1e-7;
+  }
+
   function sampleSkinnedPortraitSurface(mesh,u,v,out,scratch){
     const geo=mesh.geometry,triangle=findPortraitSurfaceTriangle(geo,u,v);
     if(!triangle)return false;
@@ -2576,6 +2621,7 @@
     resolveSkinnedPortraitRoot,
     resolveSkinnedPixelWorldPosition,
     resolveSkinnedPixelWorldFrame,
+    compilePortraitNeckTurnSample,
     makePortraitSurfaceSampler,
     makePortraitAnchorTracker,
     trackPortraitTexture,

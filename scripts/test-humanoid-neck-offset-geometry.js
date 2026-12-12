@@ -169,3 +169,27 @@ const single = ctx.buildSkinnedPlaneGeometry(THREE,1,1,neck,{...opts,cropBoundsP
 assert.equal(single.attributes.position.count,single.userData.planeCellCount*6);
 console.log('Bounded portrait coverage, exact retained geometry, original UV lookup, mirrored margins and growth guard passed');
 }
+
+// A cropped rear card retains geometry-space triangle lookup despite reversed texture U.
+{
+  const g = ctx.buildSkinnedPlaneGeometry(THREE, 1, 1, {x:0,y:.1,z:0}, {pixelWidth:200,pixelHeight:200,segmentsX:20,segmentsY:26,frontOnly:true,reversePortraitU:true,cropBoundsPx:{left:20,right:180,top:15,bottom:185}});
+  const u=.32, v=.55, t=ctx.findPortraitSurfaceTriangle(g,u,v);
+  assert.ok(t, 'rear UV reversal retains the cropped geometric triangle');
+  const p=g.getAttribute('position');
+  const x=p.getX(t.first)*t.a+p.getX(t.first+1)*t.b+p.getX(t.first+2)*t.c;
+  assert.ok(Math.abs(x-(u-.5))<1e-6,'rear triangle samples correct geometric X');
+}
+vm.runInContext(extract('compilePortraitNeckTurnSample'),ctx);
+{
+  const neck={},head={};
+  const g=ctx.buildSkinnedPlaneGeometry(THREE,1,1,{x:0,y:.1,z:0},{pixelWidth:200,pixelHeight:200,segmentsX:20,segmentsY:26});
+  const root={userData:{portraitModelWidth:1,portraitModelHeight:1,sourceCanvas:{width:200,height:200},neckRig:{neckLocal:{x:0,y:.1},neckJoint:neck,headScaleJoint:head,skinnedPlane:{geometry:g,skeleton:{bones:[{},{},{},{},{},{},{},{},neck,head]}}}}};
+  const out=new Float64Array(8);
+  assert.equal(ctx.compilePortraitNeckTurnSample(root,{x:0,y:-.6,z:0},out),false,'native band leaves distant garment alone');
+  g.userData.previewNeckWeight={radius:2,strength:4};
+  assert.equal(ctx.compilePortraitNeckTurnSample(root,{x:0,y:-.6,z:0},out),true,'preview curve extends beyond the portrait image');
+  assert.ok(out[3]>0 && out[7]===0,'outside art uses neck rotation without head scaling');
+  assert.ok(Math.abs(out[1]+.6*out[3])<1e-9,'homogeneous sample preserves rest point');
+  assert.equal(ctx.compilePortraitNeckTurnSample(root,{x:0,y:.3,z:.01},out),true,'inside image samples actual skin triangle');
+  assert.ok(Math.abs(out[3]+out[7]-1)<1e-6);
+}

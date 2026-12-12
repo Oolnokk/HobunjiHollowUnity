@@ -13546,6 +13546,8 @@
         const participantId = window.NpcCharacterState?.participantId?.(walker.rec?.id) || 'npc:' + String(walker.rec?.id || 'unknown'); // Preserve authored facing ownership.
         const compositor = window.ActorRigCompositor;
         let bodyYaw = 0; // Accumulated render-only turn for Pixel Probe.
+        const pants = walker.legs?.pants; // The dialogue partner's garment follows the same draw-only neck pose.
+        if (pants?.update) undo.push(() => { try { pants.update(true); } catch (_) {} }); // Registered before the bone undo so it reskins the restored pose.
         if (!walker.animalDef && !window.CharacterActionLocks?.isLocked?.(participantId, 'facing')
             && !walker.neckJoint.userData?.maskboundHeadtakerNeckControlled
             && (!compositor || compositor.canWriteSolvedTransform(walker.neckJoint, 'quaternion'))) {
@@ -13559,6 +13561,7 @@
         }
         if (_aimNeckAtWorldPoint(walker.neckJoint, walker.root.position, walker.avatarHeight, target,
             maxYawDeg, 180, null, origin, true, undo)) {
+          pants?.update?.(true);
           renderDebug.npcDialogueGaze = { origin: { x: origin.x, y: origin.y, z: origin.z },
             target: { x: target.x, y: target.y, z: target.z },
             pitchDeg: THREE.MathUtils.radToDeg(walker.neckJoint.rotation.x),

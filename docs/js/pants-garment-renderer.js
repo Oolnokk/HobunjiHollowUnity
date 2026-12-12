@@ -394,6 +394,18 @@
     return Number.isFinite(front) ? Math.max(0, Math.min(0.3, front - PANTS_REST_PLANE_Z + 0.01)) : 0;
   }
 
+  // A cached homogeneous neck sample stores two weighted rest points (neck and head-scale child).
+  // Apply the rotation-only matrix difference, leaving leg animation and the authored spine shift intact.
+  function weightedNeckDelta(samples, offset, matrices, axis) {
+    let delta = 0; // One model-space coordinate of the garment displacement.
+    for (let bone = 0; bone < 2; bone++) {
+      const s = offset + bone * 4, m = bone * 16 + axis;
+      delta += samples[s] * matrices[m] + samples[s+1] * matrices[m+4]
+        + samples[s+2] * matrices[m+8] + samples[s+3] * matrices[m+12];
+    }
+    return delta;
+  }
+
   // ── GPU skinning ──────────────────────────────────────────────────────────────────────────────────────────────────────
   // The garment's per-frame deformation (linear-blend skin over the five weight channels, the two ankle-ring corrections and
   // the spine shift) runs in the vertex shader: the CPU only computes the four bone transforms and two ring shifts. The
@@ -1007,9 +1019,15 @@
     // portrait's lower edge (no seam, no separate plane), and everything at or below the posterior, where the curve is pinned to the root, is
     // unchanged. The overlay mask that keeps arm/overwear art in front of the pants lives in portrait space, so the shader samples it at the
     // vertex's un-displaced position (pantsSpineShift) to stay lined up with the portrait art, which has moved the same way.
+    const neckPortraitRoot = global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(handle.model); // Current live portrait, if this garment has a humanoid skin.
+    const neckCache = { mesh: null, geometry: null, weightVersion: -1, baseVersion: -1, entries: [], last: null, applied: false }; // Recompile only on a rest fit or actual portrait-weight change.
+    let neckScratch = null; // Lazily allocated only for garments whose waist has nonzero neck influence.
+    let spineBaseShift = null; // Unturned spine displacement, retained independently of the combined shader attribute.
     const spineProfile = () => (typeof handle.spineSource === 'function' ? handle.spineSource() : handle.spineSource) || handle.model.userData?.hobunjiSpine || global.HobunjiCharacterSpine?.fromRoot?.(handle.model) || null;
     const rebuildSpineShift = profile => {
       handle.spineCurve = profile?.curve || null;
+      spineBaseShift = null;
+      neckCache.last = null; neckCache.applied = false;
       const count = handle.basePositions.length / 3;
       const maskAttribute = handle.geometry.getAttribute('pantsSpineShift');
       maskAttribute.array.fill(0);
@@ -1030,7 +1048,85 @@
         shifts[i * 3] = shift.x; shifts[i * 3 + 1] = shift.y; shifts[i * 3 + 2] = shift.z;
         maskAttribute.array[i * 3] = shift.x; maskAttribute.array[i * 3 + 1] = shift.y; maskAttribute.array[i * 3 + 2] = shift.z;
       }
-      handle.spineShift = shifts;
+      handle.spineShift = spineBaseShift = shifts;
+    };
+
+    const updateNeckShift = () => {
+      const rig = neckPortraitRoot?.userData?.neckRig, mesh = rig?.skinnedPlane, neck = rig?.neckJoint;
+      const geo = mesh?.geometry, sample = global.PNGPlaneAvatar?.compilePortraitNeckTurnSample;
+      if (!sample || !geo || !neck?.parent || !mesh.skeleton?.boneInverses) return false;
+      const attr = handle.geometry.getAttribute('pantsSpineShift');
+      const restore = () => {
+        if (!neckCache.applied) return false;
+        if (spineBaseShift) attr.array.set(spineBaseShift); else attr.array.fill(0);
+        attr.needsUpdate = true; handle.spineShift = spineBaseShift;
+        neckCache.applied = false; neckCache.last = null;
+        return true;
+      };
+      let changed = false;
+      const version = geo.getAttribute('skinWeight')?.version ?? 0;
+      if (neckCache.mesh !== mesh || neckCache.geometry !== geo || neckCache.weightVersion !== version || neckCache.baseVersion !== handle.baseVersion) {
+        changed = restore();
+        Object.assign(neckCache, { mesh, geometry: geo, weightVersion: version, baseVersion: handle.baseVersion, last: null });
+        handle.model.updateWorldMatrix?.(true, false);
+        mesh.updateWorldMatrix?.(true, false);
+        const toPlane = new THREE.Matrix4().copy(mesh.matrixWorld).invert().multiply(handle.model.matrixWorld);
+        const point = new THREE.Vector3(), weighted = new Float64Array(8);
+        const indices = [], samples = []; // Cached rest samples: only vertices in the existing waistband-to-knee fade.
+        for (let i = 0; i < handle.waistWidthInfluence.length; i++) {
+          const fade = handle.waistWidthInfluence[i];
+          if (!(fade > 0)) continue;
+          point.fromArray(handle.basePositions, i * 3).applyMatrix4(toPlane);
+          if (!sample(neckPortraitRoot, point, weighted)) continue;
+          indices.push(i);
+          for (let k = 0; k < 8; k++) samples.push(weighted[k] * fade);
+        }
+        neckCache.entries = indices;
+        neckCache.samples = new Float64Array(samples);
+      }
+      // Most native waists are below the neck band. No per-frame vertex work,
+      // skeleton traversal, buffer upload or new matrix scratch for those.
+      if (!neckCache.entries.length) return changed;
+      const q = neck.quaternion;
+      if (Math.hypot(q.x, q.y, q.z) < 1e-8) return restore() || changed;
+      neckScratch ||= {
+        modelInverse: new THREE.Matrix4(), neutral: new THREE.Matrix4(), correction: new THREE.Matrix4(),
+        toModel: new THREE.Matrix4(), bone: new THREE.Matrix4(), posed: new THREE.Matrix4(), unturned: new THREE.Matrix4(),
+        identity: new THREE.Quaternion(), current: new Float64Array(32),
+      };
+      const s = neckScratch;
+      // The same attached-bind matrix update used by portrait landmark queries.
+      handle.model.updateWorldMatrix?.(true, false);
+      neckPortraitRoot.updateWorldMatrix?.(true, false);
+      mesh.updateMatrixWorld?.(true);
+      s.modelInverse.copy(handle.model.matrixWorld).invert();
+      s.toModel.copy(s.modelInverse).multiply(mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
+      // Remove only the live neck rotation in its real parent frame. Both the
+      // rotation bone and its scaled child inherit this exact affine correction.
+      s.neutral.compose(neck.position, s.identity, neck.scale).premultiply(neck.parent.matrixWorld);
+      s.correction.copy(neck.matrixWorld).invert().premultiply(s.neutral);
+      s.current.fill(0);
+      const bones = mesh.skeleton.bones;
+      for (let channel = 0; channel < 2; channel++) {
+        const bone = channel === 0 ? neck : rig.headScaleJoint;
+        const index = bones.indexOf(bone);
+        if (index < 0) continue;
+        s.bone.copy(bone.matrixWorld).multiply(mesh.skeleton.boneInverses[index]).multiply(mesh.bindMatrix);
+        s.posed.copy(s.toModel).multiply(s.bone);
+        s.unturned.copy(s.toModel).multiply(s.correction).multiply(s.bone);
+        for (let k = 0; k < 16; k++) s.current[channel * 16 + k] = s.posed.elements[k] - s.unturned.elements[k];
+      }
+      if (!s.current.every(Number.isFinite)) return changed;
+      if (neckCache.last && s.current.every((value, i) => Math.abs(value - neckCache.last[i]) < 1e-7)) return changed;
+      neckCache.last ||= new Float64Array(32);
+      neckCache.last.set(s.current);
+      const dst = attr.array, entries = neckCache.entries;
+      for (let n = 0; n < entries.length; n++) {
+        const i = entries[n] * 3;
+        for (let axis = 0; axis < 3; axis++) dst[i+axis] = (spineBaseShift?.[i+axis] || 0) + weightedNeckDelta(neckCache.samples, n * 8, s.current, axis);
+      }
+      attr.needsUpdate = true; handle.spineShift = dst; neckCache.applied = true;
+      return true;
     };
     handle.update = (renderOnly = false) => { // Render-time joint offsets must skin the final visible pose without rebinding the neutral stance.
       const SEGMENTS = handle.segments;
@@ -1067,6 +1163,7 @@
       }
       const spine = spineProfile();
       if ((spine?.curve || null) !== handle.spineCurve) { rebuildSpineShift(spine); handle.dirty = true; } // A hunch applied (or changed) after attach reshapes the garment too.
+      if (updateNeckShift()) handle.dirty = true; // Neck-only motion must invalidate the garment even if the legs are idle.
       const gpu = gpuSkinUsable(handle);
       // Only the authored GPU material can use the padded-rest-bounds replay optimization.
       // Foreign/CPU materials deform the position buffer itself, so they use exact live bounds.
@@ -1082,7 +1179,7 @@
       hasLastPose = true;
       handle.dirty = false;
       const transforms = handle.scratch.transforms; // Channel order is Core.WEIGHT_CHANNELS: belt, leftThigh, leftCalf, rightThigh, rightCalf.
-      transforms[0] = null; // The waistband is rigid, exactly as authored.
+      transforms[0] = null; // Rigid relative to the legs; the separate portrait shift carries the waistband through neck/spine deformation.
       transforms[1] = boneTransform('left', 'hip', 'knee', aim);
       transforms[2] = boneTransform('left', 'knee', 'ankle', aim);
       transforms[3] = boneTransform('right', 'hip', 'knee', aim);

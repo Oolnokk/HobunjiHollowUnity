@@ -387,3 +387,16 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
   assert(fs.readFileSync('docs/js/pixel-probe.js', 'utf8').includes('Pants seam fit (neutral local units):'), 'measured widths are included in the mobile report');
   console.log('Pants isolated torso and foot vertex measurements: PASS');
 }
+
+// Both pants skin paths consume the same additive portrait shift, and a neck-only update invalidates a still garment.
+assert.match(source, /if \(updateNeckShift\(\)\) handle\.dirty = true/);
+assert.match(source, /compilePortraitNeckTurnSample/);
+assert.match(source, /weightedNeckDelta\(neckCache\.samples/);
+{
+  const start=source.indexOf('function weightedNeckDelta('), end=source.indexOf('// ── GPU skinning',start);
+  const delta=new Function(source.slice(start,end)+'\nreturn weightedNeckDelta;')();
+  const sample=[.2,.4,0,.2, .3,.6,0,.3]; // Two homogeneous weighted rest points.
+  const matrices=new Float64Array(32); matrices[12]=2; matrices[16+12]=4;
+  assert.ok(Math.abs(delta(sample,0,matrices,0)-1.6)<1e-10,'both rotation-owned bones contribute their weighted translation');
+  assert.equal(delta(sample,0,matrices,1),0,'unmodified axes remain unchanged');
+}
