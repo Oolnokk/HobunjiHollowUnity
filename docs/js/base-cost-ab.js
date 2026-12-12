@@ -16,6 +16,18 @@
 //   npcsHidden       NPC bodies not drawn (their logic still runs)
 //   grassHidden / terrainHidden / skyHidden / rainHidden
 //                    that part of the scene not drawn
+//   What the world is built from (hidden for the whole frame by a render scope
+//   that runs before every batcher, so merged copies, outlines and replays of
+//   those objects go too; gameplay never sees it):
+//   playerHidden / enemiesHidden / animalsHidden
+//                    characters of that kind (js/character-visuals.js)
+//   plantsHidden     trees, wilderness vegetation chunks, the dense forest
+//                    wall, berry bushes and forage plants
+//   cliffsHidden     mesa / plateau tiers and their render batches
+//   buildingsHidden  houses, tents, cliff cave doors
+//   propsHidden      furniture, stumps and logs, landmarks, totems
+// Every window also records the frame's draws and triangles, so a saving reads
+// as "this many ms for this many draws" on the device.
 // Windows are interleaved and their order rotates each round so background
 // drift hits every variant equally; a settle period comes first and a second
 // default window (defaultAgain) shows the noise floor. For each it reports fps, frame time, the
@@ -69,6 +81,50 @@
     };
   }
 
+  // Construction categories. One render scope (order 50) hides the active
+  // variant's objects before farm-tile (100), zone-prop (200) and dense-forest
+  // (270) batching, which all skip hidden sources, and restores them last.
+  const hideState = { targets: null };
+  let hideScopeInstalled = false;
+  function installHideScope(pipeline) {
+    if (hideScopeInstalled) return true;
+    if (typeof pipeline?.registerRenderScope !== 'function') return false;
+    pipeline.registerRenderScope({
+      id: 'base-cost-ab-hide', owner: 'base-cost-ab.js', order: 50,
+      suspend: () => {
+        const targets = hideState.targets;
+        if (!targets || !targets.length) return null;
+        const was = new Array(targets.length);
+        for (let i = 0; i < targets.length; i++) { was[i] = targets[i].visible; targets[i].visible = false; }
+        return () => { for (let i = 0; i < targets.length; i++) targets[i].visible = was[i]; };
+      },
+    });
+    hideScopeInstalled = true;
+    return true;
+  }
+  function hideCategory(id, collect) {
+    return {
+      id,
+      apply() { const targets = collect(); hideState.targets = targets; return targets.length; }, // Collected once per window.
+      undo() { hideState.targets = null; },
+    };
+  }
+  const activeScene = () => window.GridTileAccessors?.getActiveScene?.() || null;
+  const topLevel = predicate => () => (activeScene()?.children || []).filter(child => predicate(child, child.userData || {}, child.name || ''));
+  const characterRoots = kinds => () => {
+    const roots = new Set();
+    const area = window.GridTileAccessors?.getCurrentArea?.();
+    window.CharacterVisuals?.forEachCharacter?.(area, (_kind, root) => { if (root?.isObject3D && root !== activeScene()) roots.add(root); }, kinds);
+    return [...roots];
+  };
+  const isTree = d => d.trunkBaseLocal !== undefined || d.canopyLocal !== undefined; // Procedural town/farm trees (trunk + canopy).
+  const CATEGORY_TESTS = {
+    plants: (_o, d) => d.wildernessChunk === true || d.denseForestWall === true || isTree(d) || d.berryKey !== undefined || d.reagentKey !== undefined,
+    cliffs: (_o, _d, name) => /plateau_mesa|mesa_render_ba/.test(name),
+    buildings: (_o, d, name) => (d.hobunjiStaticBatchGroup === true && name !== 'npc_farm_plots') || d.projectileCoverKind !== undefined || d.banditTent === true || name.startsWith('puzzle-cave-cliff-door'),
+    props: (_o, d, name) => d.authoredFurnitureKey !== undefined || d.wildernessFoliageFurniture === true || d.wildernessLandmarkScenery === true || name === 'rootTotemWorldVisuals',
+  };
+
   function resolutionSelect() {
     const select = document.getElementById('settingResolution');
     return select && [...select.options].some(option => option.value === '0.5') ? select : null;
@@ -118,6 +174,21 @@
       );
       const rain = window.GridTileAccessors?.getActiveScene?.()?.getObjectByName?.('world_rain_planes');
       if (rain?.visible) variants.push(hideWhileDrawing(hooks, 'rainHidden', named(/^world_rain_planes$/)));
+    }
+    if (installHideScope(pipeline)) {
+      const K = window.CharacterVisuals?.KINDS;
+      const candidates = [];
+      if (K) candidates.push(
+        hideCategory('playerHidden', characterRoots([K.PLAYER])),
+        hideCategory('enemiesHidden', characterRoots([K.ENEMY])),
+        hideCategory('animalsHidden', characterRoots([K.CREATURE, K.COMPANION, K.MOUNT, K.SHOULDER_PET, K.FARM_ANIMAL, K.CORPSE])),
+      );
+      for (const [key, test] of Object.entries(CATEGORY_TESTS)) candidates.push(hideCategory(key + 'Hidden', topLevel(test)));
+      for (const variant of candidates) {
+        const probe = variant.apply(); variant.undo(); // Only offer a category this area actually has.
+        if (probe > 0) variants.push(variant);
+      }
+      state.restore.push(() => { hideState.targets = null; });
     }
     return variants;
   }
@@ -185,7 +256,13 @@
       if (state.skipRender) return undefined;
       const start = performance.now();
       try { return originalRenderFrame.call(this, now); }
-      finally { current?.render.push(performance.now() - start); }
+      finally {
+        if (current) {
+          current.render.push(performance.now() - start);
+          const totals = pipeline.frameDraws?.();
+          if (totals) { current.draws.push(totals.draws); current.triangles.push(totals.triangles); }
+        }
+      }
     };
     // The scheduler allows one timing observer; the Pixel Probe's performance
     // window may hold it, in which case only frame and render times are reported.
@@ -236,7 +313,7 @@
     variants.splice(1, 0, { id: 'defaultAgain', apply() {}, undo() {} });
     const wanted = Array.isArray(options.variants) ? options.variants : null;
     const active = variants.filter(v => v.id === 'default' || v.id === 'defaultAgain' || !wanted || wanted.includes(v.id));
-    const emptySink = () => ({ intervals: [], render: [], driver: [], raf: [], after: [], hidden: null });
+    const emptySink = () => ({ intervals: [], render: [], driver: [], raf: [], after: [], draws: [], triangles: [], hidden: null });
     const results = Object.fromEntries(active.map(v => [v.id, emptySink()]));
     const area = window.__hobunjiFurnitureDebug?.currentArea?.() || null;
     try {
@@ -302,12 +379,14 @@
         browserMs: after,
         idleMs: raf != null && after != null ? round1(Math.max(0, avg - raf - after)) : null,
         renderMs: opt(data.render),
+        draws: data.draws.length ? Math.round(mean(data.draws)) : null,
+        triangles: data.triangles.length ? Math.round(mean(data.triangles)) : null,
         hiddenObjects: data.hidden,
       };
     };
     const summary = Object.fromEntries(Object.entries(results).map(([id, data]) => [id, summarize(data)]));
     const pooled = emptySink(); // Baseline: both default windows of every round.
-    for (const id of ['default', 'defaultAgain']) for (const key of ['intervals', 'render', 'driver', 'raf', 'after']) pooled[key].push(...(results[id]?.[key] || []));
+    for (const id of ['default', 'defaultAgain']) for (const key of ['intervals', 'render', 'driver', 'raf', 'after', 'draws', 'triangles']) pooled[key].push(...(results[id]?.[key] || []));
     const base = summarize(pooled);
     const noiseMs = round1(Math.abs((summary.default?.trimFrameMs || 0) - (summary.defaultAgain?.trimFrameMs || 0)));
     for (const [id, row] of Object.entries(summary)) {
@@ -315,6 +394,7 @@
       row.savesMs = round1(base.trimFrameMs - row.trimFrameMs); // Compared on the trimmed mean; see noiseMs for what counts as real.
       row.savesPct = Math.round((base.trimFrameMs - row.trimFrameMs) / Math.max(0.001, base.trimFrameMs) * 100);
       row.significant = Math.abs(row.savesMs) > noiseMs;
+      if (base.draws != null && row.draws != null) row.drawsRemoved = base.draws - row.draws;
     }
     // Frame pacing: a frame interval stuck near a multiple of the shortest one
     // while the tab was idle for much of it points at vsync or a frame-rate cap.
@@ -347,11 +427,20 @@
       terrainHidden: 'ground not drawn',
       skyHidden: 'sky not drawn',
       rainHidden: 'rain not drawn',
+      playerHidden: 'player body not drawn',
+      enemiesHidden: 'enemy bodies not drawn',
+      animalsHidden: 'animals (wild, companions, pets, farm) not drawn',
+      plantsHidden: 'trees, vegetation chunks, forest wall, bushes not drawn',
+      cliffsHidden: 'cliffs / mesa tiers not drawn',
+      buildingsHidden: 'houses, tents, cave doors not drawn',
+      propsHidden: 'furniture, stumps, logs, landmarks, totems not drawn',
     };
     const ms = value => value == null ? '-' : String(value);
     const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} (trim ${row.trimFrameMs}, med ${row.medianFrameMs}, p90 ${row.p90FrameMs}, p95 ${row.p95FrameMs})`
       + `  loop ${ms(row.driverMs)}  rAF ${ms(row.rafMs)}  browser ${ms(row.browserMs)}  idle ${ms(row.idleMs)}  render ${ms(row.renderMs)}`
+      + `${row.draws != null ? `  draws ${row.draws} tris ${row.triangles}` : ''}`
       + `${row.savesMs != null ? `  → saves ${row.savesMs} ms (${row.savesPct}%)${row.significant ? '' : ' ~noise'}` : ''}`
+      + `${row.drawsRemoved ? ` for ${row.drawsRemoved} draws` : ''}`
       + `${row.hiddenObjects != null ? `  [${row.hiddenObjects} objects]` : ''}${describe[id] ? `  ${describe[id]}` : ''}`;
     const others = Object.entries(summary).filter(([id]) => id !== 'default' && id !== 'defaultAgain').sort((a, b) => b[1].savesMs - a[1].savesMs);
     lastText = [
@@ -409,7 +498,7 @@
   async function runFromMenu() {
     if (running) return;
     if (document.getElementById('menuPanel')?.classList.contains('open')) document.getElementById('mpClose')?.click(); // An open menu pauses the game and throttles the world render.
-    showStatus('Base cost A/B: stand still and leave the controls alone (about a minute and a half)…');
+    showStatus('Base cost A/B: stand still and leave the controls alone (a few minutes)…');
     try {
       await new Promise(resolve => setTimeout(resolve, 1500));
       await run({ onProgress: p => showStatus(`Base cost A/B ${p.index}/${p.total}: ${p.variant} — stand still…`) });
@@ -428,7 +517,7 @@
     const button = document.createElement('button');
     button.id = 'debugBaseCostAbBtn';
     button.type = 'button';
-    button.title = 'Turns off one part of the frame at a time (drawing, outlines, held-item redraw, NPCs, grass, ground, sky...) and reports what each costs on this device';
+    button.title = 'Turns off one part of the frame at a time (drawing, outlines, held-item redraw, NPCs, animals, plants, cliffs, buildings, props, grass, ground, sky...) and reports what each costs on this device';
     button.textContent = '⏱ Base cost A/B';
     button.style.cssText = anchor.style.cssText;
     button.addEventListener('click', runFromMenu);
