@@ -2857,6 +2857,17 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   renderer,
   camera,
   get toolHolder() { return toolHolder; },
+  activateHeavyIdlePreview() {
+    // Sidebar preview/edit must select the real Heavy action, not just copy
+    // its coordinates into an unrelated attack's Neutral.
+    if (currentActionId !== 'heavy_idle') {
+      currentActionId = 'heavy_idle';
+      $('actionSelect').value = currentActionId;
+      applySelectedAction({play:false});
+    }
+    selectEditPhase('neutral');
+    return true;
+  },
   setShoulderRested(active) {
     if (currentActionId !== 'heavy_idle') return false;
     if (anim.poses.neutral.shoulderRested === !!active) return true;
