@@ -27,7 +27,8 @@
       "pitch": -23,
       "yaw": 104,
       "bodyYaw": -15,
-      "roll": 89
+      "roll": 89,
+      "shoulderRested": true
     },
     "lightWeapon": {
       "x": -0.09,
