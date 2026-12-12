@@ -13365,12 +13365,21 @@
       }
 
       function _playerFaceWorldPosition() {
+        // Match the NPC face resolver: sample the live base-head alpha centroid
+        // in the original portrait coordinates, including its current skin pose.
+        const rig = playerAvatarGroup?.userData?.neckRig;
+        const centroid = rig?.headCentroidPx;
+        if (rig?.available && centroid && window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition) {
+          const skinnedFace = window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition(playerAvatarGroup, centroid);
+          if (_finiteNpcFacePoint(skinnedFace)) return skinnedFace;
+        }
+        // Preserve the legacy estimate only for loading/unrigged portraits.
         const cachedHead = window.CreatureHeadCache?.getHeadWorld?.(player, 'player', {
           x: player.x,
           y: player.y,
           mesh: playerMesh,
           avatarModelHeight: playerAvatarModelHeight,
-        }); // Uses the same live head-height resolver as animal/player gaze elsewhere instead of guessing from overall sprite height.
+        }); // Fallback only: the cache's player path estimates 76% of model height.
         const worldY = Number(cachedHead?.worldY);
         if (Number.isFinite(worldY)) {
           return new THREE.Vector3(playerMesh.position.x, worldY, playerMesh.position.z);

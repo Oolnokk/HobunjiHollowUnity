@@ -46,8 +46,8 @@ assert.doesNotMatch(
 
 assert.match(
   game,
-  /function _playerFaceWorldPosition\(\)[\s\S]{0,900}CreatureHeadCache\?\.getHeadWorld/,
-  'player dialogue eye height must come from the live head resolver',
+  /function _playerFaceWorldPosition\(\)[\s\S]{0,900}resolveSkinnedPixelWorldPosition\(playerAvatarGroup, centroid\)[\s\S]{0,500}CreatureHeadCache\?\.getHeadWorld/,
+  'player dialogue eye contact must prioritize the same skinned head centroid as NPCs, with the legacy height estimate only as a fallback',
 );
 assert.match(
   game,
@@ -121,3 +121,41 @@ assert.match(
   /if \(walker\.rec\?\.id !== 'banubu'\) applyNpcDialogueFacingExact\(walker, npcTargetRot/,
   'ordinary NPC dialogue must use exact face-to-player body yaw while Banubu keeps authored posing',
 );
+
+ // Exercise the actual dialogue face resolver rather than a copied formula.
+{
+  const vm = require('node:vm');
+  const start = game.indexOf('function _playerFaceWorldPosition()');
+  const end = game.indexOf('// Shared core behind _aimNeckAtEyeContact', start);
+  const finiteStart = game.indexOf('function _finiteNpcFacePoint(point)');
+  const finiteEnd = game.indexOf('\n      }', finiteStart) + '\n      }'.length;
+  assert.ok(start >= 0 && end > start && finiteStart >= 0 && finiteEnd > finiteStart);
+  const centroid = { x: 37, y: 19 }; // Off-center authored base-head pixel.
+  const pose = { x: 8.2, y: 4.7, z: -1.6 }; // Actual skinned head after scaling, seating, etc.
+  let sampled = 0, fallback = 0, result = pose;
+  const group = { userData: { neckRig: { available: true, headCentroidPx: centroid } } };
+  const sandbox = {
+    playerAvatarGroup: group, player: { x: 80, y: -10 },
+    playerMesh: { position: { x: 8, y: 3, z: -1 } }, playerAvatarModelHeight: 1,
+    THREE: { Vector3: class { constructor(x,y,z) { Object.assign(this,{x,y,z}); } } },
+    window: {
+      PNGPlaneAvatar: { resolveSkinnedPixelWorldPosition(root, pixel) {
+        assert.equal(root, group); assert.equal(pixel, centroid); sampled++; return result;
+      } },
+      CreatureHeadCache: { getHeadWorld() { fallback++; return {worldY: 3.76}; } },
+    },
+    _dialogueEyeWorldPosition(root, height) { return { x: root.x, y: root.y + height * .76, z: root.z }; },
+  };
+  const resolve = vm.runInNewContext(game.slice(finiteStart,finiteEnd)+'\n'+game.slice(start,end)+'\n_playerFaceWorldPosition',sandbox);
+  assert.equal(resolve(), pose, 'NPC targets the actual 3D head position rather than a root-centered estimated height');
+  assert.equal(sampled,1); assert.equal(fallback,0,'valid face never reads stale approximate cache');
+  result = {x: 8.3, y: 5.1, z: -1.2};
+  assert.equal(resolve(),result,'new pose updates all three target coordinates');
+  result = {x: NaN, y: 4.7, z: -1.6};
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'invalid skin sample uses the safe cached estimate');
+  group.userData.neckRig.available = false;
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'unrigged loading portrait remains supported');
+  sandbox.window.CreatureHeadCache = null;
+  assert.deepEqual({...resolve()},{x:8,y:3.76,z:-1},'missing cache uses ordinary height fallback');
+  console.log('Dialogue player face: skinned XYZ, moving pose, invalid sample and loading fallback passed.');
+}
