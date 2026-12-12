@@ -62,7 +62,10 @@
       if (source[key] != null || fallback[key] != null) out[key] = key === 'scale' ? Math.max(0.1, numberOr(source[key], fallback[key] ?? 1)) : numberOr(source[key], fallback[key] ?? 0); // Preserve authored Neutral size/sink through Local Override and export.
     }
     if (source.headRelative != null || fallback.headRelative != null) out.headRelative = source.headRelative === true;
-    if (source.shoulderRested != null || fallback.shoulderRested != null) out.shoulderRested = (source.shoulderRested ?? fallback.shoulderRested) === true;
+    if (source.shoulderRested != null || fallback.shoulderRested != null) {
+      out.shoulderRested = (source.shoulderRested ?? fallback.shoulderRested) === true;
+      out.shoulderLeadDeg = window.SharedAttackPose?.shoulderLeadDeg?.(source.shoulderLeadDeg ?? fallback.shoulderLeadDeg) ?? 5;
+    }
     for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'elbows']) {
       const value = source[key] ?? fallback[key]; // Existing attack-pose metadata is not represented by the seven stance sliders.
       if (value && typeof value === 'object') out[key] = clone(value);
@@ -192,7 +195,7 @@
       </div>`).join('');
 
     fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow"><input id="idle_worldUpright" type="checkbox" style="width:auto">World-up rotation (held sprite points vertically)</label>');
-    fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow" id="idle_shoulderRestedRow"><input id="idle_shoulderRested" type="checkbox" style="width:auto">Shoulder rested (haft pitch limit)</label>');
+    fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow" id="idle_shoulderRestedRow"><input id="idle_shoulderRested" type="checkbox" style="width:auto">Shoulder rested (head-plane limit)</label>');
     const shoulderCheckbox = $('idle_shoulderRested'); // Heavy stance metadata, not an animation channel.
     const uprightCheckbox = $('idle_worldUpright'); // Authorable world-space pose mode, persisted by normalizePose.
 
@@ -293,7 +296,10 @@
         input.value = next;
         input.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      if (heavyPreview) window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
+      if (heavyPreview) {
+        window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
+        window.HobunjiAttackEditorToolContext?.setShoulderLead?.(pose.shoulderLeadDeg);
+      }
       lastNeutralSignature = JSON.stringify(readNeutralPose());
       return true;
     }
@@ -627,6 +633,9 @@
       setShoulderRested(active) {
         workingConfig.stances.heavyWeapon.shoulderRested = !!active;
         if (selectedKey === 'heavyWeapon') syncFieldsFromPose();
+      },
+      setShoulderLead(value) {
+        workingConfig.stances.heavyWeapon.shoulderLeadDeg=window.SharedAttackPose?.shoulderLeadDeg?.(value) ?? 5;
       },
       previewSelected: () => writeNeutralPose(currentPose()),
       captureSelected: () => captureNeutralPose(),
