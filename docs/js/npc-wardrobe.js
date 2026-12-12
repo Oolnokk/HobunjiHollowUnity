@@ -544,6 +544,17 @@
       walker.profile = profile;
       if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(walker.avatarGroup, walker.avatarFrontCanvas, { backCanvas: walker.avatarBackCanvas }))
         throw new Error('NPC portrait texture upload failed.');
+      const pantsRenderer = window.PantsGarmentRenderer; // Resolve after the same generation guard as the portrait, never from stale wardrobe records.
+      if (walker.legs && pantsRenderer?.syncPresentation) {
+        const presentation = pantsRenderer.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender,
+          cosmetics: rec.equippedCosmetics, bodyColors: profile.bodyColors, noPants: rec.noPants === true });
+        const wornPants = effectiveClothing.find(item => item.slot === 'pants'); // Actual gifted pattern metadata belongs to the real article, not the fallback.
+        if (presentation && !presentation.fallback && wornPants?.weaving) presentation.appearance.weaving = wornPants.weaving;
+        pantsRenderer.syncPresentation(window.THREE, walker.legs, presentation, {
+          avatarGroup: walker.avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec.id || rec.name || 'npc', meshBudget: 'npc',
+          overlayMask: presentation ? pantsRenderer.buildOverlayMask(walker.avatarFrontCanvas, profile, { forceEyesOpen: true }) : null,
+        });
+      }
       return true;
     } catch (e) {
       if (strict) throw e; // Inspector needs a real error result instead of claiming a redraw succeeded.

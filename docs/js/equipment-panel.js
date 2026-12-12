@@ -221,7 +221,7 @@
     inventoryUiLoadStarted = true;
     // Versioned source is loaded here so Pack presentation can be decoupled without editing game.js or index.html.
     const script = document.createElement('script');
-    script.src = 'js/inventory-ui.js?v=20261211compactPackAudit2';
+    script.src = 'js/inventory-ui.js?v=20261212packNestedAudit3';
     script.async = false;
     script.onload = () => window.InventoryUI?.init?.(inventoryUiDeps());
     script.onerror = () => {
@@ -585,6 +585,7 @@
         }, gear));
         for (const item of group.patterned.slice().reverse()) body.appendChild(renderLeaf(item));
       }, gear);
+      root.clothingItemUids = group.items.map(item => item.uid); // Recent merges garment nests with the ordinary stack order.
       root.clothingSearchLabels = [group.label, ...group.items.map(item => item.label || group.label)]; // Used by Pack search without expanding every nest.
       return root;
     });
@@ -980,26 +981,7 @@
     renderClothingIcon(iconEl, item, 'ii-cloth-sprite');
   }
 
-  // Every character gets one free pair of Basic Pants, exactly once (new characters and existing saves alike). The flag
-  // lives on the gear record so selling or unequipping the pants never grants a second pair.
-  function ensureStarterPants(gearInventory) {
-    if (gearInventory.starterPantsGranted) return false;
-    const catalogEntry = (window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []).find(entry => entry?.id === 'pants_basic');
-    if (!catalogEntry) return false; // Config not loaded yet: try again next time instead of burning the one-time grant.
-    gearInventory.starterPantsGranted = true;
-    if (gearInventory.clothing?.pants || gearInventory.clothingItems.some(item => item?.cosmeticId === 'pants_basic')) return true;
-    // The starter pants match the player's overwear dye (the one picked in character creation, or the worn overwear's colour);
-    // with no overwear they are brown.
-    const dyeSystem = window.DyeSystem;
-    const overwearDye = gearInventory.clothing?.overwear?.colorA || dyeSystem?.toClothingColor?.(dyeSystem.getById?.(window.__hobunjiPlayerProfile?.appliedDyes?.CLOTH)) || null;
-    const brown = dyeSystem?.toClothingColor?.(dyeSystem.getById?.('dye:CLOTH:brown'));
-    const colorA = overwearDye ? { ...overwearDye } : brown || { h: -113, s: -0.45, v: -0.45, label: 'Brown' };
-    const entry = makeClothingGearEntry({ cosmeticId: 'pants_basic', slot: 'pants', label: `${colorA.label} ${catalogEntry.label}`, baseLabel: catalogEntry.label, description: catalogEntry.description, colorA, colorB: null });
-    gearInventory.clothing.pants = entry;
-    gearInventory.clothingItems.push(entry);
-    return true;
-  }
-
+  // Unequipped pants now have a render-only fallback; previously granted physical items remain owned.
   function ensureGearClothingCollection() {
     const gearInventory = deps.getGearInventory();
     if (!gearInventory) return false;
@@ -1022,7 +1004,6 @@
       gearInventory.clothing.hood=null;
       changed=true;
     }
-    if (ensureStarterPants(gearInventory)) changed = true;
     for (const slot of CLOTHING_SLOTS) {
       const worn = gearInventory.clothing[slot];
       if (!worn) continue;
@@ -1937,9 +1918,13 @@
     grantPackClothing, // Quest clothing uses the canonical Pack-to-Gear lifecycle.
     beginFiveBlossomCrowning, awardFiveBlossomCrown, finishFiveBlossomCrowning, ownsFiveBlossomCrown, FIVE_BLOSSOM_CROWN_ART, FIVE_BLOSSOM_CROWN_ID,
     transferPackClothingToNpcWardrobe,
+    ensureUniquePackClothingUids, // Save hydration uses the existing migration before Recent records the baseline.
     getPackClothingRevision: () => packClothingRevision,
     closeClothingNests, // The visible Pack filter closes any expanded path that becomes hidden.
-    buildPackClothingNests: () => buildClothingNameNests(deps?.getPackClothing?.() || [], 'pack', renderPackClothingLeaf),
+    buildPackClothingNests: filter => {
+      const items = deps?.getPackClothing?.() || []; // Only the requested view is filtered; ownership remains unchanged.
+      return buildClothingNameNests(typeof filter === 'function' ? items.filter(filter) : items, 'pack', renderPackClothingLeaf);
+    },
     previewPackClothingItem: (uid, individual = false) => selectPackClothingItem(uid, true, individual), // Clothing detail-only path used by controller focus.
     buildEquipmentSlots,
     getClothingStackDebug: () => { // Compact diagnostic usable on mobile without developer tools.

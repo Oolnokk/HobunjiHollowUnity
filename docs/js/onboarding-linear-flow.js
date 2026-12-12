@@ -505,6 +505,7 @@
   }
 
   function resumePendingFarmSetup(marker, attempt = 0) {
+    if (resumeMarker !== marker) return; // A newer init or deliberate cancellation invalidates any queued retries.
     if (!marker?.characterId || attempt > 80) {
       if (attempt > 80) showError('Could not resume the new character at farm setup. Choose that character manually; no character data was lost.');
       return;
@@ -545,9 +546,16 @@
     if (!api?.init || api.init.__hobunjiLinearFlowResume) return !!api?.init;
     const originalInit = api.init.bind(api); // Preserved init remains authoritative; wrapper only continues an unfinished required farm setup afterward.
     const wrappedInit = function linearOnboardingInit(options) {
-      resumeMarker = readSetupMarker();
-      const result = originalInit(options); // Core builds its normal save-select/creator card first.
-      if (resumeMarker) queueMicrotask(() => resumePendingFarmSetup(resumeMarker));
+      const marker = resumeMarker = readSetupMarker(); // Bind this attempt to the specific pending character.
+      const result = originalInit(options); // The folder bridge may return a promise while reconciling saves.
+      if (marker) {
+        const resume = () => queueMicrotask(() => resumePendingFarmSetup(marker)); // Start the short DOM retry window only after preparation finishes.
+        if (result && typeof result.then === 'function') {
+          Promise.resolve(result).then(resume, error => {
+            if (resumeMarker === marker) showError(error?.message || String(error));
+          });
+        } else resume();
+      }
       return result;
     };
     wrappedInit.__hobunjiLinearFlowResume = true;
@@ -592,8 +600,6 @@
 
   function install() {
     installStyle();
-    installInitResume();
-    document.addEventListener('hobunjiPlayerReady', onPlayerReadyFromCreator, { capture: true }); // Loaded before the existing reload-handoff, so the legacy temporary world cannot reach gameplay.
     bodyObserver = new MutationObserver(syncOverlayObserver);
     bodyObserver.observe(document.body, { childList: true });
     syncOverlayObserver();
@@ -607,6 +613,12 @@
     resumeKey: SETUP_KEY,
   }); // Exposed status/getters support mobile-visible diagnostic panels without requiring DevTools.
 
+  // Non-DOM hooks must retain parser order even while only the splash exists.
+  // The later reload handler would otherwise send the temporary world straight to gameplay.
+  installInitResume();
+  document.addEventListener('hobunjiPlayerReady', onPlayerReadyFromCreator, { capture: true });
+
+  // Body observers and styles still wait for the real interface boundary.
   if (document.body && !document.body.dataset?.hobunjiBootShell) install();
   else document.addEventListener('DOMContentLoaded', install, { once: true });
 })();

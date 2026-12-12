@@ -38,10 +38,10 @@
   "js/sprite-recolor.js?v=20261204h9b4821f",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261203hachutukaraAudit1",
-  "js/npc-wardrobe.js?v=20261119hwardrobeRefusal3",
+  "js/npc-wardrobe.js?v=20261212starterPantsAudit3",
   "config/pants-rigs.js?v=20261028a",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
-  "js/pants-garment-renderer.js?v=20261211h4f521e4",
+  "js/pants-garment-renderer.js?v=20261212starterPantsAudit3",
   "js/perp-rotation.js?v=20261129perchedAudit1",
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261202rigCombatGrowth1",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261210particlePreviewFix1"
+  "js/held-action-animations.js?v=20261212starterPantsAudit3"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}
@@ -86,8 +86,8 @@
       const {speciesId,gender}=record.appearance;
       legs=global.ProceduralLegAnimation.attach(T,root,{speciesId,gender,bodyColors:profile.bodyColors||record.appearance.bodyColors,modelWidth:avatar.userData.portraitModelWidth||width,modelHeight:height,handAttachY:avatar.userData.handAttachY,name:record.id||'preview-npc',isLivePlayer:false,profile,portraitSize:size,spine:global.HobunjiCharacterSpine?.resolve({profile,npcRecord:record,appearance:record.appearance}),portraitRig:avatar.userData.neckRig});
       if(!legs)throw new Error('Shared procedural feet were unavailable for this NPC.');
-      const garment=global.PantsGarmentRenderer?.garmentForCosmetics(record.equippedCosmetics);
-      if(garment){const pants=global.PantsGarmentRenderer.attachToLegs(T,legs,{avatarGroup:avatar,speciesId,gender,name:record.id||'preview-npc',garmentId:garment,meshBudget:'npc',appearance:global.PantsGarmentRenderer.appearanceFromBodyColors(profile.bodyColors),overlayMask:global.PantsGarmentRenderer.buildOverlayMask(front,profile,{forceEyesOpen:true})});await pants?.readyPromise;}
+      const garment=global.PantsGarmentRenderer?.resolvePresentation({speciesId,gender,cosmetics:record.equippedCosmetics,bodyColors:profile.bodyColors,noPants:record.noPants===true});
+      if(garment){const pants=global.PantsGarmentRenderer.attachToLegs(T,legs,{avatarGroup:avatar,speciesId,gender,name:record.id||'preview-npc',garmentId:garment.garmentId,meshBudget:'npc',appearance:garment.appearance,overlayMask:global.PantsGarmentRenderer.buildOverlayMask(front,profile,{forceEyesOpen:true})});await pants?.readyPromise;}
       legs.update(1/60,0,false);root.updateMatrixWorld(true);
       // The shared hand frame driver attaches asynchronously after the avatar is parented.
       for(let attempt=0;attempt<120&&!avatar.userData.proceduralHandRig;attempt++)await new Promise(resolve=>requestAnimationFrame(resolve));
