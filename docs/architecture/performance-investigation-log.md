@@ -1,5 +1,23 @@
 # Performance investigation log
 
+## 12 Dec 2026: a 3 MB player save; hourly calendar flush trimmed
+
+**Save shape.** A long-played save (one character, one world) is 3 MB in `hobunjiSaveMeta`:
+- 1.36 MB is 3,111 pack clothing items (`members[*].packClothing`, real items with unique uids, mostly bandit-loot wraps, bandoliers and pants).
+- 467 KB is 620 animal hides, each carrying its full genotype.
+- One woven hood holds 103 KB of `weaving` data.
+- 137 KB is NPC relationship memories (one child NPC has 522 entries).
+
+Loading it headless: put `hobunjiSaveMeta` and `hobunji_farm_layout_v3:<worldId>` into localStorage with an init script before the first navigation. The folder-save `characters/`, `worlds/` and `farm-layouts/` files map onto those keys as `{version, characters, worlds}` and `layout`.
+
+**What the size costs.** Every save path parses, mutates, stringifies and writes the whole blob: 83 sites in 38 files. With this save each JSON pass is 10–30 ms and each write about 30 ms in the sandbox. A 60 s log showed 3 full writes and about 15 full parse/stringify passes. They cluster at the 90 s recovery autosave (about 6 full passes: flush, capture, fingerprint, size, record, durable copy) and at the hourly calendar flush. So the size causes periodic stutters, not a lower steady frame rate.
+
+**Change.** `onClockHour` calls `_saveWorldCalendarHourly`, which skips the full rewrite when the clock reached storage less than 60 s earlier. Either path counts: the calendar save, or `saveMemberWorldData(true)` from the autosave flush. Crash loss stays at most about 90 s of in-game time. Verified headless with the save: an hour 2 s after an autosave is skipped, one 64 s later writes, the next immediately after is skipped.
+
+The Tothal year and calendar load/save moved into `js/world-meta-store.js` (`loadTothalYear`, `saveTothalYear`, `loadCalendar`, `saveCalendar`), on its existing `readWorldField` and `writeField`. The save loaded at day 300, Tothal year 11, with the saved time.
+
+**Not done.** A shared in-memory meta with coalesced writes would remove most of the full passes. It touches all 38 writers and the recovery/integrity guards, so it needs its own change.
+
 ## 12 Dec 2026: Jigsaw-baked plateau tiers share materials and join the mesa batches (−81 draws per frame in the Cloud Forest)
 
 **What was wrong.** Of the Southern Cloud Forest's 644 plateau tiers, the cross-mesh cliff UV solve claims about 520 (tagged `terrainJigsawIgnore`). The mesa batcher (`zone-plateau-mesa.js`) merges those into per-cell batches. The other 121–129 tiers are left to the render-time Jigsaw scan (`terrain-render-chunks.js`). The scan gave each tier a private clone of both slot materials, each with a private texture copy (242 unique materials and maps). It also baked them after the batching job had already skipped them as unfinished. Every such tier stayed a separate draw in every pass that draws ground: main, outline, held-ground replays.

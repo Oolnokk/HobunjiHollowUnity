@@ -10147,51 +10147,22 @@
         return window.CalendarSystem.tothalCycle(calendar.day); // Fixed-day festival-safe cycle; the legacy field name remains for saved worlds.
       }
 
+      let _lastWorldClockPersistAt = 0; // Last time the world clock reached storage (see _saveWorldCalendarHourly).
+      const WORLD_CLOCK_HOURLY_MIN_GAP_MS = 60000;
       function _tothalWorldId() {
         return (window.__hobunjiPlayerProfile || _playerData)?.worldId || null;
       }
 
-      // Reads/writes the Tothal year directly on the world's hobunjiSaveMeta
-      // entry — mirrors saveGearInventory()'s pattern of touching localStorage
-      // straight from game.js rather than round-tripping through onboarding.js.
-      function _loadTothalYear() {
-        const worldId = _tothalWorldId();
-        if (!worldId) return null;
-        try {
-          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
-          return (meta?.worlds || []).find(w => w.id === worldId)?.lastTothalYear ?? null;
-        } catch { return null; }
-      }
-
-      function _saveTothalYear(year) {
-        const worldId = _tothalWorldId();
-        if (!worldId) return;
-        try {
-          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
-          const world = (meta?.worlds || []).find(w => w.id === worldId);
-          if (!world) return;
-          world.lastTothalYear = year;
-          localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
-        } catch {}
-      }
-
-      // ── World calendar (day/time-of-day/weather) — world-scoped like the
-      // Tothal year above, not character-scoped, so every character sharing
-      // a world sees the same date/time. `calendar` (declared near the top
-      // of this closure) previously had no persistence at all: it's a fresh
-      // in-memory object every page load, hardcoded back to Day 1, ~10:30 AM
-      // — so the date/time (and weather) silently reset every session no
-      // matter how long the world had actually been played. Loaded once in
-      // spawnPlayerAvatar (before checkTothalShift, since currentTothalYear()
-      // reads calendar.day) and saved on every day rollover (onNewDay) plus on tab close, mirroring _saveTothalYear's pattern.
-      function _loadWorldCalendar() {
-        const worldId = _tothalWorldId();
-        if (!worldId) return null;
-        try {
-          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
-          return (meta?.worlds || []).find(w => w.id === worldId)?.calendar ?? null;
-        } catch { return null; }
-      }
+      // The Tothal year and world calendar (day/time-of-day/weather) are
+      // world-scoped fields on the world's hobunjiSaveMeta entry, shared by
+      // every character in the world. Their load/save now lives in
+      // js/world-meta-store.js (WorldMetaStore.loadTothalYear/saveTothalYear/
+      // loadCalendar/saveCalendar). The calendar is loaded once in
+      // spawnPlayerAvatar (before checkTothalShift) and saved on day rollover,
+      // tab close and hourly (see _saveWorldCalendarHourly).
+      function _loadTothalYear() { return window.WorldMetaStore.loadTothalYear(_tothalWorldId()); }
+      function _saveTothalYear(year) { window.WorldMetaStore.saveTothalYear(_tothalWorldId(), year); }
+      function _loadWorldCalendar() { return window.WorldMetaStore.loadCalendar(_tothalWorldId()); }
 
       function snapshotWorldCalendar() {
         return {
@@ -10203,15 +10174,18 @@
       }
 
       function _saveWorldCalendar() {
-        const worldId = _tothalWorldId();
-        if (!worldId) return;
-        try {
-          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
-          const world = (meta?.worlds || []).find(w => w.id === worldId);
-          if (!world) return;
-          world.calendar = snapshotWorldCalendar();
-          localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
-        } catch {}
+        if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar())) _lastWorldClockPersistAt = Date.now();
+      }
+
+      // The hourly flush (onClockHour, ~every 42 real s) rewrites the whole
+      // save blob: 3 MB and a dropped frame or two on a long-played save. The
+      // 90 s recovery autosave already persists the clock through
+      // saveMemberWorldData(true), so the hourly write is skipped while the
+      // clock reached storage less than a minute ago. A crash still loses at
+      // most about 90 s of in-game time.
+      function _saveWorldCalendarHourly() {
+        if (Date.now() - _lastWorldClockPersistAt < WORLD_CLOCK_HOURLY_MIN_GAP_MS) return;
+        _saveWorldCalendar();
       }
 
       // World-scoped livestock / breeding-pair / farm-storage save fields
@@ -10345,6 +10319,7 @@
             if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw }) === false) return false;
           } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
           saveMemberWorldData.startupPending = null;
+          if (saveClock) _lastWorldClockPersistAt = Date.now(); // The hourly calendar flush can skip a redundant full rewrite.
           // A receipt-cleanup failure must not report a committed transaction as failed.
           try { window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); } catch (error) { window.__farmLog?.('[member-save] Receipt cleanup: ' + String(error?.message || error), 'warn'); }
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
@@ -28918,8 +28893,8 @@
         // Cheap once-per-in-game-hour flush (~every 42 real seconds at normal
         // speed) so a crash/force-close between day rollovers still only loses
         // a few minutes of in-game time instead of the whole session — see
-        // _saveWorldCalendar.
-        _saveWorldCalendar();
+        // _saveWorldCalendar. Skipped when a save in the last minute already stored the clock.
+        _saveWorldCalendarHourly();
       }
 
       // Once per day rollover. The clock has ALREADY moved to the next day's morning (the pipeline
