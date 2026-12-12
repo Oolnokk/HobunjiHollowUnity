@@ -208,9 +208,19 @@
     return core().portraitMapping(corner(0, 0), corner(1, 0), corner(0, 1));
   }
 
+  // Some legacy appearances were authored with a wider initial affine, then narrowed only at the final waist seam.
+  // Reconstruct that seed from the fixed normalized span, preserving the editable belt's Y coordinates and relative X shape.
+  function garmentFitBeltSpline(character) {
+    const points = character?.portraitBeltSpline, span = character?.garmentFitSpan;
+    if (!Array.isArray(points) || !span || !Number.isFinite(span.left) || !Number.isFinite(span.right) || span.left < 0 || span.right > 1 || span.right - span.left <= 1e-6) return points;
+    const left = Math.min(...points.map(p => p.x)), right = Math.max(...points.map(p => p.x)); // Current authored seam bounds, not measured pixels.
+    if (!(right - left > 1e-6)) return points;
+    return points.map(p => ({ x: span.left + (p.x - left) / (right - left) * (span.right - span.left), y: p.y }));
+  }
+
   // Static part of the garment for one avatar: rest vertices, weights, 2D bones in avatar-local space.
   function buildGarmentData(THREE, Core, model, plane, garment, character, SEGMENTS = DEFAULT_SEGMENTS, torsoFit = null) {
-    const transform = Core.solveAffine(garment.pantsBeltSpline, character.portraitBeltSpline); // The art's beltline laid onto the portrait's.
+    const transform = Core.solveAffine(garment.pantsBeltSpline, garmentFitBeltSpline(character)); // Initial art fit; the final waist uses portraitBeltSpline independently.
     if (!transform) return null;
     const dimensions = portraitDimensions(model, plane);
     const waistPrepared = torsoFit ? (() => { // One small author-data preparation per garment, never per vertex or frame.
@@ -1411,7 +1421,7 @@
         const xs = samples.map(sample => Core.sampleGridX(handle.basePositions, SEGMENTS, sample));
         return Math.max(...xs) - Math.min(...xs);
       };
-      handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
+      handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), initialGarmentSpan: character.garmentFitSpan ? character.garmentFitSpan.right - character.garmentFitSpan.left : null, footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
       const restPosition = handle.geometry.getAttribute('position'); // CPU/debug preview also sees the latest rest hem immediately.
       restPosition.array.set(handle.basePositions);
       restPosition.needsUpdate = true;
@@ -1577,6 +1587,7 @@
     gpuSkinningEnabled: () => gpuSkinGlobal,
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
     resolveCharacter,
+    garmentFitBeltSpline, // Author and regression access to the initial affine's effective spline.
     fitBeltToVisibleTorso, // Pure portrait-alpha fitting entry for the in-file mobile diagnostics and regression harness.
     portraitSourceCanvas, // Mobile and headless diagnostics for nested NPC canvas lookup.
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.

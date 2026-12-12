@@ -486,3 +486,22 @@ delete model.userData.hobunjiSpine;
 win.HobunjiCharacterSpine = previousSpine;
 
 console.log(`ok pants GPU skin parity (${cpu.length / 3} vertices, max error ${worst.toExponential(2)})`);
+
+// Kenkari's pre-authored-waist renderer used the original 32% affine, then narrowed the seam during neutral fitting.
+// Match that original rest grid before refit (not just the final width), retaining independent feet and both mesh budgets.
+for (const budget of ['npc', 'player']) for (const gender of ['male','female']) {
+  const character = rigs.characters['kenkari::'+gender];
+  const legacySpline = [.34,.42,.5,.58,.66].map((x,i)=>({x,y:character.portraitBeltSpline[i].y}));
+  const legacy = {...character, portraitBeltSpline:legacySpline, garmentFitSpan:null};
+  const expected = character.portraitBeltSpline.at(-1).x-character.portraitBeltSpline[0].x;
+  const actor=makeAvatar(), control=makeAvatar();
+  const restored=Renderer.attach(THREE,{avatarGroup:actor.model,legHandle:{group:actor.legs},speciesId:'kenkari',gender,meshBudget:budget});
+  const original=Renderer.attach(THREE,{avatarGroup:control.model,legHandle:{group:control.legs},speciesId:'kenkari',gender,characterRecord:legacy,meshBudget:budget});
+  assert(restored && original);
+  for (let i=0;i<restored.baseOriginal.length;i++) assert(Math.abs(restored.baseOriginal[i]-original.baseOriginal[i])<1e-6,'restore original full-garment affine');
+  for (const k of ['a','b','c','d','tx','ty']) assert(Math.abs(restored.beltFit[k]-original.beltFit[k])<1e-10,'original affine '+k);
+  assert(Math.abs(restored.measuredFit.waistActual-expected)<1e-6,'retain exact authored final seam');
+  assert.strictEqual(restored.measuredFit.waistSource,'authored');
+  assert.strictEqual(restored.torsoAlphaFit,null,'no automatic scan overrides the waist');
+  restored.dispose();original.dispose();
+}
