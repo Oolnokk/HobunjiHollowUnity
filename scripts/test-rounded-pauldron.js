@@ -151,7 +151,14 @@ const onboarding = read('docs/onboarding-core.js');
 assert(onboarding.includes("{ key: 'pauldron', label: '🛡 Pauldrons'"), 'the pauldron slot remains an ordinary clothing category for future non-metal pieces');
 assert(onboarding.includes('PAULDRON: clothDyeColor(clothDyeA)'), 'non-metal pauldrons retain the ordinary dye channel');
 assert(Object.hasOwn(vm.runInNewContext('(' + /clothing: (\{[^\n]+\})/.exec(onboarding)[1] + ')'),'pauldron'), 'gear schema still owns a dedicated pauldron slot');
-assert(onboarding.includes("catalog.filter(i => i.category === slot.category && !i.smithOnly)"), 'character creation can expose future non-metal pauldrons while hiding smith-only metal recipes');
+assert(onboarding.includes("catalog.filter(i => i.category === slot.category && starterClothingAllowed(i, ap))"), 'character creation uses the shared starter clothing policy');
+const starterPolicyStart = onboarding.indexOf('  function starterClothingAllowed('); // Extract the shipped eligibility helper rather than matching its obsolete filter spelling.
+const starterPolicyEnd = onboarding.indexOf('  function starterEquippedCosmetics(', starterPolicyStart);
+assert(starterPolicyStart >= 0 && starterPolicyEnd > starterPolicyStart);
+const starterAllowed = vm.runInNewContext(onboarding.slice(starterPolicyStart, starterPolicyEnd) + ';starterClothingAllowed;', { window: {} });
+const starterAppearance = { speciesId: 'mao-ao', gender: 'male' };
+assert(starterAllowed({ id: 'cloth_pauldron', label: 'Cloth Pauldron', category: 'pauldron', material: 'cloth', price: 25 }, starterAppearance), 'future ordinary non-metal pauldrons are eligible');
+assert(!starterAllowed({ id: 'rounded_pauldron', label: 'Rounded Pauldron', category: 'pauldron', material: 'metal', price: 25, smithOnly: true }, starterAppearance), 'smith-only armor stays excluded even with a positive price');
 
 const equipment = read('docs/js/equipment-panel.js');
 assert(equipment.includes('MetalArmorSystem?.applyImageVisual'), 'gear icons use the shared metal/verdigris renderer');
