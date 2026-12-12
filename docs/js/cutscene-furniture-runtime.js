@@ -3,7 +3,10 @@
   'use strict';
   function create(scene) {
     const records = new Map(); // Cached roots and authored transforms avoid scene scans during playback.
+    const doors = new Map(); // Scene-local doorway IDs, resolved once per playback.
+    const doorControls = new Map(); // Only commanded doors acquire a cinematic override.
     scene?.traverse(node => {
+      if (node.userData?.cutsceneDoorId) doors.set(node.userData.cutsceneDoorId, node);
       const id = node.userData?.mapEditorRef?.kind === 'furniture' ? node.userData.mapEditorRef.id : node.userData?.cutsceneFurnitureId;
       if (!id || records.has(id)) return;
       node.updateMatrix();
@@ -12,6 +15,25 @@
     const seatPoint = new THREE.Vector3(); // Reused by transformed seat-anchor projection each frame.
     const rotation = new THREE.Euler(); // Converts authored degree offsets before each card starts.
     function set(stage) {
+      if (stage.doorState != null) {
+        if (!['open','closed'].includes(stage.doorState)) return false;
+        const node = doors.get(stage.doorId);
+        let control = doorControls.get(stage.doorId);
+        if (!control && node) {
+          control = window.InteriorDoorTiles?.acquireCutsceneDoor?.(node);
+          if (control) doorControls.set(stage.doorId, control);
+        }
+        const seconds = stage.duration == null ? null : Math.min(30, Math.max(0, Number(stage.duration) || 0)); // Matches the Director's duration bounds.
+        const ok = !!control?.set(stage.doorState === 'open', seconds);
+        if (!ok) {
+          control?.release(); // Failed mechanism lookup must not strand a proximity override.
+          doorControls.delete(stage.doorId);
+          const message = '[cutscene door] Unavailable doorway: ' + (stage.doorId || '(missing)') + ' (' + (stage.id || 'initial state') + ')'; // Visible in mobile logs as well as the console.
+          window.__farmLog?.(message, 'error');
+          console.warn(message);
+        }
+        return ok;
+      }
       const rec = records.get(stage.furnitureId); // Furniture is addressed by the same stable instance id as the Map Editor.
       if (!rec) return false;
       const transform = stage.transform || {}; // Offsets are always relative to the map-authored pose, preventing cumulative drift.
@@ -47,6 +69,8 @@
       return { ...baseline, x: seatPoint.x, y: seatPoint.y - rec.position.y, z: seatPoint.z, facingRad: baseline.facingRad - (rec.node.rotation.y - rec.rotationY) };
     }
     function restore() {
+      for (const control of doorControls.values()) control.release();
+      doorControls.clear();
       for (const rec of records.values()) { rec.node.position.copy(rec.position); rec.node.quaternion.copy(rec.quaternion); rec.node.scale.copy(rec.scale); rec.node.updateMatrix(); rec.motion = null; }
     }
     return { set, update, seat, restore, ids: () => [...records.keys()] };

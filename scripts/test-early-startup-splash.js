@@ -108,3 +108,280 @@ for (const owner of ['loader','folder','recovery','game']) {
   assert.deepEqual(x.counts(),[1,1],owner+' must retire the splash');
 }
 console.log('Early startup splash order, progress, title exclusion and handoff passed.');
+
+
+async function checkLinearHandoffOrder(bootShell, existingWorlds) {
+  const listeners = new Map(); // Capture registration order.
+  const pending = [], observers = []; // DOM microtasks and card replacement callbacks.
+  const browser = new Map(), session = new Map(); // Independent browser and reload-marker storage.
+  const storage = map => ({
+    getItem: key => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, String(value)),
+    removeItem: key => map.delete(key),
+  });
+  const localStorage = storage(browser), sessionStorage = storage(session);
+  const metaKey = 'hobunjiSaveMeta', profileKey = 'hobunjiPlayerProfile';
+  const character = {id: 'new-character', nickname: 'Test Farmer'};
+  const temporary = {id: 'temporary-world', ownerCharacterId: character.id};
+  let reloads = 0, gameplay = 0, observations = 0;
+  let tab = 'appearance', overlayMounted = true, creatorClick;
+  function emit(name, detail) {
+    let stopped = false;
+    const event = {detail, preventDefault() {}, stopImmediatePropagation() { stopped = true; }};
+    const registered = listeners.get(name) || [];
+    for (const capture of [true, false]) {
+      for (const listener of registered) {
+        if (listener.capture !== capture) continue;
+        listener.fn(event);
+        if (stopped) return;
+      }
+    }
+  }
+  const window = {
+    HobunjiOnboarding: {
+      init() {},
+      loadSaveMeta: () => JSON.parse(localStorage.getItem(metaKey)),
+    },
+  };
+  const start = {
+    dataset: {},
+    addEventListener(name, fn) { assert.equal(name, 'click'); creatorClick = fn; },
+    click() {
+      let stopped = false;
+      creatorClick({preventDefault() {}, stopImmediatePropagation() { stopped = true; }});
+      if (stopped) return;
+      const profile = {characterId: character.id, worldId: temporary.id};
+      localStorage.setItem(metaKey, JSON.stringify({characters: [character], worlds: [...existingWorlds, temporary]}));
+      localStorage.setItem(profileKey, JSON.stringify(profile));
+      window.__hobunjiPlayerProfile = profile;
+      emit('hobunjiPlayerReady', profile);
+    },
+  };
+  const overlay = {
+    querySelector(selector) {
+      if (selector === '#ob-portrait-canvas') return {};
+      if (selector === '#ob-start-btn') return start;
+      if (selector === '#ob-nickname') return {value: character.nickname, closest() { return null; }};
+      if (selector === '[data-ob-tab].ob-active') return {dataset: {obTab: tab}};
+      if (selector.startsWith('[data-ob-tab="')) return {click() {
+        tab = selector.split('"')[1];
+        for (const cb of observers) cb();
+      }};
+      return null;
+    },
+    querySelectorAll() { return []; },
+  };
+  const document = {
+    body: {dataset: bootShell ? {hobunjiBootShell: '1'} : {}},
+    getElementById(id) {
+      if (id === 'ob-overlay') return overlayMounted ? overlay : null;
+      if (id === 'hobunjiOnboardingLinearFlowStyle') return {};
+      return null;
+    },
+    querySelector(selector) { return selector === '#ob-overlay #ob-start-btn' && overlayMounted ? start : null; },
+    addEventListener(name, fn, options = {}) {
+      const list = listeners.get(name) || [];
+      list.push({fn, capture: options.capture === true});
+      listeners.set(name, list);
+    },
+  };
+  // Model the earlier weapon hook, which must persist before linear onboarding.
+  document.addEventListener('hobunjiPlayerReady', event => {
+    if (event.detail.worldId !== temporary.id) return;
+    const meta = window.HobunjiOnboarding.loadSaveMeta();
+    meta.characters[0].equipmentSlots = {weapon: 'hatchet'};
+    localStorage.setItem(metaKey, JSON.stringify(meta));
+  }, {capture: true});
+  const context = {
+    window, document, localStorage, sessionStorage,
+    location: {reload() { reloads++; }},
+    queueMicrotask(fn) { pending.push(fn); },
+    setTimeout(fn) { fn(); },
+    MutationObserver: class {
+      constructor(fn) { observers.push(fn); }
+      observe() { observations++; }
+      disconnect() {}
+    },
+  };
+  const run = file => vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../docs/js', file), 'utf8'), context);
+  const drain = () => { while (pending.length) pending.shift()(); };
+  run('onboarding-linear-flow.js');
+  assert.equal(listeners.get('hobunjiPlayerReady').length, 2, 'linear capture must register before the later reload script even during splash boot');
+  assert.equal(window.HobunjiOnboarding.init.__hobunjiLinearFlowResume, true, 'linear init wrapper must preserve parser order');
+  assert.equal(observations, bootShell ? 0 : 2, 'only DOM observers remain deferred during splash boot');
+  run('onboarding-character-creation-reload-handoff.js');
+  document.addEventListener('hobunjiPlayerReady', () => { gameplay++; });
+  if (bootShell) {
+    delete document.body.dataset.hobunjiBootShell;
+    emit('DOMContentLoaded');
+  }
+  drain();
+  start.click(); drain(); // Appearance -> Clothing.
+  start.click(); drain(); // Clothing -> Name.
+  assert.equal(window.hobunjiOnboardingLinearFlow.creatorStep, 'name');
+  start.click(); // Final character confirmation must intercept the temporary world.
+  await Promise.resolve();
+  await Promise.resolve();
+  const saved = JSON.parse(localStorage.getItem(metaKey));
+  assert.deepEqual(saved.worlds, existingWorlds, 'only the temporary world is removed');
+  assert.equal(saved.characters[0].equipmentSlots.weapon, 'hatchet', 'earlier starter weapon persistence survives');
+  assert.equal(localStorage.getItem(profileKey), null);
+  assert.equal(window.__hobunjiPlayerProfile, null);
+  assert.equal(gameplay, 0, 'character confirmation cannot enter gameplay');
+  assert.equal(window.hobunjiOnboardingLinearFlow.status.worldStep, 'name');
+  assert.equal(JSON.parse(sessionStorage.getItem(window.hobunjiOnboardingLinearFlow.resumeKey)).characterId, character.id);
+  const reloadKey = window.hobunjiOnboardingCharacterCreationReloadHandoff.resumeKey;
+  assert.equal(sessionStorage.getItem(reloadKey), null, 'gameplay reload must not consume character-only completion');
+  assert.equal(reloads, 1, 'character-only completion reloads to setup');
+
+  overlayMounted = false;
+  emit('hobunjiPlayerReady', {characterId: character.id, worldId: 'existing-world'});
+  assert.equal(gameplay, 1, 'ordinary existing-world play remains unblocked');
+  assert.equal(reloads, 1);
+  overlayMounted = true; // Final Farm Setup Play installs a hidden creator-confirm marker.
+  emit('hobunjiPlayerReady', {characterId: character.id, worldId: 'configured-world'});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(gameplay, 1, 'final new-world Play still uses the clean gameplay reload');
+  assert.equal(JSON.parse(sessionStorage.getItem(reloadKey)).worldId, 'configured-world');
+  assert.equal(reloads, 2);
+}
+
+
+async function checkPendingFarmSetup(delayed) {
+  const queue = [], timers = []; // Simulate observer callbacks and timer retries without wall-clock delays.
+  const marker = {characterId: 'new-character', createdAt: 1};
+  const saved = new Map([['hobunjiOnboardingPendingFarmSetup.v1', JSON.stringify(marker)]]);
+  const sessionStorage = {
+    getItem: key => saved.get(key) ?? null,
+    removeItem: key => saved.delete(key),
+    setItem: (key, value) => saved.set(key, String(value)),
+  };
+  let stage = 'unmounted', chosen = false, plays = 0, finishPrepare, mountedMarker = null;
+  const observers = []; // Existing DOM observer seam.
+  const notify = () => { for (const fn of observers) fn(); };
+  const drain = () => { let limit = 100; while (queue.length && limit--) queue.shift()(); assert.equal(queue.length, 0, 'enhancement must settle'); };
+  const move = next => { stage = next; notify(); };
+  function node(extra = {}) {
+    const handlers = new Map(); // Store capture/bubble listeners per control.
+    return {
+      dataset: {}, disabled: false,
+      querySelector() { return null; }, querySelectorAll() { return []; },
+      addEventListener(name, fn, capture = false) {
+        const list = handlers.get(name) || [];
+        list.push({fn, capture: capture === true}); handlers.set(name, list);
+      },
+      dispatchEvent(event) {
+        let stopped = false;
+        const e = {key: event.key, preventDefault() {}, stopImmediatePropagation() { stopped = true; }};
+        const list = handlers.get(event.type) || [];
+        for (const capture of [true, false]) {
+          for (const h of list) {
+            if (h.capture !== capture) continue;
+            h.fn(e);
+            if (stopped) return;
+          }
+        }
+      },
+      click() { if (!this.disabled) this.dispatchEvent({type: 'click'}); },
+      ...extra,
+    };
+  }
+  const nameSection = node({querySelector: s => s === '.ob-linear-name-copy' ? {} : null});
+  const setupSection = node();
+  const card = node({querySelectorAll: () => [nameSection, setupSection].filter(n => n.dataset.obLinearHidden === '1')});
+  const input = node({value: 'Random Default', closest: () => nameSection});
+  const preset = node({value: 'grower', closest: () => setupSection});
+  const play = node(), back = node();
+  play.addEventListener('click', () => { plays++; });
+  const source = node({click() { move('character'); }});
+  const char = node({click() { chosen = true; }});
+  const next = node({click() { assert.equal(chosen, true); move('world'); }});
+  const overlay = node({
+    querySelector(selector) {
+      if (stage === 'source') return selector === '#slSourceContinue' ? source : null;
+      if (stage === 'character') {
+        if (selector === '[data-sl-char="new-character"]') return char;
+        return selector === '#slCharNext' ? next : null;
+      }
+      if (stage !== 'world') return null;
+      return ({
+        '#slNewWorldName': input, '#slPlay': play, '#slBackToCharacter': back,
+        '#slFarmStone, #slFarmWood, #slFarmSpecialization': preset, '.sl-card': card,
+        '#ob-start-btn[data-ob-linear-final-play="1"]': mountedMarker,
+      })[selector] || null;
+    },
+    querySelectorAll(selector) { return selector === '.sl-card > .sl-section' ? [nameSection, setupSection] : []; },
+    appendChild(child) { mountedMarker = child; },
+  });
+  const window = {HobunjiOnboarding: {
+    init() {
+      if (!delayed) { move('source'); return; }
+      return new Promise(resolve => { finishPrepare = () => { move('source'); resolve(); }; });
+    },
+  }};
+  const context = {
+    window, sessionStorage, CSS: {escape: s => s}, Event: class {constructor(type) { this.type = type; }},
+    document: {
+      body: {dataset: {}},
+      getElementById(id) {
+        if (id === 'hobunjiOnboardingLinearFlowStyle') return {};
+        if (id === 'ob-overlay' && stage !== 'unmounted') return overlay;
+        return null;
+      },
+      addEventListener() {}, createElement() { return node(); },
+    },
+    queueMicrotask(fn) { queue.push(fn); },
+    setTimeout(fn) { timers.push(fn); },
+    MutationObserver: class { constructor(fn) { observers.push(fn); } observe() {} disconnect() {} },
+  };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../docs/js/onboarding-linear-flow.js'), 'utf8'), context);
+  const result = window.HobunjiOnboarding.init();
+  drain();
+  if (delayed) {
+    assert.equal(timers.length, 0, 'folder reconciliation must not consume the DOM retry budget');
+    finishPrepare();
+    await result;
+    // The production module runs in a separate VM realm. Its Promise.resolve
+    // adopts the host promise asynchronously; drain native promise reactions
+    // before inspecting our simulated DOM microtask queue.
+    await new Promise(setImmediate);
+  }
+  drain();
+  while (timers.length) { timers.shift()(); drain(); }
+  assert.equal(stage, 'world');
+  assert.equal(chosen, true);
+  assert.equal(window.hobunjiOnboardingLinearFlow.worldStep, 'name');
+  assert.equal(input.value, '', 'automatic random draft must not bypass required naming');
+  assert.equal(play.disabled, true);
+  assert.equal(setupSection.dataset.obLinearHidden, '1');
+  input.value = 'Test Farm'; input.dispatchEvent({type: 'input'});
+  assert.equal(play.disabled, false);
+  play.click(); drain();
+  assert.equal(plays, 0, 'Continue must never create the world');
+  assert.equal(window.hobunjiOnboardingLinearFlow.worldStep, 'setup');
+  assert.equal(nameSection.dataset.obLinearHidden, '1');
+  assert.equal(setupSection.dataset.obLinearHidden, undefined, 'preset section must become visible');
+  preset.value = 'rancher';
+  back.click(); drain();
+  assert.equal(window.hobunjiOnboardingLinearFlow.worldStep, 'name');
+  assert.equal(input.value, 'Test Farm');
+  input.dispatchEvent({type: 'keydown', key: 'Enter'}); drain();
+  assert.equal(plays, 0, 'Enter from naming must also stop before gameplay');
+  assert.equal(preset.value, 'rancher');
+  assert.equal(saved.has(window.hobunjiOnboardingLinearFlow.resumeKey), true);
+  play.click();
+  assert.equal(plays, 1, 'only final farm confirmation reaches core Play');
+  assert.equal(saved.has(window.hobunjiOnboardingLinearFlow.resumeKey), false);
+  assert.equal(mountedMarker?.dataset.obLinearFinalPlay, '1');
+}
+
+(async () => {
+  for (const delayed of [false, true]) await checkPendingFarmSetup(delayed);
+  for (const bootShell of [true, false]) {
+    for (const worlds of [[], [{id: 'existing-world', ownerCharacterId: 'other-character'}]]) {
+      await checkLinearHandoffOrder(bootShell, worlds);
+    }
+  }
+  console.log('Linear onboarding capture order and both reload handoffs passed.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

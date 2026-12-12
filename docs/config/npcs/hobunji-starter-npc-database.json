@@ -19825,7 +19825,7 @@
                                     "HAT": "dye:CLOTH:smoky_orange",
                                     "PANTS": "dye:CLOTH:deep_green_blue"
                               },
-                              "restingExpression": "frown",
+                              "restingExpression": "smile",
                               "clothingPatterns": {
                                     "defaultClothing": {
                                           "overwear": {
@@ -20355,7 +20355,7 @@
                               ]
                         }
                   ],
-                  "restingExpression": "frown",
+                  "restingExpression": "smile",
                   "clothingPatterns": {
                         "defaultClothing": {
                               "overwear": {

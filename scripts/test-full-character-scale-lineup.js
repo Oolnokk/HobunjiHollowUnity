@@ -46,7 +46,7 @@ vm.runInContext(source.replace('  install();\n})();', `  window.testLineup = { r
     }
   }
   assert.equal(JSON.stringify(db), original, 'preview clones must not modify shipping NPC records');
-  window.HOBUNJI_PANTS_RIGS = { garments: { pants_basic: {}, layered_skirt: {} } }; // Minimal registry for the shared gameplay wardrobe helper.
+  window.HOBUNJI_PANTS_RIGS = { garments: { pants_basic: {}, layered_skirt: {} }, characters: { __default: {} } }; // Minimal registry for the shared gameplay wardrobe helper.
   vm.runInContext(fs.readFileSync('docs/js/pants-garment-renderer.js', 'utf8'), context);
   const { previewPortraitExport } = window.testLineup;
   const wardrobeNpc = { id: 'wardrobe-parity', appearance: { speciesId: 'mao-ao', gender: 'female' },
@@ -60,10 +60,12 @@ vm.runInContext(source.replace('  install();\n})();', `  window.testLineup = { r
   assert.equal(exported.appliedDyes.PANTS, 'current');
   assert.equal(previewPortraitExport({ ...wardrobeNpc, equippedCosmetics: [] }).equippedCosmetics.length, 0,
     'authored empty wardrobes do not receive generated pants');
-  const generated = { appearance: wardrobeNpc.appearance, appliedDyes: { CLOTH: 'dye:CLOTH:blue' } }; // Gameplay generates and tints the default female Mao-ao skirt.
+  const generated = { appearance: wardrobeNpc.appearance, appliedDyes: { CLOTH: 'dye:CLOTH:blue' } }; // Missing gear now uses a visual-only cream fallback.
   const generatedExport = previewPortraitExport(generated);
-  assert.equal(generatedExport.equippedCosmetics[0], 'layered_skirt');
-  assert.equal(generatedExport.appliedDyes.PANTS, generated.appliedDyes.CLOTH);
+  assert.equal(generatedExport.equippedCosmetics.length, 0, 'preview does not add physical pants');
+  const presentation = window.PantsGarmentRenderer.resolvePresentation({ ...generatedExport.appearance, cosmetics: generatedExport.equippedCosmetics });
+  assert.equal(presentation.garmentId, 'pants_basic');
+  assert.equal(presentation.appearance.primaryHex, '#FFF0CC');
   assert.equal(generated.appliedDyes.PANTS, undefined, 'preview wardrobe fallback does not mutate the source');
   const authored = JSON.parse(JSON.stringify(lineup.find(item => item.key === 'nuhongan::male').npc)); // Simulates a future authored Nuhongan NPC superseding the fallback.
   authored.id = 'authored_nuhongan';
