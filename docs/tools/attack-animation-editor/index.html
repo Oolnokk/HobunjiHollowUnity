@@ -486,6 +486,7 @@ let neckPreviewStrength = 1; // Used by applyPoseToRig() to scale the preview-on
 // Rotation tests are transient view state: never written to the animation, history, or statue.
 const rotationPreview = {
   mode: null, seconds: 0, yaw: 0, pitch: 0, statusAt: 0, // Shared by the render loop, head solve and corner readout.
+  neckJoint: null, neckPitch: 0, neckOrder: 'XYZ', captureActive: false, // Restore the original joint presentation and exclude statue capture.
   cameraStart: new THREE.Vector3(), targetStart: new THREE.Vector3(), // Restore the user's view when the camera test stops.
   orbitStart: new THREE.Spherical(), orbitSample: new THREE.Spherical(), orbitOffset: new THREE.Vector3(), // Reused orbit math, no frame allocations.
 };
@@ -499,9 +500,16 @@ function syncRotationPreviewButtons() {
     const active = rotationPreview.mode === mode;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
-    button.disabled = handCalibrationPresentationActive;
+    button.disabled = handCalibrationPresentationActive || rotationPreview.captureActive;
   }
   $('rotationPreviewStop').disabled = !rotationPreview.mode;
+}
+function restoreRotationPreviewNeck() {
+  const joint = rotationPreview.neckJoint; // The joint may belong to the previous species after an avatar rebuild.
+  if (!joint) return;
+  const yaw = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength;
+  joint.rotation.set(rotationPreview.neckPitch, yaw, joint.rotation.z, rotationPreview.neckOrder);
+  rotationPreview.neckJoint = null;
 }
 function stopRotationPreview({restoreCamera = true, reason = 'stopped'} = {}) {
   if (!rotationPreview.mode) return;
@@ -515,13 +523,13 @@ function stopRotationPreview({restoreCamera = true, reason = 'stopped'} = {}) {
     camera.position.copy(rotationPreview.cameraStart);
     controls.update();
   }
-  if (hadHead && avatarModel?.userData?.neckRig?.neckJoint) avatarModel.userData.neckRig.neckJoint.rotation.x = 0;
+  if (hadHead) restoreRotationPreviewNeck();
   syncRotationPreviewButtons();
   $('rotationPreviewStatus').textContent = 'Rotation test · ' + reason;
   logDebug('Rotation preview ' + previousMode + ': ' + reason);
 }
 function startRotationPreview(mode) {
-  if (!rotationPreviewModes.includes(mode) || handCalibrationPresentationActive || transformControls.dragging) return;
+  if (!rotationPreviewModes.includes(mode) || handCalibrationPresentationActive || rotationPreview.captureActive || transformControls.dragging) return;
   if (rotationPreview.mode === mode) { stopRotationPreview(); return; }
   stopRotationPreview();
   rotationPreview.mode = mode;
@@ -2154,11 +2162,16 @@ function applyPoseToRig(pose) {
   const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;
   if (neckJoint) {
     const testingHead = !handCalibrationPresentationActive && rotationPreviewHasHead();
-    neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength + (testingHead ? rotationPreview.yaw : 0);
-    if (testingHead) {
-      neckJoint.rotation.order = 'YXZ'; // Same yaw/pitch composition order as the runtime head-aim solve.
-      neckJoint.rotation.x = rotationPreview.pitch;
+    if (testingHead && rotationPreview.neckJoint !== neckJoint) {
+      restoreRotationPreviewNeck();
+      rotationPreview.neckJoint = neckJoint;
+      rotationPreview.neckPitch = neckJoint.rotation.x;
+      rotationPreview.neckOrder = neckJoint.rotation.order;
     }
+    const yaw = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength;
+    if (testingHead) {
+      neckJoint.rotation.set(rotationPreview.pitch, yaw + rotationPreview.yaw, neckJoint.rotation.z, 'YXZ'); // Runtime head-aim composition order.
+    } else neckJoint.rotation.y = yaw;
   }
   toolHolder.scale.setScalar(safeNum(anim.poses.neutral.scale, 1));
   const toolPlane = toolPlaneMesh?.userData?.toolPlane;
@@ -3135,6 +3148,8 @@ async function bakeStatuePiece({poseKey='neutral',includeWeapon=true,name='Posed
   if(includeWeapon&&assembly&&!assembly.loaded)throw Error('The weapon assembly is still loading its connector/head/layers. Export only when the whole weapon is visible.');
   const finishImage=await loadStatueFinish(finish); // Load on demand so regular Attack Editor sessions do not request a statue texture.
   stopRotationPreview({reason:'statue capture'}); // A diagnostic head pose must never become authored statue geometry.
+  rotationPreview.captureActive = true;
+  syncRotationPreviewButtons();
   const previousPlaying=playing,previousT=previewT,previousPhase=editPhase; // Restores the source editor after capture.
   const exportGroup=new THREE.Group(),textures=new Map(); // One shared carved canvas per source sprite.
   let meshCount=0,weaponCount=0,skinnedCount=0;
@@ -3199,6 +3214,8 @@ async function bakeStatuePiece({poseKey='neutral',includeWeapon=true,name='Posed
       mats.forEach(material=>material?.dispose?.());
     }
     for(const texture of textures.values())texture.dispose();
+    rotationPreview.captureActive = false;
+    syncRotationPreviewButtons();
     previewT=previousT;playing=previousPlaying;
     selectEditPhase(previousPhase,{focus:false});
     $('scrub').value=previousT;
