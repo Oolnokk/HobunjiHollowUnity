@@ -26493,24 +26493,6 @@
         _toolPoseCentroidDebug.finalWorld.x = point.x; _toolPoseCentroidDebug.finalWorld.y = point.y; _toolPoseCentroidDebug.finalWorld.z = point.z;
         return point;
       }
-      // Stance matrix baking supplies the authored idle holder before species scaling.
-      // Rotate its existing frame without changing the pose values or mutating player facing.
-      const _qIdleStanceAim = new THREE.Quaternion(); // Dedicated scratch: render-time stance baking must not overwrite attack quaternions.
-      const _idleStanceAimAxis = new THREE.Vector3(); // World reticle-right axis for the idle pitch.
-      function aimPlayerMeleeIdleStance(holder, poseYawRad) {
-        if (!s_meleeStanceReticleOrbit || !holder?.visible || activeTool !== 'weapon' || heldMode !== 'tool' || combatSwingAnim || toolSwingT > 0 ||
-            window.CharacterActionLocks?.isLocked?.('player', 'pose')) return false;
-        const frame = playerRangedReticleOrbitFrame(); // Same finite reticle target and rendered body centroid as the attack orbit.
-        const yawDelta = frame.yawRad - playerFacing; // Preserve the existing authored yaw offset from the player's logical facing.
-        const x = holder.position.x - frame.pivotX, z = holder.position.z - frame.pivotZ;
-        const cos = Math.cos(yawDelta), sin = Math.sin(yawDelta);
-        holder.position.x = frame.pivotX + x * cos + z * sin;
-        holder.position.z = frame.pivotZ - x * sin + z * cos;
-        holder.quaternion.premultiply(_qIdleStanceAim.setFromAxisAngle(_idleStanceAimAxis.set(0, 1, 0), yawDelta));
-        orbitScaledRangedToolPointTowardReticle(holder.position, frame, poseYawRad + yawDelta); // Species scale in the rotated authored axes, then pitch around the centroid.
-        holder.quaternion.premultiply(_qIdleStanceAim.setFromAxisAngle(_idleStanceAimAxis.set(Math.cos(frame.yawRad), 0, -Math.sin(frame.yawRad)), -frame.pitchRad));
-        return true;
-      }
       window.HobunjiAttackArmReachDebug = Object.freeze({
         snapshot: () => ({
           speciesId: playerPoseIdentity().speciesId,
@@ -26535,6 +26517,25 @@
             : "Rigger-map authored Y and the body centroid first; then scale the X/Y/Z vector from that centroid using species orbit axes",
         }),
       });
+
+      // Stance matrix baking supplies the authored idle holder before species scaling.
+      // Rotate its existing frame without changing the pose values or mutating player facing.
+      const _qIdleStanceAim = new THREE.Quaternion(); // Dedicated scratch: render-time stance baking must not overwrite attack quaternions.
+      const _idleStanceAimAxis = new THREE.Vector3(); // World reticle-right axis for the idle pitch.
+      function aimPlayerMeleeIdleStance(holder, poseYawRad) {
+        if (!s_meleeStanceReticleOrbit || !holder?.visible || activeTool !== 'weapon' || heldMode !== 'tool' || combatSwingAnim || toolSwingT > 0 ||
+            window.CharacterActionLocks?.isLocked?.('player', 'pose')) return false;
+        const frame = playerRangedReticleOrbitFrame(); // Same finite reticle target and rendered body centroid as the attack orbit.
+        const yawDelta = frame.yawRad - playerFacing; // Preserve the existing authored yaw offset from the player's logical facing.
+        const x = holder.position.x - frame.pivotX, z = holder.position.z - frame.pivotZ;
+        const cos = Math.cos(yawDelta), sin = Math.sin(yawDelta);
+        holder.position.x = frame.pivotX + x * cos + z * sin;
+        holder.position.z = frame.pivotZ - x * sin + z * cos;
+        holder.quaternion.premultiply(_qIdleStanceAim.setFromAxisAngle(_idleStanceAimAxis.set(0, 1, 0), yawDelta));
+        orbitScaledRangedToolPointTowardReticle(holder.position, frame, poseYawRad + yawDelta); // Species scale in the rotated authored axes, then pitch around the centroid.
+        holder.quaternion.premultiply(_qIdleStanceAim.setFromAxisAngle(_idleStanceAimAxis.set(Math.cos(frame.yawRad), 0, -Math.sin(frame.yawRad)), -frame.pitchRad));
+        return true;
+      }
 
       function updateToolMesh(dt) {
         if (toolHolder.userData) toolHolder.userData.authoredToolActionActive = false; // Clear an old work pose on instrument/lock returns; isolated instrument previews may supply a holder without metadata.
