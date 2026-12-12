@@ -286,18 +286,18 @@
           if (!parent) return;
           const choices = filters.filter(button => button.dataset.packParent === group);
           const chosen = choices.find(button => button.dataset.cat === filter) || choices[0]; // A broad tab defaults to its first, aggregate filter.
-          if (!chosen) return;
+          if (!chosen || (parent.classList.contains('active') && chosen.classList.contains('active'))) return;
           for (const button of groups) {
             const active = button === parent;
             button.classList.toggle('active', active);
-            button.setAttribute('aria-pressed', String(active));
+            if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
           }
           for (const button of filters) {
             const visible = button.dataset.packParent === group;
             const active = button === chosen;
             if (button.hidden === visible) button.hidden = !visible;
             button.classList.toggle('active', active);
-            button.setAttribute('aria-pressed', String(active));
+            if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
           }
           onCategory(chosen.dataset.cat);
         }
@@ -1873,6 +1873,8 @@
         const limit = 32; // Maximum distinct recent acquisitions retained in the member save.
         let entries = []; // Newest first; stores identities, never mutable inventory quantities.
         let seenClothing = new Set(); // Last authoritative garment identities.
+        let observedItems = null; // Detect common array mutations before a later item gain without scanning unchanged wardrobes.
+        let observedLength = 0; // Used with observedItems for a cheap acquisition-order check.
         function record(kind, key) {
           if (!['item', 'clothing'].includes(kind) || typeof key !== 'string' || !key || (kind === 'item' && key === 'gold')) return;
           entries = [{ kind, key }, ...entries.filter(entry => entry.kind !== kind || entry.key !== key)].slice(0, limit);
@@ -1881,7 +1883,10 @@
           if (entries.some(entry => entry.kind === kind && entry.key === key))
             entries = entries.filter(entry => entry.kind !== kind || entry.key !== key);
         }
-        function observeClothing(items) {
+        function observeClothing(items, onlyIfChanged = false) {
+          if (onlyIfChanged && observedItems === items && observedLength === (items?.length || 0)) return;
+          observedItems = items;
+          observedLength = items?.length || 0;
           const next = new Set(); // Snapshot on Pack refresh/member capture, never on a render frame.
           for (const item of items || []) {
             if (typeof item?.uid !== 'string' || !item.uid) continue;
@@ -1891,13 +1896,15 @@
           for (const uid of seenClothing) if (!next.has(uid)) forget('clothing', uid);
           seenClothing = next;
         }
-        function restore(saved, items) {
+        function restore(saved, items, ownedItems) {
           entries = [];
+          observedItems = items;
+          observedLength = items?.length || 0;
           seenClothing = new Set((items || []).map(item => item?.uid).filter(uid => typeof uid === 'string' && uid));
           if (!Array.isArray(saved)) return;
           for (const entry of saved) {
             if (!entry || !['item', 'clothing'].includes(entry.kind) || typeof entry.key !== 'string' || !entry.key
-                || (entry.kind === 'item' && entry.key === 'gold')
+                || (entry.kind === 'item' && (entry.key === 'gold' || (ownedItems && !(ownedItems[entry.key] > 0))))
                 || (entry.kind === 'clothing' && !seenClothing.has(entry.key))
                 || entries.some(e => e.kind === entry.kind && e.key === entry.key)) continue;
             entries.push({ kind: entry.kind, key: entry.key });
@@ -1923,7 +1930,10 @@
           const applied = Reflect.set(target, key, value);
           const delta = (Number(value) || 0) - before;
           if (applied && delta && window.__hobunjiGameStarted && typeof key === 'string' && key !== 'gold') {
-            if (delta > 0) window.PackRecent.record('item', key);
+            if (delta > 0) {
+              window.PackRecent.observeClothing(packClothing, true); // Keep garment grants ahead of later item gains even before the menu opens.
+              window.PackRecent.record('item', key);
+            }
             else if (!(Number(value) > 0)) window.PackRecent.forget('item', key);
           }
           if (applied && delta && window.__hobunjiGameStarted && window.WorldPopupText) {
@@ -19292,32 +19302,35 @@
         if (cat === 'all') return true;
         if (cat === 'recent') return window.PackRecent?.has('item', key) === true;
         const tags = new Set((def.tags || []).map(tag => String(tag).toLowerCase())); // Classifies item families without changing their existing crafting/shipping categories.
-        if (cat !== 'other' && def.cat === cat) return true; // "Other" must never swallow items already covered by a more useful filter.
-        switch (cat) {
-          case 'food': return def.isCookedFood === true || def.cat === 'crop' || def.cat === 'ingredient'
-            || (Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
-            || ['food', 'meal', 'drink', 'beverage', 'alcohol', 'ingredient', 'meat', 'egg', 'milk', 'fish', 'fruit', 'berry', 'vegetable', 'grain', 'honey', 'wine', 'sake', 'vodka', 'airag', 'nectar', 'cheese', 'butter', 'cream', 'jam', 'juice', 'bread', 'lard'].some(tag => tags.has(tag));
-          case 'fish': return tags.has('fish') || key.startsWith('fish_');
-          case 'ore': return tags.has('ore') || tags.has('metal bar');
-          case 'reagent': return tags.has('reagent'); // "Alchemy" alone also labels finished potions and recipes.
-          case 'livestock': return tags.has('livestock') || (def.cat === 'material' && /Baby$/.test(key));
-          case 'equipment': return ['trinket', 'weapon', 'clothing', 'tool'].some(category => matchesPackCategory(category, key));
-          case 'weapon': return tags.has('weapon') || tags.has('ranged weapon');
-          case 'trinket': return tags.has('trinket');
-          case 'clothing': return tags.has('clothing');
-          case 'foodFarm': return ['food', 'crop', 'seed', 'processed', 'fish', 'livestock'].some(category => matchesPackCategory(category, key));
-          case 'resources': return ['material', 'ore', 'reagent', 'dye'].some(category => matchesPackCategory(category, key));
-          case 'misc': return ['furniture', 'plans', 'other'].some(category => matchesPackCategory(category, key));
-          case 'tool': return ['instrument', 'weapon'].includes(def.cat) || tags.has('tool') || tags.has('weapon') || tags.has('instrument');
-          case 'plans': return ['blueprint', 'buildingPlan', 'scroll', 'tablet'].includes(def.cat)
-            || ['blueprint', 'plan', 'building plan', 'deed', 'recipe', 'scroll', 'tablet'].some(tag => tags.has(tag))
-            || /^(?:alchemy_recipe_|recipe_)/.test(key);
-          case 'dye': return tags.has('dye');
-          case 'other': return !['seed', 'crop', 'material', 'furniture', 'processed', 'food', 'ingredient', 'tool', 'weapon', 'instrument', 'livestock', 'blueprint', 'buildingPlan', 'scroll', 'tablet', 'dye'].includes(def.cat)
-            && !def.isCookedFood && !(Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
-            && !['food', 'fish', 'ore', 'metal bar', 'reagent', 'livestock', 'tool', 'weapon', 'instrument', 'plan', 'deed', 'blueprint', 'building plan', 'recipe', 'scroll', 'tablet', 'dye'].some(tag => tags.has(tag));
-          default: return false;
+        function matches(category) { // Broad categories reuse the same normalized metadata without allocating extra tag sets.
+          if (category !== 'other' && def.cat === category) return true; // "Other" must never swallow items already covered by a more useful filter.
+          switch (category) {
+            case 'food': return def.isCookedFood === true || def.cat === 'crop' || def.cat === 'ingredient'
+              || (Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
+              || ['food', 'meal', 'drink', 'beverage', 'alcohol', 'ingredient', 'meat', 'egg', 'milk', 'fish', 'fruit', 'berry', 'vegetable', 'grain', 'honey', 'wine', 'sake', 'vodka', 'airag', 'nectar', 'cheese', 'butter', 'cream', 'jam', 'juice', 'bread', 'lard'].some(tag => tags.has(tag));
+            case 'fish': return tags.has('fish') || key.startsWith('fish_');
+            case 'ore': return tags.has('ore') || tags.has('metal bar');
+            case 'reagent': return tags.has('reagent'); // "Alchemy" alone also labels finished potions and recipes.
+            case 'livestock': return tags.has('livestock') || (def.cat === 'material' && /Baby$/.test(key));
+            case 'equipment': return matches('trinket') || matches('weapon') || matches('clothing') || matches('tool');
+            case 'weapon': return tags.has('weapon') || tags.has('ranged weapon');
+            case 'trinket': return tags.has('trinket');
+            case 'clothing': return tags.has('clothing');
+            case 'foodFarm': return matches('food') || matches('crop') || matches('seed') || matches('processed') || matches('fish') || matches('livestock');
+            case 'resources': return matches('material') || matches('ore') || matches('reagent') || matches('dye');
+            case 'misc': return matches('furniture') || matches('plans') || matches('other');
+            case 'tool': return ['instrument', 'weapon'].includes(def.cat) || tags.has('tool') || tags.has('weapon') || tags.has('instrument');
+            case 'plans': return ['blueprint', 'buildingPlan', 'scroll', 'tablet'].includes(def.cat)
+              || ['blueprint', 'plan', 'building plan', 'deed', 'recipe', 'scroll', 'tablet'].some(tag => tags.has(tag))
+              || /^(?:alchemy_recipe_|recipe_)/.test(key);
+            case 'dye': return tags.has('dye');
+            case 'other': return !matches('equipment') && !['seed', 'crop', 'material', 'furniture', 'processed', 'food', 'ingredient', 'tool', 'weapon', 'instrument', 'livestock', 'blueprint', 'buildingPlan', 'scroll', 'tablet', 'dye'].includes(def.cat)
+              && !def.isCookedFood && !(Array.isArray(def.cookingCategories) && def.cookingCategories.length > 0)
+              && !['food', 'fish', 'ore', 'metal bar', 'reagent', 'livestock', 'tool', 'weapon', 'instrument', 'plan', 'deed', 'blueprint', 'building plan', 'recipe', 'scroll', 'tablet', 'dye'].some(tag => tags.has(tag));
+            default: return false;
+          }
         }
+        return matches(cat);
       }
 
       function getInventoryStackKeys(cat = 'all') {
@@ -34172,7 +34185,7 @@
         getGearInventory: () => gearInventory,
         saveGearInventory,
         getPackClothing: () => packClothing,
-        setPackClothing: (arr) => { packClothing = arr; },
+        setPackClothing: (arr) => { packClothing = arr; if (window.__hobunjiGameStarted) window.PackRecent.observeClothing(packClothing); },
         saveMemberWorldData,
         showToast,
         rebuildToolMeshes,
@@ -34224,7 +34237,7 @@
         getGearInventory: () => gearInventory,
         saveGearInventory,
         getPackClothing: () => packClothing,
-        setPackClothing: (arr) => { packClothing = arr; },
+        setPackClothing: (arr) => { packClothing = arr; if (window.__hobunjiGameStarted) window.PackRecent.observeClothing(packClothing); },
         refreshPlayerAvatar,
         inventory,
         clampInventoryStack,
@@ -36137,7 +36150,8 @@
         window.FestivalSystem?.restore?.(playerData.festivals);
         window.NpcGifting?.restoreDiscoveredPrefs?.(playerData.npcDiscoveredGiftTraits);
         packClothing = [...(playerData.packClothing || [])];
-        window.PackRecent.restore(playerData.isNewWorld ? [] : playerData.packRecent, packClothing); // Existing saves without history start empty.
+        window.EquipmentPanel?.ensureUniquePackClothingUids?.(packClothing); // Normalize legacy identities before baselining history, not as new loot.
+        window.PackRecent.restore(playerData.isNewWorld ? [] : playerData.packRecent, packClothing, inventory); // Existing saves without history start empty.
         window.CookingSystem.restore(playerData.cookingState);
         window.FestivalSystem?.refreshSavedCandy?.(); // Existing sweets use the current potent recipe, preserving saved count and quality.
         window.Rootledoots?.restore?.(playerData.rootledootState);

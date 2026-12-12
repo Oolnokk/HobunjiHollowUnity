@@ -1003,7 +1003,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261212packNestedTabs2"></script>
+  <script src="js/equipment-panel.js?v=20261212packNestedAudit3"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1550,37 +1550,37 @@
 
         <!-- Two equal-width Pack filter bars; broad category selects its relevant subcategories. -->
         <div class="inv-cats inv-cats-broad" id="invPackBroadTabs" data-ctrl-tabs aria-label="Pack categories">
-          <button type="button" class="inv-cat-group active" data-pack-group="all" aria-label="All" title="All" aria-pressed="true">All</button>
-          <button type="button" class="inv-cat-group" data-pack-group="recent" aria-label="Recent" title="Recent" aria-pressed="false">Recent</button>
-          <button type="button" class="inv-cat-group" data-pack-group="equipment" aria-label="Equipment" title="Equipment" aria-pressed="false"><span class="pack-cat-full">Equipment</span><span class="pack-cat-short" aria-hidden="true">Equip.</span></button>
-          <button type="button" class="inv-cat-group" data-pack-group="foodFarm" aria-label="Food &amp; Farm" title="Food &amp; Farm" aria-pressed="false"><span class="pack-cat-full">Food &amp; Farm</span><span class="pack-cat-short" aria-hidden="true">Farm</span></button>
-          <button type="button" class="inv-cat-group" data-pack-group="resources" aria-label="Resources" title="Resources" aria-pressed="false"><span class="pack-cat-full">Resources</span><span class="pack-cat-short" aria-hidden="true">Res.</span></button>
-          <button type="button" class="inv-cat-group" data-pack-group="misc" aria-label="Other" title="Other" aria-pressed="false">Other</button>
+          <button type="button" class="inv-cat-group active" data-pack-group="all" aria-label="All" title="All" aria-pressed="true"><span class="pack-cat-full">All</span><span class="pack-cat-short" aria-hidden="true">All</span></button>
+          <button type="button" class="inv-cat-group" data-pack-group="recent" aria-label="Recent" title="Recent" aria-pressed="false"><span class="pack-cat-full">Recent</span><span class="pack-cat-short" aria-hidden="true">Rec</span></button>
+          <button type="button" class="inv-cat-group" data-pack-group="equipment" aria-label="Equipment" title="Equipment" aria-pressed="false"><span class="pack-cat-full">Equipment</span><span class="pack-cat-short" aria-hidden="true">Eqp</span></button>
+          <button type="button" class="inv-cat-group" data-pack-group="foodFarm" aria-label="Food &amp; Farm" title="Food &amp; Farm" aria-pressed="false"><span class="pack-cat-full">Food &amp; Farm</span><span class="pack-cat-short" aria-hidden="true">Frm</span></button>
+          <button type="button" class="inv-cat-group" data-pack-group="resources" aria-label="Resources" title="Resources" aria-pressed="false"><span class="pack-cat-full">Resources</span><span class="pack-cat-short" aria-hidden="true">Res</span></button>
+          <button type="button" class="inv-cat-group" data-pack-group="misc" aria-label="Other" title="Other" aria-pressed="false"><span class="pack-cat-full">Other</span><span class="pack-cat-short" aria-hidden="true">Oth</span></button>
         </div>
         <div class="inv-cats inv-cats-specific" id="invPackFilterTabs" data-ctrl-tabs aria-label="Pack subcategories">
           <button class="inv-cat active" data-cat="all" data-pack-parent="all" type="button" aria-label="All items" title="All items" aria-pressed="true"><span class="pack-cat-full">All items</span><span class="pack-cat-short" aria-hidden="true">All</span></button>
           <button class="inv-cat" data-cat="equipment" data-pack-parent="equipment" type="button" aria-label="All equipment" title="All equipment" aria-pressed="false" hidden><span class="pack-cat-full">All equipment</span><span class="pack-cat-short" aria-hidden="true">All</span></button>
-          <button class="inv-cat" data-cat="weapon" data-pack-parent="equipment" type="button" aria-label="Weapons" title="Weapons" aria-pressed="false" hidden><span class="pack-cat-full">Weapons</span><span class="pack-cat-short" aria-hidden="true">Wpn.</span></button>
-          <button class="inv-cat" data-cat="trinket" data-pack-parent="equipment" type="button" aria-label="Trinkets" title="Trinkets" aria-pressed="false" hidden><span class="pack-cat-full">Trinkets</span><span class="pack-cat-short" aria-hidden="true">Trink.</span></button>
-          <button class="inv-cat" data-cat="clothing" data-pack-parent="equipment" type="button" aria-label="Clothing" title="Clothing" aria-pressed="false" hidden><span class="pack-cat-full">Clothing</span><span class="pack-cat-short" aria-hidden="true">Cloth.</span></button>
-          <button class="inv-cat" data-cat="tool" data-pack-parent="equipment" type="button" aria-label="Tools" title="Tools" aria-pressed="false" hidden>Tools</button>
-          <button class="inv-cat" data-cat="recent" data-pack-parent="recent" type="button" aria-label="Recent items" title="Recent items" aria-pressed="false" hidden><span class="pack-cat-full">Recent items</span><span class="pack-cat-short" aria-hidden="true">Recent</span></button>
+          <button class="inv-cat" data-cat="weapon" data-pack-parent="equipment" type="button" aria-label="Weapons" title="Weapons" aria-pressed="false" hidden><span class="pack-cat-full">Weapons</span><span class="pack-cat-short" aria-hidden="true">Wpn</span></button>
+          <button class="inv-cat" data-cat="trinket" data-pack-parent="equipment" type="button" aria-label="Trinkets" title="Trinkets" aria-pressed="false" hidden><span class="pack-cat-full">Trinkets</span><span class="pack-cat-short" aria-hidden="true">Trk</span></button>
+          <button class="inv-cat" data-cat="clothing" data-pack-parent="equipment" type="button" aria-label="Clothing" title="Clothing" aria-pressed="false" hidden><span class="pack-cat-full">Clothing</span><span class="pack-cat-short" aria-hidden="true">Clth</span></button>
+          <button class="inv-cat" data-cat="tool" data-pack-parent="equipment" type="button" aria-label="Tools" title="Tools" aria-pressed="false" hidden><span class="pack-cat-full">Tools</span><span class="pack-cat-short" aria-hidden="true">Tool</span></button>
+          <button class="inv-cat" data-cat="recent" data-pack-parent="recent" type="button" aria-label="Recent items" title="Recent items" aria-pressed="false" hidden><span class="pack-cat-full">Recent items</span><span class="pack-cat-short" aria-hidden="true">Rec</span></button>
           <button class="inv-cat" data-cat="foodFarm" data-pack-parent="foodFarm" type="button" aria-label="All food &amp; farm" title="All food &amp; farm" aria-pressed="false" hidden><span class="pack-cat-full">All food &amp; farm</span><span class="pack-cat-short" aria-hidden="true">All</span></button>
-          <button class="inv-cat" data-cat="food" data-pack-parent="foodFarm" type="button" aria-label="Food" title="Food" aria-pressed="false" hidden>Food</button>
+          <button class="inv-cat" data-cat="food" data-pack-parent="foodFarm" type="button" aria-label="Food" title="Food" aria-pressed="false" hidden><span class="pack-cat-full">Food</span><span class="pack-cat-short" aria-hidden="true">Food</span></button>
           <button class="inv-cat" data-cat="crop" data-pack-parent="foodFarm" type="button" aria-label="Crops" title="Crops" aria-pressed="false" hidden><span class="pack-cat-full">Crops</span><span class="pack-cat-short" aria-hidden="true">Crop</span></button>
           <button class="inv-cat" data-cat="seed" data-pack-parent="foodFarm" type="button" aria-label="Seeds" title="Seeds" aria-pressed="false" hidden><span class="pack-cat-full">Seeds</span><span class="pack-cat-short" aria-hidden="true">Seed</span></button>
-          <button class="inv-cat" data-cat="processed" data-pack-parent="foodFarm" type="button" aria-label="Processed" title="Processed" aria-pressed="false" hidden><span class="pack-cat-full">Processed</span><span class="pack-cat-short" aria-hidden="true">Proc.</span></button>
-          <button class="inv-cat" data-cat="fish" data-pack-parent="foodFarm" type="button" aria-label="Fish" title="Fish" aria-pressed="false" hidden>Fish</button>
-          <button class="inv-cat" data-cat="livestock" data-pack-parent="foodFarm" type="button" aria-label="Animals" title="Animals" aria-pressed="false" hidden><span class="pack-cat-full">Animals</span><span class="pack-cat-short" aria-hidden="true">Anim.</span></button>
+          <button class="inv-cat" data-cat="processed" data-pack-parent="foodFarm" type="button" aria-label="Processed" title="Processed" aria-pressed="false" hidden><span class="pack-cat-full">Processed</span><span class="pack-cat-short" aria-hidden="true">Prc</span></button>
+          <button class="inv-cat" data-cat="fish" data-pack-parent="foodFarm" type="button" aria-label="Fish" title="Fish" aria-pressed="false" hidden><span class="pack-cat-full">Fish</span><span class="pack-cat-short" aria-hidden="true">Fish</span></button>
+          <button class="inv-cat" data-cat="livestock" data-pack-parent="foodFarm" type="button" aria-label="Animals" title="Animals" aria-pressed="false" hidden><span class="pack-cat-full">Animals</span><span class="pack-cat-short" aria-hidden="true">Ani</span></button>
           <button class="inv-cat" data-cat="resources" data-pack-parent="resources" type="button" aria-label="All resources" title="All resources" aria-pressed="false" hidden><span class="pack-cat-full">All resources</span><span class="pack-cat-short" aria-hidden="true">All</span></button>
-          <button class="inv-cat" data-cat="material" data-pack-parent="resources" type="button" aria-label="Materials" title="Materials" aria-pressed="false" hidden><span class="pack-cat-full">Materials</span><span class="pack-cat-short" aria-hidden="true">Mat.</span></button>
+          <button class="inv-cat" data-cat="material" data-pack-parent="resources" type="button" aria-label="Materials" title="Materials" aria-pressed="false" hidden><span class="pack-cat-full">Materials</span><span class="pack-cat-short" aria-hidden="true">Mat</span></button>
           <button class="inv-cat" data-cat="ore" data-pack-parent="resources" type="button" aria-label="Ores &amp; Bars" title="Ores &amp; Bars" aria-pressed="false" hidden><span class="pack-cat-full">Ores &amp; Bars</span><span class="pack-cat-short" aria-hidden="true">Ore</span></button>
-          <button class="inv-cat" data-cat="reagent" data-pack-parent="resources" type="button" aria-label="Reagents" title="Reagents" aria-pressed="false" hidden><span class="pack-cat-full">Reagents</span><span class="pack-cat-short" aria-hidden="true">Reag.</span></button>
-          <button class="inv-cat" data-cat="dye" data-pack-parent="resources" type="button" aria-label="Dyes" title="Dyes" aria-pressed="false" hidden>Dyes</button>
+          <button class="inv-cat" data-cat="reagent" data-pack-parent="resources" type="button" aria-label="Reagents" title="Reagents" aria-pressed="false" hidden><span class="pack-cat-full">Reagents</span><span class="pack-cat-short" aria-hidden="true">Rea</span></button>
+          <button class="inv-cat" data-cat="dye" data-pack-parent="resources" type="button" aria-label="Dyes" title="Dyes" aria-pressed="false" hidden><span class="pack-cat-full">Dyes</span><span class="pack-cat-short" aria-hidden="true">Dye</span></button>
           <button class="inv-cat" data-cat="misc" data-pack-parent="misc" type="button" aria-label="All other" title="All other" aria-pressed="false" hidden><span class="pack-cat-full">All other</span><span class="pack-cat-short" aria-hidden="true">All</span></button>
-          <button class="inv-cat" data-cat="furniture" data-pack-parent="misc" type="button" aria-label="Furniture" title="Furniture" aria-pressed="false" hidden><span class="pack-cat-full">Furniture</span><span class="pack-cat-short" aria-hidden="true">Furn.</span></button>
-          <button class="inv-cat" data-cat="plans" data-pack-parent="misc" type="button" aria-label="Plans &amp; Scrolls" title="Plans &amp; Scrolls" aria-pressed="false" hidden><span class="pack-cat-full">Plans &amp; Scrolls</span><span class="pack-cat-short" aria-hidden="true">Plans</span></button>
-          <button class="inv-cat" data-cat="other" data-pack-parent="misc" type="button" aria-label="Other" title="Other" aria-pressed="false" hidden>Other</button>
+          <button class="inv-cat" data-cat="furniture" data-pack-parent="misc" type="button" aria-label="Furniture" title="Furniture" aria-pressed="false" hidden><span class="pack-cat-full">Furniture</span><span class="pack-cat-short" aria-hidden="true">Fur</span></button>
+          <button class="inv-cat" data-cat="plans" data-pack-parent="misc" type="button" aria-label="Plans &amp; Scrolls" title="Plans &amp; Scrolls" aria-pressed="false" hidden><span class="pack-cat-full">Plans &amp; Scrolls</span><span class="pack-cat-short" aria-hidden="true">Pln</span></button>
+          <button class="inv-cat" data-cat="other" data-pack-parent="misc" type="button" aria-label="Other" title="Other" aria-pressed="false" hidden><span class="pack-cat-full">Other</span><span class="pack-cat-short" aria-hidden="true">Oth</span></button>
         </div>
         <!-- Pack search remains alongside the two original-width bars. -->
         <input type="search" class="inv-search" id="invSearch" placeholder="🔍 Search pack" aria-label="Search pack" autocomplete="off" spellcheck="false">
@@ -3262,14 +3262,14 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261212packNestedTabs2"></script>
+  <script src="game.js?v=20261212packNestedAudit3"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
   <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261212packNestedTabs2"></script>
+  <script src="js/controller-ui-nav.js?v=20261212packNestedAudit3"></script>
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261014h3e0bf66"></script>
   <script>

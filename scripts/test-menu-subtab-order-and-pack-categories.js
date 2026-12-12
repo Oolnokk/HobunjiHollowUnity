@@ -52,7 +52,7 @@ for (const [category, key, expected] of [
   ['material', 'fish', true], ['seed', 'seeds', true], ['livestock', 'crate', true],
   ['tool', 'pick', true], ['tool', 'lyre', true], ['plans', 'scroll', true],
   ['equipment', 'trinket', true], ['equipment', 'rangedWeapon', true], ['equipment', 'meleeWeapon', true], ['equipment', 'log', false],
-  ['equipment', 'pick', true], ['weapon', 'pick', false], ['weapon', 'rangedWeapon', true], ['trinket', 'trinket', true],
+  ['equipment', 'pick', true], ['weapon', 'pick', false], ['weapon', 'rangedWeapon', true], ['trinket', 'trinket', true], ['other', 'trinket', false], ['misc', 'trinket', false],
   ['foodFarm', 'seeds', true], ['foodFarm', 'fish', true], ['resources', 'bronzeBar', true], ['resources', 'log', true], ['misc', 'deed', true],
   ['plans', 'deed', true], ['dye', 'dye', true], ['other', 'unknown', true],
   ['other', 'log', false], ['clothing', 'fish', false],

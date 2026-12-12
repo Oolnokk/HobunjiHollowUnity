@@ -14,7 +14,7 @@ function parseButtons(pattern,group) {
     const classes = new Set(active ? ['active'] : []);
     return {dataset:group?{packGroup:match[1]}:{cat:match[1],packParent:match[2]},
       hidden:/\shidden(?:\s|>)/.test(attrs), attrs:{}, classList:{toggle(name,value){if(value)classes.add(name);else classes.delete(name);},contains:name=>classes.has(name)},
-      setAttribute(key,value){this.attrs[key]=value;}, addEventListener(_,callback){this.click=callback;}};
+      getAttribute(key){return this.attrs[key] ?? null;}, setAttribute(key,value){this.attrs[key]=value;}, addEventListener(_,callback){this.click=callback;}};
   });
 }
 const groups=parseButtons(/<button[^>]*data-pack-group="([^"]+)"[^>]*>/g,true);
@@ -28,6 +28,9 @@ assert.deepEqual(visible(),['all'],'Initial All view shows only its matching sub
 choose('equipment');
 assert.deepEqual(visible(),['equipment','weapon','trinket','clothing','tool']);
 assert.equal(selections.at(-1),'equipment');
+const beforeRepeat=selections.length;
+choose('equipment');
+assert.equal(selections.length,beforeRepeat,'Reselecting active aggregate avoids rebuilding the grid');
 filter('trinket').click();
 assert.equal(selections.at(-1),'trinket');
 assert.equal(filter('trinket').attrs['aria-pressed'],'true');

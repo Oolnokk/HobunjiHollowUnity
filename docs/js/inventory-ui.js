@@ -81,6 +81,9 @@
         #mpInventory .pack-cat-full { display:none; }
         #mpInventory .pack-cat-short { display:inline; }
       }
+      @container (max-width:400px) {
+        #menuPanel #mpInventory.inv-mode-pack .inv-cats :is(.inv-cat,.inv-cat-group) { padding:0; letter-spacing:-.15px; }
+      }
       #menuPanel #mpInventory.inv-mode-pack #invSearch { left:calc(27 * var(--inv-col)); top:var(--pack-cat-top); width:calc(9 * var(--inv-col)); height:calc(2 * var(--pack-cat-row) + var(--pack-cat-gap)); }
       #menuPanel #mpInventory.inv-mode-pack #invGridArea,
       #menuPanel #mpInventory.inv-mode-pack #invPgScroll { top:var(--pack-cat-bottom); bottom:0; height:auto; max-height:none; }
@@ -1163,7 +1166,7 @@
       latestChange: 'Two original-width Pack filter bars; broad group controls visible subcategories.',
       categoryScroll: (() => {
         const rows = [...document.querySelectorAll('#mpInventory .inv-cats')]; // Explicit diagnostics only; verify both bars and active filters.
-        return rows.map(strip => ({ id: strip.id, left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length, active: strip.querySelector('.active')?.dataset || null }));
+        return rows.map(strip => ({ id: strip.id, left: Math.round(strip.scrollLeft), max: Math.max(0, strip.scrollWidth - strip.clientWidth), totalTabs: strip.children.length, visibleTabs: [...strip.children].filter(tab => tab.getClientRects().length).length, clippedLabels: [...strip.children].filter(tab => tab.getClientRects().length && (tab.scrollWidth > tab.clientWidth + 1 || tab.scrollHeight > tab.clientHeight + 1)).map(tab => tab.getAttribute('aria-label')), active: strip.querySelector('.active')?.dataset || null }));
       })(),
       selectedToolMasteryBar: masteryPanel && !masteryPanel.hidden ? masteryPanel.dataset.toolKey || true : false,
       masteryDataAccess: {

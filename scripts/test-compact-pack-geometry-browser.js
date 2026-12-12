@@ -71,7 +71,7 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         const rect = node => { const r=node.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}; };
         const categories = [...document.querySelectorAll('.inv-cats')]; // Both actual filter rows.
         return {categoryRows:categories.map(row => ({rect:rect(row),scrollWidth:row.scrollWidth,clientWidth:row.clientWidth,
-          tabs:[...row.children].filter(tab=>!tab.hidden).map(rect)})), search:rect(document.querySelector('#invSearch')),
+          tabs:[...row.children].filter(tab=>!tab.hidden).map(tab=>({...rect(tab),label:tab.getAttribute('aria-label'),clipped:tab.scrollWidth>tab.clientWidth+1 || tab.scrollHeight>tab.clientHeight+1}))})), search:rect(document.querySelector('#invSearch')),
           menu:rect(document.querySelector('#menuPanel')), backdrop:rect(document.querySelector('#menuBackdrop')),
           pane:rect(document.querySelector('#mpInventory')), info:rect(document.querySelector('#invInfo')), area:rect(area),
           columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
@@ -92,7 +92,10 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         close(broad.rect.width,v.pane.width*26/54,'Original category width is preserved');
         for (const row of v.categoryRows) {
           assert(row.scrollWidth <= row.clientWidth + 1,'Neither bar scrolls horizontally');
-          for (const tab of row.tabs) assert(tab.width > 0 && tab.height > 0 && tab.left >= row.rect.left - 1 && tab.right <= row.rect.right + 1 && tab.bottom <= row.rect.bottom + 1,'Every visible tab fits its row');
+          for (const tab of row.tabs) {
+            assert(tab.width > 0 && tab.height > 0 && tab.left >= row.rect.left - 1 && tab.right <= row.rect.right + 1 && tab.bottom <= row.rect.bottom + 1,'Every visible tab fits its row');
+            assert(!tab.clipped,'Visible category text fits: '+tab.label);
+          }
         }
         assert(broad.rect.bottom <= specific.rect.top+1 && specific.rect.bottom <= v.area.top+1,'The two rows and item grid do not overlap');
         assert(broad.rect.right <= v.search.left+1 && specific.rect.right <= v.search.left+1 && v.search.bottom <= v.area.top+1,'Search stays alongside the bars');

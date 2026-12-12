@@ -954,7 +954,7 @@
     const group = packFilterGroup || findTabGroup(panel);
     if (!group) return;
     const items = Array.from(group.children).filter(el => !el.hidden && (isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el))));
-    if (!items.length) return;
+    if (!items.length || (packFilterGroup && items.length === 1)) return;
     let idx = items.findIndex(el => el === currentTarget || el.classList.contains('active'));
     if (idx < 0) idx = 0;
     const next = items[(idx + delta + items.length) % items.length];

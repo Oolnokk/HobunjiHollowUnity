@@ -221,7 +221,7 @@
     inventoryUiLoadStarted = true;
     // Versioned source is loaded here so Pack presentation can be decoupled without editing game.js or index.html.
     const script = document.createElement('script');
-    script.src = 'js/inventory-ui.js?v=20261212packNestedTabs2';
+    script.src = 'js/inventory-ui.js?v=20261212packNestedAudit3';
     script.async = false;
     script.onload = () => window.InventoryUI?.init?.(inventoryUiDeps());
     script.onerror = () => {
@@ -1938,6 +1938,7 @@
     grantPackClothing, // Quest clothing uses the canonical Pack-to-Gear lifecycle.
     beginFiveBlossomCrowning, awardFiveBlossomCrown, finishFiveBlossomCrowning, ownsFiveBlossomCrown, FIVE_BLOSSOM_CROWN_ART, FIVE_BLOSSOM_CROWN_ID,
     transferPackClothingToNpcWardrobe,
+    ensureUniquePackClothingUids, // Save hydration uses the existing migration before Recent records the baseline.
     getPackClothingRevision: () => packClothingRevision,
     closeClothingNests, // The visible Pack filter closes any expanded path that becomes hidden.
     buildPackClothingNests: filter => {
