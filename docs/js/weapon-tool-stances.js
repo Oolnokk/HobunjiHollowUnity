@@ -105,7 +105,10 @@
       }
       Object.assign(idleStances[key], normalized);
       idleStances[key].worldUpright = typeof authored?.worldUpright === 'boolean' ? authored.worldUpright : !!baseline?.worldUpright; // Preserve authored world-space rotation metadata lost by numeric pose normalization.
-      if (key === 'heavyWeapon') idleStances[key].shoulderRested = (authored?.shoulderRested ?? baseline?.shoulderRested) === true;
+      if (key === 'heavyWeapon') {
+        idleStances[key].shoulderRested = (authored?.shoulderRested ?? baseline?.shoulderRested) === true;
+        idleStances[key].shoulderLeadDeg = SAP.shoulderLeadDeg(authored?.shoulderLeadDeg ?? baseline?.shoulderLeadDeg);
+      }
       if (key === 'torchHold') {
         const scale = Number(authored?.scale ?? baseline?.scale ?? 1); // Used by the holder matrix hook to match the current authored neutral size.
         idleStances[key].scale = Number.isFinite(scale) && scale > 0 ? scale : 1;
