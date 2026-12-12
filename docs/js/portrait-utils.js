@@ -1214,8 +1214,9 @@ function _drawPortraitLayerTriangle(ctx, img, imgX, imgY, imgW, imgH, s0, s1, s2
  * The outer ctx.save() / ctx.filter setup is the caller's responsibility so that
  * CSS filters compose correctly with existing canvas state.
  */
-function _drawPortraitLayerWarped(ctx, img, layerX, layerY, layerW, layerH, neutralPts, deformedPts, gridCols, gridRows) {
-  const toCanvas = (pt) => [layerX + pt[0] * layerW, layerY + pt[1] * layerH];
+function _drawPortraitLayerWarped(ctx, img, layerX, layerY, layerW, layerH, neutralPts, deformedPts, gridCols, gridRows, rearMirrored = false) {
+  // Reflect both source and destination triangles, including their diagonal, in rear canvas space.
+  const toCanvas = (pt) => [layerX + (rearMirrored ? 1 - pt[0] : pt[0]) * layerW, layerY + pt[1] * layerH];
   for (let r = 0; r < gridRows - 1; r++) {
     for (let c = 0; c < gridCols - 1; c++) {
       const i00 = r * gridCols + c,      i10 = r * gridCols + c + 1;
@@ -1294,7 +1295,7 @@ function drawPortraitLayerWarped(ctx, img, xform, tint, breathingComposer, speci
 
   ctx.save();
   ctx.filter = 'none';
-  _drawPortraitLayerWarped(ctx, drawImg, layerX, layerY, w, h, neutralPts, finalPts, gridCols, gridRows);
+  _drawPortraitLayerWarped(ctx, drawImg, layerX, layerY, w, h, neutralPts, finalPts, gridCols, gridRows, xform.rearMirrored === true);
   ctx.restore();
 }
 
@@ -1582,7 +1583,7 @@ function _getBehindLayerUrl(layer, group, gender) {
 // explicit ax/ay/sx/sy fields with xformPreset cleared, or it's ignored.
 function _behindPortraitXform(xform) {
   // Reflect the complete horizontal transform into rear-view canvas coordinates.
-  return { ...xform, ay: -xform.ay, sx: -xform.sx };
+  return { ...xform, ay: -xform.ay, sx: -xform.sx, rearMirrored: true };
 }
 
 function _behindFlippedLayer(layer) {
@@ -2035,7 +2036,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // doesn't set this and blinks normally.
   const isBlinkFrame = !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
   const resolveXform = (layer) => layer.frame
-    ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame } // Padded PNG: see _portraitLayerDrawRect.
+    ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame, rearMirrored: layer.rearMirrored === true } // Padded PNG: see _portraitLayerDrawRect.
     : layer.xformPreset
     ? getPortraitXformPreset(layer.xformPreset)
     : {
@@ -2043,6 +2044,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       ay: layer?.ay ?? 0,
       sx: layer?.sx ?? 1,
       sy: layer?.sy ?? 1,
+      rearMirrored: layer?.rearMirrored === true, // Reflect rear static/breathing warp in the same frame as the art.
     };
 
   // Pre-compute emote overlay deformation for this portrait (null when no emote is active).
@@ -2063,7 +2065,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       let drawImg = tintResolver(img, sourceKey, tint);
       if (sx < 0) drawImg = _getFlippedImage(drawImg);
       destination.filter = 'none';
-      _drawPortraitLayerWarped(destination, drawImg, rx, ry, w, h, emoteNeutralPts, emoteDeformedPts, 4, 6);
+      _drawPortraitLayerWarped(destination, drawImg, rx, ry, w, h, emoteNeutralPts, emoteDeformedPts, 4, 6, xform.rearMirrored === true);
       destination.restore();
     } else if (opacity < 1) {
       destination.save();
