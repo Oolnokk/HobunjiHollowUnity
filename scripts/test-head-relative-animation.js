@@ -269,20 +269,20 @@ console.log('head-relative animation anchors and reused samples PASS');
 
 
 
- // Shoulder-rest is a one-sided 3D head-plane limit, not a collision solver.
+
+ // Shoulder-rest uses world yaw and local shaft roll around an anatomical pivot.
  {
    const rad=n=>n*Math.PI/180;
    const near=(a,b,message)=>assert(Math.abs(a-b)<1e-7,message+' ('+a+' vs '+b+')');
-   const clearance=dot=>attach.shoulderPlaneClearance(dot);
-   for(let c=-90;c<=90;c+=3)for(const lead of [0,5,15,30]){
-     const dot=-Math.sin(rad(c)),correction=attach.shoulderAngularCorrection(dot,rad(lead));
-     near(clearance(dot)+correction,rad(Math.max(c,lead)),'exact angular clearance or unchanged rest');
-     assert(correction>=0,'never pulls a clear weapon toward the head');
+   assert.equal(attach.shoulderPivotPercent(undefined),100,'legacy Heavy stance rests on right shoulder');
+   assert.equal(attach.shoulderPivotPercent(-5),0,'pivot clamps to left endpoint');
+   assert.equal(attach.shoulderPivotPercent(125),100,'pivot clamps to right endpoint');
+   for(const side of [-1,1])for(let bearing=-85;bearing<=85;bearing+=5){
+     const b=rad(bearing),lead=rad(5);
+     const angle=attach.shoulderYawCorrection(Math.sin(b),Math.cos(b),0,1,lead,side);
+     near(b+angle,side*(Math.PI/2+lead),'world yaw reaches the same outward boundary without switching sides');
    }
-   assert.equal(attach.shoulderLeadDeg(undefined),5,'legacy stance gets a small lead');
-   assert.equal(attach.shoulderLeadDeg(0),0,'zero lead retains the exact parallel boundary');
-   assert.equal(attach.shoulderLeadDeg(-10),0,'negative lead cannot delay correction past parallel');
-   assert.equal(attach.shoulderLeadDeg(90),30,'lead is bounded');
+   assert.equal(attach.shoulderYawCorrection(0,-1,0,1,rad(5),1),0,'clear haft is not pulled toward head');
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
    V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
@@ -290,65 +290,74 @@ console.log('head-relative animation anchors and reused samples PASS');
    V3.prototype.normalize=function(){return this.multiplyScalar(1/(this.length()||1));};
    V3.prototype.negate=function(){return this.multiplyScalar(-1);};
    V3.prototype.dot=function(v){return this.x*v.x+this.y*v.y+this.z*v.z;};
-   V3.prototype.crossVectors=function(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);};
    Q4.prototype.clone=function(){return new Q4().copy(this);};
    Q4.prototype.identity=function(){return this.set(0,0,0,1);};
    Q4.prototype.setFromAxisAngle=function(a,t){const k=Math.sin(t/2);return this.set(a.x*k,a.y*k,a.z*k,Math.cos(t/2));};
    const T=THREE,q=(x,y=0,z=0)=>new Q4().setFromEuler({x:rad(x),y:rad(y),z:rad(z)});
-   const bodyRotation=q(0,35),parentRotation=q(0,-20);
-   const body={getWorldQuaternion(out){return out.copy(bodyRotation);}};
-   const root={getWorldQuaternion(out){return out.copy(parentRotation);}};
-   const neckParent=q(8,12,4);
+   const bodyRotation=q(0,35),parentRotation=q(12,-20,7);
+   const bodyOrigin=new V3(5,1,-3),parentOrigin=new V3(-2,3,4);
+   const transform=(rotation,origin)=>({
+     getWorldQuaternion(out){return out.copy(rotation);},
+     localToWorld(p){return p.applyQuaternion(rotation).add(origin);},
+     worldToLocal(p){return p.sub(origin).applyQuaternion(rotation.clone().invert());}
+   });
+   const body=transform(bodyRotation,bodyOrigin),root=transform(parentRotation,parentOrigin);
+   const neckParent=q(0,12,0);
    const neck={quaternion:q(0),getWorldQuaternion(out){return out.copy(bodyRotation).multiply(neckParent).multiply(this.quaternion);}};
-   const avatar={userData:{neckRig:{neckJoint:neck}}};
+   let reads=0;
+   const rig={parent:body,shoulderPositionLocal(side,out){reads++;return out.set(side==='left'?-.2:.2,.8,.04);}};
+   const avatar={userData:{neckRig:{neckJoint:neck},proceduralHandRig:rig}};
    const holder={parent:root,position:new V3(1,2,3),quaternion:new Q4(),scale:new V3(1.4,1.4,1.4)};
    const plane={quaternion:q(-90),rotation:{z:0}};
    const mesh={userData:{toolPlane:plane},scale:new V3(1,1,1),quaternion:new Q4()};
-   const pose={shoulderRested:true,shoulderLeadDeg:5},grip=new V3(.02,.04,.25);
+   const pose={shoulderRested:true,shoulderLeadDeg:5,shoulderPivotPercent:75};
    const restQ=q(-23,104,89); // Actual authored Heavy Neutral rotation.
    const reset=()=>{holder.position.set(1,2,3);holder.quaternion.copy(parentRotation.clone().invert()).multiply(bodyRotation).multiply(restQ);};
-   const rawShaft=()=>new V3(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale).applyQuaternion(mesh.quaternion).multiply(holder.scale)
+   const worldShaft=()=>new V3(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale).applyQuaternion(mesh.quaternion).multiply(holder.scale)
      .applyQuaternion(holder.quaternion).applyQuaternion(parentRotation).normalize();
-   const bodyUp=new V3(0,1,0).applyQuaternion(bodyRotation);
-   const headNormal=()=>new V3(0,0,1).applyQuaternion(neck.getWorldQuaternion(new Q4())).normalize();
-   const gripPosition=()=>grip.clone().multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
-   let corrections=0,unchanged=0,yawOnly=0;
-   for(const yaw of [-90,-60,-30,0,30,60,90])for(const head of [-45,-20,0,20,45]){
-     reset();neck.quaternion.copy(q(-head,yaw));
-     const original=rawShaft(),sign=original.dot(bodyUp)<0?-1:1;
-     const n=headNormal(),c=clearance(original.multiplyScalar(sign).dot(n));
-     const p=gripPosition(),before=holder.quaternion.clone();
-     const applied=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-     const final=rawShaft().multiplyScalar(sign),expected=Math.max(c,rad(5));
-     near(clearance(final.dot(n)),expected,'actual rendered shaft meets the fully rotated head plane');
-     assert(gripPosition().sub(p).length()<1e-9,'main-hand grip stays fixed');
-     assert.equal(applied,c<rad(5)-1e-7,'correction only when authored clearance is insufficient');
-     if(!applied){unchanged++;near(holder.quaternion.angleTo(before),0,'clear pose is untouched');}
-     else {corrections++;if(head===0&&yaw!==0)yawOnly++;}
+   const worldNormal=()=>new V3(0,0,1).applyQuaternion(neck.getWorldQuaternion(new Q4())).normalize();
+   const worldHolder=()=>root.localToWorld(holder.position.clone());
+   const worldOrientation=()=>parentRotation.clone().multiply(holder.quaternion);
+   const pivotWorld=t=>body.localToWorld(new V3(-.2+.4*t,.8,.04));
+   for(const p of [0,25,50,75,100]){
+     const local=new V3();assert(attach.resolveShoulderPivot(avatar,root,p,new V3(),new V3(),local),'existing shoulder resolver works');
+     assert(root.localToWorld(local).sub(pivotWorld(p/100)).length()<1e-9,'percent interpolates both shoulders in their actual transformed frame');
    }
-   assert(corrections>0&&unchanged>0&&yawOnly>0,'actual Heavy pose exercises both yaw-only correction and clear directions');
-   // Independent pure pitch and yaw with known geometry and exact threshold.
-   neckParent.identity();bodyRotation.identity();parentRotation.identity();
-   restQ.copy(q(-20,0,0)).multiply(q(90)); // Shaft leans 20 degrees back.
-   for(const [head,lead,expected] of [[10,5,0],[15,5,0],[18,5,3],[25,0,5],[25,5,10],[35,10,25]]){
-     reset();neck.quaternion.copy(q(-head));pose.shoulderLeadDeg=lead;
-     attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-     near(attach.shoulderRestSnapshot().angleDeg,expected,'pitch starts correcting at the chosen angular lead');
+   let corrections=0,rolls=0,unchanged=0;
+   for(const yaw of [-90,-60,-30,0,30,60,90])for(const pitch of [-45,-20,0,20,45]){
+     reset();neck.quaternion.copy(q(-pitch,yaw));
+     const beforeQ=worldOrientation(),beforeP=worldHolder(),beforeS=worldShaft(),sign=beforeS.y<0?-1:1;
+     const normal=worldNormal(),pivot=pivotWorld(.75),distance=beforeP.clone().sub(pivot).length(),oldReads=reads;
+     const applied=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
+     const debug=attach.shoulderRestSnapshot(),after=worldShaft();
+     const yawQ=new Q4().setFromAxisAngle(new V3(0,1,0),rad(debug.yawDeg));
+     const afterYaw=beforeS.clone().applyQuaternion(yawQ);
+     assert(after.sub(afterYaw).length()<1e-7,'local roll preserves the true shaft axis and yaw is world vertical');
+     if(!applied){
+       unchanged++;
+       assert(worldHolder().sub(beforeP).length()<1e-9,'clear pose keeps position');
+       near(worldOrientation().angleTo(beforeQ),0,'clear pose keeps orientation');
+       assert.equal(reads,oldReads,'clear poses do not resolve anatomical targets');
+       continue;
+     }
+     corrections++;
+     if(Math.abs(debug.rollDeg)>1e-6)rolls++;
+     assert.equal(reads,oldReads+2,'exactly two existing shoulder queries per correction');
+     const rollQ=new Q4().setFromAxisAngle(afterYaw.clone().multiplyScalar(sign),rad(debug.rollDeg));
+     const expected=beforeP.clone().sub(pivot).applyQuaternion(yawQ).applyQuaternion(rollQ).add(pivot);
+     assert(worldHolder().sub(expected).length()<1e-7,'world yaw and local roll share the exact selected shoulder origin');
+     near(worldHolder().sub(pivot).length(),distance,'no translation independent of rotation');
+     const expectedQ=rollQ.clone().multiply(yawQ).multiply(beforeQ);
+     near(worldOrientation().angleTo(expectedQ),0,'orientation is world yaw followed by actual local haft roll');
+     const h=Math.hypot(afterYaw.x,afterYaw.z)*Math.hypot(normal.x,normal.z);
+     if(h>1e-7&&Math.abs(debug.yawDeg)>1e-7)near((afterYaw.x*normal.x+afterYaw.z*normal.z)*sign/h,-Math.sin(rad(5)),'world yaw reaches lead boundary');
    }
-   restQ.copy(q(0,0,35)).multiply(q(90)); // Shaft leans laterally.
-   pose.shoulderLeadDeg=0;
-   reset();neck.quaternion.copy(q(0,-45));
-   const toward=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-   reset();neck.quaternion.copy(q(0,45));
-   const away=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-   assert(toward&&!away,'yaw toward the haft rotates it; yaw away leaves it alone');
-   // A reversed plane end preserves the line and the same signed clearance.
-   reset();neck.quaternion.copy(q(0,-45));
-   attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-   const originalAngle=attach.shoulderRestSnapshot().angleDeg;
-   reset();mesh.scale.x=-1;plane.quaternion.copy(q(-90,0,180));plane.rotation.z=Math.PI;
-   attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,grip);
-   near(attach.shoulderRestSnapshot().angleDeg,originalAngle,'end reversal and mirror do not invert the constraint');
-   assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false},0,grip),false,'toggle off bypasses the limit');
+   assert(corrections>0&&rolls>0&&unchanged>0,'actual Heavy pose tests yaw, pitch-driven roll and unchanged poses');
+   // A missing anatomical rig must not silently fall back to the old grip pivot.
+   reset();neck.quaternion.copy(q(-45,90));delete avatar.userData.proceduralHandRig;
+   const original=worldHolder();assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,pose),false,'missing shoulders safely skip correction');
+   assert(worldHolder().sub(original).length()<1e-9,'missing shoulders leave the authored pose untouched');
+   avatar.userData.proceduralHandRig=rig;
+   assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false}),false,'toggle off bypasses correction');
  }
- console.log('shoulder-rested full head-plane limit PASS');
+ console.log('shoulder-rested anatomical pivot, world yaw and local roll PASS');
