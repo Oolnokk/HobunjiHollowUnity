@@ -246,7 +246,7 @@
       const pose = currentPose();
       if (selectedKey === 'dualWieldOffhand') pose.bodyYaw = workingConfig.stances.dualWieldMain.bodyYaw;
       uprightCheckbox.checked = pose.worldUpright === true;
-      $('idle_shoulderRestedRow').hidden = selectedKey !== 'heavyWeapon';
+      $('idle_shoulderRestedRow').style.display = selectedKey === 'heavyWeapon' ? '' : 'none';
       shoulderCheckbox.checked = pose.shoulderRested === true;
       for (const field of FIELD_DEFS) {
         const value = numberOr(pose[field.key]);
