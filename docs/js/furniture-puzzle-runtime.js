@@ -498,11 +498,11 @@
     return activate(mapId, activatorId, !node?.userData?.puzzleActive);
   }
 
-  function setMechanism(mapId, mechanismId, active) {
+  function setMechanism(mapId, mechanismId, active, durationSeconds = null) {
     const mechanism = maps.get(String(mapId))?.nodes.get(String(mechanismId));
     if (mechanism?.userData?.furniturePuzzle?.role !== 'mechanism') return false;
     mechanism.userData.puzzleActive = !!active;
-    animate(mechanism, active ? 1 : 0);
+    animate(mechanism, active ? 1 : 0, durationSeconds);
     return true;
   }
 
