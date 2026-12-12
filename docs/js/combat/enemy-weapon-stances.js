@@ -236,7 +236,9 @@
           !entity._banditFlaskActionActive && !entity.prone && window.THREE) {
         const holder = entity._banditToolHolder, avatar = entity.avatarRef?.group;
         const mesh = holder?.children?.[0];
-        if (holder?.visible && window.SharedAttackPose.applyShoulderRest?.(window.THREE,holder,mesh,avatar,avatar,shoulderPose)) holder.updateMatrixWorld?.(true);
+        const profile=entity.avatarRef?.profile; // Match the enemy's own species-specific primary grip.
+        const grip=window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(entity.def?.weaponKey,'melee',{speciesId:profile?.speciesId||profile?.species,gender:profile?.gender});
+        if (holder?.visible && window.SharedAttackPose.applyShoulderRest?.(window.THREE,holder,mesh,avatar,avatar,shoulderPose,0,grip)) holder.updateMatrixWorld?.(true);
       }
 
       const debug = entity._enemyWeaponStanceDebug || (entity._enemyWeaponStanceDebug = {}); // Mobile/headless-readable state; one object per entity, updated in place.
