@@ -273,7 +273,7 @@ console.log('head-relative animation anchors and reused samples PASS');
      makeEmpty(){this.min.set(Infinity,Infinity,Infinity);this.max.set(-Infinity,-Infinity,-Infinity);}
      expandByPoint(p){for(const k of ['x','y','z']){this.min[k]=Math.min(this.min[k],p[k]);this.max[k]=Math.max(this.max[k],p[k]);}}
    }
-   V3.prototype.applyMatrix4=function(){return this;}; // This fixture's neck parent is the identity body frame.
+   V3.prototype.applyMatrix4=function(matrix){if(!matrix.direction)return this;const {x,z}=matrix.direction;return this.set(this.x*x+this.z*z,this.y,-this.x*z+this.z*x);}; // Identity or a real horizontal escape-frame projection.
    const T={...THREE,Box3:Bounds};
    const corners=[]; // Thin head proxy extends forward from its neck pivot.
    for(const x of [-.06,.06])for(const y of [.25,.55])for(const z of [.25,.45])corners.push(new V3(x,y,z));
@@ -290,6 +290,22 @@ console.log('head-relative animation anchors and reused samples PASS');
    assert(Math.abs(sample(180)-sample(-180))<1e-8,'yaw wraps continuously');
    assert(Math.abs(sample(90)-attach.sampleShoulderGrid(mirrored,-Math.PI/2,0))<1e-7,'opposite shoulder is symmetric');
    for(let y=-90;y<=90;y+=5)for(let x=-180;x<=180;x+=5)assert(Number.isFinite(sample(x,y))&&sample(x,y)>=0,'every lookup is finite and unilateral');
+   // A shoulder-rested blade behind the head needs rearward, not lateral, clearance.
+   const backBlade=[new V3(-.17,.12,-.23),new V3(.17,.12,-.23),new V3(.17,.7,-.23),new V3(-.17,.7,-.23)];
+   const backHead=[];for(const x of [-.12,.12])for(const y of [.15,.5])for(const z of [-.04,.04])backHead.push(new V3(x,y,z));
+   const direction=attach.shoulderEscapeDirection([backBlade],new V3(0,.325,0),.25,-1);
+   assert(Math.abs(direction.x)<1e-8 && direction.z<-.999,'rear blade chooses a rearward escape direction');
+   const transform={direction};
+   const backGrid=attach.bakeShoulderGrid(T,backHead,transform,new V3(),[backBlade.map(p=>new V3().copy(p).applyMatrix4(transform))],1,.01);
+   const backSample=pitch=>attach.sampleShoulderGrid(backGrid,0,pitch*Math.PI/180);
+   assert(backSample(-30)>.025,'backward pitch moves the rear weapon at the preview test amplitude');
+   assert.equal(backSample(30),0,'opposite pitch leaves the shoulder-rested weapon at rest');
+   assert.equal(backSample(0),0,'clear neutral is not displaced');
+   const sideDirection=attach.shoulderEscapeDirection([right],new V3(0,.4,0),.25,1);
+   assert(sideDirection.x>.999 && Math.abs(sideDirection.z)<1e-8,'side blade still moves laterally');
+   const diagonal=backBlade.map(p=>new V3(p.x-.32,p.y,p.z));
+   const diagonalDirection=attach.shoulderEscapeDirection([diagonal],new V3(0,.325,0),.25,-1);
+   assert(diagonalDirection.x<0&&diagonalDirection.z<0,'diagonal shoulder placement escapes both sideways and backward');
    const before=grid.slice();for(let i=0;i<1000;i++)sample(i*.31,15);
    assert.deepEqual(grid,before,'live sampling never changes or rebuilds the table');
  }
