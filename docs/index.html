@@ -4,8 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Tropical Wet/Dry Trench Farm</title>
-  <!-- Apply confirmed settings resets before any preference owner reads storage. -->
-  <script src="js/all-settings-reset.js?v=20261212resetAll1"></script>
   <!-- First paint is independent of game scripts and assets; the authored font swaps in asynchronously. -->
   <style>
     /* Same face as style.css, declared early so cold startup can use the authored lettering. */
@@ -152,6 +150,13 @@
   <link rel="preload" as="script" href="js/title-realtime-sky.js?v=20260921preworldsky2">
   <link rel="stylesheet" href="utility-spyglass.css?v=20261103spyglassControls1" />
   <link rel="stylesheet" href="world-town-progress.css?v=20261111worldProgress1" />
+  <!-- Must load before any save/localStorage writer: evicts browser recovery-checkpoint mirrors when the quota is full. -->
+  <script src="js/storage-quota-guard.js?v=20261209recoveryIdbAudit2"></script>
+  <!-- Quota guard installs first; it does not access saved values. The preview now intercepts
+       Storage and IndexedDB before any actual game or save writer is loaded. -->
+  <script src="js/precreator-arena.js?v=20261202consolidationStep2b"></script>
+  <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
+  <script src="js/all-settings-reset.js?v=20261212resetAllAudit2"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
        WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
@@ -173,11 +178,6 @@
        injected long before game.js. Keep this near the top: livestock
        genotype persistence and Porakaneki faction hooks can request it while
        the document parser is still loading the main module list. -->
-  <!-- Must load before any save/localStorage writer: evicts browser recovery-checkpoint mirrors when the quota is full. -->
-  <script src="js/storage-quota-guard.js?v=20261209recoveryIdbAudit2"></script>
-  <!-- Quota guard installs first; it does not access saved values. The preview now intercepts
-       Storage and IndexedDB before any actual game or save writer is loaded. -->
-  <script src="js/precreator-arena.js?v=20261202consolidationStep2b"></script>
   <!-- Visual core, right after the quota guard / storage preview and before anything that renders or tags layers:
        the named THREE.Layers registry, and the single render-hook registry that owns the
        prototype render() base every presentation hook runs through.

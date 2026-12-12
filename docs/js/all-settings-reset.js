@@ -20,7 +20,7 @@
     'hobunjiRenderOptimizations', 'hobunjiPainterlyPostprocessMode',
     'hobunjiGeometryDetailTier.v1', 'hobunjiGeometryQualityProfiles.v1',
     'hobunjiGlobalGeometryOptimize60.v1', 'hobunjiWildlifeWakeTiles',
-    'hobunjiWildlifeCombatReleaseTiles', 'hobunjiRenderContext',
+    'hobunjiWildlifeCombatReleaseTiles', 'hobunjiRenderContext', 'hobunjiRenderer',
     'hobunjiPngPortraitsFlipped', 'hobunji_player_mesh_budget_v1',
     'hobunji_fps_counter_v1', 'hobunji_perf_profiler_v1', 'hobunji_tree_asset_mode_v1',
     'hobunji_disable_backdrop_blur_v1', 'hobunji_force_hidden_panels_v1',
@@ -42,13 +42,23 @@
 
   function scheduleReset(session) {
     // Verify the handoff was actually written before the guard reloads.
-    session.setItem(MARKER, '1');
-    if (session.getItem(MARKER) !== '1') throw new Error('Could not schedule settings reset.');
+    try {
+      session.setItem(MARKER, '1');
+      if (session.getItem(MARKER) !== '1') throw new Error('Could not schedule settings reset.');
+    } catch (error) {
+      try { session.removeItem(MARKER); } catch (_) {}
+      throw error;
+    }
   }
 
   function applyPendingReset(local, session) {
     try {
       if (session.getItem(MARKER) !== '1') return null;
+      // Festival tests carry a recovery transaction and autosave pause; never disturb it.
+      if (session.getItem('hobunjiFestivalTestSession.v1') || local.getItem('hobunjiFestivalTestRecovery.v1')) {
+        session.removeItem(MARKER);
+        return { ok: false, error: 'Exit the festival test before resetting settings.' };
+      }
       // Read all existing values first so a storage access failure cannot leave
       // a partially reset set without a way to restore it.
       const entries = [ [local, LOCAL_KEYS], [session, SESSION_KEYS] ]
@@ -57,11 +67,12 @@
       const removed = []; // Roll back preferences if any removal fails.
       try {
         for (const entry of entries) {
-          entry.storage.removeItem(entry.key);
           removed.push(entry);
+          entry.storage.removeItem(entry.key);
           if (entry.storage.getItem(entry.key) !== null) throw new Error('Could not remove ' + entry.key);
         }
         session.removeItem(MARKER);
+        if (session.getItem(MARKER) !== null) throw new Error('Could not consume reset request.');
         return { ok: true, removed: removed.length };
       } catch (error) {
         for (const entry of removed) {
@@ -77,13 +88,19 @@
     }
   }
 
+  const previewArena = root.__hobunjiPrecreatorArena?.temporary === true
+    || /(?:^|[?&])previewArena=1(?:&|$)/.test(root.location?.search || ''); // Includes a preview whose storage isolation failed.
   let result = null; // Mobile-facing receipt, available after the fresh boot.
-  try { result = applyPendingReset(root.localStorage, root.sessionStorage); } catch (_) {}
+  if (!previewArena) {
+    try { result = applyPendingReset(root.localStorage, root.sessionStorage); }
+    catch (error) { result = { ok: false, error: String(error?.message || error) }; }
+  }
 
   function install() {
     const button = root.document.getElementById('resetAllSettingsBtn');
     const status = root.document.getElementById('resetAllSettingsStatus');
     if (!button || !status) return;
+    if (previewArena) { button.disabled = true; return; }
     if (result) status.textContent = result.ok
       ? 'All settings restored to defaults (' + result.removed + ' stored overrides removed).'
       : 'Settings reset could not finish: ' + result.error;
@@ -91,6 +108,20 @@
       const guard = root.FolderSaveQuitGuard; // Reuse the same save safety checks as Quit.
       if (!guard?.guardedQuit) {
         status.textContent = 'Reset unavailable: safe save-and-quit has not loaded.';
+        return;
+      }
+      try {
+        const festival = root.HobunjiQuickSave?.festivalStatus?.(); // The recovery owner also detects durable markers restored after a tab closes.
+        if (festival && festival.phase !== 'idle') {
+          status.textContent = 'Exit the festival test before resetting settings.';
+          return;
+        }
+        if (root.sessionStorage.getItem('hobunjiFestivalTestSession.v1') || root.localStorage.getItem('hobunjiFestivalTestRecovery.v1')) {
+          status.textContent = 'Exit the festival test before resetting settings.';
+          return;
+        }
+      } catch (error) {
+        status.textContent = 'Reset unavailable: ' + String(error?.message || error);
         return;
       }
       if (!root.confirm('Reset ALL game settings to their current defaults, including keyboard/controller bindings and developer settings? Your characters, worlds and save folder will be kept. The game will save and return to save selection.')) return;
@@ -113,7 +144,7 @@
   }
 
   root.AllSettingsReset = Object.freeze({
-    applyPendingReset, scheduleReset,
+    applyPendingReset, scheduleReset, localKeys: LOCAL_KEYS, sessionKeys: SESSION_KEYS,
     snapshot: () => ({ result, localKeys: LOCAL_KEYS.length, sessionKeys: SESSION_KEYS.length,
       latestChange: 'One confirmed reset reloads all game preference owners from shipped defaults without erasing saves.' }),
   });

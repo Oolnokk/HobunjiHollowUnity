@@ -31,12 +31,13 @@ const status = { textContent: '' };
 let confirm = false;
 let safe = false;
 let scheduled = false;
-function boot() {
+function boot(overrides = {}) {
   const window = { localStorage: local, sessionStorage: session, confirm: () => confirm,
     document: { readyState: 'complete', getElementById: id => id === 'resetAllSettingsBtn' ? button : status },
     FolderSaveQuitGuard: { async guardedQuit(_button, options) {
       if (safe) { options.beforeReload(); scheduled = true; }
     } },
+    ...overrides,
   };
   vm.runInNewContext(source, { window });
   return window.AllSettingsReset;
@@ -68,5 +69,48 @@ function boot() {
   local.setItem('hobunjiDevMode', '1');
   assert.equal(boot().snapshot().result, null, 'reset marker is one-shot');
   assert.equal(local.getItem('hobunjiDevMode'), '1');
-  console.log('All-settings reset: safe-save gate, one-shot reset, and save preservation passed.');
+  // Verify the complete registered preference inventory is reset, including the renderer selector.
+  for (const key of api.localKeys) local.setItem(key, 'override');
+  for (const key of api.sessionKeys) session.setItem(key, 'override');
+  api.scheduleReset(session);
+  const preview = boot({ location: { search: '?previewArena=1' } });
+  assert.equal(preview.snapshot().result, null, 'preview cannot consume a real reset request');
+  assert.equal(local.getItem('hobunjiRenderer'), 'override');
+  assert.equal(button.disabled, true);
+  button.disabled = false;
+  api = boot();
+  assert.equal(api.snapshot().result.removed, api.localKeys.length + api.sessionKeys.length);
+  for (const key of api.localKeys) assert.equal(local.getItem(key), null, key);
+  for (const key of api.sessionKeys) assert.equal(session.getItem(key), null, key);
+  assert.equal(local.getItem('hobunjiSaveMeta'), 'worlds and characters');
+
+  // Festival tests must retain their autosave pause and original recovery slot.
+  session.setItem('hobunjiFestivalTestSession.v1', 'active');
+  session.setItem('hobunjiAutosavePause.v1', 'paused');
+  local.setItem('hobunjiFestivalTestRecovery.v1', 'recovery');
+  scheduled = false;
+  await button.click();
+  assert.equal(scheduled, false);
+  assert.match(status.textContent, /Exit the festival test/);
+  api.scheduleReset(session);
+  assert.equal(boot().snapshot().result.ok, false, 'boot also refuses a reset during festival recovery');
+  assert.equal(session.getItem('hobunjiAutosavePause.v1'), 'paused');
+  assert.equal(local.getItem('hobunjiFestivalTestRecovery.v1'), 'recovery');
+  session.removeItem('hobunjiFestivalTestSession.v1');
+  local.removeItem('hobunjiFestivalTestRecovery.v1');
+
+  // Storage errors must not leave a partly reset preference set.
+  const failing = storage({ 'scratchbones.inputBindings.v1': 'custom', 'hobunjiRenderer': 'webgl' });
+  const originalRemove = failing.removeItem;
+  failing.removeItem = key => { if (key === 'hobunjiRenderer') throw Error('blocked'); originalRemove(key); };
+  api.scheduleReset(session);
+  assert.equal(api.applyPendingReset(failing, session).ok, false);
+  assert.equal(failing.getItem('scratchbones.inputBindings.v1'), 'custom');
+  assert.equal(failing.getItem('hobunjiRenderer'), 'webgl');
+  assert.equal(api.applyPendingReset(failing, session), null);
+  const html = fs.readFileSync('docs/index.html', 'utf8');
+  const positions = ['id="hobunjiBootSplash"', 'js/storage-quota-guard.js?', 'js/precreator-arena.js?', 'js/all-settings-reset.js?', "localStorage.getItem('hobunjiRenderer')"].map(value => html.indexOf(value));
+  assert(positions.every((position, i) => position >= 0 && (i === 0 || position > positions[i-1])),
+    'first paint, storage quota guard and preview isolation precede reset, then preference readers');
+  console.log('All-settings reset: safe-save gate, complete registered keys, rollback, startup order and save preservation passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
