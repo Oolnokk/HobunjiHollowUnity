@@ -280,6 +280,8 @@
     }
 
     function writeNeutralPose(pose) {
+      const heavyPreview = pose === workingConfig.stances.heavyWeapon; // The actual Heavy stance owns the shoulder-rest solver.
+      if (heavyPreview) window.HobunjiAttackEditorToolContext?.activateHeavyIdlePreview?.();
       focusNeutralEditorPose();
       if (!neutralControlsReady()) {
         setStatus('Neutral pose controls are not ready yet.');
@@ -291,7 +293,7 @@
         input.value = next;
         input.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      if (selectedKey === 'heavyWeapon') window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
+      if (heavyPreview) window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
       lastNeutralSignature = JSON.stringify(readNeutralPose());
       return true;
     }
@@ -471,7 +473,8 @@
     shoulderCheckbox.addEventListener('change', () => {
       if (selectedKey !== 'heavyWeapon') return;
       workingConfig.stances.heavyWeapon.shoulderRested = shoulderCheckbox.checked;
-      window.HobunjiAttackEditorToolContext?.setShoulderRested?.(shoulderCheckbox.checked);
+      const ctx = window.HobunjiAttackEditorToolContext;
+      if (ctx?.setShoulderRested?.(shoulderCheckbox.checked) === false) writeNeutralPose(currentPose());
       setStatus('Shoulder-rested Heavy Neutral ' + (shoulderCheckbox.checked ? 'enabled.' : 'disabled.'));
     });
     uprightCheckbox.addEventListener('change', () => {
@@ -510,7 +513,10 @@
     const leaveOffhandAuthoring = () => {
       if (editingNeutral && selectedKey === 'dualWieldOffhand') stopEditingNeutral('Stopped idle stance editing: moved on to attack authoring.');
     };
-    document.getElementById('actionSelect')?.addEventListener('change', leaveOffhandAuthoring);
+    document.getElementById('actionSelect')?.addEventListener('change', () => {
+      leaveOffhandAuthoring();
+      if (editingNeutral && selectedKey === 'heavyWeapon' && document.getElementById('actionSelect')?.value !== 'heavy_idle') stopEditingNeutral('Stopped Heavy stance editing: another action was selected.');
+    });
     document.querySelectorAll('[data-edit-phase]').forEach(button => {
       button.addEventListener('click', () => { if (button.dataset.editPhase !== 'neutral') leaveOffhandAuthoring(); });
     });
