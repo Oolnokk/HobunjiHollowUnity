@@ -149,7 +149,7 @@ canvas{display:block;width:100%;height:100%}
     <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
-    <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (baked head clearance)</label>
+    <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (haft pitch limit)</label>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
     <div class="compactGrid">
@@ -359,7 +359,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest3"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest4"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -578,7 +578,7 @@ function updateRotationPreview(dt, now) {
     const head = rotationPreviewHasHead() ? ' · head ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.yaw)) + '° yaw / ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.pitch)) + '° pitch' : '';
     const orbit = rotationPreviewHasCamera() ? ' · orbit ' + Math.floor(THREE.MathUtils.radToDeg(phase)) + '°' : '';
     const shoulder = shoulderRestPreviewSnapshot();
-    const rest = shoulder ? ' · ' + shoulder.lastReason + ' · pivot ' + (shoulder.angleDeg ?? 0).toFixed(1) + '° / ' + (shoulder.maxAngleDeg ?? 0).toFixed(1) + '° max · bakes ' + shoulder.bakes : '';
+    const rest = shoulder ? ' · ' + shoulder.lastReason + ' · haft ' + (shoulder.haftPitchDeg ?? 0).toFixed(1) + '° → ' + (shoulder.finalHaftPitchDeg ?? 0).toFixed(1) + '° · head ' + (shoulder.headPitchDeg ?? 0).toFixed(1) + '° · pivot ' + (shoulder.angleDeg ?? 0).toFixed(1) + '°' : '';
     $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit + rest;
   }
 }
@@ -835,8 +835,6 @@ function syncNeckPreviewControls() {
   $('neckStrengthVal').textContent = `${Math.round(neckPreviewStrength * 100)}%`;
   $('neckRadiusVal').textContent = `${(neckPreviewRadiusFrac * 100).toFixed(1)}% height`;
   applyPreviewNeckWeights();
-  // The diagnostic skin radius changes the baked head geometry, not merely its live angle.
-  if (neckPreviewRadiusCustomized && anim) SharedAttackPose.invalidateShoulderRest(toolHolder);
 }
 
 $('neckStrength').addEventListener('input', syncNeckPreviewControls);
@@ -1878,7 +1876,7 @@ $('shoulderRested').addEventListener('change', () => {
   window.AttackIdleStanceEditor?.setShoulderRested?.(anim.poses.neutral.shoulderRested);
   refreshJsonView();
   refreshPreviewDebug();
-  logDebug('Shoulder-rested Heavy Neutral: ' + (anim.poses.neutral.shoulderRested ? 'on (bake on next preview)' : 'off'));
+  logDebug('Shoulder-rested Heavy Neutral: ' + (anim.poses.neutral.shoulderRested ? 'on (one-sided pitch limit)' : 'off'));
 });
 function syncToolEndFlipUi() {
   $('headRelative').checked = anim.headRelative === true;
@@ -2378,7 +2376,7 @@ function applyPoseToRig(pose) {
   toolHolder.quaternion.copy(qYaw).multiply(qPitch).multiply(qRoll);
   if (anim.worldUpright && previewT <= .00001)
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
-  const primaryGrip = editorToolGrip(); // Shared main-hand pivot for scale and the baked shoulder rotation.
+  const primaryGrip = editorToolGrip(); // Shared main-hand pivot for scale and shoulder pitch correction.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, primaryGrip, toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
   applyWeaponGroundPreview();
   // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
