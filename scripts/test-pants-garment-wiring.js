@@ -403,3 +403,11 @@ assert.match(source, /weightedNeckDelta\(neckCache\.samples/);
   assert.equal(delta(sample,0,matrices,1),0,'unmodified axes remain unchanged');
 }
 }
+
+// Automatic starting profiles are not authored values; clothing descendants reuse their donor seed.
+for (const gender of ['male','female']) {
+  const key='kenkari::'+gender;
+  assert(!rigs.characters[key]);
+  assert.strictEqual(Renderer.resolveCharacter('kenkari',gender),rigs.automaticCharacters[key]);
+  assert.deepStrictEqual(Array.from(rigs.automaticCharacters[key].portraitBeltSpline,p=>p.x),[.34,.42,.5,.58,.66]);
+}

@@ -298,7 +298,7 @@ for (const meshBudget of ['player', 'npc']) {
 
 // The exact authored waist wins over either automatic torso source in game and tools.
 for (const budget of ['npc', 'player']) {
-  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male'], ['kenkari','male'], ['kenkari','female']]) {
+  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male']]) {
     const character = rigs.characters[species + '::' + gender];
     const actor = makeAvatar(), control = makeAvatar();
     let scans = 0, revision = 0;
@@ -487,21 +487,30 @@ win.HobunjiCharacterSpine = previousSpine;
 
 console.log(`ok pants GPU skin parity (${cpu.length / 3} vertices, max error ${worst.toExponential(2)})`);
 
-// Kenkari's pre-authored-waist renderer used the original 32% affine, then narrowed the seam during neutral fitting.
-// Match that original rest grid before refit (not just the final width), retaining independent feet and both mesh budgets.
-for (const budget of ['npc', 'player']) for (const gender of ['male','female']) {
-  const character = rigs.characters['kenkari::'+gender];
-  const legacySpline = [.34,.42,.5,.58,.66].map((x,i)=>({x,y:character.portraitBeltSpline[i].y}));
-  const legacy = {...character, portraitBeltSpline:legacySpline, garmentFitSpan:null};
-  const expected = character.portraitBeltSpline.at(-1).x-character.portraitBeltSpline[0].x;
-  const actor=makeAvatar(), control=makeAvatar();
-  const restored=Renderer.attach(THREE,{avatarGroup:actor.model,legHandle:{group:actor.legs},speciesId:'kenkari',gender,meshBudget:budget});
-  const original=Renderer.attach(THREE,{avatarGroup:control.model,legHandle:{group:control.legs},speciesId:'kenkari',gender,characterRecord:legacy,meshBudget:budget});
-  assert(restored && original);
-  for (let i=0;i<restored.baseOriginal.length;i++) assert(Math.abs(restored.baseOriginal[i]-original.baseOriginal[i])<1e-6,'restore original full-garment affine');
-  for (const k of ['a','b','c','d','tx','ty']) assert(Math.abs(restored.beltFit[k]-original.beltFit[k])<1e-10,'original affine '+k);
-  assert(Math.abs(restored.measuredFit.waistActual-expected)<1e-6,'retain exact authored final seam');
-  assert.strictEqual(restored.measuredFit.waistSource,'authored');
-  assert.strictEqual(restored.torsoAlphaFit,null,'no automatic scan overrides the waist');
-  restored.dispose();original.dispose();
+// Automatic waist fallback: original Kenkari seed, generic partial record, and explicit reauthoring.
+for (const budget of ['npc','player']) for (const gender of ['male','female']) {
+  const key='kenkari::'+gender, seed=rigs.automaticCharacters[key];
+  assert(!rigs.characters[key], 'Kenkari has no authored waist override');
+  assert.deepStrictEqual(Array.from(seed.portraitBeltSpline,p=>p.x),[.34,.42,.5,.58,.66]);
+  const actor=makeAvatar(); let bounds=null, scans=0;
+  actor.model.userData.sourceCanvas={width:200,height:200,getContext:()=>({getImageData:(_x,_y,w)=>{const data=new Uint8Array(w*4);for(let x=75;x<125;x++)data[x*4+3]=255;return {data};}})};
+  const legHandle={group:actor.legs,getTorsoBeltBounds:()=>{scans++;return bounds;}};
+  const automatic=Renderer.attach(THREE,{avatarGroup:actor.model,legHandle,speciesId:'kenkari',gender,meshBudget:budget});
+  assert(automatic);
+  assert.strictEqual(automatic.measuredFit.waistSource,'composite-fallback');
+  assert(Math.abs(automatic.measuredFit.waistActual-.25)<1e-6);
+  assert(Math.abs(automatic.beltFit.a-1)<1e-10 && Math.abs(automatic.beltFit.d-1)<1e-10,'original garment affine retained');
+  bounds={left:.39,right:.61}; automatic.alignToRest();
+  assert.strictEqual(automatic.measuredFit.waistSource,'isolated-torso-lower-edge');
+  assert(Math.abs(automatic.measuredFit.waistActual-.22)<1e-6,'late isolated torso wins');
+  assert(scans>=2);
+  const control=makeAvatar();
+  const partial=Renderer.attach(THREE,{avatarGroup:control.model,legHandle:{group:control.legs,getTorsoBeltBounds:()=>bounds},speciesId:'kenkari',gender,characterRecord:{legThickness:seed.legThickness},meshBudget:budget});
+  assert(partial && partial.measuredFit.waistSource==='isolated-torso-lower-edge','partial values do not disable automatic waist fit');
+  for(let i=0;i<partial.basePositions.length;i++)assert(Math.abs(partial.basePositions[i]-automatic.basePositions[i])<1e-6,'partial record inherits same automatic fit');
+  const explicitActor=makeAvatar();
+  const explicit=Renderer.attach(THREE,{avatarGroup:explicitActor.model,legHandle:{group:explicitActor.legs,getTorsoBeltBounds:()=>{throw Error('explicit fit scanned');}},speciesId:'kenkari',gender,characterRecord:{...seed,portraitBeltSpline:seed.portraitBeltSpline.map(p=>({...p,x:.5+(p.x-.5)*.75}))},meshBudget:budget});
+  assert(explicit && explicit.measuredFit.waistSource==='authored');
+  assert(Math.abs(explicit.measuredFit.waistActual-.24)<1e-6);
+  automatic.dispose();partial.dispose();explicit.dispose();
 }
