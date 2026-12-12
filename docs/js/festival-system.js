@@ -257,7 +257,24 @@
           favorPaid:[...new Set([...(existing?.favorPaid||[]),...(archive.favorPaid||[])])]};
         changed=true;
       }
-      if(state.potluckContests[event]?.entry)continue;
+      const current = state.potluckContests[event]; // A valid surviving roster may still have older payout metadata than its redundant claim.
+      if (archivedRoster && current) {
+        const rewarded = !!(current.rewarded || archive.rewarded);
+        const favorAwarded = !!(current.favorAwarded || archive.favorAwarded);
+        const favorRecipients = current.favorRecipients || (Array.isArray(archive.favorRecipients) ? [...new Set(archive.favorRecipients.filter(id=>typeof id==='string'))] : undefined);
+        const favorPaid = [...new Set([...(current.favorPaid || []), ...(Array.isArray(archive.favorPaid) ? archive.favorPaid.filter(id=>typeof id==='string') : [])])];
+        const different = (a,b) => JSON.stringify(a) !== JSON.stringify(b);
+        const paid = favorPaid.length || current.favorPaid || Array.isArray(archive.favorPaid) ? favorPaid : undefined;
+        if (current.rewarded !== rewarded || current.favorAwarded !== favorAwarded ||
+            different(current.favorRecipients,favorRecipients) || different(current.favorPaid,paid) ||
+            archive.rewarded !== rewarded || archive.favorAwarded !== favorAwarded ||
+            different(archive.favorRecipients,favorRecipients) || different(archive.favorPaid,paid)) {
+          Object.assign(current,{rewarded,favorAwarded,favorRecipients,favorPaid:paid});
+          archiveContestProgress(event,current); // Persist the monotonic union back to both copies; never replay a recorded payout.
+          changed = true;
+        }
+      }
+      if(current?.entry)continue;
       const definition = defs[donated.key];
       const archived=donated.entry?.key===donated.key&&Number.isFinite(donated.entry.score)?donated.entry:null;
       if (!archived&&!definition?.isCookedFood) { retry = true; continue; } // Cooking definitions hydrate after festivals; retry rather than saving a guessed score.
@@ -1028,7 +1045,8 @@
         const contestYear=Number(key.split(':')[0]);
         const dates=window.FestivalPotluckContest?.dates(contestYear,value)||{startDay:contestYear*336+119,endDay:contestYear*336+126};
         state.potluckContests[key]={...dates,days:Array.isArray(value.days)?value.days.map(d=>Array.isArray(d)?d:[]):[],
-          rivalCount:value.rivalCount??6,entry:value.entry||null,rewarded:!!value.rewarded,favorAwarded:value.favorAwarded!==false,
+          rivalCount:value.rivalCount??6,entry:value.entry||null,rewarded:!!value.rewarded,
+          favorAwarded:value.favorAwarded===true || (value.favorAwarded!==false && state.claims[key]?.potluck?.favorRewardVersion!==1), // Only legacy entries default to already-paid Favor.
           ...(Array.isArray(value.favorRecipients)?{favorRecipients:[...new Set(value.favorRecipients.filter(id=>typeof id==='string'))]}:{}),
           ...(Array.isArray(value.favorPaid)?{favorPaid:[...new Set(value.favorPaid.filter(id=>typeof id==='string'))]}:{})}; // Retain historical scores, even incomplete ones; do not silently reroll.
       }

@@ -118,6 +118,31 @@ api.restore({claims:{'1156:gorkunash':claim},potluckContests:{'1156:gorkunash':{
 provider.next();
 assert.equal(api.serialize().potluckContests['1156:gorkunash'].entry.score,47,'recorded contest scores are not recalculated from a newer item definition');
 
+// Both copies may survive while the annual record has stale payout metadata.
+const eventKey = '1156:gorkunash';
+const archivedContest = {startDay:1156*336+119,endDay:1156*336+126,days:clone(days),rivalCount:2,
+  rewarded:true,favorAwarded:true,favorRecipients:residents.map(rec=>rec.id),favorPaid:[residents[0].id]};
+const archivedClaim = {potluck:{...claim.potluck,favorRewardVersion:1,entry:clone(entry),contestArchive:archivedContest}};
+const staleContest = {days:clone(days),rivalCount:2,entry:clone(entry),rewarded:false,favorAwarded:false,favorPaid:[residents[1].id]};
+api.restore(clone({claims:{[eventKey]:archivedClaim},potluckContests:{[eventKey]:staleContest}}));
+assert.equal(provider.next(),null,'a surviving newer claim prevents replay of a helm despite a valid stale annual roster');
+const reconciled = api.serialize();
+assert.equal(reconciled.potluckContests[eventKey].favorAwarded,true,'newer claim prevents replay of Favor');
+assert.deepEqual([...reconciled.potluckContests[eventKey].favorPaid].sort(),residents.map(rec=>rec.id).sort(),'partial payment receipts merge without duplicates');
+assert.deepEqual(clone(reconciled.claims[eventKey].potluck.contestArchive.favorPaid),clone(reconciled.potluckContests[eventKey].favorPaid));
+assert.deepEqual(clone(reconciled.potluckContests[eventKey].days),clone(days),'reconciling receipts does not replace a valid roster');
+const afterReconciliation = writes;
+api.restore(clone(reconciled));
+assert.equal(provider.next(),null);
+assert.equal(writes,afterReconciliation,'reloading matching payout records needs no additional save');
+const unpaidClaim = clone(archivedClaim);
+Object.assign(unpaidClaim.potluck.contestArchive,{rewarded:false,favorAwarded:false,favorPaid:[]});
+const missingFlag = clone(staleContest);
+delete missingFlag.favorAwarded;
+api.restore(clone({claims:{[eventKey]:unpaidClaim},potluckContests:{[eventKey]:missingFlag}}));
+assert(provider.next(),'unpaid modern contest stays eligible');
+assert.equal(api.serialize().potluckContests[eventKey].favorAwarded,false,'missing modern payout flag must not suppress a legitimately unpaid award');
+
 // Hydration may reach festival restoration before cooking definitions/residents.
 definitionsReady = false;
 api.restore({claims:{'1156:gorkunash':claim},potluckContests:{}});
