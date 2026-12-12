@@ -14,7 +14,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 37; // Explicit adult limb percentages bake the former body-mean multiplier; body edits cannot change them.
+  const VERSION = 38; // Explicit adult limb percentages bake the former body-mean multiplier; body edits cannot change them.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
@@ -82,6 +82,7 @@
   });
   // Reauthored from the v35 appearance: old scalar * old (width + height) / 2.
   // Literal data, not a runtime dependency on body dimensions. Engh-sho feet are 110% of hands.
+  // Dec 12: Mao-ao hands and feet are 110% of their previous authored sizes, including transform-equivalent skeletons.
   const AUTHORED_LIMB_SCALES = Object.freeze({
     'kenkari::male': Object.freeze([1.225, 1.225]),
     'kenkari::female': Object.freeze([1.023, 1.1]),
@@ -93,8 +94,8 @@
     'longoran::female': Object.freeze([1.80851375, 2.00402875]),
     'engh-sho::male': Object.freeze([1.033125, 1.1364375]),
     'engh-sho::female': Object.freeze([0.9815, 1.07965]),
-    'mao-ao::male': Object.freeze([1.04819, 1.25068125]),
-    'mao-ao::female': Object.freeze([0.9175, 1.17559275]),
+    'mao-ao::male': Object.freeze([1.153009, 1.375749375]),
+    'mao-ao::female': Object.freeze([1.00925, 1.293152025]),
     'mashtzarr::male': Object.freeze([1.105, 1.298375]),
     'mashtzarr::female': Object.freeze([0.95, 1]),
     'mammakhbuur::male': Object.freeze([1.325, 1.556875]),
@@ -104,7 +105,7 @@
     'harlyao::female': Object.freeze([1.2519, 1.12671]),
     'harlyao-skeleton::male': Object.freeze([1.43115, 1.23375]),
     'harlyao-skeleton::female': Object.freeze([1.2519, 1.12671]),
-    'mao-ao-skeleton::male': Object.freeze([1.04819, 1.25068125]),
+    'mao-ao-skeleton::male': Object.freeze([1.153009, 1.375749375]),
     'maskbound-guardian::male': Object.freeze([1.2, 1.05]),
     'nohuknuk::male': Object.freeze([1, 1]),
     'omgurku::male': Object.freeze([1.45, 1.25]),
@@ -148,6 +149,7 @@
     const old = next.x * oldMean;
     return ['x', 'y', 'z'].every(axis => Math.abs(Number(axes[axis]) - old) <= .000051) ? next : axes;
   }
+  const PRIOR_MAOAO_LIMBS = Object.freeze({ male: Object.freeze([1.04819, 1.25068125]), female: Object.freeze([0.9175, 1.17559275]) }); // Recognize unchanged v37 defaults without touching separately authored limb sizes.
   function migrateLegacyLimbScalar(species, gender, part, value, axes) {
     const key = `${normalizeSpecies(species)}::${normalizeGender(gender)}`;
     const index = part === 'hand' ? 0 : 1;
@@ -156,7 +158,8 @@
     const expected = partAxesFor(species, gender, part);
     if (value == null || previous == null || next == null) return value;
     if (axes && !['x', 'y', 'z'].every(axis => Math.abs(Number(axes[axis]) - expected[axis]) <= .000051)) return value;
-    return Math.abs(Number(value) - previous) <= .000051 ? next : value;
+    const priorMaoao = normalizeSpecies(species) === 'mao-ao' ? PRIOR_MAOAO_LIMBS[normalizeGender(gender)][index] : null; // Aliases share the adult default.
+    return Math.abs(Number(value) - previous) <= .000051 || (priorMaoao != null && Math.abs(Number(value) - priorMaoao) <= .000051) ? next : value;
   }
   const uniformScaleFor = (species, gender) => scaleFor(species, gender).x; // Back-compat for readers that only need one scalar.
 

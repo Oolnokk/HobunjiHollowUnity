@@ -10,12 +10,17 @@ const windowObject={SCRATCHBONES_CONFIG:{game:{assets:{pngPlaneAvatar:{procedura
 windowObject.window=windowObject;
 vm.runInContext(source,vm.createContext(windowObject),{filename:'character-rig-scale-defaults.js'});
 const defaults=windowObject.HobunjiCharacterRigScaleDefaults;
-assert.strictEqual(footScale['mao-ao'].male,1.25068125,'restore main Mao-ao male 25%-larger original foot default');
-assert.strictEqual(footScale['mao-ao'].female,1.17559275,'restore main Mao-ao female original foot default');
+assert.strictEqual(footScale['mao-ao'].male,1.375749375,'Mao-ao male foot is 10% larger than previous default');
+assert.strictEqual(footScale['mao-ao'].female,1.293152025,'Mao-ao female foot is 10% larger than previous default');
 assert.strictEqual(footScale['engh-sho'].male,1.275,'unrelated male feet cannot inherit later Mao-ao changes');
 assert.strictEqual(footScale['engh-sho'].female,1.325,'unrelated female feet cannot inherit later Mao-ao changes');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(defaults.maoaoFootScale)),{male:1.25068125,female:1.17559275});
+assert.deepStrictEqual(JSON.parse(JSON.stringify(defaults.maoaoFootScale)),{male:1.375749375,female:1.293152025});
 assert.strictEqual(defaults.maoaoRelativeShift,undefined,'gender-wide Mao-ao adjustment has been removed');
-assert.strictEqual(defaults.uploadedScaleRestoreValues['mao-ao::male'].footScale,1.25068125,
-  'explicit saved-rig restoration uses exactly the same original foot value');
-console.log('PASS restored original Mao-ao feet; no inherited male/female foot shift');
+assert.strictEqual(defaults.uploadedScaleRestoreValues['mao-ao::male'].footScale,1.375749375,
+  'explicit saved-rig restoration uses the same enlarged foot value');
+assert.strictEqual(defaults.uploadedScaleRestoreValues['mao-ao::male'].handScale,1.153009);
+assert.strictEqual(defaults.uploadedScaleRestoreValues['mao-ao::female'].handScale,1.00925);
+assert.strictEqual(defaults.migrateLegacyLimbScalar('mao-ao','male','hand',1.04819),1.153009);
+assert.strictEqual(defaults.migrateLegacyLimbScalar('mao-ao','female','foot',1.17559275),1.293152025);
+assert.strictEqual(defaults.migrateLegacyLimbScalar('mao-ao','female','foot',1.4),1.4,'custom size is preserved');
+console.log('PASS Mao-ao hands and feet 10% larger, unrelated species unchanged');

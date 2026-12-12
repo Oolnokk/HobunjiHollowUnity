@@ -85,7 +85,9 @@
     } else {
       const geometry = new THREE.PlaneGeometry(width, height); // Simple fallback for rigid or not-yet-rigged NPCs.
       for (const [texture, rear] of [[front, false], [back, true]]) {
-        const plane = new THREE.Mesh(geometry, makeFaceMaterial(THREE, texture, rear ? 'baby_carry_back' : 'baby_carry_front'));
+        const faceGeometry = rear ? new THREE.PlaneGeometry(width, height) : geometry; // The rear card rotates; keep both canonical textures aligned.
+        if (rear) window.PNGPlaneAvatar?.reversePortraitGeometryU?.(faceGeometry);
+        const plane = new THREE.Mesh(faceGeometry, makeFaceMaterial(THREE, texture, rear ? 'baby_carry_back' : 'baby_carry_front'));
         plane.position.y = height / 2 + centroidY;
         plane.position.z = centroidZ + (rear ? -.002 : .002);
         plane.rotation.y = rear ? Math.PI : 0;

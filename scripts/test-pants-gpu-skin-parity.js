@@ -296,45 +296,45 @@ for (const meshBudget of ['player', 'npc']) {
   }
 }
 
-// Real Three.js integration: Nuhongan's visible-torso waist expansion changes the belt,
-// but not the independently fitted cuffs, for both native mesh budgets.
+// The exact authored waist wins over either automatic torso source in game and tools.
 for (const budget of ['npc', 'player']) {
-  const authoredActor = makeAvatar(); // Control: exact same source portrait/legs, with explicit original authored belt.
-  const torsoActor = makeAvatar(); // Runtime actor: the original authored belt plus a wider actual torso alpha silhouette.
-  const character = rigs.characters['nuhongan::male']; // Current authored Nuhongan waist and anatomy.
-  const portraitPixels = { width: 200, height: 200, getContext: () => ({ getImageData: (_x, row, width) => {
-    const data = new Uint8Array(width * 4); // Simulates the real transparent portrait background with connected opaque torso.
-    if (row <= 183) for (let x = 50; x < 150; x++) data[x * 4 + 3] = 255;
+  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male'], ['kenkari','male'], ['kenkari','female']]) {
+    const character = rigs.characters[species + '::' + gender];
+    const actor = makeAvatar(), control = makeAvatar();
+    let scans = 0, revision = 0;
+    actor.model.userData.sourceCanvas = { width: 200, height: 200, getContext: () => { scans++; throw Error('authored waist must not read pixels'); } };
+    const legHandle = { group: actor.legs, anatomyRevision: () => revision, getTorsoBeltBounds: () => { scans++; return { left: .1, right: .9 }; } };
+    const runtime = Renderer.attach(THREE, { avatarGroup: actor.model, legHandle, speciesId: species, gender, meshBudget: budget });
+    const editor = Renderer.attach(THREE, { avatarGroup: control.model, legHandle: { group: control.legs }, speciesId: species, gender, characterRecord: character, meshBudget: budget });
+    assert(runtime && editor);
+    const expected = character.portraitBeltSpline[4].x - character.portraitBeltSpline[0].x; // Unit-width synthetic portrait.
+    const check = () => {
+      assert.strictEqual(runtime.measuredFit.waistSource, 'authored');
+      assert.strictEqual(runtime.torsoAlphaFit, null);
+      assert.strictEqual(scans, 0, 'authored records bypass both auto-width sources');
+      assert(Math.abs(runtime.measuredFit.waistActual - expected) < 1e-6, 'actual waistband keeps authored width');
+      assert(Math.abs(runtime.measuredFit.waistTarget - expected) < 1e-6);
+      const samples = runtime.splineSpec.belt.samples.map(p => win.HobunjiPantsRig.sampleGridX(runtime.basePositions, runtime.segments, p));
+      const center = (Math.max(...samples) + Math.min(...samples)) / 2;
+      const expectedCenter = (character.portraitBeltSpline[0].x + character.portraitBeltSpline[4].x) / 2 - .5;
+      assert(Math.abs(center - expectedCenter) < 1e-6, 'authored waistband centre is preserved');
+      assert(Math.abs(editor.measuredFit.waistActual - expected) < 1e-6, 'explicit editor record agrees with gameplay');
+    };
+    check(); revision++; runtime.alignToRest(); check();
+    runtime.dispose(); editor.dispose();
+  }
+  // Missing profiles retain the connected composite fallback.
+  const actor = makeAvatar();
+  actor.model.userData.sourceCanvas = { width: 200, height: 200, getContext: () => ({ getImageData: (_x, _row, width) => {
+    const data = new Uint8Array(width * 4);
+    for (let x = 50; x < 150; x++) data[x * 4 + 3] = 255;
     return { data };
   } }) };
-  torsoActor.model.userData.sourceCanvas = portraitPixels; // Same property set by PNGPlaneAvatar.buildSinglePlaneAvatarModel.
-  const original = Renderer.attach(THREE, { avatarGroup: authoredActor.model, legHandle: { group: authoredActor.legs }, speciesId: 'nuhongan', gender: 'male',
-    characterRecord: character, garmentRecord: rigs.garments.pants_basic, meshBudget: budget }); // Explicit authored preview must not auto-resize.
-  const fitted = Renderer.attach(THREE, { avatarGroup: torsoActor.model, legHandle: { group: torsoActor.legs }, speciesId: 'nuhongan', gender: 'male',
-    garmentRecord: rigs.garments.pants_basic, meshBudget: budget }); // Real game path: resolves character and portrait pixels itself.
-  assert(original && fitted && fitted.torsoAlphaFit?.source === 'connected-torso-alpha', `Nuhongan torso width is measured in ${budget} gameplay mesh`);
-  const sample = (pants, control, axis) => {
-    const n = pants.segments + 1, grid = pants.basePositions, i = control.i * 3 + axis, stride = n * 3;
-    const top = grid[i] * (1 - control.fx) + grid[i + 3] * control.fx;
-    const bottom = grid[i + stride] * (1 - control.fx) + grid[i + stride + 3] * control.fx;
-    return top * (1 - control.fy) + bottom * control.fy;
-  }; // Bilinear sample from the actual generated/rest-bound pants geometry.
-  const span = (pants, spec) => {
-    const a = pants.splineSpec[spec].samples;
-    return Math.hypot(...[0, 1, 2].map(axis => sample(pants, a[0], axis) - sample(pants, a[a.length - 1], axis)));
-  };
-  const fittedBelt = span(fitted, 'belt'), authoredBelt = span(original, 'belt'); // Both measured from actual rest vertices, not fitter output.
-  assert(fittedBelt > authoredBelt * 1.45 && Math.abs(fittedBelt - .5) < .025,
-    `${budget}: connected visible torso widens the actual waistband, ${fittedBelt} vs ${authoredBelt}`);
-  for (const side of ['left', 'right']) assert(Math.abs(span(fitted, `${side}Ankle`) - span(original, `${side}Ankle`)) < 1e-5,
-    `${budget}: width change at torso leaves ${side} ankle spline identical`);
-  const kneeY = (rigs.garments.pants_basic.legBones.left.knee.y + rigs.garments.pants_basic.legBones.right.knee.y) / 2; // Same authored taper cutoff as the renderer.
-  for (let row = Math.ceil((kneeY + 0.02) * fitted.segments); row <= fitted.segments; row++) for (let col = 0; col <= fitted.segments; col++) {
-    const i = (row * (fitted.segments + 1) + col) * 3;
-    for (let axis = 0; axis < 3; axis++) assert(Math.abs(fitted.basePositions[i + axis] - original.basePositions[i + axis]) < 1e-5,
-      `${budget}: calf/hem rest vertex at row ${row}, col ${col}, axis ${axis} remains unchanged`);
-  }
-  original.dispose(); fitted.dispose(); // Frees both test actors without leaking GPU meshes.
+  const fitted = Renderer.attach(THREE, { avatarGroup: actor.model, legHandle: { group: actor.legs }, speciesId: 'test-unmapped-species', gender: 'male', meshBudget: budget });
+  assert(fitted && fitted.torsoAlphaFit?.source === 'connected-torso-alpha');
+  assert.strictEqual(fitted.measuredFit.waistSource, 'composite-fallback');
+  assert(Math.abs(fitted.measuredFit.waistActual - .5) < 1e-6);
+  fitted.dispose();
 }
 
 // Real Three.js absolute width fitting at both mesh budgets. The synthetic leg owner
@@ -350,7 +350,7 @@ for (const meshBudget of ['npc', 'player']) {
       getTorsoBeltBounds: () => bounds,
       getRestStance: () => ({ left: { hip: { x: -.15, y: .85, z: .02 }, ankle: { x: -.15, y: .01, z: .02 } }, right: { hip: { x: .15, y: .85, z: .02 }, ankle: { x: .15, y: .01, z: .02 } } }),
     };
-    const pants = Renderer.attach(THREE, { avatarGroup: actor.model, legHandle, speciesId: 'longoran', gender: 'male', garmentRecord: rigs.garments.pants_basic, meshBudget });
+    const pants = Renderer.attach(THREE, { avatarGroup: actor.model, legHandle, speciesId: 'test-unmapped-species', gender: 'male', garmentRecord: rigs.garments.pants_basic, meshBudget });
     assert(pants, 'absolute-width pants attach');
     const mat = new THREE.MeshBasicMaterial(); pants.mesh = new THREE.Mesh(pants.geometry, mat); pants.material = mat; actor.model.add(pants.mesh);
     const sampleX = (sample, grid = pants.basePositions) => win.HobunjiPantsRig.sampleGridX(grid, pants.segments, sample);

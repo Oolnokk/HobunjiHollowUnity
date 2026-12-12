@@ -18,6 +18,101 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
   try {
     browser = await chromium.launch({ headless: true, args: ['--enable-webgl', '--use-gl=angle',
       '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    // Use a separate page so the portrait flip preference and renderer hooks
+    // cannot change the older pants-only fixture below.
+    const parityPage = await browser.newPage({ viewport: { width: 240, height: 240 } });
+    try {
+      parityPage.on('pageerror', error => pageErrors.push(error.stack || String(error)));
+      parityPage.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });
+      await parityPage.setContent('<!doctype html><html><body></body></html>');
+      await parityPage.addScriptTag({ path: require.resolve('three/build/three.min.js') });
+      await parityPage.addScriptTag({ path: path.join(root, 'docs/js/png-plane-avatar.js') });
+      const source = require('node:fs').readFileSync(path.join(root, 'docs/js/portrait-utils.js'), 'utf8');
+      const section = (from, to) => {
+        const start = source.indexOf(from), end = source.indexOf(to, start);
+        assert(start >= 0 && end > start, 'production portrait helper exists: ' + from);
+        return source.slice(start, end);
+      };
+      await parityPage.addScriptTag({ content: [
+        'const PORTRAIT_L=80, PORTRAIT_CW=200, PORTRAIT_CH=200;',
+        section('function _portraitLayerDrawRect(', 'function drawPortraitLayer('),
+        section('function _drawPortraitLayerTriangle(', '// Memoised neutral grid cache'),
+        section('function _behindPortraitXform(', 'function _behindFlippedLayer('),
+        'window.rearRasterMath={rect:_portraitLayerDrawRect, warp:_drawPortraitLayerWarped, rear:_behindPortraitXform};',
+      ].join('\n') });
+      const parity = await parityPage.evaluate(() => {
+        const T = window.THREE, avatar = window.PNGPlaneAvatar, math = window.rearRasterMath;
+        const canvas = size => Object.assign(document.createElement('canvas'), {width:size,height:size});
+        const source = canvas(200), paint = source.getContext('2d');
+        // Deliberately asymmetric art: a wide off-centre body and a narrow head
+        // on a different X axis prevent an incorrectly mirrored image passing.
+        paint.fillStyle = '#ff7840';
+        paint.fillRect(36,72,69,99);
+        paint.fillRect(84,24,37,55);
+        const flippedSource = canvas(200), flippedCtx = flippedSource.getContext('2d');
+        flippedCtx.translate(200,0); flippedCtx.scale(-1,1); flippedCtx.drawImage(source,0,0);
+        const neutral = [[0,0],[1,0],[0,1],[1,1]], bent = [[.07,.01],[1.01,.03],[-.02,.98],[.95,1.02]];
+        const xform = {ax:-.04,ay:-.19,sx:1.8,sy:1.8};
+        const raster = (size, rear, warp) => {
+          const target=canvas(size), ctx=target.getContext('2d'), art=rear?flippedSource:source;
+          const xf=rear?math.rear(xform):xform, box=math.rect(art,xf);
+          ctx.scale(size/200,size/200);
+          if (warp) math.warp(ctx,art,box.x,box.y,box.w,box.h,neutral,bent,2,2,rear);
+          else ctx.drawImage(art,box.x,box.y,box.w,box.h);
+          return target;
+        };
+        const compare = (a,b,w,h) => {
+          let visible=0,other=0,mismatch=0;
+          for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+            const front=a[(y*w+x)*4+3]>127, back=b[(y*w+w-1-x)*4+3]>127;
+            visible+=front; other+=back; mismatch+=front!==back;
+          }
+          return {visible,other,mismatch};
+        };
+        const pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        const rasterResults=[];
+        for(const size of [200,400]) for(const warp of [false,true]){
+          const f=raster(size,false,warp), b=raster(size,true,warp);
+          rasterResults.push({size,warp,...compare(pixels(f),pixels(b),size,size)});
+        }
+        const renderer=new T.WebGLRenderer({alpha:true,antialias:false,preserveDrawingBuffer:true});
+        renderer.setSize(160,160,false); renderer.setClearColor(0,0);
+        const camera=new T.OrthographicCamera(-.65,.65,.65,-.65,.1,10);
+        const gl=renderer.getContext(), scene=new T.Scene();
+        const front=raster(200,false,false), rear=raster(200,true,false);
+        const head=canvas(200);head.getContext('2d').fillRect(66,38,20,35);
+        const capture=z=>{
+          camera.position.set(0,0,z);camera.lookAt(0,0,0);
+          renderer.render(scene,camera);
+          const data=new Uint8Array(160*160*4);
+          gl.readPixels(0,0,160,160,gl.RGBA,gl.UNSIGNED_BYTE,data);return data;
+        };
+        const meshResults=[];
+        for(const neckRig of [false,true]) for(const explicitRear of [false,true]){
+          const model=avatar.buildSinglePlaneAvatarModel(T,front,{
+            modelWidth:1,modelHeight:1,portraitPlacementRatioOverride:.5,neckRig,headCanvas:head,
+            ...(explicitRear?{backCanvas:rear}:{}),
+          });
+          scene.add(model);
+          if(neckRig!==!!model.userData.neckRig.available) throw Error('Unexpected neck rig fallback');
+          for(const flip of [false,true]){
+            avatar.setPortraitsFlipped(flip,{persist:false});
+            meshResults.push({neckRig,explicitRear,flip,...compare(capture(3),capture(-3),160,160)});
+          }
+          scene.remove(model);avatar.disposeAvatarModel(model);
+        }
+        renderer.dispose();
+        return {rasterResults,meshResults};
+      });
+      for (const test of [...parity.rasterResults,...parity.meshResults]) {
+        assert(test.visible > 100 && test.other > 100, 'nonempty real front/rear pixels: ' + JSON.stringify(test));
+        assert(test.mismatch <= Math.max(12,test.visible*.035), 'mirrored front/rear coverage agrees in world X: ' + JSON.stringify(test));
+      }
+      const one=parity.rasterResults.find(r=>r.size===200&&r.warp);
+      const two=parity.rasterResults.find(r=>r.size===400&&r.warp);
+      assert(Math.abs(two.visible/one.visible-4)<.2, 'warped portrait scales with canvas resolution: '+JSON.stringify(parity.rasterResults));
+    } finally { await parityPage.close(); }
+
     const page = await browser.newPage({ viewport: { width: 450, height: 450 } });
     page.on('pageerror', error => pageErrors.push(error.stack || String(error)));
     page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });

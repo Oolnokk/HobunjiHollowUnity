@@ -151,7 +151,7 @@
 
   function buildTextureSet(THREE, image, backImage) {
     const rearSource = backImage || image;
-    const rearOptions = backImage ? { flipX: true } : { flipX: true, blackSilhouette: true };
+    const rearOptions = backImage ? { flipX: true } : { blackSilhouette: true }; // An explicit rear canvas is mirrored; a front-source silhouette is already canonical.
     return {
       frontOriginal: trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(image), 'npc_avatar_front_texture'), 'front'),
       backForOriginal: trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(rearSource, rearOptions), backImage ? 'npc_avatar_back_assembled_texture' : 'npc_avatar_back_silhouette_texture'), 'back'),
@@ -1354,7 +1354,7 @@
       const y = toModelY(pixelY);
       positions.push(x, y, 0);
       normals.push(0, 0, normalZ);
-      uvs.push(pixelX / pixelWidth, 1 - pixelY / pixelHeight);
+      uvs.push(options.reversePortraitU ? 1 - pixelX / pixelWidth : pixelX / pixelWidth, 1 - pixelY / pixelHeight);
       humanoidSpineSkinAt(y, neckLocal.y, modelHeight, pixelX, headBoundsPx, blendHeight, blendHeight, options.spineBaseY, options.posteriorY, skin);
       skinIndices.push(skin.a, NECK_BONE, HEAD_BONE, skin.b);
       skinWeights.push(skin.wa, skin.turn, skin.scale, skin.wb);
@@ -1394,7 +1394,7 @@
     geometry.computeBoundingSphere();
     geometry.userData = {
       segmentsX, segmentsY, fullSegmentsX, fullSegmentsY, blendHeight, neckLocal: { ...neckLocal }, neckBandPx: { top: band.topPx, bottom: band.bottomPx }, neckPivotPx: band.pivotPx, portraitGridRows: Array.from(rowPixels, px => px / pixelHeight), spinePosteriorY: Number.isFinite(options.posteriorY) ? options.posteriorY : null, spineBaseY: Number.isFinite(options.spineBaseY) ? options.spineBaseY : null,
-      portraitGridU0: firstColumn / fullSegmentsX, portraitGridU1: lastColumn / fullSegmentsX,
+      portraitGridU0: firstColumn / fullSegmentsX, portraitGridU1: lastColumn / fullSegmentsX, portraitReverseU: options.reversePortraitU === true,
       coverageMode: cropped ? 'bounded-png-plane' : 'full-png-plane',
       planeBoundsPx: { left: firstColumn / fullSegmentsX * pixelWidth, right: lastColumn / fullSegmentsX * pixelWidth, top: rowPixels[0], bottom: rowPixels[segmentsY] },
       planeCellCount: segmentsX * segmentsY,
@@ -1644,7 +1644,7 @@
       cropBoundsPx = hostileCoverageRecipes.get(coverageCanvases);
     }
     const skinOptions = {
-      frontOnly: true, posteriorY, spineBaseY: spineBase.y, pixelWidth, pixelHeight: sourceCanvas?.height || 1,
+      frontOnly: true, reversePortraitU: plane.userData?.hobunjiPortraitReverseU === true, posteriorY, spineBaseY: spineBase.y, pixelWidth, pixelHeight: sourceCanvas?.height || 1,
       cropBoundsPx,
       headBoundsPx: headBounds && mirrorX ? { ...headBounds, left: pixelWidth - headBounds.right, right: pixelWidth - headBounds.left } : headBounds,
     };
@@ -1689,6 +1689,16 @@
     return { mesh: skinned, get weightedGeometry() { return skinned.geometry; }, skeleton, headOffsetBone, neckBone, headScaleBone, splineNodes, spinePosteriorY: posteriorY, spineBase, shoulderLocalY: shoulderLocal.y, neckLocal };
   }
 
+  // A rigid rear card is rotated 180 degrees, unlike the shared skinned geometry.
+  // Keep the texture in canonical front-space and reverse only the card's U coordinates.
+  function reversePortraitGeometryU(geometry) {
+    const uv = geometry?.getAttribute?.('uv'); // Geometry-local sampling; the global portrait flip still applies independently.
+    if (!uv) return geometry;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    uv.needsUpdate = true;
+    return geometry;
+  }
+
   function createSinglePlaneAssembly(THREE, config) {
     const group = new THREE.Group();
     group.name = config.name || 'npc_avatar_single_plane_assembly';
@@ -1701,7 +1711,8 @@
     frontMesh.renderOrder = 2;
     group.add(frontMesh);
 
-    const backMesh = new THREE.Mesh(planeGeo.clone(), makeSpriteMaterial(THREE, config.textures.backForOriginal, 'npc_avatar_back_material'));
+    const backMesh = new THREE.Mesh(reversePortraitGeometryU(planeGeo.clone()), makeSpriteMaterial(THREE, config.textures.backForOriginal, 'npc_avatar_back_material'));
+    backMesh.userData.hobunjiPortraitReverseU = true; // Split hostile skin upgrades must preserve the rotated card's mapping.
     backMesh.name = 'npc_avatar_back_plane';
     backMesh.userData.noOutline = true; // Only the separate volumetric hands and feet need generated outlines.
     backMesh.position.z = config.anchorZ - (cfg().backPlaneOffsetZ ?? 0.001);
@@ -2009,6 +2020,7 @@
     let lo=0,hi=sy;
     while(hi-lo>1){const mid=(lo+hi)>>1;if(v>=rows[mid])lo=mid;else hi=mid;}
     const first=(lo*sx+Math.min(sx-1,Math.floor((u-u0)/(u1-u0)*sx)))*6;
+    if (grid.portraitReverseU) u = 1-u; // Locate cells in geometric X, but interpolate in the reversed rear card's texture U.
     for(let i=first;i<first+6;i+=3){
       const ax=uv.getX(i),ay=1-uv.getY(i),bx=uv.getX(i+1),by=1-uv.getY(i+1),cx=uv.getX(i+2),cy=1-uv.getY(i+2);
       const denom=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
@@ -2475,7 +2487,7 @@
       root.userData.backTexture.needsUpdate = true;
       root.userData.backTextureUsesSilhouette = false;
     } else if (options.refreshSilhouette && root.userData.backTexture && root.userData.backTextureUsesSilhouette) {
-      drawVariantCanvas(root.userData.backTexture.image, nextSource, { flipX: true, blackSilhouette: true });
+      drawVariantCanvas(root.userData.backTexture.image, nextSource, { blackSilhouette: true });
       root.userData.backTexture.needsUpdate = true;
     }
     ensurePortraitCoverage(root); // New cosmetics, expressions or other alpha cannot be clipped by an outdated recipe.
@@ -2567,6 +2579,7 @@
     makePortraitSurfaceSampler,
     makePortraitAnchorTracker,
     trackPortraitTexture,
+    reversePortraitGeometryU,
     getPortraitsFlipped: () => portraitsFlipped,
     setPortraitsFlipped,
     getPortraitFlipDebugState: () => ({ enabled: portraitsFlipped, trackedTextureCount: trackedPortraitTextures.size }),

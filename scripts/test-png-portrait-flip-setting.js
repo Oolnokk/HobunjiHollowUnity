@@ -96,4 +96,95 @@ assert.match(gameSource, /hat\.specialHeadwearRules === false/,
 assert.match(gameSource, /trackPortraitTexture\?\.\(THREE, texture, facingBack \? 'back' : 'front'\)/,
   'special tall-hat xray overlays flip with their matching portrait face');
 
+
+// Rear compositor coordinates must survive the canvas mirror, including asymmetric
+// art and a padded/cropped sprite. Test the production transform and draw-rectangle
+// functions with the live preset and arbitrary positive/negative author offsets.
+function extractFunctionRange(source, from, to) {
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert(start >= 0 && end > start);
+  return source.slice(start, end);
+}
+const rearMath = new Function('PORTRAIT_L', 'PORTRAIT_CW', 'PORTRAIT_CH', 'getPortraitXformPreset',
+  extractFunctionRange(portraitSource, 'function _portraitLayerDrawRect(', 'function drawPortraitLayer(') +
+  extractFunctionRange(portraitSource, 'function _behindPortraitXform(', 'function _isFurLinedHood(') +
+  '\nreturn {_portraitLayerDrawRect, _behindPortraitXform, _behindFlippedLayer};'
+)(80, 200, 200, () => ({ax: -.0983, ay: -.0809, sx: 2.49, sy: 2.49}));
+for (const ay of [-.0809, 0, .137]) for (const sx of [2.49, -2.49]) {
+  for (const frame of [null, {x:20, y:10, width:234, height:173}]) {
+    const front = {ax:-.0983, ay, sx, sy:2.49, frame};
+    const rear = rearMath._behindPortraitXform(front);
+    const image = {naturalWidth:270, naturalHeight:190};
+    const f = rearMath._portraitLayerDrawRect(image, front);
+    const b = rearMath._portraitLayerDrawRect(image, rear);
+    assert(Math.abs(f.x - (200 - b.x - b.w)) < 1e-9, 'rear rectangle returns to identical X after whole-canvas mirror');
+    assert(Math.abs(f.y - b.y) < 1e-9 && Math.abs(f.w - b.w) < 1e-9 && Math.abs(f.h - b.h) < 1e-9, 'mirror preserves Y and scale');
+    assert.equal(rear.sx, -front.sx);
+    assert.equal(front.ay, ay, 'front authoring is not mutated');
+  }
+}
+const rearLayer = rearMath._behindFlippedLayer({url:'torso.png', xformPreset:'B', ay:123});
+assert.equal(rearLayer.ay, .0809, 'rear body and cosmetic layers use reflected live preset, not stale author offset');
+assert.equal(rearLayer.xformPreset, null);
+assert.equal(rearLayer.sx, -2.49);
+assert.match(portraitSource, /renderBehindView \? _behindPortraitXform\(headPreset\) : headPreset/);
+assert.equal((portraitSource.match(/_behindPortraitXform\(getPortraitXformPreset\('B'\)\)/g) || []).length, 2, 'rear skull and anatomical overlays share the same transform');
+
+
+// Asymmetric authored/breathing deformations need the same reflection,
+// including the triangle diagonal, not just a negated sprite offset.
+// Production triangle drawing must compose the logical-to-device transform,
+// not replace it: 400px canvases and padded previews otherwise clip/move the
+// warped portrait differently from its unwarped source.
+{
+  const triangle = new Function(extractFunctionRange(portraitSource,
+    'function _drawPortraitLayerTriangle(', '/**\n * Draw a portrait layer warped') +
+    '\nreturn _drawPortraitLayerTriangle;')();
+  const operations = [];
+  const context = {
+    save(){}, restore(){}, beginPath(){}, moveTo(){}, lineTo(){}, closePath(){}, clip(){},
+    transform(...matrix){operations.push(matrix);},
+    setTransform(){throw Error('warp must preserve the outer canvas transform');},
+    drawImage(){},
+  };
+  triangle(context, {}, 0, 0, 200, 200, [0,0], [100,0], [0,100],
+    [10,20], [110,20], [10,120]);
+  assert.equal(operations.length, 1);
+  assert(operations[0].every((n,i)=>Math.abs(n-[1,0,0,1,10,20][i])<1e-10));
+}
+
+const warpTriangles = [];
+const warp = new Function('_drawPortraitLayerTriangle',
+  extractFunctionRange(portraitSource, 'function _drawPortraitLayerWarped(', '// Memoised neutral grid cache') +
+  '\nreturn _drawPortraitLayerWarped;'
+)((_ctx, _img, _x, _y, _w, _h, ...points) => warpTriangles.push(points));
+const neutralGrid = [[0,0],[1,0],[0,1],[1,1]];
+const deformedGrid = [[.1,.05],[.95,-.07],[-.03,.94],[1.12,1.03]];
+warp(null,null,20,30,120,80,neutralGrid,deformedGrid,2,2,false);
+warp(null,null,60,30,120,80,neutralGrid,deformedGrid,2,2,true);
+assert.equal(warpTriangles.length,4);
+for (let i=0;i<2;i++) for (let j=0;j<6;j++) {
+  assert(Math.abs(warpTriangles[i][j][0] + warpTriangles[i+2][j][0] - 200) < 1e-9);
+  assert.equal(warpTriangles[i][j][1],warpTriangles[i+2][j][1]);
+}
+
+// The shared skinned back face and a 180-degree rotated rigid back face sample
+// the same canonical pixels in world space under either global portrait setting.
+const reverseU = legacySandbox.window.PNGPlaneAvatar.reversePortraitGeometryU;
+const us = [0, .23, .61, 1];
+const originalUs = [...us];
+const uv = {count:us.length, getX:i=>us[i], setX:(i,x)=>{us[i]=x;}};
+const geometry = {getAttribute:name=>name === 'uv' ? uv : null};
+assert.equal(reverseU(geometry), geometry);
+for (let i=0; i<us.length; i++) {
+  assert(Math.abs(us[i] - (1-originalUs[i])) < 1e-12);
+  for (const flip of [false,true]) {
+    const sample = u => flip ? 1-u : u;
+    assert(Math.abs(sample(us[i]) - sample(1-originalUs[i])) < 1e-12, 'rotated rear card retains canonical pixel with either global flip');
+  }
+}
+assert.equal(uv.needsUpdate, true);
+assert.match(avatarSource, /reversePortraitU: plane\.userData\?\.hobunjiPortraitReverseU === true/, 'split skin rebuild retains rear UV mapping');
+assert.match(avatarSource, /backImage \? \{ flipX: true \} : \{ blackSilhouette: true \}/, 'front-source silhouette does not mirror twice');
+
 console.log('PNG portrait flip setting tests passed.');

@@ -30,8 +30,9 @@ for (const [species,genders] of Object.entries(approved)) for (const [gender,imp
   assert(saved,key+' is included in approved imported profiles');
   for (const field of ['x','y','legLength','head','offsetY'])
     close(saved[field],imported[field],key+' '+field+' matches uploaded source exactly');
-  assert(Math.abs(saved.handScale - imported.handScale * (imported.x + imported.y) / 2) < 1e-8, key+' baked hand');
-  assert(Math.abs(saved.footScale - (species === 'engh-sho' ? saved.handScale * 1.1 : imported.footScale * (imported.x + imported.y) / 2)) < 1e-8, key+' baked foot');
+  const extremityMultiplier = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Dec 12 explicitly enlarged Mao'ao and its transform-equivalent skeleton by 10%.
+  assert(Math.abs(saved.handScale - imported.handScale * (imported.x + imported.y) / 2 * extremityMultiplier) < 1e-8, key+' baked hand');
+  assert(Math.abs(saved.footScale - (species === 'engh-sho' ? saved.handScale * 1.1 : imported.footScale * (imported.x + imported.y) / 2 * extremityMultiplier)) < 1e-8, key+' baked foot');
   if (actual[key]) assert.deepStrictEqual(plainScale(canonical.scaleFor(species,gender)),plainScale(actual[key]),key+' runtime dimensions');
 }
 
