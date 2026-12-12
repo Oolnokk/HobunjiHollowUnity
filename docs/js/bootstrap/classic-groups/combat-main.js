@@ -13,7 +13,7 @@
     "js/combat/combat-animal-attacks.js?v=20261210movementComposer3",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261207quickFinish8",
     "js/combat/combat-attach.js?v=20261207quickFinish8",
-    "js/combat/combat-loadout.js?v=20261212meleeStanceAim1",
+    "js/combat/combat-loadout.js?v=20261211attackTiming1",
     "js/combat/combat-progression.js?v=20261210afflictionMasteries3",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261123companionAudit3",

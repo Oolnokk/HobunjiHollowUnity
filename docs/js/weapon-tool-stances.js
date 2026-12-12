@@ -527,7 +527,6 @@
       let savedQuaternion = null;
       let savedScale = null; // Restored after each matrix bake so idle scaling never accumulates across frames.
       let savedPlaneRotationZ = null;
-      let idleReticleApplied = false; // Used to protect the aimed idle orientation from subsequent ground-clearance tilt.
       const toolPlane = mesh?.userData?.toolPlane || null;
 
       if (mesh && targetPose && !authoredToolActionActive && !attackInProgress) {
@@ -535,8 +534,7 @@
         savedQuaternion = this.quaternion.clone();
         try {
           const stanceFrame = applyRelativeHolderPose(this, sourcePose, targetPose);
-          if (activeSlot === 'weapon') idleReticleApplied = deps?.aimPlayerMeleeIdleStance?.(this, stanceFrame.yawRad) === true; // The shared game transform applies species scale and the aim orbit exactly once.
-          if (!idleReticleApplied && (activeSlot === 'weapon' || torchIdle)) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad); // Ordinary stances retain their existing scale and position.
+          if (activeSlot === 'weapon' || torchIdle) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
           if (torchIdle && Number.isFinite(targetPose.scale) && targetPose.scale > 0) {
             savedScale = this.scale.clone();
             this.scale.multiplyScalar(targetPose.scale); // Scale the neutral torch without changing subsequent swing/throw frames.
@@ -572,7 +570,7 @@
         const scaleIdentity=clearanceContext.scaleIdentity; // Height readiness matters only for explicitly enabled species scaling.
         const grips=window.HobunjiHandToolGrips;
         clearanceContext.fitOnly=activeSlot!=='weapon'&&(attackInProgress||authoredToolActionActive||(activeSlot==='ranged'&&(!!window.RangedWeapons?.playerActionState?.()||!!window.HobunjiRangedWeaponArchetypes?.activeThrownChargeItemKey?.()))); // Preserve established length, never rotate a working stroke.
-        clearanceContext.preserveOrientation=idleReticleApplied||!!targetPose?.worldUpright||(activeSlot==='ranged'&&window.RangedWeapons?.isLoaded?.(itemKey)!==false); // Flame up and loaded reticle bearing are authored constraints.
+        clearanceContext.preserveOrientation=!!targetPose?.worldUpright||(activeSlot==='ranged'&&window.RangedWeapons?.isLoaded?.(itemKey)!==false); // Flame up and loaded reticle bearing are authored constraints.
         clearanceContext.allowFit=activeSlot!=='ranged'&&!torchIdle&&(stanceApplied||!targetPose)&&!attackInProgress&&!authoredToolActionActive&&(!grips?.heightMultiplierForTool?.(itemKey)||grips?.characterHeightReady?.(scaleIdentity?.speciesId,scaleIdentity?.gender)!==false);
         if(clearanceContext.allowFit&&mesh&&clearance.needsFit(clearanceContext,mesh))grips?.applyHeldItemPlacement?.(mesh,itemKey,clearanceContext.gripContext||'melee',scaleIdentity);
         // Size every weapon from the authored LIGHT neutral, regardless of
@@ -612,7 +610,7 @@
       if (stanceApplied && targetPose?.worldUpright) worldUprightApplied = window.ToolWorldUpright?.apply?.(this, toolPlane, THREE, torchIdle ? -1 : 1) === true; // Torch's flame is authored at PNG -Y; correct that end only, without editing grip data.
       const stateLabel = attackInProgress
         ? `attack-neutral=${visual?.progress?.toFixed?.(2) ?? '0'}`
-        : idleReticleApplied ? 'idle-reticle-orbit' : stanceApplied ? 'idle-holder' : authoredToolActionActive ? 'authored-tool-action' : 'default';
+        : stanceApplied ? 'idle-holder' : authoredToolActionActive ? 'authored-tool-action' : 'default';
       lastHolderPoseOwner = stateLabel;
       logState(activeSlot, itemKey, def, stateLabel);
 
