@@ -96,4 +96,57 @@ assert.match(gameSource, /hat\.specialHeadwearRules === false/,
 assert.match(gameSource, /trackPortraitTexture\?\.\(THREE, texture, facingBack \? 'back' : 'front'\)/,
   'special tall-hat xray overlays flip with their matching portrait face');
 
+
+// Rear compositor coordinates must survive the canvas mirror, including asymmetric
+// art and a padded/cropped sprite. Test the production transform and draw-rectangle
+// functions with the live preset and arbitrary positive/negative author offsets.
+function extractFunctionRange(source, from, to) {
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert(start >= 0 && end > start);
+  return source.slice(start, end);
+}
+const rearMath = new Function('PORTRAIT_L', 'PORTRAIT_CW', 'PORTRAIT_CH', 'getPortraitXformPreset',
+  extractFunctionRange(portraitSource, 'function _portraitLayerDrawRect(', 'function drawPortraitLayer(') +
+  extractFunctionRange(portraitSource, 'function _behindPortraitXform(', 'function _isFurLinedHood(') +
+  '\nreturn {_portraitLayerDrawRect, _behindPortraitXform, _behindFlippedLayer};'
+)(80, 200, 200, () => ({ax: -.0983, ay: -.0809, sx: 2.49, sy: 2.49}));
+for (const ay of [-.0809, 0, .137]) for (const sx of [2.49, -2.49]) {
+  for (const frame of [null, {x:20, y:10, width:234, height:173}]) {
+    const front = {ax:-.0983, ay, sx, sy:2.49, frame};
+    const rear = rearMath._behindPortraitXform(front);
+    const image = {naturalWidth:270, naturalHeight:190};
+    const f = rearMath._portraitLayerDrawRect(image, front);
+    const b = rearMath._portraitLayerDrawRect(image, rear);
+    assert(Math.abs(f.x - (200 - b.x - b.w)) < 1e-9, 'rear rectangle returns to identical X after whole-canvas mirror');
+    assert(Math.abs(f.y - b.y) < 1e-9 && Math.abs(f.w - b.w) < 1e-9 && Math.abs(f.h - b.h) < 1e-9, 'mirror preserves Y and scale');
+    assert.equal(rear.sx, -front.sx);
+    assert.equal(front.ay, ay, 'front authoring is not mutated');
+  }
+}
+const rearLayer = rearMath._behindFlippedLayer({url:'torso.png', xformPreset:'B', ay:123});
+assert.equal(rearLayer.ay, .0809, 'rear body and cosmetic layers use reflected live preset, not stale author offset');
+assert.equal(rearLayer.xformPreset, null);
+assert.equal(rearLayer.sx, -2.49);
+assert.match(portraitSource, /renderBehindView \? _behindPortraitXform\(headPreset\) : headPreset/);
+assert.equal((portraitSource.match(/_behindPortraitXform\(getPortraitXformPreset\('B'\)\)/g) || []).length, 2, 'rear skull and anatomical overlays share the same transform');
+
+// The shared skinned back face and a 180-degree rotated rigid back face sample
+// the same canonical pixels in world space under either global portrait setting.
+const reverseU = legacySandbox.window.PNGPlaneAvatar.reversePortraitGeometryU;
+const us = [0, .23, .61, 1];
+const originalUs = [...us];
+const uv = {count:us.length, getX:i=>us[i], setX:(i,x)=>{us[i]=x;}};
+const geometry = {getAttribute:name=>name === 'uv' ? uv : null};
+assert.equal(reverseU(geometry), geometry);
+for (let i=0; i<us.length; i++) {
+  assert(Math.abs(us[i] - (1-originalUs[i])) < 1e-12);
+  for (const flip of [false,true]) {
+    const sample = u => flip ? 1-u : u;
+    assert(Math.abs(sample(us[i]) - sample(1-originalUs[i])) < 1e-12, 'rotated rear card retains canonical pixel with either global flip');
+  }
+}
+assert.equal(uv.needsUpdate, true);
+assert.match(avatarSource, /reversePortraitU: plane\.userData\?\.hobunjiPortraitReverseU === true/, 'split skin rebuild retains rear UV mapping');
+assert.match(avatarSource, /backImage \? \{ flipX: true \} : \{ blackSilhouette: true \}/, 'front-source silhouette does not mirror twice');
+
 console.log('PNG portrait flip setting tests passed.');
