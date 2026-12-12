@@ -150,7 +150,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
-    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">100% — Right</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="100"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Saved with this animation.</div></div>
+    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">100% — Right</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="100"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Yellow marker shows the origin. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
@@ -441,6 +441,13 @@ const toolBaseSideX = () => ((toolMirrored !== offhandAuthoringBase) ? -baseAtta
 let toolMirrored = false;
 const anchorDot = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0x6aa7ff }));
 toolBase.add(anchorDot);
+// The yellow marker shows the live anatomical shoulder pivot, not the hand origin.
+const shoulderPivotDot = new THREE.Mesh(new THREE.SphereGeometry(0.022,10,8),new THREE.MeshBasicMaterial({color:0xffd447,depthTest:false,depthWrite:false}));
+shoulderPivotDot.name='editor_shoulder_rotation_pivot';
+shoulderPivotDot.renderOrder=100;
+shoulderPivotDot.visible=false;
+rig.add(shoulderPivotDot);
+const shoulderPivotLeft=new THREE.Vector3(),shoulderPivotRight=new THREE.Vector3(); // Reused exclusively by the preview marker.
 
 function avatarCfg() { return window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {}; }
 // Same modelWidth===modelHeight square-prism scheme refreshPlayerAvatar() uses for the
@@ -2317,6 +2324,7 @@ function updateGroundPreviewStatus(now){
   if(node.textContent!==text)node.textContent=text;
 }
 function applyPoseToRig(pose) {
+  shoulderPivotDot.visible=false;
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
   applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw);
@@ -2410,8 +2418,10 @@ function applyPoseToRig(pose) {
   applyWeaponGroundPreview();
   // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
   // authoring remains uncorrected so dragging does not bake avoidance into the pose.
-  if (currentActionId === 'heavy_idle' && previewT <= .00001 && !anim.headRelative && !handCalibrationPresentationActive && gizmoMode === 'off') {
-    SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x));
+  if (currentActionId === 'heavy_idle' && previewT <= .00001 && anim.poses.neutral.shoulderRested && !anim.headRelative && !handCalibrationPresentationActive) {
+    // The marker remains visible while authoring the raw pose, even when the gizmo disables correction.
+    shoulderPivotDot.visible=SharedAttackPose.resolveShoulderPivot(avatarModel,rig,anim.poses.neutral.shoulderPivotPercent,shoulderPivotLeft,shoulderPivotRight,shoulderPivotDot.position);
+    if(gizmoMode==='off')SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x));
   }
 }
 
@@ -2534,7 +2544,18 @@ function templateForAction(action) {
     return template;
   }
   const preset = TOOL_PRESETS.find(entry => entry.id === action.templateId);
-  return preset ? cloneAnimationTemplate(preset) : null;
+  if(!preset)return null;
+  const template=cloneAnimationTemplate(preset);
+  // Keep the Heavy animation's authored shoulder settings when switching actions.
+  if(action.id==='heavy_idle'){
+    const authored=window.AttackIdleStanceEditor?.getConfig?.()?.stances?.heavyWeapon;
+    if(authored){
+      template.neutral={...template.neutral,...authored};
+      template.windup={...template.windup,...authored};
+      template.strike={...template.strike,...authored};
+    }
+  }
+  return template;
 }
 function setMirroredPreview(mirrored) {
   toolMirrored = !!mirrored;
