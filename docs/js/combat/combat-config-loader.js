@@ -126,7 +126,7 @@
     ['js/npc-social-seating-bridge.js?v=20261021h5c4cd26', () => !!window.HobunjiNpcSocialSeating],
     ['js/performance-loop-optimizations.js?v=20261203h51163af', () => !!window.HobunjiPerformanceLoopOptimizations],
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
-    ['js/combat/enemy-weapon-stances.js?v=20261212shoulderRest1', () => !!window.EnemyWeaponStances],
+    ['js/combat/enemy-weapon-stances.js?v=20261212shoulderRest3', () => !!window.EnemyWeaponStances],
     ['js/npc-held-equipment-v4.js?v=20261212hb0bf5f8', () => Number(window.NpcHeldEquipment?.version) >= 4],
     ['js/combat/ranged-weapon-archetypes.js?v=20261211attackTiming1', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 17],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
