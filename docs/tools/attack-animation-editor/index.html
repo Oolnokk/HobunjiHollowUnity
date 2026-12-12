@@ -91,6 +91,12 @@ canvas{display:block;width:100%;height:100%}
   font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#bfdbfe}
 .logLine{padding:2px 4px;border-radius:4px}
 .logToggle{position:absolute;right:10px;top:10px;z-index:9}
+#rotationPreview{position:absolute;right:10px;top:48px;z-index:9;max-width:calc(100% - 20px);
+  box-sizing:border-box;background:rgba(11,15,20,.88);border:1px solid var(--line);border-radius:10px;padding:6px}
+#rotationPreview .row{gap:4px}
+#rotationPreview button{font-size:11px;padding:6px 8px;min-height:32px}
+#rotationPreviewStatus{display:block;font-size:10px;color:var(--muted);margin-top:4px;max-width:100%;overflow-wrap:anywhere}
+@media(pointer:coarse){#rotationPreview button{min-height:40px}}
 .debugToggle{position:absolute;left:10px;top:10px;z-index:9}
 @media(max-width:760px){
   #app{flex-direction:column}
@@ -299,6 +305,15 @@ canvas{display:block;width:100%;height:100%}
 <div id="viewport">
   <button id="debugToggle" class="debugToggle secondary" style="font-size:12px;padding:6px 9px">🧭 Debug</button>
   <button id="logToggle" class="logToggle secondary" style="font-size:12px;padding:6px 9px">📋 Log</button>
+  <div id="rotationPreview" role="group" aria-label="Automatic rotation preview">
+    <div class="row">
+      <button type="button" class="secondary" id="rotationPreviewHead" aria-pressed="false" title="Loop head yaw and pitch without moving the camera">Head</button>
+      <button type="button" class="secondary" id="rotationPreviewCamera" aria-pressed="false" title="Loop a full camera orbit with elevation changes">Camera</button>
+      <button type="button" class="secondary" id="rotationPreviewBoth" aria-pressed="false" title="Loop head and camera rotation together">Both</button>
+      <button type="button" class="secondary" id="rotationPreviewStop" disabled>Stop</button>
+    </div>
+    <span id="rotationPreviewStatus">Rotation test · off</span>
+  </div>
   <div id="logPanel">
     <div class="logHead"><b>Debug Log</b><div class="row">
       <button id="copyLogBtn" class="secondary" style="font-size:11px;padding:5px 8px">Copy</button>
@@ -468,6 +483,87 @@ let lastScaledWorldPose = { x: 0, y: 0, z: 0 }; // Debug copy of the same final 
 let avatarModel = null;
 let handCalibrationPresentationActive = false; // Dedicated hand-calibration tab hides every animation/tool visual while the neutral GLB↔paper workflow is active.
 let neckPreviewStrength = 1; // Used by applyPoseToRig() to scale the preview-only automatic head counter-turn.
+// Rotation tests are transient view state: never written to the animation, history, or statue.
+const rotationPreview = {
+  mode: null, seconds: 0, yaw: 0, pitch: 0, statusAt: 0, // Shared by the render loop, head solve and corner readout.
+  cameraStart: new THREE.Vector3(), targetStart: new THREE.Vector3(), // Restore the user's view when the camera test stops.
+  orbitStart: new THREE.Spherical(), orbitSample: new THREE.Spherical(), orbitOffset: new THREE.Vector3(), // Reused orbit math, no frame allocations.
+};
+const rotationPreviewModes = ['head', 'camera', 'both']; // Maps the three corner buttons to test modes.
+const rotationPreviewPeriod = 8; // Seconds per repeatable head sweep / full camera orbit.
+function rotationPreviewHasHead() { return rotationPreview.mode === 'head' || rotationPreview.mode === 'both'; }
+function rotationPreviewHasCamera() { return rotationPreview.mode === 'camera' || rotationPreview.mode === 'both'; }
+function syncRotationPreviewButtons() {
+  for (const mode of rotationPreviewModes) {
+    const button = $('rotationPreview' + mode[0].toUpperCase() + mode.slice(1));
+    const active = rotationPreview.mode === mode;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = handCalibrationPresentationActive;
+  }
+  $('rotationPreviewStop').disabled = !rotationPreview.mode;
+}
+function stopRotationPreview({restoreCamera = true, reason = 'stopped'} = {}) {
+  if (!rotationPreview.mode) return;
+  const hadHead = rotationPreviewHasHead(); // Only clear pitch if this test owned it.
+  const hadCamera = rotationPreviewHasCamera();
+  const previousMode = rotationPreview.mode;
+  rotationPreview.mode = null;
+  rotationPreview.yaw = rotationPreview.pitch = 0;
+  if (hadCamera && restoreCamera) {
+    controls.target.copy(rotationPreview.targetStart);
+    camera.position.copy(rotationPreview.cameraStart);
+    controls.update();
+  }
+  if (hadHead && avatarModel?.userData?.neckRig?.neckJoint) avatarModel.userData.neckRig.neckJoint.rotation.x = 0;
+  syncRotationPreviewButtons();
+  $('rotationPreviewStatus').textContent = 'Rotation test · ' + reason;
+  logDebug('Rotation preview ' + previousMode + ': ' + reason);
+}
+function startRotationPreview(mode) {
+  if (!rotationPreviewModes.includes(mode) || handCalibrationPresentationActive || transformControls.dragging) return;
+  if (rotationPreview.mode === mode) { stopRotationPreview(); return; }
+  stopRotationPreview();
+  rotationPreview.mode = mode;
+  rotationPreview.seconds = rotationPreview.yaw = rotationPreview.pitch = rotationPreview.statusAt = 0;
+  rotationPreview.cameraStart.copy(camera.position);
+  rotationPreview.targetStart.copy(controls.target);
+  rotationPreview.orbitStart.setFromVector3(rotationPreview.orbitOffset.copy(camera.position).sub(controls.target));
+  syncRotationPreviewButtons();
+  logDebug('Rotation preview: ' + mode + ' · ' + rotationPreviewPeriod + 's loop');
+}
+function updateRotationPreview(dt, now) {
+  if (!rotationPreview.mode || document.hidden) return;
+  // Do not jump through the test after a background-tab suspension.
+  rotationPreview.seconds = (rotationPreview.seconds + Math.min(Math.max(dt, 0), .25)) % rotationPreviewPeriod;
+  const phase = rotationPreview.seconds * 2 * Math.PI / rotationPreviewPeriod; // Shared repeatable phase.
+  if (rotationPreviewHasHead()) {
+    rotationPreview.yaw = Math.sin(phase) * Math.PI / 2;
+    rotationPreview.pitch = Math.sin(phase * 2) * Math.PI / 6;
+  }
+  if (rotationPreviewHasCamera()) {
+    const start = rotationPreview.orbitStart;
+    const minPhi = Math.max(.01, controls.minPolarAngle);
+    const maxPhi = Math.min(Math.PI - .01, controls.maxPolarAngle);
+    rotationPreview.orbitSample.set(start.radius,
+      THREE.MathUtils.clamp(start.phi + Math.sin(phase) * Math.PI / 12, minPhi, maxPhi),
+      start.theta + phase);
+    camera.position.copy(rotationPreview.targetStart).add(rotationPreview.orbitOffset.setFromSpherical(rotationPreview.orbitSample));
+  }
+  if (now >= rotationPreview.statusAt) {
+    rotationPreview.statusAt = now + 100; // Mobile-visible diagnostics at 10Hz, not every frame.
+    const head = rotationPreviewHasHead() ? ' · head ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.yaw)) + '° yaw / ' + Math.round(THREE.MathUtils.radToDeg(rotationPreview.pitch)) + '° pitch' : '';
+    const orbit = rotationPreviewHasCamera() ? ' · orbit ' + Math.floor(THREE.MathUtils.radToDeg(phase)) + '°' : '';
+    $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit;
+  }
+}
+for (const mode of rotationPreviewModes) {
+  $('rotationPreview' + mode[0].toUpperCase() + mode.slice(1)).addEventListener('click', () => startRotationPreview(mode));
+}
+$('rotationPreviewStop').addEventListener('click', () => stopRotationPreview());
+controls.addEventListener('start', () => {
+  if (rotationPreviewHasCamera()) stopRotationPreview({restoreCamera:false, reason:'manual camera'});
+}); // Manual orbit takes over from the current view, without snapping back.
 let neckPreviewRadiusFrac = 0.30; // Diagnostic slider follows the native painted-head band until the user changes its radius.
 let neckPreviewRadiusCustomized = false; // Only an explicit radius edit may override production skin weights.
 const neckPreviewOriginalSkin = new WeakMap(); // Keeps one original skinIndex/skinWeight copy per editor geometry for reversible diagnostics.
@@ -679,6 +775,7 @@ function refreshPreviewDebug() {
     'Latest: flail heads use locomotion, or the last strike-return tip velocity when stationary; scrubbing replays from a clean head state.',
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
+    'Rotation preview: ' + $('rotationPreviewStatus').textContent,
     `Neck preview: ${Math.round(neckPreviewStrength * 100)}% strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
     `Animation origin: ${$('headRelative').checked ? 'head' : 'hand'}`,
     `Head vertex overlay: ${$('showHeadSkinVertices').checked ? `${headSkinVertexCount} unique weighted vertices shown` : 'hidden'}`,
@@ -882,7 +979,10 @@ let gizmoMode = 'off'; // 'off' | 'translate' | 'rotate'
 let gizmoTargetMode = 'tool'; // Gizmo can edit the tool, a virtual Nut/Bridge endpoint, or the avatar-local right hand.
 let editPhase = 'windup'; // Single source of truth for pose tabs, sliders, and TransformControls.
 
-transformControls.addEventListener('dragging-changed', e => { controls.enabled = !e.value; });
+transformControls.addEventListener('dragging-changed', e => {
+  if (e.value) stopRotationPreview({restoreCamera:false, reason:'gizmo editing'});
+  controls.enabled = !e.value;
+});
 // The 3D gizmo drives a proxy rather than the holder, so it can (1) sit on the weapon you actually SEE and (2) use the
 // frame each channel is authored in. The saved pose belongs to the holder (the hidden source weapon), but what is drawn
 // may sit a little away from it: the dual-wield copies are offset along their plane normal, and the held visual carries
@@ -2052,7 +2152,14 @@ function applyPoseToRig(pose) {
   // mirrors the game by automatically countering the authored bodyYaw so
   // the preview head keeps facing the fixed forward/aim direction.
   const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;
-  if (neckJoint) neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength;
+  if (neckJoint) {
+    const testingHead = !handCalibrationPresentationActive && rotationPreviewHasHead();
+    neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength + (testingHead ? rotationPreview.yaw : 0);
+    if (testingHead) {
+      neckJoint.rotation.order = 'YXZ'; // Same yaw/pitch composition order as the runtime head-aim solve.
+      neckJoint.rotation.x = rotationPreview.pitch;
+    }
+  }
   toolHolder.scale.setScalar(safeNum(anim.poses.neutral.scale, 1));
   const toolPlane = toolPlaneMesh?.userData?.toolPlane;
   if (toolPlane) {
@@ -2641,6 +2748,8 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   },
   setHandCalibrationPresentation(active) {
     handCalibrationPresentationActive = !!active;
+    if (handCalibrationPresentationActive) stopRotationPreview({reason:'hand calibration'});
+    syncRotationPreviewButtons();
     if (handCalibrationPresentationActive) {
       rig.rotation.set(0, 0, 0); // Immediate neutralization on tab entry; the animation loop is also guarded in applyPoseToRig().
       rig.quaternion.identity();
@@ -3025,6 +3134,7 @@ async function bakeStatuePiece({poseKey='neutral',includeWeapon=true,name='Posed
   const assembly=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(record=>record.itemKey===currentToolKey&&record.attached);
   if(includeWeapon&&assembly&&!assembly.loaded)throw Error('The weapon assembly is still loading its connector/head/layers. Export only when the whole weapon is visible.');
   const finishImage=await loadStatueFinish(finish); // Load on demand so regular Attack Editor sessions do not request a statue texture.
+  stopRotationPreview({reason:'statue capture'}); // A diagnostic head pose must never become authored statue geometry.
   const previousPlaying=playing,previousT=previewT,previousPhase=editPhase; // Restores the source editor after capture.
   const exportGroup=new THREE.Group(),textures=new Map(); // One shared carved canvas per source sprite.
   let meshCount=0,weaponCount=0,skinnedCount=0;
@@ -3161,6 +3271,7 @@ function animate() {
   const now = performance.now();
   const dt = (now - lastFrameTime) / 1000;
   lastFrameTime = now;
+  updateRotationPreview(dt, now); // Independent of the attack timeline, including paused inspection.
   if (playing) {
     previewT += dt / Math.max(0.05, anim.durationS);
     if (previewT > 1) previewT -= Math.floor(previewT);
