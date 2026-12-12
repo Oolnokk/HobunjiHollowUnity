@@ -122,9 +122,9 @@ assert.match(game, /let playerPoseOrbitScale = 1/, 'player must cache explicit p
 assert.match(game, /scaleForPose\?\.\(playerPoseOrbitScale, playerArmLength\)/, 'player final pose scale must prefer explicit orbit over anatomy');
 assert.match(game, /transformPosePoint\(point, \{[\s\S]*baseY,[\s\S]*modelHeight: playerAvatarModelHeight[\s\S]*poseOrbitScale: playerPoseOrbitScale/, 'player finished point must split horizontal orbit from rigger-derived vertical height mapping');
 assert.match(game, /function playerRangedReticleOrbitFrame\(targetOverride = null\)[\s\S]*targetOverride \|\| currentPlayerPerspectiveTarget\(\)\?\.point[\s\S]*yawRad: Math\.atan2\(dx, dz\)[\s\S]*pitchRad: Math\.atan2\(dy, horizontal\)/, 'ranged pose frame must derive yaw and vertical aim from either fishing\'s fixed cast target or the shared finite 3D reticle point, never camera pitch sign conventions');
-assert.match(game, /function orbitScaledRangedToolPointTowardReticle\(point, reticleFrame[\s\S]*const pitch = -\(Number\(reticleFrame\?\.pitchRad\) \|\| 0\)[\s\S]*pitchedY = dy \* cosPitch \+ forward \* sinPitch/, 'ready ranged pose orbit must explicitly reverse the visual X-axis sign so looking up raises rather than lowers the animation orbit');
+assert.match(game, /function orbitScaledRangedToolPointTowardReticle\(point, reticleFrame[\s\S]*const pitch = Number\(reticleFrame\?\.pitchRad\) \|\| 0[\s\S]*pitchedY = dy \* cosPitch \+ forward \* sinPitch/, 'explicit orbit math uses positive elevation to raise forward points');
 assert.match(game, /const reticleFrame = rangedTracksAim \? playerRangedReticleOrbitFrame\(\) : null[\s\S]*toolAimPitchRad = rangedTracksAim \? -\(reticleFrame\?\.pitchRad \?\? currentPlayerAimPitch\(\)\) : 0[\s\S]*orbitScaledRangedToolPointTowardReticle\(toolHolder\.position, reticleFrame, toolVθ\)/, 'idle ranged stance must use the shared reticle target while applying the corrected visual pitch sign');
-assert.match(game, /const reticleAligned = combatSwingAlignToReticle && \(activeTool === 'ranged' \|\| activeTool === 'harpoon' \|\| activeTool === 'adventuring'\)[\s\S]*const reticleFrame = reticleAligned \? playerRangedReticleOrbitFrame\(combatSwingAimTargetOverride\) : null[\s\S]*orbitScaledRangedToolPointTowardReticle\(toolHolder\.position, reticleFrame, vθ\)/, 'ranged and fishing throw poses must share the same scaled aim-frame path, with fishing able to pin the selected water tile');
+assert.match(game, /const reticleAligned = combatSwingAlignToReticle && \(activeTool === 'ranged' \|\| activeTool === 'harpoon' \|\| activeTool === 'adventuring'\)[\s\S]*const reticleFrame = aimWeight > 0 \? playerRangedReticleOrbitFrame\(combatSwingAimTargetOverride\) : null[\s\S]*orbitScaledRangedToolPointTowardReticle\(toolHolder\.position, reticleFrame, vθ\)/, 'ranged and fishing share the scaled reticle frame, with fishing able to pin the selected water tile');
 assert.match(game, /rangedReticleOrbit:[\s\S]*species-scale-then-shared-reticle-orbit/, 'mobile pose debug must expose the shared reticle target and reticle-driven orbit mode');
 // Player/hostile rig height and orbit equality is executed in test-enemy-mask-slots-and-rig.js.
 assert.match(bandit, /poseOrbitScale/, 'bandit melee must propagate explicit orbit scale');
@@ -161,5 +161,51 @@ assert.doesNotMatch(idleConfig, /armLength|poseOrbitScale|poseCentroid|SpeciesPo
 const tletingan = JSON.parse(fs.readFileSync('docs/config/species/tletingan.json', 'utf8'));
 assert.strictEqual(tletingan.male.armLength, 0.612, 'anatomical arm length must remain intact');
 assert.strictEqual(tletingan.female.armLength, 0.603, 'anatomical arm length must remain intact');
+
+
+// Execute the real orbit helper at every cardinal heading, with positive/negative elevation
+// and a legitimate world-zero pivot (not the deliberately nonzero player fallback).
+{
+  const orbitSource = game.slice(game.indexOf('      function orbitScaledRangedToolPointTowardReticle('), game.indexOf('      window.HobunjiAttackArmReachDebug'));
+  const orbit = vm.runInNewContext(orbitSource + '\n orbitScaledRangedToolPointTowardReticle;', {
+    scaleToolWorldPointAroundPlayerCentroid() {},
+    _toolPoseCentroidDebug: { finalWorld: {} },
+    THREE: { MathUtils: { radToDeg: n => n * 180 / Math.PI } },
+    playerMesh: { position: { x: 9, y: 9, z: 9 } },
+  });
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    for (const pitch of [-Math.PI / 6, 0, Math.PI / 6]) {
+      const point = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw), set(x,y,z) { Object.assign(this,{x,y,z}); } };
+      orbit(point, { yawRad: yaw, pitchRad: pitch, pivotX: 0, pivotY: 0, pivotZ: 0 }, yaw);
+      assert(Math.abs(point.y - Math.sin(pitch)) < 1e-10, 'reticle elevation must raise/lower a forward weapon point at every heading');
+      assert(Math.abs(Math.hypot(point.x, point.y, point.z) - 1) < 1e-10, 'aim orbit preserves radius');
+    }
+  }
+}
+// Both reloadable bow definitions opt in; their authored ready and empty
+// stances remain distinct, and NPC recovery uses the opposite endpoint.
+{
+  const start = ranged.indexOf('  const POSE_CHANNELS =');
+  const end = ranged.indexOf('  function playerActionLabel(', start);
+  const source = ranged.slice(start, end);
+  const sample = vm.runInNewContext(source + '\n poseAtAction;', {
+    poseForAction: (def, kind) => kind === 'load' ? def.loadPose : def.firePose,
+    fireReleaseFrac: () => 0.08, fireWindupFrac: () => 0.05,
+  });
+  const neutral = { x: 0.23, y: 0.08, z: 0.14, pitch: 16, yaw: 65, roll: 11, bodyYaw: -52 };
+  const empty = { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, roll: 0, bodyYaw: 0 };
+  const def = { switchReadyOnRecovery: true, fireSequence: 'attack', reloadSequence: 'attack',
+    fireHoldFrac: 0.17, reloadHoldFrac: 0.692, firePose: { neutral, windup: neutral, strike: neutral },
+    loadPose: { neutral: empty, windup: empty, strike: empty } };
+  for (const [kind, from, to] of [['fire', neutral, empty], ['load', empty, neutral]]) {
+    for (const key of Object.keys(from)) {
+      assert(Math.abs(sample(def, kind, 0)[key] - from[key]) < 1e-10);
+      assert(Math.abs(sample(def, kind, 1)[key] - to[key]) < 1e-10);
+    }
+  }
+  assert.equal(sample({ ...def, switchReadyOnRecovery: false }, 'fire', 1).yaw, neutral.yaw, 'other ranged archetypes retain their own recovery');
+  assert.match(ranged, /returnNeutral: poseForAction\(def, kind === 'load' \? 'fire' : 'load'\)\?\.neutral/);
+  assert.match(game, /readyTransition === 'fire' \? 1 - recovery : readyTransition === 'load' \? recovery/);
+}
 
 console.log('species/gender authored pose orbit scaling regression: ok');
