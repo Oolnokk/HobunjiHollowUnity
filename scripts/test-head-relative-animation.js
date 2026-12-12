@@ -266,94 +266,92 @@ console.log('head-relative animation anchors and reused samples PASS');
   assert.deepEqual({ ...mouths.pixelFor('nuhongan', 'male', rig, { width: 512, height: 512 }) }, { x: 7, y: 9 }, 'species with no mouth keep the head centroid');
 }
 
- // Shoulder-rested head avoidance: the baked surface yields only on the threatened side.
+
+ // Shoulder-rest angular blend: exercise the real bake and render API.
  {
    class Bounds {
      constructor(){this.min=new V3();this.max=new V3();}
      makeEmpty(){this.min.set(Infinity,Infinity,Infinity);this.max.set(-Infinity,-Infinity,-Infinity);}
      expandByPoint(p){for(const k of ['x','y','z']){this.min[k]=Math.min(this.min[k],p[k]);this.max[k]=Math.max(this.max[k],p[k]);}}
    }
-   V3.prototype.applyMatrix4=function(matrix){if(!matrix.direction)return this;const {x,z}=matrix.direction;return this.set(this.x*x+this.z*z,this.y,-this.x*z+this.z*x);}; // Identity or a real horizontal escape-frame projection.
-   const T={...THREE,Box3:Bounds};
-   const corners=[]; // Thin head proxy extends forward from its neck pivot.
-   for(const x of [-.06,.06])for(const y of [.25,.55])for(const z of [.25,.45])corners.push(new V3(x,y,z));
-   const right=[new V3(.25,.15,-.2),new V3(.25,.8,-.2),new V3(.25,.8,.2),new V3(.25,.15,.2)];
-   const left=right.map(p=>new V3(-p.x,p.y,p.z));
-   const grid=attach.bakeShoulderGrid(T,corners,{},new V3(),[right],1,.01);
-   const mirrored=attach.bakeShoulderGrid(T,corners,{},new V3(),[left],-1,.01);
-   const sample=(yaw,pitch=0)=>attach.sampleShoulderGrid(grid,yaw*Math.PI/180,pitch*Math.PI/180);
-   assert.equal(grid.length,1200,'one cached yaw/pitch table');
-   assert(sample(90)>.15,'head turning into the weapon pushes it outward');
-   assert.equal(sample(-90),0,'head turning away never drags the weapon');
-   assert.equal(sample(0),0,'neutral clear pose stays exactly authored');
-   assert.equal(sample(90,-90),0,'pitching clear of the weapon returns to authored rest');
-   assert(Math.abs(sample(180)-sample(-180))<1e-8,'yaw wraps continuously');
-   assert(Math.abs(sample(90)-attach.sampleShoulderGrid(mirrored,-Math.PI/2,0))<1e-7,'opposite shoulder is symmetric');
-   for(let y=-90;y<=90;y+=5)for(let x=-180;x<=180;x+=5)assert(Number.isFinite(sample(x,y))&&sample(x,y)>=0,'every lookup is finite and unilateral');
-   // A shoulder-rested blade behind the head needs rearward, not lateral, clearance.
-   const backBlade=[new V3(-.17,.12,-.23),new V3(.17,.12,-.23),new V3(.17,.7,-.23),new V3(-.17,.7,-.23)];
-   const backHead=[];for(const x of [-.12,.12])for(const y of [.15,.5])for(const z of [-.04,.04])backHead.push(new V3(x,y,z));
-   const direction=attach.shoulderEscapeDirection([backBlade],new V3(0,.325,0),.25,-1);
-   assert(Math.abs(direction.x)<1e-8 && direction.z<-.999,'rear blade chooses a rearward escape direction');
-   const transform={direction};
-   const backGrid=attach.bakeShoulderGrid(T,backHead,transform,new V3(),[backBlade.map(p=>new V3().copy(p).applyMatrix4(transform))],1,.01);
-   const backSample=pitch=>attach.sampleShoulderGrid(backGrid,0,pitch*Math.PI/180);
-   assert(backSample(-30)>.025,'backward pitch moves the rear weapon at the preview test amplitude');
-   assert.equal(backSample(30),0,'opposite pitch leaves the shoulder-rested weapon at rest');
-   assert.equal(backSample(0),0,'clear neutral is not displaced');
-   const sideDirection=attach.shoulderEscapeDirection([right],new V3(0,.4,0),.25,1);
-   assert(sideDirection.x>.999 && Math.abs(sideDirection.z)<1e-8,'side blade still moves laterally');
-   const diagonal=backBlade.map(p=>new V3(p.x-.32,p.y,p.z));
-   const diagonalDirection=attach.shoulderEscapeDirection([diagonal],new V3(0,.325,0),.25,-1);
-   assert(diagonalDirection.x<0&&diagonalDirection.z<0,'diagonal shoulder placement escapes both sideways and backward');
-   // Exercise the complete production bake and apply path with a rigid
-   // scene fixture: a real plane behind the neck, a hidden source material
-   // (as on a visible dual copy), and a changing live neck quaternion.
-   {
-     class M4 {
-       constructor(){this.set(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);}
-       set(...rows){this.elements=Array.from({length:16},(_,i)=>rows[(i%4)*4+Math.floor(i/4)]);return this;}
-       copy(m){this.elements=m.elements.slice();return this;}
-       invert(){return this;} // Body and holder parent are identity in this fixture.
-       multiplyMatrices(a,b){const e=[];for(let c=0;c<4;c++)for(let row=0;row<4;row++){let v=0;for(let k=0;k<4;k++)v+=a.elements[k*4+row]*b.elements[c*4+k];e[c*4+row]=v;}this.elements=e;return this;}
-     }
-     const originalApply=V3.prototype.applyMatrix4;
-     V3.prototype.applyMatrix4=function(m){if(!m.elements)return originalApply.call(this,m);const a=m.elements,{x,y,z}=this;return this.set(a[0]*x+a[4]*y+a[8]*z+a[12],a[1]*x+a[5]*y+a[9]*z+a[13],a[2]*x+a[6]*y+a[10]*z+a[14]);};
-     V3.prototype.clone=function(){return new V3().copy(this);};
-     V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
-     V3.prototype.length=function(){return Math.hypot(this.x,this.y,this.z);};
-     V3.prototype.setFromMatrixScale=function(m){const a=m.elements;return this.set(Math.hypot(a[0],a[1],a[2]),Math.hypot(a[4],a[5],a[6]),Math.hypot(a[8],a[9],a[10]));};
-     Q4.prototype.clone=function(){return new Q4().copy(this);};
-     Q4.prototype.identity=function(){return this.set(0,0,0,1);};
-     const T3={...T,Matrix4:M4};
-     const root={matrixWorld:new M4(),updateWorldMatrix(){}};
-     const neck={parent:root,position:new V3(),scale:new V3(1,1,1),quaternion:new Q4(),updateWorldMatrix(){},worldToLocal(p){return p;}};
-     const avatar={userData:{neckRig:{neckJoint:neck,headBoundsPx:{left:0,right:1,top:0,bottom:1}}},updateMatrixWorld(){}};
-     const weapon={parent:root,position:new V3(0,0,-.23),scale:new V3(1,1,1),updateWorldMatrix(){},getWorldPosition(p){return p.copy(this.position);}};
-     const plane={isMesh:true,visible:true,material:{visible:false},rotation:{z:0},geometry:{boundingBox:{min:new V3(-.17,.12,0),max:new V3(.17,.7,0),isEmpty:()=>false}},matrixWorld:new M4().set(1,0,0,0,0,1,0,0,0,0,1,-.23,0,0,0,1)};
-     let walks=0,reads=0;const mesh={userData:{toolPlane:plane},scale:new V3(1,1,1),updateWorldMatrix(){},traverse(fn){walks++;fn(plane);}};
-     plane.parent=mesh;
-     const originalApi=mathContext.window.PNGPlaneAvatar;
-     mathContext.window.PNGPlaneAvatar={resolveSkinnedPixelWorldPosition(_avatar,p,out){reads++;return out.set((p.x-.5)*.24,.5-p.y*.35,0);}};
-     const rest={shoulderRested:true};
-     const setPitch=deg=>{neck.quaternion.setFromEuler({x:deg*Math.PI/180,y:0,z:0});weapon.position.set(0,0,-.23);};
-     setPitch(-45);
-     assert(attach.applyShoulderRest(T3,weapon,mesh,avatar,root,rest,-1),'production rearward bake applies a correction');
-     assert(weapon.position.z<-.26,'visible holder moves rearward');
-     assert.equal(walks,1,'first frame walks the source geometry only once');
-     assert.equal(reads,4,'first bake samples four head landmarks');
-     const count=attach.shoulderRestSnapshot().bakes;
-     setPitch(45);
-     assert.equal(attach.applyShoulderRest(T3,weapon,mesh,avatar,root,rest,-1),false,'opposite pitch uses a cached zero correction');
-     assert.equal(weapon.position.z,-.23,'opposite pitch preserves the authored position exactly');
-     for(let i=0;i<120;i++){setPitch(Math.sin(i*.1)*45);attach.applyShoulderRest(T3,weapon,mesh,avatar,root,rest,-1);}
-     assert.equal(attach.shoulderRestSnapshot().bakes,count,'head movement never rebakes the live table');
-     assert.equal(walks,1,'no per-frame geometry traversal');
-     assert.equal(reads,4,'no per-frame skinned head landmark sampling');
-     mathContext.window.PNGPlaneAvatar=originalApi;
-     V3.prototype.applyMatrix4=originalApply;
+   class M4 {
+     constructor(){this.set(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);}
+     set(...rows){this.elements=Array.from({length:16},(_,i)=>rows[(i%4)*4+Math.floor(i/4)]);return this;}
+     copy(m){this.elements=m.elements.slice();return this;}
+     invert(){const a=this.elements;a[12]=-a[12];a[13]=-a[13];a[14]=-a[14];return this;} // Fixture matrices are translation-only.
+     multiplyMatrices(a,b){const e=[];for(let c=0;c<4;c++)for(let row=0;row<4;row++){let v=0;for(let k=0;k<4;k++)v+=a.elements[k*4+row]*b.elements[c*4+k];e[c*4+row]=v;}this.elements=e;return this;}
    }
+   V3.prototype.applyMatrix4=function(m){const a=m.elements,{x,y,z}=this;return this.set(a[0]*x+a[4]*y+a[8]*z+a[12],a[1]*x+a[5]*y+a[9]*z+a[13],a[2]*x+a[6]*y+a[10]*z+a[14]);};
+   V3.prototype.clone=function(){return new V3().copy(this);};
+   V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
+   V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
+   V3.prototype.length=function(){return Math.sqrt(this.lengthSq());};
+   V3.prototype.normalize=function(){return this.multiplyScalar(1/(this.length()||1));};
+   V3.prototype.crossVectors=function(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);};
+   V3.prototype.transformDirection=function(m){const a=m.elements,{x,y,z}=this;return this.set(a[0]*x+a[4]*y+a[8]*z,a[1]*x+a[5]*y+a[9]*z,a[2]*x+a[6]*y+a[10]*z).normalize();};
+   V3.prototype.setFromMatrixScale=function(m){const a=m.elements;return this.set(Math.hypot(a[0],a[1],a[2]),Math.hypot(a[4],a[5],a[6]),Math.hypot(a[8],a[9],a[10]));};
+   Q4.prototype.clone=function(){return new Q4().copy(this);};
+   Q4.prototype.identity=function(){return this.set(0,0,0,1);};
+   Q4.prototype.setFromAxisAngle=function(a,t){const k=Math.sin(t/2);return this.set(a.x*k,a.y*k,a.z*k,Math.cos(t/2));};
+   const T={...THREE,Box3:Bounds,Matrix4:M4};
+   const root={matrixWorld:new M4(),updateWorldMatrix(){}};
+   const backHead=[];for(const x of [-.12,.12])for(const y of [.15,.5])for(const z of [-.04,.04])backHead.push(new V3(x,y,z));
+   const blade=[new V3(-.17,.12,-.23),new V3(.17,.12,-.23),new V3(.17,.7,-.23),new V3(-.17,.7,-.23)];
+   const pivot=new V3(0,0,-.23),axis=new V3(-1,0,0);
+   const baked=attach.bakeShoulderGrid(T,backHead,new M4(),new V3(),[blade],pivot,axis,.01);
+   const grid=baked.grid;
+   const sample=(yaw,pitch)=>attach.sampleShoulderGrid(grid,yaw*Math.PI/180,pitch*Math.PI/180);
+   assert.equal(grid.length,1200,'one cached yaw/pitch angular table');
+   assert(sample(0,-30)>.05,'backward tilt rotates the rear blade out of the way');
+   assert.equal(sample(0,30),0,'opposite pitch leaves the original rotation untouched');
+   assert.equal(sample(0,0),0,'clear neutral remains authored');
+   assert(Math.abs(sample(180,0)-sample(-180,0))<1e-8,'yaw wraps continuously');
+   for(let y=-90;y<=90;y+=5)for(let x=-180;x<=180;x+=5)assert(Number.isFinite(sample(x,y))&&sample(x,y)>=0&&sample(x,y)<=Math.PI/2+1e-6,'every angular lookup is finite and bounded');
    const before=grid.slice();for(let i=0;i<1000;i++)sample(i*.31,15);
-   assert.deepEqual(grid,before,'live sampling never changes or rebuilds the table');
+   assert.deepEqual(grid,before,'live sampling does not mutate the table');
+   const sideBlade=[new V3(.25,.1,-.2),new V3(.25,.7,-.2),new V3(.25,.7,.2),new V3(.25,.1,.2)];
+   const forwardHead=[];for(const x of [-.06,.06])for(const y of [.25,.55])for(const z of [.25,.45])forwardHead.push(new V3(x,y,z));
+   const right=attach.bakeShoulderGrid(T,forwardHead,new M4(),new V3(),[sideBlade],new V3(.25,0,0),new V3(0,0,-1),.01).grid;
+   const left=attach.bakeShoulderGrid(T,forwardHead,new M4(),new V3(),[sideBlade.map(p=>new V3(-p.x,p.y,p.z))],new V3(-.25,0,0),new V3(0,0,1),.01).grid;
+   assert(attach.sampleShoulderGrid(right,Math.PI/2,0)>.05,'turning toward a side blade rotates it');
+   assert.equal(attach.sampleShoulderGrid(right,-Math.PI/2,0),0,'turning away does not rotate');
+   assert(Math.abs(attach.sampleShoulderGrid(right,Math.PI/2,0)-attach.sampleShoulderGrid(left,-Math.PI/2,0))<1e-6,'mirrored side correction is symmetric');
+   // A nonzero grip and an arbitrary original pose must preserve the exact
+   // grip in parent space, even though the holder origin follows an arc.
+   const rotated={position:new V3(1,2,3),quaternion:new Q4().setFromEuler({x:.3,y:.4,z:.1}),scale:new V3(1.4,1.4,1.4)};
+   const grip=new V3(.02,.04,.25);
+   const gripPosition=h=>grip.clone().multiply(h.scale).applyQuaternion(h.quaternion).add(h.position);
+   const anchored=gripPosition(rotated),oldQ=rotated.quaternion.clone();
+   attach.rotateShoulderAtGrip(rotated,grip,new V3(1,0,0),.7,new Q4(),new V3(),new V3());
+   assert(rotated.quaternion.angleTo(oldQ)>.69,'weapon orientation actually changes');
+   assert(gripPosition(rotated).sub(anchored).length()<1e-9,'main-hand grip remains fixed to numerical precision');
+   // Complete bake/application with a source plane behind a neutral head.
+   const neck={parent:root,position:new V3(),scale:new V3(1,1,1),quaternion:new Q4(),updateWorldMatrix(){},worldToLocal(p){return p;}};
+   const avatar={userData:{neckRig:{neckJoint:neck,headBoundsPx:{left:0,right:1,top:0,bottom:1}}},updateMatrixWorld(){}};
+   const weapon={parent:root,position:new V3(0,0,-.23),quaternion:new Q4(),scale:new V3(1,1,1),matrixWorld:new M4(),updateWorldMatrix(){this.matrixWorld.set(1,0,0,this.position.x,0,1,0,this.position.y,0,0,1,this.position.z,0,0,0,1);},getWorldPosition(p){return p.copy(this.position);}};
+   const plane={isMesh:true,visible:true,material:{visible:false},rotation:{z:0},geometry:{boundingBox:{min:new V3(-.17,.12,0),max:new V3(.17,.7,0),isEmpty:()=>false}},matrixWorld:new M4().set(1,0,0,0,0,1,0,0,0,0,1,-.23,0,0,0,1)};
+   let walks=0,reads=0;const mesh={userData:{toolPlane:plane},scale:new V3(1,1,1),updateWorldMatrix(){},traverse(fn){walks++;fn(plane);}};
+   plane.parent=mesh;
+   const originalApi=mathContext.window.PNGPlaneAvatar;
+   mathContext.window.PNGPlaneAvatar={resolveSkinnedPixelWorldPosition(_avatar,p,out){reads++;return out.set((p.x-.5)*.24,.5-p.y*.35,0);}};
+   const rest={shoulderRested:true},mainGrip=new V3(0,.02,.03);
+   const setPitch=deg=>{neck.quaternion.setFromEuler({x:deg*Math.PI/180,y:0,z:0});weapon.position.set(0,0,-.23);weapon.quaternion.identity();};
+   const liveGrip=()=>mainGrip.clone().multiply(weapon.scale).applyQuaternion(weapon.quaternion).add(weapon.position);
+   setPitch(-45);const originalGrip=liveGrip();
+   assert(attach.applyShoulderRest(T,weapon,mesh,avatar,root,rest,-1,mainGrip),'production rearward bake applies an angular correction');
+   assert(weapon.quaternion.angleTo(new Q4())>.05,'live weapon rotates, not merely slides');
+   assert(liveGrip().sub(originalGrip).length()<1e-9,'live primary grip never translates');
+   assert.equal(walks,1,'first frame traverses geometry once');
+   assert.equal(reads,4,'first bake samples four head landmarks');
+   const count=attach.shoulderRestSnapshot().bakes;
+   setPitch(45);
+   assert.equal(attach.applyShoulderRest(T,weapon,mesh,avatar,root,rest,-1,mainGrip),false,'opposite pitch uses cached zero correction');
+   assert.equal(weapon.position.z,-.23,'opposite pitch preserves original position');
+   assert.equal(weapon.quaternion.angleTo(new Q4()),0,'opposite pitch preserves original orientation');
+   for(let i=0;i<120;i++){setPitch(Math.sin(i*.1)*45);const p=liveGrip();attach.applyShoulderRest(T,weapon,mesh,avatar,root,rest,-1,mainGrip);assert(liveGrip().sub(p).length()<1e-9,'grip stays fixed for every live angle');}
+   assert.equal(attach.shoulderRestSnapshot().bakes,count,'head movement never rebakes');
+   assert.equal(walks,1,'no per-frame geometry traversal');
+   assert.equal(reads,4,'no per-frame head landmark sampling');
+   mathContext.window.PNGPlaneAvatar=originalApi;
  }
- console.log('shoulder-rested baked blend space PASS');
+ console.log('shoulder-rested angular blend space PASS');
