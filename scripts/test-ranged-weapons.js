@@ -109,8 +109,25 @@ assert.match(editor, /if \(overrideWeights && neckRig\.headOffsetJoint\)[\s\S]*w
   'only an explicit diagnostic edit rewrites the real spine/rotation/scale skin weights');
 assert.match(editor, /neckPreviewOriginalSkin\.get\(geometry\)[\s\S]*indices\.array\.set\(baseline\.indices\)[\s\S]*weights\.array\.set\(baseline\.weights\)/,
   'preview radius tweaks restore original four-slot indices and weights before reapplying');
-assert.match(editor, /neckJoint\.rotation\.y = handCalibrationPresentationActive \? 0 : -rig\.rotation\.y;/,
-  'neck strength must not change the actual automatic body-yaw counter-turn');
+{
+  const start = editor.indexOf('  const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;', editor.indexOf('function applyPoseToRig(pose)')); // Actual neck composition in the pose preview.
+  const end = editor.indexOf('  applyBodySink(', start);
+  assert(start >= 0 && end > start, 'editor neck composition must exist');
+  const compose = new Function('avatarModel', 'rig', 'handCalibrationPresentationActive', 'rotationPreviewHasHead', 'rotationPreview', 'restoreRotationPreviewNeck', editor.slice(start, end));
+  const neckJoint = { rotation: { x: .1, y: 0, z: .2, order: 'XYZ', set(x,y,z,order) { Object.assign(this, {x,y,z,order}); } } }; // Fake neck joint records real Euler assignments.
+  const avatarModel = { userData: { neckRig: { neckJoint } } }; // Minimal live rig shape consumed by the extracted code.
+  const rig = { rotation: { y: .6 } }; // Authored body yaw should be cancelled by automatic head yaw.
+  const preview = { neckJoint, pitch: .25, yaw: -.3 }; // Explicit head preview combines with the baseline correction.
+  const apply = (calibration, testingHead) => compose(avatarModel, rig, calibration, () => testingHead, preview, () => assert.fail('existing preview joint should not be restored'));
+  apply(false, false);
+  assert.equal(neckJoint.rotation.y, -.6, 'automatic body-yaw counter-turn is independent of neck weight strength');
+  apply(false, true);
+  assert(Math.abs(neckJoint.rotation.y - (-.9)) < 1e-9, 'explicit preview yaw is additive to automatic counter-turn');
+  assert.equal(neckJoint.rotation.x, .25, 'explicit preview pitch is applied');
+  assert.equal(neckJoint.rotation.order, 'YXZ', 'preview follows runtime Euler order');
+  apply(true, true);
+  assert.equal(neckJoint.rotation.y, 0, 'calibration must neutralize head yaw even during explicit preview');
+}
 assert.match(editor, /applyNeckPreviewWeightStrength\(skin, rawTurn, neckPreviewWeightStrength, spineWeight\)/,
   'strength changes real rotation skin weights independently of the neck angle');
 {
