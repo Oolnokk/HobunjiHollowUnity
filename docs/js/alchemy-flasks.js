@@ -12,7 +12,16 @@
   function syncChargeOwner() {
     const owner = deps?.getGearInventory?.() || deps?.getPlayer?.() || null;
     if (owner === chargeOwner) return;
+    const previousOwner=chargeOwner; // Distinguish an initial bind from a real character/world change.
     chargeOwner = owner; flaskCharges = FLASK_CHARGES.max; flaskRecharge = 0;
+    if(previousOwner){
+      // The player object and map ID can be reused by another character; never resolve an old airborne flask against the new character.
+      while(projectiles.length)disposeProjectile(projectiles.pop());
+      while(projectileTrails.length)disposeProjectileTrail(projectileTrails.pop());
+      while(impactEffects.length)disposeImpactEffect(impactEffects.pop());
+      lastHolsterThrow=null;
+      lastImpact=null;
+    }
     // Do not restore an old character's equipment into the newly loaded record.
     const previousQuick=quickFlask, wasReleased=aimState?.phase==='recovering'; // Old character's launched shot remains spent.
     quickFlask=null;
@@ -95,6 +104,10 @@
     const z=origin.z+(target.z-origin.z)*t;
     if(out?.set){out.set(x,y,z);return out;}
     return {x,y,z};
+  }
+  function groundDropPosition(origin,target,ratio){
+    const t=Math.max(0,Math.min(1,Number(ratio)||0)); // A feet-targeted holster throw never arcs upward into overhead cover.
+    return {x:origin.x+(target.x-origin.x)*t,y:origin.y+(target.y-origin.y)*t,z:origin.z+(target.z-origin.z)*t};
   }
   const LANDING_SHADOW_TERRAIN_STEPS = 8; // The shadow re-drapes over the terrain this many times per flight rather than every frame.
   const LANDING_SHADOW_MIN_OPACITY = 0.75; // The shared character-shadow opacity (~0.28) is too faint for a telegraph the player must read mid-fight.
@@ -542,6 +555,7 @@
     group.add(new THREE.Mesh(auraGeometry, auraMaterial));
     record.sprite = mesh;
     record.visual = mesh ? 'authored-flask' : 'unavailable'; // Exposed by mobile diagnostics to detect missing sprite adapters.
+    group.position.set(record.origin.x,record.origin.y,record.origin.z); // The first render is at the release point, even before the next update.
     deps.getActiveScene?.()?.add(group);
     record.mesh = group;
     record.disposables = [auraGeometry, auraMaterial]; // Released at impact with the projectile group.
@@ -599,12 +613,12 @@
     projectile.landingShadow = null;
   }
 
-  function launchPlayerFlask(state,origin,target) {
+  function launchPlayerFlask(state,origin,target,groundDrop=false) {
     const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Scales flight time/arc for the extended shoulder range.
     const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
     const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.
     const flaskmasterRadius = window.TrinketSystem?.combatMultiplier?.('flaskRadius') || 1; // Keeps the flight's impact footprint equal to its authored release-time bonus.
-    const projectile=makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius });
+    const projectile=makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius, groundDrop });
     projectiles.push(projectile);
     flaskCharges--; publishChargeUI(); // Consume exactly one shared charge only after a projectile launches.
     deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
@@ -621,7 +635,9 @@
     if(flaskCharges<=0||aimState||quickFlask||typeof dodge!=='function')return false;
     const player=deps?.getPlayer?.(); // Snapshot the feet before the dodge changes position.
     if(!player||!Number.isFinite(player.x)||!Number.isFinite(player.y))return false;
-    const {slots}=rangedLoadout(), owned=ownedRangedFlasks();
+    const {slots}=rangedLoadout();
+    if(!slots.some(Boolean))return false; // Empty loadout never scans the inventory.
+    const owned=ownedRangedFlasks();
     const choices=[...new Set(slots)].filter(id=>owned.has(id)); // Uniform across stocked equipped recipes, strongest owned potency for each.
     if(!choices.length)return false;
     const tile=deps.TILE||64;
@@ -629,8 +645,8 @@
     if(!Number.isFinite(y))return false;
     const entry=owned.get(choices[Math.floor(Math.random()*choices.length)]);
     if(!entry||!(deps.inventory[entry.itemKey]>0)||dodge()!==true)return false; // Failed dodge must not spend a bottle or shared charge.
-    const target={x,y,z},origin={x,y:y+1.05,z}; // Short native flask flight from chest height into the pre-dodge ground point.
-    launchPlayerFlask(entry,origin,target);
+    const target={x,y,z},origin={x,y:y+.8,z}; // Downward quick-release from waist height, fixed to the pre-dodge ground point.
+    launchPlayerFlask(entry,origin,target,true);
     lastHolsterThrow={recipeId:entry.payload.recipeId,itemKey:entry.itemKey,targetX:x*tile,targetY:z*tile,height:y,at:Date.now()};
     notifyPlayerFlaskRelease(entry.itemKey);
     return true;
@@ -859,8 +875,9 @@
       const before = Math.min(1, projectile.t / projectile.durationS); // Previous arc progress for dynamic-cover sweep.
       projectile.t += Math.max(0, dt);
       const ratio = Math.min(1, projectile.t / projectile.durationS); // Authoritative destination progress.
-      const next = flightPosition(projectile.origin, projectile.target, ratio, projectile.distanceTiles);
-      const coverHit = window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition }); // Follow the true curved path even across a dropped frame.
+      const sampleFlight=projectile.groundDrop?groundDropPosition:flightPosition; // Rendering and collision must sample exactly the same trajectory.
+      const next = sampleFlight(projectile.origin, projectile.target, ratio, projectile.distanceTiles);
+      const coverHit = window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition:sampleFlight }); // Follow the true curved path even across a dropped frame.
       if (coverHit) {
         projectile.target = { x:coverHit.x, y:coverHit.y, z:coverHit.z }; // Splash at the first cover contact, not through it.
         projectile.mesh?.position?.set?.(coverHit.x, coverHit.y, coverHit.z);
@@ -922,7 +939,7 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Blasting Flasks use spherical Shattercask damage, terrain rubble, and chain reactions within the shared six-charge system.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster uses a direct downward release, the original feet position, and the shared six-charge pool. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
