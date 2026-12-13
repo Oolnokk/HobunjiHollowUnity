@@ -39,7 +39,7 @@
   });
 
   const SLOTS = [
-    { id: 'tap1', name: 'Combo', desc: 'Left click (desktop) tapped quickly. Always your equipped weapon’s own 3-hit combo — not player-chosen.', readOnly: true },
+    { id: 'tap1', name: 'Combo', desc: 'Left click (desktop) tapped quickly. Three customizable on-foot combo stages; the weapon determines their animation form.', readOnly: true },
     { id: 'tap2', name: 'Quick Attack', desc: 'Right click (desktop) tapped quickly. Choose which conditional technique fires.' },
     { id: 'hold1', name: 'Held — Offensive', desc: 'Left click held past a beat. Choose a heavy offensive release.' },
     { id: 'hold2', name: 'Held — Defensive or Offensive', desc: 'Right click held past a beat. Choose a defensive stance or a heavy offensive release.' },
@@ -131,6 +131,8 @@
       weaponShapeStats: window.WeaponShapeStats?.snapshot?.() || null,
       weaponProficiency: window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(window.Combat.deps?.currentWeaponKey?.()) || null, // Family rank and next threshold for mobile debugging.
       lastQuickAttack: window.Combat.quickAttackData?.lastResolution || null, // Includes secondary condition and per-target scaling for mobile inspection.
+      comboManeuvers: window.Combat.loadout.getComboManeuvers?.() || null,
+      lastComboManeuver: window.Combat.comboData?.lastManeuver || null,
       lastSpecialFinisher: window.Combat.comboData?.lastSpecialFinisher || null, // Latest resolved third hit, including any qualified special procs.
       weaponPreview: window.CombatLoadoutWeaponPreview?.debugSnapshot?.() || null, // Includes GPU/mesh/VFX status in the existing mobile-copyable debug report.
     };
@@ -541,6 +543,37 @@
     }
   }
 
+  function renderComboManeuvers(card, toolKey) {
+    const catalog = window.ComboManeuvers, loadout = window.Combat.loadout; // Existing loadout owns validation and saving.
+    if (!catalog || !loadout.getComboManeuvers || toolKey === 'none') return;
+    const choices = loadout.getComboManeuvers(toolKey);
+    const labels = ['Opener','Follow-up','Finisher']; // Fixed slot labels for the existing on-foot combo card.
+    catalog.roles.forEach((role, index) => {
+      const row = document.createElement('div'); row.className = 'settings-row';
+      const label = document.createElement('label'); label.className = 'settings-name'; label.textContent = labels[index];
+      const picker = document.createElement('div'); picker.style.display = 'flex'; picker.style.gap = '4px'; picker.style.minWidth = '0';
+      const select = document.createElement('select'); select.className = 'settings-select'; select.id = 'comboManeuver_' + role;
+      select.setAttribute('data-ctrl-skip',''); select.setAttribute('data-no-select-stepper',''); label.htmlFor = select.id;
+      const options = catalog.list(role); // Locked manuals remain visible but are not selectable.
+      const available = options.filter(d => d.isDefault || window.TechniqueScrolls?.isUnlocked?.(d.id));
+      for (const def of options) {
+        const opt = document.createElement('option'); opt.value = def.id; opt.disabled = !available.includes(def);
+        opt.textContent = def.label + (def.impacts.length > 1 ? ' · ' + def.impacts.length + ' hits' : '') + (opt.disabled ? ' (manual needed)' : '');
+        select.appendChild(opt);
+      }
+      select.value = choices[index];
+      const set = (id, focusId) => { if (loadout.setComboManeuver(role, id, toolKey)) render(focusId); };
+      select.addEventListener('change', () => set(select.value, select.id));
+      const button = delta => {
+        const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'ii-btn'; btn.id = select.id + (delta < 0 ? '_prev' : '_next');
+        btn.textContent = delta < 0 ? '◀' : '▶'; btn.disabled = available.length < 2; btn.setAttribute('aria-label', (delta < 0 ? 'Previous ' : 'Next ') + labels[index]);
+        btn.addEventListener('click', () => { const at = available.findIndex(d => d.id === choices[index]); set(available[(at + delta + available.length) % available.length].id, btn.id); });
+        return btn;
+      };
+      picker.append(button(-1), select, button(1)); row.append(label, picker); card.appendChild(row);
+    });
+  }
+
   function render(preferredFocusId = null) {
     const pane = document.getElementById('combatLoadoutPane');
     if (!pane) return;
@@ -739,7 +772,7 @@
       if (slot.readOnly) {
         const note = document.createElement('div');
         note.className = 'loadout-slot-combo-note';
-        note.textContent = slot.note || 'Auto-selected by your equipped weapon’s swing style.';
+        note.textContent = slot.note || 'Weapon style is automatic; choose learned maneuvers below.';
         card.appendChild(note);
       } else {
         const note = document.createElement('div'); // Used to make the controller path discoverable instead of depending on hidden native-select behavior.
@@ -752,10 +785,11 @@
         ? (window.Combat.deps?.currentComboAbilityId?.() || 'swingCombo')
         : abilityId; // Mounted Strike deliberately borrows the existing Combo mastery levels and bonuses.
       if (masteryId) renderLevelPicker(card, toolKey, masteryId);
+      if (mode !== 'mounted' && slot.id === 'tap1') renderComboManeuvers(card, toolKey);
       if (slot.readOnly && (abilityId === 'swingCombo' || abilityId === 'pokeCombo')) {
         const specialNote = document.createElement('div'); // Special finisher is an additional mastery track on the SAME automatic combo, not a selectable attack slot.
         specialNote.className = 'loadout-slot-combo-note';
-        specialNote.textContent = 'Special Finisher: hit the same enemy with the first two combo swings, then connect with the third. Otherwise Cleave / Long Lunge remains normal. Learn bonus choices with the existing Mastery Scrolls and Tablets.';
+        specialNote.textContent = 'Special Finisher: hit the same enemy with the opener and follow-up, then connect with the finisher. Otherwise the finisher remains normal. Learn bonus choices with the existing Mastery Scrolls and Tablets.';
         card.appendChild(specialNote);
         const specialTitle = document.createElement('div'); // Visually separates finisher upgrades from the ordinary combo's five ranks.
         specialTitle.className = 'settings-name';

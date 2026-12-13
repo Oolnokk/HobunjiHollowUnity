@@ -138,6 +138,9 @@
     let comboIndex = 0;
     let lastTapAt = -99;
     let busyAction = null;
+    let lastChoiceSignature = ''; // Invalidates setup when a player changes a maneuver mid-chain.
+    let lastArea = null; // Setup hits never survive an area transition.
+    let impactParity = 0; // Custom chains mirror by physical impact, not by tap number.
     let lastWeaponKey = null; // Switching weapons invalidates the previous weapon's combo and its landed setup hits.
     let firstHits = new Set(); // Exact creatures struck by step one; geometry alone does not count if they dodge.
     let secondHits = new Set(); // Exact creatures struck by step two; a special third hit requires membership in both sets.
@@ -152,18 +155,32 @@
       if (window.Combat.isStaggered(deps.player)) return;
       const t = now();
       const weaponKey = deps.currentWeaponKey(); // Stable ownership snapshot for this entire three-hit chain.
-      if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey) {
+      const catalog = window.ComboManeuvers; // Optional for legacy test and NPC-only preview consumers.
+      const selections = window.Combat.loadout?.getComboManeuvers?.(weaponKey) || [];
+      const choiceSignature = selections.join('|'); // Computed only on player input.
+      const area = deps.getCurrentArea();
+      const customChain = !!catalog && selections.some((choice, index) => choice !== catalog.defaults[index]);
+      if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey || choiceSignature !== lastChoiceSignature || area !== lastArea) {
+        impactParity = 0;
         comboIndex = 0;
         firstHits.clear();
         secondHits.clear();
       }
       lastTapAt = t;
       lastWeaponKey = weaponKey;
+      lastChoiceSignature = choiceSignature;
+      lastArea = area;
       // Preserve the selected zero-based step before advancing the combo so
       // strike-time consumers receive the identity/pitch of this attack,
       // rather than the next attack in the sequence.
       const comboStep = comboIndex % steps.length;
-      const step = steps[comboStep];
+      const baseStep = steps[comboStep]; // The original slot retains its authoritative balance and weapon style.
+      const maneuver = catalog?.get(selections[comboStep]);
+      const customized = !!maneuver && !maneuver.isDefault;
+      const impacts = customized ? maneuver.impacts : [{damage:1,lunge:1,effect:1,knockback:1}]; // Ordinary combos still execute exactly one authored impact.
+      const slotHits = new Set(); // Union of admitted impacts within this one combo slot.
+      let slotSpecials = 0, slotVegetation = 0, slotMasteryGranted = false; // One slot-wide reward and notification.
+      let slotTempo = null; // Freeze the funded attack tempo across the committed maneuver.
       const isFinisher = comboStep === steps.length - 1; // Used for explicit power-hit vulnerability consumption and its conditional huge impact cue.
       const qualifiedTargets = isFinisher ? new Set([...firstHits].filter(target => secondHits.has(target) && target.health > 0 && target.areaId === deps.getCurrentArea())) : new Set(); // Dead/area-transferred enemies cannot empower a new finisher.
       const finisherEffects = qualifiedTargets.size ? window.CombatProgression?.getEffects(weaponKey, id + 'Finisher', { includePerks: false }) : null; // Scroll-unlocked Quick Attack payload; inert without a connected chain.
@@ -196,10 +213,38 @@
       // then slows this swing's own windup/strike/return down instead,
       // same as the source demo's "the same multiplier slows attack
       // cooldown" rule.
+      function cancelSlot() {
+        busyAction = null; comboIndex = 0; impactParity = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99;
+      }
+      function validSlot() {
+        return deps.currentWeaponKey() === weaponKey && deps.getCurrentArea() === area && !window.Combat.isStaggered(deps.player) && !deps.player._downed && !(Number(deps.player.health) <= 0) && !window.Combat.loadout?.isMounted?.() && (window.Combat.loadout?.getComboManeuvers?.(weaponKey) || []).join('|') === choiceSignature;
+      }
+      function runImpact(impactIndex) {
+      if (customChain && !validSlot()) { cancelSlot(); return; }
+      const impact = impacts[impactIndex]; // Each physical hit has its own damage, effects and lunge allocation.
+      const finalImpact = impactIndex === impacts.length - 1;
+      const circular = customized && maneuver.geometry === 'circle';
+      const step = customized ? { ...baseStep,
+        name: maneuver.label,
+        damageMul: baseStep.damageMul * impact.damage,
+        knockbackMul: baseStep.knockbackMul * impact.knockback,
+        rangeMul: baseStep.rangeMul * maneuver.rangeScale,
+        halfConeDeg: circular ? 180 : baseStep.halfConeDeg * maneuver.coneScale,
+        lungeMul: baseStep.lungeMul * impact.lunge,
+        staminaCost: baseStep.staminaCost * maneuver.staminaScale,
+        windupS: baseStep.windupS * maneuver.cadenceScale,
+        strikeS: baseStep.strikeS * maneuver.cadenceScale,
+        holdS: (baseStep.holdS || 0) * (finalImpact ? maneuver.cadenceScale : 0),
+        returnS: finalImpact ? (baseStep.returnS || 0) * maneuver.cadenceScale : 0,
+        heavy: baseStep.heavy && finalImpact,
+      } : baseStep;
+      const dirSign = customChain && (step.anim === 'sweep' || impacts.length > 1) ? (impactParity % 2 ? -1 : 1) : step.dirSign; // Preserve exact default forms unless a custom chain is equipped.
+      if (customChain) impactParity++;
       const unshackledTempo = window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'combatCombo') ?? 1; // Snapshot before the combo payment consumes the reserve.
-      window.ResourceSystem?.spendStamina(deps.player, (step.staminaCost * (1 + (activeStats.staminaCostMul || 0)) / shapeStats.efficiency), step.name, { actionKind: 'combatCombo', abilityId: id, heavy: !!step.heavy }); // Weapon-only Stamina trade-offs preserve the latest active stage multipliers.
+      if (impactIndex === 0) window.ResourceSystem?.spendStamina(deps.player, (step.staminaCost * (1 + (activeStats.staminaCostMul || 0)) / shapeStats.efficiency), step.name, { actionKind: 'combatCombo', abilityId: id, heavy: !!baseStep.heavy }); // Weapon-only Stamina trade-offs preserve the latest active stage multipliers.
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
-      const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo))); // Bloodrush changes weapon tempo, not lunge distance.
+      const timeScale = slotTempo ?? (1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo)))); // Bloodrush changes weapon tempo, not lunge distance.
+      slotTempo = timeScale;
       const windupS = step.windupS * timeScale;
       const strikeS = step.strikeS * timeScale;
       const returnS = (step.returnS || 0) * timeScale;
@@ -207,29 +252,30 @@
 
       const baseAbil = deps.weaponAbility('cut') || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const normalRangePx = baseAbil.rangePx * step.rangeMul * RANGE_SCALE * (1 + (effects.stats.rangeMul || 0)) * shapeStats.range; // Normal third-hit geometry, also used for enemies that missed either setup attack.
-      const normalHalfConeRad = Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (effects.stats.coneWidthMul || 0))); // Stops conditional reach upgrades leaking to unrelated targets.
+      const normalHalfConeRad = circular ? Math.PI : Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (effects.stats.coneWidthMul || 0))); // Stops conditional reach upgrades leaking to unrelated targets.
       const rangePx = baseAbil.rangePx * step.rangeMul * RANGE_SCALE * (1 + (activeStats.rangeMul || 0)) * shapeStats.range;
-      const halfConeRad = Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (activeStats.coneWidthMul || 0)));
+      const halfConeRad = circular ? Math.PI : Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (activeStats.coneWidthMul || 0)));
       const baseLungePx = deps.TILE * step.lungeMul * LUNGE_SCALE * (1 + (activeStats.lungeMul || 0)); // Existing lunge computation remains authoritative before cross-cutting attack modifiers.
+      const baseAfflictions = customized ? Object.fromEntries(Object.entries(effects.afflictions || {}).map(([key, value]) => [key, value * impact.effect])) : effects.afflictions; // The total ordinary mastery payload is not multiplied by the number of hits.
       const attackContext = window.CombatAttackEvents?.prepare?.({
         attacker: deps.player,
         weaponKey: deps.currentWeaponKey(),
         abilityId: id,
         damage: baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0)),
-        afflictionBonuses: effects.afflictions,
+        afflictionBonuses: baseAfflictions,
         knockbackPxS: baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0)),
         rangePx: normalRangePx,
         halfConeRad: normalHalfConeRad,
         lungePx: baseLungePx,
         comboStep: comboStep + 1,
         comboFinisher: isFinisher,
-        metadata: { attackAngle: deps.player.angle },
-      }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
+        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length} : {}) },
+      }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: baseAfflictions };
       let damage = Math.round((attackContext.damage ?? baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0))) * (attackContext.modifiers?.damage || 1));
       let knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
       const lungePx = baseLungePx * (attackContext.modifiers?.lunge || 1);
-      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
-        || effects.afflictions;
+      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || baseAfflictions, attackContext.modifiers?.affliction || 1)
+        || baseAfflictions;
 
       // returnS (set on a combo's final step) stretches the cosmetic swing's
       // tail so a finisher eases back to neutral instead of snapping — earlier
@@ -237,11 +283,11 @@
       const totalVisual = windupS + strikeS + returnS;
       deps.triggerWeaponSwingVisual(totalVisual, {
         anim: step.anim,
-        dirSign: step.dirSign,
+        dirSign,
         windupFrac: windupS / totalVisual,
         strikeFrac: (windupS + strikeS) / totalVisual,
         power: 1, // poseFor already applied the editor's power rule to this pose.
-        pose: comboStepPose(id, step),
+        pose: customized ? (window.ComboManeuvers?.poseFor?.(maneuver.id, step.anim, step.power || 1) || comboStepPose(id, step)) : comboStepPose(id, step),
         holdS: (step.holdS || 0) * timeScale,
         afflictionIds: Object.keys(attackAfflictions),
         afflictions: attackAfflictions,
@@ -255,7 +301,7 @@
       // early the moment a hostile is inside this step's own hit cone
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
-      deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad }); // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       // The pose reaches its authored Strike endpoint only after BOTH the
       // windup and strike interpolation intervals. Firing gameplay impact at
@@ -266,16 +312,19 @@
       const impactAtS = windupS + strikeS;
       const stagedAction = window.Combat.beginStagedAction({ // Capture the engine return before claiming a busy action: it may cancel synchronously for player action locks.
         playerAttackTiming: true,
+        useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
+        deferCompletionThroughEcho: customized && !finalImpact, // The Fey bridge sequences its paid echo before this maneuver resumes.
         windupS: impactAtS,
         strikeS: 0,
         recoverS: 0,
         attackContext,
-        onStrike: () => {
+        onStrike: action => {
+          if (customChain && !validSlot()) { action?.cancel?.(); cancelSlot(); return; }
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
             damage = Math.round((attackContext.damage ?? baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0))) * (attackContext.modifiers?.damage || 1));
             knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
-            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
-              || effects.afflictions;
+            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || baseAfflictions, attackContext.modifiers?.affliction || 1)
+              || baseAfflictions;
           }
           const vegetationCleared = deps.clearVegetationInAttackCone?.(deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad) || 0; // Used for accurate hit feedback when the cone only cuts growth.
           let hits = 0, lastName = '';
@@ -286,12 +335,13 @@
           const bonusPower = (Number.isFinite(quickBonusPower) ? Math.max(0, quickBonusPower) : 2) * FINISHER_MASTERY_SCALE; // Qualified finisher afflictions, debuffs and instant effects get half of Quick Attack strength.
           for (const c of deps.hostileObjects) {
             if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) continue;
-            const specialProc = isFinisher && qualifiedTargets.has(c); // Third hit must reconnect with the same enemy that took both openers.
+            const specialProc = isFinisher && qualifiedTargets.has(c);
+            const specialOnce = specialProc && !slotHits.has(c); // Discrete finisher effects are awarded once per target per slot. // Third hit must reconnect with the same enemy that took both openers.
             if (!window.Combat.meleeHit(deps.player, c, {
               rangePx: specialProc ? rangePx : normalRangePx,
               halfConeRad: specialProc ? halfConeRad : normalHalfConeRad, // Unqualified targets never inherit special-only reach or cone modifiers.
               yaw: deps.player.angle,
-              pitch: deps.getPlayerMeleeAimPitch?.() || 0,
+              pitch: circular ? 0 : (deps.getPlayerMeleeAimPitch?.() || 0),
             })) continue;
             if (Number(c.invulnUntil) > performance.now()) continue; // A dodged/iframe-blocked opener cannot seed a finisher.
             const vulnerabilityBefore = isFinisher ? powerHitVulnerabilityTotal(c) : 0; // Used before this hit's own affliction payload can replace consumed buildup.
@@ -300,32 +350,33 @@
             const hitAfflictions = { ...attackAfflictions }; // Never contaminate unqualified Cleave/Long Lunge targets with bonus effects.
             if (specialProc) {
               for (const [effectId, amount] of Object.entries(finisherEffects?.quickBonusAfflictions || {})) {
-                hitAfflictions[effectId] = (hitAfflictions[effectId] || 0) + amount * (attackContext.modifiers?.affliction || 1) * bonusPower;
+                hitAfflictions[effectId] = (hitAfflictions[effectId] || 0) + amount * (attackContext.modifiers?.affliction || 1) * bonusPower * impact.effect;
               }
-              for (const effect of finisherEffects?.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
+              if (specialOnce) for (const effect of finisherEffects?.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
                 const amount = Math.max(0, (Number(effect.amount) || 0) * (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * bonusPower * pronePower); // Same pre-hit Bleedout calculation as conditional Quick Attacks.
                 window.ResourceSystem?.bleedOut?.(c, amount, { source: 'Combo: Special Finisher' });
               }
             }
             const actualDamage = specialProc ? Math.round(damage * SPECIAL_FINISHER_DAMAGE_MULTIPLIER * (1 + (finisherStats.damageMul || 0))) : damage; // Unqualified targets retain normal third-hit damage.
             const actualKnockback = specialProc ? knockbackPxS * Math.max(0, 1 + (finisherStats.knockbackMul || 0)) : knockbackPxS;
-            deps.damageCreature(c, actualDamage, deps.player.x, deps.player.y, actualKnockback, {
+            const applied = deps.damageCreature(c, actualDamage, deps.player.x, deps.player.y, actualKnockback, {
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
               abilityId: id, // Identifies the committed hit for authored training objectives.
               tag: dmgType,
               heavy: step.heavy,
-              footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
+              footingDamageMultiplier: (attackContext.modifiers?.footingDamage || 1) * (customized ? maneuver.footingScale * impact.effect : 1),
               // Only the combo's heavy finisher (Cleave/Long Lunge) leaves a
               // Death Mark on whatever it hits — see combat-death-mark.js's
               // applyDamageWithDeathMark, which reads this flag both to add
               // the mark and to exempt this hit from consuming any marks
               // already on the target (so stacks can climb past 1).
               appliesDeathMark: step.heavy,
-              consumeHealthVulnerability: isFinisher,
+              consumeHealthVulnerability: isFinisher && !slotHits.has(c),
               afflictionBonuses: hitAfflictions,
               specialComboFinisher: specialProc, // Distinguishes the qualified bonus from the ordinary heavy third hit.
             });
-            if (specialProc && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
+            if (applied === false) continue; // Rejected contacts do not qualify later slots or grant mastery.
+            if (specialOnce && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
               window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
                 stacks: debuff.id === 'knockdown' ? 1 : (window.Combat.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16) * FINISHER_MASTERY_SCALE, // Half the standard grant; duration-only Knockdown is unchanged.
                 power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? FINISHER_MASTERY_SCALE : bonusPower) * pronePower, // Knockdown scales duration via power, rather than using the regular debuff severity multiplier.
@@ -335,6 +386,7 @@
             }
             ordinaryHitTargets.add(c);
             landedTargets.add(c);
+            slotHits.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
               actualDamage: Math.max(0, healthBefore - (Number(c.health) || 0)),
@@ -346,45 +398,56 @@
             });
             const impactSize = specialProc || (isFinisher && vulnerabilityBefore > 0) ? 'huge' : ['small', 'medium', 'large'][comboStep]; // A finisher escalates only when it actually had vulnerability available to consume.
             deps.playWeaponHitSfx?.(dmgType, c.x, c.y, c.areaId, sfxPitch, impactSize, false, c);
-            if (specialProc) { specialProcs++; window.AudioSystem?.playComboFinisherBonusSfx?.(c.x, c.y, c.areaId, c); } // Only qualified third hits receive the faster, double anime-slash cue.
+            if (specialOnce) { specialProcs++; window.AudioSystem?.playComboFinisherBonusSfx?.(c.x, c.y, c.areaId, c); } // Only qualified third hits receive the faster, double anime-slash cue.
             hits++;
             lastName = c.def.label;
           }
           window.EnchantmentSystem?.applyPeripheralGust?.(attackContext, ordinaryHitTargets);
-          if (comboStep === 0) firstHits = landedTargets; // A miss clears step-one eligibility even if a previous sequence hit.
-          else if (comboStep === 1) secondHits = landedTargets;
+          slotSpecials += specialProcs;
+          slotVegetation += vegetationCleared;
+          if (hits > 0 && (!customized || lungeAccepted)) window.PlayerLunge?.confirmEnemyHit?.();
+          if (hits > 0 && !slotMasteryGranted) { deps.awardWeaponMasteryXp(); slotMasteryGranted = true; }
+          if (customChain) window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
+          if (!finalImpact) return;
+          if (comboStep === 0) firstHits = slotHits; // A miss clears step-one eligibility even if a previous sequence hit.
+          else if (comboStep === 1) secondHits = slotHits;
           else {
-            window.Combat.comboData.lastSpecialFinisher = { comboId: id, weaponKey, qualifiedTargets: qualifiedTargets.size, specialProcs, ordinaryHits: hits - specialProcs, at: performance.now() }; // Copyable mobile diagnostics.
+            window.Combat.comboData.lastSpecialFinisher = { comboId: id, weaponKey, qualifiedTargets: qualifiedTargets.size, specialProcs: slotSpecials, ordinaryHits: slotHits.size - slotSpecials, at: performance.now() }; // Copyable mobile diagnostics.
             firstHits.clear();
             secondHits.clear();
           }
-          const msg = hits > 0
-            ? (hits > 1 ? `${step.name}: hit ${hits} creatures!` : `${step.name}: hit the ${lastName}!`)
-            : vegetationCleared > 0
-              ? `${step.name}: cut ${vegetationCleared} vegetation tile${vegetationCleared === 1 ? '' : 's'} into mulch.`
+          const totalHits = slotHits.size; // Distinct creatures, not repeated impacts.
+          const name = totalHits === 1 ? [...slotHits][0]?.def?.label || lastName : lastName;
+          const msg = totalHits > 0
+            ? (totalHits > 1 ? `${step.name}: hit ${totalHits} creatures!` : `${step.name}: hit the ${name}!`)
+            : slotVegetation > 0
+              ? `${step.name}: cut ${slotVegetation} vegetation tile${slotVegetation === 1 ? '' : 's'} into mulch.`
             : `${step.name} connects with nothing.`;
           // silent: every swing already has its own weapon swing/impact
           // sfx — the generic confirm/error chime on top of that, on every
           // single hit or miss, was redundant and noisy.
-          deps.showToast(specialProcs > 0 ? `${msg} — Special Finisher!` : msg, hits > 0 || vegetationCleared > 0, true); // Only a confirmed third-hit proc earns the special announcement.
-          if (hits > 0) {
-            window.PlayerLunge?.confirmEnemyHit?.(); // A real enemy hit grants the one-second slow-fall aerial follow-up window; misses grant nothing.
-            deps.awardWeaponMasteryXp();
-          }
+          deps.showToast(slotSpecials > 0 ? `${msg} — Special Finisher!` : msg, totalHits > 0 || slotVegetation > 0, true);
         },
-        onComplete: () => { busyAction = null; },
-        onCancel: () => { busyAction = null; comboIndex = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99; }, // A stagger/cancel cannot preserve earned setup hits.
+        onComplete: () => {
+          if (customChain && !validSlot()) { cancelSlot(); return; }
+          busyAction = null;
+          if (!finalImpact) { runImpact(impactIndex + 1); return; }
+          if (customChain) { lastTapAt = now(); if (isFinisher) impactParity = 0; }
+        },
+        onCancel: cancelSlot, // A stagger/cancel cannot preserve earned setup hits.
         data: {
           comboId: id, comboStep, sfxPitch,
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
-            lungePx,
+            lungePx: customized && !lungeAccepted ? 0 : lungePx,
             source: step.name,
           }),
         },
       });
       busyAction = stagedAction && !stagedAction.cancelled && stagedAction.phase !== 'done' ? stagedAction : null; // Synchronous cancel/zero-duration completion must not re-arm a dead action.
-      if (!busyAction) { comboIndex = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99; } // Failed action creation must not preserve phantom setup hits.
+      if (!busyAction) cancelSlot(); // Failed action creation must not preserve phantom setup hits.
+      }
+      runImpact(0);
     }
 
     window.Combat.abilities.register(id, { label, slotFamily: 'tap', category: 'combo', onTap });
