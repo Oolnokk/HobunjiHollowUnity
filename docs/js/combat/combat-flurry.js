@@ -325,6 +325,7 @@
 
   window.Combat.applyFlurryConfig = function (cfg) {
     if (!cfg) return;
+    window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (cfg.FIRST_STRIKE_DELAY_S != null) FIRST_STRIKE_DELAY_S = cfg.FIRST_STRIKE_DELAY_S;
     if (cfg.COST_BASE != null) COST_BASE = cfg.COST_BASE;
     if (cfg.COST_PER_STRIKE != null) COST_PER_STRIKE = cfg.COST_PER_STRIKE;

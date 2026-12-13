@@ -28,7 +28,7 @@
     getOverlayOnlyPoints: () => null,
     getAnimData: () => null,
   });
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) { deps = injectedDeps; invalidateReachCache(); }
 
   // ── Bandit Gangs ──────────────────────────────────────────────────
   //
@@ -2129,52 +2129,59 @@
   }
   // Safe reach of the current combo step alone (also what a staged NPC duel
   // uses, since it only ever swings combo steps).
-  function banditComboReachPx(c, def, loadout) {
-    const base = banditAttackBaseline(def);
-    const combo = window.Combat?.comboData;
-    const steps = combo?.[loadout?.tap1];
-    if (!steps?.length) return base.rangePx;
-    const index=(c._banditComboIndex||0)%steps.length,step=steps[index],maneuver=banditComboManeuver(loadout,index);
-    const comboRangePx=base.rangePx*step.rangeMul*(maneuver?.rangeScale??1)*(combo.RANGE_SCALE??1)*namedMasteryScale(def,loadout.tap1,'rangeMul');
-    const comboLungePx=deps.TILE*(step.lungeMul??1)*(maneuver?.impacts[0].lunge??1)*(combo.LUNGE_SCALE||1.5)*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,loadout.tap1,'lungeMul');
-    const spin=maneuver?.id==='comboWhirl'||maneuver?.id==='comboCyclone',total=step.windupS+step.strikeS; // Cadence cancels out of the ease fraction, except for the shared spin split.
-    return banditAbilitySafeReachPx(comboRangePx,comboLungePx,spin?total*.35:step.windupS,spin?total*.65:step.strikeS);
+  let banditReachCache = new WeakMap(); // Per-definition compiled reach; unloaded enemies are not retained.
+  function invalidateReachCache() { banditReachCache = new WeakMap(); } // Called by attack tuning loaders and dependency replacement.
+  function compileBanditReach(def, loadout) {
+    const combat = window.Combat, combo = combat?.comboData, qa = combat?.quickAttackData, cb = combat?.chargedBreakerData, f = combat?.flurryData;
+    const old = banditReachCache.get(def);
+    const tile = deps.TILE, range = def.attackRangePx, cost = def.attackStaminaCost;
+    const shape = def.weaponShapeStats, mods = def.combatPerkModifiers, mastery = def.npcCombatMasteryEffects;
+    const lunge = mods?.lunge ?? 1, staminaCost = mods?.staminaCost ?? 1, speed = shape?.speed || 1, efficiency = shape?.efficiency || 1;
+    const choices = loadout?.comboManeuvers;
+    if (old && old.tile===tile && old.range===range && old.cost===cost && old.speed===speed && old.efficiency===efficiency &&
+        old.lunge===lunge && old.staminaCost===staminaCost && old.mastery===mastery && old.combo===combo && old.qa===qa && old.cb===cb && old.f===f &&
+        old.tap1===loadout?.tap1 && old.tap2===loadout?.tap2 && old.hold1===loadout?.hold1 &&
+        old.opener===choices?.[0] && old.follow===choices?.[1] && old.finisher===choices?.[2]) return old;
+    const tap1=loadout?.tap1,tap2=loadout?.tap2,hold1=loadout?.hold1; // Compile only the equipped abilities.
+    const comboRangeMul=namedMasteryScale(def,tap1,'rangeMul'), comboLungeMul=namedMasteryScale(def,tap1,'lungeMul');
+    const reaches=(combo?.[tap1]||[]).map((step,index)=>{
+      const maneuver=banditComboManeuver(loadout,index);
+      const rangePx=range*step.rangeMul*(maneuver?.rangeScale??1)*(combo.RANGE_SCALE??1)*comboRangeMul;
+      const lungePx=tile*(step.lungeMul??1)*(maneuver?.impacts[0].lunge??1)*(combo.LUNGE_SCALE||1.5)*lunge*comboLungeMul;
+      const spin=maneuver?.id==='comboWhirl'||maneuver?.id==='comboCyclone', total=step.windupS+step.strikeS;
+      return banditAbilitySafeReachPx(rangePx,lungePx,spin?total*.35:step.windupS,spin?total*.65:step.strikeS);
+    });
+    const tech=qa?.TECHNIQUES?.[tap2];
+    const quickReach=tech?banditAbilitySafeReachPx(range*tech.rangeMul*(qa.RANGE_SCALE??1)*namedMasteryScale(def,tap2,'rangeMul'),
+      tile*(qa.LUNGE_TILE_MUL||5.5)*lunge*namedMasteryScale(def,tap2,'lungeMul'),qa.WINDUP_S,qa.STRIKE_S):Infinity;
+    let heldReach=Infinity;
+    if(hold1==='acceleratingFlurry'&&f)heldReach=banditAbilitySafeReachPx(range*namedMasteryScale(def,hold1,'rangeMul'),
+      tile*f.LUNGE_TILE_MUL*lunge*namedMasteryScale(def,hold1,'lungeMul'),f.WINDUP_S,f.STRIKE_S);
+    if(hold1==='chargedBreaker'&&cb){
+      const chargeT=.75;
+      const rangePx=range*(cb.RANGE_MUL_MIN+(cb.RANGE_MUL_MAX-cb.RANGE_MUL_MIN)*chargeT)*namedMasteryScale(def,hold1,'rangeMul');
+      const lungePx=tile*(cb.LUNGE_TILE_MUL_MIN+(cb.LUNGE_TILE_MUL_MAX-cb.LUNGE_TILE_MUL_MIN)*chargeT)*lunge*namedMasteryScale(def,hold1,'lungeMul');
+      const windupS=(cb.holdSecondsForPoseCharge?.(chargeT)??(cb.WINDUP_S*chargeT))/speed;
+      heldReach=banditAbilitySafeReachPx(rangePx,lungePx,windupS,cb.STRIKE_S);
+    }
+    const profile={tile,range,cost,speed,efficiency,lunge,staminaCost,mastery,combo,qa,cb,f,tap1,tap2,hold1,
+      opener:choices?.[0],follow:choices?.[1],finisher:choices?.[2],reaches,quickReach,heldReach,
+      openingCost:cost*(combo?.NPC_COST_MUL??.5)*(banditComboManeuver(loadout,0)?.staminaScale??1)*namedMasteryScale(def,tap1,'staminaCostMul'),
+      heldCost:hold1==='acceleratingFlurry'?banditFlurryCost(def):cost};
+    banditReachCache.set(def,profile);
+    return profile;
   }
-  function banditEngagementReachPx(c, def, loadout, targetPlayer) {
-    const base = banditAttackBaseline(def);
-    let reach = banditComboReachPx(c, def, loadout);
-    // Quick attack (tap2) can fire on ANY cycle regardless of which
-    // combo step is current (see updateBanditCombatAI's conditionFavorable
-    // roll), so its own safe reach always constrains this gate too.
-    const qa = window.Combat?.quickAttackData;
-    const techDef = qa?.TECHNIQUES?.[loadout.tap2];
-    if (techDef && targetPlayer && ((c._banditComboIndex||0)>0 || c.stamina>=def.attackStaminaCost)) {
-      const tech = techDef; // Range and cone are invariant across conditional bonuses; no resource checks in the repeated engagement reach gate.
-      const qaRangePx = base.rangePx * tech.rangeMul * (qa.RANGE_SCALE ?? 1) * namedMasteryScale(def,loadout.tap2,'rangeMul');
-      const qaLungePx = deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul');
-      reach = Math.min(reach, banditAbilitySafeReachPx(qaRangePx, qaLungePx, qa.WINDUP_S, qa.STRIKE_S));
-    }
-    // Charged Breaker (hold1) only ever fires as a fresh opener
-    // (comboIndex 0) -- only worth constraining the gate for it when
-    // that's actually possible this cycle.
-    if ((c._banditComboIndex||0)===0&&loadout.hold1==='acceleratingFlurry'&&(c._banditHold1CdT||0)<=0&&c.stamina>=banditFlurryCost(def)) {
-      const f=window.Combat?.flurryData;
-      if(f)reach=Math.min(reach,banditAbilitySafeReachPx(base.rangePx*namedMasteryScale(def,'acceleratingFlurry','rangeMul'),deps.TILE*f.LUNGE_TILE_MUL*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul'),f.WINDUP_S,f.STRIKE_S));
-    }
-    if ((c._banditComboIndex || 0) === 0 && loadout.hold1 === 'chargedBreaker' && ((c._banditPreparedCharge) || ((c._banditHold1CdT||0)<=0 && c.stamina>=def.attackStaminaCost))) {
-      const cb = window.Combat?.chargedBreakerData;
-      if (cb) {
-        // A bandit always "holds" for a decent charge (see
-        // fireBanditChargedBreaker) -- a representative mid charge is
-        // a reasonable stand-in for this gate's range/lunge.
-        const chargeT = 0.75;
-        const cbRangePx = base.rangePx * (cb.RANGE_MUL_MIN + (cb.RANGE_MUL_MAX - cb.RANGE_MUL_MIN) * chargeT) * namedMasteryScale(def,'chargedBreaker','rangeMul');
-        const cbLungeMul = cb.LUNGE_TILE_MUL_MIN + (cb.LUNGE_TILE_MUL_MAX - cb.LUNGE_TILE_MUL_MIN) * chargeT;
-        const cbLungePx = deps.TILE * cbLungeMul * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,'chargedBreaker','lungeMul');
-        const cbWindupS = (cb.holdSecondsForPoseCharge?.(chargeT) ?? (cb.WINDUP_S * chargeT)) / (def.weaponShapeStats?.speed || 1);
-        reach = Math.min(reach, banditAbilitySafeReachPx(cbRangePx, cbLungePx, cbWindupS, cb.STRIKE_S));
-      }
-    }
+  function banditComboReachPx(c,def,loadout) {
+    const profile=compileBanditReach(def,loadout);
+    return profile.reaches[(c._banditComboIndex||0)%profile.reaches.length]??profile.range;
+  }
+  function banditEngagementReachPx(c,def,loadout,targetPlayer) {
+    const profile=compileBanditReach(def,loadout),index=c._banditComboIndex||0;
+    let reach=profile.reaches[index%profile.reaches.length]??profile.range;
+    // Only live, affordable attacks constrain approach. Prepared charges retain their reserved reach.
+    const stamina=Number.isFinite(c.stamina)?c.stamina:Infinity;
+    if(targetPlayer&&(index>0||stamina>=profile.cost))reach=Math.min(reach,profile.quickReach);
+    if(index===0&&(c._banditPreparedCharge||((c._banditHold1CdT||0)<=0&&stamina>=profile.heldCost)))reach=Math.min(reach,profile.heldReach);
     return reach;
   }
 
@@ -2981,7 +2988,7 @@
     // hard-blocking on it first, matching how the player's own combo
     // (combat-combo.js) spends stamina unconditionally per step rather
     // than pre-checking it.
-    const comboOpeningCost = def.attackStaminaCost * (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5) * (banditComboManeuver(loadout,0)?.staminaScale??1) * namedMasteryScale(def,loadout.tap1,'staminaCostMul'); // Used by the cheap combo gate; special openers still require their original budget.
+    const comboOpeningCost = compileBanditReach(def,loadout).openingCost; // Used by the cheap combo gate; special openers still require their original budget.
     const canStartSpecial = continuingCombo || c.stamina >= def.attackStaminaCost; // Preserve the existing mid-combo overspend exception, without making fresh specials cheaper.
     const readyToStrike = distToPlayer <= engageRangePx && !!slot && inSector && attackPermission && c.attackCooldownT <= 0
       && (continuingCombo || c.stamina >= comboOpeningCost);
@@ -3923,6 +3930,7 @@
   // owns CREATURE_DB's own equivalent override) once that fetch resolves.
   function applyBanditConfig(cfg) {
     if (!cfg) return;
+    invalidateReachCache();
     if (cfg.BASE_ATTACK_DAMAGE != null) BANDIT_BASE_ATTACK_DAMAGE = cfg.BASE_ATTACK_DAMAGE;
     if (cfg.attackRangeTiles != null) BANDIT_ATTACK_RANGE_TILES = cfg.attackRangeTiles;
     if (cfg.attackHalfConeDeg != null) BANDIT_ATTACK_HALF_CONE_DEG = cfg.attackHalfConeDeg;
@@ -3985,6 +3993,7 @@
     cancelLunge: cancelBanditLunge, // Stagger/death/leash cleanup: stops the lunge AND lowers its hop.
     finishAction: finishBanditAction, // Ends a staged action; a completed melee swing hands its hold/return to c._banditToolTail.
     engagementReachPx: banditEngagementReachPx,
+    invalidateReachCache, // Shared config loaders invalidate the compiled reach on authoring changes.
     fireComboStep: fireBanditComboStep, // Actual production executor for deterministic attack tests.
     fireFlurry: fireBanditFlurry,
     applyEnemyCombatBuild, // Shared spawn and regression-test entry point.

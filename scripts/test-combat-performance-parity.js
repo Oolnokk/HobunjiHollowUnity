@@ -84,6 +84,15 @@ assert.equal(attackerReads,1,'attacker Box3 resolved once per strike');
 assert(batchAllocations<singleAllocations/4,'large-strike collider allocations reduced by at least 75%');
 assert.equal(runtime.window.__melee3DDebug.lastResult.hit,true,'a connected hit stays visible in diagnostics');
 console.log('100-target strike: attacker hitbox reads 100 → '+attackerReads+', vector allocations '+singleAllocations+' → '+batchAllocations);
+// Movement uses the same exact collision but never writes diagnostic snapshots.
+const motionOpts={...attack,debug:false};
+const recorded=runtime.window.__melee3DDebug.lastResult;
+attackerReads=0;
+assert.equal(combat.anyMeleeTarget(attacker,motionOpts,batchTargets,()=>false),null);
+assert.equal(attackerReads,0,'no geometry for an empty eligible roster');
+assert.equal(combat.anyMeleeTarget(attacker,motionOpts,batchTargets,()=>true),batchTargets[0]);
+assert.equal(attackerReads,1,'one movement collider per query');
+assert.equal(runtime.window.__melee3DDebug.lastResult,recorded,'movement does not replace the strike diagnostic');
 const edgeBox = { box: makeBox(1.5, 2.5), center: new Vector3(2, .5, 0) }; // Its center is out of reach, but its near edge can be hit.
 runtime.window.RangedWeapons.actorHitbox = actor => actor === attacker
   ? { center: new Vector3(0, .5, 0), box: makeBox(-.2, .2) }

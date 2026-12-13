@@ -344,7 +344,7 @@
   function explicitProbeDirection(attacker, opts, out) {
     const raw = opts.direction;
     let x, y, z;
-    if ([raw?.x, raw?.y, raw?.z].every(Number.isFinite) && raw.x * raw.x + raw.y * raw.y + raw.z * raw.z > 1e-8) {
+    if (Number.isFinite(raw?.x) && Number.isFinite(raw?.y) && Number.isFinite(raw?.z) && raw.x * raw.x + raw.y * raw.y + raw.z * raw.z > 1e-8) {
       x = raw.x; y = raw.y; z = raw.z;
     } else if (opts.yaw != null || opts.pitch != null) {
       const yaw = Number(opts.yaw ?? attacker?.facing ?? attacker?.angle ?? 0) || 0;
@@ -490,7 +490,7 @@
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.
-    if (opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
+    if (!prepared && opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
     const collider = prepared?.collider || meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
     const targetBox = opts.targetBox || combatActorHitbox(target)?.box; // Furniture uses the same exact test as a portrait.
@@ -612,17 +612,40 @@
 
   // One physical strike has one origin/aim/volume, but every target retains its own current Box3 and duel/cover checks.
   // Only the first candidate and first connected hit update Pixel Probe. Subsequent misses use the existing allocation-free path.
-  let movementProbeScratch = null; // Reused only by synchronous movement candidate traversal.
+  let movementProbeScratch = null; // Reuse synchronous movement-query geometry, never retained by a strike.
+  let movementProbeInUse = false; // Nested collision callbacks fall back to an owned probe.
   function anyMeleeTarget(attacker, opts, candidates, eligible) {
-    if (!movementProbeScratch) movementProbeScratch = { collider: { origin: new THREE.Vector3(), direction: new THREE.Vector3() }, prepared: {} };
-    const scratch = movementProbeScratch;
-    // Keep the owned collider distinct from meleeHit's general-purpose scratch.
-    const solution = meleeProbeSolution(attacker, opts);
-    if (!solution) { for (const target of candidates) if (eligible(target) && meleeHit(attacker, target, opts)) return target; return null; }
-    scratch.prepared.solution = { yaw: solution.yaw, pitch: solution.pitch };
-    scratch.prepared.collider = meleeColliderVolume(attacker, opts, solution, scratch.collider);
-    for (const target of candidates) if (eligible(target) && meleeHit(attacker, target, opts, scratch.prepared)) return target;
-    return null;
+    if (movementProbeInUse || opts.debug !== false) {
+      let probe = null;
+      for (const target of candidates) if (eligible(target)) {
+        probe ||= createMeleeStrikeProbe(attacker, opts);
+        if (probe(target)) return target;
+      }
+      return null;
+    }
+    movementProbeInUse = true;
+    try {
+      let prepared = null; // Do not build a collider when the entire collection is dead or in another area.
+      for (const target of candidates) {
+        if (!eligible(target)) continue;
+        if (!prepared) {
+          if (!movementProbeScratch) movementProbeScratch = { collider: { origin: new THREE.Vector3(), direction: new THREE.Vector3() }, solution: {} };
+          const scratch = movementProbeScratch;
+          const solution = meleeProbeSolution(attacker, opts);
+          if (solution) {
+            scratch.solution.yaw = solution.yaw;
+            scratch.solution.pitch = solution.pitch;
+            meleeColliderVolume(attacker, opts, solution, scratch.collider);
+            prepared = scratch;
+          } else {
+            const owned = meleeSolutionForOptions(attacker, opts);
+            prepared = { solution: owned, collider: meleeColliderVolume(attacker, opts, owned) };
+          }
+        }
+        if (meleeHit(attacker, target, opts, prepared)) return target;
+      }
+      return null;
+    } finally { movementProbeInUse = false; }
   }
 
   function createMeleeStrikeProbe(attacker, opts) {

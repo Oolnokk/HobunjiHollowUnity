@@ -269,7 +269,7 @@
         halfConeRad: normalHalfConeRad,
         lungePx: baseLungePx,
         comboStep: comboStep + 1,
-        comboFinisher: isFinisher,
+        comboFinisher: isFinisher && finalImpact,
         metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length, comboEffectScale: impact.effect, comboFootingScale: maneuver?.footingScale ?? 1, comboCircular: circular, comboChoiceSignature: choiceSignature} : {}) },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: baseAfflictions };
       // Multi-hit damage uses fractional Health units (the resource owner already rounds to tenths).
@@ -402,10 +402,10 @@
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
               actualDamage: acceptedHealthDamage,
-              metadata: { feyPrimaryDamage: actualDamage, feyPrimaryKnockback: actualKnockback, ...(customChain ? {comboFlourishEligible: firstContact} : {}) }, // Sends the fully mastered pre-mitigation strike magnitude to a possible second Hyped swing.
+              metadata: { feyPrimaryDamage: actualDamage, feyPrimaryKnockback: actualKnockback, ...(customChain ? {comboFlourishEligible: finalImpact} : {}) }, // Sends the fully mastered pre-mitigation strike magnitude to a possible second Hyped swing.
               afflictionBonuses: hitAfflictions,
               comboStep: comboStep + 1,
-              comboFinisher: isFinisher,
+              comboFinisher: isFinisher && finalImpact,
               comboSpecialFinisher: specialProc, // Cross-cutting observers can distinguish an earned special from ordinary Cleave/Long Lunge.
             });
             const impactSize = specialProc || (isFinisher && vulnerabilityBefore > 0) ? 'huge' : ['small', 'medium', 'large'][comboStep]; // A finisher escalates only when it actually had vulnerability available to consume.
@@ -497,6 +497,7 @@
   // editor's separate concern) so it's re-attached here rather than lost.
   window.Combat.applyComboConfig = function (cfg) {
     if (!cfg) return;
+    window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (Array.isArray(cfg.swingCombo)) SWING_STEPS.splice(0, SWING_STEPS.length, ...cfg.swingCombo.map(s => ({ ...s, pose: SWEEP_POSE })));
     if (Array.isArray(cfg.pokeCombo)) POKE_STEPS.splice(0, POKE_STEPS.length, ...cfg.pokeCombo.map(s => ({ ...s })));
     if (Array.isArray(cfg.sfxPitchByStep)) SFX_PITCH_BY_STEP.splice(0, SFX_PITCH_BY_STEP.length, ...cfg.sfxPitchByStep);

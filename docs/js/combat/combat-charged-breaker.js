@@ -568,6 +568,7 @@
 
   window.Combat.applyChargedBreakerConfig = function (cfg) {
     if (!cfg) return;
+    window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (cfg.MAX_CHARGE_S != null) MAX_CHARGE_S = cfg.MAX_CHARGE_S;
     else if (cfg.WINDUP_S != null) MAX_CHARGE_S = cfg.WINDUP_S;
     if (cfg.WINDUP_SLOWDOWN != null) WINDUP_SLOWDOWN = cfg.WINDUP_SLOWDOWN;
