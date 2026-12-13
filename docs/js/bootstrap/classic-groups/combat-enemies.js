@@ -4,7 +4,7 @@
   // Shared presentation teardown precedes its combat consumers.
   const scriptUrls = [
     "js/combat/ranged-weapons.js?v=20261212aimMerge3",
-    "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle1",
+    "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle2",
     "js/combat/melee-hud-reticle.js?v=20261130flurryGrowth3",
     "js/combat/enemy-loadout-rules.js?v=20261207quickAudit6",
     "js/combat/npc-duel-staging.js?v=20261122h2eade76",
