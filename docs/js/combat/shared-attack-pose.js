@@ -1000,8 +1000,7 @@
       key.roll!==pose.roll||key.bodyYaw!==pose.bodyYaw||key.scale!==pose.scale||
       s.pinStart.distanceToSquared(s.haftStart)>1e-12||s.pinEnd.distanceToSquared(s.haftEnd)>1e-12||
       s.pinScale.distanceToSquared(holder.scale)>1e-12||
-      (key.pixelX===null)!==(s.pinPixel.x===null)||(key.pixelY===null)!==(s.pinPixel.y===null)||
-      Math.abs(key.pixelX-s.pinPixel.x)>1e-3||Math.abs(key.pixelY-s.pinPixel.y)>1e-3){
+      key.pixelX!==s.pinPixel.x||key.pixelY!==s.pinPixel.y||key.flipped!==s.pinPixel.flipped||key.plane!==s.pinPixel.plane){
       s.left.copy(s.haftStart).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
       s.right.copy(s.haftEnd).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
       holder.parent.localToWorld(s.left);holder.parent.localToWorld(s.right);
@@ -1011,7 +1010,7 @@
       s.pinFraction=Math.max(0,Math.min(1,s.reference.copy(s.neutralRest).sub(s.left).dot(s.projection)/length2));
       s.pinStart.copy(s.haftStart);s.pinEnd.copy(s.haftEnd);s.pinScale.copy(holder.scale);
       s.pinPoint.copy(s.pinStart).multiplyScalar(1-s.pinFraction).add(s.right.copy(s.pinEnd).multiplyScalar(s.pinFraction));
-      s.pinKey={rig,mesh,toolKey,percent,x:pose.x,y:pose.y,z:pose.z,pitch:pose.pitch,yaw:pose.yaw,roll:pose.roll,bodyYaw:pose.bodyYaw,scale:pose.scale,pixelX:s.pinPixel.x,pixelY:s.pinPixel.y};
+      s.pinKey={rig,mesh,toolKey,percent,x:pose.x,y:pose.y,z:pose.z,pitch:pose.pitch,yaw:pose.yaw,roll:pose.roll,bodyYaw:pose.bodyYaw,scale:pose.scale,pixelX:s.pinPixel.x,pixelY:s.pinPixel.y,flipped:s.pinPixel.flipped,plane:s.pinPixel.plane};
     }
     holder.parent.worldToLocal(s.pivot.copy(s.liveRest));
     s.reference.copy(s.pivot);
@@ -1025,10 +1024,13 @@
   }
   function shoulderRestAttachmentFor(holder) {
     const s=shoulderRestCache.get(holder);
-    return s?.pinActive ? {pivot:s.pivot,reference:s.reference,fraction:s.pinFraction} : null;
+    return s?.pinActive ? {pivot:s.pivot,reference:s.reference,point:s.pinPoint,fraction:s.pinFraction} : null;
   }
   function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null,neutralHeadYawRad=null) {
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
+    const previousPin=holder&&shoulderRestCache.get(holder);
+    if(previousPin)previousPin.pinActive=false;
+    shoulderRestStats.haftFraction=null;shoulderRestStats.attachmentSource=null;
     if(!pose?.shoulderRested||!neck||!body||!plane||!holder?.parent){
       shoulderRestStats.lastReason=pose?.shoulderRested?'waiting-for-rig':'off';
       shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
