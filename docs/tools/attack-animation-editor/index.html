@@ -181,10 +181,11 @@ canvas{display:block;width:100%;height:100%}
     <div class="sectionTitle"><b>2 · Animate</b><span class="sectionTag">one current pose</span></div>
 
     <div class="row">
-      <button id="playPauseBtn">⏸ Pause</button>
+      <button id="playPauseBtn" title="Space: play/pause" aria-keyshortcuts="Space">⏸ Pause</button>
       <button id="resetPreviewBtn" class="secondary">↺ Restart preview</button>
       <span class="pill" id="phasePill">phase: —</span>
     </div>
+    <div class="help">Space toggles playback anywhere in the editor. Shift+Space enters a space when typing.</div>
 
     <div class="timeline" id="timeline" style="margin-top:9px">
       <div class="timelineSeg" id="segWindup">windup</div>
@@ -275,6 +276,7 @@ canvas{display:block;width:100%;height:100%}
         <div class="help" id="kickFootStatus-windup">Automatic ankle</div>
         <div class="row" style="margin-top:6px"><button type="button" class="secondary" id="kickFootMove-strike">Move strike foot</button><button type="button" class="secondary" id="kickFootReset-strike">Auto</button></div>
         <div class="help" id="kickFootStatus-strike">Automatic ankle</div>
+        <div class="help">Strike and hold fully straighten the kicking leg; ankle height and aim determine the extended pose.</div>
         <div class="row"><button type="button" class="secondary" id="kickResetRotation">Restore automatic angles</button><button type="button" class="secondary" data-kick-preview="neutral">Preview neutral</button></div>
       </div>
     </details>
@@ -3158,11 +3160,20 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   },
 });
 window.dispatchEvent(new CustomEvent('hobunji-attack-editor-tool-context-ready'));
-$('playPauseBtn').onclick = () => {
+function togglePreviewPlayback() {
   playing = !playing;
   if (playing && gizmoMode !== 'off') setGizmoMode('off'); // A moving preview is never simultaneously an edit gizmo target.
   $('playPauseBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
-};
+}
+function handlePreviewSpace(event) {
+  if (event.code !== 'Space' && event.key !== ' ') return;
+  if (event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  event.preventDefault(); // Prevent scroll, focused-button activation, and inserting a space.
+  event.stopImmediatePropagation(); // Capture before focused controls or tool-level key handlers.
+  if (!event.repeat) togglePreviewPlayback();
+}
+$('playPauseBtn').onclick = togglePreviewPlayback;
+window.addEventListener('keydown', handlePreviewSpace, true); // One global shortcut, regardless of editor focus.
 $('resetPreviewBtn').onclick = () => { previewT = 0; };
 $('scrub').addEventListener('input', () => {
   previewT = Number($('scrub').value);
