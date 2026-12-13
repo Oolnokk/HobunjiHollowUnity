@@ -621,7 +621,6 @@
       if (pursuit && (target._downed || target._deathTransitionStarted || target._inCutscene
         || Number(target.invulnUntil) > strikeNow)) continue;
       const moving = !!willLeave && (target.knockbackT > 0 || target.proneThrowT > 0); // Only moving pursuit candidates need projection.
-      if (moving && willLeave(player, target, hitTest.rangePx, player.lungeT)) continue;
       candidates.push({ target, moving, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }
     const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0, stopped: false };
