@@ -287,7 +287,8 @@
     if (!next) return { value, upgraded: false };
     const hand = normalizedRigScaleNumber(value?.handScale), foot = normalizedRigScaleNumber(value?.footScale);
     const authoredParts = Object.fromEntries(limbAxisFields.filter(field => scale[field]).map(field => [field, scale[field]])); // Preserve explicit XYZ edits through legacy body migration.
-    return { value: { ...next, ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}), ...authoredParts }, upgraded: true }; // Keep separately authored hand/foot sizes.
+    const customNuhonganLeg = species === 'nuhongan' && scale.legLength != null && Math.abs(scale.legLength - scale.y) > 0.000051; // An independently edited leg length is not a stale copy of the old body height.
+    return { value: { ...next, ...(customNuhonganLeg ? { legLength: scale.legLength } : {}), ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}), ...authoredParts }, upgraded: true }; // Keep separately authored hand/foot sizes.
   }
 
   function migrateStoredPartAxesOnce() {

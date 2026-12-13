@@ -72,11 +72,16 @@
       if (profile.shoulderPerchRule) profile.shoulderPerchRule.appearanceSpeciesId = ID;
       if (profile.posteriorRule) profile.posteriorRule.appearanceSpeciesId = ID;
       profile.anatomy ||= {};
-      // Retain donor size controls; fixed per-axis authoring cancels only the
-      // extremities' inherited body shrink, without moving their anchors.
+      // Keep donor geometry and anchor positions, but use Nuhongan's own authored sizes.
+      // Head and limb sizes are independent of the body parent scale.
       for (const key of ['rigScale', 'rigScaleX', 'rigScaleY', 'legLengthScale', 'headScale', 'headOffsetY']) delete profile.anatomy[key]; // legLengthScale too: never inherit the Tletingan's seeded leg length.
       delete profile.anatomy.handScaleAxes; // Limb defaults belong to this species rather than its donor.
       delete profile.anatomy.footScaleAxes;
+      const authored = window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues?.[`${ID}::${gender}`]; // Install canonical limb sizes before publishing the cloned rig, even in synchronous previews.
+      if (authored) {
+        profile.anatomy.handScale = authored.handScale;
+        profile.anatomy.footScale = authored.footScale;
+      }
       characters[`${ID}::${gender}`] = profile;
       installed += 1;
     }
@@ -96,9 +101,8 @@
       if (data.speciesModels[DONOR]) data.speciesModels[ID] = data.speciesModels[DONOR];
     });
 
-    // Re-running the canonical profile correction copies the retained Tletingan
-    // anatomy.handScale/footScale from the cloned rig profiles into the runtime
-    // scale tables under the Nuhongan key.
+    // Publish the Nuhongan-specific authored anatomy.handScale/footScale from
+    // the cloned profiles into the shared hand and foot tables before any preview builds.
     status.rigCorrectionsApplied = !!window.applyHobunjiAttachmentRigProfileCorrections?.();
     status.handModelKey = handProfiles?.modelKeyForSpecies?.(ID) || handProfiles?.data?.speciesModels?.[ID] || null;
     for (const gender of GENDERS) {

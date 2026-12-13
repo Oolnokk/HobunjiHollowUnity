@@ -23,8 +23,9 @@ assert.deepEqual(JSON.parse(JSON.stringify(female)), { x: 1.1303, y: 2.78, legLe
 assert.equal(defaults.scaleFor('tletingan', 'male').x, 0.85, 'Tletingan keeps its own short/stocky default, independent of Longoran');
 
 // Execute the actual Full Character Scale save bridge: the old 200% cap used to turn a valid female height of 209.4% back into 200% after reload.
-function restoreScaleBridge(savedScales) {
+function restoreScaleBridge(savedScales, existingMigrationKeys = []) {
   const items = new Map([['hobunjiFullCharacterRigScales.v2', JSON.stringify(savedScales)]]); // Real localStorage key used by previous Animation Author sessions.
+  for (const key of existingMigrationKeys) items.set(key, '1'); // Simulate returning users whose earlier migrations already ran.
   const localStorage = {
     getItem(key) { return items.has(key) ? items.get(key) : null; },
     setItem(key, value) { items.set(key, value); },
@@ -36,6 +37,8 @@ function restoreScaleBridge(savedScales) {
       'longoran::male': { species: 'longoran', gender: 'male', anatomy: {} },
       'longoran::female': { species: 'longoran', gender: 'female', anatomy: {} },
       'tletingan::male': { species: 'tletingan', gender: 'male', anatomy: {} },
+      'nuhongan::male': { species: 'nuhongan', gender: 'male', anatomy: {} },
+      'nuhongan::female': { species: 'nuhongan', gender: 'female', anatomy: {} },
     } },
   }; // Canonical shared profile records updated by setRigScale.
   const document = {
@@ -66,6 +69,21 @@ const customBridge = restoreScaleBridge({ 'longoran::female': { x: 1.2, y: 3.25,
 assert.equal(customBridge.host.rigScaleFor('longoran', 'female').y, 3.25, 'genuinely customized female scales must not be migrated or capped');
 assert.equal(customBridge.host.setRigScale('longoran', 'female', { x: 1.1303, y: 4, head: 1.064, offsetY: -0.055 }).y, 4, 'full 400% editor upper limit must survive save/restore');
 
+// Exact old Nuhongan editor defaults must update even when earlier limb migrations are marked complete.
+const priorNuhongan = { x: .68, y: .6375, head: .8, offsetY: 0, legLength: .6375, handScale: .6258125, footScale: .6258125 };
+const previousMigrationKeys = ['hobunjiIndependentExtremityAxes.v1','hobunjiAuthoredExtremityScalars.v1','hobunjiMaoaoExtremityScalars.v1'];
+const resized = restoreScaleBridge({ 'nuhongan::male': priorNuhongan, 'nuhongan::female': { x: .732, y: .6675, head: .8824, offsetY: 0, legLength: .6675, handScale: .64726875, footScale: .71724375 } }, previousMigrationKeys);
+for (const gender of ['male','female']) {
+  const expected = defaults.uploadedScaleRestoreValues['nuhongan::'+gender];
+  const saved = resized.host.rigScaleFor('nuhongan', gender);
+  for (const field of ['x','y','head','legLength','handScale','footScale']) assert(near(saved[field], expected[field]), `${gender} saved ${field} must migrate`);
+  assert(near(resized.profiles['nuhongan::'+gender].anatomy.handScale, expected.handScale), 'live limb gets the same authored value');
+}
+assert.equal(resized.items.get('hobunjiNuhonganExtremityScalars.v1'), '1');
+const customNuhongan = restoreScaleBridge({ 'nuhongan::male': { ...priorNuhongan, legLength: .8, handScale: .7 } }, previousMigrationKeys).host.rigScaleFor('nuhongan','male');
+assert.equal(customNuhongan.legLength, .8, 'independent leg edit survives old default body migration');
+assert.equal(customNuhongan.handScale, .7, 'independent hand edit survives migration');
+assert.equal(customNuhongan.x, .578, 'only old default dimensions update');
 const w = { // Minimum donor registries for the same browser inheritance bridge.
   HobunjiCharacterRigScaleDefaults: scaleWindow.HobunjiCharacterRigScaleDefaults,
   SCRATCHBONES_CONFIG: { game: {
