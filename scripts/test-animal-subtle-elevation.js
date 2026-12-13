@@ -258,6 +258,40 @@ for (const opaque of [false,true,false]) {
   assert.equal(follower.position.y,3,'external equipment position restores');
   assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,1);
 }
+// The weather-water filter uses the drawn tile, even if the sim target is already elsewhere.
+const normalTileAccessor = context.window.GridTileAccessors; // Restored before the remaining ordinary-water and hazard tests.
+let weatherTileType = 'grass'; // Used to change terrain under the same visible flood.
+let weatherTileSeen = null; // Captures the sampled grid cell for the shoreline regression.
+context.window.GridTileAccessors = {getActiveTileAt(col,row) {
+  weatherTileSeen ||= [col,row];
+  return {type:weatherTileType,water:3};
+}};
+const originalWaterSampler = context.window.HeldObjectRenderOrder.createWaterSurfaceSampler; // Restored after flood cases.
+context.window.HeldObjectRenderOrder.createWaterSurfaceSampler = (_scene, allowWeatherWaterAt) => (x,z) =>
+  allowWeatherWaterAt(Math.floor(x),Math.floor(z)) ? .75 : null;
+combatDeps.player.x = 99.5;
+Object.assign(playerRoot.position,{x:4.5,z:7.5});
+playerRoot.isObject3D = true;
+for (const type of ['grass','tilled','raised','path','trench']) {
+  weatherTileType = type;
+  weatherTileSeen = null;
+  renderer.render();
+  assert.equal(observed.player,0,'flooded '+type+' keeps the grounded pose');
+  assert.equal(observed.follower,3,'held equipment is not lowered on flooded '+type);
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,0);
+}
+assert.deepEqual(weatherTileSeen,[4,7],'flood eligibility follows the visible root tile');
+for (const type of ['river','stream','waterfall']) {
+  weatherTileType = type;
+  renderer.render();
+  assert.ok(Math.abs(observed.player - (.75-1-.35))<1e-9,'flood still floats actors on '+type);
+}
+combatDeps.player.x = 4.5;
+Object.assign(playerRoot.position,{x:0,z:0});
+delete playerRoot.isObject3D;
+context.window.GridTileAccessors = normalTileAccessor;
+context.window.HeldObjectRenderOrder.createWaterSurfaceSampler = originalWaterSampler;
+
 // Use the actual painted centroid metadata in a transformed portrait, not the whole rig bounds.
 bodyMesh.userData={visualCentroidLocalX:.1,visualCentroidLocalY:.2,visualCentroidLocalZ:.3};
 bodyMesh.matrixWorld.elements=[1,2,0,0,0,2,0,0,0,3,1,0,0,.4,0,1];

@@ -242,15 +242,24 @@
     return Math.max(0, finite(combatDeps?.TILE, 0));
   }
 
+  function activeTileAt(col, row) {
+    return window.GridTileAccessors?.getActiveTileAt?.(col, row)
+      || window.GridTileAccessors?.getActiveGrid?.()?.[row]?.[col]
+      || null;
+  }
+
   function activeWaterTileAtRaw(rawX, rawY) {
     const tile = tileSize();
     if (!(tile > 0) || !Number.isFinite(rawX) || !Number.isFinite(rawY)) return null;
-    const col = Math.floor(rawX / tile);
-    const row = Math.floor(rawY / tile);
-    const candidate = window.GridTileAccessors?.getActiveTileAt?.(col, row)
-      || window.GridTileAccessors?.getActiveGrid?.()?.[row]?.[col]
-      || null;
+    const candidate = activeTileAt(Math.floor(rawX / tile), Math.floor(rawY / tile));
     return candidate && (candidate.type === 'river' || candidate.type === 'stream') ? candidate : null;
+  }
+
+  // Floods can conceal a native waterway, but must never turn standing on land
+  // into a swimming pose. Coordinates are the rendered tile, not the sim target.
+  function allowWeatherWaterAt(col, row) {
+    const type = activeTileAt(col, row)?.type; // Used only for weather-generated water samples.
+    return type === 'river' || type === 'stream' || type === 'waterfall';
   }
 
   function waterSurfaceYAtRaw(rawX, rawY) {
@@ -580,7 +589,7 @@
   function applyWaterRenderLift(scene, composed) {
     const area = activeArea();
     if (!area) return;
-    const sample = window.HeldObjectRenderOrder?.createWaterSurfaceSampler?.(scene);
+    const sample = window.HeldObjectRenderOrder?.createWaterSurfaceSampler?.(scene, allowWeatherWaterAt);
     if (!sample) return; // Dry scenes do not enumerate actors a second time.
     try {
       applyPlayerWaterSink(sample, area, composed);
