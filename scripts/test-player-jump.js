@@ -20,7 +20,34 @@ for (const name of ['docs/js/player-jump.js', 'docs/js/climb-system.js', 'docs/j
   new vm.Script(read(name), { filename: name });
 }
 assert(integration.includes('window.PlayerJump?.init?.(injectedDeps)'));
-assert(gameSource.includes('if (window.PlayerJump?.tick?.(dt)) return;'), 'game loop must tick jump independently');
+// Evaluate the real jump-consumption branch rather than pinning its old single-line return.
+{
+  const begin=gameSource.indexOf('        const jumpFacingState = player._freeJump;');
+  const end=gameSource.indexOf('        if (player.climbing) {',begin);
+  assert(begin>=0&&end>begin,'native jump movement ownership boundary exists');
+  const actor={health:100,inputX:0,inputY:1,inputStrength:1};
+  let facingCalls=0, tickCalls=0, lastArgs, consumed=true, transfer=null, rope=false;
+  const W={PlayerJump:{tick(){tickCalls++;if(transfer)transfer();return consumed;}},DevRandomRuinSimplePuzzles:{isRidingRope:()=>rope}};
+  const run=new Function('player','window','dt','activeCameraMode','SHOULDER_SURF_MODE','updatePlayerLocomotionFacing',
+    gameSource.slice(begin,end)+'\\nreturn false;');
+  const frame=()=>run(actor,W,.02,'shoulder','shoulder',(...args)=>{facingCalls++;lastArgs=args;});
+  for(const phase of ['air','supported']){
+    actor._freeJump={phase};frame();
+  }
+  assert.equal(facingCalls,2,'air and supported travel resolve live facing');
+  assert.deepEqual(lastArgs,[.02,0,1,1],'use already-resolved movement intent');
+  actor._freeJump={phase:'air'};transfer=()=>{actor._freeJump=null;};frame();
+  assert.equal(facingCalls,3,'landing this frame keeps the normal heading update');
+  transfer=null;actor._freeJump={phase:'air',external:true};frame();
+  actor._freeJump={phase:'rope'};frame();
+  actor._freeJump={phase:'air'};rope=true;frame();rope=false;
+  actor.prone=true;frame();actor.prone=false;
+  actor.climbing=true;frame();actor.climbing=false;
+  transfer=()=>{actor._freeJump={phase:'air',external:true};};frame();transfer=null;
+  consumed=false;assert.equal(frame(),false,'unconsumed jump tick leaves ordinary movement available');
+  assert.equal(facingCalls,3,'rope, prone, climbing, transferred or unconsumed motion must retain its own authority');
+  assert.equal(tickCalls,10,'exactly one jump tick per movement invocation');
+}
 assert(gameSource.includes('sweptMove(player.x, player.y, desiredX, desiredY, canPlayerDodgeOccupy)'),
   'midair dodge must reach the native swept movement handler with real foot-height collision');
 {
