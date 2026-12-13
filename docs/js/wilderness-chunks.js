@@ -987,7 +987,7 @@
     const text = formatResidencyAudit(lastResidencyAudit);
     window.__farmLog?.(text, issues.length ? 'warn' : 'info', 'chunks');
     const status = document.getElementById('wildernessChunkStatus');
-    if (status && status.textContent !== text) status.textContent = text; // Unchanged text would still queue a childList mutation for every body-wide observer.
+    if (status) setTextInPlace(status, text); // Unchanged text would still queue a childList mutation for every body-wide observer.
     return lastResidencyAudit;
   }
 
@@ -1069,6 +1069,15 @@
     return lines.join('\n');
   }
 
+  // Periodic text updates change the existing text node in place. Replacing it
+  // (textContent =) is a child-list change, which makes Chrome re-check :has()
+  // rules on its ancestors; a character-data change does not.
+  function setTextInPlace(element, text) {
+    const node = element.firstChild;
+    if (node && node.nodeType === 3 && !node.nextSibling) { if (node.data !== text) node.data = text; }
+    else if (element.textContent !== text) element.textContent = text;
+  }
+
   function refreshDebugText(force) {
     const now = performance.now();
     if (!force && now - lastDebugRefreshAt < DEBUG_REFRESH_MS) return;
@@ -1086,10 +1095,10 @@
     // Compare first: an unchanged textContent write still replaces the text node
     // and wakes every body-wide MutationObserver on this periodic refresh.
     const status = document.getElementById('wildernessChunkStatus');
-    if (status && status.textContent !== text) status.textContent = text;
+    if (status) setTextInPlace(status, text);
     const overlay = document.getElementById('wildernessChunkDebugOverlay');
     if (overlay) {
-      if (overlay.textContent !== text) overlay.textContent = text;
+      setTextInPlace(overlay, text);
       overlay.style.display = debugVisible ? 'block' : 'none';
     }
   }

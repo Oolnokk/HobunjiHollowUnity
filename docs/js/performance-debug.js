@@ -473,11 +473,20 @@
     ].join('\n');
   }
 
+  // Periodic text updates change the existing text node in place. Replacing it
+  // (textContent =) is a child-list change, which makes Chrome re-check :has()
+  // rules on its ancestors; a character-data change does not.
+  function setTextInPlace(element, text) {
+    const node = element.firstChild;
+    if (node && node.nodeType === 3 && !node.nextSibling) { if (node.data !== text) node.data = text; }
+    else if (element.textContent !== text) element.textContent = text;
+  }
+
   function updatePerformanceUI(now) {
     const fpsEl = document.getElementById('fpsCounter');
     if (fpsEl) {
       fpsEl.style.display = fpsEnabled ? 'block' : 'none';
-      if (fpsEnabled) fpsEl.textContent = `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`;
+      if (fpsEnabled) setTextInPlace(fpsEl, `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`);
     }
     const overlay = document.getElementById('perfProfilerOverlay');
     if (profilerEnabled) {
@@ -487,7 +496,7 @@
       }
       const target = overlay || ensureProfilerOverlay();
       target.style.display = 'block';
-      target.textContent = profilerText();
+      setTextInPlace(target, profilerText());
       perfState.renderCpuMs = 0;
       perfState.renderSamples = 0;
       perfState.longTasks = 0;

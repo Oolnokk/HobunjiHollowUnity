@@ -1,5 +1,27 @@
 # Performance investigation log
 
+## 13 Dec 2026: second player trace (build fbf1417): 10 → 17 fps; one more descendant `:has()`; in-place text writes
+
+**Result of the earlier fixes.** Same machine and save, 13 s trace. Overall 15.4 fps (200 commits). The steady 2–12 s window ran 16.9 fps, against 10–12 before. Per frame in that window:
+- 59 ms of main-thread tasks, of which 46.6 ms is script;
+- `UpdateLayoutTree` 2.6 ms;
+- `Commit` 1.1 ms.
+
+**Remaining restyles.** 39 restyles of about 800 elements, 12–28 ms each, arrived every 0.5 s: the FPS counter's text write again. Headless reproduction: restyles stay at about 9 elements until the inventory has been opened once, and then reach 800. Chrome only marks elements for `:has()` invalidation after a rule has been evaluated against them. Deleting rules one at a time found `#menuPanel:has(#mpInventory.active)` in `inventory-ui.js` (four sizing rules), which took 800 → 7.
+
+**Changes.**
+- `inventory-ui.js` mirrors `#mpInventory.active` onto `#menuPanel.inv-pane-active` with a class-only observer; the sizing rules use the class. Verified: the inventory gets `top: 20px` and `height: 320px` with `container-type: inline-size`, and switching to Settings returns `top: 40px` and `height: 280px`.
+- The FPS counter, the profiler overlay and the wilderness chunk status/overlay text now change their existing text node's `data` instead of assigning `textContent`. Assigning `textContent` replaces the node, a child-list change that makes Chrome re-check `:has()` rules on the ancestors; a character-data change does not. With the bad rule still present, in-place writes restyled 3 elements against 799. The remaining `:has()` rules in the codebase are therefore less likely to resurface through these writers.
+- Headless after both changes, inventory opened and closed, FPS counter on: the largest restyle in 8 s was 12 elements.
+
+**Transient, not steady.** `controller-ui-nav.js` `reconcileStack` (about 415 ms) and `zone-prop-render-batches.js` `ownerKindOf` (about 294 ms) appear only in the first 2 s (menu closing, a zone collect).
+
+**Steady costs per frame (2–12 s):**
+- `renderWorldPasses` 28.6 ms, including the opaque main draw (`withPortraitDrawOrder`) 17.6 ms, `suspendScopes` 3.9 ms, the screen outline mask 2.8 ms and `walkScene` 2.8 ms;
+- the player portrait recomposite 2.4 ms;
+- `refreshActionBar` 1.9 ms, including about 1.15 ms of `getStackItems`;
+- the weapon/hand rigs about 1.5 ms each.
+
 ## 12 Dec 2026: per-frame Health-regeneration listeners; what else is left in the player trace
 
 **The vitals wrapper chain is thin.** In the player trace the six wrappers around `ResourceSystem.tick` (temple, combat recovery, corroded, footing, prone, drunken) add almost nothing of their own. About 1 ms per frame of the 1.3 ms inside `tick` is `dispatchEvent('hobunji-resource-change')`. It fires on every tick in which Health moves, so on every frame of passive regeneration.
