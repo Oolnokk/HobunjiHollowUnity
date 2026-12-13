@@ -401,9 +401,11 @@
       return true;
     }
 
-    function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null) {
+    function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
       const player = liveDeps?.player;
       const wasLunging = !!player?.lunging;
+      const cookie = hitTest?.halfConeRad >= Math.PI; // Full-circle geometry has independent vertical travel.
+      const inheritedFlightY = cookie && player?.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : null;
       const exactReticleTarget = player
         ? nearestReticleHostileTarget(liveDeps, rawInteractionRay, rawAimRay)
         : null; // Exact hostile Box3 point wins whenever the center reticle ray actually intersects one.
@@ -458,9 +460,15 @@
               y: (Number.isFinite(baseY) ? baseY : 0) + 0.55,
               z: (Number(player.y) || 0) / tile,
             }; // The reticle vector must be computed from the same body origin the melee collider uses, never from the head.
+        const vault = cookie && window.BattleTactics?.hasTransferredVault?.(player);
+        const flightStart = vault ? player.lungeFlightStartWorldY : inheritedFlightY; // Native vault transfer and existing airborne height win over smoothed meshes.
+        if (cookie) {
+          origin.x = player.x / tile; origin.z = player.y / tile;
+          if (Number.isFinite(flightStart) && Number.isFinite(baseY)) origin.y += flightStart - baseY;
+        }
         const ray = point ? null : centeredCameraRay(rawInteractionRay, rawAimRay); // Compatibility fallback for older callers without the point dependency.
         const dx = point ? point.x - origin.x : Number(ray?.direction?.x);
-        const dy = point ? point.y - origin.y : Number(ray?.direction?.y);
+        const dy = horizontalOnly || hitTest?.horizontalOnly ? 0 : (point ? point.y - origin.y : Number(ray?.direction?.y)); // Explicitly flat techniques such as Hook retain their native rule.
         const dz = point ? point.z - origin.z : Number(ray?.direction?.z);
         if (![dx, dy, dz].every(Number.isFinite)) return result;
         const vectorLength = Math.hypot(dx, dy, dz); // Normalizes the complete 3D origin-to-point ray before splitting travel/pitch.
@@ -469,20 +477,20 @@
         const ny = dy / vectorLength; // Normalized Y used by vertical lunge profile logic.
         const nz = dz / vectorLength; // Normalized Z used for ground travel and debug.
         const horizontal = Math.hypot(nx, nz);
-        if (!(horizontal > EPSILON)) return result;
+        if (!(horizontal > EPSILON) && !cookie) return result;
 
         // Lunges are movement, so their ground-plane travel uses the point's
         // player-relative bearing. Pitch comes from that same origin-to-point
         // vector so upward/downward attacks keep their verticality.
-        const dirX = nx / horizontal;
-        const dirY = nz / horizontal;
+        const dirX = horizontal > EPSILON ? nx / horizontal : Math.cos(player.angle || 0);
+        const dirY = horizontal > EPSILON ? nz / horizontal : Math.sin(player.angle || 0);
         const pitch = Math.asin(Math.max(-1, Math.min(1, ny)));
         const yaw = Math.atan2(dirY, dirX); // Same ground-plane heading the triggered attack volume uses.
         const ungroundedByAim = pitch >= 0; // Forward/upward attacks use the committed 3D reticle ray itself; only below-forward aim keeps the old grounded/ballistic model.
         const effectivePitchDistanceResistance = ungroundedByAim
           ? 1
           : (hitTest?.pitchDistanceResistance || 0);
-        const effectiveDirectFlightStrength = ungroundedByAim
+        const effectiveDirectFlightStrength = ungroundedByAim || (cookie && (Number.isFinite(inheritedFlightY) || vault))
           ? 1
           : (hitTest?.directFlightStrength || 0); // Direct=1 completely bypasses the old diminished-vertical/hop blend for ordinary forward/upward player attacks.
         const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // The reticle reconstruction replaces native travel, so reapply the shared mobility scalar once to the original budget.
@@ -505,8 +513,9 @@
         player.lungeAimPitch = Number.isFinite(Number(profile.pitch)) ? Number(profile.pitch) : pitch;
         player.lungeDirectFlightStrength = Math.max(0, Math.min(1, Number(profile.directFlightStrength) || 0));
         player.lungeVerticalTravelUnits = Number(profile.verticalTravelUnits) || 0;
-        player.lungeFlightStartWorldY = Number(liveDeps?.getActorWorldY?.(player)) || player.lungeFlightStartWorldY || 0;
+        player.lungeFlightStartWorldY = Number.isFinite(flightStart) ? flightStart : (Number.isFinite(baseY) ? baseY : (player.lungeFlightStartWorldY || 0));
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
+        if (cookie) player._cookieAirborne = Number.isFinite(inheritedFlightY) || !!vault || Math.abs(player.lungeVerticalTravelUnits) > .01;
         player.lungeFallSpeedUnits = 0;
         if (player.lungeHitTest && Number.isFinite(Number(hitTest?.rangePx))) {
           player.lungeHitTest = {
@@ -514,7 +523,7 @@
             rangePx: Math.max(0, Number(hitTest.rangePx) || 0) * LUNGE_CANCEL_RANGE_MULTIPLIER,
           };
         }
-        lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
+        lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0, ...(hitTest?.halfConeRad >= Math.PI && Number.isFinite(player.lungeFlightWorldY) ? { flightY: player.lungeFlightWorldY } : {}) };
         if ((pitch > 0.03 || player.lungeHopUnits > 0.01) && player.lungeDistancePx > 0) {
           activePlayerAerial = {
             player, area: liveDeps.getCurrentArea?.(), x: Number(player.x) || 0, y: Number(player.y) || 0,
@@ -575,6 +584,7 @@
 
   function colliderIntersectsBox(collider, box) {
     if (!collider || !finiteBox(box)) return false;
+    if (collider.shape === 'oblate-spheroid') return window.Combat.oblateIntersectsBox(collider, box); // Exactly the same geometry as the real strike.
     const direct = rayBoxInterval({ origin: collider.origin, direction: collider.direction }, box);
     if (direct && direct.enter <= collider.rangeWorld) return true;
 
@@ -599,7 +609,7 @@
     const combat = window.Combat;
     if (typeof combat?.meleeColliderVolume !== 'function') return null;
     const yaw = Math.atan2(Number(player.lungeDirY) || 0, Number(player.lungeDirX) || 0);
-    const pitch = Number(player.lungeAimPitch) || 0;
+    const pitch = hitTest?.horizontalOnly ? 0 : (Number(player.lungeAimPitch) || 0);
     // The real player doesn't move during the synchronous sweep/bisection.
     // Retain the original non-scratch core solution (including its rounding).
     const base = combat.meleeColliderVolume(player, {
@@ -611,16 +621,25 @@
     if (!base?.origin || !base?.direction) return null;
     const currentArea = liveDeps?.getCurrentArea?.();
     const candidates = []; // Eligible roster only; no coordinate/range culling.
+    const pursuit = hitTest?.comboPursuit === true; // Match native lunge-targeting eligibility before any expensive swept box probes.
+    const strikeNow = pursuit && typeof performance !== 'undefined' ? performance.now() : 0;
+    const willLeave = pursuit ? combat.comboData?.knockbackWillLeaveRange : null;
+    const hookActive = window.BattleTactics?.hasHook?.() === true;
     for (const target of liveDeps?.hostileObjects || []) {
-      if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
-      candidates.push({ target, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
+      if (!target || !(target.health > 0) || target.areaId !== currentArea || target._denHidden) continue;
+      if (hookActive && window.BattleTactics.hookOwnsMovement(target)) continue;
+      if (pursuit && (target._downed || target._deathTransitionStarted || target._inCutscene
+        || Number(target.invulnUntil) > strikeNow)) continue;
+      const moving = !!willLeave && (target.knockbackT > 0 || target.proneThrowT > 0); // Only moving pursuit candidates need projection.
+      candidates.push({ target, moving, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }
     const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0, stopped: false };
     return {
       base, yaw, pitch, candidates, work,
       tile: Number(liveDeps?.TILE) || 64,
       rangePx: Math.max(0, Number(hitTest?.rangePx) || 0),
-      committedTarget: activeLungeTarget(),
+      committedTarget: hitTest?.horizontalOnly || base.shape === 'oblate-spheroid' ? null : activeLungeTarget(), // A cookie's shape does not rotate toward the frozen reticle.
+      willLeave, remainingS: player.lungeT, sampleAttacker: willLeave ? { x: 0, y: 0 } : null, // Recheck only geometrically intersecting moving targets at the actual clamp position.
       collider: { ...base, origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 0 } },
     }; // Owned by this one synchronous sweep, never reused across movement frames.
   }
@@ -651,14 +670,18 @@
     }
     collider.yaw = resolvedYaw;
     collider.pitch = resolvedPitch;
-    collider.horizontalRangeWorld = (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch);
-    collider.verticalRiseWorld = (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch);
+    if (base.shape !== 'oblate-spheroid') {
+      collider.horizontalRangeWorld = (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch);
+      collider.verticalRiseWorld = (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch);
+    }
     return collider; // Re-root toward the same frozen endpoint at every sample.
   }
 
-  function hostileInsideLungeAt(sweep, sampleX, sampleY) {
+  function hostileInsideLungeAt(sweep, sampleX, sampleY, alpha = 1) {
     const collider = lungeColliderAt(sweep, sampleX, sampleY);
+    if (collider.shape === 'oblate-spheroid' && Number.isFinite(sweep.flightDelta)) collider.origin.y -= sweep.flightDelta * (1 - alpha); // Interpolate the actual 3D flight center, not the reticle pitch.
     sweep.work.samples++;
+    if (sweep.sampleAttacker) { sweep.sampleAttacker.x = sampleX; sweep.sampleAttacker.y = sampleY; }
     for (const candidate of sweep.candidates) {
       const { target } = candidate;
       let box = candidate.box; // Used immediately, never retain a custom provider's possibly shared scratch box.
@@ -670,7 +693,7 @@
       }
       if (box) {
         sweep.work.boxTests++;
-        if (colliderIntersectsBox(collider, box)) { sweep.contactTarget = target; return true; }
+        if (colliderIntersectsBox(collider, box) && (!candidate.moving || !sweep.willLeave(sweep.sampleAttacker, target, sweep.rangePx, sweep.remainingS))) { sweep.contactTarget = target; return true; }
         continue;
       }
       // Same compatibility fallback as combat-core.meleeHit when an actor's
@@ -680,7 +703,8 @@
       const distancePx = Math.hypot(dx, dz);
       const pointYaw = Math.atan2(dz, dx);
       const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - collider.yaw), Math.cos(pointYaw - collider.yaw)));
-      if (distancePx <= sweep.rangePx && yawDelta <= collider.halfConeRad) { sweep.contactTarget = target; return true; }
+      if (distancePx <= sweep.rangePx && yawDelta <= collider.halfConeRad
+        && (!candidate.moving || !sweep.willLeave(sweep.sampleAttacker, target, sweep.rangePx, sweep.remainingS))) { sweep.contactTarget = target; return true; }
     }
     return false;
   }
@@ -694,7 +718,7 @@
       player.lungeStartX = player.x;
       player.lungeStartY = player.y;
       player.lungeDistancePx = 0;
-      player.lungeFlightStartWorldY = Number(player.lungeFlightWorldY) || Number(liveDeps?.getActorWorldY?.(player)) || 0;
+      player.lungeFlightStartWorldY = Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : (Number(liveDeps?.getActorWorldY?.(player)) || 0);
       player.lungeVerticalTravelUnits = 0;
       player.lungeHopUnits = 0;
       player.lungeHopCurrent = 0;
@@ -721,7 +745,8 @@
 
   function resolveSweptLungeEntry(liveDeps) {
     const player = liveDeps?.player;
-    if (!player?.lunging) {
+    const finalCookieSweep = player?._cookieFinalSweep === true && player.lungeHitTest?.halfConeRad >= Math.PI && !player.prone; // Only the explicit native final-frame receipt permits a completed sweep.
+    if (!player?.lunging && !finalCookieSweep) {
       lungeSweepAnchor = null;
       activeLungeReticleTarget = null; // Natural lunge completion releases movement's frozen endpoint without touching the newest attack's strike target.
       activeLungeMomentum = null; // The staged action retains its own recorded contact until its strike.
@@ -729,6 +754,7 @@
     }
     const current = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
     const hitTest = player.lungeHitTest;
+    if (hitTest?.halfConeRad >= Math.PI && Number.isFinite(player.lungeFlightWorldY)) current.flightY = player.lungeFlightWorldY;
     if (!hitTest) {
       lungeSweepAnchor = current;
       return false;
@@ -736,7 +762,8 @@
     const start = lungeSweepAnchor || current;
     const segmentX = current.x - start.x;
     const segmentY = current.y - start.y;
-    const segmentLength = Math.hypot(segmentX, segmentY);
+    const flightDelta = Number.isFinite(current.flightY) && Number.isFinite(start.flightY) ? current.flightY - start.flightY : 0; // Only cookies sweep real vertical flight; ordinary attacks retain their existing path.
+    const segmentLength = Math.hypot(segmentX, segmentY, flightDelta * (Number(liveDeps?.TILE) || 64));
     if (!(segmentLength > EPSILON)) {
       lungeSweepAnchor = current;
       return false;
@@ -748,6 +775,7 @@
     const sweep = createLungeSweep(liveDeps, player, hitTest);
     lastLungeSweepWork = sweep?.work || null;
     if (!sweep) { lungeSweepAnchor = current; return false; }
+    sweep.flightDelta = flightDelta;
     sweep.work.segmentLengthPx = segmentLength; // Distinguish a recent miss from a previous successful clamp in the mobile report.
     if (!sweep.candidates.length) { lungeSweepAnchor = current; return false; }
     const maxStepPx = Math.max(1, (Number(liveDeps?.TILE) || 64) * 0.25);
@@ -757,7 +785,7 @@
       const alpha = step / steps;
       const sampleX = start.x + segmentX * alpha;
       const sampleY = start.y + segmentY * alpha;
-      if (!hostileInsideLungeAt(sweep, sampleX, sampleY)) {
+      if (!hostileInsideLungeAt(sweep, sampleX, sampleY, alpha)) {
         previousAlpha = alpha;
         continue;
       }
@@ -768,11 +796,12 @@
         const mid = (low + high) * 0.5;
         const midX = start.x + segmentX * mid;
         const midY = start.y + segmentY * mid;
-        if (hostileInsideLungeAt(sweep, midX, midY)) high = mid;
+        if (hostileInsideLungeAt(sweep, midX, midY, mid)) high = mid;
         else low = mid;
       }
       player.x = start.x + segmentX * high;
       player.y = start.y + segmentY * high;
+      if (Number.isFinite(current.flightY) && Number.isFinite(start.flightY)) player.lungeFlightWorldY = start.flightY + flightDelta * high;
       noteHostileLungeStop(player, sweep.contactTarget); // Last successful bisection sample is the final contact.
       stopLungeAtCurrentPosition(liveDeps, player);
       sweep.work.stopped = true;
@@ -872,6 +901,8 @@
         checkPlayerAerialWall(liveDeps, enteredTargetVolume);
       } catch (error) {
         recordError('lunge-sweep', error);
+      } finally {
+        if (liveDeps?.player?._cookieFinalSweep) liveDeps.player._cookieFinalSweep = false; // Consume the one-frame receipt before the staged strike.
       }
       return previousUpdate.apply(this, arguments);
     }

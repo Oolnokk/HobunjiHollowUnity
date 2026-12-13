@@ -4,8 +4,8 @@
 // placed tree's transform plus shadewood's per-tree climb-branch roll. Baked
 // GLBs replace only the visual body. A shadewood whose procedural instance
 // rolled a perch uses the dedicated shadewood-branched asset family; its
-// climbBranchLocal metadata stays procedural so gameplay never depends on GLB
-// extras being present or correctly named.
+// walkable segment comes from the actual visible branch of the chosen GLB.
+// Missing or inconsistent branch assets fall back to a safe visual/segment pair.
 (function (root, factory) {
   const api = factory(root || globalThis);
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -31,6 +31,7 @@
   const loadedFar = new Map();
   const loadedBranchedNear = new Map();
   const loadedBranchedFar = new Map();
+  const branchLocalCache = new WeakMap(); // Validated, anchor-corrected perch per immutable loaded template.
   const failures = new Map();
   const pending = new Map();
   const warned = new Set();
@@ -136,7 +137,7 @@
       schema: SCHEMA,
       basePath: BASE_PATH,
       generatedBy: 'docs/tools/tree-asset-exporter/index.html',
-      note: 'Near GLBs are used only within the immediate player vicinity. Far 90% LODs take over at lodSwitchDistance. Shadewoods that rolled a climbable perch use branchedFilename/branchedLodFilename while gameplay branch coordinates remain procedural.',
+      note: 'Near GLBs are used only within the immediate player vicinity. Far 90% LODs take over at lodSwitchDistance. Shadewoods that rolled a climbable perch use only branch-bearing GLBs with matching walkable coordinates; otherwise they use the procedural fallback.',
       lodSwitchDistance: LOD_SWITCH_DISTANCE,
       assets: ASSETS.map(entry => ({ ...entry })),
     };
@@ -333,6 +334,63 @@
       ? authored : LEGACY_TRUNK_BASES[keyFor(entry)] || ZERO_TRUNK_BASE;
   }
 
+  // Exporter branch extras are in the tree root's local space. Apply the
+  // exact same anchor translation as cloneLevelRoot, not the exported yaw
+  // or scale (those are replaced by the placed instance's transform).
+  function bakedBranchLocal(entry, template) {
+    if (!template) return null;
+    if (branchLocalCache.has(template)) return branchLocalCache.get(template);
+    let result = null; // Null is cached too: legacy GLBs can lack the actual branch.
+    template.traverse?.(child => {
+      if (result || !child?.isMesh || child.visible === false ||
+          (child.name !== 'climbBranch' && !child.userData?.isClimbBranch)) return;
+      // The exporter writes endpoints in root space and the current branch
+      // mesh has identity-local geometry. Reject a hidden, empty or moved
+      // branch rather than silently registering an unverifiable perch.
+      const position = child.geometry?.getAttribute?.('position');
+      if (!position || position.count < 3 ||
+          (child.geometry.index && child.geometry.index.count < 3) ||
+          child.geometry.drawRange?.count === 0) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      if (!materials.some(m => m && m.visible !== false && m.opacity !== 0)) return;
+      for (let node = child; node && node !== template; node = node.parent) {
+        if (node.visible === false) return;
+        if (node.matrixAutoUpdate !== false) node.updateMatrix?.(); // Respect imported manual matrices.
+        const e = node.matrix?.elements;
+        if (!e || e.some((v, i) => !Number.isFinite(v) || Math.abs(v - (i % 5 === 0 ? 1 : 0)) > 1e-7)) return;
+      }
+      if (template.visible === false) return;
+      const local = child.userData?.climbBranchLocal || template.userData?.climbBranchLocal;
+      const a = local?.a, b = local?.b, radius = local?.radius;
+      if (!a || !b || ![a.x, a.y, a.z, b.x, b.y, b.z, radius].every(Number.isFinite) ||
+          radius <= 0 || Math.hypot(b.x - a.x, b.z - a.z) <= 1e-4) return;
+      const anchor = trunkBaseFor(entry, template); // Identical to the rendered root translation.
+      const shifted = p => ({ x: p.x - anchor[0], y: p.y - anchor[1], z: p.z - anchor[2] });
+      result = { a: shifted(a), b: shifted(b), radius };
+    });
+    branchLocalCache.set(template, result);
+    return result;
+  }
+
+  function sameBranchLocal(a, b) {
+    if (!a || !b) return false;
+    const distance = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+    return distance(a.a, b.a) <= 1e-4 && distance(a.b, b.b) <= 1e-4 &&
+      Math.abs(a.radius - b.radius) <= 1e-4;
+  }
+
+  // A placed branch is registered once at zone build. Never switch to an
+  // LOD whose branch is absent or occupies a different segment. The shipped
+  // legacy near files lack the climb mesh, so their valid far files can be
+  // used at every distance until matching near files are exported.
+  function selectClimbBranchTemplates(entry, near, far) {
+    const nearBranch = bakedBranchLocal(entry, near);
+    const farBranch = bakedBranchLocal(entry, far);
+    if (nearBranch) return { near, far: sameBranchLocal(nearBranch, farBranch) ? far : null, local: nearBranch };
+    if (farBranch) return { near: null, far, local: farBranch };
+    return { near: null, far: null, local: null };
+  }
+
   function cloneLevelRoot(template, keepBranchedVisual, entry) {
     if (!template) return null;
     const clone = template.clone(true);
@@ -360,8 +418,8 @@
     const wantsClimbBranch = species === 'shadewood' && !!procedural?.userData?.climbBranchLocal;
     const nearMap = loadedMapFor('near', wantsClimbBranch);
     const farMap = loadedMapFor('far', wantsClimbBranch);
-    const nearTemplate = nearMap.get(key);
-    const farTemplate = farMap.get(key);
+    let nearTemplate = nearMap.get(key);
+    let farTemplate = farMap.get(key);
 
     if (!nearTemplate && !farTemplate) {
       loadEntry(entry, 'near', wantsClimbBranch);
@@ -369,6 +427,21 @@
       // A branched tree must stay visibly branched if its dedicated GLB pair is
       // unavailable. Never substitute the unbranched baked family for it.
       return procedural;
+    }
+
+    let visibleBranchLocal = null; // Gameplay coordinates of the exact selected visual, not the procedural variant.
+    if (wantsClimbBranch) {
+      const selected = selectClimbBranchTemplates(entry, nearTemplate, farTemplate);
+      if (!selected.local) {
+        warnOnce(`branch-fallback:${key}`, 'No validated baked climb branch for ' + key + '; using the matching procedural tree.');
+        return procedural;
+      }
+      if ((nearTemplate && !selected.near) || (farTemplate && !selected.far)) {
+        warnOnce(`branch-lod-mismatch:${key}`, 'Skipping incompatible climb-branch LOD for ' + key + '; keeping the validated visual at all distances.');
+      }
+      nearTemplate = selected.near;
+      farTemplate = selected.far;
+      visibleBranchLocal = selected.local;
     }
 
     const T = root?.THREE;
@@ -383,16 +456,17 @@
     const nearFilename = fileForLevel(entry, 'near', wantsClimbBranch);
     const farFilename = fileForLevel(entry, 'far', wantsClimbBranch);
     outer.userData = {
-      ...(procedural.userData || {}), // Keeps climbBranchLocal from the authoritative per-tree procedural roll.
+      ...(procedural.userData || {}), // Preserve the per-tree roll and other gameplay data.
       bakedTreeAsset: true,
-      treeLodEnabled: !!farTemplate,
+      treeLodEnabled: !!(nearTemplate && farTemplate),
       treeSpecies: entry.species,
       treeVariant: entry.variant,
       treeVisualBranched: wantsClimbBranch,
       nearFilename: nearTemplate ? nearFilename : farFilename,
-      farFilename: farTemplate ? farFilename : null,
+      farFilename: nearTemplate && farTemplate ? farFilename : null,
       lodSwitchDistance: LOD_SWITCH_DISTANCE,
     };
+    if (visibleBranchLocal) outer.userData.climbBranchLocal = cloneJson(visibleBranchLocal);
 
     const canopyTemplate = nearTemplate?.userData?.canopyLocal ? nearTemplate : farTemplate?.userData?.canopyLocal ? farTemplate : null; // Source of the visual canopy bounds.
     const canopyLocal = canopyTemplate?.userData?.canopyLocal || procedural?.userData?.canopyLocal;
@@ -406,14 +480,14 @@
     }
 
     const near = cloneLevelRoot(nearTemplate || farTemplate, wantsClimbBranch, entry);
-    const far = farTemplate ? cloneLevelRoot(farTemplate, wantsClimbBranch, entry) : null;
-    if (T.LOD && near) {
+    const far = nearTemplate && farTemplate ? cloneLevelRoot(farTemplate, wantsClimbBranch, entry) : null;
+    if (T.LOD && near && far) {
       const lod = new T.LOD();
       lod.name = 'treeVisualLOD';
       lod.userData.treeLodController = true;
       lod.userData.treeVisualBranched = wantsClimbBranch;
       lod.addLevel(near, 0);
-      if (far) lod.addLevel(far, LOD_SWITCH_DISTANCE);
+      lod.addLevel(far, LOD_SWITCH_DISTANCE);
       outer.add(lod);
     } else if (near) {
       outer.add(near);
@@ -576,6 +650,7 @@
     entryFor,
     entryForCoordinates,
     trunkBaseFor, // Exposed for regression verification and asset diagnostics.
+    selectClimbBranchTemplates,
     urlFor,
     lodUrlFor,
     branchedUrlFor,

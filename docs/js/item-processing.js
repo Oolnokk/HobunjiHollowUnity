@@ -53,6 +53,31 @@
     const n = Math.max(0, Number(hours) || 0); // Used by station actions and Farm tab countdowns.
     return `${Number(n.toFixed(1))} in-game h`;
   }
+  // Shared product names are not stack identities: their source, buffs and history can differ.
+  const SHARED_PRODUCT_KEYS = new Set(['butter', 'margarine', 'stinkButter', 'uumkaoiiCheese']); // Legacy keys remain valid for existing saves and pending jobs.
+  function stableProductSignature(value) {
+    return JSON.stringify(value, (_key, part) => part && typeof part === 'object' && !Array.isArray(part)
+      ? Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]])) : part);
+  }
+  function withProductIdentity(output, inputKey) {
+    if (!SHARED_PRODUCT_KEYS.has(output.key)) return output;
+    const productKey = output.key; // Used for the legacy product family without merging unlike batches.
+    const variant = {
+      ...output,
+      processingProductKey: productKey,
+      ingredientKeys: output.ingredientKeys?.length ? output.ingredientKeys : [inputKey],
+      giftIngredientKeys: output.giftIngredientKeys?.length ? output.giftIngredientKeys : [inputKey],
+    };
+    const signature = stableProductSignature(variant); // Independent of query order, current stock, input star tier and save/load timing.
+    let hashA = 2166136261, hashB = 5381; // Two independent compact hashes for the persistent variant key.
+    for (let index = 0; index < signature.length; index++) {
+      const code = signature.charCodeAt(index);
+      hashA = Math.imul(hashA ^ code, 16777619);
+      hashB = Math.imul(hashB, 33) ^ code;
+    }
+    return { ...variant, key: productKey + '__p' + (hashA >>> 0).toString(36) + '_' + (hashB >>> 0).toString(36) };
+  }
+
   function enrichOutputs(methodId, inputKey, outputs) {
     if (!canProcess(methodId, inputKey) || !Array.isArray(outputs) || !outputs.length ||
         outputs.some(output => output?.key === inputKey)) return null; // No repeats, cooked inputs, or zero-change recipes can create new buff steps.
@@ -64,7 +89,7 @@
     return outputs.map(output => {
       if (!output || ['grindingFeed', 'composting'].includes(methodId) || output.cat === 'material') return output;
       if (output.cookingProcessSourceKey === inputKey && output.cookingProcessLastMethod === methodId) return output;
-      return {
+      return withProductIdentity({
         ...output,
         ...(input?.cookingPrimaryEffect && !output.cookingPrimaryEffect ? { cookingPrimaryEffect: input.cookingPrimaryEffect } : {}),
         ...(input?.foodEffects && !output.foodEffects ? { foodEffects: { ...input.foodEffects } } : {}),
@@ -75,7 +100,7 @@
         cookingProcessSourceKey: inputKey,
         cookingProcessLastMethod: methodId,
         cookingProcessingTier: output.cookingProcessingTier || input?.cookingProcessingTier || 'raw', // Keep legacy tier labels for existing consumers; the explicit stage multiplier takes precedence in buff math.
-      };
+      }, inputKey);
     });
   }
 
@@ -312,7 +337,7 @@
       return { key: 'garWolfAirag', icon: '🍶', label: 'Gar-wolf Airag', cat: 'processed', sellPrice: processedValue('airag', input.sellPrice), tags: ['Processed', 'Airag', 'Aged', 'Gar-wolf'], desc: 'Barrel-fermented gar-wolf milk.', ingredientKeys: [inputKey], giftIngredientKeys: [inputKey], spriteIcon: 'bottle_wine.png', spriteColor: input.spriteColor, spriteMode: 'keyed' };
     }
     if (methodId === 'vaseAging' && dewColorFromMilkOrCurdsKey(inputKey) && /Curds$/.test(inputKey)) {
-      return { key: 'uumkaoiiCheese', icon: '🧀', label: "Uumkao'ii Cheese", cat: 'processed', sellPrice: processedValue('cheese', input.sellPrice), tags: ['Processed', 'Cheese', "Uumkao'ii", 'Aged'], desc: 'Vase-aged Uumkao\'ii curds — every dew color ferments into the same cheese.', spriteIcon: 'cheese.png', spriteColor: 0xD9A441, spriteMode: 'direct' };
+      return { key: 'uumkaoiiCheese', icon: '🧀', label: "Uumkao'ii Cheese", cat: 'processed', sellPrice: processedValue('cheese', input.sellPrice), tags: ['Processed', 'Cheese', "Uumkao'ii", 'Aged'], desc: 'Vase-aged ' + input.label.toLowerCase() + '.', spriteIcon: 'cheese.png', spriteColor: 0xD9A441, spriteMode: 'direct', ...cookingFromSource(input, ['cheese', 'uumkaoiiCheese'], 'long', 'farming') };
     }
     if (methodId === 'vaseAging' && inputKey === 'garWolfMilk') {
       return { key: 'garWolfCheese', icon: '🧀', label: 'Gar-wolf Cheese', cat: 'processed', sellPrice: processedValue('cheese', input.sellPrice), tags: ['Processed', 'Cheese', 'Gar-wolf', 'Aged'], desc: 'Vase-aged gar-wolf milk.', giftIngredientKeys: [inputKey], spriteIcon: 'cheese.png', spriteColor: input.spriteColor, spriteMode: 'direct', ...cookingFromSource(input, ['cheese'], 'long', 'cooking') };
@@ -399,7 +424,7 @@
     if (!def) return false;
     if (def.useMode === 'gift') return false; // Perfumes must be held with the Inventory Hold action for NPC gifting, not mistaken for edible wheel items.
     if (def.trinketId) return false; // Collection articles are not wheel-use ingredients.
-    if (def.masteryUnlock) return false; // Mastery tablets/scrolls are readable lessons, never wheel ingredients; skip processor discovery on Pack selection.
+    if (def.masteryUnlock || def.battleTacticUnlock) return false; // Mastery tablets/scrolls are readable lessons, never wheel ingredients; skip processor discovery on Pack selection.
     if (def.isCookedFood || def.isInstrument) return true;
     if (def.alchemyRecipeScrollId) return true;
     if (HELD_PLACEMENT_ITEM_KEYS.has(key)) return true;
@@ -460,15 +485,36 @@
         output[field] == null || Array.isArray(output[field]));
   }
 
+  // Old pending jobs have their own output snapshots, unlike already mixed legacy bag stock.
+  function migrateQueuedOutput(output) {
+    if (!SHARED_PRODUCT_KEYS.has(output?.key) || !isTrackedProcessedOutput(output) ||
+        typeof output.cookingProcessSourceKey !== 'string' || !output.cookingProcessSourceKey) return output;
+    const { stars, count, ...definition } = output; // Buffer quantity and grade must not enter the product identity hash.
+    if (definition.key === 'uumkaoiiCheese') {
+      definition.cookingCategories = ['cheese', 'uumkaoiiCheese']; // Repair old curd-category snapshots without recomputing their frozen effect or multiplier.
+    }
+    const migrated = withProductIdentity(definition, definition.cookingProcessSourceKey);
+    return { ...migrated, ...(stars == null ? {} : { stars }), ...(count == null ? {} : { count }) };
+  }
+
   function serializeProcessedDefinitions() {
     return JSON.parse(JSON.stringify([...processedDefinitions.values()]));
   }
 
+  function getProcessedDefinition(key) {
+    const definition = processedDefinitions.get(key); // Shared storage snapshots one identity rather than serializing the entire registry.
+    return definition ? JSON.parse(JSON.stringify(definition)) : null;
+  }
+
+  function importProcessedDefinition(output) {
+    if (!isTrackedProcessedOutput(output)) return false;
+    ensureProcessedItemDef(output);
+    return true;
+  }
+
   function restoreProcessedDefinitions(saved) {
     processedDefinitions.clear();
-    for (const output of Array.isArray(saved) ? saved : []) {
-      if (isTrackedProcessedOutput(output)) ensureProcessedItemDef(output);
-    }
+    for (const output of Array.isArray(saved) ? saved : []) importProcessedDefinition(output);
   }
 
   function ensureProcessedItemDef(output) {
@@ -506,6 +552,7 @@
       ...(Array.isArray(output.cookingProcessSteps) ? { cookingProcessSteps: output.cookingProcessSteps.map(step => ({ ...step })) } : {}),
       ...(typeof output.cookingProcessSourceKey === 'string' ? { cookingProcessSourceKey: output.cookingProcessSourceKey } : {}),
       ...(typeof output.cookingProcessLastMethod === 'string' ? { cookingProcessLastMethod: output.cookingProcessLastMethod } : {}),
+      ...(SHARED_PRODUCT_KEYS.has(output.processingProductKey) ? { processingProductKey: output.processingProductKey } : {}), // Preserve variant family through saved batches and item registration.
     }; // Used to make dynamically generated fats valid hearth ingredients immediately.
     if (isTrackedProcessedOutput(output)) {
       processedDefinitions.set(output.key, { key: output.key, ...presentationMetadata, ...cookingMetadata,
@@ -549,14 +596,14 @@
     dewColorFromMilkOrCurdsKey,
     PROCESSING_VALUE,
     processedValue,
-    getProcessingOutput,
+    getProcessingOutput: (methodId, inputKey) => getProcessingOutputs(methodId, inputKey)?.[0] || null, // Both public APIs resolve enriched, stable identities.
     getProcessingOutputs,
     canProcess, hasCookedOrigin,
     isWheelEligible,
     ensureProcessedItemDef,
     serializeProcessedDefinitions,
-    restoreProcessedDefinitions,
-    repairPreservedDefs,
+    restoreProcessedDefinitions, getProcessedDefinition, importProcessedDefinition,
+    repairPreservedDefs, migrateQueuedOutput,
     BASE_PROCESS_HOURS, baseProcessHours, processBuffMultiplier, gameHour, formatProcessHours, enrichOutputs,
   };
 })();

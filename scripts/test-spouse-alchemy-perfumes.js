@@ -187,7 +187,19 @@ romance.completeWedding('spouse');
 assert.equal(romance.getSpouse().perfume, undefined, 'a new marriage starts without inherited perfume');
 assert.ok(toasts.some(message => message.includes('Beloved')), 'kiss feedback remains visible');
 // The live consumable and wheel adapters must explicitly reject gift-only bottles.
-assert.match(read('docs/js/alcohol-gameplay-bridge.js'), /if \(!def \|\| def\.useMode === 'gift'\) return false;/);
+const foodWindow = { ResourceSystem: {}, AlchemySystem: alchemy, addEventListener() {} }; // Execute the actual shared classifiers, not their source formatting.
+const foodDocument = { addEventListener() {}, readyState: 'loading' };
+for (const path of ['docs/js/cooking-data.js', 'docs/js/cooking-system.js', 'docs/js/alcohol-gameplay-bridge.js']) {
+  new Function('window', 'document', read(path))(foodWindow, foodDocument);
+}
+const foodBridge = foodWindow.HobunjiDrunkGameplayBridge;
+assert.ok(foodBridge);
+assert.equal(foodBridge.isFood({ cat: 'processed', useMode: 'gift' }), false);
+assert.equal(foodBridge.foodActionKind(high, itemDefs[high]), null, 'real crafted perfume is neither food nor a drink');
+assert.equal(foodBridge.isAlcoholDef({ label: 'Wine Stew', isCookedFood: true }), false);
+assert.equal(foodBridge.foodActionKind('wineStew', { label: 'Wine Stew', isCookedFood: true }), 'food');
+assert.equal(foodBridge.foodActionKind('wine', { label: 'Wine', cat: 'processed' }), 'drink');
+assert.equal(foodBridge.foodActionKind('milk', { label: 'Milk', cookingCategories: ['whiteMilk'] }), 'foodDrink');
 assert.match(read('docs/js/item-processing.js'), /if \(def\.useMode === 'gift'\) return false;/);
 assert.match(read('docs/js/inventory-held-override.js'), /explicitUseMode === 'gift'/);
 console.log('spouse alchemy perfumes: 13 existing-effect channels, brewing, gifting, replacement, potency, inventory actions, persistence and expiry passed');

@@ -3127,7 +3127,7 @@
         barrelAging: 'aging', vaseAging: 'aging',
       };
 
-      function addProcessedOutputs(outputs, inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false) { // Family vat workers preserve their own usefulness stars at completion.
+      function resolveProcessedBatch(inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false) { // Roll once, even if the bag cannot accept the completed batch yet.
         const methodClass = PROCESSING_METHOD_CLASSES[methodId] || 'quick';
         // Output quality evolves from the input's actual quality rather than
         // being rerolled from scratch — see the processing-quality-resolution
@@ -3141,13 +3141,15 @@
         const efficientProcessingRank = fixedFamilyQuality ? 0 : (window.PerkSystem?.rank('farming', 'efficientProcessing') || 0); // Family batches do not receive player perk bonuses.
         const bonusChance = Math.min(0.15, efficientProcessingRank * 0.03);
         const bonusUnit = bonusChance > 0 && (window.GameRandom?.random?.() ?? Math.random()) < bonusChance ? 1 : 0;
+        return { stars: outputStars, units: (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)) };
+      }
+
+      function addProcessedOutputs(outputs, inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false, plan = resolveProcessedBatch(inputStars, methodId, yieldMultiplier, fixedFamilyQuality)) {
         outputs.forEach(output => {
           window.ItemProcessing.ensureProcessedItemDef(output);
-          const previousCount = inventory[output.key] || 0; // Used to keep quality buckets aligned when an output stack is full.
-          inventory[output.key] = Math.min(window.InventoryStacks.MAX_TOTAL, previousCount + (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)));
-          window.CookingSystem?.recordItemQuality?.(output.key, outputStars, inventory[output.key] - previousCount);
+          window.CookingSystem.addQualityStock(output.key, plan.stars, plan.units);
         });
-        return outputStars;
+        return plan.stars;
       }
 
       function makeProcessingFurniture(col, row, furnitureKey, savedJob, rotYDeg = 0) {
@@ -3164,6 +3166,7 @@
         // Production jobs all use the monotonic in-game hour clock. Legacy
         // saved readyDay/readyAtMs jobs migrate once, preserving progress.
         let job = savedJob ? { ...savedJob, kind: savedJob.kind || (savedJob.readyDay != null ? 'aging' : 'timed'), inputStars: Number(savedJob.inputStars) || 3 } : null;
+        if (job && Array.isArray(job.outputs)) job.outputs = job.outputs.map(output => window.ItemProcessing?.migrateQueuedOutput?.(output) ?? output); // Rekey old completed/pending batches without touching existing bag stock.
         if (job && !Number.isFinite(job.readyAtGameHour)) {
           const durationHours = baseProcessingHours(def.method); // Used for legacy-to-hour conversion without applying perks.
           const elapsedToday = Math.max(0, Number(calendar.time01) || 0) * (NIGHT_HOUR - MORNING_HOUR); // Old aging jobs were collectible as soon as the ready day began.
@@ -3227,18 +3230,32 @@
           if (!job?.outputs?.length) return false;
           const counts = new Map(); // Combined output keys must fit, even when a recipe repeats a key.
           const possibleBonus = job.source === 'family' || familyBatch() ? 0 : (window.PerkSystem?.rank('farming', 'efficientProcessing') > 0 ? 1 : 0);
-          const units = (1 + possibleBonus) * Math.max(1, Math.floor(Number(job.yieldMultiplier) || 1));
+          const units = job.collectionPlan?.units ?? ((1 + possibleBonus) * Math.max(1, Math.floor(Number(job.yieldMultiplier) || 1))); // A finished batch uses its exact saved yield, not a fresh perk roll.
           for (const output of job.outputs) counts.set(output.key, (counts.get(output.key) || 0) + units);
           for (const [key, count] of counts) if ((inventory[key] || 0) + count > window.InventoryStacks.MAX_TOTAL) return false;
           return true;
         }
+        function prepareJobCollection() {
+          const fixed = job.source === 'family' || familyBatch(); // Worker batches never receive the player's perks.
+          if (!job.collectionPlan) job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier, fixed);
+          if (familyOutputFits()) return true;
+          if (!job.awaitingCollection) {
+            job.awaitingCollection = true; // Stop automatic collection attempts until the player explicitly collects.
+            window.FarmEditor.saveFarmLayout(); // Persist the rolled result so save/reload cannot reroll it.
+          }
+          return false;
+        }
         function finishTimedJob(notify = true) {
           if (job?.kind !== 'timed') return null;
-          if (familyBatch() && !familyOutputFits()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
+          if (!prepareJobCollection()) {
+            const message = 'Make room in your bag to collect this batch.';
+            if (notify) showToast(message);
+            return { ok: false, message };
+          }
           const finished = job;
           job = null;
           if (finished.source === 'family-chore' && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; } // Do not grant goods for a batch that is still saved as ready.
-          const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore');
+          const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore', finished.collectionPlan);
           window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
           if (finished.source !== 'family-chore') window.FarmEditor.saveFarmLayout();
           saveMemberWorldData();
@@ -3250,7 +3267,7 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.kind === 'timed' && !familyBatch() && jobRemainingHours() <= 0) finishTimedJob(); // Family batches wait for an actual collection claim.
+          if (job?.kind === 'timed' && !familyBatch() && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3359,14 +3376,14 @@
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
               if (job.kind === 'timed') return finishTimedJob(false);
-              if (familyBatch() && !familyOutputFits()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
+              if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
               const outputs = job.outputs;
               const inputStars = job.inputStars;
               const fixedFamilyQuality = familyBatch();
               const finished = job; // Retain the ready aging batch if persistence refuses to clear it.
               job = null;
               if (fixedFamilyQuality && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
-              const outputStars = addProcessedOutputs(outputs, inputStars, def.method, 1, fixedFamilyQuality);
+              const outputStars = addProcessedOutputs(outputs, inputStars, def.method, finished.yieldMultiplier, fixedFamilyQuality, finished.collectionPlan);
               if (!fixedFamilyQuality) window.FarmEditor.saveFarmLayout();
               saveMemberWorldData();
               window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig()[PROCESSING_SFX_KEY[furnitureKey]]);
@@ -6404,6 +6421,9 @@
       const autoTargetSightDirection = new THREE.Vector3(); // Shared direction toward each candidate's combat center.
       const autoTargetSightHits = []; // Reused intersection output for the current area's existing obstacle collection.
       let autoTargetSightFrame = -1; // Keeps obstacle collection to one lookup per frame.
+      let autoTargetSightArea = null; // Invalidates the obstacle list on same-frame area changes.
+      let autoTargetSightBlocker = null; // Name of the actual blocker saved with the target's cached result.
+      let autoTargetSightOffsetY = 0; // Visible upper-body offset for a perched target.
       let autoTargetSightObstacles = []; // Cached active-area geometry for all candidate checks in the same frame.
 
       function rangedAutoTargetBlocked() {
@@ -6427,6 +6447,7 @@
         if (!desktopLockOnActive) return false;
         desktopLockOnActive = false;
         manualAutoTarget = null;
+        resetAutoTargetCameraTracking();
         invalidateAutoTargetCache();
         window.GameFeel?.blip?.(880, 0.14, 0.35);
         return true;
@@ -6444,11 +6465,11 @@
         const maxDist = TILE * LOCK_ON_ACQUIRE_TILES;
         let best = null, bestScore = Infinity;
         for (const c of hostileObjects) {
-          if (!autoTargetCandidateValid(c, maxDist)) continue;
-          const dx = c.x - player.x, dy = c.y - player.y;
-          const error = Number.isFinite(aimAngle) ? Math.abs(angleDiff(Math.atan2(dy, dx), aimAngle)) : 0;
+          const distance = autoTargetCandidateDistance(c, maxDist);
+          if (!Number.isFinite(distance) || distance > maxDist) continue;
+          const error = autoTargetBearingError(c, aimAngle);
           if (error > LOCK_ON_ACQUIRE_HALF_CONE) continue;
-          const score = error + Math.hypot(dx, dy) / maxDist * 0.6; // Prefer what the camera points at; distance breaks near-ties.
+          const score = error + distance / maxDist * 0.6; // Prefer bearing, then real 3D distance.
           if (score >= bestScore || !autoTargetVisible(c)) continue;
           bestScore = score; best = c;
         }
@@ -6473,6 +6494,19 @@
       const mobileAutoTargetView = new THREE.Vector3(); // Reused target-center vector in camera-local coordinates for automatic yaw/pitch error.
       let mobileAutoCameraActive = false; // Diagnostic flag; assist steers the existing camera offsets while the reticle stays centered.
       let mobileAutoCameraResponseS = 0; // Last distance-scaled shared tracking time constant exposed in the copyable mobile report.
+      const mobileAutoAimWorld = new THREE.Vector3(); // Live world combat center, shared with the elevated camera view.
+      const mobileAutoLookWorld = new THREE.Vector3(); // Smoothed elevated look point, separate from the collision-safe player-centered boom.
+      let mobileAutoElevatedTarget = null; // Retains elevated view mode for this lock even when the target lands.
+      let mobileAutoLookInitialized = false; // Starts a new elevated view from the ordinary camera pivot.
+      let mobileAutoLookBlend = 0; // One frame-rate-independent smoothing step per tracking update.
+      let mobileAutoLookFrame = -1; // Prevents multiple camera pose updates from applying the same smoothing step.
+      let mobileAutoBlockedTarget = null; // Tracks only uninterrupted obstruction of the current lock.
+      let mobileAutoBlockedS = 0; // Grace time before an unreachable lock yields to manual aim.
+      let mobileAutoElevation = 0; // Debug: world-space target height relative to player body center.
+      let mobileAutoCameraTarget = null; // Creature actually driving the current camera pose.
+      let mobileAutoTrackingFrame = -1; // Prevents stale writes on paused/loading frames.
+      const AUTO_TARGET_BLOCK_GRACE_S = 1.25; // Brief cover retains a lock; permanent cover does not trap the camera.
+      const AUTO_TARGET_MAX_ORBIT_PITCH_DEG = 80; // Auto tracking never enters the manual camera's exact vertical poles.
 
       function manualCombatReticleAim() {
         return Number.isFinite(mobileArchCombatAim?.angle)
@@ -6483,10 +6517,22 @@
         return _screenCenterNDC;
       }
 
+      function resetAutoTargetCameraTracking() {
+        mobileAutoCameraActive = false;
+        mobileAutoCameraResponseS = 0;
+        mobileAutoElevatedTarget = mobileAutoBlockedTarget = mobileAutoCameraTarget = null;
+        mobileAutoLookInitialized = false;
+        mobileAutoBlockedS = 0;
+        mobileAutoTrackingFrame = -1;
+      }
+
       function resolveAutoTargetAimPoint(target, out) {
         if (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target, out)) return out;
-        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Preserve existing animal/unknown-avatar behavior.
-        return out.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE);
+        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Live animal collider follows climbing, perching, jumping and falling.
+        if (Number.isFinite(center?.x) && Number.isFinite(center?.y) && Number.isFinite(center?.z)) return out.set(center.x, center.y, center.z);
+        const feetY = (target.onBranch || target.onPerch) && Number.isFinite(target.branchSurfaceY) ? target.branchSurfaceY
+          : Number.isFinite(target.physicalFeetY) ? target.physicalFeetY : activeSurfaceYAtWorld(target.x / TILE, target.y / TILE);
+        return out.set(target.x / TILE, feetY + 0.4, target.y / TILE);
       }
 
       function updateMobileAutoTargetCamera(dt) {
@@ -6494,12 +6540,67 @@
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
         window.PlayerVitals?.refreshTargetVitalsHud?.(target); // Present the existing lock; the HUD never initiates targeting.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
-          || farmEditMode || characterViewMode.enabled || window.AuthoredCutsceneRuntime?.isActive?.()
+          || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
+          || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
+          || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
           || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.(); // Scripted/menu/editor camera owners remain authoritative.
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
-        if (suppressed || !autoTargetVisible(target)) return; // Temporary obstruction pauses camera tracking without selecting another target.
-        resolveAutoTargetAimPoint(target, mobileAutoTargetView);
+        if (suppressed) { resetAutoTargetCameraTracking(); return; }
+        if (!autoTargetVisible(target)) {
+          if (mobileAutoBlockedTarget !== target) { mobileAutoBlockedTarget = target; mobileAutoBlockedS = 0; }
+          mobileAutoBlockedS += Math.max(0, Math.min(0.1, Number(dt) || 0));
+          if (mobileAutoBlockedS >= AUTO_TARGET_BLOCK_GRACE_S) {
+            if (desktopLockOnActive) releaseLockOn();
+            else { manualAutoTarget = null; invalidateAutoTargetCache(); }
+            resetAutoTargetCameraTracking();
+          }
+          return; // Brief obstruction pauses tracking and keeps the selected creature.
+        }
+        mobileAutoBlockedTarget = null;
+        mobileAutoBlockedS = 0;
+        resolveAutoTargetAimPoint(target, mobileAutoAimWorld);
+        mobileAutoAimWorld.y += autoTargetSightCache.get(target)?.offsetY || 0; // Track the same exposed body sample used by sight.
+        if (!Number.isFinite(mobileAutoAimWorld.x) || !Number.isFinite(mobileAutoAimWorld.y) || !Number.isFinite(mobileAutoAimWorld.z)) return;
+        const playerCenter = window.RangedWeapons?.actorHitbox?.(player)?.center; // Same body-height authority as the sight ray.
+        const playerY = Number.isFinite(playerCenter?.y) ? playerCenter.y : (Number.isFinite(player.physicalFeetY) ? player.physicalFeetY : activeSurfaceYAtWorld(player.x / TILE, player.y / TILE)) + 0.55;
+        const dx = mobileAutoAimWorld.x - player.x / TILE, dz = mobileAutoAimWorld.z - player.y / TILE;
+        const horizontalTiles = Math.hypot(dx, dz); // True horizontal separation, not a camera-space projection.
+        mobileAutoElevation = mobileAutoAimWorld.y - playerY;
+        const basePitch = Number(cameraModeConfig(activeCameraMode).angleFromGroundDeg ?? 32.73);
+        // Keep independent look mode across cycling and landing: feeding its rotated
+        // view into the legacy orbit controller creates a false angular error.
+        if (mobileAutoElevatedTarget && mobileAutoElevatedTarget !== target) mobileAutoElevatedTarget = target;
+        mobileAutoCameraTarget = target;
+        mobileAutoTrackingFrame = gameFrameSerial;
+        // The legacy orbit can center ground targets, but an elevated target can
+        // be impossible to center by moving a collision-constrained boom alone.
+        if (Math.abs(mobileAutoElevation) > 0.35 + horizontalTiles * 0.04
+          || horizontalTiles < 0.15
+          || Math.abs(basePitch + cameraAngleOffsetDeg) >= AUTO_TARGET_MAX_ORBIT_PITCH_DEG) {
+          mobileAutoElevatedTarget = target;
+        }
+        if (mobileAutoElevatedTarget === target) {
+          const distanceTiles = Math.hypot(horizontalTiles, mobileAutoElevation);
+          const combat = window.Combat;
+          const speed = 1.75 - 0.25 / (1 + distanceTiles);
+          const multiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * speed;
+          mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / speed;
+          // Directly overhead/underfoot has no stable ground bearing. Preserve
+          // azimuth rather than spinning the player around an arbitrary heading.
+          if (horizontalTiles > 0.15) {
+            const yaw = angleDiff(activeCameraAzimuthRad(), Math.atan2(-dx, -dz));
+            cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yaw, dt, distanceTiles, multiplier) * 180 / Math.PI);
+          }
+          const desiredOrbitPitch = Math.max(8, Math.min(70, basePitch - Math.atan2(mobileAutoElevation, Math.max(horizontalTiles, 0.15)) * 90 / Math.PI));
+          const pitchError = (desiredOrbitPitch - basePitch - cameraAngleOffsetDeg) * Math.PI / 180;
+          cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg + combat.alignmentTurnStep(pitchError, dt, distanceTiles, multiplier) * 180 / Math.PI, basePitch);
+          mobileAutoLookBlend = 1 - Math.exp(-Math.min(0.1, Math.max(0, Number(dt) || 0)) * Math.max(0, combat.postAttackTurnMultiplier?.(player) ?? 1) / Math.max(0.001, mobileAutoCameraResponseS));
+          mobileAutoCameraActive = true;
+          _cachedPerspectiveTargetAt = -1;
+          return;
+        }
+        mobileAutoTargetView.set(mobileAutoAimWorld.x, mobileAutoAimWorld.y, mobileAutoAimWorld.z);
         camera.updateMatrixWorld?.();
         mobileAutoTargetView.applyMatrix4(camera.matrixWorldInverse);
         const horizontal = Math.hypot(mobileAutoTargetView.x, mobileAutoTargetView.z); // Camera-local horizontal distance supplies continuous yaw, including targets behind the view.
@@ -6515,17 +6616,81 @@
         const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, yawError * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
         const pitchCorrection = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitchError * orbitGain)); // Same bounded correction for a close target's vertical movement.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yawCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
-        cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
+        cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI, basePitch);
         mobileAutoCameraActive = true;
         _cachedPerspectiveTargetAt = -1;
       }
 
+      function clampAutoTargetOrbitPitch(offset, base) {
+        return clampCameraPitchOffsetDeg(Math.max(-AUTO_TARGET_MAX_ORBIT_PITCH_DEG - base, Math.min(AUTO_TARGET_MAX_ORBIT_PITCH_DEG - base, offset)), base);
+      }
+
+      function applyElevatedAutoTargetLook(safe, lookY, azimuth) {
+        if (!mobileAutoCameraActive || !mobileAutoElevatedTarget || mobileAutoTrackingFrame !== gameFrameSerial
+          || mobileAutoCameraTarget !== manualAutoTarget) return false; // No stale writes after switch, release or pause.
+        if (!mobileAutoLookInitialized) {
+          mobileAutoLookWorld.set(safe.lookAtX, lookY, safe.lookAtZ);
+          mobileAutoLookInitialized = true;
+          mobileAutoLookFrame = -1;
+        }
+        if (mobileAutoLookFrame !== gameFrameSerial) {
+          mobileAutoLookWorld.lerp(mobileAutoAimWorld, mobileAutoLookBlend);
+          mobileAutoLookFrame = gameFrameSerial;
+        }
+        let dx = mobileAutoLookWorld.x - safe.x, dz = mobileAutoLookWorld.z - safe.z;
+        const dy = mobileAutoLookWorld.y - safe.y;
+        const horizontal = Math.hypot(dx, dz);
+        // A lookAt vector parallel to world-up has undefined yaw. Preserve the
+        // boom's horizontal facing and limit automatic view pitch to 85 degrees.
+        const minHorizontal = Math.max(0.025, Math.abs(dy) / Math.tan(85 * Math.PI / 180));
+        if (horizontal < minHorizontal) {
+          // Even tiny target movement near the pole can reverse the view yaw.
+          dx = -Math.sin(azimuth) * minHorizontal;
+          dz = -Math.cos(azimuth) * minHorizontal;
+        }
+        camera.lookAt(safe.x + dx, mobileAutoLookWorld.y, safe.z + dz);
+        _lastCameraLookPoint.set(safe.x + dx, mobileAutoLookWorld.y, safe.z + dz);
+        _cachedPerspectiveTargetAt = -1; // The actual center ray has changed.
+        return true;
+      }
+
       function autoTargetCandidateValid(target, maxDist = autoTargetRange()) {
+        const distance = autoTargetCandidateDistance(target, maxDist);
+        return Number.isFinite(distance) && distance <= maxDist;
+      }
+
+      function autoTargetCandidatePresent(target) {
         return !!target && target.health > 0 && target.areaId === currentArea
-          && !target._denHidden && !target._grehlrBurrowProtected && !target.isCompanion
-          && window.FestivalDuels?.playerCanTarget?.(target)!==false
+          && !target._denHidden && !target._grehlrBurrowProtected && !target._wildlifeVisualsReleased && !target.isCompanion
+          && window.FestivalDuels?.playerCanTarget?.(target) !== false
           && Number.isFinite(target.x) && Number.isFinite(target.y)
-          && Math.hypot(target.x - player.x, target.y - player.y) <= maxDist;
+          && (typeof hostileObjects.has !== 'function' || hostileObjects.has(target));
+      }
+
+      function autoTargetCandidateDistance(target, maxDist) {
+        if (!autoTargetCandidatePresent(target) || !(maxDist >= 0)) return Infinity;
+        const dx = target.x - player.x, dz = target.y - player.y;
+        if (dx * dx + dz * dz > maxDist * maxDist) return Infinity; // Cheap broad phase before cached 3D collider lookup.
+        return autoTargetDistancePx(target);
+      }
+
+      function autoTargetDistancePx(target) {
+        const center = window.RangedWeapons?.actorHitbox?.(target)?.center;
+        const origin = window.RangedWeapons?.actorHitbox?.(player)?.center;
+        if (Number.isFinite(center?.x) && Number.isFinite(center?.y) && Number.isFinite(center?.z)
+          && Number.isFinite(origin?.x) && Number.isFinite(origin?.y) && Number.isFinite(origin?.z)) {
+          return Math.hypot(center.x - origin.x, center.y - origin.y, center.z - origin.z) * TILE;
+        }
+        const targetY = (target.onBranch || target.onPerch) && Number.isFinite(target.branchSurfaceY) ? target.branchSurfaceY : target.physicalFeetY;
+        const playerY = (player.onBranch || player.onPerch) && Number.isFinite(player.branchSurfaceY) ? player.branchSurfaceY : player.physicalFeetY;
+        const height = Number.isFinite(targetY) && Number.isFinite(playerY) ? (targetY - playerY) * TILE : 0;
+        return Math.hypot(target.x - player.x, target.y - player.y, height);
+      }
+
+      function autoTargetBearingError(target, aimAngle) {
+        const dx = target.x - player.x, dz = target.y - player.y;
+        if (!Number.isFinite(aimAngle) || Math.hypot(dx, dz) < TILE * 0.15) return 0; // Directly above/below has no meaningful horizontal cone.
+        return Math.abs(angleDiff(Math.atan2(dz, dx), aimAngle));
       }
 
       // A sight ray against the whole area's occluders runs for every
@@ -6534,32 +6699,60 @@
       const AUTO_TARGET_SIGHT_REUSE_MS = 100;
       const autoTargetSightCache = new WeakMap(); // target -> { area, at, visible }
       function autoTargetVisible(target) {
-        if (!target || typeof target !== 'object') return computeAutoTargetVisible(target);
+        if (!target || typeof target !== 'object') return false;
         const now = performance.now();
         const cached = autoTargetSightCache.get(target);
-        if (cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
+        if (cached && cached.area === currentArea && now >= cached.at && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
         const visible = computeAutoTargetVisible(target);
-        autoTargetSightCache.set(target, { area: currentArea, at: now, visible });
+        autoTargetSightCache.set(target, { area: currentArea, at: now, visible, blocker: autoTargetSightBlocker, offsetY: autoTargetSightOffsetY });
         return visible;
       }
       function computeAutoTargetVisible(target) {
-        if (autoTargetSightFrame !== gameFrameSerial) {
+        autoTargetSightBlocker = null;
+        autoTargetSightOffsetY = 0;
+        if (autoTargetSightFrame !== gameFrameSerial || autoTargetSightArea !== currentArea) {
           autoTargetSightObstacles = currentAreaOcclusionMeshes();
-          if (currentArea === 'interior' && activeCameraMode !== 'seated' && interiorWallGroup) autoTargetSightObstacles.push(interiorWallGroup);
+          if (currentArea === 'interior' && activeCameraMode !== 'seated' && interiorWallGroup && !autoTargetSightObstacles.includes(interiorWallGroup)) autoTargetSightObstacles.push(interiorWallGroup);
           autoTargetSightFrame = gameFrameSerial;
+          autoTargetSightArea = currentArea;
         }
         if (!autoTargetSightObstacles.length) return true;
         const origin = window.RangedWeapons?.actorHitbox?.(player)?.center; // Existing collider supplies species-correct targeting height.
-        autoTargetSightOrigin.set(player.x / TILE, origin?.y ?? activeSurfaceYAtWorld(player.x / TILE, player.y / TILE) + 0.55, player.y / TILE);
-        resolveAutoTargetAimPoint(target, autoTargetSightDirection).sub(autoTargetSightOrigin);
+        const feetY = Number.isFinite(player.physicalFeetY) ? player.physicalFeetY : activeSurfaceYAtWorld(player.x / TILE, player.y / TILE);
+        autoTargetSightOrigin.set(origin?.x ?? player.x / TILE, origin?.y ?? feetY + 0.55, origin?.z ?? player.y / TILE);
+        resolveAutoTargetAimPoint(target, autoTargetSightDirection);
+        if (autoTargetSightSampleClear()) return true;
+        // A branch can hide the center while leaving the upper body exposed.
+        // At most one additional ray on a failed cached probe of a perched actor.
+        if (target.onBranch || target.onPerch) {
+          const height = window.RangedWeapons?.actorHitbox?.(target)?.height;
+          if (Number.isFinite(height) && height > 0.1) {
+            const offset = height * 0.35;
+            resolveAutoTargetAimPoint(target, autoTargetSightDirection);
+            autoTargetSightDirection.y += offset;
+            if (autoTargetSightSampleClear()) { autoTargetSightOffsetY = offset; return true; }
+          }
+        }
+        return false;
+      }
+
+      function autoTargetSightSampleClear() {
+        autoTargetSightDirection.sub(autoTargetSightOrigin);
         const distance = autoTargetSightDirection.length(); // Limits occlusion to geometry between the player and target.
-        if (distance < 0.05) return true;
+        if (!Number.isFinite(distance)) return false;
+        if (distance < 0.05) { autoTargetSightBlocker = null; return true; }
         autoTargetSightRay.set(autoTargetSightOrigin, autoTargetSightDirection.normalize());
         autoTargetSightRay.near = 0.03;
         autoTargetSightRay.far = Math.max(0.03, distance - 0.05);
         autoTargetSightHits.length = 0;
         autoTargetSightRay.intersectObjects(autoTargetSightObstacles, true, autoTargetSightHits);
-        return !autoTargetSightHits.some(hit => hit.object?.visible !== false);
+        for (const hit of autoTargetSightHits) {
+          let visible = true;
+          for (let node = hit.object; node; node = node.parent) if (node.visible === false) { visible = false; break; }
+          if (visible) { autoTargetSightBlocker = hit.object?.name || 'unnamed geometry'; return false; }
+        }
+        autoTargetSightBlocker = null;
+        return true;
       }
 
       // Ranged reticle friction is input-only: no lock, camera correction, projectile magnetism or target HUD.
@@ -6675,13 +6868,13 @@
         const maxDist = TILE * (Number(combatConfig().autoTargetRangeTiles) || 0); // Existing melee assist range remains authoritative.
         let best = null, bestDist = maxDist, bestAimError = Infinity;
         for (const c of hostileObjects) {
-          if (!autoTargetCandidateValid(c, maxDist)) continue;
-          const dx = c.x - player.x, dy = c.y - player.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > maxDist) continue;
-          const alignment = window.Combat?.attackAlignmentStep?.(player, c, 0, { facing: aimAngle, halfConeRad: Math.PI / 2 });
-          if (!alignment?.eligible) continue;
-          const aimError = Math.abs(Number(alignment.deltaRad) || 0);
+          const dist = autoTargetCandidateDistance(c, maxDist);
+          if (!Number.isFinite(dist) || dist > maxDist) continue;
+          // Retain the established screen-reticle cone for ordinary targets.
+          const nearVertical = Math.hypot(c.x - player.x, c.y - player.y) < TILE * 0.15;
+          const alignment = nearVertical ? null : window.Combat?.attackAlignmentStep?.(player, c, 0, { facing: aimAngle, halfConeRad: Math.PI / 2 });
+          if (!nearVertical && !alignment?.eligible) continue;
+          const aimError = nearVertical ? autoTargetBearingError(c, aimAngle) : Math.abs(Number(alignment.deltaRad) || 0);
           const clearlyBetterAim = aimError < bestAimError - 1e-4;
           const sameAim = Math.abs(aimError - bestAimError) <= 1e-4;
           if (!clearlyBetterAim && !(sameAim && dist < bestDist)) continue;
@@ -6707,9 +6900,10 @@
           const threatRange = autoTargetRetentionRange(); // Hostiles pursuing the player can inherit a fallen lock within its retention range.
           let closestThreat = null, closestDistance = Infinity; // Nearest actual player threat wins, not passive prey or an ecology fight.
           for (const c of hostileObjects) {
-            if (!autoTargetCandidateValid(c, threatRange) || c.denDisplacedPrey || c._porakanekiPlannerControlled === true
+            if (c.denDisplacedPrey || c._porakanekiPlannerControlled === true
               || (c.state !== 'chase' && c.state !== 'searching') || c._chunkCombatTarget?.health > 0) continue;
-            const distance = Math.hypot(c.x - player.x, c.y - player.y);
+            const distance = autoTargetCandidateDistance(c, threatRange);
+            if (!Number.isFinite(distance) || distance > threatRange) continue;
             if (distance < closestDistance && autoTargetVisible(c)) { closestThreat = c; closestDistance = distance; }
           }
           if (closestThreat) { manualAutoTarget = closestThreat; return closestThreat; }
@@ -6725,9 +6919,8 @@
         if (!preview) manualAutoTarget = null;
         let best = null, bestDist = maxDist;
         for (const c of hostileObjects) {
-          if (!autoTargetCandidateValid(c, maxDist)) continue;
-          const dist = Math.hypot(c.x - player.x, c.y - player.y); // Select nearest valid enemy without replacing a still-valid lock.
-          if (dist <= bestDist && autoTargetVisible(c)) { best = c; bestDist = dist; }
+          const dist = autoTargetCandidateDistance(c, maxDist); // Select the nearest actual 3D enemy without replacing a still-valid lock.
+          if (Number.isFinite(dist) && dist <= bestDist && autoTargetVisible(c)) { best = c; bestDist = dist; }
         }
         if (!preview) manualAutoTarget = best;
         return best;
@@ -6741,6 +6934,7 @@
       function findAutoTarget() {
         if (rangedAutoTargetBlocked()) {
           if (desktopLockOnActive) releaseLockOn();
+          else if (mobileAutoCameraActive) resetAutoTargetCameraTracking();
           manualAutoTarget = null;
           if (autoTargetCacheFrame !== -1 || availableAutoTargetCacheFrame !== -1 || autoTargetCacheValue || availableAutoTargetCacheValue) {
             autoTargetCacheValue = availableAutoTargetCacheValue = null;
@@ -6748,7 +6942,7 @@
           }
           return null; // Same-frame dismount or weapon swap cannot reuse an earlier lock.
         }
-        if (autoTargetCacheFrame === gameFrameSerial && autoTargetCacheValue?.health <= 0) invalidateAutoTargetCache(); // A death this frame must not return the old target.
+        if (autoTargetCacheFrame === gameFrameSerial && autoTargetCacheValue && !autoTargetCandidatePresent(autoTargetCacheValue)) invalidateAutoTargetCache(); // Same-frame death, despawn, hiding and travel invalidate the lock.
         if (autoTargetCacheFrame === gameFrameSerial) return autoTargetCacheValue;
         autoTargetCacheValue = computeAutoTarget();
         autoTargetCacheFrame = gameFrameSerial;
@@ -6832,10 +7026,9 @@
         const maxDist = autoTargetRange(); // Shares acquisition's authored weapon range.
         let best = null, bestScore = Infinity; // Angular priority picks the indicated enemy rather than a closer one off to the side.
         for (const c of hostileObjects) {
-          if (!autoTargetCandidateValid(c, maxDist)) continue;
-          const dx = c.x - player.x, dy = c.y - player.y; // Candidate bearing is compared with the target stick's current direction.
-          const dist = Math.hypot(dx, dy); // Small distance tie-break keeps directional selection deterministic.
-          const error = Math.abs(angleDiff(Math.atan2(dy, dx), aimAngle)); // Directional selection includes the current target to prevent repeated drag oscillation.
+          const dist = autoTargetCandidateDistance(c, maxDist);
+          if (!Number.isFinite(dist) || dist > maxDist) continue;
+          const error = autoTargetBearingError(c, aimAngle); // Directional selection includes the current target to prevent repeated drag oscillation.
           const score = error + dist / Math.max(1, maxDist) * 0.05; // Angle dominates distance while nearby equal-bearing targets win.
           if (error > Math.PI / 2 || score >= bestScore || !autoTargetVisible(c)) continue;
           bestScore = score;
@@ -10515,9 +10708,10 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
-      function saveMemberWorldData(saveClock = false, includeGear = false) {
+      function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null) { // Optional food transfer commits world storage and member inventory in the same canonical save.
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
+          if (storageTransfer) return false; // A storage transaction cannot be deferred or replayed after its live inventory is rolled back.
           if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
             if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
             saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
@@ -10529,9 +10723,17 @@
           const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
+          const capture = value => { // Uses the same serializer and pending metadata receipt handling as every member save.
+            if (storageTransfer) {
+              const world = (value.worlds || []).find(entry => entry.id === _tothalWorldId());
+              if (!world || JSON.stringify(world.storage || {}) !== JSON.stringify(storageTransfer.expected)) throw new Error('Farm storage changed before the transfer could commit.');
+              world.storage = storageTransfer.next; // A single metadata write now contains both sides of the transaction.
+            }
+            return captureMemberWorldData(value, saveClock, includeGear);
+          };
           if (window.CharacterMetaSave?.commitWithPending) {
-            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock, includeGear), { baselineRaw: raw }) === false) return false;
-          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock, includeGear)));
+            if (window.CharacterMetaSave.commitWithPending(meta, capture, { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(capture(meta)));
           saveMemberWorldData.startupPending = null;
           if (saveClock) _lastWorldClockPersistAt = Date.now(); // The hourly calendar flush can skip a redundant full rewrite.
           // A receipt-cleanup failure must not report a committed transaction as failed.
@@ -11310,15 +11512,15 @@
         return true;
       }
 
-      function performDodge() {
+      function performDodge(backwardWhenIdle = false) {
         if (window.JailSystem?.active?.()) return false; // No roll/vault escape during custody.
         if (window.PlayerDowned?.isDowned?.()) return false; // A downed player can only crawl.
         if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return false; // Mounted movement owns cliff leaps; on-foot rolls cannot finish while riding.
-        if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
+        if (backwardWhenIdle !== true && window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
         // While prone, the automatic get-up owns the normal recovery. Keep
         // dodge input routed to the same in-place recovery arc so an input on
         // the exact eligible frame never starts an ordinary moving dodge.
-        if (player.prone) return beginSomersaultRecovery();
+        if (player.prone) return backwardWhenIdle === true ? false : beginSomersaultRecovery();
         if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
         const escapingStagger = window.Combat?.isStaggered?.(player) === true; // A stagger escape bypasses only the ordinary cooldown.
         if (player.dodging || (!escapingStagger && player.dodgeCooldownT > 0)) return false;
@@ -11327,8 +11529,8 @@
           dirX = player.inputX;
           dirY = player.inputY;
         } else {
-          const aimAngle = player.angle;
-          // A no-input dodge is a forward dodge, matching the direction used
+          const aimAngle = player.angle + (backwardWhenIdle === true ? Math.PI : 0); // Flask Holster escapes backward when stationary.
+          // An ordinary no-input dodge is a forward dodge, matching the direction used
           // to enter a climb instead of unexpectedly zipping backward.
           const intent = window.ResourceSystem?.movementIntent?.(player, Math.cos(aimAngle), Math.sin(aimAngle)); // A forward roll without input still inherits steering afflictions.
           dirX = intent?.x ?? Math.cos(aimAngle);
@@ -11434,6 +11636,8 @@
         player._lungeSerial = (Number(player._lungeSerial) || 0) + 1; // Identifies the movement lunge whose eventual strike is allowed to open the next aerial window.
         player._lungeHitConfirmEligibleUntilMs = nowMs + durationS * 1000 + 300; // Small post-duration cushion covers staged strike callbacks that resolve on the lunge's final frame.
         player._lungeHitConfirmedSerial = 0;
+        player._cookieFinalSweep = false; // One-frame handoff to Combat.update, never a cancelled attack.
+        player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
@@ -11468,11 +11672,12 @@
         player.lungeAimPitch = lungeProfile.pitch;
         player.lungeDirectFlightStrength = lungeProfile.directFlightStrength || 0;
         player.lungeVerticalTravelUnits = lungeProfile.verticalTravelUnits || 0;
-        player.lungeFlightStartWorldY = vaultFlight?.y ?? playerMesh.position.y;
+        player.lungeFlightStartWorldY = vaultFlight?.y ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
         player.lungeFallSpeedUnits = 0;
         player.lungeLandingPending = false;
         player.lungeHitTest = hitTest;
+        if (hitTest?.halfConeRad >= Math.PI && (Math.abs(player.lungeVerticalTravelUnits) > .01 || vaultFlight)) player._cookieAirborne = true;
         return true;
       }
 
@@ -11754,7 +11959,7 @@
         }); // Projects the player-root-to-perspective-point ray onto the movement plane.
         const dx = Number(direction?.x); // Used with dz to resolve the shared point's horizontal bearing.
         const dz = Number(direction?.z); // Used with dx to resolve the shared point's horizontal bearing.
-        if (Number.isFinite(dx) && Number.isFinite(dz) && Math.hypot(dx, dz) > 1e-8) {
+        if (Number.isFinite(dx) && Number.isFinite(dz) && Math.hypot(dx, dz) > (mobileAutoCameraActive ? 0.025 : 1e-8)) {
           return Math.atan2(dz, dx);
         }
         return cameraFacingAngleRad();
@@ -19657,7 +19862,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl) { emptyEl.style.display = ''; emptyEl.textContent = message; }
-        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; } // Clear preview/action identity when no Pack item is shown.
+        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; } // Clear preview/action identity when no Pack item is shown.
       }
 
       function buildInventoryGrid() {
@@ -19748,12 +19953,7 @@
       // for it via reconcileQuality's migration fallback, which is meant
       // for real quality-bearing stacks, not a passive detail-panel view.
       function isQualityTrackedItem(def) {
-        if (!def) return false;
-        if (def.cat === 'crop' || def.cat === 'processed' || def.isCookedFood) return true;
-        if (def.cookingDefaultStars != null || def.cookingCategories?.length) return true;
-        if (window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(def)) return true;
-        const tags = (def.tags || []).map(t => String(t).toLowerCase());
-        return tags.includes('meat') || tags.includes('fish');
+        return window.CookingSystem?.isQualityTrackedItem?.(def) === true; // Pack and Farm Storage share the same quality eligibility authority.
       }
 
       function starGlyphs(stars) {
@@ -19849,7 +20049,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl)  emptyEl.style.display  = 'none';
-        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; } // Item identity and kind keep preview actions attached to the displayed stack.
+        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
 
         const set = (id, val) => { const el = document.getElementById(id); if (el) el[typeof val === 'string' ? 'textContent' : 'innerHTML'] = val; };
         set('iiIcon',  itemIconForKey(key));
@@ -19913,13 +20113,6 @@
               window.CookingSystem?.setHeldQuality?.(isHeld ? null : key, stack?.stars);
               setManualHeldItem(isHeld ? null : { kind: 'bagItem', key });
               selectInventoryItem(key, skipGridUpdate);
-            });
-          }
-          if (def.isCookedFood && count > 0) {
-            mkBtn('🍲 Eat', 'equip', () => {
-              const result = window.CookingSystem.eat(key, stack?.stars);
-              showToast(result.message, result.ok !== false);
-              if (result.ok !== false) { buildInventoryGrid(); window.HudUpdate.refreshItemScroll(); refreshActionBar(); saveMemberWorldData(); }
             });
           }
           if (def.sellPrice > 0 && count > 0) {
@@ -20881,7 +21074,75 @@
         window.AudioSystem?.playFootstepSfx(currentArea, tile, 1);
       }
 
+      // Shared logical heading authority: movement ownership must not freeze the leg frame.
+      function updatePlayerLocomotionFacing(dt, ix, iy, inputStrength) {
+        // The normal facing resolver is independent of the physical movement owner.
+        if (characterViewMode.enabled) {
+          facingAngle = characterViewMode.lockedFacingAngle;
+          player.angle = characterViewMode.lockedPlayerAngle;
+        } else if (Number.isFinite(mobileArchDragAngle)) {
+          facingAngle = mobileArchDragAngle;
+          player.angle = mobileArchDragAngle;
+          targetAimAngle = mobileArchDragAngle;
+          lastMoveAngle = mobileArchDragAngle;
+        } else if (activeCameraMode === SHOULDER_SURF_MODE) {
+          // Camera look alone owns neutral armed facing. Unarmed free-look
+          // retains its neck allowance regardless of whether the player walks.
+          // Nothing in this branch writes camera rotation.
+          const cameraFacing = cameraFacingAngleRad(); // Stable look yaw, independent of strafe displacement and camera-follow lag.
+          const perspectiveAuthority = shoulderBodyPerspectiveAuthority(cameraFacing);
+          const meleeFacingOverride = meleeAttackBodyFacingOverride();
+          if (Number.isFinite(meleeFacingOverride) && perspectiveAuthority === 'attack') {
+            facingAngle = meleeFacingOverride;
+          } else if (perspectiveAuthority === 'attack') {
+            facingAngle = shoulderPerspectiveFacingAngle(); // Deliberate strikes retain their existing reticle convergence.
+          } else if (perspectiveAuthority === 'camera-weapon') {
+            facingAngle = cameraFacing;
+            targetAimAngle = cameraFacing;
+          } else if (perspectiveAuthority === 'idle-neck-catchup') {
+            const rootFromPointDiff = angleDiff(facingAngle, cameraFacing);
+            const targetFacing = cameraFacing + window.FormatUtils.clamp(rootFromPointDiff, -SHOULDER_SURF_BODY_FREE_LOOK_RAD, SHOULDER_SURF_BODY_FREE_LOOK_RAD);
+            const catchupDiff = angleDiff(targetFacing, facingAngle);
+            facingAngle += catchupDiff * Math.min(1, SHOULDER_SURF_BODY_CATCHUP_RATE * dt);
+          }
+          player.angle = facingAngle;
+          if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
+        } else {
+          if (controllerLookActive) {
+            const diff = angleDiff(controllerLookAngle, facingAngle);
+            facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
+            player.angle = facingAngle;
+            if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
+          } else if (isDesktop && mouseLookActive) {
+            if (performance.now() - lastMouseMoveTime > MOUSE_IDLE_MS) {
+              mouseLookActive = false;
+            } else {
+              const diff = angleDiff(mouseLookAngle, facingAngle);
+              facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
+              player.angle = facingAngle;
+              if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
+            }
+          }
+
+          if (!controllerLookActive && (!mouseLookActive || !isDesktop)) {
+            if (inputStrength > 0.001) {
+              lastMoveAngle = Math.atan2(iy, ix);
+              cardinalHoldTimer = CARDINAL_HOLD;
+              const diff = angleDiff(lastMoveAngle, facingAngle);
+              facingAngle += diff * Math.min(1, FACING_LERP * dt);
+            } else if (cardinalHoldTimer > 0) {
+              cardinalHoldTimer -= dt;
+              const card = window.PerpRotation.nearestCardinalAngle(lastMoveAngle);
+              const diff = angleDiff(card, facingAngle);
+              facingAngle += diff * Math.min(1, FACING_LERP * 2 * dt);
+            }
+            player.angle = facingAngle;
+          }
+        }
+      }
+
       function updateMovement(dt) {
+        player._cookieFinalSweep = false; // A skipped Combat.update cannot leak the previous frame's completion receipt.
         if (player.tzatzulCapturedBy) {
           // TzatzulFlightRuntime owns the original player's position and elevation
           // during a successful beak-first capture. Joystick/controller movement
@@ -20977,7 +21238,24 @@
 
         const _fsPrevX = player.x, _fsPrevY = player.y;
 
-        if (window.PlayerJump?.tick?.(dt)) return; // Free-jump movement owns its physical elevation without impersonating a wall climb.
+        const jumpFacingState = player._freeJump; // Snapshot the movement owner before tick can land, transfer or reset it.
+        if (window.PlayerJump?.tick?.(dt)) {
+          // Native air and raised-support travel bypass the ordinary walk branch indefinitely.
+          // Keep its logical aim live without rerunning translation or stealing a rope/climb pose.
+          if (jumpFacingState && !jumpFacingState.external &&
+              (jumpFacingState.phase === 'air' || jumpFacingState.phase === 'supported') &&
+              !player.prone && player.health > 0 && !player.climbing && !player.onBranch &&
+              !player.onCliffBalcony && !player.onClimbSurface &&
+              !window.DevRandomRuinSimplePuzzles?.isRidingRope?.() &&
+              (!player._freeJump || player._freeJump === jumpFacingState)) {
+            // The jump solver already published its resolved input, including Disorient and Demented steering.
+            // Reuse it instead of resampling the camera, keyboard or resource compositor.
+            const ix = player.inputX || 0, iy = player.inputY || 0, inputStrength = player.inputStrength || 0;
+            if (activeCameraMode !== SHOULDER_SURF_MODE && !Number.isFinite(mobileArchDragAngle) && inputStrength >= (Number(window.SCRATCHBONES_CONFIG?.game?.input?.targeting?.inputAimDeadzone) || 0.08) && !controllerLookActive && !(isDesktop && mouseLookActive)) targetAimAngle = Math.atan2(iy, ix);
+            updatePlayerLocomotionFacing(dt, ix, iy, inputStrength);
+          }
+          return; // Jump remains the exclusive owner of physical elevation and travel.
+        }
         if (player.climbing) {
           window.ClimbSystem.updateClimb(dt);
           return;
@@ -21060,7 +21338,7 @@
               player.lungeStartX = player.x;
               player.lungeStartY = player.y;
               player.lungeDistancePx = 0;
-              player.lungeFlightStartWorldY = Number(player.lungeFlightWorldY) || playerMesh.position.y;
+              player.lungeFlightStartWorldY = Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : playerMesh.position.y;
               player.lungeVerticalTravelUnits = 0;
               player.lungeHopUnits = 0;
               player.lungeHopCurrent = 0;
@@ -21133,7 +21411,8 @@
             player.lunging = false;
             player.lungeHopCurrent = 0;
             const airborne = Number.isFinite(player.lungeFlightWorldY)
-              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || window.BattleTactics?.hasTransferredVault?.(player));
+              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || window.BattleTactics?.hasTransferredVault?.(player));
+            player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI || player._cookieAirborne; // Final movement and an early-stopped aerial cookie hold height through the staged strike.
             player.lungeLandingPending = airborne;
             if (!airborne) {
               player.lungeFlightWorldY = null;
@@ -21367,69 +21646,7 @@
 
         // ── Facing ────────────────────────────────────────────
         btnWeaponSwitch?.classList.toggle('active', heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged'));
-        // Melee aim assist is intentionally invisible and exists only immediately before windup.
-        if (characterViewMode.enabled) {
-          facingAngle = characterViewMode.lockedFacingAngle;
-          player.angle = characterViewMode.lockedPlayerAngle;
-        } else if (Number.isFinite(mobileArchDragAngle)) {
-          facingAngle = mobileArchDragAngle;
-          player.angle = mobileArchDragAngle;
-          targetAimAngle = mobileArchDragAngle;
-          lastMoveAngle = mobileArchDragAngle;
-        } else if (activeCameraMode === SHOULDER_SURF_MODE) {
-          // Camera look alone owns neutral armed facing. Unarmed free-look
-          // retains its neck allowance regardless of whether the player walks.
-          // Nothing in this branch writes camera rotation.
-          const cameraFacing = cameraFacingAngleRad(); // Stable look yaw, independent of strafe displacement and camera-follow lag.
-          const perspectiveAuthority = shoulderBodyPerspectiveAuthority(cameraFacing);
-          const meleeFacingOverride = meleeAttackBodyFacingOverride();
-          if (Number.isFinite(meleeFacingOverride) && perspectiveAuthority === 'attack') {
-            facingAngle = meleeFacingOverride;
-          } else if (perspectiveAuthority === 'attack') {
-            facingAngle = shoulderPerspectiveFacingAngle(); // Deliberate strikes retain their existing reticle convergence.
-          } else if (perspectiveAuthority === 'camera-weapon') {
-            facingAngle = cameraFacing;
-            targetAimAngle = cameraFacing;
-          } else if (perspectiveAuthority === 'idle-neck-catchup') {
-            const rootFromPointDiff = angleDiff(facingAngle, cameraFacing);
-            const targetFacing = cameraFacing + window.FormatUtils.clamp(rootFromPointDiff, -SHOULDER_SURF_BODY_FREE_LOOK_RAD, SHOULDER_SURF_BODY_FREE_LOOK_RAD);
-            const catchupDiff = angleDiff(targetFacing, facingAngle);
-            facingAngle += catchupDiff * Math.min(1, SHOULDER_SURF_BODY_CATCHUP_RATE * dt);
-          }
-          player.angle = facingAngle;
-          if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
-        } else {
-          if (controllerLookActive) {
-            const diff = angleDiff(controllerLookAngle, facingAngle);
-            facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
-            player.angle = facingAngle;
-            if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
-          } else if (isDesktop && mouseLookActive) {
-            if (performance.now() - lastMouseMoveTime > MOUSE_IDLE_MS) {
-              mouseLookActive = false;
-            } else {
-              const diff = angleDiff(mouseLookAngle, facingAngle);
-              facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
-              player.angle = facingAngle;
-              if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
-            }
-          }
-
-          if (!controllerLookActive && (!mouseLookActive || !isDesktop)) {
-            if (inputStrength > 0.001) {
-              lastMoveAngle = Math.atan2(iy, ix);
-              cardinalHoldTimer = CARDINAL_HOLD;
-              const diff = angleDiff(lastMoveAngle, facingAngle);
-              facingAngle += diff * Math.min(1, FACING_LERP * dt);
-            } else if (cardinalHoldTimer > 0) {
-              cardinalHoldTimer -= dt;
-              const card = window.PerpRotation.nearestCardinalAngle(lastMoveAngle);
-              const diff = angleDiff(card, facingAngle);
-              facingAngle += diff * Math.min(1, FACING_LERP * 2 * dt);
-            }
-            player.angle = facingAngle;
-          }
-        }
+        updatePlayerLocomotionFacing(dt, ix, iy, inputStrength);
 
         // ── Boundary clamp ────────────────────────────────────
         player.x = window.FormatUtils.clamp(player.x, window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS);
@@ -22756,9 +22973,8 @@
         }
         if (activeAction === 'consume_food_item') {
           const held = getActiveInventoryItem();
-          const result = window.CookingSystem.eat(held?.key);
-          showToast(result.message, result.ok !== false);
-          refreshActionBar();
+          // Stale legacy action IDs may only dispatch through the same held-action owner and locks.
+          if (held && ITEM_DEFS[held.key]?.isCookedFood) window.HobunjiDrunkGameplayBridge?.consumeHeldItemImmediate?.();
           return;
         }
         if (activeAction === 'play_instrument') {
@@ -23164,7 +23380,15 @@
         const distanceBeyondPlayer = Number.isFinite(configuredDistance) && configuredDistance > 0
           ? configuredDistance
           : DEFAULT_PERSPECTIVE_POINT_DISTANCE_TILES; // Stable far-distance fallback for old/custom configs.
-        const rayDistance = Math.max(0.5, alongToPlayer + distanceBeyondPlayer); // Keeps the point forward of the camera even at extreme offsets.
+        let rayDistance = Math.max(0.5, alongToPlayer + distanceBeyondPlayer); // Manual aim retains the distant horizon.
+        if (mobileAutoCameraActive && mobileAutoCameraTarget && mobileAutoCameraTarget === manualAutoTarget && !manualCombatReticleAim()) {
+          // Preserve the actual center ray, changing only convergence depth.
+          // A distant horizon can send a nearby elevated melee/lunge above or below its intended body.
+          const targetDepth = (mobileAutoAimWorld.x - ox) * direction.x
+            + (mobileAutoAimWorld.y - oy) * direction.y
+            + (mobileAutoAimWorld.z - oz) * direction.z;
+          if (Number.isFinite(targetDepth) && targetDepth > 0.05) rayDistance = targetDepth;
+        }
         return {
           point: {
             x: ox + direction.x * rayDistance,
@@ -24633,8 +24857,10 @@
         // The developer fly camera (js/dev-inspect-tools.js) owns it the same way.
         if (!window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.()) {
           camera.position.set(safe.x, safe.y, safe.z);
-          camera.lookAt(safe.lookAtX, lookY, safe.lookAtZ);
-          _lastCameraLookPoint.set(safe.lookAtX, lookY, safe.lookAtZ); // Interaction rays track the collision-adjusted camera aim.
+          if (!applyElevatedAutoTargetLook(safe, lookY, azimuth)) {
+            camera.lookAt(safe.lookAtX, lookY, safe.lookAtZ);
+            _lastCameraLookPoint.set(safe.lookAtX, lookY, safe.lookAtZ); // Interaction rays track the collision-adjusted camera aim.
+          }
         }
         // Very short ground-limited booms need a smaller near plane to keep
         // the nearby character visible; other modes retain the normal plane.
@@ -27642,7 +27868,10 @@
         const groundedTargetY = standY + (!stoodOnRaisedSupport && tile.water > 0.05 ? tile.water * WATER_UNIT * 0.6 : 0)
           + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
-        if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging) {
+        if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
+          player.lungeFlightWorldY = Math.max(groundedTargetY, player.lungeFlightWorldY); // A diving cookie cannot be centered beneath the physical support floor.
+        }
+        if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging && !player._cookieFinalSweep) {
           // Once the strike's straight flight ends, gravity owns only the
           // remaining world-Y separation. A confirmed enemy hit creates a
           // one-second slow-fall window in which one aerial follow-up lunge
@@ -27660,6 +27889,7 @@
           if (player.lungeFlightWorldY <= groundedTargetY + 0.005) {
             window.BattleTactics?.vaultLanding?.(player,groundedTargetY);
             player.lungeFlightWorldY = null;
+            player._cookieAirborne = false;
             player.lungeFallSpeedUnits = 0;
             player.midairLungeWindowUntilMs = 0; // Landing always terminates any unused aerial chain permission.
             player._lungeHitConfirmEligibleUntilMs = 0;
@@ -28985,7 +29215,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        else window.PlayerVitals?.refreshTargetVitalsHud?.(null); // Hide the combat HUD while simulation is paused.
+        else { resetAutoTargetCameraTracking(); window.PlayerVitals?.refreshTargetVitalsHud?.(null); } // Paused camera must not keep the last lock pose.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
@@ -29990,7 +30220,6 @@
             if (flaskActions.length) return flaskActions;
             const consumeAction = window.HobunjiDrunkGameplayBridge?.getHeldItemAction?.();
             if (consumeAction) return [consumeAction];
-            if (heldItem && ITEM_DEFS[heldItem.key]?.isCookedFood) return [{ icon: '🍲', label: `Eat ${ITEM_DEFS[heldItem.key].label}`, action: 'consume_food_item', style: 'primary', allowed: (inventory[heldItem.key] || 0) > 0 }];
             if (heldItem && TOOL_ITEM_DEFS[heldItem.key]?.slots?.includes('instrument')) return [{ icon: '🎵', label: 'Play', action: 'play_instrument', style: 'primary', allowed: !!window.MusicMinigame?.getEquippedInstrument?.() }]; // Playing requires the Instrument gear slot (bag copies must be transferred first).
           }
           return [];
@@ -30158,7 +30387,6 @@
         if (flaskActions.length) flaskActions.slice().reverse().forEach(action => btns.unshift(action));
         const consumeAction = window.HobunjiDrunkGameplayBridge?.getHeldItemAction?.();
         if (!flaskActions.length && consumeAction) btns.unshift(consumeAction);
-        else if (heldItem && ITEM_DEFS[heldItem.key]?.isCookedFood) btns.unshift({ icon: '🍲', label: `Eat ${ITEM_DEFS[heldItem.key].label}`, action: 'consume_food_item', style: 'primary', allowed: (inventory[heldItem.key] || 0) > 0 });
         else if (heldItem && TOOL_ITEM_DEFS[heldItem.key]?.slots?.includes('instrument')) btns.unshift({ icon: '🎵', label: 'Play', action: 'play_instrument', style: 'primary', allowed: !!window.MusicMinigame?.getEquippedInstrument?.() });
         else if (heldItem && heldItem.key === 'campfireKitFurniture') btns.unshift({ icon: '🔥', label: 'Set Up Campfire', action: 'place_campfire_kit', style: 'primary', allowed: !!window.WildernessCampfire?.supportsArea?.(currentArea) && (inventory[heldItem.key] || 0) > 0 });
 
@@ -31103,6 +31331,7 @@
 
       window.addEventListener('hobunji-auto-target-change', () => {
         manualAutoTarget = null;
+        resetAutoTargetCameraTracking();
         invalidateAutoTargetCache();
         syncMobileAutoTargetButton();
       });
@@ -33024,7 +33253,7 @@
           const target = manualAutoTarget;
           const availableTarget = findAvailableAutoTarget(); // Reports a candidate only for available mobile assist or deliberate lock-on.
           return {
-            latestChange: 'Player lock-on camera tracks 1.5–1.75x faster; manual ranged look uses input-only reticle friction.',
+            latestChange: 'Elevation lock audit: visible perch samples, actual reticle depth, safe target cycling and camera-owner release.',
             rangedAimAssist: rangedFrictionSnapshot(),
             rangedAutoTargetBlocked: rangedAutoTargetBlocked(),
             peakTurnDegS: window.Combat?.targetingConfig?.enemyAlignmentTurnRateDegS,
@@ -33038,8 +33267,9 @@
               const eligible = autoTargetCandidateValid(c); // On-demand report distinguishes range/hidden filtering from cave-wall obstruction.
               const visible = eligible && autoTargetVisible(c); // Uses the actual shared sight test, rather than a second targeting policy.
               return { id: c.id ?? c.creatureKey ?? c.def?.label, eligible, visible, hidden: !!c._denHidden, companion: !!c.isCompanion,
-                distanceTiles: Math.hypot(c.x - player.x, c.y - player.y) / TILE,
-                obstruction: eligible && !visible ? autoTargetSightHits.find(hit => hit.object?.visible !== false)?.object?.name || 'unnamed geometry' : null };
+                distanceTiles: autoTargetDistancePx(c) / TILE,
+                obstruction: eligible && !visible ? autoTargetSightCache.get(c)?.blocker || 'unnamed geometry' : null,
+                visibleAimOffsetY: visible ? autoTargetSightCache.get(c)?.offsetY || 0 : null };
             }),
             settings: window.Combat?.input?.autoTargetSettingsSnapshot?.(),
             controlLayout: ['btnUtilityMenu', 'btnSocialActions', 'btnSwapTarget'].map(id => {
@@ -33055,6 +33285,10 @@
             reticleNDC: { x: 0, y: 0 },
             cameraOffsetsDeg: { yaw: cameraAzimuthOffsetDeg, pitch: cameraAngleOffsetDeg },
             trackingResponseS: mobileAutoCameraResponseS,
+            elevatedTracking: !!mobileAutoElevatedTarget && mobileAutoCameraActive,
+            elevationDeltaTiles: mobileAutoCameraActive ? mobileAutoElevation : null,
+            blockedSeconds: mobileAutoBlockedS,
+            aimPoint: mobileAutoCameraActive ? { x: mobileAutoAimWorld.x, y: mobileAutoAimWorld.y, z: mobileAutoAimWorld.z } : null,
             manualAttackAim: manualCombatReticleAim(),
             turnRecoveryMultiplier: window.Combat?.postAttackTurnMultiplier?.(player) ?? 1,
           };
@@ -34180,6 +34414,7 @@
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!_quickHeldDrink&&!_heldDrinkPhase&&!_heldThrowAimT&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools')&&!window.GameplayInputRouter?.isAttackBlocked?.()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.()&&!(window.Combat?.attackStartDelayS?.()>0)&&!window.FeyHypedAttacks?.isReplaying?.(player),
         canStartTactic:()=>!window.Combat?.input?.hasPendingAttack?.(), // A buffered or physically held attack has first claim.
+        dodgeForFlaskTactic:()=>!quickHeldDrinkInterrupted()&&performDodge(true), // Native dodge costs, cooldown, affliction steering and invulnerability.
         getVaultHeight:key=>{
           const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
           const profile=C?.quickAttackData?.getReachProfile?.(C.deps,slot,null,null,null,{weaponKey:key,aimPitch:0});
@@ -34482,6 +34717,7 @@
         spGold,
         _loadWorldStorage,
         _saveWorldStorage,
+        commitFoodStorage: (next, expected) => saveMemberWorldData(false, false, { next, expected }), // Atomic Pack/world storage transfer, not two separate saves.
         ITEM_DEFS,
         dewItemKey: window.ItemProcessing.dewItemKey,
         clampInventoryStack,

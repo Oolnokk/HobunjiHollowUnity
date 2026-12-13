@@ -570,6 +570,9 @@ async function scenario(reloading=false,coop=false,mineGround=null,flameOnly=fal
     const pet={id:'flask-pet',isCompanion:true,health:100,x:9.5*64,y:9.5*64,areaId:area}; // The ordinary flask query includes companions outside hostileObjects.
     const hidden={id:'hidden',isCompanion:true,_denHidden:true,health:100,x:9.5*64,y:9.5*64,areaId:area};
     const petHits=[]; deps.damageCreature=(...args)=>petHits.push(args);
+    const flaskPopups=[]; // Capture the accepted extra Footing loss, not requested blast strength.
+    game.ResourceSystem.spendFooting=actor=>actor===pet?3.5:0;
+    game.WorldPopupText={isLocalCombatSource:actor=>actor===player,showCombatEffect:(...args)=>flaskPopups.push(args)};
     const opts={y:0,radius:2,terrainRadius:2,damage:18,minimumDamage:4,responsibleActor:player,extraTargets:[pet,pet,hidden]};
     assert.equal(game.Shattercasks.blastFromFlask('map_elsewhere',9.5,9.5,opts),0);
     assert.equal(tiles[9][9].type,'rock','off-area flasks cannot cut the active grid');
@@ -578,6 +581,7 @@ async function scenario(reloading=false,coop=false,mineGround=null,flameOnly=fal
     assert.equal(petHits[0][0],pet);
     assert.equal(petHits[0][5].attacker,player,'blast keeps actual attacker, including NPCs');
     assert.equal(petHits[0][5].ranged,true,'spherical flask damage is not subject to player melee reach checks');
+    assert.deepEqual(flaskPopups,[[pet,'footing',3.5,true,'flask']],'blasting flask reports actual extra Footing once per eligible target');
     assert.equal(tiles[9][9].type,'grass','blasting flask breaks mineable ore');
     assert.equal(tiles[9][10].type,'grass','blasting flask fells harvestable trees');
     assert.equal(tiles[10][9].type,'rock','immutable rock is preserved');

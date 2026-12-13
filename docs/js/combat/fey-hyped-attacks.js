@@ -323,7 +323,7 @@
     const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
     const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
     if (lunge > 0) deps.beginCombatLunge?.(lunge, duration, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}), ...(echoPursuitPx > 0 ? {comboPursuit:true} : {}),
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true} : {}),
     });
 
     nativeStaged.call(combat, {
@@ -332,14 +332,13 @@
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
         ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}),
         ...(firstAction?.data?.vaultComboCommitment ? {vaultComboCommitment:firstAction.data.vaultComboCommitment} : {}), // Echo belongs to the same paid dive.
-        ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}), // Echo belongs to the same paid maneuver's hit-or-miss receipt.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
           yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), source: 'Hyped second strike',
         }) },
       onStrike: () => {
         if (!attackValid(attack, combat.deps) || typeof deps.damageCreature !== 'function') return;
         let hits = 0; // Counts real target intersections of this second swing, not copies of the first hit list.
-        const opts = {rangePx:context.rangePx,halfConeRad:context.halfConeRad,yaw:numeric(context.metadata?.attackAngle,numeric(attack.actor.angle)),pitch:context.metadata?.comboCircular ? 0 : (deps.getPlayerMeleeAimPitch?.() || 0)};
+        const opts = {rangePx:context.rangePx,halfConeRad:context.halfConeRad,yaw:numeric(context.metadata?.attackAngle,numeric(attack.actor.angle)),pitch:deps.getPlayerMeleeAimPitch?.() || 0};
         const strikeNow = now();
         let probe = null;
         for (const target of deps.hostileObjects || []) {

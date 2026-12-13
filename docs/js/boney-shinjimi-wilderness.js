@@ -436,10 +436,16 @@
     const colliders=window.Combat?.debugMeleeColliders?.()||[]; // Real active swing pie-prisms; never infer an attack from movement input.
     const now=Date.now();
     if(!colliders.length)return false;
-    const target=window.RangedWeapons?.actorHitbox?.(sightProxy(walker))?.center
-      ||{x:w.x,y:w.y+0.5,z:w.z};
+    const body=window.RangedWeapons?.actorHitbox?.(sightProxy(walker)); // Resolve the actual portrait bounds once for the cookie test.
+    const target=body?.center ||{x:w.x,y:w.y+0.5,z:w.z};
     for(const hit of colliders) {
       if(hit.actor!==deps?.player||hit.recordedAt<=lastWeaponColliderAt||now-hit.recordedAt>260)continue;
+      if(hit.shape==='oblate-spheroid') {
+        const bounds=body?.box||{min:{x:target.x-.34,y:target.y-.5,z:target.z-.34},max:{x:target.x+.34,y:target.y+.5,z:target.z+.34}};
+        if(!window.Combat.oblateIntersectsBox(hit,bounds))continue;
+        lastWeaponColliderAt=hit.recordedAt;
+        return true;
+      }
       const dx=target.x-hit.origin?.x,dz=target.z-hit.origin?.z;
       const horizontal=Math.hypot(dx,dz);
       if(horizontal>finite(hit.horizontalRangeWorld)+0.34)continue;

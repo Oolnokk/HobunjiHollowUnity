@@ -41,8 +41,11 @@
   // (player.climbSurfaceY/branchSurfaceY convention).
   const branchesByArea = new Map();
   function resetAreaBranches(mapId) {
-    for (const branch of branchesByArea.get(mapId) || [])
-      if (branch) window.PerchSupport?.unregister?.(mapId, window.PerchSupport.fromBranch(branch).id);
+    for (const branch of branchesByArea.get(mapId) || []) {
+      if (!branch) continue;
+      branch._streamRetired = true; // Cached perch descriptors must not revive removed geometry.
+      window.PerchSupport?.unregister?.(mapId, window.PerchSupport.fromBranch(branch).id);
+    }
     branchesByArea.set(mapId, []); // Clears Shadewood only; independently registered rock perches survive a foliage rebuild.
   }
   function registerBranch(mapId, branch) {
@@ -50,22 +53,25 @@
     branchesByArea.get(mapId).push(branch);
     if (branch && !branch.felled) window.PerchSupport?.register?.(mapId, window.PerchSupport.fromBranch(branch));
   }
+  // Chunk ownership belongs to the authored trunk tile, not the elevated
+  // branch base (which can project across an adjacent tile after rotation).
+  function branchOwnedByBounds(branch, bounds) {
+    if (!branch || !bounds) return false;
+    const col = Number.isInteger(branch.col) ? branch.col : Math.floor(branch.baseX / deps?.TILE);
+    const row = Number.isInteger(branch.row) ? branch.row : Math.floor(branch.baseY / deps?.TILE);
+    return col >= bounds.colStart && col < bounds.colEnd && row >= bounds.rowStart && row < bounds.rowEnd;
+  }
   function removeBranchesInBounds(mapId, bounds) {
     const branches = branchesByArea.get(mapId);
-    if (!branches?.length || !bounds || !deps?.TILE) return 0;
-    const kept = branches.filter(branch => {
-      const col = Math.floor(branch.baseX / deps.TILE);
-      const row = Math.floor(branch.baseY / deps.TILE);
-      return col < bounds.colStart || col >= bounds.colEnd || row < bounds.rowStart || row >= bounds.rowEnd;
-    });
-    const removed = branches.length - kept.length;
-    if (removed && window.PerchSupport?.unregister) {
-      const live = new Set(kept);
-      for (const branch of branches) if (branch && !live.has(branch))
-        window.PerchSupport.unregister(mapId, window.PerchSupport.fromBranch(branch).id);
+    if (!branches?.length || !bounds) return 0;
+    const kept = [];
+    for (const branch of branches) {
+      if (!branchOwnedByBounds(branch, bounds)) { kept.push(branch); continue; }
+      branch._streamRetired = true; // Prevent stale cached references from being offered or attached.
+      window.PerchSupport?.unregister?.(mapId, window.PerchSupport.fromBranch(branch).id);
     }
     branchesByArea.set(mapId, kept);
-    return removed;
+    return branches.length - kept.length;
   }
 
   const CLIMB_MAX_WALL_TILES = 4;
@@ -487,6 +493,7 @@
   // branch's base) is the "lerp sideways onto it" the branch feature asks
   // for — see updateClimb's completion, which hands off to beginOnBranch.
   function startBranchClimb(branch) {
+    if (!branch || branch.felled || branch._streamRetired) return false;
     const player = deps.player;
     const currentArea = deps.getCurrentArea();
     const grid = deps.getActiveGrid();
@@ -678,7 +685,7 @@
     return player._climbCancelHoldS >= CLIMB_CANCEL_HOLD_S;
   }
 
-  function dropFromClimb(player) {
+  function dropFromClimb(player, reason = 'cancelled by moving away from the wall') {
     const groundX = player.climbStartX, groundY = player.climbStartY;
     const groundSurfaceY = player.climbSurfaceStartY;
     player.climbStartX = player.x;
@@ -695,7 +702,14 @@
     resetClimbTiming(player, { activeS: CLIMB_DROP_ACTIVE_S, pauseS: 0, bounce: 0.12 });
     player._climbDropped = true;
     climbSafetyDebug.lastJumpMode = 'cancel-drop';
-    window.__farmLog?.('[climb] cancelled by moving away from the wall; dropping back down', 'wildlife');
+    window.__farmLog?.('[climb] ' + reason + '; dropping back down', 'wildlife');
+  }
+
+  function cancelBranchClimb(player, branch) {
+    if (player?._climbTargetBranch !== branch) return false;
+    if (player.climbing) dropFromClimb(player, 'target branch removed');
+    else player._climbTargetBranch = null;
+    return true;
   }
 
   // Only selected exterior handhold routes use the surface crawl. Dungeon
@@ -1206,6 +1220,8 @@
     resetAreaBranches,
     registerBranch,
     removeBranchesInBounds,
+    branchOwnedByBounds,
+    cancelBranchClimb,
     debugBranchesFor: (mapId) => (branchesByArea.get(mapId) || []).slice(),
     // Ground height at a world point, in the same THREE-unit convention as
     // branch.baseWorldY/tipWorldY — used by wildlife-cloud-forest-
@@ -1245,6 +1261,7 @@
   const originalGetAimedNest = system.getAimedNest;
   const originalResolveKnockback = system.resolveBranchKnockback;
   const originalRemoveBranchesInBounds = system.removeBranchesInBounds;
+  const originalResetAreaBranches = system.resetAreaBranches;
   const fallenNests = new Set();
   const branchList = area => system.debugBranchesFor?.(area) || [];
   const currentArea = () => deps?.getCurrentArea?.() || null;
@@ -1285,35 +1302,58 @@
     entity.branchSurfaceY = branch.baseWorldY + (branch.tipWorldY - branch.baseWorldY) * clamped;
   }
 
+  function branchRequestKind(entity, branch) {
+    if (entity._climbTargetBranch === branch) return 'climb';
+    if (entity._branchDefense?.branch === branch) return 'defense';
+    if (entity.onBranch === branch || entity.onBranch?.nativeBranch === branch) return 'perched';
+    return null;
+  }
+
+  function reattachBranchRequest(request, branch) {
+    const entity = request.entity; // The entity may have jumped or changed targets before a chunk finished rebuilding.
+    if (branchRequestKind(entity, request.branch) !== request.kind) return;
+    if (request.kind === 'climb') {
+      entity._climbTargetBranch = branch;
+      entity.climbEndX = branch.baseX;
+      entity.climbEndY = branch.baseY;
+      entity.climbSurfaceEndY = branch.baseWorldY;
+    } else if (request.kind === 'defense') {
+      const state = entity._branchDefense;
+      state.branch = branch;
+      state.endX = branch.baseX + (branch.tipX - branch.baseX) * state.targetT;
+      state.endY = branch.baseY + (branch.tipY - branch.baseY) * state.targetT;
+      state.endSurfaceY = branch.baseWorldY + (branch.tipWorldY - branch.baseWorldY) * state.targetT;
+    } else seatBranchAt(entity, branch, request.t);
+  }
+
   system.registerBranch = (area, branch) => {
     if (branch) {
       branch.id = branch.id || String(area) + ':' + String(branch.col) + ',' + String(branch.row);
       branch.felled = !!branch.felled;
+      branch._streamRetired = false;
     }
     originalRegister?.(area, branch);
-    const areaMap = branch && pendingReattach.get(area);
+    if (!branch || branch.felled) return;
+    const areaMap = pendingReattach.get(area);
     const waiting = areaMap?.get(reattachKey(branch));
     if (!waiting?.length) return;
-    for (const request of waiting) seatBranchAt(request.entity, branch, request.t);
+    for (const request of waiting) reattachBranchRequest(request, branch);
     areaMap.delete(reattachKey(branch));
   };
 
   system.removeBranchesInBounds = (area, bounds) => {
-    const tile = deps?.TILE || 1;
-    const doomed = bounds ? branchList(area).filter(branch => {
-      const col = Math.floor(branch.baseX / tile), row = Math.floor(branch.baseY / tile);
-      return col >= bounds.colStart && col < bounds.colEnd && row >= bounds.rowStart && row < bounds.rowEnd;
-    }) : [];
+    const doomed = bounds ? branchList(area).filter(branch => system.branchOwnedByBounds(branch, bounds)) : [];
     if (doomed.length) {
       const entities = [deps?.player, ...(deps?.hostileObjects || []), ...(deps?.companionObjects || [])].filter(Boolean);
       for (const branch of doomed) {
         for (const entity of entities) {
-          if (entity.onBranch !== branch && entity.onBranch?.nativeBranch !== branch) continue; // Includes wild animals perched via the global Shadewood adapter.
+          const kind = branchRequestKind(entity, branch);
+          if (!kind) continue; // Includes active climbs, defenders and wild animals using the global perch adapter.
           if (!pendingReattach.has(area)) pendingReattach.set(area, new Map());
           const key = reattachKey(branch);
           const areaMap = pendingReattach.get(area);
           const list = areaMap.get(key) || [];
-          list.push({ entity, t: entity.branchT, branch });
+          list.push({ entity, t: entity.branchT, branch, kind });
           areaMap.set(key, list);
         }
       }
@@ -1333,15 +1373,21 @@
             // the tile genuinely stopped growing a tree. Any other value
             // (a fresh branch, or null from an unrelated jump-down/knockback
             // in the meantime) means this request already resolved.
-            if (request.entity.onBranch !== request.branch
-                && request.entity.onBranch?.nativeBranch !== request.branch) continue;
-            releaseBranchEntity(request.entity, request.branch, 'branch no longer present after area rebuild');
+            if (branchRequestKind(request.entity, request.branch) !== request.kind) continue;
+            if (request.kind === 'climb') system.cancelBranchClimb(request.entity, request.branch);
+            else releaseBranchEntity(request.entity, request.branch, 'branch no longer present after area rebuild');
           }
           areaMap.delete(key);
         }
       });
     }
     return originalRemoveBranchesInBounds?.(area, bounds);
+  };
+
+  system.resetAreaBranches = area => {
+    // Full scene rebuilds must invalidate the same active branch references as chunk unloads.
+    system.removeBranchesInBounds(area, { colStart: -Infinity, rowStart: -Infinity, colEnd: Infinity, rowEnd: Infinity });
+    originalResetAreaBranches?.(area);
   };
 
   system.getClimbTarget = () => {
@@ -1354,7 +1400,7 @@
       return { type: 'branchJumpDown', mode: 'manual', dir: { x: Math.cos(angle), y: Math.sin(angle) } };
     }
     const target = originalGetClimbTarget?.();
-    return target?.branch?.felled ? null : target;
+    return target?.branch?.felled || target?.branch?._streamRetired ? null : target;
   };
 
   function nestBox(branch, nest) {
@@ -1455,6 +1501,7 @@
       for (const entity of collection) if (entity && !entities.includes(entity)) entities.push(entity);
     }
     for (const entity of entities) {
+      if (system.cancelBranchClimb(entity, branch)) continue;
       const fall = releaseBranchEntity(entity, branch, 'tree fell beneath branch');
       if (fall) falls.push(fall);
     }

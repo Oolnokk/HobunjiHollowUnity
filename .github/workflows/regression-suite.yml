@@ -66,6 +66,7 @@ jobs:
           node scripts/test-zone-prop-render-batches.js
           node scripts/test-wilderness-distance-cull.js
           node scripts/test-wilderness-tree-instancer.js
+          node scripts/test-foliage-lite-tree-twin.js # Branch transforms must run against real Three, not the dependency-free skip.
           node scripts/test-held-skinned-scissor-bounds.js
       - name: Berry bush geometry and fruit colors against real Three.js r128
         if: steps.select.outputs.needs_deps == 'true'

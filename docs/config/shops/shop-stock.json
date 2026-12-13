@@ -271,6 +271,17 @@
       },
       "goods": [
         {
+          "key": "battleTacticFlaskHolster",
+          "icon": "🧪",
+          "name": "Flask Holster",
+          "desc": "Permanently teaches a tactic that throws a random loaded flask at your feet and dodges away.",
+          "price": 180,
+          "gives": {
+            "battleTacticFlaskHolster": 1
+          },
+          "conditions": {}
+        },
+        {
           "key": "basicHealingPotion",
           "icon": "🧪",
           "name": "Healing Potion",

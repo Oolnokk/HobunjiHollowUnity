@@ -16,6 +16,7 @@ const inventory = {
   techniqueScrollTier1: 1,
   masteryTablet: 1,
   masteryScroll: 1,
+  battleTacticFlaskHolster: 2,
   mysteryDyeRed: 1,
   venomFlask: 1,
   breedingGigantism: 1,
@@ -31,6 +32,7 @@ const ITEM_DEFS = {
   combatManualBlinkDodge: { icon: '📕', label: 'Blink Dodge Combat Manual', combatManualAbilityId: 'blinkDodge' },
   techniqueScrollTier1: { icon: '📜', label: 'Tier 1 Technique Scroll', techniqueScrollTier: 1 },
   masteryTablet: { icon: '🪨', label: 'Test Mastery Tablet', masteryUnlock: { type: 'sharp', rank: 1, effectId: 'test' } },
+  battleTacticFlaskHolster: { icon:'🧪',label:'Flask Holster',cat:'scroll',battleTacticUnlock:'flaskHolster' },
   masteryScroll: { icon: '📜', label: 'Test Mastery Scroll', masteryUnlock: { type: 'sharp', rank: 1, effectId: 'test' } },
   mysteryDyeRed: { icon: '🔴', label: 'Red Mystery Dye', mysteryDyePoolId: 'red' },
   venomFlask: { icon: '☠️', label: 'Venom Flask', useMode: 'throw' },
@@ -48,6 +50,7 @@ let drinks = 0; // Used to prove only real drinks enter the drink path.
 let reagentEats = 0; // Used to prove raw reagents retain their authored alchemy behavior.
 let cookedEats = 0; // Used to prove cooked meals delegate to CookingSystem.
 let manualReads = 0; // Used to prove combat manuals delegate to TechniqueScrolls.
+let learnedHolster=false; // Direct tactic lesson ownership fixture.
 let scrollReads = 0; // Used to prove technique scrolls delegate to TechniqueScrolls.
 let detailClears = 0; // Used to prove the direct-use panel clears only when its last copy is consumed.
 let dyeUses = 0; // Used to prove mystery dyes delegate to DyeSystem's one mutation path.
@@ -79,11 +82,15 @@ const windowStub = {
   HudUpdate: { init() {}, refreshItemScroll() {} },
   CookingSystem: {
     init() {},
-    eat(key) {
-      cookedEats++;
+    foodUseKind(def) { return def?.isCookedFood && !def.requiresPreparation && def.edible !== false ? 'food' : null; },
+    consumeFood(key) {
       if (!(inventory[key] > 0)) return { ok: false, message: 'Nothing edible is selected.' };
+      const def = ITEM_DEFS[key]; // Fixture for the shared food owner, not a duplicate inventory implementation.
+      if (def.isCookedFood) cookedEats++;
       inventory[key]--;
-      return { ok: true, message: `Ate ${ITEM_DEFS[key].label}.` };
+      if (def.healthRestore) player.health = Math.min(player.maxHealth, player.health + def.healthRestore);
+      if (def.staminaRestore) player.stamina = Math.min(player.maxStamina, player.stamina + def.staminaRestore);
+      return { ok: true, message: `Ate ${def.label}.` };
     },
   },
   FarmCrates: { init() {} },
@@ -111,7 +118,10 @@ const windowStub = {
     isFood(def) { return ['food', 'processed'].includes(def?.cat); }, // Deliberately aggressive legacy food classifier: explicit gift mode must win.
   },
   CombatProgression: { hasEffectUnlock: () => false, readMasteryItem(key) { if (!(inventory[key] > 0)) return false; inventory[key]--; return true; } },
+  BattleTactics:{UNLOCK_ITEMS:{flaskHolster:{verb:'Use'}}},
   TechniqueScrolls: {
+    isBattleTacticUnlocked:()=>learnedHolster,
+    consumeBattleTacticItem(key){if(key!=='battleTacticFlaskHolster'||learnedHolster||inventory[key]<=0)return false;inventory[key]--;learnedHolster=true;return true;},
     SCROLLS: { 1: { key: 'techniqueScrollTier1' } },
     isUnlocked() { return false; },
     consumeManual() {
@@ -196,6 +206,8 @@ assert.equal(api.getInventoryUseAction('combatManualBlinkDodge')?.kind, 'combatM
 assert.equal(api.getInventoryUseAction('techniqueScrollTier1')?.kind, 'techniqueScroll', 'technique scrolls expose direct Read');
 assert.equal(api.getInventoryUseAction('masteryTablet')?.kind, 'masteryUnlock', 'mastery tablets expose direct Read');
 assert.equal(api.getInventoryUseAction('masteryScroll')?.kind, 'masteryUnlock', 'mastery scrolls expose direct Read');
+assert.equal(api.getInventoryUseAction('battleTacticFlaskHolster')?.verb,'Use');
+assert.equal(api.hasUnlearnedLesson('battleTacticFlaskHolster'),true);
 assert.equal(api.getInventoryUseAction('mysteryDyeRed')?.kind, 'mysteryDye', 'mystery dyes expose direct Use');
 assert.equal(api.getInventoryUseAction('venomFlask'), null, 'throwing flasks remain Hold/aim only');
 assert.equal(api.getInventoryUseAction('breedingGigantism'), null, 'livestock potions remain Hold/target only');
@@ -296,6 +308,12 @@ assert.deepEqual(manualHeldItem, { kind: 'bagItem', key: 'redberrySeeds' }, 'dir
 assert.equal(api.useInventoryItem('techniqueScrollTier1'), true);
 assert.equal(scrollReads, 1);
 assert.deepEqual(manualHeldItem, { kind: 'bagItem', key: 'redberrySeeds' }, 'direct scroll reading also preserves the previous Hold state');
+assert.equal(api.useInventoryItem('battleTacticFlaskHolster'),true);
+assert.equal(api.hasUnlearnedLesson('battleTacticFlaskHolster'),false);
+assert.equal(api.getInventoryUseAction('battleTacticFlaskHolster')?.allowed,false);
+assert.equal(api.useInventoryItem('battleTacticFlaskHolster'),false);
+assert.equal(inventory.battleTacticFlaskHolster,1,'known duplicate stays in inventory');
+assert.deepEqual(manualHeldItem,{kind:'bagItem',key:'redberrySeeds'},'direct tactic use does not change held item');
 const priorDetailClears = detailClears; // Used to verify the final mastery tablet does not leave a stale selected item.
 assert.equal(api.useInventoryItem('masteryTablet'), true);
 assert.equal(inventory.masteryTablet, 0, 'direct mastery reading consumes its last copy');

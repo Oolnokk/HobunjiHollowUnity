@@ -226,9 +226,10 @@ const loadedBuildingModels = []; // Captures which authored exterior was request
 game.AuthoredFurniture = { load: async key => { loadedBuildingModels.push(key); return null; } };
 game.HoneyfuzzleHouse = { tick() {}, syncVisual() {}, removeVisual() {} };
 run('docs/js/farm-production.js');
+let rejectStorageWrite = false; // Simulates failed storage persistence during seed-parent reservation.
 const deps = { // Same farm/production injection seam used by game.js.
   calendar, inventory, cropData, ITEM_DEFS: itemDefs, inventoryItems: [],
-  loadStorage: () => storage, saveStorage() {}, COLS: 30, ROWS: 30,
+  loadStorage: () => storage, saveStorage(next) { if (rejectStorageWrite) return false; Object.assign(storage, next); return true; }, COLS: 30, ROWS: 30,
   TileType: { TRENCH: 'trench' }, MAX_WATER: 3, scene: { add() {}, remove() {} }, worldObjects: new Map(),
   hasFarmPermission: () => true, getGrid: () => [], surfaceY: () => 0, markOutline() {}, debugLog() {},
   showToast() {}, saveFarmLayout: () => true, saveMemberWorldData() {}, buildInventoryGrid() {},
@@ -250,6 +251,14 @@ assert.equal(inventory.needlegrain, 1);
 const duplicate = game.FarmProduction.enqueueSeeds(maker.id, { source: 'bag', itemKey: 'needlegrain' }, { source: 'bag', itemKey: 'needlegrain' });
 assert.equal(duplicate.ok, false);
 assert.equal(inventory.needlegrain, 1);
+rejectStorageWrite = true;
+const rejectedCross = game.FarmProduction.enqueueSeeds(maker.id, { source: 'bag', itemKey: 'needlegrain' }, { source: 'storage', itemKey: 'needlegrain' });
+assert.equal(rejectedCross.ok, false, 'storage persistence failure refuses the crossbreed');
+assert.equal(inventory.needlegrain, 1, 'mixed-source rejection leaves the personal parent untouched');
+assert.equal(storage.needlegrain, 1, 'rejected storage write leaves the original shared parent untouched');
+assert.equal(maker.queue.length, 0, 'no offspring are queued after a rejected parent debit');
+assert.equal(maker.nextAt, null, 'rejected crossbreed does not start a timer');
+rejectStorageWrite = false;
 const crossing = game.FarmProduction.enqueueSeeds(maker.id, { source: 'bag', itemKey: 'needlegrain' }, { source: 'storage', itemKey: 'needlegrain' });
 assert.equal(crossing.ok, true);
 assert.ok(crossing.message.includes('Farming (native; cooking strength depends on quality)'), 'native seed extraction never claims its quality-scaled buff is fixed at +2');

@@ -25,6 +25,7 @@ for(const key of ['RuinWaterBasins','RuinMultifloorV50Style','RuinV50NativeFloor
 }
 let lightRefreshes=0,ignitions=0,fireArms=0; // Confirms activation is a state transition, not repeated every frame.
 const destinations=[];
+const destinationOptions=[]; // Inspect the real travel caller's grounded ownership contract.
 let location={x:24,z:12,y:0}; // Actor world position used by proximity and teleport tests.
 let currentScene=null; // The active generated ruin scene distinguishes live white checkpoints from disposed/foreign ones.
 globalThis.RuinMultifloorV50Style={chooseHubBrazierCell:(_hub,story)=>[10+story,10+story]};
@@ -35,7 +36,7 @@ globalThis.PersistentGroundFire={attachCampfireFlame:(_anchor,opts)=>{
   return {update(){},dispose(){}};
 }};
 globalThis.ProceduralFurniture={makePartMaterial:()=>new Material()};
-globalThis.DevRandomRuin={setPlayerWorldPoint:at=>{location={...at};destinations.push({...at});return true;},
+globalThis.DevRandomRuin={setPlayerWorldPoint:(at,options)=>{location={...at};destinations.push({...at});destinationOptions.push(options);return true;},
   getRuntimeContext:()=>({scene:currentScene})};
 globalThis.CloudForestFog={refreshLightingOverlay:()=>lightRefreshes++};
 globalThis.RuinInteractionAudio={igniteTorch:()=>ignitions++};
@@ -204,6 +205,8 @@ try{
     arc.selectedId='shaft:2';floorZero.onHoldEnd();
     assert.deepEqual(destinations.at(-1),{x:12.5,z:12.5,y:32},
       'held wheel travels to the exact upper-story grounded shaft brazier');
+    assert.equal(destinationOptions.at(-1).checkpointTravel,true,'checkpoint travel explicitly cancels the previous movement owner');
+    assert.equal(destinationOptions.at(-1).requireStorySupport,true,'shaft travel refuses a lower-story substitute');
     assert.equal(arc.commitCalls,2,'the held wheel commits through the ordinary selector release');
     location={x:10.5,z:10.5,y:0}; // Source proximity is independently revalidated before a destination is used.
     clock+=100;top.onHoldStart();clock+=360;fireHeldTimers();
@@ -321,4 +324,31 @@ try{
   for(const [key,value] of Object.entries(old)){
     if(value===undefined)delete globalThis[key];else globalThis[key]=value;
   }
+}
+
+{
+
+  // Execute the real position setter with stacked platforms and a stale supported jump.
+  const fs=require('node:fs'), vm=require('node:vm');
+  const src=fs.readFileSync('docs/js/dev-random-ruin-interior-map.js','utf8');
+  const start=src.indexOf('  function setPlayerWorldPoint('), end=src.indexOf('  function setMechanismTarget(',start);
+  assert(start>=0&&end>start);
+  const actor={x:1,y:2,vx:4,vy:5,_freeJump:{phase:'supported',feetY:16},physicalFeetY:16};
+  const state={supportY:16,supportId:'floor2',falling:{},lastAcceptedPx:null};
+  let upperAvailable=true, resets=0, presentationY=null;
+  const context={deps:{player:actor,TILE:64},ruin:state,DS:{sampleSupport(_x,_z,o){
+    return [upperAvailable?32:null,16].filter(y=>y!==null&&y>=o.minY&&y<=o.maxY).map(y=>({id:'floor'+y,y}))[0]||null;
+  }},shaftAt:()=>null,window:{PlayerJump:{reset(){resets++;actor._freeJump=null;actor.physicalFeetY=null;}}},
+  syncRuinPresentationHeight:y=>{presentationY=y;}};
+  const move=vm.runInNewContext(src.slice(start,end)+';setPlayerWorldPoint',context);
+  assert.equal(move({x:4,z:5,y:32},{grounded:true,checkpointTravel:true,requireStorySupport:true}),true);
+  assert.equal(resets,1);assert.equal(actor._freeJump,null);
+  assert.equal(state.supportY,32);assert.equal(state.supportId,'floor32');assert.equal(actor.physicalFeetY,32);assert.equal(presentationY,32);
+  upperAvailable=false;actor._freeJump={phase:'supported',feetY:32};
+  assert.equal(move({x:4,z:5,y:32},{grounded:true,checkpointTravel:true,requireStorySupport:true}),false);
+  assert.equal(resets,1,'rejected travel never alters the current motion owner');
+  assert.equal(state.supportY,32,'a lower platform is never substituted');
+  move({x:4,z:5,y:16},{grounded:false});
+  assert.equal(resets,1,'ordinary rope flight placement must not cancel the jump owner');
+
 }
