@@ -150,7 +150,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
-    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">70%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="70"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan marker is the shoulder reference; yellow is the closest neutral haft point. Saved with this animation.</div></div>
+    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">70%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="70"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan is the live skinned shoulder; yellow is the fixed material point on the haft. They coincide during live preview. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
@@ -2423,15 +2423,22 @@ function applyPoseToRig(pose) {
   // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
   // authoring remains uncorrected so dragging does not bake avoidance into the pose.
   if (currentActionId === 'heavy_idle' && previewT <= .00001 && anim.poses.neutral.shoulderRested && !anim.headRelative && !handCalibrationPresentationActive && !rotationPreview.captureActive) {
-    // The marker remains visible while authoring the raw pose, even when the gizmo disables correction.
-    if(SharedAttackPose.resolveShoulderHaftPivot(toolHolder,toolPlaneMesh,avatarModel,anim.poses.neutral.shoulderPivotPercent,currentToolKey,shoulderPivotScratch)){
-      shoulderPivotDot.position.copy(shoulderPivotScratch.pivot);
-      shoulderReferenceDot.position.copy(shoulderPivotScratch.reference);
-      toolHolder.parent.localToWorld(shoulderPivotDot.position);rig.worldToLocal(shoulderPivotDot.position);
-      toolHolder.parent.localToWorld(shoulderReferenceDot.position);rig.worldToLocal(shoulderReferenceDot.position);
+    const neutral=anim.poses.neutral; // The live attachment and both markers share the same material point.
+    let pin=null;
+    if(gizmoMode==='off'){
+      SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,neutral,Math.sign(toolBase.position.x),currentToolKey,-rig.rotation.y*neckPreviewStrength);
+      pin=SharedAttackPose.shoulderRestAttachmentFor(toolHolder);
+    }else if(SharedAttackPose.resolveShoulderRestAttachment(toolHolder,toolPlaneMesh,avatarModel,neutral.shoulderPivotPercent,currentToolKey,shoulderPivotScratch,neutral)){
+      pin={point:shoulderPivotScratch.pinPoint,reference:shoulderPivotScratch.reference};
+    }
+    if(pin){
+      // In raw gizmo mode the gap is intentional; in live preview the two
+      // independently transformed points must coincide, even during head turn.
+      toolHolder.localToWorld(shoulderPivotDot.position.copy(pin.point));
+      toolHolder.parent.localToWorld(shoulderReferenceDot.position.copy(pin.reference));
+      rig.worldToLocal(shoulderPivotDot.position);rig.worldToLocal(shoulderReferenceDot.position);
       shoulderPivotDot.visible=shoulderReferenceDot.visible=true;
     }
-    if(gizmoMode==='off')SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x),currentToolKey,-rig.rotation.y*neckPreviewStrength);
   }
 }
 
