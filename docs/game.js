@@ -22749,9 +22749,8 @@
         }
         if (activeAction === 'consume_food_item') {
           const held = getActiveInventoryItem();
-          const result = window.CookingSystem.eat(held?.key); // Compatibility dispatch uses the same food consumption owner.
-          showToast(result.message, result.ok !== false);
-          refreshActionBar();
+          // Stale legacy action IDs may only dispatch through the same held-action owner and locks.
+          if (held && ITEM_DEFS[held.key]?.isCookedFood) window.HobunjiDrunkGameplayBridge?.consumeHeldItemImmediate?.();
           return;
         }
         if (activeAction === 'play_instrument') {
@@ -29981,7 +29980,6 @@
             if (flaskActions.length) return flaskActions;
             const consumeAction = window.HobunjiDrunkGameplayBridge?.getHeldItemAction?.();
             if (consumeAction) return [consumeAction];
-            if (heldItem && ITEM_DEFS[heldItem.key]?.isCookedFood) return [{ icon: '🍲', label: `Eat ${ITEM_DEFS[heldItem.key].label}`, action: 'consume_food_item', style: 'primary', allowed: (inventory[heldItem.key] || 0) > 0 }];
             if (heldItem && TOOL_ITEM_DEFS[heldItem.key]?.slots?.includes('instrument')) return [{ icon: '🎵', label: 'Play', action: 'play_instrument', style: 'primary', allowed: !!window.MusicMinigame?.getEquippedInstrument?.() }]; // Playing requires the Instrument gear slot (bag copies must be transferred first).
           }
           return [];
@@ -30149,7 +30147,6 @@
         if (flaskActions.length) flaskActions.slice().reverse().forEach(action => btns.unshift(action));
         const consumeAction = window.HobunjiDrunkGameplayBridge?.getHeldItemAction?.();
         if (!flaskActions.length && consumeAction) btns.unshift(consumeAction);
-        else if (heldItem && ITEM_DEFS[heldItem.key]?.isCookedFood) btns.unshift({ icon: '🍲', label: `Eat ${ITEM_DEFS[heldItem.key].label}`, action: 'consume_food_item', style: 'primary', allowed: (inventory[heldItem.key] || 0) > 0 });
         else if (heldItem && TOOL_ITEM_DEFS[heldItem.key]?.slots?.includes('instrument')) btns.unshift({ icon: '🎵', label: 'Play', action: 'play_instrument', style: 'primary', allowed: !!window.MusicMinigame?.getEquippedInstrument?.() });
         else if (heldItem && heldItem.key === 'campfireKitFurniture') btns.unshift({ icon: '🔥', label: 'Set Up Campfire', action: 'place_campfire_kit', style: 'primary', allowed: !!window.WildernessCampfire?.supportsArea?.(currentArea) && (inventory[heldItem.key] || 0) > 0 });
 

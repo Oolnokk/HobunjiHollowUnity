@@ -592,6 +592,14 @@
       const cookingYieldRank = window.PerkSystem?.rank?.('cooking', 'increaseCookingYield') || 0; // Used by the Cooking perk tree; one purchased rank grants the authored extra-serving chance.
       const cookingYieldChance = Math.min(0.45, Math.max(0, cookingYieldRank) * 0.25 + (window.FestivalSystem?.fortuneBonus?.('cookingFortune') || 0)); // Central yield tuning: rank 1 = 25%, and bonus ranks cannot push this starter perk above its authored cap.
       const servings = 1 + (((deps.random || Math.random)() < cookingYieldChance) ? 1 : 0); // Extra yield never consumes another ingredient because this roll happens once per completed cooking action.
+      const before = Number(deps.inventory[key]) || 0; // Authoritative output count before spending ingredients.
+      const admitted = Math.min(servings, Math.max(0, window.InventoryStacks.MAX_TOTAL - before)); // Only servings that fit can be recorded or announced.
+      if (!admitted) {
+        cookTimer = null;
+        deps.showToast('That cooked-food stack is full.', false);
+        render();
+        return;
+      }
       const saved = [];
       selections.forEach(({ selected }) => {
         const saveChance = window.SkillSystem?.craftIngredientSaveChance?.() || 0; // Used for Cooking's independent per-ingredient save roll.
@@ -611,9 +619,8 @@
         festivalIngredientQuality:contestIngredients, // Source quality, slot effects and rarity snapshots all survive cooked-food saves.
         festivalContestScore:window.FestivalPotluckContest?.scoreIngredients?.(contestIngredients,deps.ITEM_DEFS), // Judge the same frozen ingredient factors later shown in the festival inspector.
       });
-      const before = deps.inventory[key] || 0; // Count only servings actually admitted to the inventory.
-      deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, before + servings);
-      recordItemQuality(key, stars, deps.inventory[key] - before); // Both servings share the same completed dish quality/effects because the perk increases batch yield, not recipe resolution.
+      deps.inventory[key] = before + admitted;
+      recordItemQuality(key, stars, admitted); // Both servings share the same completed dish quality/effects because the perk increases batch yield, not recipe resolution.
       window.SkillSystem?.award?.('cooking', window.SkillSystem?.XP_GAINS?.cook || 8, recipe.name);
       window.HobunjiActivityEvents?.emit('meal_cooked', { itemKey: key, recipe: recipe.name });
       if (selectedRecipe()?.id === recipe.id && !activeFavoriteId &&
@@ -624,7 +631,7 @@
       deps.buildInventoryGrid();
       deps.refreshActionBar();
       deps.saveMemberWorldData();
-      deps.showToast(`🍲 ${window.SkillSystem?.starRatingText?.(stars) || '★'.repeat(stars)} ${label}${servings > 1 ? ' · ×2 yield' : ''}${saved.length ? ` · saved ${saved.join(', ')}` : ''}`, true);
+      deps.showToast(`🍲 ${window.SkillSystem?.starRatingText?.(stars) || '★'.repeat(stars)} ${label}${admitted > 1 ? ' · ×2 yield' : ''}${saved.length ? ` · saved ${saved.join(', ')}` : ''}`, true);
       render();
     }, 1800);
   }

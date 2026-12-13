@@ -39,10 +39,9 @@ assert.match(game, /getHeldItemAction\?\.\(\);\s*if \(!flaskActions\.length && c
   'a held consumable occupies item action slot 1');
 assert.match(game, /if \(item && item\.seedFor\)[\s\S]{0,500}?const plantAct\s*=\s*'plant_' \+ cropName;[\s\S]{0,500}?btns\.push\(/,
   'every selected seedFor entry routes through the generic numbered plant action');
-assert.match(game, /isCookedFood[\s\S]{0,300}?action: 'consume_food_item'/,
-  'generated cooked meals expose a numbered Eat action');
-assert.match(game, /activeAction === 'consume_food_item'[\s\S]{0,300}?CookingSystem\.eat\(/,
-  'generated cooked meals consume through CookingSystem from normal action dispatch');
+assert.doesNotMatch(game, /action: 'consume_food_item'/, 'cooked meals never expose an independent immediate action that bypasses the shared held action');
+assert.match(game, /activeAction === 'consume_food_item'[\s\S]{0,500}?HobunjiDrunkGameplayBridge\?\.consumeHeldItemImmediate\?\.\(/,
+  'stale cooked-food action IDs still respect the shared held-consumption owner');
 const itemButtonClassifier = actionPromptUi.match(/const isItemButton = b =>([\s\S]*?);/)?.[0]; // Executes the shipped action packing policy.
 assert(itemButtonClassifier);
 const classifyItem = vm.runInNewContext(`(() => { ${itemButtonClassifier} return isItemButton; })()`); // Uses the actual predicate to cover contextual harvest versus held item actions.

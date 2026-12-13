@@ -364,6 +364,18 @@ assert.deepEqual(Array.from(generatedDish.definition.ingredientKeys), [generated
 assert(!noodleSystem.listIngredientDefinitions('noodleBase').some(entry => entry.key === generatedDish.key), 'the actually cooked dish cannot become another noodle base');
 assert.match(noodleDetail.innerHTML, /data-cook-now disabled/, 'the spent saved combination cannot be cooked again');
 
+// A full cooked-output stack must not spend its ingredients or award a phantom serving.
+noodleInventory.needlegrainFlour = 2;
+noodleInventory.nelkEggs = 1;
+noodleInventory[generatedNoodle.key] = noodleContext.window.InventoryStacks.MAX_TOTAL;
+assert(noodleSystem.loadFavorite(noodleSystem.favoriteRecipes.find(entry => entry.recipeId === 'basicNoodles').id));
+noodleSystem.openAtHearth();
+noodleCookClick();
+assert.equal(typeof pendingNoodleBatch, 'function');
+pendingNoodleBatch();
+assert.equal(noodleInventory.needlegrainFlour, 2, 'a full output stack preserves flour');
+assert.equal(noodleInventory.nelkEggs, 1, 'a full output stack preserves eggs');
+assert.equal(noodleInventory[generatedNoodle.key], noodleContext.window.InventoryStacks.MAX_TOTAL);
 console.log('skill and hearth cooking tests passed');
 
   // Regression: raw ingredients, processing and meals share effects, stock and a monotonic clock.
