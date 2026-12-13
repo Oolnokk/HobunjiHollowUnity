@@ -228,7 +228,8 @@
       && !attack.actor._downed && !attack.actor.prone
       && (!attack.context.metadata?.mounted || window.Mounts?.rideState === 'mounted')
       && !!deps && (!attack.area || deps.getCurrentArea?.() === attack.area)
-      && (!deps.currentWeaponKey || deps.currentWeaponKey() === attack.context.weaponKey);
+      && (!deps.currentWeaponKey || deps.currentWeaponKey() === attack.context.weaponKey)
+      && (attack.context.metadata?.comboChoiceSignature == null || ((window.Combat?.loadout?.getComboManeuvers?.(attack.context.weaponKey) || []).join('|') === attack.context.metadata.comboChoiceSignature && !window.Combat?.loadout?.isMounted?.()));
   }
 
   function replayTarget(attack, target, deps, ratio) {
@@ -308,6 +309,7 @@
       playerAttackTiming: true,
       windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
+        ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}), // Echo belongs to the same paid maneuver's hit-or-miss receipt.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
           yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), source: 'Hyped second strike',
         }) },

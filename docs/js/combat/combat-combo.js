@@ -180,6 +180,7 @@
       const maneuver = catalog?.get(selections[comboStep]);
       const customized = !!maneuver && !maneuver.isDefault;
       const impacts = customized ? maneuver.impacts : STANDARD_IMPACTS; // Ordinary combos still execute exactly one authored impact.
+      const attackOutcome = impacts.length > 1 ? window.ResourceSystem?.createAttackOutcome?.(deps.player) : null; // A multi-impact maneuver is one committed attack for whiff conditions.
       const slotHits = new Set(); // Union of admitted impacts within this one combo slot.
       let slotSpecials = 0, slotVegetation = 0, slotMasteryGranted = false; // One slot-wide reward and notification.
       let slotTempo = null; // Freeze the funded attack tempo across the committed maneuver.
@@ -218,6 +219,7 @@
       // same as the source demo's "the same multiplier slows attack
       // cooldown" rule.
       function cancelSlot() {
+        if (attackOutcome) window.ResourceSystem?.finishAttackOutcome?.(attackOutcome, !attackOutcome.contact);
         busyAction = null; comboIndex = 0; impactParity = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99;
       }
       function validSlot() {
@@ -260,7 +262,7 @@
         lungePx: baseLungePx,
         comboStep: comboStep + 1,
         comboFinisher: isFinisher,
-        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length, comboEffectScale: impact.effect, comboFootingScale: maneuver?.footingScale ?? 1, comboCircular: circular} : {}) },
+        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length, comboEffectScale: impact.effect, comboFootingScale: maneuver?.footingScale ?? 1, comboCircular: circular, comboChoiceSignature: choiceSignature} : {}) },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: baseAfflictions };
       // Multi-hit damage uses fractional Health units (the resource owner already rounds to tenths).
       // Independent whole-number rounding could otherwise manufacture or erase damage on weak weapons.
@@ -432,11 +434,13 @@
           if (customChain && !validSlot()) { cancelSlot(); return; }
           busyAction = null;
           if (!finalImpact) { runImpact(impactIndex + 1); return; }
+          if (attackOutcome) window.ResourceSystem?.finishAttackOutcome?.(attackOutcome);
           if (customChain) { lastTapAt = now(); if (isFinisher) impactParity = 0; }
         },
         onCancel: cancelSlot, // A stagger/cancel cannot preserve earned setup hits.
         data: {
           comboId: id, comboStep, sfxPitch,
+          ...(attackOutcome ? {attackOutcome} : {}), // Shared ResourceSystem outcome is owned by this slot, not by the individual staged action.
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
             lungePx: customized && !lungeAccepted ? 0 : lungePx,

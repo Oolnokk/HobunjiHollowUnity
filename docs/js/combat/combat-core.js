@@ -987,7 +987,9 @@
       if (action.onStrike) {
         const actor = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Actual owner of the committed melee strike.
         const track = (action.data?.meleeThreat || (action.data?.isBandit && !action.data?.flasker && !action.data?.lichCast && !action.data?.deferredAttackOutcome)) && window.ResourceSystem?.resolveTrackedStrike; // A launch or summon is not an already-resolved melee strike.
-        if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
+        const outcome = action.data?.attackOutcome; // Multi-impact owners publish a single outcome when their whole commitment finishes.
+        if (outcome && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(outcome, () => action.onStrike(action));
+        else if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
         else action.onStrike(action);
       }
     } finally {

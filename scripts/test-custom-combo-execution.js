@@ -21,11 +21,17 @@ const assert=require('node:assert/strict');
         weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),
         triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
         beginCombatLunge(d,t,s,g){lunges.push({d,t,g});return true;},
-        damageCreature(t,d,x,y,k,o){if(reject)return false;hits.push({d,k,o});t.health-=d;return true;},
+        damageCreature(t,d,x,y,k,o){if(reject)return false;if(activeOutcome)activeOutcome.contact=true;hits.push({d,k,o});t.health-=d;return true;},
         awardWeaponMasteryXp(){xp.push(1);},playWeaponHitSfx(){},showToast(){}
       }
     };
-    w.ResourceSystem={spendStamina(p,c){payments.push(c);},getExhaustionSpeed:()=>1};
+    const outcomes=[]; // One committed maneuver records one contact/miss result, never an interior strike's miss.
+    let activeOutcome=null;
+    w.ResourceSystem={spendStamina(p,c){payments.push(c);},getExhaustionSpeed:()=>1,
+      createAttackOutcome:actor=>({actor,contact:false,finished:false}),
+      withAttackOutcome(outcome,callback){activeOutcome=outcome;try{return callback();}finally{activeOutcome=null;}},
+      finishAttackOutcome(outcome,cancelled){if(outcome.finished)return;outcome.finished=true;if(!cancelled)outcomes.push(!outcome.contact);}
+    };
     w.CombatProgression={getEffects:()=>({afflictions:{bleedingHealth:2},stats:{}})};
     const events=[]; // Capture published effect budgets and Flourish receipts.
     w.CombatAttackEvents={prepare:input=>({...input,modifiers:{damage:1,affliction:1,footingDamage:1,knockback:1,lunge:1}}),scaleAfflictions:(map,mul)=>Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v*mul])),hit:(ctx,patch)=>events.push({...ctx,...patch,metadata:{...ctx.metadata,...patch.metadata}})};
@@ -33,11 +39,11 @@ const assert=require('node:assert/strict');
     for(const p of ['combo-maneuvers.js','attack-pose-templates.js','combat-combo.js'])load('docs/js/combat/'+p,w,clock);
     function resolve(){
       const a=pending.shift();assert(!!a,'missing staged action');
-      time+=a.windupS*1000;a.onStrike(a);
+      time+=a.windupS*1000;if(a.data?.attackOutcome)w.ResourceSystem.withAttackOutcome(a.data.attackOutcome,()=>a.onStrike(a));else a.onStrike(a);
       if(!a.cancelled){a.phase='done';a.onComplete(a);}
       return a;
     }
-    return {w,pending,visuals,hits,lunges,payments,xp,events,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;}};
+    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;}};
   }
   let x=fixture();
   x.abilities.swingCombo.onTap();assert(x.pending.length===1,'first stage begins');
@@ -65,6 +71,12 @@ const assert=require('node:assert/strict');
   x=fixture();x.setReject(true);x.abilities.swingCombo.onTap();x.resolve();x.resolve();assert(x.xp.length===0,'rejected damage never grants mastery');
   x.setReject(false);x.abilities.swingCombo.onTap();x.resolve();x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.resolve();
   assert(x.hits.every(h=>!h.o.specialComboFinisher),'rejected opener does not seed qualification');
+  x=fixture();x.abilities.swingCombo.onTap();x.resolve();
+  assert(x.outcomes.length===0,'no premature whiff/contact publication');
+  x.setHittable(false);x.resolve();
+  assert(x.outcomes.length===1&&x.outcomes[0]===false,'a late miss cannot overwrite a connected opener');
+  x=fixture();x.setHittable(false);x.abilities.swingCombo.onTap();x.resolve();x.resolve();
+  assert(x.outcomes.length===1&&x.outcomes[0]===true,'only an entirely missed maneuver counts as a whiff');
   x=fixture(false);x.abilities.swingCombo.onTap();
   assert(Math.abs(x.pending[0].windupS-.332)<1e-9,'legacy default impact time remains unchanged');
   x.resolve();assert(x.hits.length===1&&x.pending.length===0,'legacy default single strike');

@@ -459,9 +459,9 @@
   function decorateLoadout() {
     const pane = document.getElementById('combatLoadoutPane'); // Used for visible learned-count guidance and empty-slot clarity.
     if (!pane || (window.CombatLoadoutUI?.getSubtab?.() || 'weapon') !== 'weapon') return; // Weapon technique guidance is irrelevant on companion and instrument tabs.
-    const all = allTechniques(); // Used to calculate visible learned/total progression.
-    const status = pane.querySelector('[data-technique-status-slot]'); // Placeholder the Abilities page renders under its slot grid; absent on other pages.
+    const status = pane.querySelector('[data-technique-status-slot]'); // Absent on other pages; avoid registry/catalog enumeration there.
     if (!status) return;
+    const all = allTechniques(); // Used to calculate visible learned/total progression.
     // The observer watches the pane subtree, and .textContent = is itself a
     // childList change even when the string is unchanged -- so writing this
     // unconditionally kept re-triggering the observer, and thus this whole
@@ -475,6 +475,11 @@
   patchLoadout(); patchCaptains(window.BanditCamps); patchBounties(window.BountyBoard);
   futureGlobal('HobunjiDrunkGameplayBridge', patchHeldActions);
   hookItemInit('CookingSystem'); hookItemInit('FarmCrates'); hookItemInit('EquipmentPanel');
+  document.addEventListener('change', e => {
+    if (e.target?.id === 'settingDevMode' && !e.target.checked && devComboUnlock) {
+      setDevComboUnlock(false); // Revoke even if Dev Mode is switched off and immediately back on without a combat/UI query.
+    }
+  });
   document.addEventListener('hobunjiPlayerReady', e => loadUnlocks(e.detail));
   if (window.__hobunjiPlayerProfile) loadUnlocks(window.__hobunjiPlayerProfile);
   document.addEventListener('DOMContentLoaded', () => {
