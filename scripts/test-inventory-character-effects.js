@@ -28,8 +28,8 @@ assert.match(gearLayoutSource, /const VERSION = 2;/, 'Gear layout module exposes
 // the owned gear collection is the wide middle panel, and the existing right info panel narrows to 12/17 of its old width.
 assert.match(
   gearLayoutSource,
-  /slotPair\.append\(toolSlots, clothingSlots\);[\s\S]*?summary\.replaceChildren\(slotPair, toolStats, outfitStats\);/,
-  'tool and clothing slots share one side-by-side container above the stacked effect sections',
+  /slotPair\.append\(toolSlots, clothingSlots\);[\s\S]*?summary\.querySelector\('\.gear-flask-loadout'\);[\s\S]*?summary\.replaceChildren\(slotPair,\s*\.\.\.\(flaskLoadout\s*\?\s*\[flaskLoadout\]\s*:\s*\[\]\),\s*toolStats,\s*outfitStats\);/,
+  'tool and clothing slots share one side-by-side container above optional Flask Loadout and stacked effect sections',
 );
 assert.match(
   gearLayoutSource,
