@@ -185,17 +185,17 @@ console.log('farmhouse bed shared Sleep passage regression passed');
 // Generic Interact (controller A) bypasses the action-slot bridge and calls
 // the actual furniture callback. Exercise that production callback too.
 const gameSource = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
-const bedStart = gameSource.indexOf("if (o.key === 'basicBed' || o.key === 'doubleBed' || o.key === 'bedroll')");
-const bedEnd = gameSource.indexOf('const def = DECORATIVE_FURNITURE_DEFS[o.key];', bedStart);
+const bedStart = gameSource.indexOf('function makePlacedBedInteractable(');
+const bedEnd = gameSource.indexOf('function getInteriorInteractableAt(', bedStart);
 assert.ok(bedStart >= 0 && bedEnd > bedStart);
-const bedCallback = vm.runInNewContext('(function(o) {' + gameSource.slice(bedStart, bedEnd) + '})', {
+const bedCallback = vm.runInNewContext('(' + gameSource.slice(bedStart, bedEnd).trim() + ')', {
   window: { HobunjiSleepPassageActionBridge: bridge, FarmAnimals: { isHarvesting: () => false }, Mounts: { rideState: 'none' } },
   sitInteraction: false, dialogueOpen: false,
 });
 for (const key of ['basicBed', 'doubleBed', 'bedroll']) {
   passageOpen = false;
   opened = [];
-  const result = bedCallback({ key }).onAction('obj_interact');
+  const result = bedCallback({ key }, 'interior').onAction('obj_interact');
   assert.equal(result.ok, true);
   assert.deepEqual(opened, ['sleep'], key + ' generic Interact opens the duration selector');
   assert.equal(contexts.at(-1)?.bed?.key, key, 'the bed interactable passes its own descriptor (not whatever the provider says)');
