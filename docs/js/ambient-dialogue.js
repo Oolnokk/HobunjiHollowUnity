@@ -1092,8 +1092,9 @@
     const player = state.deps.getPlayerPosition?.();
     window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
     window.JailSystem?.scan?.(now, area, player); // Shared custody enforcement runs at the existing 5 Hz cadence.
-    if (window.GuardSystem?.scan?.(now, area, walkers, player)) return;
+    const guardBusy = window.GuardSystem?.scan?.(now, area, walkers, player);
     if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return;
+    if (guardBusy) return;
     if (player) {
       for (const walker of walkers) {
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
@@ -1178,6 +1179,8 @@
       mode: 'chathead',
       durationMs: state.settings.durationMs,
       tone: response.accepted ? 'accept' : 'refuse',
+      vocabulary: response.vocabulary,
+      vocabularyProtectedNames: response.vocabularyProtectedNames,
       directedAtPlayer: true,
       faceWalker: walker,
       faceTarget: player || null,
