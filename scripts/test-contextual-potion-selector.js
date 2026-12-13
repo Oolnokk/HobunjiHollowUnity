@@ -332,99 +332,23 @@ selector.scrollEntries(-1);
 selector.releaseSelection();
 finishQuickPotion(stamina.itemKey);
 
-// Flask exact-key routing and post-release restoration remain intact.
+// Flask stacks remain owned but no longer appear in the quick-potion hierarchy.
 contextual = [];
-flasks = [venom];
-selector.openPotions();
-selector.scrollEntries(1);
-selector.scrollEntries(1);
-selector.releaseSelection();
-assert.strictEqual(heldItemKey, venom.itemKey, 'Flask selection must equip the exact Flask key');
-assert.strictEqual(debug().lastSelection.commitPath, 'quick-flask', 'Flasks must use native exact-key routing');
-assert.strictEqual(heldMode, 'item', 'First selection only readies the flask');
-assert.strictEqual(selector.openPotions(), false, 'Cannot replace a readied flask with a second quick gesture');
-finishQuickFlask();
-assert.strictEqual(activeCombatSlot, 'ranged', 'flask release must restore prior ranged slot');
-
-// Flask choices collapse by recipe, but the exact strongest key must still route
-// through the untouched legacy inventory list (where weaker copies remain).
+buffs = [];
 flasks = [venom, fireFlask, venomStrong, venomWeak];
 selector.openPotions();
-assert.deepStrictEqual(debug().flasks.map(entry => entry.itemKey), [venomStrong.itemKey, fireFlask.itemKey],
-  'Flask selection shows one strongest owned potency per recipe, preserving type order');
-assert.strictEqual(debug().flaskCandidates, 4, 'diagnostics retain the original weaker flask stack count');
-selector.scrollEntries(1); // Enter Flasks from the root's right side.
-assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'recall is independent of exact potency');
-assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'visible flask label uses actual strongest potency and quantity');
+assert.deepStrictEqual(debug().rootOrder, ['Cancel'], 'flasks no longer expose a quick-potion gateway');
+selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Cancel', 'the retired flask direction cannot select a throwable');
 selector.releaseSelection();
-assert.strictEqual(heldItemKey, venomStrong.itemKey, 'flask commit equips exact strongest owned potion stack');
-assert.strictEqual(debug().lastSelection.commitPath, 'quick-flask', 'strongest flask still uses exact-key authoritative selection');
-finishQuickFlask('flask-aim-cancel');
-assert.strictEqual(debug().lastRestore.restored, true);
-selector.openPotions();
-selector.scrollEntries(1);
-assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'canceling a throw retains the selected flask type');
-selector.scrollEntries(1); // Move past Venom to the other available flask recipe.
-assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'second type remains independently selectable');
-selector.releaseSelection();
-assert.strictEqual(heldItemKey, fireFlask.itemKey, 'other flask types still equip their exact item key');
-finishQuickFlask();
-assert.strictEqual(flasks.length, 4, 'filtering the wheel never removes weaker flasks from inventory');
-venomStrong.count = 0; // Simulates the last strongest flask being thrown while weaker copies are still owned.
-assert.deepStrictEqual(debug().flasks.map(entry => entry.itemKey), [venomWeak.itemKey, fireFlask.itemKey],
-  'when the strongest potency runs out, the next-highest owned flask becomes selectable');
-selector.openPotions();
-selector.scrollEntries(1);
-assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'last selected type wins over inventory order');
-selector.scrollEntries(-1);
-selector.releaseSelection();
-assert.strictEqual(heldItemKey, venomWeak.itemKey, 'fallback flask selects its exact remaining inventory stack');
-finishQuickFlask();
-selector.openPotions();
-selector.scrollEntries(1);
-assert.strictEqual(debug().active, 'Venom Flask · Potency 2 ×8', 'recall tracks the remaining potency');
-selector.close();
-flasks = [fireFlask];
-selector.openPotions();
-selector.scrollEntries(1);
-assert.strictEqual(debug().active, 'Cancel', 'missing remembered type falls back to Cancel');
-selector.releaseSelection();
-assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'Cancel does not erase recall');
-flasks = [fireFlask, venom, venomWeak, venomStrong];
-venomStrong.count = 2; // Restore the strongest potency with changed inventory ordering.
-selector.openPotions();
-selector.scrollEntries(1);
-assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'recall survives reordered inventory and restocking');
-selector.close();
-
-// Pointer entry must not re-hit-test the recalled category at the old gateway
-// coordinates, including small repeated touch movements. Deliberate movement
-// and scroll still allow the other flask to be selected.
-flasks = [venom, fireFlask, venomStrong];
-selector.openPotions();
-selector.movePointer(40, 0); // Root Flasks gateway; this x maps to Fire after unfolding.
-assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2');
-selector.movePointer(42, 2);
-assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'small touch jitter must not steal recall');
-selector.movePointer(48, 0);
-assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'deliberate movement can change selection');
-selector.close();
-selector.openPotions();
-selector.movePointer(40, 0);
-selector.scrollEntries(1);
-assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'scroll navigation overrides pointer recall');
-fireFlask.count = 0; // The visible stack becomes unavailable before confirmation.
-selector.releaseSelection();
-assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'a rejected flask selection cannot replace recall');
-assert.strictEqual(quickFlaskPending, null, 'unavailable flask must not be equipped');
-fireFlask.count = 1;
+assert.strictEqual(quickFlaskPending, null, 'quick potion selection never equips a flask');
+assert.strictEqual(heldMode, 'tool', 'retiring the flask gateway preserves the drawn weapon');
+assert.strictEqual(flasks.length, 4, 'retiring the gateway does not remove any inventory stacks');
 contextual = [healing];
 selector.openPotions();
 selector.scrollEntries(-1);
 selector.releaseSelection();
 finishQuickPotion(healing.itemKey);
-assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'drinking a potion cannot replace flask recall');
-
 
 // No-useful-medicine layouts retain centered/default Cancel and omit stale hierarchy labels.
 contextual = [];
