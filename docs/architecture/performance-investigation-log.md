@@ -1,5 +1,27 @@
 # Performance investigation log
 
+## 13 Dec 2026: fights with many enemies; the combo-maneuver/battle-tactics merge (#2729) is not a regression; sky dome left the aim raycast
+
+**Setup.** Headless, software GL, 360×240, Dev Testing Arena, alternating `bandit:grunt` and `omgurku:hunter` from the spawner, 25 s CPU profiles at 0, 6 and 16 live enemies. Build before #2729 (34f6253) and after (8d7b69d) ran side by side on the same machine.
+
+| enemies | before #2729 | after #2729 |
+|---|---|---|
+| 0 | 15.5 fps | 15.3 fps |
+| 6 | 12.5 fps | 13.2 fps |
+| 16 | 8.6 fps | 10.3 fps |
+
+**What grows with the enemy count (ms per frame, after #2729, 0 → 16 enemies):**
+- `renderWorldPasses` 5.4 → 14.4. The largest term; a bandit is 22–26 visible meshes (2 skinned), an Omgurku hunter 13 (6 skinned). Not new.
+- `updateHostiles` 0 → 6.2 (5.0 before #2729). `updateCreatureMesh` and `enemyWeaponStanceAwareToolMesh` dominate. The bandit combat AI itself stays small; its increase is the extra combo swings and their combat SFX, not a per-frame scan.
+- The reticle/ranged aim raycast (`ranged-camera-focus.js` `intersectSurfaceCandidates`, via `updateShoulderSurfReticleAim` → `playerAimSolution` while the ranged tool is active) 0 → 2.8, in both builds.
+- `syncRigToTool` (hand/weapon rigs) 0.8 → 3.4.
+
+**Fixed: the sky dome was raycast on every aim scan.** The dome is seven `SphereGeometry(r, 64, 36)` meshes (sky, three cloud shells, three depth masks; r 176–198). The camera is inside all of them, so three's bounding-sphere rejection never applies and each scan tested about 32k triangles for hits beyond the 40-unit `SURFACE_RAY_MAX_WORLD`, which can never be selected. `sky-dome.js` now marks the dome root `interactionAimIgnore`, which the aim walk already prunes. Measured through `HobunjiRangedCameraFocus.firstSurfacePoint(..., exact=true)`: a ray at open sky 4.0 → 0.65 ms; rays through each of 8 enemies about 5.3 → 2.8 ms on average. Covered by `scripts/test-sky-dome-aim-ignore.js`. The rescan throttle (60 ms) hides part of this on a 60 fps device; at the headless frame rate every frame rescans.
+
+**Ruled out:** the Omgurku hybrid rig. Its facing solve is cached per frame and camera, its gait discovery runs at 10 Hz, and its 104-vertex lower-body planes cost about a third of a bandit portrait plane in the aim raycast.
+
+**Leads not fixed:** the per-enemy draw count, and an unnamed 10,830-vertex arena mesh that is now the most expensive single object in an aim scan (about 1.4 ms when the ray crosses it).
+
 ## 13 Dec 2026: second player trace (build fbf1417): 10 → 17 fps; one more descendant `:has()`; in-place text writes
 
 **Result of the earlier fixes.** Same machine and save, 13 s trace. Overall 15.4 fps (200 commits). The steady 2–12 s window ran 16.9 fps, against 10–12 before. Per frame in that window:
