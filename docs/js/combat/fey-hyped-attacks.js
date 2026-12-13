@@ -253,6 +253,7 @@
       abilityId: attack.context.abilityId,
       tag: deps.currentWeaponDamageType?.() || 'sharp',
       heavy: !!attack.context.fullCharge || !!attack.context.comboFinisher,
+      deathMarkSetupReplay: !!attack.context.comboFinisher, // A repeated setup strike is still not an offensive held attack, and does not grant a second mark.
       afflictionBonuses: afflictions,
       footingDamageMultiplier: numeric(mods.footingDamage, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
       feyHypedReplay: true, // Never creates another Hyped credit, mastery payout or recursive attack.

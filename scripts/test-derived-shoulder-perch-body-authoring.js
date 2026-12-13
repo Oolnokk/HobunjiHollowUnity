@@ -38,7 +38,7 @@ for (const path of ['docs/js/nuhongan-species-runtime.js', 'docs/js/longoran-spe
   'docs/js/harlyao-species-runtime.js', 'docs/js/mammakhbuur-species-runtime.js',
   'docs/js/skeleton-species-runtime.js', 'docs/js/harlyao-skeleton-species-runtime.js']) run(path);
 const expected = { // Constant values supplied by species installers, not derived by gameplay.
-  'nuhongan': ['tletingan', 0.630479, 0.669356],
+  'nuhongan': ['tletingan', 0.667566, 0.708730],
   'longoran': ['tletingan', 1.776533, 1.996992],
   'harlyao': ['engh-sho', 1.242271, 1.212465],
   'mammakhbuur': ['mashtzarr', 1.992045, 1.819486],

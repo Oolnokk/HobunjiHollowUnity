@@ -180,6 +180,8 @@ api.restore({ blessing: { stat: 'goodwill', level: 3, expiresDay: year*336+calen
 assert.equal(api.blessingMultiplier('goodwill'),1.15,'older ancestor blessings still restore with their original meaning');
 api.restore({ blessing: { stat: 'speed', level: 'broken', expiresDay: Infinity } }); assert.equal(api.blessingMultiplier('speed'), 1);
 // Hachutukara has no activity UI. Ordinary Talk owns annual gifts; masks stay render copies.
+Object.assign(context.document,{documentElement:{dataset:{}},addEventListener(){}}); // Real pattern and weaving modules in the headless fixture.
+load(context,'pattern-authoring'); load(context,'clothing-weaving-system');
 civilDay=calendar.ordinal(1,22);hour=17;position={c:30,r:30};
 npcs[0].gifts={liked:['hueBlue','hueGreen','muted','dark','bright'],disliked:['hueRed'],hated:['hot']}; // Muted preferences must remain respected.
 const original={id:'friend',equippedCosmetics:['old_hood','robe'],appliedDyes:{MASK:'old',TORSO:'untouched'},appearance:{speciesId:'mao-ao',bodyColors:{__hobunjiWovenClothing:[{slot:'mask',weaving:{}},{slot:'torso',weaving:{}}]}}};
@@ -207,7 +209,52 @@ assert.deepEqual(costume(original).appliedDyes,dressed.appliedDyes,'repeatable p
 assert.equal(original.appliedDyes.MASK,'old','canonical wardrobe unchanged');
 assert.equal(dressed.appliedDyes.TORSO,'untouched');
 assert.equal(original.appearance.bodyColors.__hobunjiWovenClothing.length,2);
-assert.equal(dressed.appearance.bodyColors.__hobunjiWovenClothing.length,1,'old mask weaving removed only from render copy');
+assert.equal(dressed.appearance.bodyColors.__hobunjiWovenClothing.length,2,'old mask weaving replaced without removing torso weaving');
+const wornWeaving = avatar => avatar.appearance.bodyColors.__hobunjiWovenClothing.find(item=>item.slot==='mask').weaving; // Actual NPC rendering descriptor.
+const maskPattern = weaving => Object.values(weaving.layers)[0].pattern; // Exactly one patterned wooden layer.
+const authoredRoots = JSON.parse(fs.readFileSync('docs/config/patterns/pattern_winding_roots.json','utf8'));
+const wornPattern = maskPattern(wornWeaving(dressed));
+assert.equal(wornPattern.repoPatternId, authoredRoots.id);
+assert.equal(wornPattern.motifUrl, authoredRoots.motifPng);
+assert.equal(wornPattern.frameRandomBaseScale, authoredRoots.settings.frameScale);
+assert(wornPattern.frameScale >= authoredRoots.settings.frameScale * .4 - .0001 && wornPattern.frameScale <= authoredRoots.settings.frameScale + .0001);
+assert(wornPattern.frameRotationDeg >= 0 && wornPattern.frameRotationDeg <= 360);
+assert.equal(wornWeaving(dressed).crossDyePatterns,true);
+assert.deepEqual(wornWeaving(costume(original)),wornWeaving(dressed),'portrait refresh never rerolls framing');
+const frames = new Set(); // Distinct years must not reuse a single authored frame.
+for (let offset=0;offset<24;offset++) {
+  year=originalMaskYear+offset;
+  const pattern=maskPattern(wornWeaving(costume(original)));
+  frames.add(pattern.frameScale+':'+pattern.frameRotationDeg);
+}
+year=originalMaskYear;
+assert(frames.size>1,'festival framing varies across years');
+// Cold and warm repository caches must yield the same authored, portable snapshot.
+const coldWeaving = wornWeaving(costume(original));
+window.RepoPatternLibrary = {getCachedById:id=>id===authoredRoots.id?{...authoredRoots.settings,repoPatternId:id,motifUrl:'https://example.invalid/docs/'+authoredRoots.motifPng}:null};
+assert.deepEqual(wornWeaving(costume(original)),coldWeaving,'warming the catalog cannot change a worn mask or bake a host URL into it');
+delete window.RepoPatternLibrary;
+const {patternInkHexForLayer,resolvePatternHex} = window.ClothingWeavingSystem.__test; // Actual renderer ink routing.
+const testedMaskIds = new Set(); // Four consecutive character codes cover all four mask selections.
+for (let i=0;i<4;i++) {
+  const rec={id:'mask-probe-'+i,homeId:'elsewhere'};
+  npcs.push(rec);
+  try {
+    const avatar=costume({id:rec.id,equippedCosmetics:[],appearance:{bodyColors:{}}});
+    const maskId=avatar.equippedCosmetics.find(id=>id.startsWith('festivalmask_'));
+    assert(maskId,'visiting NPC receives a mask');
+    testedMaskIds.add(maskId);
+    const descriptor=avatar.appearance.bodyColors.__hobunjiWovenClothing.find(item=>item.slot==='mask');
+    const config=JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/masks/'+maskId+'.json','utf8'));
+    const [role]=Object.keys(descriptor.weaving.layers);
+    assert.equal(Object.keys(descriptor.weaving.layers).length,1);
+    assert.equal(config.palette.layers[role],'A','only authored varnished wood is patterned, including swapped Gar-wolf');
+    assert.equal(window.ClothingWeavingSystem.patternStackForLayer(descriptor.weaving,role)[0].repoPatternId,'winding_roots');
+    assert.equal(patternInkHexForLayer(descriptor.weaving,role,config.palette.layers[role],resolvePatternHex(descriptor.colorA),resolvePatternHex(descriptor.colorB),resolvePatternHex(descriptor.colorC)),resolvePatternHex(descriptor.colorB),'paint dye is the motif ink');
+    for (const otherRole of Object.keys(config.palette.layers).filter(key=>key!==role)) assert.equal(window.ClothingWeavingSystem.patternStackForLayer(descriptor.weaving,otherRole).length,0,'accent/eyes/paint stay unchanged');
+  } finally { npcs.pop(); }
+}
+assert.equal(testedMaskIds.size,4,'all four authored festival masks tested');
 const visiting={id:'farfriend',equippedCosmetics:['robe'],appearance:{speciesId:'mao-ao'}};
 const visitorCostume=costume(visiting); // Unseeded visitors receive vivid fallback dyes.
 assert(visitorCostume.equippedCosmetics.some(id=>id.startsWith('festivalmask_')),'visiting NPC wears a mask too');
@@ -225,14 +272,15 @@ window.EquipmentPanel={grantPackClothing:article=>{receivedMask=article;return {
 hour=15;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
 assert(allowedMaskWood.has(receivedMask.colorA.dyeId),'received physical gift uses medium-to-dark wood');
 assert.equal(window.DyeSystem.getById(receivedMask.colorB.dyeId).group,'cloth');
+assert.equal(maskPattern(receivedMask.weaving).repoPatternId,'winding_roots');
+assert.notDeepEqual(maskPattern(receivedMask.weaving),wornPattern,'gift rolls its own framing independently of the worn mask');
+assert.deepEqual(Object.keys(receivedMask.weaving.layers),[receivedMask.cosmeticId==='festivalmask_gar-wolf'?'trim':'base']);
 delete window.EquipmentPanel;
 assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
 const tradeDye = window.DyeSystem.getCatalog().find(dye=>{const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex}));return (dye.group || 'cloth') === 'cloth' && tags.length && tags.every(tag=>npcs[0].gifts.liked.includes(tag));}); // An actually liked color.
 let tradeItem={uid:'trade-mask',cosmeticId:'festivalmask_gar-wolf',slot:'mask',label:'Gar Wolf Festival Mask',colorA:window.DyeSystem.toClothingColor(window.ClothingDyeGroups.defaultFor('varnish')),colorB:window.DyeSystem.toClothingColor(tradeDye),colorC:window.DyeSystem.toClothingColor(tradeDye),weaving:{layers:{base:{pattern:{patternLabel:'Festival weave'}}}}};
 const oldGifting = window.NpcGifting; // Load the production reaction scoring, then restore existing fixture for later festival tests.
 delete window.NpcGifting; load(context,'npc-gifting');
-Object.assign(context.document,{documentElement:{dataset:{}},addEventListener(){}}); // Clothing's shared DOM hook registers once in the headless fixture.
-load(context,'clothing-weaving-system'); // Production NPC pattern descriptor adapter.
 window.EquipmentPanel={festivalMaskForTrade:()=>tradeItem,exchangeFestivalMask:(uid,article)=>{if(uid!==tradeItem?.uid)return false;tradeItem={...article,uid};return true;}};
 assert(api.socialOptionsFor(donor).some(option=>option.id==='trade-masks'));
 favors.friend=79;assert.equal(api.tradeMask(donor).ok,false,'requires at least two hearts');
@@ -242,6 +290,7 @@ assert.equal(api.tradeMask(donor).ok,false,'unliked colors rejected');
 tradeItem=likedCopy;const beforeTrade=costume(original);assert.equal(api.tradeMask(donor).ok,true);
 assert.equal(tradeItem.cosmeticId,beforeTrade.equippedCosmetics.find(id=>id.startsWith('festivalmask_')));
 assert.equal(tradeItem.colorA.dyeId,beforeTrade.appliedDyes.MASK);
+assert.deepEqual(tradeItem.weaving,wornWeaving(beforeTrade),'trading receives the exact visible generated frame');
 assert.equal(costume(original).appliedDyes.MASK,likedCopy.colorA.dyeId,'NPC now wears offered dye');
 api.restore(api.serialize());assert.equal(costume(original).appliedDyes.MASK,likedCopy.colorA.dyeId,'trade survives reload');
 assert.deepEqual(JSON.parse(JSON.stringify(costume(original).appearance.bodyColors.__hobunjiWovenClothing.find(item=>item.slot==='mask').weaving)),likedCopy.weaving,'woven pattern follows the exchanged mask after reload');
@@ -333,8 +382,22 @@ const beforeG=deltas.length;api.restore(api.serialize());civilDay++;time+=1000;a
 assert.equal(api.serialize().festivalFunPaid[gEvent],5);assert.equal(api.serialize().festivalFunPaid[hEvent],19.2);
 assert.equal(deltas.slice(beforeG).filter(d=>d.reason==='festival_fun_rollover').reduce((n,d)=>n+d.amount,0),5);
 civilDay=calendar.ordinal(1,22);hour=17;year++;position={c:30,r:30};
-inventory.festivalSweet=9998;assert.equal(api.greetHachutukara(donor),true,'free mask may still fit');
+inventory.festivalSweet=9998;
+assert.equal(api.greetHachutukara(donor),false,'missing physical grant cannot consume the annual mask claim through an ID-only fallback');
+assert.equal(api.claimed('mask'),false);
+let retryArticle; // Capture the exact physical reward on failed and successful grant attempts.
+window.EquipmentPanel={grantPackClothing:article=>{retryArticle=JSON.stringify(article);return null;}};
+assert.equal(api.greetHachutukara(donor),false,'rejected Pack insertion leaves the mask retryable');
+assert.equal(api.claimed('mask'),false);
+window.EquipmentPanel.grantPackClothing=article=>{
+  assert.equal(JSON.stringify(article),retryArticle,'retry does not reroll the gifted mask');
+  assert.equal(maskPattern(article.weaving).repoPatternId,'winding_roots');
+  return {...article,uid:'retry-gift-mask'};
+};
+assert.equal(api.greetHachutukara(donor),true,'free patterned mask may still fit');
+assert.equal(api.claimed('mask'),true);
 assert.equal(api.claimed('sweet:friend'),false,'full bag never consumes candy claim');
+delete window.EquipmentPanel;
 inventory.festivalSweet=0;assert.equal(api.greetHachutukara(donor),true);assert.equal(api.claimed('sweet:friend'),true);
 assert.equal(inventory.festivalSweet,3);assert.equal(api.greetHachutukara(donor),false);
 // Actual cooked-food engine, not the festival inventory stub.

@@ -183,7 +183,7 @@ const staleAxes = { x: .7125, y: .7125, z: .7125 };
 assert.equal(defaults.migrateLegacyLimbScalar('engh-sho', 'male', 'foot', 1.25, {x:1,y:1,z:1}), defaults.uploadedScaleRestoreValues['engh-sho::male'].footScale);
 assert.equal(defaults.migrateLegacyLimbScalar('engh-sho', 'male', 'foot', 1.4, {x:1,y:1,z:1}), 1.4);
 const intentionalAxes = { x: .8, y: .9, z: 1.1 };
-for (const [gender, old] of Object.entries({male:[.6258125,.6258125],female:[.64726875,.71724375]})) {
+for (const baseline of [{male:[.6258125,.6258125],female:[.64726875,.71724375]}, {male:[.531940625,.531940625],female:[.5501784375,.6096571875]}]) for (const [gender, old] of Object.entries(baseline)) {
   for (const [index, part] of ['hand','foot'].entries()) {
     const axes = defaults.partAxesFor('nuhongan', gender, part);
     assert.equal(defaults.migrateLegacyLimbScalar('nuhongan', gender, part, old[index], axes), defaults.uploadedScaleRestoreValues['nuhongan::'+gender][part+'Scale']);

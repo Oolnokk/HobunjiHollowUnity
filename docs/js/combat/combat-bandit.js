@@ -1663,7 +1663,8 @@
   }
   function payBanditAttack(c, def, tempoActionKind, ability) {
     const tempo = window.ResourceSystem?.attackTempoMultiplier?.(c, tempoActionKind) ?? 1; // Snapshot before expenditure; keep Fey's NPC sequence identity.
-    window.ResourceSystem?.spendStamina(c, def.attackStaminaCost * namedMasteryScale(def,ability,'staminaCostMul'), 'bandit attack', { actionKind: 'combatNpcMelee', abilityId: 'npcMelee', tempoActionKind });
+    const comboCostMul = tempoActionKind === 'combatCombo' ? (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5) : 1; // Only combo swings use the reduced base; quick/held attacks retain their existing cost.
+    window.ResourceSystem?.spendStamina(c, def.attackStaminaCost * comboCostMul * namedMasteryScale(def,ability,'staminaCostMul'), 'bandit attack', { actionKind: 'combatNpcMelee', abilityId: 'npcMelee', tempoActionKind });
     return tempo;
   }
 
@@ -2881,8 +2882,10 @@
     // hard-blocking on it first, matching how the player's own combo
     // (combat-combo.js) spends stamina unconditionally per step rather
     // than pre-checking it.
+    const comboOpeningCost = def.attackStaminaCost * (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5); // Used by the cheap combo gate; special openers still require their original budget.
+    const canStartSpecial = continuingCombo || c.stamina >= def.attackStaminaCost; // Preserve the existing mid-combo overspend exception, without making fresh specials cheaper.
     const readyToStrike = distToPlayer <= engageRangePx && !!slot && inSector && attackPermission && c.attackCooldownT <= 0
-      && (continuingCombo || c.stamina >= def.attackStaminaCost);
+      && (continuingCombo || c.stamina >= comboOpeningCost);
     if (!readyToStrike) {
       // One unified ring formula for the whole waiting state (slot-
       // holder-on-cooldown, stamina-short, or genuinely queued alike),
@@ -2956,11 +2959,11 @@
     const openingFresh = c._banditComboIndex === 0;
     let fired = false;
     let attackChoice = 'combo'; // Mobile AI diagnostics distinguish the actual selected ability, not simply whether a swing fired.
-    if (openingFresh && loadout.hold1 === 'chargedBreaker' && (c._banditHold1CdT || 0) <= 0 && deps.rnd() < (def.combatPerkModifiers?.chargeChance ?? BANDIT_HOLD1_CHANCE)) {
+    if (openingFresh && canStartSpecial && loadout.hold1 === 'chargedBreaker' && (c._banditHold1CdT || 0) <= 0 && deps.rnd() < (def.combatPerkModifiers?.chargeChance ?? BANDIT_HOLD1_CHANCE)) {
       fired = fireBanditChargedBreaker(c, def, targetPlayer);
       if (fired) attackChoice = 'charged-breaker';
     }
-    if (!fired) {
+    if (!fired && canStartSpecial) {
       const cond = banditQuickAttackConditions(c, targetPlayer, window.Combat?.quickAttackData?.TECHNIQUES?.[loadout.tap2]?.condKey || null);
       const chance = banditQuickAttackChance(c, loadout, cond); // Tier changes the decision only when THIS equipped technique's bonus can trigger.
       if (chance > 0 && deps.rnd() < chance) {

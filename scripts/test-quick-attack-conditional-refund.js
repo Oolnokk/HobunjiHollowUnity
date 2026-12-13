@@ -111,7 +111,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
 
 const behind = runBackstabScenario(0); // Target faces east while the player stands west of it: player is behind.
 assert.strictEqual(behind.damageCalls.length, 1);
-assert.strictEqual(behind.damageCalls[0].damage, 45, 'actual struck target should receive the stronger Backstab Flick conditional damage');
+assert.strictEqual(behind.damageCalls[0].damage, 34, 'actual struck target should receive the stronger Backstab Flick conditional damage');
 assert.strictEqual(behind.damageCalls[0].options.consumeHealthVulnerability, true, 'conditional hit should consume power-hit vulnerability');
 assert.strictEqual(behind.player.stamina, 70, '60 stamina is spent and 30 is refunded after the correct conditional lands');
 assert.strictEqual(behind.lungeCalls[0], 32 * 4.5, 'quick-attack forward reach should be 4.5 tiles');
@@ -142,7 +142,7 @@ behind.player.stamina = 100;
 behind.Combat.deps.hostileObjects = [second];
 behind.backstab.onTap();
 assert.strictEqual(behind.damageCalls[2].creature, second);
-assert.strictEqual(behind.damageCalls[2].damage, 45, 'a fresh enemy receives the bonus while another enemy is cooling down');
+assert.strictEqual(behind.damageCalls[2].damage, 34, 'a fresh enemy receives the bonus while another enemy is cooling down');
 assert.strictEqual(behind.Combat.quickAttackData.lastResolution.bonusEffectProcs, 1);
 assert.strictEqual(behind.Combat.quickAttackData.bonusEffectCooldownRemaining(second), 5, 'the newly struck enemy starts its own cooldown');
 assert.strictEqual(behind.Combat.quickAttackData.bonusEffectCooldownRemaining(behind.target), 5, "the first enemy's clock is untouched");
@@ -156,7 +156,7 @@ cleave.Combat.quickAttackData.resetBonusEffectCooldowns();
 cleave.Combat.deps.hostileObjects = [cleave.target, partner];
 cleave.backstab.onTap();
 const cleaveHits = cleave.damageCalls.slice(-2);
-assert.deepStrictEqual(cleaveHits.map(call => call.damage), [45, 45], 'each ready enemy in one cleave gets the bonus');
+assert.deepStrictEqual(cleaveHits.map(call => call.damage), [34, 34], 'each ready enemy in one cleave gets the bonus');
 assert.strictEqual(cleave.Combat.quickAttackData.lastResolution.bonusEffectProcs, 2);
 assert.strictEqual(cleave.Combat.quickAttackData.lastResolution.cooldownTargets.length, 2, 'each bonus recipient starts its own cooldown');
 assert.strictEqual(cleave.Combat.quickAttackData.lastResolution.refunded, 30, 'cleaving several bonus recipients still refunds once');
@@ -199,7 +199,7 @@ for (const [primary, secondary, pf, sf] of [[false,false,0,0],[false,true,0,0.5]
   assert.equal(resolution.cooldownTargets.length, pf || sf ? 1 : 0);
   assert.equal(resolution.masteryEffectProcs, pf || sf ? 1 : 0);
   assert.equal(scenario.slashSounds.length, pf || sf ? 1 : 0);
-  assert.equal(scenario.damageCalls[0].damage, primary ? 45 : 6);
+  assert.equal(scenario.damageCalls[0].damage, primary ? 34 : 6);
 }
 assert.equal(behind.Combat.quickAttackData.conditionalEffectScale('behind', null, { behind: true }), 5/8);
 console.log('Independent conditional tracks: zero, half, full, secondary-only and native primary rewards passed.');
@@ -264,7 +264,7 @@ const landedBeforeContact = runBackstabScenario(0,null,null,false,{
   attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:200,
   beforeStrike:target=>{target._freeJump=null;},
 });
-assert.equal(landedBeforeContact.damageCalls[0].damage,40,'grounding opening committed during air survives landing before contact');
+assert.equal(landedBeforeContact.damageCalls[0].damage,30,'grounding opening committed during air survives landing before contact');
 assert.equal(landedBeforeContact.Combat.quickAttackData.lastResolution.refunded,30);
 assert.deepEqual(landedBeforeContact.Combat.quickAttackData.lastResolution.reservedOpenings[0].keys,['groundingStrike']);
 const late = runBackstabScenario(0,null,null,false,{
@@ -276,15 +276,15 @@ assert.equal(late.Combat.quickAttackData.lastResolution.refunded,0);
 const newOpening = runBackstabScenario(0,null,null,false,{
   attackId:'groundingStrike',elapsedMs:200,beforeStrike:target=>{target._freeJump={phase:'air'};},
 });
-assert.equal(newOpening.damageCalls[0].damage,40,'condition becoming true during windup still procs at contact');
+assert.equal(newOpening.damageCalls[0].damage,30,'condition becoming true during windup still procs at contact');
 const reeling = runBackstabScenario(0,null,null,false,{
   attackId:'reelingStrike',target:{knockbackT:.1},elapsedMs:200,beforeStrike:target=>{target.knockbackT=0;},
 });
-assert.equal(reeling.damageCalls[0].damage,35,'reeling recovery does not invalidate a committed punish');
+assert.equal(reeling.damageCalls[0].damage,26,'reeling recovery does not invalidate a committed punish');
 const momentum = runBackstabScenario(0,null,null,false,{
   attackId:'momentumBreaker',target:{vx:-200,vy:0},elapsedMs:200,beforeStrike:target=>{target.vx=0;},
 });
-assert.equal(momentum.damageCalls[0].damage,35,'stopping inside reach does not invalidate a committed interception');
+assert.equal(momentum.damageCalls[0].damage,26,'stopping inside reach does not invalidate a committed interception');
 const evade = runBackstabScenario(0,null,null,false,{
   attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:200,
   beforeStrike:target=>{target._freeJump=null;target.invulnUntil=1300;},

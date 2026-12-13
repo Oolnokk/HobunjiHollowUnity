@@ -242,8 +242,9 @@
   // existing ones itself, which is what lets stacks climb past 1. Any other
   // heavy attack (Charged Breaker) is the one that pops accumulated stacks.
   function resolveHeavyMultiplier(entity, isMarkGrantingHit) {
+    if (isMarkGrantingHit) return 1; // Setup strikes must neither consume marks nor borrow an active held-attack empowerment.
     const stacks = entity._deathMarkStacks || 0;
-    if (stacks > 0 && !isMarkGrantingHit) {
+    if (stacks > 0) {
       const mul = multiplierForStacksConsumed(stacks);
       clearMarks(entity);
       entity._deathMarkEmpowerMul = mul;
@@ -256,7 +257,7 @@
 
   const originalApplyDamage = RS.applyDamage.bind(RS); // Captures whatever applyDamage chain already exists (e.g. combat-corroded-health.js's wrap) so this layers on top of it rather than replacing it.
   RS.applyDamage = function applyDamageWithDeathMark(entity, amount, opts = {}) {
-    if (opts?.heavy && entity && amount > 0) {
+    if (opts?.heavy && entity && amount > 0 && !opts.deathMarkSetupReplay) {
       amount = amount * resolveHeavyMultiplier(entity, !!opts.appliesDeathMark);
     }
     const result = originalApplyDamage(entity, amount, opts);
