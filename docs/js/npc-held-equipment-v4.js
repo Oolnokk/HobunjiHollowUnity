@@ -165,10 +165,19 @@
     const rec = ensureBodyYawWrapper(state);
     if (!rec) return false;
     rec.yawDeg = state.walker?._cinematicPose === 'sit' ? 0 : Number(yawDeg) || 0; // A resting weapon stance cannot turn the seated body/feet away from its chair.
-    rec.wrapper.rotation.y = rad(rec.yawDeg);
+    setWrapperYaw(rec, rad(rec.yawDeg));
     state.walker._heldBodyYawRad = rec.wrapper.rotation.y; // Facing clamps consume the final stance yaw, not only the walker root.
-    rec.wrapper.updateWorldMatrix?.(true, true);
     return true;
+  }
+
+  // Refreshes the upper-body subtree's world matrices only when the stance yaw actually changes (it was every
+  // frame: ~70% of setHolderPose). An unchanged yaw leaves nothing new to propagate that the readers miss:
+  // setHolderPose and rig.placeHandWorld refresh their own parent chains, and the main render pass
+  // recomputes every scene matrix, as it does for unarmed NPCs, which never had this refresh.
+  function setWrapperYaw(rec, yawRad) {
+    if (rec.wrapper.rotation.y === yawRad) return;
+    rec.wrapper.rotation.y = yawRad;
+    rec.wrapper.updateWorldMatrix?.(true, true);
   }
 
   function clearBodyYaw(state) {
@@ -176,8 +185,7 @@
     if (!rec) return;
     rec.yawDeg = 0;
     state.walker._heldBodyYawRad = 0;
-    rec.wrapper.rotation.y = 0;
-    rec.wrapper.updateWorldMatrix?.(true, true);
+    setWrapperYaw(rec, 0);
   }
 
   function poseQuaternion(pose, foldBodyYaw = false) {

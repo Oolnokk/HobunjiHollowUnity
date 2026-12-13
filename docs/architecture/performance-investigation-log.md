@@ -14,7 +14,7 @@
 
 **Result (25 s profiles, about 205 frames each, average of two):** `setHolderPose` 118 → 83 ms; the player's `scaleToolWorldPointAroundPlayerCentroid` 27 → 10 ms; all `transformPosePoint` 35 → 14 ms; `shoulderOrbitFrame` 30 → 3 ms; `heightMetrics` 28 → 2 ms. About 0.25 ms per frame here: small, because only two NPCs are armed. fps is unchanged within noise (7.6–8.0 both).
 
-**Next candidate, not changed:** about 70% of what is left in `setHolderPose` is `applyBodyYaw` calling `wrapper.updateWorldMatrix(true, true)`, which refreshes the NPC's whole upper-body subtree every frame even when the stance yaw is unchanged. The hand rig under that wrapper may rely on the refresh, so skipping it needs a check of those readers first.
+**Follow-up (same day): the stance body-yaw refresh now runs only when the yaw changes.** About 70% of what was left in `setHolderPose` was `applyBodyYaw` calling `wrapper.updateWorldMatrix(true, true)` every frame, refreshing the NPC's whole upper-body subtree even with an unchanged stance yaw. The readers do not need it: `setHolderPose` and `rig.placeHandWorld` refresh their own parent chains before reading, and the main render pass recomputes every scene matrix (as it always has for unarmed NPCs, which never had this refresh). `applyBodyYaw` and `clearBodyYaw` now go through `setWrapperYaw`, which refreshes once when the yaw changes (`scripts/test-npc-held-equipment.js` counts the refreshes, and fails on the old code). Town, two 25 s profiles each: `applyBodyYaw` 55 → 6 ms, `setHolderPose` 85 → 43 ms. Screenshots next to Spearhead in both builds show the same spear and hand placement.
 
 ## 13 Dec 2026: bandit weapon pose (`updateBanditToolMesh`) 1.06 → 0.65 ms per frame at 16 bandits
 

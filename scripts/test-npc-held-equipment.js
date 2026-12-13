@@ -276,6 +276,29 @@ function makeRuntimeWalker(id, name) {
   assert.equal(new Set(scalerCalls.caches).size, 2, 'one cache per character, reused across frames');
   assert.ok(scalerCalls.height <= 2 && scalerCalls.axes <= 2, `needsPoseMap inputs are memoised per character (height ${scalerCalls.height}, axes ${scalerCalls.axes})`);
 
+  // The stance body-yaw wrapper refreshes its whole upper-body subtree only when the yaw changes.
+  const yawWrapper = mountedTorso.parent;
+  assert.equal(yawWrapper.userData.npcHeldStanceBodyYaw, true);
+  let subtreeRefreshes = 0;
+  const baseUpdate = yawWrapper.updateWorldMatrix;
+  yawWrapper.updateWorldMatrix = function (parents, children) { if (children) subtreeRefreshes++; return baseUpdate.call(this, parents, children); };
+  const heldYaw = yawWrapper.rotation.y;
+  assert.notEqual(heldYaw, 0, 'the watchman stance turns the upper body');
+  for (let i = 0; i < 3; i++) spearhead.update(1 / 60);
+  assert.equal(subtreeRefreshes, 0, 'an unchanged stance yaw does not re-walk the body subtree');
+  assert.equal(yawWrapper.rotation.y, heldYaw);
+  spearhead._cinematicPose = 'sit'; // Seated: the yaw drops to 0, which must propagate once.
+  spearhead.update(1 / 60);
+  assert.equal(yawWrapper.rotation.y, 0);
+  assert.equal(subtreeRefreshes, 1, 'a changed yaw refreshes the subtree once');
+  spearhead.update(1 / 60);
+  assert.equal(subtreeRefreshes, 1);
+  delete spearhead._cinematicPose;
+  spearhead.update(1 / 60);
+  assert.equal(yawWrapper.rotation.y, heldYaw);
+  assert.equal(subtreeRefreshes, 2);
+  yawWrapper.updateWorldMatrix = baseUpdate;
+
   spearhead.area = 'map_i_temple_basement_hunundi'; // Exercise the same real actor used in the office, including an already-created outdoor spear.
   spearhead.update(1/60);
   const indoor = runtimeWindow.NpcHeldEquipment.debugSnapshot('spearhead_unumanuk');
