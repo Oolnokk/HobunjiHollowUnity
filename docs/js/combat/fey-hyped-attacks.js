@@ -262,7 +262,7 @@
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
       if (window.EnchantmentSystem?.hasBase?.(id, attack.context.weaponKey)) {
         window.FeyIllusions?.apply?.(id, target, {
-          weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1),
+          weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1)*(attack.context.metadata?.comboEffectScale ?? 1),
         }); // Secondary illusion buildup and the 50% turning chance both scale by the echo's power.
       }
     }
@@ -270,11 +270,12 @@
     return true;
   }
 
-  function beginEcho(attack, firstAction, nativeStaged) {
+  function beginEcho(attack, firstAction, nativeStaged, continuation = null, cancelContinuation = null) {
     const combat = window.Combat, deps = combat?.deps;
     if (!attackValid(attack, deps)) {
       attacks.delete(attack.id);
       lastEcho = { id: attack.id, skipped: 'cancelled, weapon changed or area changed' };
+      cancelContinuation?.(firstAction);
       return;
     }
     const context = attack.context;
@@ -328,11 +329,13 @@
       onComplete: () => {
         replayingActors.delete(attack.actor);
         attacks.delete(attack.id);
+        continuation?.(firstAction); // A committed multi-impact combo may resume only after the echo releases its visual and movement.
       },
       onCancel: () => {
         replayingActors.delete(attack.actor);
         attacks.delete(attack.id);
         lastEcho = { id: attack.id, cancelled: true, abilityId: context.abilityId };
+        cancelContinuation?.(firstAction);
       },
     });
   }
@@ -358,9 +361,9 @@
       return nativeStaged.call(this, {
         ...opts,
         onComplete: staged => {
-          originalComplete?.(staged); // Existing combo/quick attack owner clears busy state before its follow-up begins.
+          if (!opts.deferCompletionThroughEcho) originalComplete?.(staged); // Existing single-impact abilities keep their established completion order.
           if (staged.cancelled) { attacks.delete(attack.id); return; }
-          beginEcho(attack, staged, nativeStaged);
+          beginEcho(attack, staged, nativeStaged, opts.deferCompletionThroughEcho ? originalComplete : null, opts.deferCompletionThroughEcho ? originalCancel : null);
         },
         onCancel: staged => {
           attack.cancelled = true;

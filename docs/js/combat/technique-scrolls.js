@@ -45,13 +45,14 @@
     return Number(weightedPick(Object.entries(SOURCE_WEIGHTS[tier]).map(([value, weight]) => ({ value: Number(value), weight })))) || 1;
   }
 
-  function ability(id) { return window.Combat?.abilities?.get?.(id) || null; }
+  function ability(id) { return window.Combat?.abilities?.get?.(id) || window.ComboManeuvers?.get(id) || null; }
   function isTechnique(value) {
     const def = typeof value === 'string' ? ability(value) : value; // Used to accept either an ability id or registry definition.
     return !!def && CATS.includes(def.category);
   }
   function isUnlocked(id) {
     const def = ability(id); // Used to leave non-scroll combat abilities such as combos unaffected.
+    if (window.ComboManeuvers?.isManual(id)) return unlocked.has(id); // Separate from ordinary technique categories.
     return !!def && (!isTechnique(def) || unlocked.has(id));
   }
   function categoryTechniques(category) {
@@ -68,6 +69,8 @@
   }
   function manualForAbility(abilityId) {
     const def = ability(abilityId); // Used to derive the manual label from the live combat ability registry.
+    const maneuver = window.ComboManeuvers?.isManual(abilityId) ? window.ComboManeuvers.get(abilityId) : null; // Combo manuals do not register dispatched attacks.
+    if (maneuver) return {key: manualKeyForAbility(abilityId), abilityId, icon:'📕', label:maneuver.label + ' Combo Manual', desc:'Read to permanently unlock this maneuver for every compatible melee weapon.'};
     if (!def || !isTechnique(def)) return null;
     return {
       key: manualKeyForAbility(abilityId), abilityId,
@@ -76,6 +79,11 @@
     };
   }
   function allManuals() { return allTechniques().map(def => manualForAbility(def.id)).filter(Boolean); }
+  function allComboManeuverManuals() { return (window.ComboManeuvers?.list() || []).filter(def => !def.isDefault).map(def => manualForAbility(def.id)); }
+  function rollComboManeuverManualKey({source, random = Math.random} = {}) {
+    const id = window.ComboManeuvers?.rollDiscovery(source, random, candidate => unlocked.has(candidate)); // Explicit source gate excludes shops and ordinary scrolls.
+    return id ? manualKeyForAbility(id) : null;
+  }
 
   function hasUnlearnedTechniqueForTier(scrollTier) {
     const weights = UNLOCK_WEIGHTS[Number(scrollTier)]; // Match the actual randomized scroll's eligible categories without rolling.
@@ -120,8 +128,12 @@
         ['tap2', 'hold1', 'hold2'].forEach(slot => {
           const savedId = slots?.[slot]; // Saved technique used to migrate disabled Jab slots.
           const id = savedId; // Previously learned Jab owners retain the restored technique.
-          if (typeof id === 'string' && isUnlocked(id)) kept[slot] = id;
+          if (typeof id === 'string' && !window.ComboManeuvers?.get(id) && isUnlocked(id)) kept[slot] = id;
         });
+        if (Array.isArray(slots?.comboManeuvers) && window.ComboManeuvers) {
+          const choices = window.ComboManeuvers.normalize(slots.comboManeuvers, id => unlocked.has(id)); // Keep learned, role-correct choices during migration.
+          if (choices.some((id, i) => id !== window.ComboManeuvers.defaults[i])) kept.comboManeuvers = choices;
+        }
         if (Object.keys(kept).length) clean[weapon] = kept;
       });
       const savedMounted = source[mountedKey]; // Keep unlocked mounted Quick Attacks during migration from older character saves.
@@ -129,7 +141,7 @@
         const mounted = {};
         for (const [weapon, slots] of Object.entries(savedMounted)) {
           const id = slots?.tap2;
-          if (typeof id === 'string' && isUnlocked(id)) mounted[weapon] = { tap2: id };
+          if (typeof id === 'string' && !window.ComboManeuvers?.get(id) && isUnlocked(id)) mounted[weapon] = { tap2: id };
         }
         clean[mountedKey] = mounted;
       }
@@ -145,8 +157,9 @@
     queueDecorate();
   }
   function unlockAbility(id, source = 'Technique Scroll') {
-    const def = ability(id); // Used to reject stale/non-slottable ids before they reach save data.
-    if (!def || !isTechnique(def) || unlocked.has(id)) return false;
+    const maneuver = window.ComboManeuvers?.isManual(id) ? window.ComboManeuvers.get(id) : null; // Share permanent character unlock storage.
+    const def = maneuver || ability(id);
+    if (!def || (!maneuver && !isTechnique(def)) || unlocked.has(id)) return false;
     unlocked.add(id); saveUnlocks();
     lastEvent = { type: 'unlock', id, label: def.label || id, source, at: Date.now() };
     window.__farmLog?.(`[techniques] Learned ${def.label || id} from ${source}.`, 'combat');
@@ -179,13 +192,13 @@
       const saved = serialize();
       const slots = mounted ? saved?.[combat.loadout.MOUNTED_STORAGE_KEY]?.[key] : saved?.[key];
       if (!Object.prototype.hasOwnProperty.call(slots || {}, slot)) return null;
-      return isUnlocked(id) ? id : null;
+      return !window.ComboManeuvers?.get(id) && isUnlocked(id) ? id : null;
     };
     combat.loadout.get = (mode = 'auto') => ({ ...getLoadout(mode), tap1: combat.loadout.getSlot('tap1', mode), tap2: combat.loadout.getSlot('tap2', mode), hold1: combat.loadout.getSlot('hold1', mode), hold2: combat.loadout.getSlot('hold2', mode) });
     combat.loadout.setSlot = (slot, id, mode = 'auto') => {
       const mounted = mode === 'mounted' || (mode === 'auto' && combat.loadout.isMounted?.()); // Keeps the current action routing distinct from an inspected loadout.
       if (mounted && slot !== 'tap2') return false;
-      if (slot !== 'tap1' && id && !isUnlocked(id)) return false;
+      if (slot !== 'tap1' && id && (window.ComboManeuvers?.get(id) || !isUnlocked(id))) return false;
       if (mounted) return setSlot(slot, id, mode); // Mounted tap2 writes only its own slot and does not seed default on-foot abilities.
       const key = combat.deps?.currentWeaponKey?.() || 'none'; // Used to preserve only choices that existed before this one explicit slot change.
       const beforeAll = rawLoadoutSerialize(); // Used as the clean explicit record before original setSlot potentially seeds legacy defaults.
@@ -211,7 +224,7 @@
       deps.ITEM_DEFS[scroll.key] = { ...old, icon: old.icon || scroll.icon, label: old.label || scroll.label, cat: 'scroll', sellPrice: Math.max(Number(old.sellPrice) || 0, [0, 90, 180, 300][tier]), tags: [...new Set([...(old.tags || []), 'Technique Scroll', 'Combat', 'Consumable'])], desc: old.desc || scroll.desc, techniqueScrollTier: tier };
       if (!deps.inventoryItems.some(entry => entry.key === scroll.key)) deps.inventoryItems.push({ key: scroll.key, icon: scroll.icon, label: scroll.label.toUpperCase(), max: 99 });
     });
-    allManuals().forEach(manual => {
+    [...allManuals(), ...allComboManeuverManuals()].forEach(manual => {
       const old = deps.ITEM_DEFS[manual.key] || {}; // Used to preserve authored art/economy overrides for this specific manual.
       deps.ITEM_DEFS[manual.key] = { ...old, icon: old.icon || manual.icon, label: old.label || manual.label, cat: 'scroll', sellPrice: Math.max(Number(old.sellPrice) || 0, 160), tags: [...new Set([...(old.tags || []), 'Combat Manual', 'Combat', 'Consumable'])], desc: old.desc || manual.desc, combatManualAbilityId: manual.abilityId };
       if (!deps.inventoryItems.some(entry => entry.key === manual.key)) deps.inventoryItems.push({ key: manual.key, icon: manual.icon, label: manual.label.toUpperCase(), max: 99 });
@@ -434,8 +447,10 @@
     // childList change even when the string is unchanged -- so writing this
     // unconditionally kept re-triggering the observer, and thus this whole
     // function, forever. Compare before writing.
-    const statusText = `${all.filter(def => unlocked.has(def.id)).length}/${all.length} slottable techniques learned · Technique Scrolls grant Motes of Prowess and may reveal new attacks.`;
+    const comboManuals = window.ComboManeuvers?.list().filter(def => !def.isDefault) || []; // Manual-only progression is independent of ordinary slottable techniques.
+    const statusText = `${all.filter(def => unlocked.has(def.id)).length}/${all.length} techniques learned · ${comboManuals.filter(def => unlocked.has(def.id)).length}/${comboManuals.length} combo maneuvers learned.`;
     if (status.textContent !== statusText) status.textContent = statusText;
+
   }
 
   patchLoadout(); patchCaptains(window.BanditCamps); patchBounties(window.BountyBoard);
@@ -451,11 +466,11 @@
 
   window.TechniqueScrolls = {
     SCROLLS, SOURCE_WEIGHTS, UNLOCK_WEIGHTS, isUnlocked, hasUnlearnedTechniqueForTier, unlockAbility, rollScrollTier, rollTechniqueUnlock, grantScroll, consumeScroll, consumeTechniqueScroll: consumeScroll,
-    manualKeyForAbility, manualForAbility, allManuals, ensureManualItemDef, rollManualKey, consumeManual,
+    manualKeyForAbility, manualForAbility, allManuals, allComboManeuverManuals, ensureManualItemDef, rollManualKey, rollComboManeuverManualKey, consumeManual,
     getUnlockedTechniqueIds: () => [...unlocked].sort(),
     getDebug() {
       const all = allTechniques(); // Used to expose learned/locked state and scroll inventory through existing mobile debug inspection.
-      return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: allManuals().map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
+      return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: [...allManuals(), ...allComboManeuverManuals()].map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
     },
     devGrantScroll(tier) { return window.Combat?.deps?.isDevMode?.() ? !!grantScroll(tier, 'Dev debug') : false; },
   };

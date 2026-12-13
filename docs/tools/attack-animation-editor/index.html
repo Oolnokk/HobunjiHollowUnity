@@ -186,6 +186,17 @@ canvas{display:block;width:100%;height:100%}
       <span class="pill" id="phasePill">phase: —</span>
     </div>
 
+    <details class="advancedDetails">
+      <summary>Custom combo sequence preview</summary>
+      <div class="compactGrid">
+        <div class="field"><label for="comboPreviewForm">Weapon animation form</label><select id="comboPreviewForm"><option value="sweep">Sweeping</option><option value="thrust">Thrusting</option></select></div>
+        <div class="field"><label for="comboPreviewOpener">Opener</label><select id="comboPreviewOpener"></select></div>
+        <div class="field"><label for="comboPreviewFollowUp">Follow-up</label><select id="comboPreviewFollowUp"></select></div>
+        <div class="field"><label for="comboPreviewFinisher">Finisher</label><select id="comboPreviewFinisher"></select></div>
+      </div>
+      <button id="comboPreviewPlay" type="button" class="secondary">▶ Play complete combo</button>
+      <div class="help" id="comboPreviewStatus" aria-live="polite">Preview at base attack speed; selects authored impacts without moving the avatar through the world.</div>
+    </details>
     <div class="timeline" id="timeline" style="margin-top:9px">
       <div class="timelineSeg" id="segWindup">windup</div>
       <div class="timelineSeg" id="segStrike">strike</div>
@@ -365,6 +376,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/combat/shared-attack-pose.js?v=20261213h217769d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
+<script src="../../js/combat/combo-maneuvers.js?v=20261213combo4"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
@@ -2487,6 +2499,14 @@ const ACTION_DEFS = [
   { id: 'poke_step', group: 'Melee attacks', label: 'Step Thrust', statsPath: ['combo','pokeCombo',1], templateId: 'pickshovel_swing', practical: true },
   { id: 'poke_long', group: 'Melee attacks', label: 'Long Lunge', statsPath: ['combo','pokeCombo',2], templateId: 'pickshovel_swing', practical: true, usePower: true },
 
+  // Every maneuver exposes both delivery forms and every physical impact for inspection.
+  ...(window.ComboManeuvers?.list() || []).filter(def => !def.isDefault).flatMap(def =>
+    def.forms.flatMap(form => def.impacts.map((impact, impactIndex) => ({
+      id: def.id + '_' + form + '_' + impactIndex, group: 'Custom combo maneuvers',
+      label: def.label + ' — ' + (form === 'sweep' ? 'Sweep' : 'Thrust') + (def.impacts.length > 1 ? ' · hit ' + (impactIndex + 1) : ''),
+      comboManeuverId: def.id, comboForm: form, comboImpactIndex: impactIndex,
+      mirror: impactIndex % 2 === 1, practical: true,
+    })))),
   ...Object.entries(window.AttackPoseTemplates?.QUICK_ATTACKS || {}).flatMap(([id, visual]) => [false, true].map(alternate => ({
     id: visual.editorId + (alternate ? '_alt' : ''), group: 'Quick / held attacks',
     label: visual.label + (alternate ? ' (Variant)' : ''), quickTechniqueId: id,
@@ -2528,6 +2548,12 @@ function currentAction() {
   return ACTION_DEFS.find(action => action.id === currentActionId) || ACTION_DEFS[0];
 }
 function actionStatsEntry(action = currentAction()) {
+  if (action.comboManeuverId) {
+    const catalog = window.ComboManeuvers, def = catalog?.get(action.comboManeuverId);
+    const family = action.comboForm === 'sweep' ? 'swingCombo' : 'pokeCombo';
+    const base = attackValuesConfig?.combo?.[family]?.[catalog.roles.indexOf(def.role)];
+    return base ? catalog.impactStep(base, def, action.comboImpactIndex) : null; // Derived preview, never writes a different maneuver into the default combo.
+  }
   return action.statsPath ? getAtPath(attackValuesConfig, action.statsPath) : null;
 }
 
@@ -2568,6 +2594,10 @@ function cloneAnimationTemplate(source = {}) {
   };
 }
 function templateForAction(action) {
+  if (action.comboManeuverId) {
+    const poses = window.ComboManeuvers?.poseFor(action.comboManeuverId, action.comboForm);
+    return poses ? cloneAnimationTemplate({...poses, sequence:'attack',windupFrac:.6,strikeFrac:.8}) : null;
+  }
   if (action.quickTechniqueId) {
     const templates = window.AttackPoseTemplates;
     const poses = templates?.poseFor(action.quickTemplateId);
@@ -2609,7 +2639,7 @@ function setMirroredPreview(mirrored) {
   if (toolPlaneMesh) toolPlaneMesh.scale.x = toolMirrored ? -1 : 1;
 }
 function actionUsesMeleeSpacing(action) {
-  return action?.group === 'Melee attacks'
+  return action?.group === 'Melee attacks' || !!action?.comboManeuverId
     || String(action?.id || '').startsWith('quick_')
     || action?.id === 'charged_breaker'
     || action?.id === 'flurry';
@@ -2671,7 +2701,7 @@ function runtimeSwingTiming(windupS, strikeS, returnS = 0, holdS = 0) {
 
 function applyRuntimeTimingForAction(action, entry) {
   let timing = null;
-  if (action.statsPath?.[0] === 'combo') {
+  if (action.statsPath?.[0] === 'combo' || action.comboManeuverId) {
     timing = runtimeSwingTiming(entry?.windupS, entry?.strikeS, entry?.returnS, entry?.holdS);
   } else if (action.id.startsWith('quick_')) {
     const quick = attackValuesConfig?.quickAttacks || {};
@@ -2705,8 +2735,9 @@ function applyRuntimeTimingForAction(action, entry) {
   syncTimingControlsFromAnim();
 }
 
-function applySelectedAction({ play = true } = {}) {
-  const action = currentAction();
+function applySelectedAction({ play = true, mirrorOverride = null, sequencePreview = false } = {}) {
+  const selected = currentAction(); // Sequence previews may mirror a different side than an individual action's authoring default.
+  const action = mirrorOverride == null ? selected : {...selected,mirror:mirrorOverride};
   const entry = actionStatsEntry(action);
   const source = prepareTemplateForAction(action, entry);
   if (source) {
@@ -2724,7 +2755,7 @@ function applySelectedAction({ play = true } = {}) {
     : 'Gameplay attack: animation and practical effect below are both scoped to this selected action.';
   renderStatFields();
   updateHitboxWedge();
-  selectEditPhase(editPhase);
+  selectEditPhase(editPhase, {focus:!sequencePreview});
   refreshJsonView();
   logDebug(`Action selected: ${action.label}`);
 }
@@ -2741,6 +2772,7 @@ function populateActionSelect() {
   ).join('');
   select.value = currentActionId;
   select.addEventListener('change', () => {
+    stopComboSequencePreview(); // An explicit action selection returns to independent authoring.
     currentActionId = select.value;
     applySelectedAction();
   });
@@ -2792,12 +2824,14 @@ function renderStatFields() {
     $('practicalActionHelp').textContent = 'Animation is editable, but practical values are owned elsewhere.';
     return;
   }
-  $('practicalActionHelp').textContent = `Editing practical effect for ${action.label}. Animation timing/poses stay in the Animate section above.`;
+  $('practicalActionHelp').textContent = action.comboManeuverId
+    ? 'Derived values from the combo catalog; inspect individual impacts here. Edit catalog multipliers in combo-maneuvers.js.'
+    : `Editing practical effect for ${action.label}. Animation timing/poses stay in the Animate section above.`;
   const fields = numericLeafFields(entry);
   container.innerHTML = fields.map(f => `
     <div class="field"><label>${f.label}</label>
       <div class="fieldRow">
-        <input type="number" step="any" class="statInput" data-path="${f.path.join('.')}" value="${getAtPath(entry, f.path)}">
+        <input type="number" step="any" class="statInput" data-path="${f.path.join('.')}" value="${getAtPath(entry, f.path)}" ${action.comboManeuverId ? 'disabled' : ''}>
       </div>
     </div>`).join('') || '<div class="help">No practical numeric fields are exposed for this action.</div>';
   container.querySelectorAll('.statInput').forEach(inp => inp.addEventListener('input', () => {
@@ -2828,7 +2862,7 @@ function updateHitboxWedge() {
   if (action.practical === false || !$('showHitbox').checked) return;
   const entry = actionStatsEntry(action);
   if (!entry) return;
-  const rangeTiles = effectiveRangeTiles(entry);
+  const rangeTiles = effectiveRangeTiles(entry) * (action.comboManeuverId ? Number(attackValuesConfig?.combo?.RANGE_SCALE ?? 0.6) : 1);
   const halfConeRad = THREE.MathUtils.degToRad(effectiveHalfConeDeg(entry));
   const radius = rangeTiles * MODEL_W;
   const segments = 20;
@@ -2882,7 +2916,64 @@ $('statsClearOverrideBtn').addEventListener('click', () => {
 });
 refreshOverrideStatus();
 
+// Sequence playback reuses the existing editor render loop and authored action picker.
+let comboSequencePreview = null; // Active plan, cursor, and per-impact end boundary; absent during ordinary authoring.
+const COMBO_PREVIEW_SELECTS = ['comboPreviewOpener','comboPreviewFollowUp','comboPreviewFinisher']; // Maps role order to the three preview selectors.
+function buildComboPreviewPlan(catalog, form, choices) {
+  if(!catalog || !['sweep','thrust'].includes(form)) return [];
+  const resolved = catalog.normalize(choices,()=>true); // Editor authoring has access to all lessons without touching a save.
+  const custom = resolved.some((id,i)=>id!==catalog.defaults[i]);
+  const defaults = form==='sweep'?['swing_forehand','swing_backhand','swing_cleave']:['poke_short','poke_step','poke_long'];
+  let parity=0; // Match the runtime's physical-impact handedness rather than merely alternating taps.
+  return resolved.flatMap((id,slot)=>{
+    const def=catalog.get(id);
+    return def.impacts.map((impact,index)=>{
+      const mirrored=custom&&(form==='sweep'||def.impacts.length>1)?parity%2===1:form==='sweep'&&slot===1;
+      parity++;
+      return {id:def.isDefault?defaults[slot]:id+'_'+form+'_'+index,mirror:mirrored,slot,index,count:def.impacts.length,interior:index<def.impacts.length-1,label:def.label};
+    });
+  });
+}
+function stopComboSequencePreview(message='Sequence stopped. Individual action authoring is active.') {
+  if(!comboSequencePreview)return;
+  comboSequencePreview=null;
+  $('comboPreviewPlay').textContent='▶ Play complete combo';
+  $('comboPreviewStatus').textContent=message;
+}
+function showComboSequenceImpact() {
+  const seq=comboSequencePreview; // Read once: applying an action updates editor controls but not the plan.
+  if(!seq)return false;
+  const impact=seq.plan[seq.cursor];
+  if(!impact || !ACTION_DEFS.some(a=>a.id===impact.id)){stopComboSequencePreview('Sequence complete.');return false;}
+  currentActionId=impact.id; $('actionSelect').value=currentActionId;
+  applySelectedAction({play:true,mirrorOverride:impact.mirror,sequencePreview:true});
+  previewT=0; playing=true; $('scrub').value=0; $('playPauseBtn').textContent='⏸ Pause';
+  seq.endT=impact.interior?anim.strikeFrac:1; // Internal hits advance at the physical strike endpoint, without cosmetic recovery.
+  $('comboPreviewStatus').textContent='Slot '+(impact.slot+1)+' · '+impact.label+' · hit '+(impact.index+1)+'/'+impact.count+' · '+(seq.cursor+1)+'/'+seq.plan.length+' impacts';
+  return true;
+}
+function populateComboPreview() {
+  const catalog=window.ComboManeuvers;
+  if(!catalog){$('comboPreviewPlay').disabled=true;return;}
+  catalog.roles.forEach((role,index)=>{
+    const select=$(COMBO_PREVIEW_SELECTS[index]); // Every option is catalog-owned and constrained to its role.
+    for(const def of catalog.list(role)){const option=document.createElement('option');option.value=def.id;option.textContent=def.label;select.appendChild(option);}
+    select.value=catalog.defaults[index];
+    select.addEventListener('change',()=>stopComboSequencePreview());
+  });
+  $('comboPreviewForm').addEventListener('change',()=>stopComboSequencePreview());
+  $('comboPreviewPlay').addEventListener('click',()=>{
+    if(comboSequencePreview){stopComboSequencePreview();playing=false;$('playPauseBtn').textContent='▶ Play';return;}
+    if(!attackValuesConfig){$('comboPreviewStatus').textContent='Attack values are not loaded yet.';return;}
+    const plan=buildComboPreviewPlan(catalog,$('comboPreviewForm').value,COMBO_PREVIEW_SELECTS.map(id=>$(id).value));
+    if(!plan.length)return;
+    comboSequencePreview={plan,cursor:0,endT:1};
+    $('comboPreviewPlay').textContent='■ Stop combo';
+    showComboSequenceImpact();
+  });
+}
 populateActionSelect();
+populateComboPreview();
 loadAttackValues().then(() => {
   applySelectedAction();
 });
@@ -2923,6 +3014,7 @@ function phasePreviewT(phase) {
   return phase === 'neutral' ? 0 : phase === 'windup' ? anim.windupFrac : anim.strikeFrac;
 }
 function focusPreviewOnPhase(phase) {
+  stopComboSequencePreview(); // Keyframe editing always exits sequence playback.
   playing = false;
   previewT = phasePreviewT(phase);
   $('scrub').value = previewT;
@@ -3053,8 +3145,9 @@ $('playPauseBtn').onclick = () => {
   if (playing && gizmoMode !== 'off') setGizmoMode('off'); // A moving preview is never simultaneously an edit gizmo target.
   $('playPauseBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
 };
-$('resetPreviewBtn').onclick = () => { previewT = 0; };
+$('resetPreviewBtn').onclick = () => { if(comboSequencePreview){comboSequencePreview.cursor=0;showComboSequenceImpact();}else previewT=0; };
 $('scrub').addEventListener('input', () => {
+  stopComboSequencePreview(); // Scrubbing selects one physical attack, not a cross-action timeline.
   previewT = Number($('scrub').value);
   playing = false;
   if (gizmoMode !== 'off') setGizmoMode('off'); // Scrubbing an in-between frame is inspection, not key-pose editing.
@@ -3574,7 +3667,11 @@ function animate() {
   updateRotationPreview(dt, now); // Independent of the attack timeline, including paused inspection.
   if (playing) {
     previewT += dt / Math.max(0.05, anim.durationS);
-    if (previewT > 1) previewT -= Math.floor(previewT);
+    if(comboSequencePreview && previewT >= comboSequencePreview.endT){
+      // Bound work to one impact transition per rendered frame; never replay a burst after a hidden-tab stall.
+      comboSequencePreview.cursor++;
+      if(!showComboSequenceImpact()){previewT=1;playing=false;$('playPauseBtn').textContent='▶ Play';}
+    }else if(previewT>1)previewT-=Math.floor(previewT);
     $('scrub').value = previewT;
   }
   const { pose, phase } = poseAt(previewT);
