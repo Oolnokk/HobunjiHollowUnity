@@ -1,37 +1,42 @@
 // Public indecency: one equipped-article rule, witnessed reactions and a world-member sentence.
 (() => {
   'use strict';
-  const WATCHHOUSE = 'map_i_watchhouse', CAPTAIN = 'spearhead_unumanuk';
-  const CELL = Object.freeze({ col: 7, row: 4, gateCol: 7, gateRow: 6 }); // Authored west cell, clear of its existing bedroll.
-  const HOURS = 24, RADIUS = 4, REACTION_COOLDOWN = 15000;
+  const CAPTAIN = 'spearhead_unumanuk';
+  const RADIUS = 4, REACTION_COOLDOWN = 15000;
   const LINES = Object.freeze([
     'Dear Breath, <playerName> put something on! A shirt, a hat, anything!',
     'Good Breath! Have you forgotten every piece of clothing you own?',
     'A headband would do! Please, anything at all!',
     'Have some decency! Go and find something to wear.'
   ]);
-  let deps, sentence = null, pending = null, entering = false, generation = 0, last = null, nextReactionAt = 0; // Global speech spacing uses the existing ambient scan cadence.
+  let deps, last = null, nextReactionAt = 0; // Reaction cooldown is independent of pursuit and custody.
   const reactions = new Map(); // NPC -> last utterance; bounded by the authored roster.
   let poses = new WeakMap(); // Only reacting avatars have an active free-hand pose.
   function init(injected) {
     deps = injected;
     const registry = (window.HobunjiFreeHandPose ||= { providers: new Map() });
     registry.providers.set('public-indecency', coverEyes);
+    window.GuardSystem.registerOffence('public-indecency', {
+      eligible: (area, p) => publicArea(area) && !!p && isUnclothed(deps.gear()),
+      isGuard: walker => walker?.rec?.id === CAPTAIN,
+      dialogue: 'By the Breath! Public indecency. You are coming with me.',
+      onDetect: walker => speak(walker, 'You there! Stop!', performance.now(), false),
+      onCapture: async () => {
+        if (!await window.JailSystem.prepare('watchhouse-west')) { trace('cell unavailable'); return; }
+        const issued = deps.issueClothing();
+        if (!issued) { trace('clothing unavailable'); return; }
+        if (window.JailSystem.sentenceFor({ facilityId: 'watchhouse-west', offenceId: 'public-indecency', hours: 24 })) {
+          trace('arrest', { issued: issued.cosmeticId });
+          deps.toast('Arrested for public indecency. ' + issued.label + ' issued and equipped. Sentence: 24 hours.', false);
+        }
+      },
+    });
   }
   function isUnclothed(gear) {
     if (!gear?.clothing || typeof gear.clothing !== 'object') return false; // Not yet hydrated is not naked.
     return !Object.values(gear.clothing).some(item => item?.cosmeticId && item.archived !== true);
   }
-  function hour() { return Number(deps?.hour?.()); }
-  function active() { return !!sentence && (!Number.isFinite(hour()) || hour() < sentence.releaseHour); }
-  function locked(mapId, col, row) { return mapId === WATCHHOUSE && col === CELL.gateCol && row === CELL.gateRow && active(); }
-  function inside(area, p) { return area === WATCHHOUSE && p && p.x >= 5 && p.x < 9 && p.z >= 3 && p.z < 6.5; }
-  function serialize() { return sentence ? { releaseHour: sentence.releaseHour } : null; }
-  function restore(data) {
-    generation++; pending = null; entering = false; reactions.clear(); poses = new WeakMap();
-    sentence = typeof data?.releaseHour === 'number' && Number.isFinite(data.releaseHour) ? { releaseHour: data.releaseHour } : null;
-    last = null; nextReactionAt = 0;
-  }
+  function reset() { reactions.clear(); poses = new WeakMap(); last = null; nextReactionAt = 0; }
   function trace(event, details = {}) {
     last = { event, ...details };
     window.__farmLog?.('[public indecency] ' + event, 'npc');
@@ -79,70 +84,9 @@
     pose.targetWeight = Math.max(0, blend); // Existing free-hand solver blends from its live neutral anchor.
     return pose;
   }
-  async function place() {
-    if (entering || !active()) return false;
-    entering = true;
-    const token = generation; // Ignore an old asynchronous placement after character/world replacement.
-    try {
-      const ok = await deps?.enterCell?.(CELL, () => generation === token && active());
-      if (token !== generation) return false;
-      if (!ok) { trace('cell-unavailable'); return false; }
-      trace('in-custody', { releaseHour: sentence.releaseHour });
-      return true;
-    } catch (error) {
-      if (token === generation) trace('cell-error', { message: String(error?.message || error) });
-      return false;
-    } finally { if (token === generation) entering = false; }
-  }
-  async function arrest() {
-    if (entering || active() || !Number.isFinite(hour()) || !isUnclothed(deps?.gear?.())) return false;
-    entering = true;
-    const token = generation;
-    try {
-      if (!await deps?.prepareCell?.() || token !== generation || !deps?.canArrest?.() ||
-          !isUnclothed(deps?.gear?.()) || !pending || !witnessed(pending.walker, deps.area(), deps.position())) return false;
-      const issued = deps.issueClothing?.();
-      if (!issued) { trace('clothing-unavailable'); return false; }
-      sentence = { releaseHour: hour() + HOURS };
-      deps.save?.(); // Persist the deadline and current world clock before the placement.
-      trace('arrest', { issued: issued.cosmeticId, releaseHour: sentence.releaseHour });
-      deps.toast?.('Arrested for public indecency. ' + issued.label + ' issued and equipped. Sentence: 24 hours.', false);
-    } catch (error) {
-      trace('arrest-error', { message: String(error?.message || error) });
-      return false;
-    } finally {
-      if (token === generation) { entering = false; pending = null; }
-    }
-    if (token !== generation) return false;
-    const ok = await place();
-    if (ok) deps.save?.();
-    return ok;
-  }
   function scan(now, area, walkers, p) {
-    if (!deps || !deps.ready?.()) return false;
-    if (sentence) {
-      if (!active()) {
-        sentence = null; pending = null; deps.save?.(); deps.toast?.('Your sentence is complete. You are free to leave.', true);
-        trace('released'); return false;
-      } else {
-        if (!inside(area, p) && !entering && deps.canPlace?.()) void place(); // Restore custody after a teleport or an interrupted travel.
-        return false;
-      }
-    }
-    if (!p || inside(area, p) || !publicArea(area) || !isUnclothed(deps.gear?.())) { pending = null; return false; }
-    if (entering || !deps.canArrest?.()) return false;
-    if (pending) {
-      if (!witnessed(pending.walker, area, p)) pending = null;
-      else if (now >= pending.at) { void arrest(); return true; }
-      else return true;
-    }
-    // Spearhead has priority over chatter; this is independent of the ordinary daily greeting ledger.
-    for (const walker of walkers) {
-      if (walker.rec?.id !== CAPTAIN || !witnessed(walker, area, p)) continue;
-      speak(walker, 'By the Breath! Public indecency. You are coming with me.', now, false);
-      pending = { walker, at: now + 1800 };
-      return true;
-    }
+    if (!deps || !deps.ready() || !p || window.JailSystem.active() || !publicArea(area) ||
+        !isUnclothed(deps.gear()) || !deps.canArrest()) return false;
     if (now < nextReactionAt) return false;
     for (const walker of walkers) {
       const id = walker.rec?.id;
@@ -153,7 +97,6 @@
     }
     return false;
   }
-  window.PublicIndecency = Object.freeze({ init, isUnclothed, publicArea, active, locked, inside, serialize, restore, place, scan,
-    getDebug: () => ({ unclothed: isUnclothed(deps?.gear?.()), sentence: serialize(), remainingHours: active() ? Math.max(0, sentence.releaseHour - hour()) : 0, entering, pending: !!pending, last }),
-    CELL, WATCHHOUSE, LINES });
+  window.PublicIndecency = Object.freeze({ init, reset, isUnclothed, publicArea, scan,
+    getDebug: () => ({ unclothed: isUnclothed(deps?.gear?.()), last }), LINES });
 })();
