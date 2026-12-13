@@ -182,9 +182,9 @@ state.coverTop=Infinity;
 assert(window.AlchemyFlasks.beginAim(),'the actual flask action enters aim while cover is present');
 assert(window.AlchemyFlasks.setTarget(8.5*64,.5*64),'the actual flask action accepts distant input');
 const actualAim = window.AlchemyFlasks.diagnostics(); // Preview source used by the live ring.
-const actualRing = flaskScene.children.find(item=>item.userData?.throwCoverOutline);
+const actualRing = flaskScene.children.find(item=>item.name==='throw_reticle_spherical_preview');
 assert(actualAim.coverBlocked,'the real flask aim reports cover rather than ignoring the resolver');
-assert(actualRing,'the actual flask ring carries its black outline');
+assert(actualRing,'the actual flask preview is spherical');
 assert(Math.abs(actualRing.position.x-actualAim.target.x/64)<1e-6,
   'the visible ground reticle is placed at the clipped aim point');
 assert(actualRing.position.x<2.9,'real aiming stops before high cover');

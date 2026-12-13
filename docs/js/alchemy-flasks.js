@@ -124,10 +124,14 @@
     return injected == null ? window.__hobunjiFurnitureDebug?.camState?.mode === 'shoulderSurf' : !!injected; // Existing camera diagnostic keeps the module independent from game.js state.
   }
 
-  function interactionRayGroundTarget() {
-    if (!aimState || aimState.phase !== 'aim' || !shoulderViewActive()) return null;
+  function interactionRayGroundTarget(exact = false) {
+    if (!aimState || aimState.phase !== 'aim') return null;
     const ray = deps.getPlayerInteractionRay?.() || window.__hitboxDebug?.interactionRay; // Same centered ray used by shoulder-view world interaction and its debug overlay.
     if (!ray?.origin || !ray?.direction) return null;
+    const tileSize = deps.TILE || 64; // Convert the exact surface point to the legacy horizontal pixel fields.
+    const hit = window.ThrowCoverTrajectory?.surfaceTarget?.(ray, heldThrowOrigin(), MAX_THROW_RADIUS_TILES, exact);
+    if (hit) return {x:hit.x*tileSize,y:hit.z*tileSize,height:hit.y};
+    if (!shoulderViewActive()) return null; // Keep legacy cursor targeting if no physical surface is available.
     const origin = ray.origin; // Three.js world units.
     const direction = ray.direction; // Expected normalized Three.js direction.
     const horizontalLength = Math.hypot(Number(direction.x) || 0, Number(direction.z) || 0); // Used by the horizon fallback.
@@ -164,46 +168,50 @@
     return { x, y:groundAt(x, z) + 1.05, z }; // NPC-compatible fallback used before the held avatar is ready.
   }
 
-  function coveredTarget(worldX, worldY, origin = heldThrowOrigin()) {
+  function coveredTarget(worldX, worldY, origin = heldThrowOrigin(), height = null) {
     const tile = deps?.TILE || 64;
-    const requested = clampTarget(worldX, worldY);
+    const requested = Number.isFinite(height) ? {x:worldX,y:worldY} : clampTarget(worldX, worldY);
     const x = requested.x / tile, z = requested.y / tile;
+    const raw = {x,y:Number.isFinite(height)?height:groundAt(x,z),z}; // Retain exact ray height for wall/ceiling hits.
     const result = window.ThrowCoverTrajectory?.resolve?.(origin,
-      { x, y:groundAt(x, z), z },
-      { deps, tile, groundAt, flightPosition });
-    const point = result?.target || { x, z };
-    return { x:point.x * tile, y:point.z * tile, blocked:!!result?.blocked, kind:result?.kind || null };
+      raw,
+      { deps, tile, groundAt, flightPosition, preserveContact:Number.isFinite(height) });
+    const point = result?.target || raw;
+    return { x:point.x * tile, y:point.z * tile, height:point.y, raw, blocked:!!result?.blocked, kind:result?.kind || null };
   }
 
-  function setCoveredAimTarget(worldX, worldY) {
+  function setCoveredAimTarget(worldX, worldY, height = null, exact = false) {
     if (!aimState) return false;
-    const requested = clampTarget(worldX, worldY);
+    const requested = Number.isFinite(height) ? {x:worldX,y:worldY} : clampTarget(worldX, worldY);
     const origin = heldThrowOrigin();
     const previous = aimState.coverSample;
     const now = performance.now();
     // Reuse short-lived preview results while the camera and throw socket are still.
-    if (previous && now - previous.at < 120
+    if (!exact && previous && previous.height === height && now - previous.at < 120
       && Math.hypot(previous.x - requested.x, previous.y - requested.y) < 2
       && Math.hypot(previous.origin.x - origin.x, previous.origin.y - origin.y, previous.origin.z - origin.z) < 0.04) {
       aimState.targetX = previous.target.x;
       aimState.targetY = previous.target.y;
+      aimState.targetHeight = previous.target.height;
       aimState.coverBlocked = previous.target.blocked;
       return true;
     }
-    const target = coveredTarget(requested.x, requested.y, origin);
+    const target = coveredTarget(requested.x, requested.y, origin, height);
+    aimState.requestedHeight = height;
+    aimState.targetHeight = target.height;
     aimState.requestedX = requested.x;
     aimState.requestedY = requested.y;
     aimState.targetX = target.x;
     aimState.targetY = target.y;
     aimState.coverBlocked = target.blocked;
     aimState.coverKind = target.kind;
-    aimState.coverSample = { x:requested.x, y:requested.y, origin:{x:origin.x,y:origin.y,z:origin.z}, target, at:now };
+    aimState.coverSample = { height, x:requested.x, y:requested.y, origin:{x:origin.x,y:origin.y,z:origin.z}, target, at:now };
     return true;
   }
 
-  function syncShoulderRayTarget() {
-    const target = interactionRayGroundTarget(); // Shoulder view owns aim continuously; top-down keeps cursor/stick input.
-    return target ? setCoveredAimTarget(target.x, target.y) : false;
+  function syncShoulderRayTarget(exact = false) {
+    const target = interactionRayGroundTarget(exact); // Shoulder view owns aim continuously; top-down keeps cursor/stick input.
+    return target ? setCoveredAimTarget(target.x, target.y, target.height, exact) : false;
   }
 
   function groundAt(x, z) {
@@ -218,6 +226,8 @@
 
   function makeTargetRing() {
     if (targetRing || !deps?.THREE) return targetRing;
+    targetRing = window.ThrowCoverTrajectory?.makeSpherePreview?.(deps.THREE,0x55ff82);
+    if (targetRing) return targetRing;
     const geometry = new deps.THREE.RingGeometry(0, 1, 48, 6); // Filled AoE plane with radial subdivisions for terrain projection.
     const material = new deps.THREE.MeshBasicMaterial({ color: 0x55ff82, transparent: true, opacity: 0.24, side: deps.THREE.DoubleSide, depthWrite: false }); // Aim-only presentation material.
     targetRing = new deps.THREE.Mesh(geometry, material);
@@ -236,8 +246,13 @@
     ring.visible = !!aimState;
     if (!aimState) return;
     const tile = deps.TILE || 64; // World-pixel to Three-unit conversion.
-    const groundY = groundAt(aimState.targetX / tile, aimState.targetY / tile); // Landing surface shared with the projectile.
+    const groundY = aimState.targetHeight ?? groundAt(aimState.targetX / tile, aimState.targetY / tile); // Landing surface shared with the projectile.
     const radius = splashRadius(aimState.definition); // Preview includes the player's radius perk, just like impact.
+    if (ring.name === 'throw_reticle_spherical_preview') {
+      ring.position.set(aimState.targetX/tile,groundY,aimState.targetY/tile);
+      ring.scale.setScalar(radius);
+      return;
+    }
     const changed = ring.userData?.targetX !== aimState.targetX || ring.userData?.targetY !== aimState.targetY || ring.userData?.radius !== radius || ring.userData?.groundY !== groundY; // Avoid resampling an unchanged aim plane every frame.
     ring.position.set(aimState.targetX / tile, groundY + 0.035, aimState.targetY / tile);
     ring.scale.setScalar(radius);
@@ -304,8 +319,8 @@
   function confirmThrow() {
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     if (!aimState || aimState.phase !== 'aim') return false;
-    syncShoulderRayTarget(); // Freeze the live camera target on release.
-    setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY);
+    syncShoulderRayTarget(true); // Freeze the exact live camera hit on release.
+    setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY, aimState.requestedHeight, true);
     aimState.phase = 'releasing';
     aimState.releaseT = RELEASE_DELAY_S;
     deps.confirmThrowAnimation?.(aimState.itemKey);
@@ -392,8 +407,8 @@
     // stack's majority must retain the color of the bottle that was thrown.
     const origin = deps.getHeldWorldPosition?.() || { x: deps.getPlayer().x / (deps.TILE || 64), y: 1, z: deps.getPlayer().y / (deps.TILE || 64) }; // Hand/source transform.
     const tile = deps.TILE || 64; // Target conversion.
-    const finalAim = coveredTarget(state.requestedX ?? state.targetX, state.requestedY ?? state.targetY, origin); // Release-frame socket is authoritative even if the held animation moved.
-    const target = { x: finalAim.x / tile, y:groundAt(finalAim.x / tile, finalAim.y / tile), z: finalAim.y / tile }; // Preview and in-flight destination use the identical height-aware cover resolver.
+    const finalAim = coveredTarget(state.requestedX ?? state.targetX, state.requestedY ?? state.targetY, origin, state.requestedHeight); // Release-frame socket is authoritative even if the held animation moved.
+    const target = Number.isFinite(state.requestedHeight) ? finalAim.raw : { x: finalAim.x / tile, y:finalAim.height, z: finalAim.y / tile }; // Preview and in-flight destination use the identical height-aware cover resolver.
     const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Scales flight time/arc for the extended shoulder range.
     const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
     const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.
@@ -473,6 +488,8 @@
     const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
     const applySplash = () => entities.forEach(entity => {
+      const distance = window.ThrowCoverTrajectory?.actorDistance?.(entity,projectile.target,tile);
+      if (Number.isFinite(distance) && distance > radiusTiles) return;
       const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (projectile.flaskmasterPower || 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, responsibleActor, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
       if (result.ok) affected++;
     });
@@ -483,7 +500,7 @@
     deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Presentation-only burst.
     spawnImpactEffect(projectile, radiusTiles);
     emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
-    lastImpact = { recipeId: projectile.definition.id, x, y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
+    lastImpact = { recipeId: projectile.definition.id, x, y, height:projectile.target.y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
     disposeProjectile(projectile);
   }
 
@@ -524,12 +541,10 @@
     const clouds = colors.map((color, index) => makePointCloud(color, Math.round((30 + index * 14) * intensity), radiusTiles, index ? 0.35 : 1.15)); // Fast droplets plus slower rising mist.
     clouds.forEach(cloud => group.add(cloud.object));
     const rings = [0, 0.11, 0.22].map((delay, index) => {
-      const geometry = new THREE.RingGeometry(0.86, 1, 56); // Expanding ground shock ring.
+      const geometry = new THREE.SphereGeometry(1,20,12); // Expanding spherical shock wave.
       const material = new THREE.MeshBasicMaterial({ color:colors[index % colors.length], transparent:true, opacity:0, side:THREE.DoubleSide, depthWrite:false, blending:THREE.AdditiveBlending }); // Additive shock-ring material.
       const mesh = new THREE.Mesh(geometry, material);
-      window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(mesh);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.y = 0.012 + index * 0.008;
+      mesh.userData.interactionAimIgnore = true; // Shock presentation cannot intercept reticle rays.
       group.add(mesh);
       return { mesh, geometry, material, delay };
     });
@@ -589,7 +604,7 @@
       const next = flightPosition(projectile.origin, projectile.target, ratio, projectile.distanceTiles);
       const coverHit = window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition }); // Follow the true curved path even across a dropped frame.
       if (coverHit) {
-        projectile.target = { x:coverHit.x, y:groundAt(coverHit.x, coverHit.z), z:coverHit.z }; // Splash at the first cover contact, not through it.
+        projectile.target = { x:coverHit.x, y:coverHit.y, z:coverHit.z }; // Splash at the first cover contact, not through it.
         projectile.mesh?.position?.set?.(coverHit.x, coverHit.y, coverHit.z);
         impact(projectile); projectiles.splice(index, 1);
         continue;
@@ -648,7 +663,7 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY } : null, latestChange:'Flask launch captures thrower and their own power/radius; impact records source ID, including NPC throws.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, latestChange:'Flask aim uses the exact reticle surface and spherical splash; target.height and lastImpact.height are world Y.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });

@@ -243,7 +243,7 @@
     // A break callback can author a replacement prop before the outermost chain blast.
     legacyScanScene=null;legacyScanEntries=null;
   }
-  function breakNearby(mapId,x,z,radius,variant=VARIANTS.hronal) {
+  function breakNearby(mapId,x,z,radius,variant=VARIANTS.hronal,height=null) {
     const point=new THREE.Vector3(),radiusSq=radius*radius; // One world-position scratch for this blast.
     for (const [id,record] of [...breakables]) {
       if (record.mapId!==mapId || !record.object?.parent) continue;
@@ -251,7 +251,7 @@
       point.set(0,0,0); // Some authored groups and test stubs add into the target rather than overwrite it.
       const p=record.object.getWorldPosition?.(point) || record.object.position;
       const limit=Math.min(radius,Number(record.radius)||radius);
-      if (!p || (p.x-x)**2+(p.z-z)**2>limit*limit) continue;
+      if (!p || (p.x-x)**2+(p.z-z)**2+(Number.isFinite(height)?(p.y-height)**2:0)>limit*limit) continue;
       const impactY=p.y; // Capture before the scratch vector is reused or Kanthic defers completion.
       const finish=()=>{
         invalidateLegacyBreakableScan(); // onBreak may mount new userData-marked destructibles.
@@ -270,7 +270,7 @@
       node.updateWorldMatrix?.(true,false);
       point.set(0,0,0); // Each candidate must be measured from the origin, not the previous candidate.
       const p=node.getWorldPosition?.(point);
-      if (!p || (p.x-x)**2+(p.z-z)**2>radiusSq) continue;
+      if (!p || (p.x-x)**2+(p.z-z)**2+(Number.isFinite(height)?(p.y-height)**2:0)>radiusSq) continue;
       markedProps.push({node,y:p.y});
     }
     for (const {node,y} of markedProps) {
@@ -285,18 +285,18 @@
       if (variant.plasm) dissolveWithPlasm(node,finish); else finish();
     }
   }
-  function actorsWithin(mapId,x,z,radius) {
+  function actorsWithin(mapId,x,z,radius,y) {
     const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64,list=[];
     const consider=actor=>{
       if (!actor||actor.health<=0) return;
       if ((actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId)) return;
-      if (Math.hypot(Number(actor.x)/TILE-x,Number(actor.y)/TILE-z)<=radius) list.push(actor);
+      if ((window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y,z},TILE,deps)??Math.hypot(Number(actor.x)/TILE-x,Number(actor.y)/TILE-z))<=radius) list.push(actor);
     };
     consider(deps?.player);
     for (const actor of deps?.hostileObjects||[]) consider(actor);
     return list;
   }
-  function dissolveNearbyExplosives(mapId,x,z,radius,sourceId) { // Kanthic: casks and the like are removed, not detonated.
+  function dissolveNearbyExplosives(mapId,x,z,radius,sourceId,height=null) { // Kanthic: casks and the like are removed, not detonated.
     let count=0;
     const point=new THREE.Vector3(),radiusSq=radius*radius; // Reuse the same world-position scratch for nearby Burdens.
     for (const burden of window.Shattercasks?.activeBurdenRecords?.(mapId)||[]) {
@@ -305,7 +305,7 @@
       burden.group.updateWorldMatrix?.(true,true);
       point.set(0,0,0); // Reset shared scratch for additive world-position helpers.
       const world=burden.group.getWorldPosition?.(point)||burden.group.position;
-      if (!world||(world.x-x)**2+(world.z-z)**2>radiusSq) continue;
+      if (!world||(world.x-x)**2+(world.z-z)**2+(Number.isFinite(height)?(world.y-height)**2:0)>radiusSq) continue;
       burden.exploded=true; // Never detonate while it dissolves (a later hit must not pop it).
       if (dissolveWithPlasm(burden.group,()=>window.Shattercasks?.discardBurden?.(burden))) count++;
     }
@@ -332,7 +332,7 @@
       footingDamage:variant.footingDamage,footingDamageMultiplier:1.5,
       afflictionBonuses:variant.afflictionBonuses,
     });
-    if (variant.frostbittenStamina) for (const actor of actorsWithin(mapId,x,z,BLAST_RADIUS)) {
+    if (variant.frostbittenStamina) for (const actor of actorsWithin(mapId,x,z,BLAST_RADIUS,y)) {
       const added=window.ResourceSystem?.addAffliction?.(actor,'frostbittenStamina',variant.frostbittenStamina); // Original Tothal frost amount.
       if(responsibleActor)window.ResourceSystem?.recordCombatImpact?.(actor,{responsibleActor,damageSource:'skeeriBomb'},added);
     }};
@@ -340,10 +340,10 @@
     if(outcome&&rs?.withAttackOutcome)rs.withAttackOutcome(outcome,applyInitialBlast);else applyInitialBlast();
     rs?.finishAttackOutcome?.(outcome);
     if (variant.plasm) {
-      dissolveNearbyExplosives(mapId,x,z,BLAST_RADIUS,bomb.id);
+      dissolveNearbyExplosives(mapId,x,z,BLAST_RADIUS,bomb.id,y);
       window.DevRandomRuinLichThemes?.createPlasmPuddle?.(x,z,{radius:variant.plasm.radius,ttl:variant.plasm.ttl,y});
-    } else window.Shattercasks?.triggerBurdenBlastAt?.(mapId,x,z,BLAST_RADIUS,bomb.id);
-    breakNearby(mapId,x,z,BLAST_RADIUS,variant);
+    } else window.Shattercasks?.triggerBurdenBlastAt?.(mapId,x,z,BLAST_RADIUS,bomb.id,null,y);
+    breakNearby(mapId,x,z,BLAST_RADIUS,variant,y);
     buildEffect(scene,x,y,z,variant);
     if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt(BLAST_SFX_KEY,x,z,mapId,y,{reverse:!!variant.reverseSfx,earshotTiles:18}); // Real 3D blast origin and the ruin's shared echo space; Kanthic retains reversed playback.
     else window.AudioSystem?.playObjectSfxKey?.(BLAST_SFX_KEY); // Headless/legacy fallback preserves the semantic cue.

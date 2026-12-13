@@ -145,8 +145,9 @@
     const end = Math.max(start, Math.min(1, finite(toProgress, 1)));
     if (end <= start) return null;
     const distance = Math.hypot(target.x - origin.x, target.z - origin.z);
+    const sweepDistance = Math.hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z); // Vertical throws need the same collision sampling density.
     const flightPosition = opts.flightPosition || fallbackFlight;
-    const steps = Math.max(1, Math.ceil(distance * (end - start) / AIM_STEP_TILES));
+    const steps = Math.max(1, Math.ceil(sweepDistance * (end - start) / AIM_STEP_TILES));
     let previous = flightPosition(origin, target, start, distance);
     for (let i = 1; i <= steps; i++) {
       const a = start + (end - start) * (i - 1) / steps;
@@ -166,6 +167,10 @@
     const groundAt = opts.groundAt || (() => 0);
     const landingAt = opts.landingAt || groundAt; // Centered physical burdens may rest above the ground reticle and terrain collision plane.
     let target = { x: requested.x, y: finite(requested.y, landingAt(requested.x, requested.z)), z: requested.z };
+    if (opts.preserveContact) {
+      const hit = sweepFlight(origin, target, 0, 1, opts); // Actual 3D contact, never projected down to terrain.
+      return hit ? { target:{x:hit.x,y:hit.y,z:hit.z}, blocked:true, kind:hit.kind } : { target, blocked:false, kind:null };
+    }
     const directionX = target.x - origin.x, directionZ = target.z - origin.z;
     const originalDistance = Math.hypot(directionX, directionZ);
     if (originalDistance < 0.001) return { target, blocked: false, kind: null };
@@ -218,5 +223,32 @@
     outline.geometry.computeBoundingSphere?.();
   }
 
-  window.ThrowCoverTrajectory = { resolve, sweep, sweepFlight, attachOutline, projectOutline };
+  function surfaceTarget(ray, origin, range, exact = false) {
+    return window.HobunjiRangedCameraFocus?.firstSurfacePoint?.(ray, origin, range, exact) || null;
+  }
+
+  // One spherical actor-distance authority, based on the live combat body center.
+  // The fallback is for actors without a rendered hitbox (including headless/co-op).
+  function actorDistance(actor, center, tile = 64, deps = window.Combat?.deps) {
+    const body = window.RangedWeapons?.actorHitbox?.(actor)?.center;
+    const x = Number.isFinite(body?.x) ? body.x : Number(actor?.x)/tile;
+    const z = Number.isFinite(body?.z) ? body.z : Number(actor?.y)/tile;
+    const base = deps?.getActorWorldY?.(actor);
+    const y = Number.isFinite(body?.y) ? body.y : Number.isFinite(base) ? base + 0.45
+      : Number.isFinite(actor?.physicalFeetY) ? actor.physicalFeetY + 0.45 : center.y;
+    return Math.hypot(x-center.x,y-center.y,z-center.z);
+  }
+
+  function makeSpherePreview(THREE, color) {
+    if (!THREE?.SphereGeometry || !THREE?.MeshBasicMaterial) return null;
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1,24,16),
+      new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.19,side:THREE.DoubleSide,depthWrite:false}));
+    mesh.name = 'throw_reticle_spherical_preview';
+    mesh.userData.interactionAimIgnore = true;
+    mesh.raycast = () => {};
+    mesh.renderOrder = 40;
+    return mesh;
+  }
+
+  window.ThrowCoverTrajectory = { resolve, sweep, sweepFlight, attachOutline, projectOutline, surfaceTarget, actorDistance, makeSpherePreview };
 })();
