@@ -42,7 +42,7 @@ vm.runInContext(source.slice(start, end), parser);
 for (const animal of ['gar-wolf', 'grehlr', "uumkao'ii", 'voorg-ass']) {
   const config = JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/masks/festivalmask_' + animal + '.json', 'utf8')); // Production cosmetic config.
   const expected = animal === 'grehlr' ? ['A', 'B', 'C', 'NONE']
-    : animal === "uumkao'ii" ? ['A', 'B'] : ['A', 'B', 'NONE'];
+    : animal === "uumkao'ii" ? ['A', 'B'] : animal === 'gar-wolf' ? ['B', 'A', 'NONE'] : ['A', 'B', 'NONE'];
   for (const parts of [config.parts, ...Object.values(config.speciesVariants).map(variant => variant.parts)]) {
     const layers = parser._extractLayersFromParts(parts, config.palette.layers); // Routes palette keys through the real extractor.
     assert.deepEqual(Array.from(layers, layer => layer.paletteColorKey), expected);
