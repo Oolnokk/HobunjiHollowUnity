@@ -2584,7 +2584,8 @@ function templateForAction(action) {
     const template = cloneAnimationTemplate({
       ...held,
       sequence: held.sequence || 'attack',
-      toolKey: action.toolKey,
+      toolKey: action.id === 'counter_shield' && window.HobunjiHandToolGrips?.isDualWieldWeapon?.($('toolSpriteSelect').value)
+        ? undefined : action.toolKey, // Keep a compatible user-selected main weapon; otherwise fall back to the dagger.
       still: held.still === true,
     });
     if (action.id === 'torch_idle') {

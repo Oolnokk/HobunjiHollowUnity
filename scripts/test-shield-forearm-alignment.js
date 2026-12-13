@@ -20,7 +20,7 @@ try{THREE=require('three');}catch(error){if(error.code!=='MODULE_NOT_FOUND')thro
     V.sync(record,state);
     const before=shield.quaternion.clone(),rotation=V.forearmAlignedRotation(axis);
     assert.ok(rotation&&Object.values(rotation).every(Number.isFinite));
-    assert.ok(shield.quaternion.angleTo(before)<1e-8,'one-shot solver does not write the live object');
+    assert.ok(shield.quaternion.equals(before),'one-shot solver does not write the live object');
     Object.assign(calibration,rotation);V.sync(record,state);scene.updateMatrixWorld(true);
     const expected=frame.localToWorld(elbow.clone()).sub(frame.localToWorld(wrist.clone())).normalize();
     const unit=new THREE.Vector3(axis==='x'?1:0,axis==='y'?1:0,axis==='z'?1:0);
