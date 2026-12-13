@@ -1191,7 +1191,8 @@
       for (let node = portrait; node && node !== scene; node = node.parent) {
         if (node.userData?.hobunjiShoulderPetLayering) { owner = player; break; }
       }
-      if (!owner || (owner !== player && !String(owner.name).startsWith('npc_walker_') && !priorityOwners.has(owner))) continue;
+      if (!owner || (owner !== player && !String(owner.name).startsWith('npc_walker_') && !priorityOwners.has(owner)
+        && !(priorityOwners.size && owner.name === 'bandit_avatar_group'))) continue; // When a paired wearer is present, include other hostile portraits in the same depth order.
       if (!actors.has(owner)) {
         owner.updateWorldMatrix(true, false);
         const world = owner.matrixWorld.elements;
@@ -1217,9 +1218,9 @@
           || (rank.depth === nearest.depth && rank.owner.id > nearest.owner.id)) nearest = rank;
     }
     if (count < 2) return null;
-    // Worn pants are separate meshes at renderOrder 28. They must sort alongside their wearer so a
-    // more distant actor's pants never paint over a nearer actor's portrait; the portraits must ALSO
-    // retain their normal depth writes so the owner's own front/back art can occlude its pants.
+    // Sort garments in the same actor slot, either at the ordinary cuff stage (28)
+    // or at the Kenkari-family paired under-portrait stage (1.9). Keep ordinary
+    // portrait depth writes so unrelated actors still participate in physical depth.
     const extras = new Map();
     for (const handle of window.PantsGarmentRenderer?.liveHandles?.() || []) {
       const mesh = handle?.mesh;
@@ -1509,8 +1510,10 @@
     if (mesh.userData.hobunjiPantsPortraitPriority === true) {
       // Like shoulder-pet art, tint the paired garment with the portrait's colorless stencil/depth stamp.
       // A later foot color replay would undo the owner-over-pants stage order.
+      const fresh = !waterPortraitRegistry.has(mesh);
       waterPortraitRegistry.add(mesh, knownScene);
-      return true;
+      if (fresh) pantsXrayRegistrations++;
+      return fresh;
     }
     waterOccludedMeshes.add(mesh);
     waterOccludedRegistry.add(mesh, knownScene);

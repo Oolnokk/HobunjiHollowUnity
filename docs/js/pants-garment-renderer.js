@@ -871,6 +871,7 @@
         if (!global.HeldObjectRenderOrder?.markWaterOccludedMesh?.(mesh)) mesh.userData.hobunjiWaterOccludedBySurface = true;
         handle.mesh = mesh;
       } else {
+        handle.restorePriorityColor?.(); // Restore an interrupted color draw before releasing the old material.
         handle.material?.dispose?.();
         handle.texture?.dispose?.();
         handle.mesh.material = material;

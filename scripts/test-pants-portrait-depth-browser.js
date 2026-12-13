@@ -237,8 +237,15 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       camera.lookAt(cx, cy, 0);
       const other = read();
       scene.remove(otherActor);
+      // Ordinary opaque world cover still wins over a physically closer paired garment.
+      portrait.visible = true;
+      pants.mesh.position.z = .12;
+      const wall = new T.Mesh(new T.PlaneGeometry(20,20),new T.MeshBasicMaterial({color:0x00ff00,side:T.DoubleSide}));
+      wall.position.set(cx,cy,.5); scene.add(wall);
+      const covered = read();
+      scene.remove(wall);wall.geometry.dispose();wall.material.dispose();pants.mesh.position.z=0;
       const result = {
-        revision: T.REVISION, unoccluded, front, back, priorityFront, priorityBack, other, restZ: pants.basePositions[2],
+        revision: T.REVISION, unoccluded, front, back, priorityFront, priorityBack, other, covered, restZ: pants.basePositions[2],
         restBoundsInvalidated,
         material: { depthTest: mat.depthTest, depthWrite: mat.depthWrite,
           offset: mat.polygonOffset, factor: mat.polygonOffsetFactor, units: mat.polygonOffsetUnits },
@@ -260,6 +267,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       'Kenkari own portrait wins even with physically nearer pants in both views: ' + JSON.stringify(result));
     assert(result.other.red > 50 && result.other.cyan === 0,
       'an independent actor portrait 0.004 nearer to the camera blocks another actor\'s pants: ' + JSON.stringify(result));
+    assert(result.covered.cyan === 0 && result.covered.red === 0, 'paired parts still obey opaque world cover: ' + JSON.stringify(result));
     assert(Math.abs(result.restZ) < 1e-6, 'neutral garment has no +0.012 portrait penetration');
     assert(result.material.depthTest && result.material.depthWrite && result.material.offset
       && result.material.factor > 0 && result.material.units > 0,
