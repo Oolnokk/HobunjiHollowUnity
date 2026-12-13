@@ -421,6 +421,15 @@
     collider.halfConeRad = Math.max(0, Number(opts.halfConeRad) || 0);
     collider.shape = collider.halfConeRad >= Math.PI ? 'oblate-spheroid' : 'pie-prism'; // All full-circle melee volumes use the same world-upright cookie.
     if (collider.shape === 'oblate-spheroid') {
+      // A lunge can resolve before the portrait mesh catches up with simulation.
+      if (Number.isFinite(attacker?.x) && Number.isFinite(attacker?.y)) {
+        collider.origin.x = attacker.x / (deps?.TILE || 64);
+        collider.origin.z = attacker.y / (deps?.TILE || 64);
+      }
+      if (attacker === deps?.player && Number.isFinite(attacker.lungeFlightWorldY)) {
+        const renderedY = deps.getActorWorldY?.(attacker); // Preserve the portrait-center offset above the live mesh.
+        if (Number.isFinite(renderedY)) collider.origin.y += attacker.lungeFlightWorldY - renderedY;
+      }
       collider.horizontalRangeWorld = rangeWorld;
       collider.verticalRiseWorld = 0;
       collider.halfHeightWorld = rangeWorld * 0.5; // Vertical radius is half the horizontal radius; scales with reach.
