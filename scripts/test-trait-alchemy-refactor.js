@@ -181,6 +181,7 @@ inventory[flaskKey] = 3;
 let heldKey = flaskKey;
 const rangedFlaskGear = {}; // Character-scoped loadout under test.
 let rangedFlaskAllowed = true, rangedFlaskSaves = 0;
+let priorFlaskKey = null, flaskDraws = 0, flaskStrikes = 0; // Observe real temporary-equipment and animation adapters.
 const victim = { health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100 };
 R.initEntity(victim);
 let terrainSlope = 0; // Enables raised-ground preview checks without changing the flat-ground gameplay fixtures.
@@ -194,6 +195,10 @@ window.AlchemyFlasks.init({
   getAimAngle:() => 0, getGroundY:() => 0, getGroundYAtWorld:(x) => x * terrainSlope, getSelectedItemKey:() => heldKey,
   isShoulderView:() => shoulderView,
   getGearInventory:()=>rangedFlaskGear, saveGearInventory:()=>{rangedFlaskSaves++;}, canThrowRangedFlask:()=>rangedFlaskAllowed,
+  equipQuickFlask:key=>{priorFlaskKey=heldKey;heldKey=key;return 'ranged';},
+  restoreQuickFlask:slot=>{assert.equal(slot,'ranged');heldKey=priorFlaskKey;return true;},
+  canContinueQuickFlask:()=>rangedFlaskAllowed,
+  startThrowWindup:()=>{flaskDraws++;return true;},confirmThrowAnimation:()=>{flaskStrikes++;},
   makeFlaskProjectile:() => { projectileCreationCounts.push(inventory[flaskKey]); return new Mesh(new Geometry(), new Material({ map: 'authored-flask-sprite' })); },
   disposeFlaskProjectile:() => { disposedFlasks++; },
   getPlayerInteractionRay:() => ({ origin:{x:0,y:5,z:-2}, direction:{x:0,y:-0.2,z:1} }),
@@ -428,7 +433,7 @@ assert.equal(A.getWorkSpeedMultiplier(),1.75,'rest expiry restores original magn
 A.restoreActiveEffects([{recipeId:'thickbloodPotion',remainingS:90,magnitude:2,potencyTier:2}]);
 assert.equal(A.getIncomingDamageAfflictionMultiplier(),.15,'existing Thickblood cap remains authoritative');
 
-// Ranged quick-throw shares the actual player projectile owner, but never changes held equipment.
+// Ranged quick-throw draws a real bottle temporarily and restores the weapon at release.
 const F=window.AlchemyFlasks;
 const stronger= A.ensureRecipeItemDef('venomFlask',2);
 inventory[flaskKey]=2; inventory[stronger]=1;
@@ -446,15 +451,33 @@ rangedFlaskAllowed=false;
 assert.equal(F.throwSelectedRangedFlask(),false);
 assert.equal(inventory[stronger],1);
 rangedFlaskAllowed=true;
+const drawsBefore=flaskDraws,strikesBefore=flaskStrikes;
 assert.equal(F.throwSelectedRangedFlask(),true);
+assert.equal(F.throwSelectedRangedFlask(),false,'a second tap cannot queue another bottle');
+assert.equal(flaskDraws,drawsBefore+1);assert.equal(flaskStrikes,strikesBefore+1);
+assert.equal(inventory[stronger],1,'windup does not debit inventory');
+assert.equal(heldKey,stronger,'the strongest actual bottle is drawn');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'windup');
+F.update(.27);
+assert.equal(inventory[stronger],1,'pre-strike still does not debit');
+F.update(.02);
 assert.equal(inventory[stronger]||0,0,'strongest stack consumed first');
 assert.equal(inventory[flaskKey],2);
 assert.equal(F.rangedFlaskDebug().lastThrow.itemKey,stronger);
-assert.equal(heldKey,oldHeldKey,'ranged throw never changes held item');
+assert.equal(heldKey,oldHeldKey,'release restores the previous held item');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'released');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,true);
 F.update(1.2);
 assert.equal(F.throwSelectedRangedFlask(),true);
-assert.equal(inventory[flaskKey],1,'next throw uses weaker owned potency');
+assert.equal(inventory[flaskKey],2);
+rangedFlaskAllowed=false;F.update(.3);
+assert.equal(inventory[flaskKey],2,'interruption before strike never consumes a flask');
+assert.equal(heldKey,oldHeldKey,'cancellation restores the original slot');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'cancelled');
+rangedFlaskAllowed=true;
+assert.equal(F.throwSelectedRangedFlask(),true);
 F.update(1.2);
+assert.equal(inventory[flaskKey],1,'next throw uses weaker owned potency');
 assert.equal(F.throwSelectedRangedFlask(),true);
 F.update(1.2);
 assert.equal(F.throwSelectedRangedFlask(),false,'depleted loadout slot cannot throw');
