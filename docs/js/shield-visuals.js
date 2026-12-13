@@ -104,9 +104,15 @@
     frame.updateWorldMatrix(true,false);frame.localToWorld(wrist);frame.localToWorld(elbow);
     const target=elbow.sub(wrist);
     if(target.lengthSq()<1e-10)return null;
+    // Transform the endpoints through the actual inverse parent matrix, not
+    // just its quaternion: non-uniform species/hand scaling changes directions.
     parent.updateWorldMatrix(true,false);
-    const parentQ=parent.getWorldQuaternion(new Q());
-    target.normalize().applyQuaternion(parentQ.invert()).normalize();
+    const origin=new V();frame.localToWorld(origin);
+    const end=origin.clone().add(target);
+    parent.worldToLocal(origin);parent.worldToLocal(end);
+    target.copy(end).sub(origin);
+    if(target.lengthSq()<1e-10)return null;
+    target.normalize();
     const basis=new V(axis==='x'?1:0,axis==='y'?1:0,axis==='z'?1:0).applyQuaternion(visual.quaternion).normalize();
     const result=new Q().setFromUnitVectors(basis,target).multiply(visual.quaternion).normalize();
     const angles=new E().setFromQuaternion(result,'YXZ'),deg=180/Math.PI;

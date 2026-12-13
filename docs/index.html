@@ -373,7 +373,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261213offhandEditor1"></script>
+  <script src="js/held-action-animations.js?v=20261213offhandElbow1"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -545,7 +545,7 @@
   <script src="js/weapon-sprite-assemblies.js?v=20261213shieldRebase1"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261213offhandEditor1" data-classic-group="combat-main"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261213offhandElbow1" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
   <script src="js/nearby-volume-collision.js?v=20261207clearance2"></script>
@@ -3299,7 +3299,7 @@
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
   <script src="js/shield-equipment.js?v=20261213offhandEditor1"></script>
-  <script src="js/shield-visuals.js?v=20261213offhandEditor1"></script> <!-- Shield role policy must precede the forged item catalog. -->
+  <script src="js/shield-visuals.js?v=20261213offhandElbow1"></script> <!-- Shield role policy must precede the forged item catalog. -->
   <script src="game.js?v=20261213shieldRebase1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>

@@ -3522,7 +3522,7 @@
     return out;
   }
   let offhandSampleCache=null; // Reuse the same pose across hand and elbow reads at an identical timeline sample.
-  function currentOffhandStance(shield=global.HobunjiShieldEquipment?.presentation?.()) {
+  function currentOffhandStance(shield=global.HobunjiShieldEquipment?.presentation?.(),runtimeSnapshot=undefined) {
     if(!shield)return null;
     const entry=offhandAttachmentForTool(shield.key);
     if(!entry)return null;
@@ -3532,7 +3532,7 @@
       kind='counterShield';progress=Number(document.getElementById('scrub')?.value)||0;
       wf=Number(document.getElementById('windupFrac')?.value??.5);sf=Number(document.getElementById('strikeFrac')?.value??1);hf=Number(document.getElementById('holdFrac')?.value??1);
     }else{
-      const snapshot=global.WeaponToolStances?.getRuntimeState?.();
+      const snapshot=runtimeSnapshot===undefined?global.WeaponToolStances?.getRuntimeState?.():runtimeSnapshot;
       kind=snapshot?.combatOffhandStance;
       if(!kind)return sampleOffhandStance(entry,null,0);
       progress=snapshot.combatProgress;wf=snapshot.combatWindupFrac;sf=snapshot.combatStrikeFrac;hf=snapshot.combatHoldFrac;slow=snapshot.combatWindupSlowdown;
@@ -4176,8 +4176,7 @@
     return animationGripAt(progress, timing, poseSet, sequence, editorCurrentToolKey());
   }
 
-  function runtimeAnimationGripState() {
-    const snapshot = global.WeaponToolStances?.getRuntimeState?.() || global.WeaponToolStances?.debugSnapshot?.() || null;
+  function runtimeAnimationGripState(snapshot = global.WeaponToolStances?.getRuntimeState?.() || global.WeaponToolStances?.debugSnapshot?.() || null) {
     const active = snapshot?.activeSlot !== 'ranged' && snapshot?.combatNeutralInjected === true && Number.isFinite(Number(snapshot?.combatProgress));
     if (!active) {
       const currentTool = toolKeyFor(snapshot?.itemKey || snapshot?.shape || '');
@@ -4214,10 +4213,12 @@
   }
 
   function currentSecondaryGripAnimationState() {
-    const state = inAttackEditor() ? editorAnimationGripState() : runtimeAnimationGripState();
+    const editor=inAttackEditor();
+    const snapshot=editor?null:(global.WeaponToolStances?.getRuntimeState?.()||global.WeaponToolStances?.debugSnapshot?.()||null); // Reuse the existing runtime sample rather than query weapon state again for the offhand.
+    const state=editor?editorAnimationGripState():runtimeAnimationGripState(snapshot);
     const shield = global.HobunjiShieldEquipment?.presentation?.(); // Shared preview/local-player role; NPCs retain actor-owned grip state.
     if (!shield) return state;
-    const stance=currentOffhandStance(shield);
+    const stance=currentOffhandStance(shield,snapshot);
     if(stance)return {...state,influence:0,dualWieldInfluence:0,dualWieldIdleBlend:0,offhandIdleBlend:1,offhandIdlePose:stance,source:shield.profile.animation==='hand'?'shield-hand-idle':'parrying-guard'};
     if (state.dualWieldInfluence <= 0.0001) return { ...state, offhandIdleBlend:1 };
     return state; // Preserve authored dual-wield motion for parrying weapons.
