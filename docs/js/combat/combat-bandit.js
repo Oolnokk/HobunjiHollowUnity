@@ -1778,7 +1778,7 @@
       const halfConeRad=circular?Math.PI:Math.min(Math.PI,step.halfConeDeg*Math.PI/180*shapeStats.range*(def.combatPerkModifiers?.aoe??1));
       const knockbackPxS=base.knockbackPxS*step.knockbackMul*shapeStats.power*namedMasteryScale(def,loadout.tap1,'knockbackMul');
       c.facing=Math.atan2(targetPlayer.y-c.y,targetPlayer.x-c.x);
-      c._banditAimPitch=staged||circular?0:(window.Combat?.meleeAimSolution?.(c,targetPlayer,c.facing,0)?.pitch||0);
+      c._banditAimPitch=staged?0:(window.Combat?.meleeAimSolution?.(c,targetPlayer,c.facing,0)?.pitch||0);
       c.telegraphState='windup';c._banditToolTail=null;
       const pose=(maneuver&&window.ComboManeuvers.poseFor(maneuver.id,step.anim))||window.Combat?.comboStepPose?.(loadout.tap1,step)||null;
       c._banditSwingAnim=step.anim;c._banditSwingPose=pose||step.pose||null;
