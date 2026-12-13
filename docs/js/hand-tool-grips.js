@@ -4172,8 +4172,9 @@
   }
   // The invisible offhand tool for the hand driver: weight + the pose the free hand should hold (null = the dual-wield offhand stance). Melee only.
   function offhandIdleStateForTool(value, context = currentGripContext(), identity = null) {
-    if (usesLegacyOffhandIdle(identity?.speciesId) || normalizeGripContext(context) === 'ranged' || weaponHandModeForTool(value) === 'single') return null;
+    if (normalizeGripContext(context) === 'ranged' || weaponHandModeForTool(value) === 'single') return null;
     const state = identity?.animationGripState !== undefined ? identity.animationGripState : currentSecondaryGripAnimationState();
+    if (usesLegacyOffhandIdle(identity?.speciesId) && state?.source !== 'parrying-guard' && state?.source !== 'shield-hand-idle') return null; // Independent equipment still needs its own guard on legacy-offhand species.
     const blend = clamp01(state?.offhandIdleBlend);
     return blend > 0.0001 ? { blend, pose: state.offhandIdlePose || null } : null;
   }
