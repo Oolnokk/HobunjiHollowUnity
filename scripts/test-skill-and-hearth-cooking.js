@@ -223,7 +223,7 @@ assert.equal(itemProcessor.getProcessingOutputs('squeezing', 'oldFishOil'), null
 assert.equal(itemProcessor.getProcessingOutputs('squeezing', 'oldRiverFishOil'), null, 'legacy fish oil recognized from key suffix cannot enter the vat');
 const churnedRiverFish = itemProcessor.getProcessingOutputs('churning', pressedRiverFish.key)[0];
 itemProcessor.ensureProcessedItemDef(churnedRiverFish);
-assert.equal(churnedRiverFish.key, 'margarine', 'processed fish oil may go to a different station once');
+assert.equal(churnedRiverFish.processingProductKey, 'margarine', 'processed fish oil may go to a different station once');
 assert.equal(itemProcessor.getProcessingOutputs('churning', churnedRiverFish.key), null, 'the same processing method cannot be repeated after churning');
 const savedProcessed = JSON.parse(JSON.stringify(itemProcessor.serializeProcessedDefinitions()));
 const obsoleteFishOil = {
