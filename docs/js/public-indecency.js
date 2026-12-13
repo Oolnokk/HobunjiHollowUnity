@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const CAPTAIN = 'spearhead_unumanuk';
+  const PUBLIC_INTERIORS = new Set(['map_i_kunjis_potions_F1','map_i_general_store','map_i_temple','map_i_inn','map_i_inn_F2','map_i_watchhouse','map_i_watchhouse_arena','map_i_carpenters','map_i_smithy','map_i_stable','map_i_researchers_tent','map_i_ikmc_outpost']); // Public venues; unclassified interiors are private.
   const RADIUS = 4, REACTION_COOLDOWN = 15000;
   const LINES = Object.freeze([
     'Dear Breath, <playerName> put something on! A shirt, a hat, anything!',
@@ -21,14 +22,22 @@
       isGuard: walker => walker?.rec?.id === CAPTAIN,
       dialogue: 'By the Breath! Public indecency. You are coming with me.',
       onDetect: walker => speak(walker, 'You there! Stop!', performance.now(), false),
-      onCapture: async () => {
-        if (!await window.JailSystem.prepare('watchhouse-west')) { trace('cell unavailable'); return; }
-        const issued = deps.issueClothing();
-        if (!issued) { trace('clothing unavailable'); return; }
-        if (window.JailSystem.sentenceFor({ facilityId: 'watchhouse-west', offenceId: 'public-indecency', hours: 24 })) {
-          trace('arrest', { issued: issued.cosmeticId });
-          deps.toast('Arrested for public indecency. ' + issued.label + ' issued and equipped. Sentence: 24 hours.', false);
-        }
+      onCapture: async (_walker, valid) => {
+        if (!valid()) return;
+        const prepared = await window.JailSystem.prepare('watchhouse-west');
+        if (!valid()) return; // No late mutations after changing world or character.
+        if (!prepared) { trace('cell unavailable'); return; }
+        const staged = deps.issueClothing();
+        if (!staged) { trace('clothing unavailable'); return; }
+        let committed = false; // One synchronous save commits both gear and custody.
+        try {
+          committed = window.JailSystem.sentenceFor({ facilityId: 'watchhouse-west', offenceId: 'public-indecency', hours: 24, includeGear: true });
+        } finally { if (!committed) staged.rollback(); }
+        if (!committed) { trace('arrest save failed'); return; }
+        const issued = staged.article;
+        staged.finish();
+        trace('arrest', { issued: issued.cosmeticId });
+        deps.toast('Arrested for public indecency. ' + issued.label + ' issued and equipped. Sentence: 24 hours.', false);
       },
     });
   }
@@ -41,7 +50,11 @@
     last = { event, ...details };
     window.__farmLog?.('[public indecency] ' + event, 'npc');
   }
-  function publicArea(area) { return !!area && area !== 'interior' && !/household|bedroom|map_dev_|_den_|_ruin_|_mine_/i.test(area); }
+  function publicArea(area) {
+    if (!area) return false;
+    const override = deps?.publicOverride?.(area); // Explicit authored map opt-in/out.
+    return typeof override === 'boolean' ? override : PUBLIC_INTERIORS.has(area) || area === 'town' || deps?.isPublicExterior?.(area) === true;
+  }
   function witnessed(walker, area, p) {
     const id = walker?.rec?.id, pos = walker?.root?.position;
     if (!id || walker.rec.isChild || walker.animalDef || walker.area !== area || !walker.root.parent ||

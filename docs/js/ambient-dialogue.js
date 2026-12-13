@@ -1092,20 +1092,22 @@
     const player = state.deps.getPlayerPosition?.();
     window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
     window.JailSystem?.scan?.(now, area, player); // Shared custody enforcement runs at the existing 5 Hz cadence.
-    const guardBusy = window.GuardSystem?.scan?.(now, area, walkers, player);
+    window.GuardSystem?.scan?.(now, area, walkers, player);
+    if (state.deps?.isDialogueOpen?.()) return; // Capture can open dialogue synchronously.
     if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return;
-    if (guardBusy) return;
     if (player) {
       for (const walker of walkers) {
+        if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
         const override = questLine ? { text: questLine } : null;
         if (tryGreeting(walker, { id: 'player', name: state.deps.getPlayerName?.() || 'neighbor', ...player }, now, day, override)) return;
       }
     }
     for (const walker of walkers) {
+      if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
       const friends = friendSetFor(walker.rec?.id);
       for (const other of walkers) {
-        if (walker === other || !friends.has(other.rec?.id)
+        if (walker === other || window.GuardSystem?.isPursuing?.(other.rec?.id) || !friends.has(other.rec?.id)
           || (other.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(other.rec.id))) continue; // Do not aim another NPC's conversation at a hidden baby walker.
         if (tryGreeting(walker, { id: other.rec.id, name: other.rec.name, rec: other.rec, x: other.root.position.x, z: other.root.position.z, root: other.root }, now, day)) return;
       }

@@ -423,6 +423,7 @@
           await window.DialogueContent?.renderNpcDialoguePortrait(); // Updates the existing world-space avatar/expression texture only.
         }
 
+        if (opts?.guardCaptureValid && (!opts.guardCaptureValid() || !dialogueOpen || _dialogueWalker !== walker)) return false; // A stale arrest portrait load cannot reopen dialogue.
         if (opts?.openingFarmGuide && (!dialogueOpen || _dialogueWalker !== walker)) return false; // A canceled asynchronous portrait load must not reopen the invitation.
         _npcDialogueEl.classList.add('open');
         _npcDialogueEl.setAttribute('aria-hidden', 'false');
@@ -10319,7 +10320,7 @@
       // directly, but under world.members[characterId] instead of the
       // character record — this is the data that stays behind in the world
       // when a character leaves, rather than following them.
-      function captureMemberWorldData(meta, saveClock = false) {
+      function captureMemberWorldData(meta, saveClock = false, includeGear = false) {
         // Both browser and direct-folder callers must wait for every member owner to hydrate.
         if (window.__hobunjiGameStarted !== true || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
           throw new Error('Member save capture blocked: player state is not authoritative yet.');
@@ -10330,6 +10331,11 @@
         const world = (meta?.worlds || []).find(w => w.id === worldId);
         if (!world) throw new Error('The active world is missing from the save snapshot.');
         if (!world.members) world.members = {};
+        if (includeGear) {
+          const character = (meta.characters || []).find(c => c.id === charId); // Arrest gear and custody share one save transaction.
+          if (!character || !gearInventory) throw new Error('Arrest gear owner is unavailable.');
+          character.gearInventory = gearInventory;
+        }
         if (window.FarmExpansion) world.farmExpansion = window.FarmExpansion.serialize(); // Shares the wallet's transaction.
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
@@ -10389,7 +10395,7 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
-      function saveMemberWorldData(saveClock = false) {
+      function saveMemberWorldData(saveClock = false, includeGear = false) {
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
           if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
@@ -10404,8 +10410,8 @@
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
           if (window.CharacterMetaSave?.commitWithPending) {
-            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw }) === false) return false;
-          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock, includeGear), { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock, includeGear)));
           saveMemberWorldData.startupPending = null;
           if (saveClock) _lastWorldClockPersistAt = Date.now(); // The hourly calendar flush can skip a redundant full rewrite.
           // A receipt-cleanup failure must not report a committed transaction as failed.
@@ -11185,6 +11191,7 @@
       }
 
       function performDodge() {
+        if (window.JailSystem?.active?.()) return false; // No roll/vault escape during custody.
         if (window.PlayerDowned?.isDowned?.()) return false; // A downed player can only crawl.
         if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return false; // Mounted movement owns cliff leaps; on-foot rolls cannot finish while riding.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
@@ -25036,6 +25043,7 @@
         debugLog,
       });
       // Shared custody and guard adapters bind to existing navigation, NPC scheduling, clock and dialogue.
+      const guardOwner = () => { const profile = window.__hobunjiPlayerProfile || _playerData; return JSON.stringify([profile?.worldId, profile?.characterId]); }; // Lease arrest to the exact world member.
       const guardPlayerPosition = () => ({ x: player.x / TILE, z: player.y / TILE }); // Local player only; remote-authoritative arrests are not simulated by this client.
       const canStartGuardArrest = () => gameStarted && !paused && !menuOpen && !dialogueOpen && !cutscenePreviewActive &&
         sceneTransDir === 0 && !isPlayerInCombat() && !sitInteraction && !farmEditMode && !player.prone &&
@@ -25052,7 +25060,7 @@
       };
       window.JailSystem?.init({
         hour: () => window.CalendarSystem.getAbsoluteGameHour(),
-        save: () => saveMemberWorldData(true), toast: showToast,
+        save: includeGear => saveMemberWorldData(true, includeGear === true), toast: showToast, owner: guardOwner,
         canPlace: () => gameStarted && !paused && !menuOpen && !dialogueOpen && sceneTransDir === 0 && !cutscenePreviewActive,
         prepareCell: async f => {
           await loadBuildingScene(f.mapId);
@@ -25084,17 +25092,19 @@
         bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'],
       });
       window.GuardSystem?.init({
-        area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness,
-        catchDialogue: async (walker, line) => {
-          if (!canStartGuardArrest()) return false;
-          await openNpcDialogue(walker, { node: { type: 'line', text: line, next: null } });
-          return dialogueOpen && _dialogueWalker === walker;
+        area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness, owner: guardOwner,
+        catchDialogue: async (walker, line, valid) => {
+          if (!valid() || !canStartGuardArrest()) return false;
+          await openNpcDialogue(walker, { node: { type: 'line', text: line, next: null }, guardCaptureValid: valid });
+          return valid() && dialogueOpen && _dialogueWalker === walker;
         },
       });
       window.PublicIndecency?.init({
         ready: () => gameStarted && !cutscenePreviewActive, gear: () => gearInventory,
         playerName: () => (_playerData || window.__hobunjiPlayerProfile)?.nickname || (_playerData || window.__hobunjiPlayerProfile)?.name || 'neighbor',
         canArrest: canStartGuardArrest, canWitness: guardCanWitness, issueClothing: () => window.EquipmentPanel.issueIndecencyClothing(), toast: showToast,
+        isPublicExterior: area => area === 'town' || _isZoneArea(area), // Farm and farmhouse remain private.
+        publicOverride: area => _rawMapDataByMapId.get(area)?.publicIndecency, // Authored maps may opt in or out.
       });
       window.PixelProbeReports?.register?.('public-indecency', () => [
         'Public indecency: ' + JSON.stringify(window.PublicIndecency?.getDebug?.()),

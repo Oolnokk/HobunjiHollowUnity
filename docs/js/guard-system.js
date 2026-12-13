@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const offences = new Map(); // Offence ID -> reusable policy, including detection/capture distances.
-  let deps, pursuit = null, catching = false, generation = 0, last = null;
+  let deps, pursuit = null, captureRecord = null, catching = false, generation = 0, last = null; // Capture record excludes the guard from ambient greetings.
   function init(injected) {
     deps = injected;
     window.NpcScheduling?.registerTargetOverride?.('guard-pursuit', target, 80);
@@ -15,14 +15,14 @@
     offences.set(id, Object.freeze(p));
     return true;
   }
-  function isPursuing(id) { return pursuit?.walker?.rec?.id === id; }
+  function isPursuing(id) { return !!id && (pursuit?.walker?.rec?.id === id || captureRecord?.walker?.rec?.id === id); }
   function clear(reason = 'cleared') {
     if (pursuit) {
       last = reason; pursuit = null;
       window.NpcScheduling?.invalidateTargetDecisions?.();
     }
   }
-  function reset() { generation++; catching = false; clear(); last = null; }
+  function reset() { generation++; catching = false; captureRecord = null; clear(); last = null; }
   function distance(walker, p) { const pos = walker?.root?.position; return pos && p ? Math.hypot(pos.x-p.x,pos.z-p.z) : Infinity; }
   function target(rec) {
     if (!pursuit || rec?.id !== pursuit.walker.rec?.id || !pursuit.policy.eligible(deps.area(), deps.position())) return null;
@@ -35,19 +35,21 @@
   }
   async function catchSuspect(record) {
     if (catching) return;
-    catching = true; const token = generation;
+    catching = true; captureRecord = record;
+    const token = generation, owner = deps.owner?.(), area = deps.area(); // Lease asynchronous capture to its original member and area.
+    const valid = () => token === generation && owner === deps.owner?.() && area === deps.area();
     let lock = null; // A captured suspect cannot slip away while the cell is loading.
     try {
       const p = deps.position();
       if (!record.policy.eligible(deps.area(), p) || distance(record.walker,p) > record.policy.captureRadius || !deps.canWitness(record.walker)) return;
       // Capture is only committed after the normal NPC dialogue has opened at close range.
-      const opened = await deps.catchDialogue(record.walker, record.policy.dialogue);
-      if (!opened || token !== generation) return;
+      const opened = await deps.catchDialogue(record.walker, record.policy.dialogue, valid);
+      if (!opened || !valid() || !record.policy.eligible(area, deps.position())) return;
       lock = window.CharacterActionLocks?.acquire?.({ owner: 'guard-capture', participants: ['player'], timeoutMs: 20000 });
       clear('caught');
-      await record.policy.onCapture(record.walker);
+      await record.policy.onCapture(record.walker, valid);
     } catch (error) { if (token === generation) { last = String(error?.message || error); window.__farmLog?.('[guard] ' + last, 'warn'); } }
-    finally { lock?.release?.(); if (token === generation) catching = false; }
+    finally { lock?.release?.(); if (token === generation) { catching = false; captureRecord = null; } }
   }
   function scan(now, area, walkers, p) {
     if (!deps || catching) return catching;
