@@ -295,12 +295,14 @@
     const defaults = window.HobunjiCharacterRigScaleDefaults;
     if (!defaults?.migrateLegacyPartAxes) return;
     const scalarMigrationKey = 'hobunjiAuthoredExtremityScalars.v1'; // One-time upgrade of untouched previous scalar defaults only.
+    const nuhonganMigrationKey = 'hobunjiNuhonganExtremityScalars.v1'; // One-time migration of pre-resize Nuhongan limb defaults.
     const maoaoMigrationKey = 'hobunjiMaoaoExtremityScalars.v1'; // Only revisit Mao-ao's old defaults on existing migrated devices.
     try {
       const migrateAxes = !localStorage.getItem(migrationKey);
       const migrateScalars = !localStorage.getItem(scalarMigrationKey);
       const migrateMaoao = !localStorage.getItem(maoaoMigrationKey);
-      if (!migrateAxes && !migrateScalars && !migrateMaoao) return;
+      const migrateNuhongan = !localStorage.getItem(nuhonganMigrationKey);
+      if (!migrateAxes && !migrateScalars && !migrateMaoao && !migrateNuhongan) return;
       const migrate = (key, anatomy) => {
         if (!anatomy) return false;
         const [species, gender] = key.split('::');
@@ -312,7 +314,7 @@
           if (next !== previous) { anatomy[field] = { ...next }; changed = true; }
           const scalarField = part + 'Scale';
           const isMaoao = ['mao-ao', 'ghoul', 'mao-ao-skeleton'].includes(species); // Transform-equivalent profiles share the new adult defaults.
-          if ((migrateScalars || (migrateMaoao && isMaoao)) && defaults.migrateLegacyLimbScalar) {
+          if ((migrateScalars || (migrateMaoao && isMaoao) || (migrateNuhongan && species === 'nuhongan')) && defaults.migrateLegacyLimbScalar) {
             const oldScalar = anatomy[scalarField];
             const scalar = defaults.migrateLegacyLimbScalar(species, gender, part, oldScalar, next);
             if (scalar !== oldScalar) { anatomy[scalarField] = scalar; changed = true; }
@@ -338,6 +340,7 @@
       localStorage.setItem(migrationKey, '1');
       localStorage.setItem(scalarMigrationKey, '1');
       localStorage.setItem(maoaoMigrationKey, '1');
+      localStorage.setItem(nuhonganMigrationKey, '1');
     } catch (_) {} // Storage may be disabled; fresh runtime defaults still remain correct.
   }
 
