@@ -31494,7 +31494,49 @@
           if(phase==='cancel')window.HeldItemActionInput?.abort?.();else window.HeldItemActionInput?.release?.();
         }
       }
+      let heldRangedCombatInput = null; // Original physical Q/RB hold owns the flask arch through release.
+      function combatInputExecutor(source) {
+        let mode=null, timer=null, opened=false; // Pin equipment mode to the original physical press.
+        const arc=()=>window._desktopSelectionArc;
+        const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !sitInteraction && !ridingRopeControl()
+          && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')
+          && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools');
+        function openFlasks(){
+          if(mode!=='ranged'||!eligible()||activeTool!==mode||arc()?.currentMode?.())return false;
+          arc()?.openEntries?.('ranged-flasks',window.AlchemyFlasks?.rangedFlaskEntries?.()||[],{openerSource:source});
+          opened=arc()?.currentMode?.()==='entries:ranged-flasks';
+          if(opened)heldRangedCombatInput={source,openFlasks};
+          return opened;
+        }
+        return (_id,phase)=>{
+          if(phase==='press'){
+            if(!eligible()||arc()?.currentMode?.())return false;
+            mode=activeTool;
+            if(mode==='ranged'){
+              heldRangedCombatInput={source,openFlasks};
+              timer=setTimeout(openFlasks,desktopTapWindowMs());
+            }
+            return true;
+          }
+          if(timer!==null)clearTimeout(timer);
+          if(heldRangedCombatInput?.source===source)heldRangedCombatInput=null;
+          const sameMode=eligible()&&activeTool===mode;
+          if(opened){
+            if(arc()?.currentMode?.()==='entries:ranged-flasks'){
+              if(phase==='release'&&sameMode)arc()?.releaseSelection?.();
+              else arc()?.close?.();
+            }
+          }else if(phase==='release'&&sameMode&&!arc()?.currentMode?.()){
+            if(mode==='ranged'){
+              if(window.AlchemyFlasks?.throwSelectedRangedFlask?.())interruptBandagingForAction('ranged-flask');
+            }else window.BattleTactics?.activateSelected?.();
+          }
+          mode=null;
+          return true;
+        };
+      }
       function physicalGameplayExecutor(actionId, source) {
+        if(actionId==='combatInput')return combatInputExecutor(source);
         if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
         if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return ()=>true; // Other devices cannot execute an action beneath the held wheel.
         const ropeRide=ridingRopeControl(); // Capture the original ride before any default or selector input is evaluated.
@@ -32201,7 +32243,12 @@
         // Wheel's KeyQ has no rebindable action at all (see
         // RESERVED_DESKTOP_CODES in input-bindings.js), so it stays a fixed
         // literal exclusion.
-        const reservedDesktopCodes = [inputBindings.desktop.interact, 'KeyQ', inputBindings.desktop.utilityMenu];
+        const reservedDesktopCodes = [inputBindings.desktop.utilityMenu];
+        if (event.code === inputBindings.desktop.toolSelect) {
+          event.preventDefault();
+          if (!event.repeat) routeGameplayInput('toolSelect','press','keyboard:'+event.code,event);
+          return;
+        }
         if (boundDesktopAction && !reservedDesktopCodes.includes(event.code)) {
           event.preventDefault();
           if (!event.repeat) routeGameplayInput(boundDesktopAction, 'press', 'keyboard:' + event.code, event);
@@ -32215,19 +32262,7 @@
           event.preventDefault(); input.keys.add(key);
         }
 
-        if (event.code === inputBindings.desktop.interact) {
-          event.preventDefault();
-          if (isDesktop) routeDesktopHoldKey('e', event);
-          else if (!event.repeat) routeGameplayInput('interact', 'press', 'keyboard:' + event.code, event);
-          return;
-        }
-        if (key === 'q') {
-          event.preventDefault();
-          if (isDesktop) { routeDesktopHoldKey('q', event); return; }
-          if (!event.repeat) routeGameplayInput('cycleToolAction', 'press', 'keyboard:' + event.code, event);
-          return;
-        }
-        // Utility Menu: hold to open the utilities wheel (Character View,
+         // Utility Menu: hold to open the utilities wheel (Character View,
         // Return to Camp, quick-select a Campfire Kit, Return to Farm) —
         // same hold-to-open/tap-does-nothing pattern as E/Q above, but
         // there's no separate tap behavior to fall back to on release (see
@@ -32318,17 +32353,20 @@
           window._desktopSelectionArc?.scrollAmmo(-dir);
           return true;
         }
-        if (isDesktop && desktopHoldKeys.q.down) {
+        if (isDesktop && heldRangedCombatInput?.source?.startsWith('keyboard:')) {
           e.preventDefault();
-          openDesktopHoldArc('q');
-          if (activeTool === 'ranged') window._desktopSelectionArc?.scrollAmmo(-dir);
-          else window._desktopSelectionArc?.scrollItem(-dir);
+          heldRangedCombatInput.openFlasks();
+          if(window._desktopSelectionArc?.currentMode?.()==='entries:ranged-flasks')window._desktopSelectionArc.scrollEntries(-dir);
           return true;
         }
-        if (isDesktop && desktopHoldKeys.e.down) {
+        if (isDesktop && toolSelectPress.down) {
           e.preventDefault();
-          openDesktopHoldArc('e');
-          window._desktopSelectionArc?.scrollTool(-dir);
+          if(!toolSelectPress.contextPickup){
+            if(toolSelectPress.timer){clearTimeout(toolSelectPress.timer);toolSelectPress.timer=null;}
+            toolSelectPress.held=true;
+            window._desktopSelectionArc?.openTool?.();
+            window._desktopSelectionArc?.scrollTool?.(-dir);
+          }
           return true;
         }
         if (isDesktop && desktopHoldKeys.c.down) {
@@ -33755,6 +33793,11 @@
         equipQuickFlask,
         restoreQuickFlask,
         canContinueQuickFlask,
+        getGearInventory:()=>gearInventory,
+        saveGearInventory,
+        canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&!quickHeldDrinkInterrupted()
+          &&!window.RangedWeapons?.playerActionState?.()&&!window.Combat?.hasPlayerStagedAction?.()
+          &&!window.HobunjiRangedWeaponArchetypes?.ownsThrownInput?.(),
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
