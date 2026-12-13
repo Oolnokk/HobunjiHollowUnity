@@ -5,7 +5,7 @@
 //     (Kenkari: an egg, and the spouse stays in bed with it until it hatches)
 //   • you female + spouse male, biologically compatible species → you feel sick, bloated, and
 //     throw up (Kenkari: you lay an egg, and your spouse stays in bed with it)
-//   • any other pairing → nothing yet (see the dream below)
+//   • any other pairing → Hunundi's letter is queued (see the dream below)
 // The first time you sleep in your farmhouse bed 4 months after the wedding:
 //   • an egg hatches / a baby is born — case 1 babies mix both parents'
 //     colors, case 2 babies take colors near their same-gender parent
@@ -306,11 +306,15 @@
   function clearAnnounceTimers() { announceTimers.forEach(clearTimeout); announceTimers = []; }
   function maybeAnnounce() {
     const p = fam.pregnancy;
-    if (!p || p.announced || H.rawDay() < p.announceRawDay) return;
+    if (!p || p.born || H.rawDay() < p.announceRawDay) return;
+    if (p.kind === 'adoption') {
+      announceAdoption(p, H.rawDay());
+      return;
+    }
+    if (p.announced) return;
     const d = deps();
     if (d.isDialogueOpen?.()) return;
     const spouseName = H.npcName(p.spouseId);
-    if (p.kind === 'adoption') { p.announced = true; H.persist(); return; }
     if (p.kind === 'spouse_live' || p.kind === 'spouse_egg') {
       const walker = H.findWalker(p.spouseId);
       const player = d.getPlayerTilePosition?.();
@@ -358,12 +362,13 @@
     if (!p || p.born || !Number.isFinite(day) || day < p.dueRawDay) return;
     if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
     if (me.bed?.areaId !== 'interior') return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
-    if (!p.announced) p.announced = true;
-    const spouseName = H.npcName(p.spouseId);
     if (p.kind === 'adoption') {
+      announceAdoption(p, day); // Catch up if a passage crossed the announcement day before the lifecycle tick.
       setTimeout(() => { if (fam.pregnancy === p && !p.born) openDreamDecision(); }, 900);
       return;
     }
+    if (!p.announced) p.announced = true;
+    const spouseName = H.npcName(p.spouseId);
     p.born = true;
     p.awaitingChild = true; // Prevents creating a new pregnancy while the birth naming UI is unresolved.
     const baby = babyFromParents(p.kind);
@@ -1088,16 +1093,25 @@
       H.persist();
     }
   }
+  function announceAdoption(p, day) {
+    if (p.kind !== 'adoption' || p.born || p.adoptionMailScheduled) return false;
+    const due = num(p.announceRawDay, num(p.dueRawDay) - (num(cfg().birthAfterDays, 112) - num(cfg().announceAfterDays, 84))); // Legacy plans use the same interval.
+    if (!Number.isFinite(day) || day < due) return false;
+    p.announced = true;
+    p.adoptionMailScheduled = true; // Distinguish old silent announcements from actual queued mail.
+    fam.adoptionMailOutbox.push(adoptionMailInstance(p)); // Persist intent before transferring ownership to MailDelivery.
+    H.persist();
+    flushAdoptionMail();
+    lastMailAttemptDay = H.rawDay();
+    return true;
+  }
   function completeDream(p, choice) {
     if (fam.pregnancy !== p || p.born || p.kind !== 'adoption') return false;
     p.born = true; // Only commit when the player finishes character creation.
     p.awaitingChild = true;
     fam.pendingAdoption = { ...choice, spouseId: p.spouseId };
-    fam.adoptionMailOutbox.push(adoptionMailInstance(p)); // Save the intent before handing it to the character-owned mail queue.
     H.toast('You wake from a vivid dream of a child you have never met…', true);
     H.persist();
-    flushAdoptionMail();
-    lastMailAttemptDay = H.rawDay();
     return true;
   }
   function openDreamDecision() {
@@ -1408,7 +1422,7 @@
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
-    _test: { tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, completeDream, migrateAdoptionPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
+    _test: { tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateAdoptionPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;
 })();
