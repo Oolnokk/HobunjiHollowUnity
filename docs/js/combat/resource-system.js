@@ -1504,6 +1504,8 @@
       amount *= footingLossMultiplier(entity); // Wind's accumulator already contains the mitigated cost; never apply resistance twice.
       if (reason === 'hit' || /impact|collision/i.test(reason)) amount *= exhaustionIncomingMultiplier(entity);
     }
+    if (options.roundingLedger) amount = quantizeCombatGrant(options.roundingLedger, entity, 'footing:livingGust', amount);
+    if (!(amount > 0)) return 0;
     const enhanced = resolveEnhancedResourceTransaction(entity, "footing", amount, { kind: "loss", reason }); // Resolute Footing absorbs at its authored 3:1 effective value.
     const ordinaryLoss = enhanced.ordinaryRemaining;
     const before = entity.footing;

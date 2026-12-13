@@ -183,9 +183,9 @@
       const maneuver = catalog?.get(selections[comboStep]);
       const customized = !!maneuver && !maneuver.isDefault;
       const impacts = customized ? maneuver.impacts : STANDARD_IMPACTS; // Ordinary combos still execute exactly one authored impact.
-      const attackOutcome = impacts.length > 1 ? window.ResourceSystem?.createAttackOutcome?.(deps.player) : null; // A multi-impact maneuver is one committed attack for whiff conditions.
+      let attackOutcome = impacts.length > 1 ? window.ResourceSystem?.createAttackOutcome?.(deps.player) : null; // A multi-impact maneuver is one committed attack for whiff conditions.
       const slotHits = new Set(); // Union of admitted physical impacts and funded echo contacts.
-      const primaryHits = new Set(); // Separate ordinary mastery eligibility from an echo-only contact.
+      let echoOnlyHits = null; // Allocate a second contact set only when an actual echo hits a new target.
       const comboEffectLedger = impacts.length > 1 ? new WeakMap() : null; // Fixed enchantment grants carry fractional remainders only within this paid slot.
       const comboIgnitionReceipt = impacts.length > 1 ? {} : null; // At most one spontaneous self-ignition across a maneuver.
       let slotSpecials = 0, slotVegetation = 0, slotMasteryGranted = false; // One slot-wide reward and notification.
@@ -232,7 +232,7 @@
         return deps.player === committedPlayer && window.Combat.deps?.player === committedPlayer
           && deps.currentWeaponKey() === weaponKey && (deps.getCurrentArea?.() ?? deps.player?.areaId) === area
           && (!deps.getHeldMode || deps.getHeldMode() === 'tool') && (!deps.getActiveTool || deps.getActiveTool() === 'weapon')
-          && !window.Combat.isStaggered(deps.player) && !deps.player._downed && !window.PlayerDowned?.isDowned?.()
+          && !window.Combat.isStaggered(deps.player) && !deps.player.prone && !deps.player._downed && !window.PlayerDowned?.isDowned?.()
           && !(Number(deps.player.health) <= 0) && !window.Combat.loadout?.isMounted?.()
           && (window.Combat.loadout?.getComboManeuvers?.(weaponKey) || []).join('|') === choiceSignature;
       }
@@ -249,6 +249,7 @@
       const hypedAttackTempo = impactIndex === 0 ? (window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1) : 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const timeScale = slotTempo ?? (1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo)))); // Bloodrush changes weapon tempo, not lunge distance.
       slotTempo = timeScale;
+      if (hypedAttackTempo > 1 && !attackOutcome) attackOutcome = window.ResourceSystem?.createAttackOutcome?.(committedPlayer); // Primary and echo share one hit/miss receipt even for a standard attack.
       const windupS = step.windupS * timeScale;
       const strikeS = step.strikeS * timeScale;
       const returnS = (step.returnS || 0) * timeScale;
@@ -317,11 +318,34 @@
       // visually inventing a fourth, unrelated-looking pose in gameplay that
       // the animation editor (which has no hit event) never showed.
       const impactAtS = windupS + strikeS;
+      let slotResolved = false, feedbackSent = false; // Delay a funded final-impact echo's feedback until its real outcome.
+      function finishSlotFeedback() {
+        if (feedbackSent || !slotResolved) return;
+        feedbackSent = true;
+          if (comboStep === 0) firstHits = slotHits; // A miss clears step-one eligibility even if a previous sequence hit.
+          else if (comboStep === 1) secondHits = slotHits;
+          else {
+            window.Combat.comboData.lastSpecialFinisher = { comboId: id, weaponKey, qualifiedTargets: qualifiedTargets.size, specialProcs: slotSpecials, ordinaryHits: slotHits.size - slotSpecials, at: performance.now() }; // Copyable mobile diagnostics.
+            firstHits.clear();
+            secondHits.clear();
+          }
+          const totalHits = slotHits.size; // Distinct creatures, not repeated impacts.
+          const name = totalHits === 1 ? slotHits.values().next().value?.def?.label || 'creature' : '';
+          const msg = totalHits > 0
+            ? (totalHits > 1 ? `${step.name}: hit ${totalHits} creatures!` : `${step.name}: hit the ${name}!`)
+            : slotVegetation > 0
+              ? `${step.name}: cut ${slotVegetation} vegetation tile${slotVegetation === 1 ? '' : 's'} into mulch.`
+            : `${step.name} connects with nothing.`;
+          // silent: every swing already has its own weapon swing/impact
+          // sfx — the generic confirm/error chime on top of that, on every
+          // single hit or miss, was redundant and noisy.
+          deps.showToast?.(slotSpecials > 0 ? `${msg} — Special Finisher!` : msg, totalHits > 0 || slotVegetation > 0, true);
+      }
       const stagedAction = window.Combat.beginStagedAction({ // Capture the engine return before claiming a busy action: it may cancel synchronously for player action locks.
         playerAttackTiming: true,
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
         deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
-        onFeyHypedEchoHit: target => { slotHits.add(target); }, // No extra mastery, mark or special effect is awarded here.
+        onFeyHypedEchoHit: target => { if (!slotHits.has(target)) { (echoOnlyHits ||= new Set()).add(target); slotHits.add(target); } }, // No extra mastery, mark or special effect is awarded here.
         windupS: impactAtS,
         strikeS: 0,
         recoverS: 0,
@@ -351,7 +375,7 @@
           for (const c of deps.hostileObjects) {
             if (!c || c.health <= 0 || c.areaId !== strikeArea || c._denHidden || Number(c.invulnUntil) > strikeNow) continue; // Unexposed den wildlife cannot be struck by a wide or repeated attack.
             const specialProc = isFinisher && qualifiedTargets.has(c);
-            const firstContact = !primaryHits.has(c); // An echo-only hit does not consume the ordinary finisher mastery receipt.
+            const firstContact = !slotHits.has(c) || echoOnlyHits?.has(c); // An echo-only hit does not consume the ordinary finisher mastery receipt.
             const specialOnce = specialProc && firstContact; // Discrete finisher effects are awarded once per target per slot. // Third hit must reconnect with the same enemy that took both openers.
             const probe = specialProc && specialOpts !== normalOpts
               ? (specialProbe ||= createProbe(specialOpts))
@@ -403,7 +427,7 @@
             }
             ordinaryHitTargets.add(c);
             slotHits.add(c);
-            primaryHits.add(c);
+            echoOnlyHits?.delete(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
               actualDamage: acceptedHealthDamage,
@@ -427,32 +451,13 @@
           }
           if (hits > 0 && !slotMasteryGranted) { deps.awardWeaponMasteryXp(); slotMasteryGranted = true; }
           if (customChain) window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
-          if (!finalImpact) return;
-          if (comboStep === 0) firstHits = slotHits; // A miss clears step-one eligibility even if a previous sequence hit.
-          else if (comboStep === 1) secondHits = slotHits;
-          else {
-            window.Combat.comboData.lastSpecialFinisher = { comboId: id, weaponKey, qualifiedTargets: qualifiedTargets.size, specialProcs: slotSpecials, ordinaryHits: slotHits.size - slotSpecials, at: performance.now() }; // Copyable mobile diagnostics.
-            firstHits.clear();
-            secondHits.clear();
-          }
-          const totalHits = slotHits.size; // Distinct creatures, not repeated impacts.
-          const name = totalHits === 1 ? slotHits.values().next().value?.def?.label || lastName : lastName;
-          const msg = totalHits > 0
-            ? (totalHits > 1 ? `${step.name}: hit ${totalHits} creatures!` : `${step.name}: hit the ${name}!`)
-            : slotVegetation > 0
-              ? `${step.name}: cut ${slotVegetation} vegetation tile${slotVegetation === 1 ? '' : 's'} into mulch.`
-            : `${step.name} connects with nothing.`;
-          // silent: every swing already has its own weapon swing/impact
-          // sfx — the generic confirm/error chime on top of that, on every
-          // single hit or miss, was redundant and noisy.
-          deps.showToast(slotSpecials > 0 ? `${msg} — Special Finisher!` : msg, totalHits > 0 || slotVegetation > 0, true);
+          if (finalImpact) { slotResolved = true; if (!attackContext.metadata?.feyHypedId) finishSlotFeedback(); }
         },
         onComplete: () => {
           if (customChain && !validSlot()) { cancelSlot(); return; }
           busyAction = null;
           if (!finalImpact) { runImpact(impactIndex + 1); return; }
-          if (comboStep === 0) firstHits = slotHits; // Include an independently admitted echo after a missed primary.
-          else if (comboStep === 1) secondHits = slotHits;
+          finishSlotFeedback(); // For a paid single-impact combo, includes an admitted echo before final diagnostics.
           if (attackOutcome) window.ResourceSystem?.finishAttackOutcome?.(attackOutcome);
           if (customChain) { lastTapAt = now(); if (isFinisher) impactParity = 0; }
         },

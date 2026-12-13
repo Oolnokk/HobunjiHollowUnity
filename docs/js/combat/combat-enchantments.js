@@ -766,7 +766,7 @@
     const player = context.attacker; // The attack owner, never a target or the currently selected weapon.
     if (!player || player.prone || !(player.health > 0) || player._downed) return false;
     const before = Number(player.footing); // Only a genuine positive-to-zero crossing earns the bonus.
-    const lost = window.ResourceSystem?.spendFooting?.(player, cost, 'Living Gust self-Footing') || 0;
+    const lost = window.ResourceSystem?.spendFooting?.(player, cost, 'Living Gust self-Footing', metadata.comboEffectLedger ? { roundingLedger: metadata.comboEffectLedger } : undefined) || 0;
     metadata.livingGustSelfFootingLost = lost;
     const causedProne = before > 0 && lost > 0 && Number(player.footing) <= 0;
     context.causedAttackerProne = causedProne;

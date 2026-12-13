@@ -136,6 +136,9 @@
     const activeArea = actor.areaId; // A removed/repositioned NPC cannot land a second swing in a later map.
     const intendedTarget = opts.feyHypedNpcTarget; // Same committed NPC target; the independent second cone must not hit an actor moved to another area.
     const sequence = { ratio: payment.ratio, used: payment.used, echo: false, echoHits: 0, firstHits: new Map() };
+    const ownedOutcome = !opts.data?.attackOutcome ? window.ResourceSystem?.createAttackOutcome?.(actor) : null; // A single NPC attack and its echo publish one receipt.
+    if (ownedOutcome) opts = { ...opts, data: { ...(opts.data || {}), attackOutcome: ownedOutcome } };
+    const finishOutcome = cancelled => { if (ownedOutcome) window.ResourceSystem?.finishAttackOutcome?.(ownedOutcome, cancelled && !ownedOutcome.contact); };
     const originalStrike = opts.onStrike, originalComplete = opts.onComplete, originalCancel = opts.onCancel;
     const npcLive = () => numeric(actor.health, 1) > 0 && (!activeArea || actor.areaId === activeArea)
       && actor._feyHypedNpcSequence === sequence;
@@ -154,6 +157,7 @@
       onComplete: first => {
         if (!npcLive()) {
           clean();
+          finishOutcome(true);
           originalComplete?.(first);
           lastNpcEcho = { used: payment.used, skipped: 'actor died, left area or changed attack' };
           return;
@@ -169,11 +173,13 @@
           onComplete: stage => {
             const hits = sequence.echoHits;
             clean();
+            finishOutcome(false);
             originalComplete?.(stage); // Cooldown, combo chaining and authored swing settle happen only after the second stage.
             lastNpcEcho = { used: payment.used, ratio: payment.ratio, hits, ability: opts.data?.voiceAbilityId || opts.data?.comboId || 'npcMelee' };
           },
           onCancel: stage => {
             clean();
+            finishOutcome(true);
             originalCancel?.(stage);
             lastNpcEcho = { used: payment.used, cancelled: true };
           },
@@ -183,12 +189,13 @@
       },
       onCancel: stage => {
         clean();
+        finishOutcome(true);
         originalCancel?.(stage); // No phantom hit if the NPC is staggered or its first stage is canceled.
         lastNpcEcho = { used: payment.used, cancelled: true };
       },
     };
     const first = combat.beginStagedAction(firstOpts);
-    if (first?.cancelled) clean();
+    if (first?.cancelled) { clean(); finishOutcome(true); }
     return first;
   }
 
@@ -211,6 +218,8 @@
       presentation: null, bound: false, cancelled: false, area: window.Combat?.deps?.getCurrentArea?.() || actor.areaId,
     };
     context.metadata ||= {};
+    context.metadata.comboEffectLedger ||= new WeakMap(); // Only a paid echo needs fractional rounding even for a single-hit ability.
+    context.metadata.comboIgnitionReceipt ||= {};
     context.metadata.feyHypedUsed = attack.used;
     context.metadata.feyHypedId = attack.id;
     pendingByActor.set(actor, attack);
