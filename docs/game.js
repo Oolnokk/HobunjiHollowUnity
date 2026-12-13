@@ -6045,7 +6045,7 @@
         // the player must not turn them into the player's own swing.
         const actorAttacker = dmgOpts?.attacker && dmgOpts.attacker !== player ? dmgOpts.attacker : null;
         const activeMeleeStrike = activeTool === 'weapon' || (activeTool === 'adventuring' && dmgOpts?.abilityId === 'torch_swing'); // The stationary torch shares the final player melee reach gate.
-        if (!environmentalImpact && !actorAttacker && !dmgOpts?.ranged && heldMode === 'tool' && activeMeleeStrike && sourceNearPlayer) {
+        if (!environmentalImpact && !actorAttacker && !dmgOpts?.ranged && !dmgOpts?.hookCollateral && heldMode === 'tool' && activeMeleeStrike && sourceNearPlayer) {
           const reach = window.RangedWeapons?.meleeReachCheck?.(player, c, 0.4);
           if (reach && !reach.reachable) {
             lastMeleeHeightBlock = {
@@ -33829,7 +33829,7 @@
         const source=visual?.userData?.toolPlane;
         if(!visual||!source||!visual.parent)return null;
         const main=window.HobunjiDualWieldWeaponVisuals?.editorMainCopy?.();
-        const plane=main?.parent?.visible&&main.visible!==false?main:source;
+        const plane=main?.parent?.parent===source&&main.parent.visible&&main.visible!==false?main:source; // Never sample another tool's stale dual copy.
         const head=plane.children?.find(n=>String(n.name).endsWith('_flail_head'))
           ||visual.children?.find(n=>String(n.name).endsWith('_flail_head'));
         if(head?.visible!==false&&head){
@@ -33837,6 +33837,7 @@
           position.quaternion=head.getWorldQuaternion(new THREE.Quaternion());
           return position;
         }
+        if(window.HobunjiWeaponSpriteAssemblies?.assemblyKind?.(visual)==='flail')return null; // Do not attach to the handle while the live flexible head is unavailable.
         const api=window.ModularWeapons;
         const parts=api?.decode?.(key);
         const def=TOOL_ITEM_DEFS[key];
@@ -33857,7 +33858,9 @@
           const unit=TOOL_MODEL_WIDTH/450; // The composition uses the original 450 × 1204 authored tool frame.
           hookHeadLocal={key,geometry,point:new THREE.Vector3((x-225)*unit,(602-y)*unit,0)};
         }
-        const position=plane.localToWorld(hookHeadLocal.point.clone());
+        const local=hookHeadLocal.point.clone();
+        window.HeldGroundPose?.adjustHaftPoint?.(plane,local); // Follow the same compressed geometry as the actual weapon art.
+        const position=plane.localToWorld(local);
         position.quaternion=plane.getWorldQuaternion(new THREE.Quaternion());
         return position;
       }
@@ -33879,7 +33882,12 @@
         const group=c.avatarRef?.group;
         if(!group?.parent||c._wildlifeVisualsReleased||!getHookHead(currentWeaponKey()))return false;
         if(window.ImpactRagdollPlayback?.holdCreatureHookPose?.(c)!==true)return false;
-        c._hookPresentation={group,quaternion:group.quaternion.clone(),shadowVisible:c.groundShadow?.visible}; // Restore the original rig rather than creating a replacement.
+        const holders=[c._banditToolHolder,c._banditRangedToolHolder,c._banditFlaskToolHolder,c._banditTrailMesh].filter(Boolean).map(node=>({node,visible:node.visible})); // Separate scene-owned enemy weapon visuals cannot remain floating at their capture position.
+        const handData=c.avatarRef?.handRigAvatarRoot?.userData;
+        c._hookPresentation={group,quaternion:group.quaternion.clone(),shadowVisible:c.groundShadow?.visible,holders,handData,handHolder:handData?.proceduralHandToolHolder};
+        c._hookCaptured=true; // Other actor systems can cheaply exclude this one captured actor.
+        for(const {node} of holders)node.visible=false;
+        if(handData)handData.proceduralHandToolHolder=null;
         if(c.groundShadow)c.groundShadow.visible=false;
         window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
         window.Combat?.cancelStagedForAttacker?.(c);window.EnemyDodge?.cancel?.(c);
@@ -33899,7 +33907,10 @@
       function releaseHookTarget(c,point,reason){
         const saved=c._hookPresentation;
         c._hookPresentation=null;
+        c._hookCaptured=false;
         window.ImpactRagdollPlayback?.clearCreatureHookPose?.(c);
+        for(const {node,visible} of saved?.holders||[])node.visible=visible;
+        if(saved?.handData)saved.handData.proceduralHandToolHolder=saved.handHolder;
         hookHeadLocal=null;
         if(saved?.group===c.avatarRef?.group)saved.group.quaternion.copy(saved.quaternion);
         if(c.groundShadow&&saved)c.groundShadow.visible=saved.shadowVisible!==false;
@@ -33942,13 +33953,13 @@
         findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,hookObstacle,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
         damageHookTarget:(c,amount,knockback,opts)=>{
-          if(Number.isFinite(amount)&&amount>0)damageCreature(c,amount,player.x,player.y,knockback,{...opts,attacker:player,hookCollateral:true,noStagger:true});
+          if(Number.isFinite(amount)&&amount>0)damageCreature(c,amount,player.x,player.y,knockback,{...opts,attacker:player,hookCollateral:true,noStagger:true,ignoreDodge:true});
         },
-        resolveHookObstacle:(c,hit,action)=>{
+        resolveHookObstacle:(c,hit,action,applyDirect)=>{
           const abil=weaponAbility('cut');
           const damage=Number(action.attackContext?.damage??abil?.damage)||0;
           const knockback=Number(action.attackContext?.knockbackPxS??abil?.knockbackPxS)||0;
-          damageCreature(c,damage,player.x,player.y,0,{attacker:player,hookCollateral:true,noStagger:true,tag:currentWeaponDamageType()});
+          if(applyDirect)damageCreature(c,damage,player.x,player.y,0,{attacker:player,hookCollateral:true,noStagger:true,ignoreDodge:true,tag:currentWeaponDamageType()});
           if(c.health>0)window.KnockbackCollisionImpact?.resolveStrength?.(c,hit.descriptor,knockback*KNOCKBACK_DUR_S/TILE,TILE,knockbackImpactHooks(c,hit.descriptor,hit.dirX,hit.dirY),{mode:'hook',popupCredit:true});
         },
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
