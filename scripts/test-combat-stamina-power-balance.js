@@ -86,14 +86,19 @@ assert.deepEqual(productionHitResourceDamage(8, { tag: 'blunt', footingDamageMul
 assert.deepEqual(productionHitResourceDamage(8, { tag: 'poison' }), { health: 8, footing: 8, knockbackMultiplier: 1 }, 'Unconfigured damage types retain neutral multipliers');
 
 const swingComboCost = attackValues.combo.swingCombo.reduce((sum, step) => sum + step.staminaCost, 0); // Full three-hit sweep combo cost before perks/buffs.
-const pokeComboCost = attackValues.combo.pokeCombo.reduce((sum, step) => sum + step.staminaCost, 0); // Full thrust combo is the new heavy-charge balance anchor.
+const pokeComboCost = attackValues.combo.pokeCombo.reduce((sum, step) => sum + step.staminaCost, 0); // Full thrust combo remains the cheaper setup for the heavy payoff.
 const fullBreakerCost = breaker.COST_MAX; // One cumulative full-pose price, independent of time held.
 const standardStaminaBar = 100; // Ordinary player combat budget used by existing resource-system balance fixtures.
 assert.equal(fullBreakerCost, 54, 'full Charged Breaker should cost 54 Stamina at authored maximum charge');
-assert.equal(fullBreakerCost, pokeComboCost, 'full Charged Breaker should cost exactly one completed thrust combo');
-assert(fullBreakerCost < swingComboCost, 'full Charged Breaker remains slightly cheaper than a completed sweep combo');
+assert.equal(pokeComboCost, 27, 'full thrust combo costs half its former 54 Stamina');
+assert.equal(swingComboCost, 31.5, 'full sweep combo costs half its former 63 Stamina');
+assert.equal(fullBreakerCost, 2 * pokeComboCost, 'full Charged Breaker still costs 54 Stamina, twice the cheaper thrust combo');
+assert(fullBreakerCost > swingComboCost, 'the full held payoff costs more than a complete setup combo');
 assert.equal('CHARGE_DRAIN_PER_S' in breaker, false, 'obsolete time-drain setting must not reappear');
-assert(swingComboCost + fullBreakerCost > standardStaminaBar, 'full sweep combo and full Charged Breaker must exceed an untouched Stamina bar');
+assert(swingComboCost + fullBreakerCost <= standardStaminaBar, 'a full sweep combo and marked held payoff fit into a fresh Stamina bar');
+assert(pokeComboCost + fullBreakerCost <= standardStaminaBar, 'a full thrust combo and marked held payoff also fit into a fresh Stamina bar');
+assert(2 * swingComboCost + fullBreakerCost > standardStaminaBar, 'two sweep combos and a full held payoff still require recovery');
+assert(2 * pokeComboCost + fullBreakerCost > standardStaminaBar, 'two thrust combos and a full held payoff still require recovery');
 
 const swingFinisherDamage = Math.round(nativeCopperCutDamage * attackValues.combo.swingCombo[2].damageMul); // Direct damage of the mark-granting third sweep hit.
 const oneMarkBreakerBonus = fullBreakerDamage * deathMarks[0] - fullBreakerDamage; // Extra heavy damage earned by successfully reaching the third combo hit.
