@@ -145,6 +145,69 @@ async function run() {
   }), true);
   persistence.reload();
   assert.deepEqual(plain(persistence.groupsFor('egg', 2).map(group => group.genotype)), [coat, carrier]);
-  console.log('inventory variants: exact lineage selection, persistence, qualities, festival offerings, atomic purchases and cached head crops passed');
+  // Exercise the real Jubmir shop's UI purchase callback against the real staged lineage writer.
+  vm.runInContext(source('jubmir-dabinggi-hounds'), context);
+  vm.runInContext(source('shop-quantity'), context);
+  vm.runInContext(source('jubmir-shop'), context);
+  const eggKey = 'dabinggiHoundEgg';
+  const callbacks = [];
+  const list = { appendChild() {}, set innerHTML(value) { callbacks.length = 0; } };
+  context.document.getElementById = id => id === 'jubmirShopList' ? list : null;
+  context.document.createElement = () => ({ querySelector: () => ({}) });
+  window.ShopQuantity = { ...window.ShopQuantity, attach(button, options) { callbacks.push(options); } };
+  window.ConditionRegistry = { entryEligible: () => true };
+  inventory.gold = 1000;
+  let day = 7, failPurchase = false, saveCalls = 0;
+  const calendar = { get day() { return day; } };
+  window.JubmirShop.init({
+    tothalWorldId: () => 'world', getShopStock: () => ({}), lootShopWorldState: () => ({}),
+    calendar, inventory, esc: value => value, showToast() {}, buildInventoryGrid() {},
+    saveMemberWorldData() {
+      saveCalls++;
+      const candidate = JSON.parse(storage.hobunjiSaveMeta);
+      const world = candidate.worlds[0], member = world.members.player;
+      persistence.captureStagedOffering(member);
+      window.JubmirShop.captureStagedStock(world);
+      member.nonGearInventory = { ...inventory };
+      if (failPurchase) return false;
+      storage.hobunjiSaveMeta = JSON.stringify(candidate);
+      return true;
+    },
+  });
+  const jubmir = window.JubmirShop;
+  const starting = jubmir.getStock();
+  assert.ok(starting.eggQuantity === 2 || starting.eggQuantity === 3);
+  assert.deepEqual(plain(starting.eggGenotype), plain(window.JubmirDabinggiHounds.makeJubmirHoundGenotype()));
+  jubmir.render();
+  const beforeFailedEgg = storage.hobunjiSaveMeta;
+  failPurchase = true;
+  callbacks[0].purchase(1);
+  assert.equal(storage.hobunjiSaveMeta, beforeFailedEgg, 'failed Jubmir purchase leaves the entire durable save unchanged');
+  assert.equal(inventory.gold, 1000);
+  assert.equal(inventory[eggKey] || 0, 0);
+  assert.equal(persistence.groupsFor(eggKey, 0).length, 0);
+  failPurchase = false;
+  const beforeSuccess = saveCalls;
+  for (let n = 0; n < starting.eggQuantity; n++) callbacks[0].purchase(1);
+  assert.equal(saveCalls - beforeSuccess, starting.eggQuantity, 'one canonical write per purchased egg');
+  assert.equal(inventory[eggKey], starting.eggQuantity);
+  assert.equal(inventory.gold, 1000 - 200 * starting.eggQuantity);
+  assert.equal(callbacks.length, 0, 'sold-out row no longer has a purchase callback');
+  persistence.reload();
+  const sold = jubmir.getStock();
+  assert.equal(sold.purchasedByKey[eggKey], starting.eggQuantity);
+  assert.deepEqual(plain(persistence.groupsFor(eggKey, inventory[eggKey])[0].genotype), plain(starting.eggGenotype));
+  day++;
+  const next = jubmir.getStock();
+  assert.equal(next.purchasedByKey[eggKey] || 0, 0);
+  assert.ok(next.eggQuantity === 2 || next.eggQuantity === 3);
+  // A legacy one-egg purchase stays spent when today's stock migrates.
+  const legacyMeta = JSON.parse(storage.hobunjiSaveMeta);
+  legacyMeta.worlds[0].jubmirStock = { day, genotype: { base: { color: '#bad' } }, purchased: true };
+  storage.hobunjiSaveMeta = JSON.stringify(legacyMeta);
+  const migrated = jubmir.getStock();
+  assert.equal(migrated.purchasedByKey[eggKey], 1);
+  assert.deepEqual(plain(migrated.eggGenotype), plain(starting.eggGenotype));
+  console.log('inventory variants: exact lineage selection, persistence, qualities, festival offerings, atomic merchant purchases and cached head crops passed');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

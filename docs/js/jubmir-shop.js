@@ -127,6 +127,7 @@
     for (const entry of _jubmirGoods()) {
       if (!window.ConditionRegistry.entryEligible(entry, deps.lootShopWorldState())) continue;
       const purchased = Number(stock.purchasedByKey[entry.key]) || 0; // Used to render this entry's remaining daily stock.
+      const waiting = !!entry.givesGenotype && !stock.eggGenotype; // A late feature load is not sold-out stock.
       const soldOut = purchased >= stockCap(entry, stock); // Used to disable a depleted goods row.
       const learned = !!entry.abilityId && !!window.TechniqueScrolls?.isUnlocked?.(entry.abilityId); // Used to avoid selling a manual whose only purpose is already fulfilled.
       if (entry.abilityId) window.TechniqueScrolls?.ensureManualItemDef?.(entry.abilityId);
@@ -136,10 +137,10 @@
         <div class="sh-icon">${entry.icon || '📦'}</div>
         <div class="sh-info">
           <div class="sh-name">${deps.esc(entry.name)}</div>
-          <div class="sh-desc">${learned ? 'Already learned.' : soldOut ? 'Sold out — Jubmir will have another tomorrow.' : deps.esc(entry.desc || '')}${entry.givesGenotype && !soldOut ? ` In stock: ${stockCap(entry, stock) - purchased}` : ''}</div>
+          <div class="sh-desc">${learned ? 'Already learned.' : waiting ? 'Egg lineage is still loading. Reopen the shop shortly.' : soldOut ? 'Sold out — Jubmir will have more tomorrow.' : deps.esc(entry.desc || '')}${entry.givesGenotype && !soldOut ? ` In stock: ${stockCap(entry, stock) - purchased}` : ''}</div>
           <div class="sh-price">${entry.price}g</div>
         </div>
-        <button class="shop-buy-btn" ${soldOut || learned ? 'disabled' : ''}>${learned ? 'Learned' : soldOut ? 'Sold Out' : 'Buy'}</button>
+        <button class="shop-buy-btn" ${soldOut || learned ? 'disabled' : ''}>${learned ? 'Learned' : waiting ? 'Loading' : soldOut ? 'Sold Out' : 'Buy'}</button>
       `;
       if (!soldOut && !learned) window.ShopQuantity.attach(row.querySelector('button'), {
         maximum: () => purchaseLimit(entry, stock), price: entry.price, showControls: !entry.abilityId && !entry.givesGenotype && Number(entry.maxPerRestock) > 1,

@@ -601,6 +601,18 @@
     const genetics = window.CreatureGenetics;
     const signature = window.InventoryStacks?.genotypeKey;
     if (!hounds?.escortCount || !genetics?.makeDefaultGenotype || !signature) return false;
+    // During rescue, the default generator is temporarily overridden with Jubmir's authored coat.
+    if (window.OpeningStoryCutscene?.debugSnapshot?.().phase === 'rescue') return false;
+    try { return buildEggStock(caravan, hounds, genetics, signature); }
+    catch (error) {
+      const message = String(error?.message || error);
+      if (caravan._eggStockError !== message) window.__farmLog?.('[slagothim] hound egg stock: ' + message, 'warn');
+      caravan._eggStockError = message; // A late feature loader must not break road travel or flood diagnostics.
+      return false;
+    }
+  }
+
+  function buildEggStock(caravan, hounds, genetics, signature) {
     const unique = new Map(); // Full alleles, including hidden carriers, distinguish stock rows.
     for (const member of caravan.members) {
       const id = `slagothim_trader:${caravan.id}:${member.index}`;
@@ -616,17 +628,20 @@
       }
     }
     const rng = seededRng(`${worldSeedLabel()}:${caravan.id}:hound-eggs`); // Separate from existing seeded goods.
+    const eggs = []; // Stage every row before publishing; retries cannot append a partial batch.
     for (const { genotype, names } of unique.values()) {
       const traits = genetics.genotypeTraits?.('dabinggi-hound', genotype);
       const colors = traits?.colors?.map(color => color.colorName || color.color) || [genotype.base.color];
       const patterns = traits?.patterns?.map(pattern => pattern.label + (pattern.carrier ? ' (carrier)' : '')) || [];
       const label = [colors.join(' / '), ...patterns].filter(Boolean).join(' · ');
-      caravan.stock.push(itemEntry('dabinggiHoundEgg', intRoll(rng, 2, 3), 200, {
+      eggs.push(itemEntry('dabinggiHoundEgg', intRoll(rng, 2, 3), 200, {
         id: `item:dabinggiHoundEgg:${signature(genotype)}`, genotype: JSON.parse(JSON.stringify(genotype)),
         label: 'Dabinggi-hound Egg', icon: '🥚',
         desc: label, note: 'Hound lineage: ' + [...names].join(', '),
       }));
     }
+    caravan.stock.push(...eggs);
+    caravan._eggStockError = null;
     caravan.eggStockReady = true; // Keep zero-quantity rows and this flag so a sold-out visit cannot refill.
     return true;
   }

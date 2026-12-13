@@ -168,7 +168,10 @@
     if (!entry.genotypes[slot] && master.npcId !== OWNER_NPC_ID) {
       const genes = window.SlagothimTraders?.getHoundGenotypes?.(entry.walker);
       if (genes === null) return null; // A real caravan waits for its persistent genotype source.
-      if (genes) entry.genotypes = genes;
+      if (genes) {
+        if (!genes[slot]) return null; // Never substitute random genes for a registered escort slot.
+        entry.genotypes = genes;
+      }
     }
     const genotype = entry.genotypes[slot] ||= master.npcId === OWNER_NPC_ID
       ? makeJubmirHoundGenotype()
