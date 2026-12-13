@@ -430,7 +430,7 @@
     new URL('js/overwear-hand-occlusion.js?v=20261212overwearHandAudit2', docsBase).href,
     new URL('js/procedural-hand-attachments.js?v=20261212overwearHandAudit2', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213familyAudit3', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261212maoaoExtremities1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
     new URL('js/procedural-hand-shoulder-aim.js?v=20261213hfe4d588', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261212overwearHandAudit2', docsBase).href,
