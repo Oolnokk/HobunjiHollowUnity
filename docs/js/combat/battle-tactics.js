@@ -230,16 +230,18 @@
     const id=mode==='weapon'?selected():null;
     const definition=TACTICS[id];
     const icon=mode==='ranged'?(deps.getRangedFlaskIcon?.()||'🧪'):definition?.icon||'⚔️';
-    const showCharges=id==='beastTrap';
-    const fraction=showCharges?trapCharges+'/'+TRAP.maxCharges:'';
-    const label=mode==='ranged'?'Ranged flask':definition?definition.label+(showCharges?' · '+fraction+' charges':''):'Battle tactic or ranged flask';
+    const flaskStatus=mode==='ranged'?window.AlchemyFlasks?.chargeStatus?.():null;
+    const status=flaskStatus||(id==='beastTrap'?trapChargeStatus():null);
+    const showCharges=!!status;
+    const fraction=status?status.charges+'/'+status.maxCharges:'';
+    const label=mode==='ranged'?'Ranged flask'+(showCharges?' · '+fraction+' charges':''):definition?definition.label+(showCharges?' · '+fraction+' charges':''):'Battle tactic or ranged flask';
     if(combatIcon.textContent!==icon)combatIcon.textContent=icon;
     if(combatFraction.textContent!==fraction)combatFraction.textContent=fraction;
     if(combatFraction.hidden===showCharges)combatFraction.hidden=!showCharges;
-    const charging=showCharges&&trapCharges<TRAP.maxCharges;
+    const charging=showCharges&&status.charges<status.maxCharges;
     if(combatLevel.hidden===charging)combatLevel.hidden=!charging;
     if(charging){
-      const level=Math.min(99,Math.floor(100*trapRecharge/TRAP.rechargeS)); // Quantized cosmetic water level; at most 100 style writes per recharge.
+      const level=Math.min(99,Math.floor(100*status.rechargeProgress)); // Quantized cosmetic water level; at most 100 style writes per recharge.
       if(renderedLevel!==level){combatLevel.style.setProperty('--trap-recharge',level+'%');renderedLevel=level;}
     }else renderedLevel=-1;
     if(combatButton.getAttribute('aria-label')!==label)combatButton.setAttribute('aria-label',label);

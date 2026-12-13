@@ -22,7 +22,7 @@
     if (!source) return Promise.reject(new Error('Missing surface PNG source'));
     const rotation = ((Math.round(Number(settings.rotationDeg || 0) / 90) * 90) % 360 + 360) % 360;
     const paddingX = limit(settings.paddingX, 0, .45), paddingY = limit(settings.paddingY, 0, .45);
-    const key = JSON.stringify([source, rotation, paddingX, paddingY, !!settings.fillEnabled, settings.fillColor]);
+    const key = JSON.stringify([source, rotation, paddingX, paddingY, !!settings.fillEnabled, settings.fillColor, settings.verdigrisMastery || 0]);
     if (canvasCache.has(key)) return canvasCache.get(key);
     const pending = new Promise((resolve, reject) => {
       const image = new Image();
@@ -53,6 +53,7 @@
               options: window.getPortraitTintingConfig?.(),
             }) || rotated;
           }
+          sourceCanvas=window.ProceduralFurniture?.applyVerdigrisCanvas?.(sourceCanvas,settings.verdigrisMastery)||sourceCanvas;
           if (!paddingX && !paddingY) { resolve(sourceCanvas); return; }
           const padded = document.createElement('canvas');
           padded.width = Math.max(1, Math.ceil(sourceCanvas.width / (1 - 2 * paddingX)));
@@ -68,7 +69,7 @@
   }
 
   function sharedSurfaceTexture(settings, repeatU, repeatV) {
-    const key = JSON.stringify([resolveSource(settings.source),settings.rotationDeg,settings.paddingX,settings.paddingY,!!settings.fillEnabled,settings.fillColor,repeatU,repeatV]);
+    const key = JSON.stringify([resolveSource(settings.source),settings.rotationDeg,settings.paddingX,settings.paddingY,!!settings.fillEnabled,settings.fillColor,settings.verdigrisMastery || 0,repeatU,repeatV]);
     if (!textureCache.has(key)) {
       const task = decodeCanvas(settings).then(canvas => {
         const texture = new THREE.CanvasTexture(canvas);

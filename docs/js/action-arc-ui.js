@@ -272,7 +272,7 @@
     const n = entries.length, step = n > 1 ? (ARC_S - ARC_E) / (n - 1) : 0;
     entries.forEach((entry, index) => {
       const deg = ARC_S - index * step;
-      const extra = [(entry.active || entry.initial) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || ''].filter(Boolean).join(' ');
+      const extra = [(entry.active || entry.initial) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || '', (entry.flaskCharge || window.AlchemyFlasks?.isThrowingFlask?.(entry.id)) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
       const el = _mkSlot(deg, entry.icon, entry.label, extra, radius);
       _arcSlots.push({ angle: deg, el, data: { ...entry, type: 'entry' } });
       if (entry.initial) _arcActive = index;
@@ -362,7 +362,7 @@
     slots.forEach((s, i) => {
       const deg = ARC_S - i * step, pt = _arcPt(deg);
       const k = s.type === 'arrow' ? `a${s.dir}` : `i${s.index}`;
-      const extra = s.type === 'arrow' ? 'arc-arrow' : (s.index === activeItemIndex ? 'arc-active' : '');
+      const extra = s.type === 'arrow' ? 'arc-arrow' : [s.index === activeItemIndex ? 'arc-active' : '',window.AlchemyFlasks?.isThrowingFlask?.(s.key) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
       if (oldByKey.has(k)) {
         const old = oldByKey.get(k); kept.add(k);
         old.el.style.left = pt.x + 'px'; old.el.style.top = pt.y + 'px';

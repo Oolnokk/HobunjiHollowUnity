@@ -640,6 +640,39 @@
     _texCache.set(filename, entry);
     return entry;
   }
+  // Authored mastery-level patina uses the existing weapon mask and outline rasterizer.
+  // Rank 3 starts at 150/300 XP = 50% coverage; cache per source image and rank.
+  const verdigrisCoverage = [0,40,90,150,220,300].map(x=>x/300);
+  const verdigrisCanvases = new WeakMap(); // Reuses painted pixel art, independent of instance placement and A/B pose.
+  function verdigrisRank(value) { return Math.max(0,Math.min(5,Math.round(Number(value)||0))); }
+  function applyVerdigrisCanvas(image, rank) {
+    rank=verdigrisRank(rank);
+    if (!rank || !image) return image;
+    const metal=window.ToolMetalRecolor, fill=window.ColorFill;
+    if (!metal?.buildOxidationMask || !fill?.hsvValueFillPixels) return image;
+    let variants=verdigrisCanvases.get(image);
+    if (!variants) { variants=new Map();verdigrisCanvases.set(image,variants); }
+    if (variants.has(rank)) return variants.get(rank);
+    const canvas=document.createElement('canvas');
+    const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+    if (!w||!h) return image;
+    // Limit only the new patina raster; the authored texture is still reused for every trap.
+    const scale=Math.min(1,512/Math.max(w,h));
+    canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    if (!ctx) return image;
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;
+    const mask=new Uint8Array(canvas.width*canvas.height);
+    for(let i=0;i<mask.length;i++) if(data[i*4+3]>=4) mask[i]=1;
+    const patina=metal.buildOxidationMask(mask,canvas.width,canvas.height,verdigrisCoverage[rank],{seed:28480,blotchCount:14});
+    const outline=metal.buildOxidationOutlineMask(patina,mask,canvas.width,canvas.height,2,false);
+    fill.hsvValueFillPixels(data,[0x57,0xB3,0x8B],{sourceData:new Uint8ClampedArray(data),applyPredicate:i=>!!patina[i>>2],saturationMode:'target'});
+    for(let i=0;i<outline.length;i++) if(outline[i]) { data[i*4]=0;data[i*4+1]=0;data[i*4+2]=0; }
+    ctx.putImageData(pixels,0,0);
+    variants.set(rank,canvas);
+    return canvas;
+  }
   function finishPartTexture(texture, image) {
     const fill = texture.userData?.furnitureFill; // Authored fill settings retained while the PNG loads.
     if (fill && typeof window.getShadeFillCanvas === 'function') {
@@ -649,6 +682,7 @@
         options: window.getPortraitTintingConfig?.(),
       });
     }
+    image=applyVerdigrisCanvas(image,texture.userData?.furnitureVerdigrisMastery);
     if ((THREE.TextureSource || THREE.Source) && texture.source) texture.source = new (THREE.TextureSource || THREE.Source)(image);
     else texture.image = image;
     texture.needsUpdate = true;
@@ -674,7 +708,8 @@
     const repeatU = Math.max(.01, Number(part.materialRepeatU) || 1), repeatV = Math.max(.01, Number(part.materialRepeatV) || 1);
     const fill = part.materialFillMode !== 'never' && part.materialFillEnabled && /^#[0-9a-f]{6}$/i.test(part.materialFillColor || '') ? part.materialFillColor : null;
     const srgb = part.materialTextureColorSpace === 'srgb'; // Explicit authored color texture; keep legacy furniture encodings isolated.
-    const key = [part.materialTexture, rotation.toFixed(5), repeatU, repeatV, fill || '-', srgb ? 'srgb' : 'legacy'].join('|');
+    const rank=verdigrisRank(part.materialVerdigrisMastery); // Cache identity includes the authored oxidation stage.
+    const key = [part.materialTexture, rotation.toFixed(5), repeatU, repeatV, fill || '-', srgb ? 'srgb' : 'legacy',rank].join('|');
     let tex = _sharedPartTextures.get(key);
     if (!tex) {
       const entry = texEntry(part.materialTexture);
@@ -684,6 +719,7 @@
       tex.userData = Object.assign({}, tex.userData); // three.js r128 Textures have no userData field; give each clone its own.
       tex.userData.furnitureTexture = part.materialTexture;
       tex.userData.furnitureFill = fill;
+      tex.userData.furnitureVerdigrisMastery = rank;
       tex.userData.furnitureShared = true;
       if (srgb && THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace; // Recolored canvas bytes use the same sRGB interpretation as the sprite palette.
       if (!entry.loaded) entry.pendingClones.add(tex);
@@ -1139,6 +1175,7 @@ function campfireRecipe() {
     applyRockContacts,
     getRockContactArea,
     makePartMaterial,
+    applyVerdigrisCanvas,verdigrisRank,
     latestChange: 'Contact area now controls shared attachment patches before roughening: small patches preserve more rock detail; large patches hold broader joints together.',
     shade,
     CATALOG,

@@ -4,7 +4,7 @@
   "id": "beastTrap",
   "name": "Beast Trap",
   "sourceSchema": "hobunji_furniture_surface_author.v58",
-  "notes": "A/OFF is open and armed; B/ON snaps the opposing toothed bronze jaws upward. The battle tactic owns placement and capture. All authored part dimensions, translations and A/B states are 75% of the original size; Tin Bronze #CD7F32. Both mechanism endpoints additionally halve the assembled model on world X/Z only, retaining its height and hinge alignment. The tinted carved_smooth texture is sRGB.",
+  "notes": "A/OFF is open and armed; B/ON snaps the opposing toothed bronze jaws upward. The battle tactic owns placement and capture. All authored part dimensions, translations and A/B states are 75% of the original size; Tin Bronze #CD7F32. Both mechanism endpoints additionally halve the assembled model on world X/Z only, retaining its height and hinge alignment. The tinted carved_smooth texture is sRGB. Tin Bronze uses fixed mastery-3 (50%) cached verdigris.",
   "footprint": {
     "w": 1,
     "d": 1
@@ -41,7 +41,8 @@
         "sz": 0.585
       },
       "segments": 16,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "trigger",
@@ -67,7 +68,8 @@
       },
       "topScaleX": 0.92,
       "topScaleZ": 0.92,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "hinge_back",
@@ -91,7 +93,8 @@
         "sy": 0.1125,
         "sz": 0.09
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "hinge_front",
@@ -115,7 +118,8 @@
         "sy": 0.1125,
         "sz": 0.09
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_jaw",
@@ -139,7 +143,8 @@
         "sy": 0.06375,
         "sz": 0.48
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_arm_back",
@@ -163,7 +168,8 @@
         "sy": 0.05625,
         "sz": 0.05625
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_arm_front",
@@ -187,7 +193,8 @@
         "sy": 0.05625,
         "sz": 0.05625
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_tooth_0",
@@ -213,7 +220,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_tooth_1",
@@ -239,7 +247,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_tooth_2",
@@ -265,7 +274,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_tooth_3",
@@ -291,7 +301,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "left_tooth_4",
@@ -317,7 +328,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_jaw",
@@ -341,7 +353,8 @@
         "sy": 0.06375,
         "sz": 0.48
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_arm_back",
@@ -365,7 +378,8 @@
         "sy": 0.05625,
         "sz": 0.05625
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_arm_front",
@@ -389,7 +403,8 @@
         "sy": 0.05625,
         "sz": 0.05625
       },
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_tooth_0",
@@ -415,7 +430,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_tooth_1",
@@ -441,7 +457,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_tooth_2",
@@ -467,7 +484,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_tooth_3",
@@ -493,7 +511,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     },
     {
       "id": "right_tooth_4",
@@ -519,7 +538,8 @@
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12,
-      "materialTextureColorSpace": "srgb"
+      "materialTextureColorSpace": "srgb",
+      "materialVerdigrisMastery": 3
     }
   ],
   "puzzle": {
