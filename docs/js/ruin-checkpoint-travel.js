@@ -240,7 +240,7 @@
     function teleport(destination,message){
       const at=destination?.at||destination;
       if(!at||disposed||!player())return false;
-      const ok=root.DevRandomRuin?.setPlayerWorldPoint?.(at,{grounded:true,snapCamera:true});
+      const ok=root.DevRandomRuin?.setPlayerWorldPoint?.(at,{grounded:true,snapCamera:true,checkpointTravel:true,requireStorySupport:destination?.kind==='shaft'}); // Commit exact-story travel and release previous jump ownership.
       if(ok){showToast?.(message,true);return true;}
       showToast?.('The waystone cannot reach that landing.',false);
       return false;
