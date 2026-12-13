@@ -584,8 +584,10 @@
       teardown(key);
       return null;
     }
+    const shield = key === PLAYER_KEY && context.source === 'runtime' ? global.HobunjiShieldEquipment?.active?.() : null;
+    context.shieldKey = shield?.key || null; // Rebuild only when the role or equipped item changes.
     const existing = states.get(key);
-    if (existing && (existing.visual !== context.visual || existing.plane !== context.plane)) teardown(key);
+    if (existing && (existing.visual !== context.visual || existing.plane !== context.plane || existing.shieldKey !== context.shieldKey)) teardown(key);
     const dual = key === PLAYER_KEY ? currentDualState() : actorDualState(record);
     const found = states.get(key);
     // Invisible offhand tool: a pose that is neither 2H nor Dual Wield can still hold an INVISIBLE copy of the weapon in the free hand, placed by the
@@ -606,7 +608,7 @@
     current.mainRoot.visible = active;
     current.offRoot.visible = active || invisible;
     if (current.offMesh) {
-      current.offMesh.visible = !invisible; // The offhand tool exists for hand placement only; nothing is drawn.
+      current.offMesh.visible = !invisible && !shield; // Keep the animated grip matrix, never the cloned weapon's visible art. // The offhand tool exists for hand placement only; nothing is drawn.
       current.offMesh.position.z = invisible ? 0 : HALF_Z_SEPARATION; // No bread-slice separation for a tool that is never seen.
     }
 
@@ -663,7 +665,7 @@
       if(active||(invisible&&!current.freeOffhandAnchor))clearance?.constrainDualCopies?.(current); // Editor free-hand target does not inherit the main weapon's clearance fit.
     }
     if(current.mirrorOffhand)mirrorSolvedWeapon(current);
-    current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
+    current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, shield ? null : current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
     return current;
   }
 

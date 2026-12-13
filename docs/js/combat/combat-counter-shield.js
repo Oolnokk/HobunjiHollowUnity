@@ -148,7 +148,10 @@
     externalWeaponGlowActive = next;
   }
 
-  function toolPlaneSources(holder) {
+  function toolPlaneSources(holder, style = {}) {
+    const isPlayer = holder === window.Combat?.deps?.toolHolder?.();
+    const shield = isPlayer && window.HobunjiShieldEquipment?.active?.();
+    if (isPlayer && window.HobunjiShieldEquipment && style.label === 'Counter Shield' && !window.CombatTutorial?.active?.()) return window.HobunjiShieldVisuals?.glowSources?.() || []; // No mainhand glow, even during shield texture loading.
     const roots = (holder?.children || []).filter(child =>
       !!child?.userData?.toolPlane &&
       child.name !== 'counter-shield-weapon-glow' &&
@@ -165,7 +168,7 @@
         ) sources.push(obj);
       });
     }
-    return sources;
+    return shield ? sources.filter(source => { for (let n=source;n&&n!==holder;n=n.parent) if (n.userData?.hobunjiDualWieldRoot && n.userData.side==='off') return false; return true; }) : sources;
   }
 
   function sourceTexture(source) {
@@ -436,7 +439,7 @@
   }
 
   function syncWeaponSilhouette(holder, timeS, style = {}) {
-    const sources = toolPlaneSources(holder);
+    const sources = toolPlaneSources(holder, style);
     let entry = silhouetteByHolder.get(holder);
     if (!entry || !sameSources(entry.sources, sources)) entry = rebuildWeaponSilhouette(holder, sources);
     const intensity = clamp01(style.intensity ?? 1);
@@ -652,6 +655,10 @@
 
   function register() {
     let active = false;
+    let guardItemKey = null; // Capture the shield identity when raised; never redirect a pending riposte to a newly assigned item.
+    const guardKey = deps => guardItemKey || deps.currentWeaponKey(); // Legacy isolated fixtures and loan tutorials keep their existing weapon identity.
+    const guardStats = deps => window.WeaponShapeStats?.forKey?.(guardKey(deps), deps.getWeaponDefinition?.(guardKey(deps))) || window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 };
+    const stillEquipped = deps => !window.HobunjiShieldEquipment || window.CombatTutorial?.active?.() || window.HobunjiShieldEquipment.active(deps)?.key === guardItemKey;
     let counterReadyAt = -99; // Lockout snapshots the previous counter's committed speed rather than the next attempted speed.
     let counterPending = false; // A second incoming hit cannot replace an unresolved counter's pose.
     let presentationSceneBackup = null;
@@ -725,7 +732,7 @@
     }
 
     function raiseBlockPose(deps) {
-      const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Defensive raise uses the weapon's real animation speed.
+      const shapeStats = guardStats(window.Combat.deps); // Defensive raise uses the weapon's real animation speed.
       const authored = window.HeldActionAnimations?.counterShield; // Read the shared editor-authored stance at the actual presentation boundary.
       const hasAuthoredPose = !!authored?.poses; // Isolated combat fixtures may omit the held-action library.
       const fallbackDuration = BLOCK_WINDUP_S + BLOCK_STRIKE_S;
@@ -741,16 +748,17 @@
     function tryAbsorb(amount, fromX, fromY) {
       if (!active) return false;
       const deps = window.Combat.deps;
-      const effects = window.CombatProgression?.getEffects(deps.currentWeaponKey(), 'counterShield')
+      if (!stillEquipped(deps)) { onHoldEnd(); return false; }
+      const effects = window.CombatProgression?.getEffects(guardKey(deps), 'counterShield')
         || { afflictions: {}, stats: {} };
-      const staminaCost = (Math.max(MIN_STAMINA_TO_RAISE, amount * 0.5) * (1 + (effects.stats.absorbMul || 0)) / (window.WeaponShapeStats?.current?.()?.efficiency || 1));
+      const staminaCost = (Math.max(MIN_STAMINA_TO_RAISE, amount * 0.5) * (1 + (effects.stats.absorbMul || 0)) / (guardStats(deps).efficiency || 1));
       window.ResourceSystem?.spendStamina(deps.player, staminaCost, 'Counter Shield block');
       deps.playCounterShieldBlockSfx?.(deps.player.x, deps.player.y, deps.getCurrentArea(), deps.player);
       deps.showToast(`Blocked! (-${Math.round(staminaCost)} stamina)`, true);
       window.CombatTutorial?.observe?.('block', { abilityId: 'counterShield' });
       window.CombatAttackEvents?.defensive?.({
         attacker: deps.player,
-        weaponKey: deps.currentWeaponKey(),
+        weaponKey: guardKey(deps),
         abilityId: 'counterShield',
         target: window.CombatAttackEvents?.resolveIncomingSource?.(fromX, fromY, deps) || null,
         defensiveResult: 'block',
@@ -764,13 +772,15 @@
     function triggerCounter(effects) {
       const t = now();
       if (counterPending || t < counterReadyAt) return;
-      const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Separate counter lockout must follow the visual attack tempo.
+      const shapeStats = guardStats(window.Combat.deps); // Separate counter lockout must follow the visual attack tempo.
       const counterSpeed = (window.Combat.playerAttackSpeed?.(shapeStats.speed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1))); // Snapshot the same tempo for counter cooldown, windup, strike and hold.
       const cooldownS = COUNTER_COOLDOWN_S * (1 + (effects.stats.cooldownMul || 0)) / counterSpeed;
       const deps = window.Combat.deps;
       if (window.Combat.isStaggered(deps.player)) return;
       counterReadyAt = t + cooldownS;
-      const baseAbil = deps.weaponAbility('cut')
+      const counterItemKey = guardKey(deps); // Stable key captured by the staged counter below.
+      const damageType = deps.weaponDamageTypeForTool?.(counterItemKey) || deps.currentWeaponDamageType();
+      const baseAbil = deps.weaponAbility('cut', counterItemKey)
         || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const baseDamage = baseAbil.damage * COUNTER_DAMAGE_MUL * (1 + (effects.stats.damageMul || 0)); // Existing riposte payload before cross-cutting enchantment modifiers.
       const rangePx = baseAbil.rangePx * COUNTER_RANGE_MUL * shapeStats.range;
@@ -778,7 +788,7 @@
       const baseKnockbackPxS = baseAbil.knockbackPxS * COUNTER_KNOCKBACK_MUL;
       const attackContext = window.CombatAttackEvents?.prepare?.({
         attacker: deps.player,
-        weaponKey: deps.currentWeaponKey(),
+        weaponKey: guardKey(deps),
         abilityId: 'counterShield',
         damage: baseDamage,
         afflictionBonuses: effects.afflictions,
@@ -816,6 +826,7 @@
         recoverS: 0,
         attackContext,
         onStrike: () => {
+          if (window.HobunjiShieldEquipment && !window.CombatTutorial?.active?.() && window.HobunjiShieldEquipment.active(deps)?.key !== counterItemKey) return;
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
             damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
             knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
@@ -838,8 +849,9 @@
               c, damage, deps.player.x, deps.player.y, knockbackPxS,
               {
                 attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
-              abilityId: 'counterShield',
-                tag: deps.currentWeaponDamageType(),
+                abilityId: 'counterShield',
+                shieldItemKey: counterItemKey,
+                tag: damageType,
                 category: 'defensiveHold',
                 footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
                 afflictionBonuses: attackAfflictions,
@@ -852,7 +864,7 @@
               afflictionBonuses: attackAfflictions,
             });
             deps.playWeaponHitSfx?.(
-              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'large', false, c
+              damageType, c.x, c.y, c.areaId, undefined, 'large', false, c
             );
             hits++;
             lastName = c.def.label;
@@ -877,7 +889,10 @@
 
     function onHoldStart() {
       const deps = window.Combat.deps;
-      if (deps.player.stamina <= (MIN_STAMINA_TO_RAISE / (window.WeaponShapeStats?.current?.()?.efficiency || 1))) {
+      const shield = window.HobunjiShieldEquipment?.active?.(deps);
+      if (window.HobunjiShieldEquipment && !shield && !window.CombatTutorial?.active?.()) return;
+      guardItemKey = shield?.key || deps.currentWeaponKey();
+      if (deps.player.stamina <= (MIN_STAMINA_TO_RAISE / (guardStats(deps).efficiency || 1))) {
         restorePlayerPresentationScene(deps);
         logPresentationSnapshot('raise-failed', true);
         deps.showToast('Counter Shield failed: no stamina.', false);
@@ -896,14 +911,15 @@
     function onHoldUpdate(_slot, dt) {
       if (!active) return;
       const deps = window.Combat.deps;
+      if (!stillEquipped(deps)) { onHoldEnd(); return; }
       bridgePlayerPresentationScene(deps);
       logPresentationSnapshot('state-change');
       const drainMul = 1 + (
-        window.CombatProgression?.getEffects(deps.currentWeaponKey(), 'counterShield')?.stats.drainMul || 0
+        window.CombatProgression?.getEffects(guardKey(deps), 'counterShield')?.stats.drainMul || 0
       );
       window.ResourceSystem?.spendStamina(
         deps.player,
-        Math.min(deps.player.stamina, (DRAIN_PER_S * drainMul * dt / (window.WeaponShapeStats?.current?.()?.efficiency || 1))),
+        Math.min(deps.player.stamina, (DRAIN_PER_S * drainMul * dt / (guardStats(deps).efficiency || 1))),
         'Counter Shield (holding)'
       );
       if (deps.player.stamina <= 0) {

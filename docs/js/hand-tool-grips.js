@@ -4124,7 +4124,15 @@
     }, opts.pose || {}, opts.sequence || 'attack', snapshot?.itemKey || snapshot?.shape || '');
   }
 
-  function currentSecondaryGripAnimationState() { return inAttackEditor() ? editorAnimationGripState() : runtimeAnimationGripState(); }
+  function currentSecondaryGripAnimationState() {
+    if (inAttackEditor()) return editorAnimationGripState();
+    const state = runtimeAnimationGripState();
+    const shield = global.HobunjiShieldEquipment?.active?.(); // Player-only; NPC animation states remain actor-owned.
+    if (!shield) return state;
+    if (shield.profile.animation === 'hand') return { ...state, influence:0, dualWieldInfluence:0, dualWieldIdleBlend:0, offhandIdleBlend:1, offhandIdlePose:null, source:'shield-hand-idle' };
+    if (state.dualWieldInfluence <= 0.0001) return { ...state, offhandIdleBlend:1 };
+    return state; // Preserve authored dual-wield motion for parrying weapons.
+  }
   // The invisible offhand tool for the hand driver: weight + the pose the free hand should hold (null = the dual-wield offhand stance). Melee only.
   function offhandIdleStateForTool(value, context = currentGripContext(), identity = null) {
     if (usesLegacyOffhandIdle(identity?.speciesId) || normalizeGripContext(context) === 'ranged' || weaponHandModeForTool(value) === 'single') return null;

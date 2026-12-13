@@ -19,7 +19,7 @@
     rangedKillLatchMs: 250,
   });
   const THRESHOLDS = Object.freeze([40, 90, 150, 220, 300]); // Used to preserve the existing five mastery thresholds.
-  const COMBAT_SLOTS = new Set(['weapon', 'mainHand', 'melee', 'ranged']); // Used to detect weapon-only gear such as future swords.
+  const COMBAT_SLOTS = new Set(['weapon', 'mainHand', 'melee', 'ranged', 'shield']); // Used to detect weapon-only gear such as future swords.
   const PROFICIENCY_LABELS = Object.freeze({ polearms: 'Polearms', blades: 'Blades', axes: 'Axes', bludgeons: 'Bludgeons', improvised: 'Improvised Weapons' }); // Canonical names for family progression.
   const PROFICIENCY_XP_BONUS_PER_RANK = 0.10; // Applied only to combat kill mastery XP, using proficiency before the kill.
 
@@ -384,7 +384,10 @@
                   awardKill(rangedKey(), enemy, true);
                 });
               }
-            } else awardKill(meleeKey(), enemy, false);
+            } else {
+              const shield = options.abilityId === 'counterShield' && options.shieldItemKey && window.HobunjiShieldEquipment?.profileFor?.(toolDefs()[options.shieldItemKey]);
+              if (!window.CombatTutorial?.active?.() || !shield) awardKill(shield ? options.shieldItemKey : meleeKey(), enemy, false); // Only a shield's own lethal riposte advances its ordinary item mastery.
+            }
           }
           return result;
         };

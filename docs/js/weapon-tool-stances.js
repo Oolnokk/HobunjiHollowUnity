@@ -239,6 +239,7 @@
       return null;
     }
     const idleClass = weaponIdleClass(itemKey, def);
+    if (window.HobunjiShieldEquipment?.active?.()?.profile.animation === 'hand') dualWield = false;
     if (dualWield !== false && window.HobunjiHandToolGrips?.isDualWieldWeapon?.(shape || itemKey)) return idleStances.dualWieldMain; // Dual Wield rests in its explicitly authored light-style main-hand stance.
     if (idleClass === 'heavy') return idleStances.heavyWeapon;
     if (idleClass === 'light') return idleStances.lightWeapon;
@@ -254,6 +255,7 @@
 
   function dualWieldIdleRequested(rawOpts = {}) {
     const raw = rawOpts?.pose?.neutral?.dualWield;
+    if (window.HobunjiShieldEquipment?.active?.()?.profile.animation === 'hand') return false;
     const state = activeState(); // Neutral metadata is used only by a weapon that actually supports a pair.
     return window.HobunjiHandToolGrips?.isDualWieldWeapon?.(shapeFor(state.itemKey, state.def) || state.itemKey) === true
       && (raw == null || raw === true || raw?.enabled === true);

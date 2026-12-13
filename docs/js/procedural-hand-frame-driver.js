@@ -568,7 +568,11 @@
     state.owners[side] = `fallback-${state.mode}`;
   }
 
+  function clearPlayerShield(record) {
+    if (!inAttackEditor() && gameDeps?.playerMesh && record.rig?.parent === gameDeps.playerMesh) global.HobunjiShieldVisuals?.clear?.();
+  }
   function applyFallbackBoth(record) {
+    clearPlayerShield(record);
     const state = ensureFallbackState(record);
     record.rig?.useIdlePose?.(state.poses);
     record.rig?.hidePaperHandGuideTarget?.(); // No raw weapon grip target exists while both hands are in fallback.
@@ -912,6 +916,7 @@
       if (dualWield) owners.right = 'dual-wield-main-grip'; // Dual Wield refines that ownership to the lagged duplicate weapon.
 
       let secondaryGrip = null;
+      let shieldGripFrame = null; // Existing animated offhand socket drives independent parrying art.
       const leftOverridden = ensureFallbackState(record).overridden?.left === true; // A gameplay pose owns the off hand: it neither mirrors a dual-wield weapon nor takes a two-hand grip.
       if (leftOverridden) {
         applyFallbackSide(record, 'left');
@@ -921,6 +926,7 @@
         const offhandGrip = toolGrips.offhandPrimaryGripForTool?.(toolKey, gripContext, scaleIdentity) || primaryGrip; // Same authored 1H grip point, minus the main hand's palm-side offset: the offhand holds its copy from the other side.
         const offhandBaseSocket = toolSocketWorld(record, toolHolder, offhandGrip, visualBasis);
         const offhandSocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'left', offhandBaseSocket, dualSolve) || offhandBaseSocket;
+        shieldGripFrame = offhandSocket;
         const secondary = handSocketAfterGripMode(record, offhandSocket);
         // Reflected pairs use the anatomical mirror of the raw main grip, before either wrist is constrained.
         // Preserve the existing offhand position and the non-reflected authoring/legacy socket path.
@@ -943,6 +949,7 @@
           const offhandSocket = offhandBaseSocket ? global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'left', offhandBaseSocket, dualSolve) : null;
           if (offhandSocket && offhandSocket !== offhandBaseSocket && offhandSocket.dualWield) {
             applyFallbackSide(record, 'left'); // The fallback is the other end of the blend: the invisible tool takes over as its weight rises.
+            shieldGripFrame = offhandSocket;
             const idleHand = handSocketAfterGripMode(record, offhandSocket);
             record.rig.placeHandWorld?.('left', idleHand.position, idleHand.quaternion, modelCalibration, offhandIdle.blend);
             record.secondaryActive = true;
@@ -952,6 +959,10 @@
             record.secondaryActive = false;
           }
         }
+      }
+      if (!inAttackEditor() && gameDeps?.playerMesh && record.rig?.parent === gameDeps.playerMesh) {
+        const shield = !leftOverridden && toolHolder === gameDeps.toolHolder ? global.HobunjiShieldEquipment?.active?.() : null;
+        global.HobunjiShieldVisuals?.sync?.(record,shield,shieldGripFrame,scaleIdentity);
       }
       record.lastToolKey = toolKey || null;
       record.lastVisualGripBasis = primary.visualBasis || null;
@@ -1044,13 +1055,13 @@
       if (frameId != null && record._lastHandSyncFrameId === frameId) return;
       record._lastHandSyncFrameId = frameId;
       restoreHeldItemReach(record); // A previous carried object's visual lift never leaks into an action or another holder.
-      if (record.rig.applyOwnedPose?.()) return; // A paired action owns hand contacts through the final render sync.
+      if (record.rig.applyOwnedPose?.()) { clearPlayerShield(record); return; } // A paired action owns hand contacts through the final render sync.
       if (inHandCalibrationMode()) {
         syncCalibrationWorkspace(record); // Render-time authority stays on the neutral calibration frame while this tab is active.
       } else {
         const heldItem = heldItemTarget(record);
         const holder = heldItem ? null : currentToolHolder(record);
-        if (heldItem) syncRigToHeldItem(record, heldItem);
+        if (heldItem) { clearPlayerShield(record); syncRigToHeldItem(record, heldItem); }
         else if (holder) syncRigToTool(record, holder);
         else applyFallbackBoth(record);
       }
@@ -1107,13 +1118,13 @@
       }
       record._poseSyncSkipped = false;
       updateFallbackMotion(record);
-      if (record.rig.applyOwnedPose?.()) continue; // Explicit pose ownership precedes held-tool and idle fallback writers.
+      if (record.rig.applyOwnedPose?.()) { clearPlayerShield(record); continue; } // Explicit pose ownership precedes held-tool and idle fallback writers.
       if (inHandCalibrationMode()) {
         syncCalibrationWorkspace(record);
       } else {
         const heldItem = heldItemTarget(record);
         const holder = heldItem ? null : currentToolHolder(record);
-        if (heldItem) syncRigToHeldItem(record, heldItem);
+        if (heldItem) { clearPlayerShield(record); syncRigToHeldItem(record, heldItem); }
         else if (holder) syncRigToTool(record, holder);
         else applyFallbackBoth(record);
       }

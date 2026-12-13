@@ -57,6 +57,8 @@
   // reading an unconfigured weapon's loadout just returns the defaults
   // above without creating an entry.
   let loadoutsByWeapon = {};
+  let shieldLoadoutsByItem = Object.create(null); // Held 2 choices are independent of the same item's melee role.
+  const SHIELD_STORAGE_KEY = '__shieldCombatLoadouts'; // Dedicated section of the existing character loadout save.
   let mountedLoadoutsByWeapon = {}; // Per-weapon Action 2 tap selection while riding; foot loadouts stay independent.
   const MOUNTED_STORAGE_KEY = '__mountedCombatLoadouts'; // Dedicated key in the existing character combatLoadout save record.
   const MOUNTED_SLOTS = Object.freeze({ tap1: 'mountedStrike', hold1: 'chargedBreaker', hold2: null }); // Locked mounted controls share existing combo/heavy mastery sources.
@@ -112,16 +114,27 @@
     return loadoutsByWeapon[key] || DEFAULT_SLOT_LOADOUT;
   }
 
+  function shieldOwner(slotId, mode = 'auto') {
+    return slotId === 'hold2' && !mountedMode(mode) ? window.HobunjiShieldEquipment?.equipped?.()?.key || null : null;
+  }
+  function acceptsRole(slotId, abilityId, mode = 'auto') {
+    if (!window.HobunjiShieldEquipment || mountedMode(mode) || abilityId == null) return true;
+    const owner = shieldOwner(slotId, mode);
+    if (owner) return abilityId === 'counterShield' || abilities.get(abilityId)?.shieldRole === true;
+    return abilityId !== 'counterShield';
+  }
   function getLoadout(mode = 'auto') {
     if (mountedMode(mode)) return { ...MOUNTED_SLOTS, tap2: mountedLoadoutsByWeapon[weaponKey()]?.tap2 ?? null };
-    return { ...weaponLoadout(weaponKey()), tap1: comboAbilityId() };
+    return { ...weaponLoadout(weaponKey()), tap1: comboAbilityId(), hold2: getSlot('hold2', mode) };
   }
 
   function getSlot(slotId, mode = 'auto') {
     if (!SLOT_IDS.includes(slotId)) return null;
     if (mountedMode(mode)) return slotId === 'tap2' ? (mountedLoadoutsByWeapon[weaponKey()]?.tap2 ?? null) : MOUNTED_SLOTS[slotId];
     if (slotId === 'tap1') return comboAbilityId();
-    return weaponLoadout(weaponKey())[slotId] ?? null;
+    const owner = shieldOwner(slotId, mode);
+    const id = owner ? shieldLoadoutsByItem[owner]?.hold2 ?? null : weaponLoadout(weaponKey())[slotId] ?? null;
+    return acceptsRole(slotId, id, mode) ? id : null;
   }
 
   // Returns false (and leaves the loadout unchanged) if slotId is invalid,
@@ -146,6 +159,14 @@
       persist();
       return true;
     }
+    if (!acceptsRole(slotId, abilityId, mode)) return false;
+    const owner = shieldOwner(slotId, mode);
+    if (owner) {
+      if (abilityId == null) delete shieldLoadoutsByItem[owner];
+      else shieldLoadoutsByItem[owner] = { hold2: abilityId };
+      persist();
+      return true;
+    }
     if (!loadoutsByWeapon[key]) loadoutsByWeapon[key] = { ...DEFAULT_SLOT_LOADOUT };
     loadoutsByWeapon[key][slotId] = abilityId;
     persist();
@@ -153,12 +174,13 @@
   }
 
   function serialize() {
-    return JSON.parse(JSON.stringify({ ...loadoutsByWeapon, [MOUNTED_STORAGE_KEY]: mountedLoadoutsByWeapon })); // One atomic character record preserves both contexts.
+    return JSON.parse(JSON.stringify({ ...loadoutsByWeapon, [MOUNTED_STORAGE_KEY]: mountedLoadoutsByWeapon, ...(Object.keys(shieldLoadoutsByItem).length ? { [SHIELD_STORAGE_KEY]: shieldLoadoutsByItem } : {}) })); // One atomic character record preserves both contexts.
   }
 
   function load(saved) {
     loadoutsByWeapon = {};
     mountedLoadoutsByWeapon = {};
+    shieldLoadoutsByItem = Object.create(null);
     if (!saved || typeof saved !== 'object') return;
     const mountRecords = saved[MOUNTED_STORAGE_KEY]; // Legacy saves have no mounted section and remain valid.
     if (mountRecords && typeof mountRecords === 'object' && !Array.isArray(mountRecords)) {
@@ -166,7 +188,14 @@
         if (typeof slots?.tap2 === 'string' && slots.tap2) mountedLoadoutsByWeapon[key] = { tap2: slots.tap2 };
       }
     }
+    const shieldRecords = saved[SHIELD_STORAGE_KEY];
+    if (shieldRecords && typeof shieldRecords === 'object' && !Array.isArray(shieldRecords)) {
+      for (const [key, record] of Object.entries(shieldRecords)) {
+        if (typeof record?.hold2 === 'string' && record.hold2) shieldLoadoutsByItem[key] = { hold2: record.hold2 };
+      }
+    }
     for (const [key, slots] of Object.entries(saved)) {
+      if (key === SHIELD_STORAGE_KEY || key === MOUNTED_STORAGE_KEY) continue;
       if (!slots || typeof slots !== 'object') continue;
       const clean = {};
       for (const slotId of ['tap2', 'hold1', 'hold2']) {
@@ -209,6 +238,9 @@
     SLOT_FAMILY,
     SLOT_CATEGORIES,
     MOUNTED_STORAGE_KEY,
+    SHIELD_STORAGE_KEY,
+    shieldOwner,
+    acceptsRole,
     isMounted,
     get: getLoadout,
     getSlot,
@@ -314,7 +346,7 @@
     }
     if (pendingStanceScript || document.querySelector('script[data-weapon-tool-stances]')) return; // One active script request per session.
     const script = document.createElement('script'); // Dynamic module loaded after shared melee spacing.
-    script.src = 'js/weapon-tool-stances.js?v=20261213he8e7292';
+    script.src = 'js/weapon-tool-stances.js?v=20261213shieldRebase1';
     script.async = false;
     script.dataset.weaponToolStances = 'true';
     pendingStanceScript = script;
