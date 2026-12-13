@@ -101,6 +101,28 @@ assert.equal(damage.at(-1).n,12);
 assert.equal(damage.at(-1).opts.afflictionBonuses,projectile.afflictionBonuses);
 assert.equal(damage.at(-1).opts.rangedHeadshotMastery,null);
 assert.equal(mastered.afflictionBonuses.bleedingHealth,.15);
+
+ // Quick-throw uses the same snapshotted ranged mastery payload as a normal
+ // shot, but classifies its first physically accepted actor contact as a headshot.
+target.health = 100;
+const quickThrow = { ...mastered, itemKey:'dagger', forceHeadshot:true, prevWorldY:1, worldY:1 };
+const beforeQuickDamage = damage.length, beforeQuickEffects = effects.length, beforeQuickAmmo = ammo.length;
+cover = {t:.2};
+assert.equal(hit(quickThrow).kind,'cover');
+assert.equal(damage.length,beforeQuickDamage,'blocked Quick-throw cannot proc mastery');
+assert.equal(effects.length,beforeQuickEffects,'blocked Quick-throw cannot proc ranged enchantments');
+assert.equal(ammo.length,beforeQuickAmmo,'blocked Quick-throw cannot apply ammo effects');
+cover = null;
+assert.equal(hit(quickThrow).kind,'actor');
+assert.equal(damage.at(-1).n,30,'Quick-throw combines Attack and Headshot damage once');
+assert.equal(damage.at(-1).k,15);
+assert.equal(damage.at(-1).opts.headshot,true);
+assert.equal(damage.at(-1).opts.rangedHeadshotMastery,mastered.headshotMastery);
+assert.equal(damage.at(-1).opts.afflictionBonuses.bleedingHealth,1.1);
+assert.equal(effects.at(-1)[4],true,'the same accepted Quick-throw impact activates headshot enchantments');
+assert.equal(ammo.at(-1).m,2);
+assert.equal(mastered.afflictionBonuses.bleedingHealth,.15,'shared volley payload stays immutable');
+
 console.log('Ranged head geometry, moving animal skin, impact scaling, mastery isolation and cover precedence passed.');
 
 
