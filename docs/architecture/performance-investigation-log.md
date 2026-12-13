@@ -32,6 +32,12 @@
 - Checked after each frame against `SkinnedMesh.getVertexPosition` on the drawn pose: 0 camera-facing triangles in about 11,700 hidden cards, live and frozen.
 - Cost: the check is about 0.6 ms per frame (16 enemies, about 40 µs per card in-frame, a third of that in a tight loop), about what the 16 removed draws cost. Render time with enemies frozen, 10 alternating 40-frame windows: 16.5 → 14.7 ms (median, check included); live: 16.2 → 18.4 ms. Both are inside this machine's noise, so it ships off and waits for a device A/B.
 
+**Measured, not built: merging each character's hand and foot meshes into one draw.** Upper bound first: a probe scope hid every enemy's hand and foot meshes (16 live enemies). Draws per frame fell 444 → 266 and render CPU 16.5 → 13.5 ms (median of 10 alternating 40-frame windows; with enemies frozen and mostly culled, 176 → 159 and −0.6 ms). By pass: main 206 → 123, screen-outline mask 90 → 8, PNG depth unchanged, so a hand or foot is about one draw in each of those two passes (the pants foot-stencil stamp was not active for any bandit). A merge can only remove the duplicates, and most of them cannot merge:
+- Hands are held-object planes: the held-item x-ray replays redraw them on their own and order them against their own weapon, so a merged hand pair would drop out of those replays.
+- Hands (`DoubleSide`) and feet (`FrontSide`) use different materials, and each foot has its own material instance (water occlusion is per side).
+- Every hand and foot draw runs a per-draw hook: feet push themselves away from the camera by a per-foot factor (pants depth order), may stamp the pants into the stencil first, and in the outline passes lock to the visible matrix and set shell thickness and polygon offset; hands do the same parity lock. One skinned draw would have to replay both sources' hooks before its bones upload in every pass.
+- What is left is the two feet: one draw per enemy in each of the main and mask passes, about 0.7 ms at 16 enemies before the cost of running the merged draw. Not worth the risk to the outline, pants and water behaviour above.
+
 **Leads not fixed:** the per-enemy draw count, and an unnamed 10,830-vertex arena mesh that is now the most expensive single object in an aim scan (about 1.4 ms when the ray crosses it).
 
 ## 13 Dec 2026: second player trace (build fbf1417): 10 → 17 fps; one more descendant `:has()`; in-place text writes
