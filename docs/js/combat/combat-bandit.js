@@ -1601,8 +1601,8 @@
     return window.Combat?.meleeHit?.(c, targetPlayer, {
       rangePx: hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN,
       halfConeRad: hitTest.halfConeRad,
-      yaw: c.facing,
-      pitch: c._banditLungeAimPitch || c._banditAimPitch || 0,
+      yaw: hitTest.yaw ?? c.facing,
+      pitch: hitTest.pitch ?? (c._banditLungeAimPitch || c._banditAimPitch || 0),
       debug: false, // Per-frame halt probe; recording it would overwrite this bandit's real strike collider in Show Hitboxes.
     }) || false;
   }
@@ -1908,7 +1908,7 @@
       c._banditSwingHoldS=0;c._banditSwingReturnS=0; // Cadence owns recovery, not the decorative hold.
       if(c._banditLunging)cancelBanditLunge(c);
       const lungePx=deps.TILE*f.LUNGE_TILE_MUL*lungeGrowth*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul');
-      beginBanditLunge(c,lungePx,duration,{rangePx,halfConeRad},target);
+      beginBanditLunge(c,lungePx,duration,{rangePx,halfConeRad,yaw:c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180},target);
       if(c._banditLunging)lungeGrowth*=f.LUNGE_DISTANCE_GROWTH;
       index++;
       const action=beginBanditMeleeStage(c,{
@@ -1933,7 +1933,7 @@
     c.telegraphState='windup';c._banditToolTail=null;
     const natural=banditNaturalSwing(def);c._banditSwingAnim=natural.anim;c._banditSwingPose=natural.pose;
     const prep=window.Combat.beginStagedAction({windupS:Math.max(.01,f.FIRST_STRIKE_DELAY_S/(shape.speed||1)),strikeS:0,recoverS:0,
-      data:{isBandit:true,attacker:c,silentSfx:true,retainAttackTurn:true,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry'},
+      data:{isBandit:true,attacker:c,silentSfx:true,deferredAttackOutcome:true,retainAttackTurn:true,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry'},
       onStrike:()=>{},onComplete:()=>strike(),onCancel:()=>finish(true)});
     if(!prep||prep.cancelled){finish(true);return false;}
     c._banditAction=prep;return true;
@@ -2148,7 +2148,7 @@
     // roll), so its own safe reach always constrains this gate too.
     const qa = window.Combat?.quickAttackData;
     const techDef = qa?.TECHNIQUES?.[loadout.tap2];
-    if (techDef && targetPlayer) {
+    if (techDef && targetPlayer && ((c._banditComboIndex||0)>0 || c.stamina>=def.attackStaminaCost)) {
       const tech = techDef; // Range and cone are invariant across conditional bonuses; no resource checks in the repeated engagement reach gate.
       const qaRangePx = base.rangePx * tech.rangeMul * (qa.RANGE_SCALE ?? 1) * namedMasteryScale(def,loadout.tap2,'rangeMul');
       const qaLungePx = deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul');
@@ -2157,11 +2157,11 @@
     // Charged Breaker (hold1) only ever fires as a fresh opener
     // (comboIndex 0) -- only worth constraining the gate for it when
     // that's actually possible this cycle.
-    if ((c._banditComboIndex||0)===0&&loadout.hold1==='acceleratingFlurry') {
+    if ((c._banditComboIndex||0)===0&&loadout.hold1==='acceleratingFlurry'&&(c._banditHold1CdT||0)<=0&&c.stamina>=banditFlurryCost(def)) {
       const f=window.Combat?.flurryData;
       if(f)reach=Math.min(reach,banditAbilitySafeReachPx(base.rangePx*namedMasteryScale(def,'acceleratingFlurry','rangeMul'),deps.TILE*f.LUNGE_TILE_MUL*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul'),f.WINDUP_S,f.STRIKE_S));
     }
-    if ((c._banditComboIndex || 0) === 0 && loadout.hold1 === 'chargedBreaker') {
+    if ((c._banditComboIndex || 0) === 0 && loadout.hold1 === 'chargedBreaker' && ((c._banditPreparedCharge) || ((c._banditHold1CdT||0)<=0 && c.stamina>=def.attackStaminaCost))) {
       const cb = window.Combat?.chargedBreakerData;
       if (cb) {
         // A bandit always "holds" for a decent charge (see

@@ -28,7 +28,6 @@
   let unlocked = new Set(); // Used as the authoritative persisted set of learned slottable attacks.
   let rawList = null; // Used by scroll rolls to see locked registry entries after the public list is filtered.
   let rawLoadoutLoad = null; // Used to rewrite legacy/default-polluted loadout records into explicit player choices only.
-  let rawLoadoutSerialize = null; // Used to inspect the unfiltered per-weapon loadout state while cleaning explicit slot choices.
   let lastEvent = null; // Used by mobile-friendly debug inspection.
   let decoratePending = false; // Used to coalesce loadout UI placeholder/status repairs after rerenders.
 
@@ -194,9 +193,8 @@
     const getSlot = combat.loadout.getSlot.bind(combat.loadout); // Used to preserve the underlying per-weapon storage/default behavior before gating.
     const getLoadout = combat.loadout.get.bind(combat.loadout); // Used to preserve the loadout object shape while replacing gated slots.
     const setSlot = combat.loadout.setSlot.bind(combat.loadout); // Used after validating the requested technique is learned.
-    const serialize = combat.loadout.serialize.bind(combat.loadout); // Used to distinguish explicit choices from legacy implicit default slots.
     const load = combat.loadout.load.bind(combat.loadout); // Used to remove defaults that original setSlot injects when a weapon gets its first explicit choice.
-    rawLoadoutSerialize = serialize; rawLoadoutLoad = load;
+    rawLoadoutLoad = load;
     combat.abilities.listForCategories = cats => rawList(cats).filter(def => !isTechnique(def) || unlocked.has(def.id));
     combat.loadout.getSlot = (slot, mode = 'auto') => {
       const mounted = mode === 'mounted' || (mode === 'auto' && combat.loadout.isMounted?.()); // Active gameplay context, or the context explicitly selected in the menu.
@@ -208,10 +206,8 @@
       const id = getSlot(slot, mode); // Underlying per-weapon mount/foot choice before unlocking.
       if (!mounted && slot === 'tap1') return id;
       const key = combat.deps?.currentWeaponKey?.() || 'none'; // Used to inspect exact weapon's explicit persisted slot choices.
-      const saved = serialize();
-      const slots = mounted ? saved?.[combat.loadout.MOUNTED_STORAGE_KEY]?.[key] : saved?.[key];
-      if (!Object.prototype.hasOwnProperty.call(slots || {}, slot)) return null;
-      return !window.ComboManeuvers?.get(id) && isUnlocked(id) ? id : null;
+      const explicit = combat.loadout.getExplicitSlot(slot, key, mounted);
+      return explicit === id && !window.ComboManeuvers?.get(id) && isUnlocked(id) ? id : null;
     };
     combat.loadout.get = (mode = 'auto') => ({ ...getLoadout(mode), tap1: combat.loadout.getSlot('tap1', mode), tap2: combat.loadout.getSlot('tap2', mode), hold1: combat.loadout.getSlot('hold1', mode), hold2: combat.loadout.getSlot('hold2', mode) });
     combat.loadout.setSlot = (slot, id, mode = 'auto') => {
@@ -219,15 +215,7 @@
       if (mounted && slot !== 'tap2') return false;
       if (slot !== 'tap1' && id && (window.ComboManeuvers?.get(id) || !isUnlocked(id))) return false;
       if (mounted) return setSlot(slot, id, mode); // Mounted tap2 writes only its own slot and does not seed default on-foot abilities.
-      const key = combat.deps?.currentWeaponKey?.() || 'none'; // Used to preserve only choices that existed before this one explicit slot change.
-      const beforeAll = rawLoadoutSerialize(); // Used as the clean explicit record before original setSlot potentially seeds legacy defaults.
-      const before = { ...(beforeAll?.[key] || {}) };
-      if (!setSlot(slot, id, mode)) return false;
-      const clean = rawLoadoutSerialize(); // Used to replace the just-created default-filled record with explicit choices only.
-      clean[key] = { ...before, [slot]: id };
-      rawLoadoutLoad(clean);
-      setSlot(slot, id, mode); // Persists the now-clean record; the weapon already exists so no defaults are reintroduced.
-      return true;
+      return setSlot(slot, id, mode, true); // Explicit write preserves temporary combo choices and persists only once.
     };
     combat.loadout.isTechniqueUnlocked = isUnlocked;
     combat.loadout.getUnlockedTechniqueIds = () => [...unlocked].sort();

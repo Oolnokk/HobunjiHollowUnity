@@ -33,7 +33,7 @@ function run(read,assert) {
   c.prone=false;rejected=true;B.fireComboStep(c,def,loadout,victim);tick();tick();assert.equal(c._banditComboIndex,0);
   rejected=false;const before=hits.length,paidBefore=payments.length;
   assert.equal(B.fireFlurry(c,def,victim),true);assert.equal(payments.length,paidBefore,'no payment for preparation');
-  tick();tick();tick();tick();
+  const prep=tick();assert.equal(prep.data.deferredAttackOutcome,true,'preparation must not publish a miss');tick();tick();tick();
   assert.equal(payments.length-paidBefore,3);assert.equal(hits.length-before,3);
   const f=window.Combat.flurryData;
   assert.deepEqual(payments.slice(-3),[f.COST_BASE,f.COST_BASE+f.COST_PER_STRIKE,f.COST_BASE+2*f.COST_PER_STRIKE]);

@@ -86,6 +86,8 @@ const assert=require('node:assert/strict');
   assert(x.outcomes.length===1&&x.outcomes[0]===false,'a late miss cannot overwrite a connected opener');
   x=fixture();x.setHittable(false);x.abilities.swingCombo.onTap();x.resolve();x.resolve();
   assert(x.outcomes.length===1&&x.outcomes[0]===true,'only an entirely missed maneuver counts as a whiff');
+  x=fixture();x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.replacePlayer();x.abilities.swingCombo.onTap();
+  assert(x.pending[0].data.comboStep===0,'replacement between completed slots resets the chain');
   x=fixture(false);x.abilities.swingCombo.onTap();
   assert(Math.abs(x.pending[0].windupS-.332)<1e-9,'legacy default impact time remains unchanged');
   x.resolve();assert(x.hits.length===1&&x.pending.length===0,'legacy default single strike');

@@ -141,6 +141,7 @@
     let lastTapAt = -99;
     let busyAction = null;
     let lastChoiceSignature = ''; // Invalidates setup when a player changes a maneuver mid-chain.
+    let lastPlayer = null; // Identity of the actor owning the entire three-slot chain.
     let lastArea = null; // Setup hits never survive an area transition.
     let impactParity = 0; // Custom chains mirror by physical impact, not by tap number.
     let lastWeaponKey = null; // Switching weapons invalidates the previous weapon's combo and its landed setup hits.
@@ -163,7 +164,7 @@
       const committedPlayer = deps.player; // A loaded/replaced player cannot inherit a previous actor's paid combo.
       const area = deps.getCurrentArea?.() ?? deps.player?.areaId; // Legacy preview consumers may not expose the live area getter.
       const customChain = !!catalog && selections.some((choice, index) => choice !== catalog.defaults[index]);
-      if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey || choiceSignature !== lastChoiceSignature || area !== lastArea) {
+      if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey || choiceSignature !== lastChoiceSignature || area !== lastArea || committedPlayer !== lastPlayer) {
         impactParity = 0;
         comboIndex = 0;
         firstHits.clear();
@@ -173,6 +174,7 @@
       lastWeaponKey = weaponKey;
       lastChoiceSignature = choiceSignature;
       lastArea = area;
+      lastPlayer = committedPlayer;
       // Preserve the selected zero-based step before advancing the combo so
       // strike-time consumers receive the identity/pitch of this attack,
       // rather than the next attack in the sequence.
@@ -303,7 +305,7 @@
       // early the moment a hostile is inside this step's own hit cone
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(circular ? { horizontalOnly: true } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       // The pose reaches its authored Strike endpoint only after BOTH the
       // windup and strike interpolation intervals. Firing gameplay impact at

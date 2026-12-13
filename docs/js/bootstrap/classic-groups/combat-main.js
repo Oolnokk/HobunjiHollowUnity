@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261213comboPerfAudit3",
+    "js/combat/combat-core.js?v=20261213comboDeepRepair1",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261206sharedImpact1",
@@ -14,7 +14,7 @@
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261207quickFinish8",
     "js/combat/combat-attach.js?v=20261207quickFinish8",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
-    "js/combat/combat-loadout.js?v=20261213comboDevUnlock1",
+    "js/combat/combat-loadout.js?v=20261213comboDeepRepair1",
     "js/combat/combat-progression.js?v=20261210afflictionMasteries3",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261123companionAudit3",
@@ -23,7 +23,7 @@
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261211attackTiming1",
     "js/combat/attack-pose-templates.js?v=20261210quickAimAudit1",
-    "js/combat/combat-combo.js?v=20261213comboSecondAudit1",
+    "js/combat/combat-combo.js?v=20261213comboDeepRepair1",
     "js/combat/combat-quickattacks.js?v=20261213comboCycle1",
     "js/combat/combat-mounted.js?v=20261211attackTiming1",
     "js/combat/combat-counter-shield.js?v=20261211attackTimingAudit3",
@@ -33,7 +33,7 @@
     "js/combat/combat-loadout-ui.js?v=20261213comboBalance1",
     "js/combat/combat-enchantments.js?v=20261213comboPerfAudit1",
     "js/combat/fey-illusions.js?v=20261212targetDebuffs2",
-    "js/combat/fey-hyped-attacks.js?v=20261213comboSecondAudit1",
+    "js/combat/fey-hyped-attacks.js?v=20261213comboDeepRepair1",
     "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.

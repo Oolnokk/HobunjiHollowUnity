@@ -31,24 +31,20 @@
       rangePx: hitTest.rangePx,
       halfConeRad: hitTest.halfConeRad,
       yaw: Math.atan2(player.lungeDirY, player.lungeDirX),
-      pitch: player.lungeAimPitch || 0,
+      pitch: hitTest.horizontalOnly ? 0 : (player.lungeAimPitch || 0),
+      debug: false, // Movement probes never replace physical-strike diagnostics.
     };
     // Camera alignment freezes a reticle endpoint when the attack starts. Use
     // that same direction for enemies, crates, burdens and the committed AOE.
     const aimed = root.Combat?.deps?.getPlayerMeleeAimDirection?.(); // Shared camera-aware bearing used by this lunge's exact collision probes.
-    if (Number.isFinite(aimed?.x) && Number.isFinite(aimed?.y) && Number.isFinite(aimed?.z)
+    if (!hitTest.horizontalOnly && Number.isFinite(aimed?.x) && Number.isFinite(aimed?.y) && Number.isFinite(aimed?.z)
       && Math.hypot(aimed.x, aimed.y, aimed.z) > 1e-6) opts.direction = aimed;
-    let hostileHit = false;
-    let probe = null; // One live collider per movement query, not one per hostile; never cache across moving frames.
-    for (const c of deps.getHostiles()) {
-      if (!c || c.health <= 0 || c.areaId !== area || c._denHidden) continue;
-      probe ||= root.Combat?.createMeleeStrikeProbe?.(player, opts) || (target => root.Combat?.meleeHit?.(player, target, opts));
-      if (probe(c)) {
-        hostileHit = true;
-        if (player.lunging === true) root.HobunjiCombatCameraAlignment?.noteHostileLungeStop?.(player, c);
-        break;
-      }
-    }
+    const eligible = c => !!c && c.health > 0 && c.areaId === area && !c._denHidden;
+    let hostile = null; // Exact first intersecting target, shared by movement and contact notification.
+    if (root.Combat?.anyMeleeTarget) hostile = root.Combat.anyMeleeTarget(player, opts, deps.getHostiles(), eligible);
+    else for (const c of deps.getHostiles()) if (eligible(c) && root.Combat?.meleeHit?.(player, c, opts)) { hostile = c; break; }
+    const hostileHit = !!hostile;
+    if (hostileHit && player.lunging === true) root.HobunjiCombatCameraAlignment?.noteHostileLungeStop?.(player, hostile);
     const burdenHit = root.Targetables?.firstInCone?.(player, opts, root.Targetables.CAPS.LUNGE_STOP, area);
     const crateHit = root.CratePiles?.hasLungeTarget?.(player, opts) === true;
     const contact = hostileHit || !!burdenHit || crateHit;

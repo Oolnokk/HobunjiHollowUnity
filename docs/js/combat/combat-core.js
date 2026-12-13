@@ -612,6 +612,19 @@
 
   // One physical strike has one origin/aim/volume, but every target retains its own current Box3 and duel/cover checks.
   // Only the first candidate and first connected hit update Pixel Probe. Subsequent misses use the existing allocation-free path.
+  let movementProbeScratch = null; // Reused only by synchronous movement candidate traversal.
+  function anyMeleeTarget(attacker, opts, candidates, eligible) {
+    if (!movementProbeScratch) movementProbeScratch = { collider: { origin: new THREE.Vector3(), direction: new THREE.Vector3() }, prepared: {} };
+    const scratch = movementProbeScratch;
+    // Keep the owned collider distinct from meleeHit's general-purpose scratch.
+    const solution = meleeProbeSolution(attacker, opts);
+    if (!solution) { for (const target of candidates) if (eligible(target) && meleeHit(attacker, target, opts)) return target; return null; }
+    scratch.prepared.solution = { yaw: solution.yaw, pitch: solution.pitch };
+    scratch.prepared.collider = meleeColliderVolume(attacker, opts, solution, scratch.collider);
+    for (const target of candidates) if (eligible(target) && meleeHit(attacker, target, opts, scratch.prepared)) return target;
+    return null;
+  }
+
   function createMeleeStrikeProbe(attacker, opts) {
     const solution = meleeSolutionForOptions(attacker, opts); // Owned snapshot, not the shared mutable lunge scratch.
     const prepared = { solution, collider: meleeColliderVolume(attacker, opts, solution) };
@@ -1139,6 +1152,7 @@
     debugMeleeColliders,
     meleeHit,
     createMeleeStrikeProbe,
+    anyMeleeTarget,
     meleeLungeProfile,
     setWindupProgressTransform,
     windupPoseProgress,

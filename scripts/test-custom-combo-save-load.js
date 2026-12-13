@@ -30,6 +30,7 @@ const assert=require('node:assert/strict');
   assert(!api.consumeManual()&&inventory[key]===1,'duplicate not consumed');
   assert(!loadout.setComboManeuver('opener','comboWhirl'),'wrong role rejected');
   assert(loadout.setComboManeuver('followUp','comboWhirl'),'learned role can be equipped');
+  assert(loadout.getExplicitSlot('tap2','hatchet')===null,'explicit getter excludes implicit defaults');
   assert(!loadout.setSlot('tap2','comboWhirl')&&!loadout.setSlot('hold1','comboWhirl')&&!loadout.setSlot('tap2','comboWhirl','mounted'),'manual-only IDs excluded from other actions');
   activeWeapon='dagger';
   assert(loadout.getComboManeuvers()[1]===combo.defaults[1],'weapon B independent default');

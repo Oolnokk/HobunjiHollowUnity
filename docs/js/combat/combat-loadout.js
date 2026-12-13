@@ -132,7 +132,7 @@
   // for the category/family check — an ability not registered yet is
   // allowed through so the default loadout above can reference ids before
   // their modules load.
-  function setSlot(slotId, abilityId, mode = 'auto') {
+  function setSlot(slotId, abilityId, mode = 'auto', explicitOnly = false) {
     if (mountedMode(mode) && slotId !== 'tap2') return false; // Fixed mount one-off / heavy charge and deliberately empty special are never replaceable.
     if (slotId === 'tap1') return false;
     if (!SLOT_IDS.includes(slotId)) return false;
@@ -147,10 +147,17 @@
       persist();
       return true;
     }
-    if (!loadoutsByWeapon[key]) loadoutsByWeapon[key] = { ...DEFAULT_SLOT_LOADOUT };
+    if (!Object.hasOwn(loadoutsByWeapon, key)) loadoutsByWeapon[key] = explicitOnly ? {} : { ...DEFAULT_SLOT_LOADOUT };
     loadoutsByWeapon[key][slotId] = abilityId;
     persist();
     return true;
+  }
+
+  // Direct explicit-choice lookup for the scroll gate; no serialization on gameplay reads.
+  function getExplicitSlot(slotId, key = weaponKey(), mounted = false) {
+    const records = mounted ? mountedLoadoutsByWeapon : loadoutsByWeapon;
+    const slots = Object.hasOwn(records, key) ? records[key] : null;
+    return slots && Object.hasOwn(slots, slotId) ? slots[slotId] : null;
   }
 
   function isLearnedCombo(id) {
@@ -180,7 +187,6 @@
     if (!Object.keys(loadoutsByWeapon[key]).length) delete loadoutsByWeapon[key];
   }
   function persistLearnedCombos() {
-    if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.combatLoadout = serialize();
     persist();
   }
   function promoteDevComboSelection(id) {
@@ -246,12 +252,14 @@
   }
 
   function persist() {
+    const snapshot = serialize(); // One snapshot for both active profile and durable metadata.
+    if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.combatLoadout = snapshot;
     try {
       const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
       if (!meta || !window.__hobunjiPlayerProfile?.characterId) return;
       const ch = (meta.characters || []).find(c => c.id === window.__hobunjiPlayerProfile.characterId);
       if (ch) {
-        ch.combatLoadout = serialize();
+        ch.combatLoadout = snapshot;
         localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
       }
     } catch {}
@@ -281,6 +289,7 @@
     isMounted,
     get: getLoadout,
     getSlot,
+    getExplicitSlot,
     setSlot,
     getComboManeuvers, setComboManeuver, clearDevComboSelections, promoteDevComboSelection,
     serialize,

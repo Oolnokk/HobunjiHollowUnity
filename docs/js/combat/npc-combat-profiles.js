@@ -63,7 +63,7 @@
       for (let index=0;index<Math.min(5,Math.max(0,rank),rows.length);index++) {
         const pool=rows[index].filter(node=>!node.quickBonusDebuff&&!node.quickBonusInstantEffect
           && Object.keys(node.stat||{}).every(key=>supported.includes(key)&&(ability!=='counterShield'||['damageMul','rangeMul','knockbackMul'].includes(key))));
-        if (!pool.length) break;
+        if (!pool.length) { track.push(null); continue; } // Unsupported rows cannot prevent later executable mastery choices.
         const weights=pool.map(node=>1+Object.keys(node.stat||{}).reduce((sum,key)=>sum+(template.masteryStats.includes(key)?4:0),0)
           + [...Object.keys(node.afflictions||{}),...Object.keys(node.quickBonusAfflictions||{})].reduce((sum,key)=>sum+(template.masteryAfflictions.includes(key)?4:0),0));
         let roll=Math.max(0,Math.min(.999999,Number(random())||0))*weights.reduce((sum,v)=>sum+v,0);

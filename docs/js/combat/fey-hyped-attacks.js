@@ -103,14 +103,14 @@
     const sequence = actor?._feyHypedNpcSequence; // Only NPCs whose actual staged attack spent Hyped take this path.
     if (!sequence) return null;
     if (!sequence.echo) {
-      sequence.firstHit = { target, damage, knockback, opts: {
+      sequence.firstHits.set(target, { target, damage, knockback, opts: {
         ...opts,
         afflictionBonuses: { ...(opts.afflictionBonuses || {}) },
         fixedAfflictionBuildup: { ...(opts.fixedAfflictionBuildup || {}) },
-      } }; // Snapshot the committed mastery/quick/weapon modifiers before the second independently collision-tested strike.
+      } }); // Snapshot the committed mastery/quick/weapon modifiers before the second independently collision-tested strike.
       return null;
     }
-    const primary = sequence.firstHit?.target === target ? sequence.firstHit : null;
+    const primary = sequence.firstHits.get(target);
     const source = primary || { damage, knockback, opts };
     const base = source.opts || {};
     const scaledAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(base.afflictionBonuses, sequence.ratio)
@@ -134,13 +134,13 @@
     if (!payment || typeof combat?.beginStagedAction !== 'function') return combat?.beginStagedAction?.(opts);
     const activeArea = actor.areaId; // A removed/repositioned NPC cannot land a second swing in a later map.
     const intendedTarget = opts.feyHypedNpcTarget; // Same committed NPC target; the independent second cone must not hit an actor moved to another area.
-    const sequence = { ratio: payment.ratio, used: payment.used, echo: false, echoHits: 0, firstHit: null };
+    const sequence = { ratio: payment.ratio, used: payment.used, echo: false, echoHits: 0, firstHits: new Map() };
     const originalStrike = opts.onStrike, originalComplete = opts.onComplete, originalCancel = opts.onCancel;
     const npcLive = () => numeric(actor.health, 1) > 0 && (!activeArea || actor.areaId === activeArea)
       && actor._feyHypedNpcSequence === sequence;
     const clean = () => {
       if (actor._feyHypedNpcSequence === sequence) delete actor._feyHypedNpcSequence;
-      sequence.firstHit = null; // Avoid keeping the previous duel target alive via a completed strike.
+      sequence.firstHits.clear(); // Avoid keeping the previous duel target alive via a completed strike.
     };
     actor._feyHypedNpcSequence = sequence; // Existing NPC damage authority consults it only during this attack's two staged strikes.
     const duration = {
@@ -306,7 +306,7 @@
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
     const lunge = Math.max(0, numeric(context.lungePx) * ratio); // The second body's forward effect scales with Hyped strength, too.
     if (lunge > 0) deps.beginCombatLunge?.(lunge, duration, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad,
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}),
     });
 
     nativeStaged.call(combat, {
