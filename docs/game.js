@@ -21138,7 +21138,7 @@
             player.lungeHopCurrent = 0;
             const airborne = Number.isFinite(player.lungeFlightWorldY)
               && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || window.BattleTactics?.hasTransferredVault?.(player));
-            player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI; // Final movement still needs its cookie sweep before the staged strike.
+            player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI || player._cookieAirborne; // Final movement and an early-stopped aerial cookie hold height through the staged strike.
             player.lungeLandingPending = airborne;
             if (!airborne) {
               player.lungeFlightWorldY = null;
@@ -27645,6 +27645,9 @@
         const groundedTargetY = standY + (!stoodOnRaisedSupport && tile.water > 0.05 ? tile.water * WATER_UNIT * 0.6 : 0)
           + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
+        if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
+          player.lungeFlightWorldY = Math.max(groundedTargetY, player.lungeFlightWorldY); // A diving cookie cannot be centered beneath the physical support floor.
+        }
         if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging && !player._cookieFinalSweep) {
           // Once the strike's straight flight ends, gravity owns only the
           // remaining world-Y separation. A confirmed enemy hit creates a
@@ -27663,6 +27666,7 @@
           if (player.lungeFlightWorldY <= groundedTargetY + 0.005) {
             window.BattleTactics?.vaultLanding?.(player,groundedTargetY);
             player.lungeFlightWorldY = null;
+            player._cookieAirborne = false;
             player.lungeFallSpeedUnits = 0;
             player.midairLungeWindowUntilMs = 0; // Landing always terminates any unused aerial chain permission.
             player._lungeHitConfirmEligibleUntilMs = 0;
