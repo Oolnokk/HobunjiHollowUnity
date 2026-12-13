@@ -5643,7 +5643,7 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
       if (starter) config.starterDyeIds.push(id);
     }
   }
-  const tintForSlot = { hat: 'HAT', mask: 'MASK', torso: 'TORSO' }; // Material-bearing slots.
+  const tintForSlot = { hat: 'HAT', mask: 'MASK', torso: 'TORSO', hood: 'HOOD', overwear: 'CLOTH', pants: 'PANTS', pauldron: 'PAULDRON' }; // Clothing tint namespace.
   function cosmeticId(item) {
     return String(typeof item === 'string' ? item : item?.baseCosmeticId || item?.cosmeticId || item?.id || '').toLowerCase();
   }
@@ -5689,13 +5689,25 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
   }
   function colorOf(dye) { return dye ? { ...(dye.color || {}), hex: dye.hex, dyeId: dye.id, label: dye.label } : null; }
   function normalizeItem(item, seed = '') {
-    if (!item || groupFor(item) === 'cloth') return false;
-    const dye = resolve(item, 'A', item.colorA, seed);
-    if (!dye || item.colorA?.dyeId === dye.id) return false;
+    if (!item || item.materialKind === 'metal' || item.dyeable === false) return false;
     const oldLabel = item.colorA?.label;
-    item.colorA = colorOf(dye);
+    let changed = false; // Migrate invalid colors, without introducing new B/C channels on one-color articles.
+    for (const channel of ['A','B','C']) {
+      const key = 'color' + channel;
+      const current = item[key];
+      const group = groupFor(item, channel);
+      if (group === 'cloth' && !current) continue;
+      const dye = resolve(item, channel, current, seed);
+      if (!dye || current?.dyeId === dye.id || (group === 'cloth' && typeof current === 'string' && current === dye.id)) continue;
+      // Ordinary authored cloth hex and color descriptors are not rewritten.
+      const old = config.catalog.find(entry => entry.id === (typeof current === 'string' ? current : current?.dyeId));
+      if (group === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) continue;
+      item[key] = colorOf(dye);
+      changed = true;
+    }
+    if (!changed) return false;
     if (item.baseLabel && (!item.label || item.label === item.baseLabel || (oldLabel && item.label.startsWith(oldLabel)))) {
-      item.label = dye.label + (item.colorB?.label ? ' & ' + item.colorB.label : '') + ' ' + item.baseLabel;
+      item.label = (item.colorA?.label || '') + (item.colorB?.label ? ' & ' + item.colorB.label : '') + ' ' + item.baseLabel;
     }
     return true;
   }
@@ -5703,16 +5715,21 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
     if (!roster) return roster;
     let dyes = roster.appliedDyes || {};
     for (const id of roster.equippedCosmetics || []) {
-      if (groupFor(id) === 'cloth') continue;
-      const slot = roster.cosmeticSlots?.[id] || (/mask/.test(id) ? 'mask' : /bandolier/.test(id) ? 'torso' : 'hat');
-      const key = tintForSlot[slot];
-      if (!key) continue;
-      const color = dyes[key] || roster.appearance?.bodyColors?.[key];
+      const group = groupFor(id);
+      const slot = roster.cosmeticSlots?.[id] || root.SCRATCHBONES_CONFIG.game.account.shopCatalog.find(entry => entry.id === id)?.category
+        || (group !== 'cloth' ? (/mask/.test(id) ? 'mask' : /bandolier/.test(id) ? 'torso' : 'hat') : null);
+      const baseKey = tintForSlot[slot];
+      if (!baseKey) continue;
       const seed = (roster.id || roster.appearance?.randomSeed || roster.name || '') + ':' + id;
-      const dye = resolve(id, 'A', color, seed);
-      if (dye && dyes[key] !== dye.id) {
-        if (dyes === roster.appliedDyes) dyes = { ...dyes };
-        dyes[key] = dye.id;
+      for (const channel of ['A','B','C']) {
+        const key = baseKey + (channel === 'A' ? '' : '_' + channel);
+        const color = dyes[key] || roster.appearance?.bodyColors?.[key];
+        if (groupFor(id, channel) === 'cloth' && !dyes[key]) continue; // Preserve absent/custom authored cloth colors.
+        const dye = resolve(id, channel, color, seed);
+        if (dye && dyes[key] !== dye.id) {
+          if (dyes === roster.appliedDyes) dyes = { ...dyes };
+          dyes[key] = dye.id;
+        }
       }
     }
     return dyes === roster.appliedDyes || !Object.keys(dyes).length ? roster : { ...roster, appliedDyes: dyes };
