@@ -140,7 +140,7 @@
     ['js/combat/combat-grehlr-stink.js?v=20261207quickFinish8', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261210afflictionMasteries3', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
-    ['js/combat/combat-death-mark.js?v=20261119h95d93c3', () => !!window.HobunjiDeathMark],
+    ['js/combat/combat-death-mark.js?v=20261213comboCycleAudit2', () => !!window.HobunjiDeathMark],
     ['js/combat/combat-drenkirra-pellet.js?v=20261207quickFinish8', () => !!window.HobunjiDrenkirraPellet],
     ['js/combat/combat-grehlr-drenkirra-followup.js?v=20260826drenkirra1', () => !!window.HobunjiGrehlrDrenkirraFollowup],
     // Den locale runtime is an ordinary sibling module, not a script injected
