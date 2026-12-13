@@ -94,6 +94,27 @@ assert.equal(probes[0].opts.direction,cameraAim,'the hostile probe gets committe
 assert.equal(impacts[4].direction,cameraAim,'the crate/burden AOE uses precisely the same aim direction');
 delete globalThis.Combat.deps;
 
+// Production's shared strike probe constructs one collider per contact query and retains roster order.
+let builds=0, tested=[];
+globalThis.Combat.createMeleeStrikeProbe=(attacker,opts)=>{
+  builds++;
+  assert.equal(attacker,player);
+  assert.equal(opts.rangePx,cone.rangePx);
+  return target=>{tested.push(target.id);return !!target.hit;};
+};
+hostiles=[{id:'hidden',health:5,areaId:'mapA',_denHidden:true},{id:'miss',health:5,areaId:'mapA'},{id:'first',health:5,areaId:'mapA',hit:true},{id:'later',health:5,areaId:'mapA',hit:true}];
+player.lunging=false;
+assert.equal(LT.hasTargetInCone(cone),true);
+assert.equal(builds,1);
+assert.deepEqual(tested,['miss','first'],'preserve first-contact ordering and skip hidden actors');
+tested=[];
+assert.equal(LT.hasTargetInCone(cone),true);
+assert.equal(builds,2,'a moving player gets fresh geometry on the next query');
+assert.deepEqual(tested,['miss','first']);
+hostiles=[];LT.hasTargetInCone(cone);
+assert.equal(builds,2,'no collider construction with no eligible hostiles');
+delete globalThis.Combat.createMeleeStrikeProbe;
+
 // uninitialised use is safe
 delete require.cache[require.resolve('../docs/js/lunge-targeting.js')];
 const fresh = require('../docs/js/lunge-targeting.js');

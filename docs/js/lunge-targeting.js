@@ -39,9 +39,11 @@
     if (Number.isFinite(aimed?.x) && Number.isFinite(aimed?.y) && Number.isFinite(aimed?.z)
       && Math.hypot(aimed.x, aimed.y, aimed.z) > 1e-6) opts.direction = aimed;
     let hostileHit = false;
+    let probe = null; // One live collider per movement query, not one per hostile; never cache across moving frames.
     for (const c of deps.getHostiles()) {
-      if (c.health <= 0 || c.areaId !== area || c._denHidden) continue;
-      if (root.Combat?.meleeHit?.(player, c, opts)) {
+      if (!c || c.health <= 0 || c.areaId !== area || c._denHidden) continue;
+      probe ||= root.Combat?.createMeleeStrikeProbe?.(player, opts) || (target => root.Combat?.meleeHit?.(player, target, opts));
+      if (probe(c)) {
         hostileHit = true;
         if (player.lunging === true) root.HobunjiCombatCameraAlignment?.noteHostileLungeStop?.(player, c);
         break;
