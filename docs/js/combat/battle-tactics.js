@@ -365,10 +365,13 @@
     const target=s.target;
     if(s.area!==deps.getCurrentArea()||deps.hookEquipmentActive?.()!==true||deps.currentWeaponKey()!==s.key||s.actor.health<=0||target.health<=0){releaseHook('interrupted');return;}
     const anchor=deps.getHookHead?.(s.key);
-    if(!anchor||![anchor.x,anchor.y,anchor.z].every(Number.isFinite)){releaseHook('head-lost');return;}
+    if(!anchor||!Number.isFinite(anchor.x)||!Number.isFinite(anchor.y)||!Number.isFinite(anchor.z)){releaseHook('head-lost');return;}
     const tile=deps.TILE||64,x=anchor.x*tile,y=anchor.z*tile;
     target.x=x;target.y=y;
-    if((!s.lastSafe||Math.hypot(x-s.lastSafe.x,y-s.lastSafe.y)>.08*tile)&&deps.safeHookGround?.(target,x,y))s.lastSafe={x,y};
+    const sx=x-(s.lastSafe?.x??Infinity),sy=y-(s.lastSafe?.y??Infinity),safeThreshold=.08*tile;
+    if(sx*sx+sy*sy>safeThreshold*safeThreshold&&deps.safeHookGround?.(target,x,y)){
+      if(s.lastSafe){s.lastSafe.x=x;s.lastSafe.y=y;}else s.lastSafe={x,y};
+    }
     if(deps.presentHookTarget?.(target,anchor)!==true){releaseHook('pose-lost');return;}
     if(!s.releasePending)return;
     const stats=s.throwStats,aim=stats?.aim;
@@ -376,7 +379,7 @@
     const distance=Number(stats?.distance);
     if(!(len>1e-5)||!(distance>0)||!Number.isFinite(distance)){releaseHook('invalid-throw');return;}
     const flight={target,area:s.area,stats,distance,traveled:0,elapsed:0,duration:Math.max(.32,Math.min(1.3,distance/tile/7)),dirX:aim.x/len,dirY:aim.z/len,
-      start:{x:anchor.x,y:anchor.y,z:anchor.z},point:{x:anchor.x,y:anchor.y,z:anchor.z},peakY:anchor.y,lastSafe:s.lastSafe};
+      start:{x:anchor.x,y:anchor.y,z:anchor.z},point:{x:anchor.x,y:anchor.y,z:anchor.z},next:{x:0,y:0,z:0},peakY:anchor.y,lastSafe:s.lastSafe}; // Reuse next/point for all simulation steps.
     hook=null;hookFlight=flight; // Presentation/AI ownership transfers atomically at the strike.
     if(deps.beginHookFlight?.(flight)!==true){finishHookFlight('pose-lost');return;}
     lastEvent={kind:'hook-thrown',distance,target:target.id||null};
@@ -387,17 +390,21 @@
     if(!Number.isFinite(dt)||dt<=0)return;
     const tile=deps.TILE||64,old=s.elapsed;s.elapsed=Math.min(s.duration,old+dt);
     const t=s.elapsed/s.duration,range=s.distance/tile;
-    const next={x:s.start.x+s.dirX*range*t,z:s.start.z+s.dirY*range*t,
-      y:s.start.y+Math.sin(Math.PI*t)*Math.min(.85,range*.15)+(Number(s.stats.aim.y)||0)*range*t*.35};
+    const next=s.next;
+    next.x=s.start.x+s.dirX*range*t;next.z=s.start.z+s.dirY*range*t;
+    next.y=s.start.y+Math.sin(Math.PI*t)*Math.min(.85,range*.15)+(Number(s.stats.aim.y)||0)*range*t*.35;
     // At the end of travel, descend to the destination's real terrain height.
     const floor=deps.getGroundY?.(next.x*tile,next.z*tile);
     if(Number.isFinite(floor))next.y=next.y*(1-t*t*t)+ (floor+(s.stats.radius||.2))*t*t*t;
     const hit=deps.sweepHookFlight?.(s,s.point,next);
     const fraction=hit?Math.max(0,Math.min(1,Number(hit.t)||0)):1;
-    const point={x:s.point.x+(next.x-s.point.x)*fraction,y:s.point.y+(next.y-s.point.y)*fraction,z:s.point.z+(next.z-s.point.z)*fraction};
-    s.traveled+=Math.hypot(point.x-s.point.x,point.z-s.point.z)*tile;
-    s.point=point;s.peakY=Math.max(s.peakY,point.y);s.target.x=point.x*tile;s.target.y=point.z*tile;
-    if(deps.safeHookGround?.(s.target,s.target.x,s.target.y))s.lastSafe={x:s.target.x,y:s.target.y};
+    const point=s.point,dx=(next.x-point.x)*fraction,dz=(next.z-point.z)*fraction;
+    point.x+=dx;point.y+=(next.y-point.y)*fraction;point.z+=dz;
+    s.traveled+=Math.hypot(dx,dz)*tile;
+    s.peakY=Math.max(s.peakY,point.y);s.target.x=point.x*tile;s.target.y=point.z*tile;
+    if(deps.safeHookGround?.(s.target,s.target.x,s.target.y)){
+      if(s.lastSafe){s.lastSafe.x=s.target.x;s.lastSafe.y=s.target.y;}else s.lastSafe={x:s.target.x,y:s.target.y};
+    }
     if(deps.presentHookFlight?.(s,Math.max(0,(s.elapsed-old)*fraction))!==true){finishHookFlight('pose-lost');return;}
     if(hit){finishHookFlight('collision',hit);return;}
     if(t>=1)finishHookFlight('landed');
@@ -531,5 +538,5 @@
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

@@ -7890,7 +7890,7 @@
       const FAR_WILDLIFE_AI_TICK_INTERVAL_S = 0.2; // Used to advance calm hidden wildlife at 5 Hz with accumulated time instead of every render frame.
       const PREDATOR_SIGHT_INTERVAL_S = 0.25; // Used to stagger predator prey-acquisition decisions instead of repeating them every frame.
       const ENEMY_COMBAT_TURN_RATE_RAD_S = THREE.MathUtils.degToRad(300); // Prevents chase facing from teleporting to the player every frame.
-      const currentHostilesFrame = []; // Reused rather than allocated for every updateHostiles frame.
+      const localHostilesFrame = [],remoteHostilesFrame = []; // Reuse independent rosters; remote co-op simulation must not clobber the local Hook collision batch.
       let currentHostilesFrameSerial=-1,currentHostilesFrameArea=null; // Guards Hook's collision candidates against skipped/frozen area simulation.
       const grazingPreyByPatchFrame = new Map(); // Reuses per-patch prey buckets while the player remains in one area.
       const EMPTY_GRAZING_PREY = Object.freeze([]); // Avoids allocating an empty fallback list for predators without a matching herbivore patch.
@@ -8012,8 +8012,9 @@
           window.WildlifeVisualLod.beginFrame(); // Caps calm character-rig promotions during an entry burst; combatants always wake immediately.
           releasePreviousAreaCreatureTextures();
         }
+        const currentHostilesFrame=_areaScopeDepth===0?localHostilesFrame:remoteHostilesFrame;
         currentHostilesFrame.length = 0;
-        currentHostilesFrameSerial=gameFrameSerial;currentHostilesFrameArea=currentArea;
+        if(_areaScopeDepth===0){currentHostilesFrameSerial=gameFrameSerial;currentHostilesFrameArea=currentArea;}
         if (grazingPreyIndexArea !== currentArea) {
           grazingPreyIndexArea = currentArea;
           grazingPreyByPatchFrame.clear();
@@ -8869,6 +8870,7 @@
           // stomp it back every tick.
           if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c, entityDt, moving);
         }
+        if(_areaScopeDepth>0)currentHostilesFrame.length=0; // Remote simulation does not retain unloaded creatures between coarse ticks.
       }
 
       const FOLLOW_FAR_PX  = TILE * 2.2;
@@ -21431,7 +21433,7 @@
       // of solid terrain / map edges), shared by the player and by creature
       // attacks that need to know when a forced movement (e.g. a pounce leap)
       // has run into something.
-      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null, liquidSourceTile = null) {
+      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null, liquidSourceTile = null, tileProbe = tileSpeedAt) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
         if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
@@ -21448,10 +21450,10 @@
           if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
         }
         const tileWorldY = Number.isFinite(worldY) ? worldY - radius / TILE : worldY; // Include the projectile underside when testing finite tile cover.
-        return tileSpeedAt(wx - radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
-            && tileSpeedAt(wx + radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
-            && tileSpeedAt(wx - radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null
-            && tileSpeedAt(wx + radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null;
+        return tileProbe(wx - radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileProbe(wx + radius, wy - radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileProbe(wx - radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null
+            && tileProbe(wx + radius, wy + radius, tileWorldY, channel, true, liquidSourceTile) !== null;
       }
 
       function canPlayerOccupyAtHeight(wx, wy, feetY) {
@@ -29149,7 +29151,11 @@
         // so those other writers cannot hide the player or invalidate the next
         // frame's pose checkpoint. The two dancers are finalized together.
         window.FestivalWheelDanceRuntime?.update?.(dt,worldPaused(),currentArea); // NPC dance progress follows the world clock, not one player's menu.
-        if(!worldPaused())window.BattleTactics?.hookVisualTick?.(); // Final hand/stance/flail transforms are available at this single gameplay-frame boundary.
+        if(!worldPaused()&&window.BattleTactics?.hookOwnsAttacks?.()){
+          const hookPosePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('combat: Hook held pose'):null;
+          window.BattleTactics.hookVisualTick(); // Final hand/stance/flail transforms are available at this single gameplay-frame boundary.
+          window.PerfProfiler?.end(hookPosePerf);
+        }
         worldPopupRuntime?.update(now); // Billboards use the final camera and portrait poses for this frame, including during pause.
 
         // ── Render active scene ──────────────────────────────────
@@ -33950,19 +33956,18 @@
         const plane=main?.parent?.parent===source&&main.parent.visible&&main.visible!==false?main:source; // Never sample another tool's stale dual copy.
         const head=plane.children?.find(n=>String(n.name).endsWith('_flail_head'))
           ||visual.children?.find(n=>String(n.name).endsWith('_flail_head'));
-        const scratch=hookHeadScratch||(hookHeadScratch={position:new THREE.Vector3(),quaternion:new THREE.Quaternion()});
+        const scratch=hookHeadScratch||(hookHeadScratch={position:new THREE.Vector3(),origin:new THREE.Vector3(),scale:new THREE.Vector3(),quaternion:new THREE.Quaternion()});
         if(head?.visible!==false&&head){
-          const position=head.getWorldPosition(scratch.position); // Live flexible head, not the handle or rope anchor.
-          position.quaternion=head.getWorldQuaternion(scratch.quaternion);
-          return position;
+          head.updateWorldMatrix(true,false); // Sample the live flexible head once, not twice through position/quaternion getters.
+          head.matrixWorld.decompose(scratch.position,scratch.quaternion,scratch.scale);
+          scratch.position.quaternion=scratch.quaternion;
+          return scratch.position;
         }
         if(window.HobunjiWeaponSpriteAssemblies?.assemblyKind?.(visual)==='flail')return null; // Do not attach to the handle while the live flexible head is unavailable.
-        const api=window.ModularWeapons;
-        const parts=api?.decode?.(key);
-        const def=TOOL_ITEM_DEFS[key];
         const geometry=window.HeldGroundPose?.originalGeometryFor?.(plane.geometry)||plane.geometry;
         if(!geometry)return null;
         if(!hookHeadLocal||hookHeadLocal.key!==key||hookHeadLocal.geometry!==geometry){
+          const api=window.ModularWeapons,parts=api?.decode?.(key),def=TOOL_ITEM_DEFS[key]; // Rigid authored lookup belongs to geometry/key changes, not the hold loop.
           const cfg=api?.getConfig?.();
           const donor=parts?cfg?.heads?.[parts.head]:Object.values(cfg?.heads||{}).find(h=>h.sourceShape===(def?.shapeKey||key));
           const mount=donor?.mount;
@@ -33979,20 +33984,22 @@
         }
         const local=scratch.position.copy(hookHeadLocal.point);
         window.HeldGroundPose?.adjustHaftPoint?.(plane,local); // Follow the same compressed geometry as the actual weapon art.
-        const position=plane.localToWorld(local);
-        position.quaternion=plane.getWorldQuaternion(scratch.quaternion);
-        return position;
+        plane.updateWorldMatrix(true,false);
+        local.applyMatrix4(plane.matrixWorld);
+        plane.matrixWorld.decompose(scratch.origin,scratch.quaternion,scratch.scale);
+        local.quaternion=scratch.quaternion;
+        return local;
       }
       function findHookTarget(reach,eligible) {
         const aim=currentPlayerMeleeAimDirection();
-        const length=Math.hypot(aim.x,aim.z)||1;
-        let best=null,bestDist=reach;
+        const length=Math.hypot(aim.x,aim.z)||1,ax=aim.x/length,az=aim.z/length;
+        let best=null,bestDistSq=reach*reach;
         for(const c of hostileObjects){
-          if(c.areaId!==currentArea||!eligible(c))continue;
-          const dx=c.x-player.x,dy=c.y-player.y,dist=Math.hypot(dx,dy);
-          if(dist>bestDist||dx*aim.x/length+dy*aim.z/length<dist*.45)continue;
+          if(c.areaId!==currentArea)continue;
+          const dx=c.x-player.x,dy=c.y-player.y,distSq=dx*dx+dy*dy,dot=dx*ax+dy*az;
+          if(!Number.isFinite(distSq)||distSq>bestDistSq||dot<0||dot*dot<distSq*.45*.45||!eligible(c))continue; // Reject distant actors before genotype, trap and line-of-sight work.
           if(window.RangedWeapons?.canMeleeReach?.(player,c,.4)===false||window.RangedWeapons?.hasLineOfSight?.(player,c,true)===false)continue;
-          best=c;bestDist=dist;
+          best=c;bestDistSq=distSq;
         }
         return best;
       }
@@ -34020,7 +34027,8 @@
         if(!group?.parent||c._hookPresentation?.group!==group||window.ImpactRagdollPlayback?.holdCreatureHookPose?.(c)!==true)return false;
         group.position.set(anchor.x,anchor.y,anchor.z);
         if(anchor.quaternion)group.quaternion.copy(anchor.quaternion).multiply(hookPlaneNormalCorrection);
-        group.updateMatrixWorld(true);
+        if(window.GridTileAccessors.getActiveScene()?.autoUpdate===false)group.updateWorldMatrix(true,true); // Explicitly refresh descendants if the scene walk is disabled.
+        else group.updateWorldMatrix(true,false); // The normal main pass updates held-pose descendants once.
         return true;
       }
       function releaseHookTarget(c,point,reason){
@@ -34082,38 +34090,20 @@
         window.ImpactRagdollPlayback?.updateCreature?.(c,dt);
         group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);return true;
       }
-      let hookSweepScratch=null; // Lazy reusable vectors for the one active captive flight.
+      let hookCollision=null; // Allocate the reusable sweep only when the first victim is actually thrown.
       function sweepHookFlight(s,from,to){
-        const scratch=hookSweepScratch||(hookSweepScratch={start:new THREE.Vector3(),end:new THREE.Vector3()});
-        const start=scratch.start.set(from.x,from.y,from.z),end=scratch.end.set(to.x,to.y,to.z),radius=s.stats.radius;
-        const minX=Math.min(from.x,to.x),maxX=Math.max(from.x,to.x),minZ=Math.min(from.z,to.z),maxZ=Math.max(from.z,to.z);
-        const volume=window.NearbyVolumeCollision?.segmentHit?.(start,end,radius);
-        let best=volume&&Number.isFinite(volume.t)?{t:volume.t}:null;
-        // Reuse projectile occupancy and authored stopping-tile descriptor. Bounded substeps only during one active throw.
-        const steps=Math.max(1,Math.ceil(start.distanceTo(end)/.10));
-        for(let n=1;n<=steps;n++){
-          const t=n/steps;if(best&&t>=best.t)break;
-          const x=from.x+(to.x-from.x)*t,y=from.y+(to.y-from.y)*t,z=from.z+(to.z-from.z)*t;
-          if(!canOccupyAt(x*TILE,z*TILE,radius*TILE,y,'projectile')){best={t:Math.max(0,(n-1)/steps),blockedAt:{x,z}};break;}
-        }
-        const R=window.RangedWeapons;
-        function checkActor(c){
-          if(!c||c===s.target||c===player||!(c.health>0)||c._deathTransitionStarted||c._downed||c._denHidden||c.stableRole==='shoulderPet'||c.areaId!==s.area)return;
-          const pad=(Number(c.halfHeight)||.6)+radius+1;
-          const x=c.x/TILE,z=c.y/TILE;
-          if(x<minX-pad||x>maxX+pad||z<minZ-pad||z>maxZ+pad)return;
-          const hit=R?.segmentHitboxInterval?.(start,end,R.actorHitbox(c),radius);
-          if(hit&&(!best||hit.enter<best.t))best={t:hit.enter,actor:c,descriptor:{kind:'body',label:'Thrown enemy'}};
-        }
-        // Current-frame local roster is already maintained by updateHostiles. Frozen or skipped AI uses the authoritative set instead.
-        const localRoster=currentHostilesFrameSerial===gameFrameSerial&&currentHostilesFrameArea===s.area?currentHostilesFrame:null;
-        for(const c of localRoster||hostileObjects)checkActor(c);
-        for(const c of companionObjects)if(!hostileObjects.has(c)||localRoster&&!localRoster.includes(c))checkActor(c);
-        if(best&&!best.descriptor){
-          const p=best.blockedAt||{x:from.x+(to.x-from.x)*best.t,z:from.z+(to.z-from.z)*best.t};
-          best.descriptor=knockbackCollisionDescriptorAt(p.x*TILE,p.z*TILE,radius*TILE,s.dirX,s.dirY);
-        }
-        return best;
+        if(!hookCollision)hookCollision=window.HookFlightCollision.create({
+          THREE,TILE,player,
+          volumeHit:(start,end,radius)=>window.NearbyVolumeCollision?.segmentHit?.(start,end,radius),
+          actorInterval:(start,end,c,radius)=>window.RangedWeapons?.segmentHitboxInterval?.(start,end,window.RangedWeapons.actorHitbox(c),radius),
+          canOccupy:(x,y,radius,height,probe)=>canOccupyAt(x,y,radius,height,'projectile',null,null,probe),
+          tileSpeedAt,getGrid:window.GridTileAccessors.getActiveGrid,getMinCol:window.GridTileAccessors.getActiveMinCol,getCols:window.GridTileAccessors.getActiveCols,
+          isOrdinaryTile:t=>!!t&&!isSolid(t.type)&&!t.incline&&!t.mapBoundary,
+          describeBlock:knockbackCollisionDescriptorAt,
+        });
+        // Frozen/skipped AI must fall back to authoritative actors; remote co-op ticks retain the local roster.
+        const roster=currentHostilesFrameSerial===gameFrameSerial&&currentHostilesFrameArea===s.area?localHostilesFrame:hostileObjects;
+        return hookCollision.sweep(s,from,to,roster,companionObjects);
       }
       function finishHookFlight(s,reason,hit){
         const c=s.target;
@@ -34164,6 +34154,7 @@
         findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,
         cancelHookAttackInputs:()=>window.Combat?.input?.abortAllPresses?.(),
         startHookThrowAction,beginHookFlight,presentHookFlight,sweepHookFlight,finishHookFlight,
+        hookCollisionDiagnostics:()=>hookCollision?.debugSnapshot()||null,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
         getVaultHeight:key=>{

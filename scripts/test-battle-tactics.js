@@ -421,3 +421,56 @@ console.log('Hook collision deficit, body profile, and surface-specific afflicti
   gearRecord={battleTactic:'beastTrap'};tactics.tick(0,'farm');assert.equal(visible.size,0);assert.equal(tactics.trapChargeStatus().charges,3);
   console.log('Trap art pool cap, reuse and character cleanup tests passed');
 }
+
+ // Exercise the real extracted Hook sweep: collision ordering, live actor movement,
+ // overlap deduplication, ordinary-tile caching and non-cacheable cliff queries.
+ {
+  class V {set(x,y,z){Object.assign(this,{x,y,z});return this;}}
+  const w={};vm.runInNewContext(fs.readFileSync('docs/js/combat/hook-flight-collision.js','utf8'),{window:w});
+  const field=Array.from({length:10},()=>Array.from({length:30},()=>({ordinary:true})));
+  let blockAt=Infinity,volumeT=Infinity,nativeChecks=0,actorChecks=0;
+  const sweep=w.HookFlightCollision.create({THREE:{Vector3:V},TILE:64,player:{},getGrid:()=>field,getMinCol:()=>0,getCols:()=>30,isOrdinaryTile:t=>t?.ordinary===true,
+    volumeHit:()=>volumeT===Infinity?null:{t:volumeT},describeBlock:()=>({kind:'stone'}),
+    actorInterval:(_a,_b,c)=>{actorChecks++;return Number.isFinite(c.hit)?{enter:c.hit}:null;},
+    tileSpeedAt:(_x,_y,height)=>{nativeChecks++;return height<0?null:1;},
+    canOccupy:(x,y,r,h,probe)=>x/64<blockAt&&probe(x-r,y-r,h,'projectile',true,null)!==null&&probe(x+r,y-r,h,'projectile',true,null)!==null&&probe(x-r,y+r,h,'projectile',true,null)!==null&&probe(x+r,y+r,h,'projectile',true,null)!==null});
+  const session={area:'farm',target:{},stats:{radius:.2},dirX:1,dirY:0},from={x:1,y:1,z:2},to={x:11,y:1,z:2};
+  const far=Array.from({length:100},(_,i)=>({x:5000+i,y:5000,health:100,areaId:'farm',hit:0}));
+  const victim={x:3*64,y:2*64,health:100,areaId:'farm',hit:.2};
+  assert.equal(sweep.sweep(session,from,to,[...far,victim],[victim]).actor,victim);
+  let d=sweep.debugSnapshot().last;
+  assert.equal(actorChecks,1,'far actors are rejected and shared roster entries tested once');
+  assert.ok(d.occupancySamples<=21,'nearest actor clips expensive terrain probes');
+  assert.ok(d.tileCacheHits>d.tileChecks,'ordinary ground reuses native tile tests inside one sweep');
+  blockAt=2.55;assert.equal(sweep.sweep(session,from,to,[victim],[]).descriptor.kind,'stone','terrain before a body wins');
+  blockAt=3.05;assert.equal(sweep.sweep(session,from,to,[victim],[]).descriptor.kind,'stone','previous-clear sample ties retain terrain priority');
+  blockAt=Infinity;volumeT=.2;assert.equal(sweep.sweep(session,from,to,[victim],[]).descriptor.kind,'stone','cover wins an equal fraction');
+  volumeT=Infinity;victim.x=9999;assert.equal(sweep.sweep(session,from,to,[victim],[]),null);
+  victim.x=3*64;assert.equal(sweep.sweep(session,from,to,[victim],[]).actor,victim,'movement into the path is seen immediately');
+  const allClear=sweep.sweep(session,from,to,far,[]);assert.equal(allClear,null);
+  d=sweep.debugSnapshot().last;
+  assert.equal(d.occupancySamples,100,'clear throws keep the original continuous sample spacing');
+  assert.ok(d.tileChecks<50&&d.tileCacheHits>350,'four-corner ordinary checks are memoized');
+  field[1][1].ordinary=false;field[2][1].ordinary=false;
+  const before=nativeChecks;sweep.sweep(session,from,{x:1.5,y:.5,z:2},[],[]);
+  assert.ok(nativeChecks-before>4,'height-dependent tiles are not memoized');
+  const oldCount=nativeChecks;sweep.sweep(session,from,{x:1.5,y:.5,z:2},[],[]);
+  assert.ok(nativeChecks>oldCount,'no cached clearance survives another sweep');
+  // Compare with the previous sample/actor/cover ordering over a deterministic matrix of contacts.
+  for(const wall of [1.05,2.55,3.05,7.35,10.95,Infinity]){
+    for(const bodyT of [0,.05,.2,.5,.95,1]){
+      for(const cover of [.1,.2,.5,Infinity]){
+        blockAt=wall;volumeT=cover;victim.hit=bodyT;victim.x=(1+10*bodyT)*64;
+        let expected=Number.isFinite(cover)?{t:cover,kind:'stone'}:null;
+        for(let n=1;n<=100;n++){
+          const t=n/100;if(expected&&t>=expected.t)break;
+          if(1+10*t>=wall){expected={t:(n-1)/100,kind:'stone'};break;}
+        }
+        if(!expected||bodyT<expected.t)expected={t:bodyT,kind:'body'};
+        const actual=sweep.sweep(session,from,to,[victim],[victim]);
+        assert.equal(actual.t,expected.t);assert.equal(actual.descriptor.kind,expected.kind);
+      }
+    }
+  }
+  console.log('Hook swept-body collision, live candidates, terrain ordering and bounded tile probes passed');
+ }
