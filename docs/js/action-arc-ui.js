@@ -309,7 +309,7 @@
 
   function _openPotionBranch(branch) {
     const state = window.AlchemySystem?.potionCategoryState?.(deps.player) || {};
-    const healing = state.healing || {}, cures = state.cures || {}, buffs = state.buffs || {}, flasks = state.flasks || {};
+    const healing = state.healing || {}, cures = state.cures || {}, buffs = state.buffs || {};
     const urgent = state.inCombat !== false; // Outside combat, unavailable marks stay muted.
     const healingClass = `potion-category${healing.needed ? '' : ' muted'}${healing.urgentMissing ? ` unavailable${urgent ? ' urgent' : ''}` : ''}`;
     const curesUseful = (cures.usefulItems || []).length > 0;
@@ -321,7 +321,6 @@
     ] : [
       { id:'buffs', icon:`✨${buffs.owned ? '' : '<b class="category-x white">×</b>'}`, label:'Buffs', className:`potion-category${buffsUseful ? '' : ' muted'}`, disabled:!buffsUseful, onSelect:() => _openPotionItems('buffs') },
       { id:'utility', icon:'⚗️', label:'Utility', className:'potion-branch utility', onSelect:_openPotionRoot },
-      { id:'flasks', icon:`🫙${flasks.owned ? '' : '<b class="category-x white">×</b>'}`, label:'Flasks', className:`potion-category${flasks.owned ? '' : ' muted'}`, disabled:!flasks.owned, onSelect:() => _openPotionItems('flasks') },
     ];
     _openEntries(`potion-${branch}`, entries, _outerR());
   }
@@ -330,7 +329,7 @@
     const state = window.AlchemySystem?.potionCategoryState?.(deps.player) || {};
     const items = category === 'healing' ? state.healing?.usefulItems
       : category === 'cures' ? state.cures?.usefulItems
-        : category === 'buffs' ? state.buffs?.items : state.flasks?.items;
+        : category === 'buffs' ? state.buffs?.items : [];
     const itemEntries = (items || []).map(entry => {
       const definition = entry.recipe || window.AlchemySystem.RECIPE_DEFS[entry.payload.recipeId];
       const active = category === 'buffs' && window.AlchemySystem.activeEffects.some(effect => effect.recipeId === definition.id);
@@ -526,7 +525,7 @@
       }
     } else if (_arcOpen === 'entries:potion-medicine' || _arcOpen === 'entries:potion-utility') {
       const category = _arcSlots[best]?.data;
-      if (category && !category.disabled && ['healing', 'cures', 'buffs', 'flasks'].includes(category.id)) {
+      if (category && !category.disabled && ['healing', 'cures', 'buffs'].includes(category.id)) {
         _openPotionItems(category.id);
         _arcMove(px, py); // The replacement Cancel button becomes selected immediately under the uninterrupted drag.
       }
@@ -676,7 +675,7 @@
           return true;
         }
         if (_arcOpen === 'entries:potion-medicine' || _arcOpen === 'entries:potion-utility') {
-          const categoryId = _arcOpen.endsWith('medicine') ? (dir < 0 ? 'healing' : 'cures') : (dir < 0 ? 'buffs' : 'flasks');
+          const categoryId = _arcOpen.endsWith('medicine') ? (dir < 0 ? 'healing' : 'cures') : 'buffs';
           const category = _arcSlots.find(slot => slot.data.id === categoryId);
           if (category && !category.data.disabled) _openPotionItems(categoryId);
           else if (category) _setActive(_arcSlots.indexOf(category));
