@@ -71,12 +71,14 @@
     if (!held) { interrupted = false; blockedRoutedPress = null; }
     if (held && (!holdAllowed || (press && blockedRoutedPress === press))) interrupted = true;
     const target = holdAllowed && !interrupted
-      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : kind === REVIVE_KIND ? deps.getAimedHoldRevive?.() : action === HOLD_ACTION ? deps.getAimedHoldCorpse() : null) : null;
+      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : kind === REVIVE_KIND ? deps.getAimedHoldRevive?.(press.holdTargetId) : action === HOLD_ACTION ? deps.getAimedHoldCorpse() : null) : null;
     // The press captures its target before the first update. Invalid aim at any point, including the very first tick, cancels until release.
     if ((kind === HIVE_ACTION || kind === REVIVE_KIND) && held && (!press.holdTargetId || target?.id !== press.holdTargetId)) {
       interrupted = true; reset(); return;
     }
-    if (!target) { if (holdId !== null || hudVisible) reset(); return; }
+    if (!target || (kind === HOLD_ACTION && target.type === 'companion_revive')) { // A generic attack/loot hold may not acquire a newly displayed pet.
+      if (holdId !== null || hudVisible) reset(); return;
+    }
     if (holdId !== target.id) {
       holdId = target.id; holdT = 0; hideHud();
       target.onHoldStart?.(); // Optional one-shot hook: provoking a nighttime hive happens on the first attempt, before the hold completes.
