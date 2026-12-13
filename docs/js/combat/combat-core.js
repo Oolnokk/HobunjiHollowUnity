@@ -900,10 +900,12 @@
       activeStaged.delete(action);
       if (action.timingDebug) { action.timingDebug.cancelled = true; action.timingDebug.completedAtMs = performance.now(); }
       if (action.onCancel) action.onCancel(action);
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Cancelled windups cannot leave a vault dive pending.
     };
     activeStaged.add(action);
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
+    if(action.playerAttackTiming)window.BattleTactics?.attackStarted?.(deps?.player,action,deps?.getPlayerMeleeAimPitch?.());
     // Opt-in hitch history preserves attacks that complete before the next browser frame.
     if (window.GameplayHitchRecorder?.isEnabled?.()) {
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (playerOwned ? deps?.player : null), 'start');
@@ -976,6 +978,7 @@
       }
       // Finish after every target and hit callback. The real prone transition
       // cancels staged actions, so doing it before impact would eat the bonus.
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Resolve once after the complete strike, not once per victim.
       if (action.attackContext?.causedAttackerProne) window.EnchantmentSystem?.finishLivingGustImpact?.(action.attackContext);
     }
   }
