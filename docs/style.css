@@ -2588,6 +2588,66 @@
     .ranged-loadout-select { width: 100%; min-width: 0; }
     .ranged-loadout-dev-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 
+    /* Loadout tabs/pages + compact 2×2 slot grid (combat-loadout-ui.js). */
+    .loadout-subtabs, .loadout-pages { display: flex; gap: 4px; margin: 0 0 8px; }
+    .loadout-subtab-btn, .loadout-page-btn {
+      flex: 1 1 0; min-width: 0; padding: 5px 4px; border-radius: 7px; cursor: pointer;
+      font-size: 11px; color: var(--muted); background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .loadout-subtab-btn { font-size: 12px; padding: 6px 4px; }
+    .loadout-pages { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .loadout-subtab-btn[aria-pressed="true"], .loadout-page-btn[aria-pressed="true"] {
+      color: var(--accent); border-color: var(--accent); background: rgba(249,226,138,0.12);
+    }
+    .loadout-subtab-btn:hover, .loadout-page-btn:hover { background: rgba(255,255,255,0.08); }
+    .loadout-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .loadout-header-summary { display: flex; flex-direction: column; min-width: 0; }
+    .loadout-header-weapon { font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+    .loadout-header-stats { font-size: 10px; color: var(--muted); }
+    .loadout-mode-toggle { display: flex; gap: 4px; }
+    .loadout-mode-toggle .loadout-page-btn { flex: 0 0 auto; padding: 4px 8px; font-size: 10px; }
+    .loadout-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .loadout-tile {
+      display: flex; align-items: stretch; gap: 6px; min-width: 0; padding: 6px; text-align: left; cursor: pointer;
+      color: var(--text); background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 9px;
+    }
+    .loadout-tile:hover { background: rgba(255,255,255,0.07); }
+    .loadout-tile.selected { border-color: var(--accent); background: rgba(249,226,138,0.12); box-shadow: inset 0 0 0 1px rgba(249,226,138,0.35); }
+    .loadout-tile.empty .loadout-tile-name { color: var(--muted); font-style: italic; }
+    .loadout-input { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 34px; }
+    .loadout-glyph {
+      --loadout-input-color: #B8C5C0;
+      display: block; min-width: 30px; padding: 2px 4px; border-radius: 6px; text-align: center;
+      font-size: 10px; font-weight: bold; color: #11161d; background: var(--loadout-input-color);
+      white-space: nowrap;
+    }
+    .loadout-press { font-size: 8px; letter-spacing: .06em; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-bright); color: var(--muted); }
+    .loadout-input-hold .loadout-press { color: #11161d; background: var(--muted); border-color: var(--muted); }
+    .loadout-tile-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+    .loadout-tile-cat { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .loadout-tile-name { font-size: 12px; color: var(--accent); overflow-wrap: anywhere; line-height: 1.15; }
+    .loadout-pips { display: flex; align-items: center; gap: 3px; margin-top: 1px; }
+    .loadout-pip { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--border-bright); background: transparent; }
+    .loadout-pip.on { background: var(--accent); border-color: var(--accent); }
+    .loadout-pip.open { border-color: #7fe89a; }
+    .loadout-upgrade-badge { font-size: 9px; color: #7fe89a; margin-left: 2px; }
+    .loadout-detail-hint { font-size: 11px; color: var(--muted); text-align: center; padding: 14px 8px; border: 1px dashed var(--border); border-radius: 9px; margin-top: 8px; }
+    .loadout-detail { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; background: rgba(255,255,255,0.03); }
+    .loadout-detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .loadout-detail-titles { min-width: 0; }
+    .loadout-detail-name { font-size: 14px; color: var(--accent); }
+    .loadout-detail-section { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--text); margin: 10px 0 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+    .loadout-choices { display: flex; flex-wrap: wrap; gap: 5px; }
+    .loadout-choice {
+      padding: 5px 9px; border-radius: 7px; cursor: pointer; font-size: 11px;
+      color: var(--text); background: rgba(255,255,255,0.05); border: 1px solid var(--border-bright);
+    }
+    .loadout-choice:hover { background: rgba(255,255,255,0.1); }
+    .loadout-choice.equipped { color: var(--accent); border-color: var(--accent); background: rgba(249,226,138,0.14); cursor: default; }
+    .loadout-stats { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; font-size: 11px; color: var(--muted); }
+    .loadout-stats-value { color: var(--text); text-align: right; }
+
     /* The Loadout owns its own split-pane scroll model; only its left list
        scrolls. The right-side three.js stage never moves with ability cards. */
     #mpLoadout.active { display: flex; overflow: hidden; align-items: stretch; }
