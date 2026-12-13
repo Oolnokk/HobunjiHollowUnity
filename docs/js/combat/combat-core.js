@@ -486,7 +486,7 @@
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
   function meleeHit(attacker, target, opts = {}) {
-    if(attacker===deps?.player&&target?._hookCaptured)return false; // The carried actor's damage is owned by Hook's separate contact transaction.
+    if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);

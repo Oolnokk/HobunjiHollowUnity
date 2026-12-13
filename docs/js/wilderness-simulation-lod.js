@@ -59,6 +59,7 @@
     // chasing, retreating, returning home, staggered, knocked down, guarding,
     // lunging, swinging, or still settling its weapon pose keeps the normal
     // full-rate hostile update until that state has resolved naturally.
+    if (c._hookCaptured||c._hookFlight||c._battleTrapHeld) return false; // Tactics retain the actor's area/ownership; visual LOD remains independent.
     if (c.state !== 'idle' || c._banditTentExit) return false; // Finish the short one-way doorway walk before sleeping.
     if (c.prone || (c.knockbackT || 0) > 0 || (c.retreatT || 0) > 0) return false;
     if (c._banditAction || c._banditLunging || c.telegraphState) return false;

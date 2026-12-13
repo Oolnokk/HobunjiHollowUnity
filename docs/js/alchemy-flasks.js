@@ -40,7 +40,7 @@
     const level = charging ? Math.min(99,Math.floor(100*flaskRecharge/FLASK_CHARGES.rechargeS)) : 0;
     if (renderedCharge === flaskCharges && renderedLevel === level) return;
     const styles=deps?.getFlaskChargeStyles?.() || (typeof document!=='undefined'?[document.documentElement?.style]:[]);
-    if (!styles.length) return;
+    // Even when no UI is visible, remember the published state; newly opened views initialize themselves.
     // Scope inherited variables to the actual inventory/arc roots in the game.
     for(const style of styles){
       if(!style?.setProperty)continue;

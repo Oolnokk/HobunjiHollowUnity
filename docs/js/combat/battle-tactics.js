@@ -197,6 +197,7 @@
     const trap=traps[index];
     if(!trap)return;
     traps.splice(index,1);
+    if(trap.target)trap.target._battleTrapHeld=false;
     const visual=trap.visual;
     if(!visual)return;
     visual.parent?.remove?.(visual);
@@ -211,7 +212,10 @@
     const owner=deps?.getGearInventory?.()||deps?.getPlayer?.()||null; // Stable character gear record, replaced on character load.
     if(owner===trapOwner)return;
     while(traps.length)disposeTrap(traps.length-1);
+    const previousOwner=trapOwner;
     trapOwner=owner;trapCharges=TRAP.maxCharges;trapRecharge=0;
+    // The player object is reused during character load; gear identity is the real lifetime boundary.
+    if(previousOwner){if(hook)releaseHook('character-changed');if(hookFlight)finishHookFlight('interrupted');if(quickThrow)clearQuickThrow('quick-throw-character-changed');vault=null;pendingFall=null;}
   }
   function trapChargeStatus(){
     return {charges:trapCharges,maxCharges:TRAP.maxCharges,active:traps.length,
@@ -260,7 +264,6 @@
     if(combatButton.getAttribute('aria-label')!==label)combatButton.setAttribute('aria-label',label);
   }
   function tickTraps(dt,area){
-    syncTrapOwner();
     const step=Number.isFinite(dt)&&dt>0?dt:0;
     if(trapCharges<TRAP.maxCharges){
       trapRecharge+=step;
@@ -399,9 +402,8 @@
     if(hit){finishHookFlight('collision',hit);return;}
     if(t>=1)finishHookFlight('landed');
   }
-  function makeTrapVisual(x,y,z){
-    const scene=deps.getActiveScene?.(),asset=window.AuthoredFurniture?.peek?.('beastTrap');
-    if(!scene||!asset||!window.AuthoredFurniture?.buildGroup||!window.FurniturePuzzleRuntime?.applyMechanism)return null;
+  function makeTrapVisual(x,y,z,scene,asset){
+    if(!scene)return null;
     const group=trapVisualPool.pop()||window.AuthoredFurniture.buildGroup(asset,0xCD7F32);
     // Reset a recycled group's root before recording its new placement transform.
     group.quaternion.identity?.();group.scale.set?.(1,1,1);
@@ -427,17 +429,19 @@
     const x=actor.x+Math.cos(angle)*tile*.65,y=actor.y+Math.sin(angle)*tile*.65;
     const ground=deps.getGroundY?.(x,y);
     if(!Number.isFinite(ground)||deps.canPlaceTrap?.(x,y)!==true)return false;
-    const visual=makeTrapVisual(x/tile,ground,y/tile);
-    if(deps.getActiveScene?.()&&!visual)return false; // Never arm an invisible trap while art is loading or unavailable.
+    const scene=deps.getActiveScene?.(),asset=window.AuthoredFurniture?.peek?.('beastTrap');
+    if(scene&&(!asset||!window.AuthoredFurniture?.buildGroup||!window.FurniturePuzzleRuntime?.applyMechanism))return false; // Rejected placement never evicts or spends.
     const area=deps.getCurrentArea(); // Retire stale area visuals before counting the new deployment.
     for(let i=traps.length-1;i>=0;i--)if(traps[i].area!==area)disposeTrap(i);
-    if(traps.length>=TRAP.maxActive)disposeTrap(0);
+    if(traps.length>=TRAP.maxActive)disposeTrap(0); // Recycle the oldest group before building: at most three groups in total.
+    const visual=makeTrapVisual(x/tile,ground,y/tile,scene,asset);
     traps.push({area,x,y,ground,left:Math.floor(x/tile)*tile,top:Math.floor(y/tile)*tile,remaining:TRAP.armedS,target:null,visual,visualProgress:0});
     if(trapCharges===TRAP.maxCharges)trapRecharge=0;
     trapCharges--;
     lastEvent={kind:'trap-deployed',x,y};refreshCombatArch();return true;
   }
   function tick(dt,area,attackDt=dt,deferFlight=false) {
+    syncTrapOwner(); // Reset all transient tactics before any action from the previous character can advance.
     tickQuickThrow(quickThrow?.phase==='windup'?attackDt:dt);
     tickHook(dt,area,attackDt,deferFlight);
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
@@ -467,7 +471,7 @@
     return false;
   }
   function captureTrap(trap,c){
-    trap.target=c;trap.remaining=TRAP.heldS;
+    trap.target=c;trap.remaining=TRAP.heldS;c._battleTrapHeld=true;
     resolvingTrapImpact=true;
     try{deps.stopTrappedActor?.(c);}finally{resolvingTrapImpact=false;}
     lastEvent={kind:'trap-caught',target:c.id||c.name||null};
@@ -519,6 +523,7 @@
     return true;
   }
   function activateSelected(){
+    syncTrapOwner();
     const id=selected(),actor=deps?.getPlayer?.();
     if(!actor||!available(id)||!eligibility(id)||deps.canActivate?.()!==true){deps?.showToast?.('Battle tactic unavailable');return false;}
     const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):false;

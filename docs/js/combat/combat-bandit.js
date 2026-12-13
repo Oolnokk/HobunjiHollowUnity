@@ -3204,7 +3204,7 @@
   }
 
   function updateBanditToolMesh(c) {
-    if(c?._hookCaptured)return; // Hook temporarily owns both the actor pose and its held-art visibility.
+    if(c?._hookCaptured||c?._hookFlight)return; // Hook temporarily owns both the actor pose and its held-art visibility.
     if (c?._banditPreparedCharge && (c.prone || c.health <= 0 || c.state !== 'chase' || c.tzatzulCapturedBy)) {
       releaseBanditCharge(c, c._banditPreparedCharge.target); // A prone/dead/carried fighter may skip its melee AI; its visible weapon renderer must not preserve a stale held pose.
     }

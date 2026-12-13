@@ -140,7 +140,7 @@
 
       // UI menu visibility belongs here; feature-owned rendering is registered once and dispatched by panel id.
       window.MenuPanelRenderers?.init?.({
-        inventory: () => { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        inventory: () => { window.AlchemyFlasks?.applyChargeStyle?.(document.getElementById('mpInventory')?.style); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
         crafting: () => window.CraftingPanel.render(),
         calendar: () => window.CalendarSystem.renderCalendarPanel(),
         map: () => { window.WildernessMap.renderMapPanel(); renderNpcGatheringPanel(); },
@@ -34213,7 +34213,7 @@
         disposeFlaskProjectile: disposeHeldItemPlaneMesh,
         getSelectedItemKey: () => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
         getEquipmentSelectionToken:()=>equipmentSelectionEpoch,
-        getFlaskChargeStyles:()=>{const styles=window._desktopSelectionArc?.flaskChargeStyles?.()||[];const inv=document.getElementById('mpInventory');if(inv)styles.push(inv.style);return styles;},
+        getFlaskChargeStyles:()=>{const styles=window._desktopSelectionArc?.flaskChargeStyles?.()||[];if(mainMenuOpen){const inv=document.getElementById('mpInventory');if(inv?.classList.contains('active'))styles.push(inv.style);}return styles;},
         equipQuickFlask,
         restoreQuickFlask,
         canContinueQuickFlask,
