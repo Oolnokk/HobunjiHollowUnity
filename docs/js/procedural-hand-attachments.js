@@ -17,7 +17,7 @@
   const docsBase = selfUrl ? new URL('../', selfUrl) : new URL('./', location.href);
   const IDLE_MEDIAL_YAW_DEG = 90;
   const RIGHT_SHOULDER_AXIS_TWIST_DEG = 180; // Applied around the local Y axis line. Source hand GLBs point fingers along local -Y, so local +Y is the wrist/proximal direction used by elbow targeting.
-  const OUTLINE_OCCLUDER_DEPTH_LAYER = globalThis.HobunjiRenderLayers?.PNG_OCCLUDER ?? 4; // Used by the game's pre-shell depth replay so the depthWrite-disabled parrot body primitive can still produce a clean shell.
+  const OUTLINE_OCCLUDER_DEPTH_LAYER = globalThis.HobunjiRenderLayers?.PNG_OCCLUDER ?? 4; // Used by the game's pre-shell depth replay so the parrot body primitive can still produce a clean shell.
   const PARROT_BODY_SHELL_Y_PADDING = 0.02; // Keeps the body-coloured shell just beyond the highest keratin digit, before the continuous mesh becomes the portrait-covered wing.
   let showGripGuides = false;
   let showPaperHandGuide = false; // Editor-only by use: no geometry is created until the Attack Animation Editor explicitly enables the locked reference.
@@ -636,7 +636,12 @@
       loadError: null,
     };
 
-    const overwearOcclusion = profiles.modelKeyForSpecies(speciesId) === 'parrot' ? global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, options.profile) : null; // Per-owner cached mask, never allocated for other species.
+    let overwearOcclusion = null, overwearProfile = options.profile; // Own the current outfit across live hand-model profile edits.
+    function syncOverwearOcclusion(modelKey) {
+      if (modelKey === 'parrot') {
+        if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile) || null;
+      } else if (overwearOcclusion) { overwearOcclusion.dispose(); overwearOcclusion = null; }
+    }
 
     const idlePositions = { // Reused authored attachment points copied into free-hand sockets every fallback frame.
       left: new THREE.Vector3(-handAttachX, handAttachY, 0),
@@ -780,6 +785,7 @@
     async function refreshModelProfile() {
       const generation = ++state.loadGeneration;
       const values = profileValues();
+      syncOverwearOcclusion(values.modelKey);
       state.modelKey = values.modelKey;
       state.modelScale = values.modelScale;
       state.speciesScale = values.speciesScale;
@@ -950,7 +956,7 @@
         return out;
       },
       refreshModelProfile,
-      refreshOverwearMask: profile => overwearOcclusion?.refresh(profile), // Wardrobe commits update only the matching owner.
+      refreshOverwearMask(profile) { overwearProfile = profile; return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
       setPaperHandGuideVisible, // Public only so the standalone editor can lazily toggle its locked x-ray reference.
       placePaperHandGuideWorld, // Frame driver supplies the UNCALIBRATED primary-grip frame so calibration sliders move the GLB against this fixed scaffold.
       hidePaperHandGuideTarget,

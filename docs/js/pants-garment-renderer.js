@@ -57,9 +57,12 @@
     const overlay = 1 << (global.HobunjiRenderLayers?.HELD_OVERLAY ?? 29);
     return (layers & 1) !== 0 || (layers & overlay & (camera?.layers?.mask ?? 0)) !== 0;
   }
-  function finishFootOcclusion() { pendingFootOcclusion?.(); }
+  function finishFootOcclusion() {
+    // All existing world-pass cleanup sites already call this shared scratch-bit owner.
+    global.HobunjiOverwearHandOcclusion?.finish?.();
+    pendingFootOcclusion?.();
+  }
   function beginFootOcclusion(THREE, handle, renderer, scene, camera, foot, drawMaterial) {
-    global.HobunjiOverwearHandOcclusion?.finish?.(); // The two sequential owner-local masks borrow the same bit, never concurrently.
     finishFootOcclusion();
     if (!handle?.ready || handle.disposed || handle.footOcclusionSuspended || !drawMaterial) return false;
     const pants = handle.mesh, source = pants?.material; // Live skinned sprite, including its alpha and overlay mask.

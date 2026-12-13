@@ -23,12 +23,21 @@
     const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0};
     function releaseFaces(){
       finish();
-      if(faces)for(const face of new Set(Object.values(faces))){face.texture.dispose();face.stamp.dispose();face.release.dispose();}
+      if(faces)for(const face of Object.values(faces)){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
       faces=null;
     }
     function makeFace(canvas,face){
+      // Inspect alpha once at bake time, never on a draw. Missing artwork or
+      // a fully transparent resolved outfit must not cost repeated stencil draws.
+      const cutoff=global.HobunjiSpritePngSurface?.maskAlphaTest?.() || .35;
+      try{
+        const pixels=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
+        let occupied=false;
+        for(let i=3;i<pixels.length;i+=4)if(pixels[i]>=cutoff*255){occupied=true;break;}
+        if(!occupied)return null;
+      }catch(_){ /* A readable GPU texture may still have an unavailable CPU readback. */ }
       const texture=global.PNGPlaneAvatar.makePortraitTexture(THREE,canvas,'owner_overwear_'+face,face); // Same UV flip control as the live portrait.
-      const options={map:texture,side:THREE.FrontSide,alphaTest:global.HobunjiSpritePngSurface?.maskAlphaTest?.() || .35,
+      const options={map:texture,side:THREE.FrontSide,alphaTest:cutoff,
         transparent:false,colorWrite:false,depthWrite:false,depthTest:false,stencilWrite:true,stencilWriteMask:BIT,
         stencilFunc:THREE.AlwaysStencilFunc,stencilRef:BIT,stencilFuncMask:BIT,stencilFail:THREE.KeepStencilOp,
         stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.ReplaceStencilOp};
@@ -58,6 +67,7 @@
         if(disposed||token!==generation)return false;
         faces={front:makeFace(front,'front')};
         faces.back=makeFace(rear?avatar.makeVariantCanvas(rear,{flipX:true}):front,'back');
+        if(!faces.front&&!faces.back){faces=null;stats.status='empty';return false;}
         stats.status='ready';return true;
       }catch(error){
         if(!disposed&&token===generation){releaseFaces();stats.status='failed: '+String(error?.message||error).slice(0,100);}
@@ -78,6 +88,7 @@
             source.map===data.backTexture||/avatar_.*back_material/.test(name)?'back':null;
           if(!side)continue; // Never stamp hats, other owners, or unrelated meshes.
           const face=faces[side];
+          if(!face)continue;
           const groups=materials.length>1?mesh.geometry.groups.filter(group=>group.materialIndex===index):[null];
           for(const group of groups)draws.push({mesh,group,face,source});
         }
@@ -85,9 +96,10 @@
       return draws;
     }
     function begin(renderer,scene,camera,material){
+      if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       finish();
       global.PantsGarmentRenderer?.finishFootOcclusion?.(); // The scratch bit is never shared by overlapping draws.
-      if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
+      if(material.colorWrite===false&&material.depthWrite===false)return; // Nothing to occlude in this submission.
       if(scene.overrideMaterial && !(material.userData?.hobunjiGeneratedShellOutline||material.userData?.hobunjiScreenOutlineMask))return;
       if(material.stencilWrite&&material.stencilFunc!==THREE.AlwaysStencilFunc){stats.fallbacks++;return;}
       const gpu=typeof renderer.drawObjectNow==='function',target=renderer.getRenderTarget?.();

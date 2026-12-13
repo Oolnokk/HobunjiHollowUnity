@@ -330,7 +330,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/procedural-leg-animation.js?v=20261212ownerPantsFootMask1"></script>
 <script src="../../config/pants-rigs.js?v=20261212kenkariAuthored2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
-<script src="../../js/pants-garment-renderer.js?v=20261212overwearHand1"></script>
+<script src="../../js/pants-garment-renderer.js?v=20261212overwearHandAudit2"></script>
 <!-- Shared local-transform dump utility (window.HobunjiTransformDump) — also
      loaded by the game's Pixel Probe, so this editor's preview dump and an
      in-game character dump use the exact same code/format. -->
@@ -338,7 +338,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261212overwearHand1"></script>
+<script src="../../js/held-action-animations.js?v=20261212overwearHandAudit2"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -379,7 +379,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0f14);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
 camera.position.set(1.7, 1.6, 2.3);
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // Owner-local cloth and pants masks need an explicit stencil framebuffer.
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 $('viewport').prepend(renderer.domElement);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -3202,7 +3202,7 @@ function animate() {
   } else updatePreviewFlail(previewT, playing ? dt : 0);
   lastFlailPreviewT = previewT;
   updateGroundPreviewStatus(now);
-  renderer.render(scene, camera); // Head-anchored and hand-anchored tools now share the normal preview draw.
+  try { renderer.render(scene, camera); } finally { window.HobunjiOverwearHandOcclusion?.finish?.(); window.PantsGarmentRenderer?.finishFootOcclusion?.(); } // Release the shared scratch bit even if a preview draw throws.
 }
 animate();
 

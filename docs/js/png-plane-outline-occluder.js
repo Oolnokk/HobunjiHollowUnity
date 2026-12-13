@@ -212,7 +212,7 @@
       activeScene.autoUpdate = false; // The colour pass resolved the world; only registered depth meshes need a fresh transform.
       const drawPerf = profiler?.begin('png depth: renderer call');
       try { renderer.render(activeScene, camera); }
-      finally { profiler?.end(drawPerf); }
+      finally { window.HobunjiOverwearHandOcclusion?.finish?.(); profiler?.end(drawPerf); } // Release the owner mask before restoring replay materials.
     } finally {
       const restorePerf = profiler?.begin('png depth: material and layer restore');
       if (lockColor) {
