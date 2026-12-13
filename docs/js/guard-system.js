@@ -23,6 +23,10 @@
     }
   }
   function reset() { generation++; catching = false; captureRecord = null; clear(); last = null; }
+  // Incapacitated guards cannot witness an offence, even if the geometry is clear.
+  function canWitness(walker) {
+    return !window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(walker?.rec?.id) && deps.canWitness(walker);
+  }
   function distance(walker, p) { const pos = walker?.root?.position; return pos && p ? Math.hypot(pos.x-p.x,pos.z-p.z) : Infinity; }
   function target(rec) {
     if (!pursuit || rec?.id !== pursuit.walker.rec?.id || !pursuit.policy.eligible(deps.area(), deps.position())) return null;
@@ -41,7 +45,7 @@
     let lock = null; // A captured suspect cannot slip away while the cell is loading.
     try {
       const p = deps.position();
-      if (!record.policy.eligible(deps.area(), p) || distance(record.walker,p) > record.policy.captureRadius || !deps.canWitness(record.walker)) return;
+      if (!record.policy.eligible(deps.area(), p) || distance(record.walker,p) > record.policy.captureRadius || !canWitness(record.walker)) return;
       // Capture is only committed after the normal NPC dialogue has opened at close range.
       const opened = await deps.catchDialogue(record.walker, record.policy.dialogue, valid);
       if (!opened || !valid() || !record.policy.eligible(area, deps.position())) return;
@@ -57,7 +61,7 @@
     if (pursuit) {
       const { walker, policy } = pursuit, d = distance(walker,p);
       if (!policy.eligible(area,p) || walker.area !== area || !walker.root?.parent || d > policy.escapeRadius) { clear('escaped'); return false; }
-      const visible = d <= policy.escapeRadius && deps.canWitness(walker);
+      const visible = d <= policy.escapeRadius && canWitness(walker);
       if (visible) { pursuit.lastSeen = now; pursuit.seenPosition.x = p.x; pursuit.seenPosition.z = p.z; }
       if (now-pursuit.lastSeen > policy.lostSightMs) { clear('lost sight'); return false; }
       if (visible && d <= policy.captureRadius && deps.canArrest()) void catchSuspect(pursuit);
@@ -67,7 +71,7 @@
     for (const [id, policy] of offences) {
       if (!policy.eligible(area,p)) continue;
       for (const walker of walkers) {
-        if (!policy.isGuard(walker) || walker.area !== area || distance(walker,p) > policy.detectionRadius || !deps.canWitness(walker)) continue;
+        if (!policy.isGuard(walker) || walker.area !== area || distance(walker,p) > policy.detectionRadius || !canWitness(walker)) continue;
         pursuit = { id, policy, walker, lastSeen: now, seenPosition: { x: p.x, z: p.z } };
         window.NpcScheduling?.invalidateTargetDecisions?.();
         last = 'detected'; policy.onDetect?.(walker);

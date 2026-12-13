@@ -6499,8 +6499,9 @@
         const pitchError = Math.atan2(mobileAutoTargetView.y, horizontal); // Positive screen-up error needs a smaller downward camera pitch.
         const distanceTiles = Math.hypot(target.x - player.x, target.y - player.y) / TILE; // Close sidesteps should take longer to track than distant motion.
         const combat = window.Combat; // Shared angular response owned by Combat.
-        mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles);
-        const turnMultiplier = combat.postAttackTurnMultiplier?.(player) ?? 1; // Automatic aim honors recovery slowdown.
+        const cameraTrackingSpeed = 1.75 - 0.25 / (1 + distanceTiles); // 1.5–1.75x: keep extra close-range lag even with orbit compensation.
+        mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles) / cameraTrackingSpeed;
+        const turnMultiplier = (combat.postAttackTurnMultiplier?.(player) ?? 1) * cameraTrackingSpeed; // Retains post-attack recovery and the shared frame-rate-independent integrator.
         const orbitGain = Math.max(1, Math.hypot(horizontal, mobileAutoTargetView.y) / Math.max(0.5, distanceTiles)); // Compensates a long camera boom: orbiting the player moves a close target less than rotating a camera in place.
         const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, yawError * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
         const pitchCorrection = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitchError * orbitGain)); // Same bounded correction for a close target's vertical movement.
@@ -6550,6 +6551,90 @@
         autoTargetSightHits.length = 0;
         autoTargetSightRay.intersectObjects(autoTargetSightObstacles, true, autoTargetSightHits);
         return !autoTargetSightHits.some(hit => hit.object?.visible !== false);
+      }
+
+      // Ranged reticle friction is input-only: no lock, camera correction, projectile magnetism or target HUD.
+      const rangedFrictionView = new THREE.Vector3(); // Scratch camera-local combat point; never allocated per candidate.
+      const RANGED_FRICTION_OUTER = Math.tan(8 * Math.PI / 180); // Full-speed boundary in camera-space angular units.
+      const RANGED_FRICTION_INNER = Math.tan(2 * Math.PI / 180); // Strongest friction near the reticle center.
+      const RANGED_FRICTION_MIN = 0.5; // Retain at least half of the player's requested camera movement.
+      let rangedFrictionTarget = null; // Short-lived candidate cache, not a persistent combat target.
+      let rangedFrictionScanAt = -Infinity; // Limits full hostile scans to one per 65ms during manual look.
+      let rangedFrictionArea = null, rangedFrictionWeapon = null; // Invalidates cached candidates on travel or weapon change.
+      let rangedFrictionScale = 1, rangedFrictionSampleAt = -Infinity; // Last applied input scale for copyable diagnostics.
+      let rangedFrictionScans = 0; // Lifetime count for measuring scan cadence during playtests.
+
+      function rangedFrictionStrength(offset) {
+        if (!Number.isFinite(offset) || offset >= RANGED_FRICTION_OUTER) return 1;
+        const t = Math.max(0, Math.min(1, (offset - RANGED_FRICTION_INNER) / (RANGED_FRICTION_OUTER - RANGED_FRICTION_INNER)));
+        return RANGED_FRICTION_MIN + (1 - RANGED_FRICTION_MIN) * t * t * (3 - 2 * t);
+      }
+
+      function rangedFrictionOffset(target) {
+        resolveAutoTargetAimPoint(target, rangedFrictionView).applyMatrix4(camera.matrixWorldInverse);
+        if (!(rangedFrictionView.z < -0.05)) return Infinity; // Never assist a target behind the camera.
+        return Math.hypot(rangedFrictionView.x, rangedFrictionView.y) / -rangedFrictionView.z;
+      }
+
+      function rangedFrictionEligible() {
+        return heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged
+          && !paused && !menuOpen && !dialogueOpen && !sitInteraction && !farmEditMode && !characterViewMode.enabled
+          && !mobileAutoTargetEnabled() && !window.AuthoredCutsceneRuntime?.isActive?.()
+          && !window.CinematicCameraRuntime?.isActive?.() && !window.FestivalWheelDanceRuntime?.isActive?.()
+          && !window.MusicMinigame?.state?.active && !window.ControllerInput?.gameplaySuspended?.()
+          && !window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.();
+      }
+
+      function rangedLookFriction() {
+        // Non-ranged look exits before touching clocks, camera matrices or hostile collections.
+        if (!rangedFrictionEligible()) {
+          rangedFrictionTarget = null;
+          rangedFrictionScanAt = rangedFrictionSampleAt = -Infinity;
+          rangedFrictionScale = 1;
+          return 1;
+        }
+        const key = equipmentSlots.ranged; // Scope the cache to the actual drawn weapon.
+        const now = performance.now(); // Real-time acquisition cadence, independent of frame rate.
+        const idle = now - rangedFrictionSampleAt > 150; // Reacquire immediately after a gap in look input.
+        rangedFrictionSampleAt = now;
+        rangedFrictionScale = 1;
+        const maxDist = autoTargetRange(); // Reuse authored equipped-weapon range in world pixels.
+        if (idle || rangedFrictionArea !== currentArea || rangedFrictionWeapon !== key) {
+          rangedFrictionTarget = null;
+          rangedFrictionScanAt = -Infinity;
+          rangedFrictionArea = currentArea;
+          rangedFrictionWeapon = key;
+        }
+        const scanDue = now - rangedFrictionScanAt >= 65; // One scan per interval even for high-frequency mouse events.
+        if (!scanDue && !autoTargetCandidateValid(rangedFrictionTarget, maxDist)) return 1;
+        camera.updateMatrixWorld?.();
+        if (scanDue) {
+          rangedFrictionScanAt = now;
+          rangedFrictionScans++;
+          let best = null, bestOffset = RANGED_FRICTION_OUTER; // Smallest screen-angle error wins; no sort or candidate allocation.
+          for (const target of hostileObjects) {
+            if (!autoTargetCandidateValid(target, maxDist)) continue;
+            const offset = rangedFrictionOffset(target);
+            if (!(offset < bestOffset) || !autoTargetVisible(target)) continue;
+            best = target;
+            bestOffset = offset;
+          }
+          rangedFrictionTarget = best;
+          if (best) rangedFrictionScale = rangedFrictionStrength(bestOffset); // Avoid projecting or visibility-testing the winner twice.
+          return rangedFrictionScale;
+        }
+        // Re-evaluate the cached candidate on each actual input sample so aiming away immediately restores full speed.
+        const scale = rangedFrictionStrength(rangedFrictionOffset(rangedFrictionTarget));
+        if (scale < 1 && autoTargetVisible(rangedFrictionTarget)) rangedFrictionScale = scale;
+        return rangedFrictionScale;
+      }
+
+      function rangedFrictionSnapshot() {
+        const recent = rangedFrictionEligible() && performance.now() - rangedFrictionSampleAt <= 100
+          && autoTargetCandidateValid(rangedFrictionTarget, autoTargetRange()); // Diagnostics cannot advertise a dead or unequipped target.
+        return { scale: recent ? rangedFrictionScale : 1,
+          target: recent && rangedFrictionScale < 1 ? rangedFrictionTarget?.id ?? rangedFrictionTarget?.def?.label ?? null : null,
+          outerDeg: 8, innerDeg: 2, minScale: RANGED_FRICTION_MIN, scans: rangedFrictionScans };
       }
 
       function meleeWeaponOut() {
@@ -25054,8 +25139,7 @@
       const guardCanWitness = walker => {
         const point = walker?.root?.position;
         if (!point || !walker.root.parent || walker.root.visible === false || walker._npcLodFar || walker._bedLieActive ||
-            walker.currentScheduleTarget?.pose === 'lie' || window.NpcConversations?.isBusy?.(walker, player) ||
-            window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(walker.rec?.id)) return false;
+            walker.currentScheduleTarget?.pose === 'lie' || window.NpcConversations?.isBusy?.(walker, player)) return false;
         const observer = { x: point.x * TILE, y: point.z * TILE, health: 1, avatarGroup: walker.avatarGroup, root: walker.root, areaId: currentArea, walker };
         return window.RangedWeapons?.hasLineOfSight?.(observer, player, true) === true;
       };
@@ -28817,7 +28901,7 @@
             hideCameraJoystick();
           } else if (cameraJoystickX !== 0 || cameraJoystickY !== 0) {
             const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(player) ?? 1; // Preserves every touch-stick sample while scaling its visible camera motion.
-            const turnRate = CAMERA_JOYSTICK_DEG_PER_SEC * turnMultiplier;
+            const turnRate = CAMERA_JOYSTICK_DEG_PER_SEC * turnMultiplier * rangedLookFriction();
             const clampDeg = Number.isFinite(Number(desktopControlsConfig().cameraRotateClampDeg)) ? Number(desktopControlsConfig().cameraRotateClampDeg) : 45;
             cameraAzimuthOffsetDeg = freeRotateCameraActive()
               ? wrapAzimuthDeg(cameraAzimuthOffsetDeg - cameraJoystickX * turnRate * dt)
@@ -31837,7 +31921,7 @@
         }
         const clampDeg = Number.isFinite(Number(desktopControlsConfig().cameraRotateClampDeg)) ? Number(desktopControlsConfig().cameraRotateClampDeg) : 45;
         const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(player) ?? 1; // Inputs remain live; only their visible turn rate is eased after attacks.
-        const turnRate = CONTROLLER_LOOK_DEG_PER_SEC * s_controllerLookSensitivity * turnMultiplier; // Used for frame-rate-independent right-stick yaw and pitch.
+        const turnRate = CONTROLLER_LOOK_DEG_PER_SEC * s_controllerLookSensitivity * turnMultiplier * rangedLookFriction(); // Used for frame-rate-independent right-stick yaw and pitch.
         cameraAzimuthOffsetDeg = freeRotateCameraActive()
           ? wrapAzimuthDeg(cameraAzimuthOffsetDeg - lookX * turnRate * dt)
           : window.FormatUtils.clamp(cameraAzimuthOffsetDeg - lookX * turnRate * dt, -clampDeg, clampDeg);
@@ -32575,7 +32659,7 @@
           if (activeCameraMode === SHOULDER_SURF_MODE && cameraDragAllowed()) { // Shift is Dodge now; it no longer rotates the camera.
             const cfg = desktopControlsConfig();
             const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(player) ?? 1; // Applies slowdown without ignoring any movementX/Y deltas.
-            const degPerPx = (Number.isFinite(Number(cfg.cameraRotateDegPerPx)) ? Number(cfg.cameraRotateDegPerPx) : 0.15) * turnMultiplier;
+            const degPerPx = (Number.isFinite(Number(cfg.cameraRotateDegPerPx)) ? Number(cfg.cameraRotateDegPerPx) : 0.15) * turnMultiplier * ((e.movementX || e.movementY) ? rangedLookFriction() : 1);
             const clampDeg = Number.isFinite(Number(cfg.cameraRotateClampDeg)) ? Number(cfg.cameraRotateClampDeg) : 45;
             cameraAzimuthOffsetDeg = freeRotateCameraActive()
               ? wrapAzimuthDeg(cameraAzimuthOffsetDeg - e.movementX * degPerPx)
@@ -32815,9 +32899,11 @@
           const target = manualAutoTarget;
           const availableTarget = findAvailableAutoTarget(); // Reports a candidate only for available mobile assist or deliberate lock-on.
           return {
-            latestChange: 'Shared angle-scaled combat tracking; ranged lock-on is mounted-only.',
+            latestChange: 'Player lock-on camera tracks 1.5–1.75x faster; manual ranged look uses input-only reticle friction.',
+            rangedAimAssist: rangedFrictionSnapshot(),
             rangedAutoTargetBlocked: rangedAutoTargetBlocked(),
             peakTurnDegS: window.Combat?.targetingConfig?.enemyAlignmentTurnRateDegS,
+            peakCameraTurnDegS: (window.Combat?.targetingConfig?.enemyAlignmentTurnRateDegS ?? 1200) * 1.75, // Upper lock-on peak before recovery.
             area: currentArea,
             inputSlots: [1, 2].map(slot => window.Combat?.input?.getState?.(slot)),
             swing: { remainingS: toolSwingT, held: combatSwingHeld },

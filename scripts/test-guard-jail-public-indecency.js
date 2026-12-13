@@ -7,7 +7,9 @@ const read = p => fs.readFileSync(p, 'utf8');
 (async () => {
   let hour = 100, now = 0, area = 'town', point = { x: 8, z: 1 }, visible = true;
   let saves = 0, arrests = 0, dialogue = 0, placed = 0, eligible = true, canArrest = true, targetProvider;
+  let blackedOut = false, sightChecks = 0; // Track incapacitation and avoid unnecessary geometric queries.
   const window = {
+    HobunjiDrunkGameplayBridge: { isNpcBlackedOut: id => id === 'other-guard' && blackedOut },
     NpcScheduling: { registerTargetOverride: (_, p) => { targetProvider = p; }, invalidateTargetDecisions() {} },
     NpcPathfinding: { isNpcTileWalkable: () => true },
     CharacterActionLocks: { acquire: () => ({ release() {} }) }
@@ -33,11 +35,17 @@ const read = p => fs.readFileSync(p, 'utf8');
   assert.equal(P.publicArea('farm'), false);
   assert(P.LINES.includes('Dear Breath, <playerName> put something on! A shirt, a hat, anything!'));
   const guard = { rec: { id:'other-guard' }, area, root: { parent: {}, position: { x:0, z:1 } } };
-  G.init({ area: () => area, position: () => point, canArrest: () => canArrest, canWitness: () => visible, catchDialogue: async (_, line) => { assert.equal(line,'Stop!'); dialogue++; return true; } });
+  G.init({ area: () => area, position: () => point, canArrest: () => canArrest, canWitness: () => { sightChecks++; return visible; }, catchDialogue: async (_, line) => { assert.equal(line,'Stop!'); dialogue++; return true; } });
   assert.equal(G.registerOffence('other-offence', { eligible: () => eligible, isGuard: w => w === guard, dialogue:'Stop!', onCapture: () => { arrests++; J.sentenceFor({ facilityId:'west', offenceId:'other-offence', hours:24 }); } }), true);
   point.x = 9; assert.equal(G.scan(now, area, [guard], point), false);
   point.x = 7; visible = false; assert.equal(G.scan(now, area, [guard], point), false);
-  visible = true; assert.equal(G.scan(now, area, [guard], point), true);
+  visible = true;
+  blackedOut = true;
+  const beforeBlackout = sightChecks; // A blacked-out guard never performs line of sight.
+  assert.equal(G.scan(now, area, [guard], point), false);
+  assert.equal(sightChecks, beforeBlackout);
+  blackedOut = false;
+  assert.equal(G.scan(now, area, [guard], point), true);
   assert.equal(dialogue, 0); assert.equal(targetProvider(guard.rec).run, true);
   assert.equal(targetProvider(guard.rec).c, 7); assert.equal(targetProvider({id:'different'}), null);
   visible = false; point.x = 10; now = 200; G.scan(now, area, [guard], point);
@@ -46,7 +54,8 @@ const read = p => fs.readFileSync(p, 'utf8');
   visible = true; point.x = 7; G.scan(now, area, [guard], point);
   eligible = false; assert.equal(G.scan(now+200, area, [guard], point), false);
   assert.equal(dialogue,0); eligible = true; G.scan(now+400, area,[guard],point);
-  point.x = 1; canArrest = false; G.scan(now+600,area,[guard],point); assert.equal(dialogue,0);
+  point.x = 1; blackedOut = true; G.scan(now+500,area,[guard],point); assert.equal(dialogue,0,'incapacitated pursuing guard cannot arrest'); blackedOut = false;
+  canArrest = false; G.scan(now+600,area,[guard],point); assert.equal(dialogue,0);
   canArrest = true; G.scan(now+800,area,[guard],point); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   assert.equal(dialogue,1); assert.equal(arrests,1); assert.equal(J.active(),true); assert.equal(J.locked('jail',2,4),true);
   assert.equal(J.locked('jail',3,4),false); assert.equal(J.locked('elsewhere',2,4),false);
