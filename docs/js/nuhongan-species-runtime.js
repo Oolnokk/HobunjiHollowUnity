@@ -5,7 +5,7 @@
 
   const ID = 'nuhongan'; // Distinct saved/runtime species id so Nuhongan retain their own whole-rig scale.
   const DONOR = 'tletingan'; // Single appearance/anatomy authority for every non-scale Nuhongan system.
-  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.74174, female: 0.787478 }); // Fixed world-space portrait-plane area relative to Mao-ao male 1x; never recalculated at runtime.
+  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.630479, female: 0.669356 }); // Fixed world-space portrait-plane area relative to Mao-ao male 1x; never recalculated at runtime.
   const GENDERS = Object.freeze(['male', 'female']); // Used by all same-gender inheritance passes below.
   const PART_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganPartScaleAxes; // Reads fixed authored axes; this bridge never calculates a donor/body scale ratio.
   const HAND_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganHandScaleAxes || PART_SCALE_AXES; // Hands are authored a little smaller than the feet.
@@ -72,11 +72,16 @@
       if (profile.shoulderPerchRule) profile.shoulderPerchRule.appearanceSpeciesId = ID;
       if (profile.posteriorRule) profile.posteriorRule.appearanceSpeciesId = ID;
       profile.anatomy ||= {};
-      // Retain donor size controls; fixed per-axis authoring cancels only the
-      // extremities' inherited body shrink, without moving their anchors.
+      // Keep donor geometry and anchor positions, but use Nuhongan's own authored sizes.
+      // Head and limb sizes are independent of the body parent scale.
       for (const key of ['rigScale', 'rigScaleX', 'rigScaleY', 'legLengthScale', 'headScale', 'headOffsetY']) delete profile.anatomy[key]; // legLengthScale too: never inherit the Tletingan's seeded leg length.
       delete profile.anatomy.handScaleAxes; // Limb defaults belong to this species rather than its donor.
       delete profile.anatomy.footScaleAxes;
+      const authored = window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues?.[`${ID}::${gender}`]; // Install canonical limb sizes before publishing the cloned rig, even in synchronous previews.
+      if (authored) {
+        profile.anatomy.handScale = authored.handScale;
+        profile.anatomy.footScale = authored.footScale;
+      }
       characters[`${ID}::${gender}`] = profile;
       installed += 1;
     }
@@ -96,9 +101,8 @@
       if (data.speciesModels[DONOR]) data.speciesModels[ID] = data.speciesModels[DONOR];
     });
 
-    // Re-running the canonical profile correction copies the retained Tletingan
-    // anatomy.handScale/footScale from the cloned rig profiles into the runtime
-    // scale tables under the Nuhongan key.
+    // Publish the Nuhongan-specific authored anatomy.handScale/footScale from
+    // the cloned profiles into the shared hand and foot tables before any preview builds.
     status.rigCorrectionsApplied = !!window.applyHobunjiAttachmentRigProfileCorrections?.();
     status.handModelKey = handProfiles?.modelKeyForSpecies?.(ID) || handProfiles?.data?.speciesModels?.[ID] || null;
     for (const gender of GENDERS) {
@@ -339,12 +343,12 @@
       ...clone(status),
       speciesId: ID,
       parentSpecies: DONOR,
-      rigHeightMultiplier: 0.75,
-      rigWidthMultiplier: 0.8,
-      headScaleMultiplier: 1,
+      rigHeightMultiplier: 0.6375,
+      rigWidthMultiplier: 0.68,
+      headScaleMultiplier: 0.85,
       inheritedMaleRig: !!window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${ID}::male`],
       inheritedFemaleRig: !!window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${ID}::female`],
-      latestChange: 'Nuhongan remain a Slagothim/Tletingan child identity and inherit Tletingan cosmetics, hands, feet, rig anatomy, rear head, arm mask, mouth expressions, metal armor art, naming culture and weapon-pose orbit; only whole-body width/height differ.',
+      latestChange: 'Nuhongan remain a Slagothim/Tletingan child identity and inherit Tletingan cosmetics, hands, feet, rig anatomy, rear head, arm mask, mouth expressions, metal armor art, naming culture and weapon-pose orbit; adult width, height, leg length, head, hands and feet are now authored 15% smaller than the previous Nuhongan baseline.',
     }),
   });
 })();
