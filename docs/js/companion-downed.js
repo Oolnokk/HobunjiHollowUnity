@@ -215,7 +215,7 @@
   function getHoldButton(col, row) {
     if (!deps || !downed.size || !reviverCanAct()) return null;
     const actor = findAimedDownedCompanion(col, row);
-    if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: actor.avatarRef?.group || null };
+    if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: `companion-revive:${actor.stableId}`, promptRoot: actor.avatarRef?.group || null };
     if (findAimedRootTotem(col, row)) return { icon: '🌳', label: 'Hold to Call Companion', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: null };
     return null;
   }
