@@ -17,7 +17,7 @@
     geneticsOverrideInstalled: false,
     lastError: null,
     duplicateBagsRemoved: 0, // Detached unexpected duplicate sack groups; visible in mobile diagnostics.
-    latestChange: 'One rigid sack per trader follows the back curve and uses median height/width sizing; ordinary traders have one or two stable escorts.',
+    latestChange: 'Sack size follows the narrower rig axis (no humongous Longoran sack); front portrait planes draw over the sack from the front only.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
@@ -26,6 +26,8 @@
   let bagLoadRequested = false; // The entourage requests the asset once, not on every 100 ms poll.
   let posterior = null; // Shared scratch vector for the standard back-burden mounting solver.
   const spineOffset = { x: 0, y: 0, z: 0 }; // Shared scratch for one analytical back point per live portrait.
+  const FRONT_XRAY_MARGIN = 0.04; // World units past the sack's own depth, so its nearest face still lands behind the front plane.
+  let xrayCamera = null, xrayBox = null; // Shared scratch for the per-draw front-view depth push (one sack draws at a time).
   let originalMakeDefaultGenotype = null; // Preserves CreatureGenetics.makeDefaultGenotype before the rescue-only wrapper is installed.
 
   function makeJubmirHoundGenotype() {
@@ -224,10 +226,80 @@
         else mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
         mesh.raycast = () => {}; // Permanent NPC luggage is never a player interaction/target.
       }
+      installFrontPlaneXray(group, THREE);
       return group;
     } catch (error) {
       group.traverse(node => { if (node.isMesh) { node.geometry?.dispose?.(); node.material?.dispose?.(); } });
       throw error;
+    }
+  }
+
+  // Intra-character x-ray: seen from the FRONT, the wearer's front portrait plane
+  // must win over its own sack wherever the two overlap (hunched/curved planes
+  // can otherwise poke the sack through the chest). Seen from behind, the sack
+  // keeps ordinary depth and draws over the back plane. Same zero-cost technique
+  // as the pants-covered feet (procedural-leg-animation.js installFootDepthPush):
+  // during this mesh's own draw, scale its world matrix about the camera so every
+  // projected pixel is unchanged but its depth moves back by the sack's thickness.
+  // No extra pass, no material change, no per-frame scene scan.
+  function installFrontPlaneXray(group, THREE) {
+    xrayCamera ||= new THREE.Vector3();
+    xrayBox ||= new THREE.Box3();
+    group.updateMatrixWorld(true);
+    const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert();
+    const local = new THREE.Box3(); // Sack-local bounds, measured once at build (geometry never changes afterwards).
+    for (const mesh of group.children) {
+      if (!mesh.geometry) continue;
+      mesh.geometry.boundingBox || mesh.geometry.computeBoundingBox();
+      local.union(xrayBox.copy(mesh.geometry.boundingBox).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld)));
+    }
+    const localSize = local.isEmpty() ? 1 : Math.max(local.max.x - local.min.x, local.max.y - local.min.y, local.max.z - local.min.z);
+    const localBottom = local.isEmpty() ? 0 : local.min.y;
+    const state = group.hobunjiFrontXray = { frame: -1, camera: null, k: 1, portrait: null, floor: null }; // Not userData: holds live object refs that userData JSON cloning cannot copy. One solve per sack per camera per frame, shared by its three parts.
+    const solve = (renderer, camera) => {
+      const frame = renderer?.info?.render?.frame;
+      if (state.camera === camera && state.frame === frame && frame != null) return state.k;
+      state.camera = camera; state.frame = frame; state.k = 1;
+      const portrait = group.parent; // portrait-relative mount: the parent IS the wearer's portrait root.
+      if (!camera?.isPerspectiveCamera || !portrait?.matrixWorld || state.portrait !== portrait) return 1;
+      const p = portrait.matrixWorld.elements, g = group.matrixWorld.elements;
+      xrayCamera.setFromMatrixPosition(camera.matrixWorld);
+      // Portrait-local +Z faces out of the front plane (the sack mounts at negative Z behind it).
+      if ((xrayCamera.x - p[12]) * p[8] + (xrayCamera.y - p[13]) * p[9] + (xrayCamera.z - p[14]) * p[10] <= 0) return 1;
+      const dx = g[12] - xrayCamera.x, dy = g[13] - xrayCamera.y, dz = g[14] - xrayCamera.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < 1e-3) return 1;
+      const scale = Math.hypot(g[0], g[1], g[2]) || 1; // Rigid, uniformly scaled sack.
+      let k = 1 + (localSize * scale + FRONT_XRAY_MARGIN) / distance;
+      // Never push the sack's lowest point under the wearer's floor (same clamp as the feet).
+      const bottomY = g[13] + localBottom * scale, floorY = Number(state.floor?.matrixWorld?.elements?.[13]);
+      if (Number.isFinite(floorY) && xrayCamera.y > bottomY) k = Math.max(1, Math.min(k, (xrayCamera.y - floorY) / (xrayCamera.y - bottomY)));
+      return (state.k = k);
+    };
+    for (const mesh of group.children) {
+      if (!mesh.isMesh) continue;
+      const saved = new Float64Array(16); // Exact restore of the double-precision matrix.
+      const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+      let pushed = false;
+      mesh.onBeforeRender = function traderSackFrontXrayBefore(renderer, scene, camera, ...rest) {
+        before.call(this, renderer, scene, camera, ...rest);
+        pushed = false;
+        const k = solve(renderer, camera);
+        if (k <= 1 + 1e-9) return;
+        const e = this.matrixWorld.elements;
+        for (let i = 0; i < 16; i++) saved[i] = e[i];
+        for (let column = 0; column < 12; column += 4) { e[column] *= k; e[column + 1] *= k; e[column + 2] *= k; }
+        e[12] = xrayCamera.x + (e[12] - xrayCamera.x) * k;
+        e[13] = xrayCamera.y + (e[13] - xrayCamera.y) * k;
+        e[14] = xrayCamera.z + (e[14] - xrayCamera.z) * k;
+        pushed = true;
+      };
+      // Screen-space invariant: shell outline batching may project it like an unpushed mesh.
+      mesh.onBeforeRender.__hobunjiScreenSpaceInvariantDepthPush = !before || before === THREE.Object3D?.prototype?.onBeforeRender;
+      mesh.onAfterRender = function traderSackFrontXrayAfter(...args) {
+        if (pushed) { const e = this.matrixWorld.elements; for (let i = 0; i < 16; i++) e[i] = saved[i]; pushed = false; }
+        after.apply(this, args);
+      };
     }
   }
 
@@ -289,8 +361,17 @@
     const rigidScale = ensureRigidBagScale(entry, body, THREE); // Cancels inherited nonuniform rig axes while retaining ordinary world scaling.
     const factors = window.HobunjiCharacterRigScale?.bodyScaleFactorsFor?.(body);
     const rigX = positive(factors?.x, 1), rigY = positive(factors?.y, 1); // Authored body scale, excluding temporary pose transforms.
-    const median = (width * rigX + height * rigY) / (width + height); // Local median times this multiplier equals the median of the final two dimensions.
-    if (rigidScale) rigidScale.axes.x = rigidScale.axes.y = rigidScale.axes.z = median;
+    // Size by the narrower body axis, not the height/width median: a Longoran's 2.45x vertical
+    // stretch (long torso + legs, head compensated) made the median ~1.7x and the sack humongous,
+    // towering above the wearer. The pack must fit across the back, so width-led sizing is used;
+    // uniformly scaled species are unchanged.
+    const fit = Math.min(rigX, rigY);
+    if (rigidScale) rigidScale.axes.x = rigidScale.axes.y = rigidScale.axes.z = fit;
+    const xray = entry.bag.hobunjiFrontXray;
+    if (xray) {
+      xray.portrait = portraitRelative ? portrait : null; // Only a portrait-mounted sack can test which side of the plane the camera is on.
+      xray.floor = walker.root || null; // Live floor height for the depth-push clamp.
+    }
     const profile = ud.neckRig?.appliedSpineProfile; // One solved spine curve, not one mount per bone or front/rear card.
     spineOffset.x = spineOffset.y = spineOffset.z = 0;
     if (portraitRelative && profile?.curve) window.HobunjiCharacterSpine?.deformAt?.(profile, 0, spineOffset);
@@ -317,7 +398,7 @@
     api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
       size: (Number(back.size)||1)/ratio, posteriorOffset: portraitRelative ? {} : scaledOffset(back.posteriorOffset),
       portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
-    entry.mount = { parent, height, width, rigX, rigY, compensated: !!rigidScale, medianScale: ratio * median, liveY, cx, cy, cz, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
+    entry.mount = { parent, height, width, rigX, rigY, compensated: !!rigidScale, medianScale: ratio * fit, liveY, cx, cy, cz, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 
   function sync() {

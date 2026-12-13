@@ -1178,16 +1178,23 @@
     camera.updateMatrixWorld();
     const playerWorld = player.matrixWorld.elements;
     const actors = new Map(); // A front/rear pair and any split materials share the same camera-depth key.
+    const portraitOwnerMemo = new Map(); // One ancestry walk per mesh per call: the priority prepass, rank loop and garment extras share it.
+    const ownerOf = mesh => {
+      if (portraitOwnerMemo.has(mesh)) return portraitOwnerMemo.get(mesh);
+      const owner = portraitStencilOwner(mesh, scene);
+      portraitOwnerMemo.set(mesh, owner);
+      return owner;
+    };
     const priorityOwners = new Set(); // Include paired hostile wearers as well as ordinary player/NPC portraits.
     for (const mesh of portraits) if (mesh.userData?.hobunjiPantsPortraitPriority === true) {
-      const owner = portraitStencilOwner(mesh, scene);
+      const owner = ownerOf(mesh);
       if (owner) priorityOwners.add(owner);
     }
     const ranks = new Map();
     const orderAll = xrayRule('actors.order') !== 'near';
     for (const portrait of portraits) {
       if (portrait.renderOrder >= 900) continue; // A lying portrait keeps its bed overlay order.
-      let owner = portraitStencilOwner(portrait, scene);
+      let owner = ownerOf(portrait);
       for (let node = portrait; node && node !== scene; node = node.parent) {
         if (node.userData?.hobunjiShoulderPetLayering) { owner = player; break; }
       }
@@ -1226,7 +1233,7 @@
       const mesh = handle?.mesh;
       if (!mesh?.parent || mesh.visible === false) continue; // Only an actually displayed cuff needs a solid-depth portrait.
       if (xrayRule('pants.sortWithActor') === 'off' && mesh.userData?.hobunjiPantsPortraitPriority !== true) continue;
-      const rank = actors.get(portraitStencilOwner(mesh, scene));
+      const rank = actors.get(ownerOf(mesh));
       if (rank) extras.set(mesh, rank);
     }
     // A carried Burden (held baby at 30, stowed Burden at 2.15 between the 2.05 rear and 2.25 front
