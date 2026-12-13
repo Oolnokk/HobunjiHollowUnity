@@ -621,6 +621,8 @@
 
       let result;
       try {
+        const shoulderNeutralFrame=stanceApplied&&targetPose===idleStances.heavyWeapon&&targetPose.shoulderRested
+          ? SAP.captureShoulderRestNeutralFrame?.(this):null; // Capture authored position before ground fitting.
         if (clearanceContext) {
           const beforePosition=this.position.clone(),beforeQuaternion=this.quaternion.clone();
           let adjusted=clearance.constrainWeapon(this,mesh,clearanceContext);
@@ -639,7 +641,7 @@
         if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
           const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
           const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey);
+          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey,null,shoulderNeutralFrame);
         }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
