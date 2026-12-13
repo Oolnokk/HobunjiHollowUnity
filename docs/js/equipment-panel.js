@@ -1760,6 +1760,7 @@
       sec.appendChild(archiveSection);
     }
     window.WhistleEquip.build();
+    window.AlchemyFlasks?.renderRangedFlaskLoadout?.(sec); // Character-scoped four-slot ranged flask equipment.
     window.TrinketSystem?.renderEquipmentSection?.(sec); // Attunement-budget trinkets (js/trinket-system.js).
   }
 
