@@ -1366,6 +1366,7 @@
     }
     enforceDrunkenCaps(entity);
     RS.showAttackEffect?.(entity, 'health', lost, opts);
+    if (opts.ranged === true && opts.headshot === true && !opts.environmentalImpact) window.WorldPopupText?.showHeadshotCallout?.(entity, opts.attacker); // This live damage adapter replaces the base transaction; no double callout.
     if (lost > 0) {
       window.dispatchEvent(new CustomEvent("hobunji-resource-change", {
         detail: { entity, delta: -lost, reason: opts.reason || "damage", immediate: true }
