@@ -1503,7 +1503,7 @@ function beginCharge(options = {}) {
 
   window.CombatVocalizations = {
     version: VERSION,
-    latestChange: 'Rootledoot utterances exceed all humanoid baby pitches with bounded variation and independent tempo.',
+    latestChange: 'Rootledoot pitch stays above the baby cap, including timed grunts; extended playback preserves duration with a filtered lower-rate buffer.',
     configPromise,
     reloadConfig: loadConfig,
     forgetEntity,

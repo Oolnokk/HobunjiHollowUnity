@@ -96,7 +96,7 @@
     ? new URL('environmental-reverb.js?v=20261210h8a288de', MODULE_BASE_SRC).href
     : null;
   const PLAYBACK_MODULE_SRC = MODULE_BASE_SRC
-    ? new URL('animal-voice-independent-playback.js?v=20261212rootledootVoice1', MODULE_BASE_SRC).href
+    ? new URL('animal-voice-independent-playback.js?v=20261213rootledootVoice2', MODULE_BASE_SRC).href
     : null;
 
   function requestEnvironmentalReverbModule() {

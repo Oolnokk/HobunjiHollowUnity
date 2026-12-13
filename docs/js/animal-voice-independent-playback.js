@@ -209,7 +209,49 @@
     return dot / Math.sqrt(refEnergy * candidateEnergy);
   }
 
-  function* wsolaStretchSteps(channels, stretch, sampleRate, minimumStretch = 0.25) {
+  // Very high voices already transpose the audible spectrum several octaves. Filter
+  // and decimate their private input before WSOLA, then play the lower-rate
+  // buffer at the original pitch ratio. This keeps search and buffer costs
+  // bounded without shortening the authored attack window.
+  function voiceRenderSampleRate(sampleRate, pitchSemitones) {
+    if (!(pitchSemitones > GENERIC_MAX_SHIFT_SEMITONES)) return sampleRate;
+    if (sampleRate >= 32000 && sampleRate % 4 === 0) return sampleRate / 4;
+    if (sampleRate >= 16000 && sampleRate % 2 === 0) return sampleRate / 2;
+    return sampleRate;
+  }
+
+  function decimateVoiceChannels(channels, factor) {
+    if (factor === 1) return channels;
+    const radius = 16; // Windowed low-pass kernel prevents folded high-frequency energy before downsampling.
+    const cutoff = 0.45 / factor; // Cycles per input sample, below the reduced Nyquist limit.
+    const weights = new Float64Array(radius * 2 + 1);
+    let sum = 0;
+    for (let tap = -radius; tap <= radius; tap++) {
+      const sinc = tap === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * tap) / (Math.PI * tap);
+      const weight = sinc * (0.5 + 0.5 * Math.cos(Math.PI * tap / radius));
+      weights[tap + radius] = weight;
+      sum += weight;
+    }
+    return channels.map(input => {
+      const output = new Float32Array(Math.max(1, Math.round(input.length / factor)));
+      for (let i = 0; i < output.length; i++) {
+        let sample = 0;
+        for (let tap = -radius; tap <= radius; tap++) {
+          sample += (input[clamp(i * factor + tap, 0, input.length - 1)] || 0) * weights[tap + radius];
+        }
+        output[i] = sample / sum;
+      }
+      return output;
+    });
+  }
+
+  function voiceStretchLimit(pitchSemitones) {
+    // The old 9x cap still applies to all ordinary voices. Extended voices
+    // compensate for their final native resampling, up to the existing 1/9 tempo.
+    return pitchSemitones > GENERIC_MAX_SHIFT_SEMITONES ? 9 * Math.pow(2, pitchSemitones / 12) : 9;
+  }
+
+  function* wsolaStretchSteps(channels, stretch, sampleRate, minimumStretch = 0.25, maximumStretch = 9) {
     const sourceLength = channels[0]?.length || 0;
     if (!sourceLength) {
       lastStretchSourceSamples = 0;
@@ -217,7 +259,7 @@
       lastStretchCoverage = 1;
       return channels.map(() => new Float32Array(1));
     }
-    const safeStretch = clamp(finite(stretch, 1), clamp(finite(minimumStretch, 0.25), 1 / 256, 0.25), 9); // Default is the original 4x compression ceiling; only explicitly opted-in short skeleton combo voices can exceed it.
+    const safeStretch = clamp(finite(stretch, 1), clamp(finite(minimumStretch, 0.25), 1 / 256, 0.25), maximumStretch); // Ordinary calls retain the 4x compression and 9x expansion limits.
     const targetLength = Math.max(1, Math.round(sourceLength * safeStretch));
     lastStretchSourceSamples = sourceLength;
     lastStretchTargetSamples = targetLength;
@@ -305,8 +347,8 @@
     return outputs;
   }
 
-  function wsolaStretch(channels, stretch, sampleRate, minimumStretch = 0.25) {
-    const steps = wsolaStretchSteps(channels, stretch, sampleRate, minimumStretch); // Existing animal rendering retains its synchronous API.
+  function wsolaStretch(channels, stretch, sampleRate, minimumStretch = 0.25, maximumStretch = 9) {
+    const steps = wsolaStretchSteps(channels, stretch, sampleRate, minimumStretch, maximumStretch); // Existing animal rendering retains its synchronous API.
     let result = steps.next(); // Holds the generator's completed channel buffers.
     while (!result.done) result = steps.next();
     return result.value;
@@ -337,14 +379,17 @@
       'use strict';
       const WSOLA_FRAME_S = ${WSOLA_FRAME_S}, WSOLA_OVERLAP_RATIO = ${WSOLA_OVERLAP_RATIO},
         WSOLA_SEARCH_S = ${WSOLA_SEARCH_S}, WSOLA_CORRELATION_STEP = ${WSOLA_CORRELATION_STEP},
-        OUTPUT_EDGE_FADE_S = ${OUTPUT_EDGE_FADE_S}, OUTPUT_TAIL_PAD_S = ${OUTPUT_TAIL_PAD_S};
+        OUTPUT_EDGE_FADE_S = ${OUTPUT_EDGE_FADE_S}, OUTPUT_TAIL_PAD_S = ${OUTPUT_TAIL_PAD_S},
+        GENERIC_MAX_SHIFT_SEMITONES = ${GENERIC_MAX_SHIFT_SEMITONES};
       let lastStretchSourceSamples = 0, lastStretchTargetSamples = 0, lastStretchCoverage = 1;
-      ${[finite, clamp, smoothBlendWeight, cubicSample, correlation, wsolaStretchSteps, wsolaStretch, applyOutputEdgeEnvelope].map(fn => fn.toString()).join('\n')}
+      ${[finite, clamp, smoothBlendWeight, cubicSample, correlation, voiceRenderSampleRate, decimateVoiceChannels, voiceStretchLimit, wsolaStretchSteps, wsolaStretch, applyOutputEdgeEnvelope].map(fn => fn.toString()).join('\n')}
       self.onmessage = ({ data }) => {
         try {
           const started = performance.now();
-          const stretched = wsolaStretch(data.channels, Math.pow(2, data.pitchSemitones / 12) / data.tempo, data.sampleRate, data.opts.minimumStretch);
-          const channels = applyOutputEdgeEnvelope(stretched, data.sampleRate, data.opts);
+          const rate = voiceRenderSampleRate(data.sampleRate, data.pitchSemitones); // Match the AudioBuffer sample rate selected by the caller.
+          const source = decimateVoiceChannels(data.channels, data.sampleRate / rate);
+          const stretched = wsolaStretch(source, Math.pow(2, data.pitchSemitones / 12) / data.tempo, rate, data.opts.minimumStretch, voiceStretchLimit(data.pitchSemitones));
+          const channels = applyOutputEdgeEnvelope(stretched, rate, data.opts);
           self.postMessage({ id: data.id, channels, elapsedMs: performance.now() - started,
             sourceSamples: lastStretchSourceSamples, targetSamples: lastStretchTargetSamples, coverage: lastStretchCoverage }, channels.map(channel => channel.buffer));
         } catch (error) {
@@ -402,9 +447,10 @@
   }
 
   async function processConstantAxesCooperatively(buffer, tempo, pitchSemitones, opts) {
-    const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index).slice()); // Private processing buffers.
+    const rate = voiceRenderSampleRate(buffer.sampleRate, pitchSemitones); // Same sample grid as worker and synchronous reference.
+    const channels = decimateVoiceChannels(Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index).slice()), buffer.sampleRate / rate);
     const pitchRatio = Math.pow(2, pitchSemitones / 12); // Matches the synchronous renderer's independent pitch math.
-    const steps = wsolaStretchSteps(channels, pitchRatio / tempo, buffer.sampleRate, opts?.minimumStretch); // Shares every DSP calculation with animal playback.
+    const steps = wsolaStretchSteps(channels, pitchRatio / tempo, rate, opts?.minimumStretch, voiceStretchLimit(pitchSemitones));
     let sliceStartedAt = performance.now(); // Measures CPU slices between task yields.
     let deadline = sliceStartedAt + 2; // Yield between grains once this task has used its short processing budget.
     let result = steps.next(); // Final value contains the stretched channels.
@@ -421,7 +467,7 @@
       result = steps.next();
     }
     chargeRenderStats.maxSliceMs = Math.max(chargeRenderStats.maxSliceMs, performance.now() - sliceStartedAt);
-    return applyOutputEdgeEnvelope(result.value, buffer.sampleRate, opts);
+    return applyOutputEdgeEnvelope(result.value, rate, opts);
   }
 
   const decodedRenderCache = new Map(); // Bounded LRU of decoded charge renders, including in-flight work.
@@ -516,11 +562,13 @@
   }
 
   function processConstantAxes(buffer, tempo, pitchSemitones, maxTempo = MAX_TEMPO, maxPitchSemitones = MAX_SHIFT_SEMITONES, renderOpts = {}) {
-    const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index).slice());
-    const pitchRatio = Math.pow(2, clampPitchFor(pitchSemitones, maxPitchSemitones) / 12); // Explicit pitch remains independent from tempo; only this final resample transposes it.
+    const pitch = clampPitchFor(pitchSemitones, maxPitchSemitones); // Same sanitized pitch as the worker path.
+    const rate = voiceRenderSampleRate(buffer.sampleRate, pitch);
+    const channels = decimateVoiceChannels(Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index).slice()), buffer.sampleRate / rate);
+    const pitchRatio = Math.pow(2, pitch / 12); // Only the final native resample transposes the audible pitch.
     const safeTempo = clampTempoFor(tempo, maxTempo);
-    const stretched = wsolaStretch(channels, pitchRatio / safeTempo, buffer.sampleRate, renderOpts?.minimumStretch); // WSOLA changes wall-clock speed while compensating for the later pitch resample.
-    return applyOutputEdgeEnvelope(stretched, buffer.sampleRate, renderOpts);
+    const stretched = wsolaStretch(channels, pitchRatio / safeTempo, rate, renderOpts?.minimumStretch, voiceStretchLimit(pitch));
+    return applyOutputEdgeEnvelope(stretched, rate, renderOpts);
   }
 
   function renderCacheKey(url, tempo, pitchSemitones, maxTempo = MAX_TEMPO, maxPitchSemitones = MAX_SHIFT_SEMITONES) {
@@ -539,7 +587,7 @@
         decoded, clampTempoFor(tempo, maxTempo), clampPitchFor(pitchSemitones, maxPitchSemitones), renderOpts
       ); // Yawns, animal voices, and combat utterances use the same pitch-preserving WSOLA path.
       const length = Math.max(1, channels[0]?.length || 1);
-      const rendered = context.createBuffer(channels.length, length, decoded.sampleRate);
+      const rendered = context.createBuffer(channels.length, length, voiceRenderSampleRate(decoded.sampleRate, clampPitchFor(pitchSemitones, maxPitchSemitones)));
       for (let channelIndex = 0; channelIndex < channels.length; channelIndex++) rendered.copyToChannel(channels[channelIndex], channelIndex);
       lastRenderMs = Math.round(clock.now() - started);
       return rendered;
@@ -578,7 +626,7 @@
       const working = trim.buffer || decoded;
       const channels = await processConstantAxesOffThread(working, tempo, pitchSemitones, opts);
       const length = Math.max(1, channels[0]?.length || 1);
-      const rendered = context.createBuffer(channels.length, length, working.sampleRate);
+      const rendered = context.createBuffer(channels.length, length, voiceRenderSampleRate(working.sampleRate, pitchSemitones));
       for (let channelIndex = 0; channelIndex < channels.length; channelIndex++) rendered.copyToChannel(channels[channelIndex], channelIndex);
       return {
         buffer: rendered,
@@ -992,7 +1040,7 @@
       previewCount: previewHandles.size,
       decodedClipCount: decodedByUrl.size,
       renderedVariantCount: renderedByKey.size,
-      chargeRendering: { ...chargeRenderStats, cachedVariants: decodedRenderCache.size, worker: { ...workerRenderStats, available: !!renderWorker, failed: renderWorkerFailed, pending: renderJobs.size }, latestChange: 'Uncached voices render in one worker without combat-frame blocking or timer-clamped startup; yielding fallback retained.' },
+      chargeRendering: { ...chargeRenderStats, cachedVariants: decodedRenderCache.size, worker: { ...workerRenderStats, available: !!renderWorker, failed: renderWorkerFailed, pending: renderJobs.size }, latestChange: 'Extended high-pitch voices use filtered lower-rate WSOLA with duration compensation; normal voices retain their worker and yielding fallback.' },
       lastTempo,
       lastPitchSemitones,
       lastClipTempo,
