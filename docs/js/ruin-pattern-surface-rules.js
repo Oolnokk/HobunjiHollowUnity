@@ -91,7 +91,7 @@
     let piece = '', context = '', owner = '', housing = null, path = '';
     for (let node = mesh; node && node !== root; node = node.parent) {
       const name = String(node.name || '');
-      path += ' ' + name;
+      if (node.userData?.ruinStoryGroup !== true) path += ' ' + name; // Per-story containers ("…-floor-2") are elevation bookkeeping, not floor surfaces.
       if (!piece && name.startsWith('repo_furniture_')) piece = name.slice('repo_furniture_'.length);
       if (!piece && node.userData?.authoredFurnitureKey) piece = String(node.userData.authoredFurnitureKey);
       if (!context && node.userData?.interiorRuinRole) context = String(node.userData.interiorRuinRole);

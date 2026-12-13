@@ -117,6 +117,23 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   assert.equal(S.surfaceCategory('ruin_wall',''),'wall');
   assert.equal(S.surfaceCategory('false pillar (part)',''),'pillar');
   assert.equal(S.surfaceCategory('pillar_square › Square Tapered Shaft',' wall'),'pillar','the mesh\'s own type beats an ancestor wall role');
+  { // V50 masonry: wall panels sit in per-story groups named "...-floor-N". That name must not read as a floor surface.
+    const masonry=group('ruin-v50-engraved-masonry');
+    const story=group('ruin-v50-masonry-floor-1',{ruinStoryGroup:true});
+    const panel=meshOf('v50 ruin wall panel',quad(.89,1.64));panel.userData.interiorRuinRole='wall';
+    story.add(panel);masonry.add(story);
+    assert.equal(R.resolve(panel,masonry).nameExcluded,false,'a story group name is not a floor');
+    const tracked=[];window.HobunjiLiveLoadingStatus={track:(promise,label)=>{tracked.push({promise,label});return promise;}};
+    S.decorateRuin(masonry,7);
+    delete window.HobunjiLiveLoadingStatus;
+    assert.equal(engravings(panel).length,1,'V50 wall panels inside a story group are engraved');
+    assert.equal(tracked.length,1,'the ruin entry loader is told about the carving work');
+    assert.equal(tracked[0].label,'ruin engravings');
+    await tracked[0].promise;
+    assert.notEqual(engravings(panel)[0].userData.furniturePattern.status,'loading','the tracked promise settles only once the atlas is finished (ready or failed)');
+    const realFloor=group('ruin-v50-masonry-floor-2');const floorPanel=meshOf('v50 ruin wall panel',quad(.89,1.64));realFloor.add(floorPanel);masonry.add(realFloor);
+    assert.equal(R.resolve(floorPanel,masonry).nameExcluded,true,'an unflagged "floor" ancestor still excludes');
+  }
   assert.equal(engravings(nicheSideSegment).length,1,'the false pillar\'s split niche-side wall segments are patterned like the real shaft face');
   assert.equal(engravings(housingPlinth).length,0,'the false pillar\'s plinth stays plain like a real one');
   assert.equal(engravings(sealPlane).length,0,'seal planes are name-excluded');

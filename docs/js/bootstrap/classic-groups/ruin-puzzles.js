@@ -10,13 +10,13 @@
     "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit4",
     "js/ruin-hidden-secrets.js?v=20261210skeeriBabySize2",
     "js/ruin-room-system.js?v=20261128kanthicOrientation1",
-    "js/ruin-layer-playable.js?v=20261202h2b6daec",
+    "js/ruin-layer-playable.js?v=20261213h59a4328",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
     "js/ruin-v50-native-floors.js?v=20261206stoneBenchAudit2",
     "js/ruin-shaft-connector.js?v=20261211hallBounds1",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
-    "js/ruin-multifloor-v50-style.js?v=20261130spikeDepthAudit2",
+    "js/ruin-multifloor-v50-style.js?v=20261213hc274e9b",
     "js/ruin-water-basins.js?v=20261204fixtureClearance2",
     "js/ruin-checkpoint-travel.js?v=20261210heldWorldStick3"
 ]; // Versioned modules evaluated before gameplay boot.
