@@ -319,6 +319,11 @@
   function currentElbow(side, avatarRoot = null) {
     const editor = global.HobunjiAttackEditorHandShoulderControls;
     if (editor?.currentElbow) return normalizeElbowPoint(editor.currentElbow(side));
+    const player=global.Combat?.deps?.playerMesh || global.PlayerBodyTransformComposer?.getPlayerMesh?.();
+    if(side==='left'&&player&&avatarRoot&&!avatarRoot.userData?.proceduralHandToolHolder&&(avatarRoot===player||avatarRoot.parent===player)){
+      const stance=global.HobunjiHandToolGrips?.currentOffhandStance?.();
+      if(stance?.elbow)return stance.elbow; // Normal/Counter Shield shoulder-relative left elbow; never overrides NPCs or the right arm.
+    }
     // Furniture Author previews use the SAME live hand solver, never just cosmetic bone sticks.
     const author=global.HobunjiFurnitureBabyElbowFor?.(side,avatarRoot);
     if (author) return normalizeElbowPoint(author);

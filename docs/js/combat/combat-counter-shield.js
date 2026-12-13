@@ -739,6 +739,7 @@
       deps.triggerWeaponHoldVisual((hasAuthoredPose && authored.durationS) || fallbackDuration / shapeStats.speed, {
         anim: hasAuthoredPose ? authored.style || 'sweep' : 'sweep',
         pose: hasAuthoredPose ? authored.poses : BLOCK_POSE,
+        offhandStance: 'counterShield', // Independent item-specific raised guard uses this exact hold timeline.
         meleeSpacing: false, // Defensive raised-block stance is not an attack; the automatic thrust counter still receives normal melee spacing.
         windupFrac: (hasAuthoredPose ? authored.windupFrac : null) ?? BLOCK_WINDUP_S / fallbackDuration,
         strikeFrac: (hasAuthoredPose ? authored.strikeFrac : null) ?? 1,
@@ -805,6 +806,7 @@
 
       deps.triggerWeaponSwingVisual(counterDurationS, {
         anim: 'thrust',
+        offhandStance: 'counterRiposte', // Start at the raised guard and finish at its independent strike pose.
         windupFrac: COUNTER_WINDUP_S / Math.max(0.001, COUNTER_WINDUP_S + COUNTER_STRIKE_S), // Preserve the authored windup fraction when Bloodrush shortens both phases equally.
         strikeFrac: 1,
         holdS: COUNTER_HOLD_S / counterSpeed,

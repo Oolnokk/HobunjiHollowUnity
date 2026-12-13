@@ -336,6 +336,7 @@
       elapsedS: 0,
       lastNow: performance.now(),
       held: !!held,
+      offhandStance: opts?.offhandStance || null, // Counter Shield labels its own visual; unrelated attacks never borrow guard phases.
       windupSlowdown: Math.max(0, Number(opts?.windupSlowdown) || 0),
       poseScale: 1, // Used after a partial held release so stance/shoulder compensation follows the same Neutral→Windup fraction as the weapon pose.
       progress: 0,
@@ -683,6 +684,8 @@
     runtimeState.combatWindupFrac = visual?.wf ?? null;
     runtimeState.combatStrikeFrac = visual?.sf ?? null;
     runtimeState.combatHoldFrac = visual?.hf ?? null;
+    runtimeState.combatOffhandStance=visual?.offhandStance||null;
+    runtimeState.combatWindupSlowdown=visual?.windupSlowdown??0;
     runtimeState.combatPoseScale = visual?.poseScale ?? 1; // Used by hand/shoulder consumers to mirror partial held releases.
     const idlePose = (activeSlot === 'weapon' || (activeSlot === 'adventuring' && itemKey === 'torch')) ? targetPoseFor(activeSlot, itemKey, def) : null; // Live weapon or torch neutral, never the torch swing pose.
     runtimeState.idlePose = !visual && activeSlot === 'adventuring' && itemKey === 'torch' ? idlePose : null; // Procedural right elbow and palm targeting read this without another snapshot allocation.
@@ -724,6 +727,8 @@
       combatWindupFrac: visual?.wf ?? null,
       combatStrikeFrac: visual?.sf ?? null,
       combatHoldFrac: visual?.hf ?? null,
+      combatOffhandStance:visual?.offhandStance||null,
+      combatWindupSlowdown:visual?.windupSlowdown??0,
       combatPoseScale: visual?.poseScale ?? 1,
       flailLengthScale: getRuntimeState().flailLengthScale, // Existing debugSnapshot stays in parity with the allocation-free runtime view.
       idlePose: getRuntimeState().idlePose, // Keep diagnostics in exact parity with the borrowed runtime view, including no-torch null.

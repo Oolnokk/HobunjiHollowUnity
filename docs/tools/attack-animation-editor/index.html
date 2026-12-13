@@ -2497,7 +2497,7 @@ const ACTION_DEFS = [
   }))),
   { id: 'charged_breaker', group: 'Quick / held attacks', label: 'Charged Breaker', statsPath: ['chargedBreaker'], templateId: 'hatchet_swing', practical: true, usePower: true },
   { id: 'flurry', group: 'Quick / held attacks', label: 'Accelerating Flurry', statsPath: ['flurry'], templateId: 'hatchet_swing', practical: true },
-  { id: 'counter_shield', group: 'Quick / held attacks', label: 'Counter Shield', statsPath: ['counterShield'], heldAnimationKey: 'counterShield', practical: true, toolKey: 'hatchet' },
+  { id: 'counter_shield', group: 'Quick / held attacks', label: 'Counter Shield', statsPath: ['counterShield'], heldAnimationKey: 'counterShield', practical: true, toolKey: 'dagger' },
   { id: 'weapon_throw', group: 'Quick / held attacks', label: 'Thrown Weapon — Spin Throw', heldAnimationKey: 'weaponThrowSpin', practical: true },
   { id: 'weapon_throw_spear', group: 'Quick / held attacks', label: 'Fishing Spear — Offset Spin Throw', heldAnimationKey: 'weaponThrowSpearSpin', practical: true, toolKey: 'fishingspear' },
   { id: 'flask_throw', group: 'Quick / held attacks', label: 'Flask — Hatchet Spin Throw', heldAnimationKey: 'throwFlask', practical: true, toolKey: 'throwingflask' },
@@ -2947,6 +2947,7 @@ function selectEditPhase(phase, { focus = true } = {}) {
     refreshGizmoTarget();
     transformControls.setMode(gizmoMode);
   }
+  window.dispatchEvent(new CustomEvent('hobunji-attack-editor-phase-changed',{detail:{phase}})); // Update offhand authoring fields on phase changes only.
 }
 document.querySelectorAll('[data-edit-phase]').forEach(btn => {
   btn.addEventListener('click', () => selectEditPhase(btn.dataset.editPhase));
@@ -3024,6 +3025,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   get transformControls() { return transformControls; },
   setOffhandAuthoringBase(active) { offhandAuthoringBase = !!active; toolBase.position.x = toolBaseSideX(); toolBase.updateMatrixWorld?.(true); refreshGizmoTarget(); },
   get toolKey() { return currentToolKey; },
+  get editPhase() { return editPhase; }, // Offhand stance authoring follows the existing selected phase.
   previewTorchIdlePose(pose) {
     if (currentActionId !== 'torch_idle' || !pose) return false;
     anim.poses.neutral = { ...anim.poses.neutral, ...pose }; // The exported torch has distinct Windup/Strike: sidebar edits only the live Neutral.

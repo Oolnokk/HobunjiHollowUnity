@@ -90,10 +90,32 @@
     }
     visual.visible=true;visual.updateMatrixWorld(true);stats.mode=state.profile.animation;return visual;
   }
+  // Authoring-only: use the real shoulder solver's points in the socket-parent frame.
+  // Rotate the chosen local mount axis onto the forearm while retaining the other
+  // axes as close as possible to their previous orientation. No runtime follow toggle.
+  function forearmAlignedRotation(axis){
+    const entry=mounted,visual=entry?.visual,parent=visual?.parent;
+    if(!entry?.preview||entry.key!=='roundshield'||!parent||!['x','y','z'].includes(axis))return null;
+    const socket=entry.rig.handSocket?.('left'),frame=socket?.parent;
+    const points=entry.rig.getDebug?.()?.shoulderCompass?.sides?.left;
+    if(!frame||!points?.elbow||!points?.wrist)return null;
+    const V=visual.position.constructor,Q=visual.quaternion.constructor,E=visual.rotation.constructor;
+    const wrist=new V(points.wrist.x,points.wrist.y,points.wrist.z),elbow=new V(points.elbow.x,points.elbow.y,points.elbow.z);
+    frame.updateWorldMatrix(true,false);frame.localToWorld(wrist);frame.localToWorld(elbow);
+    const target=elbow.sub(wrist);
+    if(target.lengthSq()<1e-10)return null;
+    parent.updateWorldMatrix(true,false);
+    const parentQ=parent.getWorldQuaternion(new Q());
+    target.normalize().applyQuaternion(parentQ.invert()).normalize();
+    const basis=new V(axis==='x'?1:0,axis==='y'?1:0,axis==='z'?1:0).applyQuaternion(visual.quaternion).normalize();
+    const result=new Q().setFromUnitVectors(basis,target).multiply(visual.quaternion).normalize();
+    const angles=new E().setFromQuaternion(result,'YXZ'),deg=180/Math.PI;
+    return {pitch:angles.x*deg,yaw:angles.y*deg,roll:angles.z*deg};
+  }
   function glowSources(){
     const visual=mounted?.visual,plane=visual?.userData?.toolPlane;
     return visual?.parent&&visual.visible!==false&&plane?.isMesh?[plane]:[];
   }
-  root.HobunjiShieldVisuals=Object.freeze({sync,clear,releaseForParent,glowSources,
+  root.HobunjiShieldVisuals=Object.freeze({sync,clear,releaseForParent,glowSources,forearmAlignedRotation,
     debugSnapshot:()=>({...stats,parent:mounted?.visual?.parent?.name||null,visible:!!mounted?.visual?.parent,pending:!!previewRequest&&!mounted,preview:!!mounted?.preview})});
 })(window);
