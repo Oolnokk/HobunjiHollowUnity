@@ -9,10 +9,7 @@
   {
    "id": "exit_dev_empty_room",
    "label": "Leave Empty Test Room",
-   "tiles": [
-    [5,10],
-    [6,10]
-   ],
+   "tiles": [[5, 10]],
    "targetMap": "",
    "spawnCol": 0,
    "spawnRow": 0,
