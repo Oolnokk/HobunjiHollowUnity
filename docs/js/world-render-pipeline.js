@@ -506,6 +506,12 @@
   // are hidden from every world pass, replays and outlines included.
   registerRenderScope({ id: 'slush-distance-limit', owner: 'slush-distance-limit.js', order: 650,
     suspend: ctx => window.SlushDistanceLimit?.suspendForRender?.(ctx.scene, ctx.camera, ctx.playerTile, ctx.area, deps.settings.cloudForestFog() && window.CloudForestFog?.isActive?.() === true) });
+  // Each character's single-sided portrait/body card that faces away from the
+  // camera draws no pixels; it is left out of every pass instead of being
+  // submitted for the GPU to cull. Off by default; the scope only arms the
+  // frame, the cards are judged in the module's late 'frame' render hook.
+  registerRenderScope({ id: 'portrait-backface-skip', owner: 'portrait-backface-skip.js', order: 700,
+    suspend: ctx => window.PortraitBackfaceSkip?.suspendForRender?.(ctx.camera, ctx.area) });
 
   function suspendScopes(ctx, restores, captureTimings = null) {
     for (const scope of scopes) {

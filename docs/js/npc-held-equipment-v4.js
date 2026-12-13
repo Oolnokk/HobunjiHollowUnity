@@ -38,6 +38,7 @@
     return scratchBag = {
       euler: new three.Euler(), poseQ: new three.Quaternion(), srcQ: new three.Quaternion(), parQ: new three.Quaternion(), gripQ: new three.Quaternion(),
       p: new three.Vector3(), worldP: new three.Vector3(), centroid: new three.Vector3(), baseWorld: new three.Vector3(), floorWorld: new three.Vector3(), target: new three.Vector3(),
+      unitX: new three.Vector3(), unitY: new three.Vector3(),
       hand: { position: new three.Vector3(), quaternion: new three.Quaternion() }, socket: { position: new three.Vector3(), quaternion: new three.Quaternion() },
     };
   }
@@ -67,13 +68,39 @@
     return [];
   }
 
+  // True while node still hangs (directly or deeper) under root.
+  function isUnder(node, root) {
+    for (let n = node; n; n = n.parent) if (n === root) return true;
+    return false;
+  }
+
   function avatarRootFor(walker) {
     if (walker?.avatarGroup?.userData?.proceduralHandRig) return walker.avatarGroup;
+    const cached = walker?._heldAvatarRoot; // Runs several times per NPC per frame: skip the subtree walk while the last hit is still attached.
+    if (cached?.userData?.proceduralHandRig && isUnder(cached, walker.root)) return cached;
     let found = null;
     walker?.root?.traverse?.(node => {
       if (!found && node?.userData?.proceduralHandRig) found = node;
     });
+    if (walker) walker._heldAvatarRoot = found;
     return found || walker?.avatarGroup || null;
+  }
+
+  // needsPoseMap inputs only change on an avatar rebuild or a live config edit; re-check them
+  // when they change or once a second (the same window as the pose-frame cache) instead of every frame.
+  const NEEDS_MAP_MS = 1000;
+  function poseMapNeeded(frame, scaler, poseOrbitScale, armLength, speciesId, gender, modelHeight) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const memo = frame.needsMap ||= { inputs: [] }, inputs = memo.inputs;
+    if (memo.at !== undefined && now - memo.at < NEEDS_MAP_MS && Object.is(inputs[0], poseOrbitScale) && Object.is(inputs[1], armLength)
+      && inputs[2] === speciesId && inputs[3] === gender && Object.is(inputs[4], modelHeight)) return memo.value;
+    inputs[0] = poseOrbitScale; inputs[1] = armLength; inputs[2] = speciesId; inputs[3] = gender; inputs[4] = modelHeight;
+    memo.at = now;
+    const orbitAxes = scaler?.axesForPose?.(poseOrbitScale, armLength) ?? { x: 1, y: 1, z: 1 };
+    // sourceParent already contains any CharacterRigScale parent scale, so heights use rigScaleY=1 (see setHolderPose).
+    const height = scaler?.heightMetrics?.(speciesId, gender, modelHeight, 1) || null;
+    memo.value = Math.abs(orbitAxes.x - 1) > 1e-9 || Math.abs(orbitAxes.y - 1) > 1e-9 || Math.abs(orbitAxes.z - 1) > 1e-9 || Math.abs((height?.heightRatio ?? 1) - 1) > 1e-9;
+    return memo.value;
   }
 
   function rigFor(walker) {
@@ -138,10 +165,19 @@
     const rec = ensureBodyYawWrapper(state);
     if (!rec) return false;
     rec.yawDeg = state.walker?._cinematicPose === 'sit' ? 0 : Number(yawDeg) || 0; // A resting weapon stance cannot turn the seated body/feet away from its chair.
-    rec.wrapper.rotation.y = rad(rec.yawDeg);
+    setWrapperYaw(rec, rad(rec.yawDeg));
     state.walker._heldBodyYawRad = rec.wrapper.rotation.y; // Facing clamps consume the final stance yaw, not only the walker root.
-    rec.wrapper.updateWorldMatrix?.(true, true);
     return true;
+  }
+
+  // Refreshes the upper-body subtree's world matrices only when the stance yaw actually changes (it was every
+  // frame: ~70% of setHolderPose). An unchanged yaw leaves nothing new to propagate that the readers miss:
+  // setHolderPose and rig.placeHandWorld refresh their own parent chains, and the main render pass
+  // recomputes every scene matrix, as it does for unarmed NPCs, which never had this refresh.
+  function setWrapperYaw(rec, yawRad) {
+    if (rec.wrapper.rotation.y === yawRad) return;
+    rec.wrapper.rotation.y = yawRad;
+    rec.wrapper.updateWorldMatrix?.(true, true);
   }
 
   function clearBodyYaw(state) {
@@ -149,8 +185,7 @@
     if (!rec) return;
     rec.yawDeg = 0;
     state.walker._heldBodyYawRad = 0;
-    rec.wrapper.rotation.y = 0;
-    rec.wrapper.updateWorldMatrix?.(true, true);
+    setWrapperYaw(rec, 0);
   }
 
   function poseQuaternion(pose, foldBodyYaw = false) {
@@ -184,13 +219,12 @@
     const gender = avatar?.userData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male';
     const modelHeight = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const scaler = window.HobunjiSpeciesPoseScale;
-    const orbitAxes = scaler?.axesForPose?.(poseOrbitScale, armLength) ?? { x: 1, y: 1, z: 1 };
     // sourceParent already contains any CharacterRigScale parent scale. Passing
     // rigScaleY=1 below avoids applying that body scale twice; the world-space
     // authored delta already carries the target rigScaleY once through the hierarchy.
-    const height = scaler?.heightMetrics?.(speciesId, gender, modelHeight, 1) || null;
+    const poseFrame = avatar ? (avatar._poseFrameCache ||= {}) : {}; // Same per-character frame cache bandits use (species-pose-scaling.js).
     const spine = avatar?.userData?.hobunjiSpine || null; // Hunched elders swing about lowered shoulders (js/character-spine.js).
-    const needsPoseMap = !!spine || Math.abs(orbitAxes.x - 1) > 1e-9 || Math.abs(orbitAxes.y - 1) > 1e-9 || Math.abs(orbitAxes.z - 1) > 1e-9 || Math.abs((height?.heightRatio ?? 1) - 1) > 1e-9;
+    const needsPoseMap = !!spine || poseMapNeeded(poseFrame, scaler, poseOrbitScale, armLength, speciesId, gender, modelHeight);
     if (sourceParent === holderParent && !needsPoseMap) {
       holder.position.copy(p); // Preserve the exact identity path without unnecessary world/local round-trips.
       holder.quaternion.copy(q);
@@ -215,8 +249,8 @@
             cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
             speciesId, gender, modelHeight, rigScaleY: 1,
             armLength, poseOrbitScale, yawRad: poseYawRad,
-            orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(new three.Vector3(1, 0, 0)).sub(floorWorld).length(), sourceParent.localToWorld(new three.Vector3(0, 1, 0)).y - floorWorld.y) || null : null, // sourceParent already carries the body scale, so measure its world X and Y units.
-          });
+            orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(bag.unitX.set(1, 0, 0)).sub(floorWorld).length(), sourceParent.localToWorld(bag.unitY.set(0, 1, 0)).y - floorWorld.y) || null : null, // sourceParent already carries the body scale, so measure its world X and Y units.
+          }, poseFrame);
         } else {
           scaler?.scalePointAroundCentroid?.(worldP, centroid.x, centroid.y, centroid.z, armLength, poseOrbitScale, poseYawRad);
         }

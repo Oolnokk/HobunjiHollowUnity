@@ -236,6 +236,7 @@ pass and returns a restore function; restores run in reverse order in `finally`.
 | 500 | `instanced-view-cull` | instanced-mesh-view-cull.js | off-camera instanced walls/grass hidden |
 | 600 | `wilderness-distance-cull` | wilderness-distance-cull.js | far static wilderness geometry hidden |
 | 650 | `slush-distance-limit` | slush-distance-limit.js | Cloud Forest slush chunks beyond the Settings distance (default 28 tiles from player and camera) hidden; snow and other zones untouched |
+| 700 | `portrait-backface-skip` | portrait-backface-skip.js | **off by default** pending device A/B. Arms the frame only; a `'frame'` render hook of the same id (order 7000, after every presentation hook) hides each single-sided portrait/body card that faces away from the camera on the drawn pose: rigid cards by their plane, skinned cards by skinning every drawn vertex on the CPU. Cards with draw-time hooks (Omgurku lower cards, shoulder pets, bipedal monsters) and shoulder-split overlays are never touched; hidden cards carry `hobunjiDrawProxyHidden` for Perception Mode |
 
 Add a new draw-only cull or batch by registering a scope from its own module,
 not by editing `renderFrame`. Every render optimisation switch (these scopes'
