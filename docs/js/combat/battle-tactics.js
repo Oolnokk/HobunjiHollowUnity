@@ -113,21 +113,6 @@
     if(id!=='hook'&&hook)releaseHook('tactic-changed');
     gear.battleTactic=id; deps.saveGearInventory?.(); return true;
   }
-  function renderControls(parent) {
-    if(!parent||!deps?.getGearInventory?.())return;
-    const row=document.createElement('section');row.className='loadout-slot';
-    const title=document.createElement('h3');title.textContent='Battle Tactic';row.appendChild(title);
-    const picker=document.createElement('select');picker.setAttribute('aria-label','Battle tactic');
-    for(const id of [null,...Object.keys(TACTICS).filter(available)]) {
-      const option=document.createElement('option');option.value=id||'';
-      option.textContent=id?TACTICS[id].label+(isUnlocked(id)?'':' — Locked: '+UNLOCK_ITEMS[id].source):'None';
-      option.disabled=!!id&&!isUnlocked(id);picker.appendChild(option);
-    }
-    const info=document.createElement('p');info.className='loadout-slot-combo-note';
-    function sync(){const id=selected();picker.value=id||'';info.textContent=id?TACTICS[id].description+(eligibility(id)?'':' — incompatible equipped weapon'):'Tap the combat input with a melee weapon drawn.';}
-    picker.addEventListener('change',()=>{assign(picker.value||null);sync();});
-    row.appendChild(picker);row.appendChild(info);sync();parent.appendChild(row);
-  }
   function validVault(actor) {
     if(!vault||vault.actor!==actor)return null;
     if(vault.area!==deps.getCurrentArea()||actor.health<=0){vault=null;return null;}
@@ -398,6 +383,6 @@
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
-  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
+  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
     quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

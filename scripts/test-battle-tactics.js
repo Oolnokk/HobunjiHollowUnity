@@ -206,3 +206,57 @@ assert.equal(modified.effects.bleedingHealth,undefined,'boost does not invent a 
 const blade=collision.resolveStrength(body,{bladedHazard:true,kind:'metal'},2,64,damageHooks,{mode:'hook-throw',afflictionBonuses:{bleedingHealth:.5}});
 assert.equal(blade.effects.health,20);assert.equal(blade.effects.bleedingHealth,33);
 console.log('Hook collision deficit, body profile, and surface-specific affliction bonuses passed');
+
+ // Exercise the real loadout renderer with a minimal DOM, including controller-style button confirmation.
+ {
+   class Element {
+     constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.style={setProperty(){}};this.classList={toggle(){}};this.listeners={};this.attributes={};this.scrollTop=0;}
+     append(...nodes){this.children.push(...nodes);}
+     appendChild(node){this.append(node);return node;}
+     set innerHTML(_){this.children=[];}
+     setAttribute(key,value){this.attributes[key]=value;}
+     addEventListener(key,fn){this.listeners[key]=fn;}
+     click(){if(!this.disabled)this.listeners.click?.();}
+     focus(){doc.activeElement=this;}
+     contains(node){return this===node||this.children.some(child=>child.contains(node));}
+     querySelector(selector){return this.children.find(child=>child.className?.split(' ').includes(selector.slice(1)))||this.children.map(child=>child.querySelector(selector)).find(Boolean)||null;}
+     scrollIntoView(){}
+   }
+   const pane=new Element('div');
+   const lookup=(node,id)=>node.id===id?node:node.children.map(child=>lookup(child,id)).find(Boolean);
+   const doc={createElement:tag=>new Element(tag),getElementById:id=>id==='combatLoadoutPane'?pane:lookup(pane,id)||null,querySelector:()=>null,addEventListener(){}};
+   const unlocked=new Set(['hook']);
+   let equipped=null, weapon='axe', glyph='RB', assigned=0;
+   const tacticModel={TACTICS:B.TACTICS,UNLOCK_ITEMS:B.UNLOCK_ITEMS,isUnlocked:id=>unlocked.has(id),selected:()=>unlocked.has(equipped)?equipped:null,
+     eligibility:(id,key)=>id==='beastTrap'||key==='axe'&&id==='hook',
+     assign:id=>{if(id!==null&&!unlocked.has(id))return false;equipped=id;assigned++;return true;}};
+   const uiWindow={BattleTactics:tacticModel,ActionPromptUI:{getLastInputDevice:()=> 'controller',actionPromptGlyph:input=>input==='combatInput'?glyph:'RT'},
+     Combat:{loadout:{getSlot:id=>{assert.notEqual(id,'battleTactic','character tactic must not use weapon slots');return null;},isMounted:()=>false},
+       deps:{currentWeaponKey:()=>weapon,currentWeaponLabel:()=>weapon},abilities:{get:()=>null}},
+     LivestockItemGenotypePersistence:{install(){}},CompendiumUI:{install(){}}};
+   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-loadout-ui.js','utf8'),{window:uiWindow,document:doc,console});
+   const ui=uiWindow.CombatLoadoutUI, get=id=>doc.getElementById(id);
+   ui.render();
+   const tileId='combatLoadoutTile_battleTactic';
+   assert.equal(get(tileId).style.gridColumn,'1 / -1');
+   assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'RB');
+   get(tileId).click();
+   assert.equal(get('combatLoadoutChoice_battleTactic_vault').disabled,true);
+   assert.match(get('combatLoadoutChoice_battleTactic_vault').textContent,/Rare Slagothim caravan stock/);
+   get('combatLoadoutChoice_battleTactic_vault').click();
+   assert.equal(assigned,0);
+   get('combatLoadoutChoice_battleTactic_hook').click();
+   assert.equal(equipped,'hook');assert.equal(assigned,1);
+   assert.equal(doc.activeElement.id,'combatLoadoutChoice_battleTactic_hook');
+   assert.equal(get(tileId).querySelector('.loadout-tile-name').textContent,'Hook');
+   weapon='ordinary';glyph='X';ui.render();
+   assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'X');
+   assert.match(get(tileId).querySelector('.loadout-slot-combo-note').textContent,/Incompatible/);
+   get('combatLoadoutMode_mounted').click();assert.equal(get(tileId),null);assert.equal(ui.getSelectedSlot(),null);
+   get('combatLoadoutMode_foot').click();assert.equal(get(tileId).querySelector('.loadout-tile-name').textContent,'Hook');
+   get(tileId).click();get('combatLoadoutChoice_battleTactic_none').click();assert.equal(equipped,null);
+   get('loadoutPage_stats').click();assert.equal(get(tileId),null);assert.ok(pane.querySelector('.loadout-stats'));
+   get('loadoutPage_abilities').click();assert.ok(get(tileId));
+   glyph='';ui.render();assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'Unbound');
+   console.log('Battle tactic tile, locked choices, controller focus, remapping, compatibility, mounted context and Stats page tests passed');
+ }
