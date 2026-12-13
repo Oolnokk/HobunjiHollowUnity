@@ -43,6 +43,7 @@ for (const resource of ['Health', 'Stamina', 'Footing']) {
   }
 }
 elements.set('targetVitalsBar', element('targetVitalsBar'));
+elements.set('tvbTargetName', element('tvbTargetName'));
 for (const resource of ['Health', 'Stamina', 'Footing']) {
   for (const part of ['Row', 'Fill', 'Segments', 'Normal', 'Cap']) {
     const id = 'tvb' + resource + part;
@@ -484,11 +485,13 @@ refresh();
 assert.equal(shown('targetVitalsBar'), false, 'no actual target: no target HUD');
 const makeEnemy = id => ({ id, health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 }, afflictions: {} });
-const enemy = makeEnemy('enemy-1');
+const enemy = { ...makeEnemy('enemy-1'), name: 'Grand Rootledoot', def: { label: 'Bandit' } };
 context.ResourceSystem.initEntity(enemy);
 lockedEnemy = enemy;
 refresh();
 assert.equal(shown('targetVitalsBar'), true);
+assert.equal(elements.get('tvbTargetName').textContent, 'Grand Rootledoot', 'actual actor name wins over species label');
+assert.equal(context.PlayerVitals.getDebug().targetHud.name, 'Grand Rootledoot');
 assert.equal(shown('vitalsBar'), false, 'enemy HUD does not reveal the fully recovered player HUD');
 for (const resource of ['Health', 'Stamina', 'Footing']) {
   assert.equal(shown('tvb' + resource + 'Row'), true, 'all target pools show even when full');
@@ -526,7 +529,7 @@ hudNow += 40;
 refresh();
 assert.equal(elements.get('tvbStaminaFill').style.width, '42%');
 assert.equal(elements.get('tvbStaminaCap').hidden, true);
-const nextEnemy = makeEnemy('enemy-2');
+const nextEnemy = { ...makeEnemy('enemy-2'), name: ' undefined ', def: { label: 'Gar-wolf' } };
 context.ResourceSystem.initEntity(nextEnemy);
 lockedEnemy = nextEnemy;
 refresh(); // No elapsed time: switching bypasses the steady-target throttle.
@@ -534,15 +537,29 @@ assert.equal(elements.get('tvbHealthFill').style.width, '100%');
 assert.equal(elements.get('tvbHealthSegments').children.length, 0, 'old target afflictions disappear immediately');
 assert.equal(elements.get('tvbStaminaFill').style.width, '100%');
 assert.equal(context.PlayerVitals.getDebug().targetHud.target, 'enemy-2');
+assert.equal(elements.get('tvbTargetName').textContent, 'Gar-wolf', 'switch updates immediately and uses the species label for an invalid name');
+nextEnemy.name = '<Veteran Gar-wolf>';
+refresh();
+assert.equal(elements.get('tvbTargetName').textContent, 'Gar-wolf', 'steady name updates share the existing throttle');
+hudNow += 40;
+refresh();
+assert.equal(elements.get('tvbTargetName').textContent, '<Veteran Gar-wolf>', 'a live rename is displayed as plain text');
+nextEnemy.name = ''; nextEnemy.def = {};
+hudNow += 40;
+refresh();
+assert.equal(elements.get('tvbTargetName').textContent, 'Enemy', 'missing labels never expose a spawn id');
 nextEnemy.health = 0;
 refresh();
 assert.equal(shown('targetVitalsBar'), false, 'a dead target hides immediately even inside the throttle interval');
+assert.equal(elements.get('tvbTargetName').textContent, '', 'dead target clears the name immediately');
 lockedEnemy = enemy;
 refresh();
 lockedEnemy = null;
 refresh();
 assert.equal(shown('targetVitalsBar'), false, 'unlock clears the HUD immediately');
 assert.equal(context.PlayerVitals.getDebug().targetHud.target, null);
+assert.equal(elements.get('tvbTargetName').textContent, '', 'unlock clears the name');
+assert.equal(context.PlayerVitals.getDebug().targetHud.name, '');
 assert.equal(context.PlayerVitals.getDebug().targetHud.rows.health, '', 'unlocked diagnostics contain no stale enemy data');
 lockedEnemy = player;
 refresh();
@@ -555,6 +572,8 @@ refresh();
 assert.equal(shown('targetVitalsBar'), true);
 context.PlayerVitals.refreshTargetVitalsHud(null);
 assert.equal(shown('targetVitalsBar'), false, 'paused camera owner can hide the target HUD without ticking resources');
+assert.equal(elements.get('tvbTargetName').textContent, '', 'pause clears the name');
+assert.match(html, /id="targetVitalsBar"[^>]*>\s*<div id="tvbTargetName"><\/div>\s*<div class="vb-row" id="tvbHealthRow"/, 'name is the first row of the same HUD');
 assert.match(html, /id="navigationCompass"[\s\S]*?<div id="targetVitalsBar"/, 'target HUD follows the compass in the actual page');
 assert.match(css, /#targetVitalsBar \{\s*top: calc\(var\(--oy\) \+ 2 \* var\(--row\) \+ 40px\)/, 'target HUD is positioned below the compass');
 // Static layout contract; this unit harness has no CSS layout engine.
