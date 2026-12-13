@@ -312,7 +312,7 @@ assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack tra
     window.HobunjiCharacterSpine={deformAt(_profile,y,out){assert.equal(y,0);Object.assign(out,{x:.01,y:-.04,z:.08});return out;}};
     api.sync();
     body.updateMatrixWorld(true);
-    const uniform = .9 * (1.25+1.5)/2;
+    const uniform = .9 * Math.min(1.25,1.5); // Width-led sizing: the narrower body axis, never the stretched height.
     const worldScale = bag.getWorldScale(new THREE.Vector3());
     for(const axis of ['x','y','z']) assert(Math.abs(worldScale[axis]-uniform)<1e-6,'stretched rig must leave a uniformly sized sack: '+axis);
     const deformedContact=portrait.localToWorld(new THREE.Vector3(.03,.54,.01+.08-.09)); // One back point follows the spine displacement, not every spline node.
@@ -321,6 +321,37 @@ assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack tra
     body.updateMatrixWorld(true);
     for(const axis of ['x','y','z']) assert(Math.abs(bag.getWorldScale(new THREE.Vector3())[axis]-uniform)<1e-6,'lurch-only pose changes keep the bag rigid');
     assert.equal(builds,before,'lurch never rebuilds or duplicates the bag');
+    { // Longoran rig: 2.45x vertical stretch must not inflate the sack (it used to tower over the wearer).
+      lean.rotation.x=0;
+      body.scale.set(1.015,2.45,1.015);
+      body.userData.hobunjiCharacterRigScaleState={factor:{x:1.015,y:2.45}};
+      api.sync();
+      body.updateMatrixWorld(true);
+      for(const axis of ['x','y','z']) assert(Math.abs(bag.getWorldScale(new THREE.Vector3())[axis]-.9*1.015)<1e-6,'Longoran sack follows its width, not its stretched height: '+axis);
+      // Intra-character x-ray: from the front the sack is depth-pushed behind the front plane; from behind it is untouched.
+      const camera=new THREE.PerspectiveCamera(50,1,.1,100), renderer={info:{render:{frame:1}}};
+      const part=bag.children[0], portraitPos=portrait.getWorldPosition(new THREE.Vector3());
+      const front=new THREE.Vector3(0,0,1).transformDirection(portrait.matrixWorld);
+      const drawAt=(side,frame)=>{
+        camera.position.copy(portraitPos).addScaledVector(front,4*side).add(new THREE.Vector3(0,1.5,0)); camera.lookAt(portraitPos); camera.updateMatrixWorld(true);
+        renderer.info.render.frame=frame;
+        const rest=part.matrixWorld.clone(), cam=camera.position.clone();
+        const center=new THREE.Vector3().setFromMatrixPosition(rest);
+        part.onBeforeRender(renderer,null,camera,part.geometry,part.material,null);
+        const drawn=part.matrixWorld.clone();
+        part.onAfterRender(renderer,null,camera,part.geometry,part.material,null);
+        assert(part.matrixWorld.equals(rest),'matrix restored after the draw');
+        const pushed=new THREE.Vector3().setFromMatrixPosition(drawn);
+        const ndc=v=>{ const p=v.clone().project(camera); return new THREE.Vector2(p.x,p.y); }; // Screen position only; NDC depth is what the push changes.
+        assert(ndc(center).distanceTo(ndc(pushed))<1e-6,'depth push leaves the projected pixel unchanged');
+        return pushed.distanceTo(cam)-center.distanceTo(cam);
+      };
+      assert(drawAt(1,1)>.3,'front view pushes the sack behind the front plane');
+      assert(Math.abs(drawAt(-1,2))<1e-9,'rear view keeps ordinary sack depth over the back plane');
+      body.scale.set(1.25,1.5,1.25);
+      body.userData.hobunjiCharacterRigScaleState={factor:{x:1.25,y:1.5}};
+      api.sync();
+    }
     window.HobunjiCharacterSpine = realSpine;
     const splineLayout = realSpine.layoutFor(0, .25, .9, -.2, 0, .26); // Representative portrait-local posterior-to-neck span.
     const bones = splineLayout.nodes.map((_, i) => {
@@ -344,7 +375,7 @@ assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack tra
         const expectedContact = portrait.localToWorld(new THREE.Vector3(.02+displacement.x,.58+displacement.y,.01+displacement.z-.09)); // The authored sack grip stays on the one deformed back point.
         assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(expectedContact)<1e-6,'actual spine and lurch preserve grip contact');
         const columns = [0,1,2].map(i=>new THREE.Vector3().setFromMatrixColumn(bag.matrixWorld,i));
-        for(const column of columns) assert(Math.abs(column.length()-uniform)<1e-6,'real spine/lean preserves median world size');
+        for(const column of columns) assert(Math.abs(column.length()-uniform)<1e-6,'real spine/lean preserves width-led world size');
         assert(Math.abs(columns[0].dot(columns[1]))<1e-6 && Math.abs(columns[0].dot(columns[2]))<1e-6 && Math.abs(columns[1].dot(columns[2]))<1e-6,'rigid sack axes remain orthogonal, not just equal length');
       }
       assert.equal(portrait.children.filter(child=>child.name==='trader_bag_burden').length,1,'seven spline nodes never receive additional sacks');
