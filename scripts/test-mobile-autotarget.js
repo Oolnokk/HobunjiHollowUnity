@@ -27,6 +27,7 @@ const targetContext = { isDesktop:false,enabled:true,window:{Combat:{input:{auto
 { const cycle = {}; vm.runInNewContext(fs.readFileSync('docs/js/auto-target-cycle.js', 'utf8'), { window: cycle }); targetContext.window.AutoTargetCycle = cycle.AutoTargetCycle; } // The real ordering helper game.js loads first.
 vm.createContext(targetContext);
 function load(start,end) { vm.runInContext(game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start))),targetContext); }
+targetContext.resetAutoTargetCameraTracking=()=>{}; // Selector-only fixture has no camera pose state.
 load('      function rangedAutoTargetBlocked()', '      const mobileAutoTargetView');
 load('      function autoTargetCandidateValid(', '      function autoTargetVisible(');
 load('      function meleeWeaponOut()', '      function commitMeleeAttackFacing(');
@@ -121,6 +122,24 @@ assert.equal(targetContext.computeAutoTarget(),null,'desktop lock-on releases in
 vm.runInContext('desktopLockOnActive = false',targetContext);
 targetContext.isDesktop=false; targetContext.manualAutoTarget=null;
 assert.equal(targetContext.cycleAutoTarget(0),false,'neutral input never cycles');
+// Real 3D distance excludes enemies on another floor and allows overhead enemies inside range.
+const overhead={id:'overhead',health:10,x:0,y:0,areaId:'farm',height:3};
+const remoteFloor={id:'remote-floor',health:10,x:0,y:0,areaId:'farm',height:31};
+targetContext.window.RangedWeapons.actorHitbox=actor=>({center:{x:actor.x/10,y:actor.height||0,z:actor.y/10}});
+targetContext.hostileObjects=new Set([overhead,remoteFloor]);
+targetContext.activeTool='weapon';
+targetContext.currentMeleeAimAngle=()=>Math.PI;
+assert.equal(targetContext.autoTargetCandidateValid(remoteFloor,40),false,'flat overlap does not put another floor in range');
+assert.equal(targetContext.autoTargetCandidateValid(overhead,40),true,'reachable overhead target remains eligible');
+assert.equal(targetContext.computeAutoTarget(),overhead,'an overhead target is not rejected for an arbitrary yaw');
+overhead._wildlifeVisualsReleased=true;
+assert.equal(targetContext.autoTargetCandidateValid(overhead,40),false,'coarse wildlife with no visuals cannot lock');
+overhead._wildlifeVisualsReleased=false;
+assert.equal(targetContext.autoTargetCandidateValid(null,Infinity),false,'invalid target is never eligible at infinite range');
+targetContext.hostileObjects.delete(overhead);
+assert.equal(targetContext.computeAutoTarget(),null,'removed but still healthy object cannot retain lock');
+delete targetContext.window.RangedWeapons.actorHitbox;
+targetContext.currentMeleeAimAngle=()=>0; // Restore shared fixture before the later desktop acquisition cases.
 
 const handlers = {}; // Captures handlers attached by the real target-stick installation.
 const timers = new Map(); // Deterministic hold timer callbacks without sleeping.

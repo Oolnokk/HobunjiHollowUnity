@@ -2653,6 +2653,9 @@
         && typeof window.Targetables?.makeActor==='function') {
         const candidate=targetableFor(vase).toActor(); // Cached actor uses the same Box3 melee test as the lunge-stop probe.
         if(!window.Combat.meleeHit(opts.actor,candidate,{...opts,debug:false}))continue;
+      } else if(!directLungeContact && collider.shape==='oblate-spheroid') {
+        const bounds=box||{min:{x:cx-.3,y:centerY-.40,z:cz-.3},max:{x:cx+.3,y:centerY+.40,z:cz+.3}};
+        if(!window.Combat.oblateIntersectsBox(collider,bounds))continue;
       } else if(!directLungeContact) {
         const radius=box?Math.hypot(box.max.x-box.min.x,box.max.z-box.min.z)/2:.3;
         const height=box?(box.max.y-box.min.y)/2:.40;

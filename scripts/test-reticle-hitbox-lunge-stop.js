@@ -406,6 +406,130 @@ assert(player.x > 57 && player.x < 58.5,
 assert(Math.abs(nativeUpdateSawX - player.x) < 1e-9,
   'staged Combat.update observes the clamped stop point before strike callbacks run');
 
+// The combo executor awards the extra travel, but this independent swept
+// stop must not cancel it on a victim still moving outside the strike.
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+target.knockbackT = .2;
+let pursuitChecks = 0;
+windowStub.Combat.comboData = {
+  knockbackWillLeaveRange(attacker, victim, range, remaining) {
+    assert.equal(attacker.x, 64, 'projection uses the candidate contact position');
+    assert.equal(victim, target);
+    assert.equal(range, 32);
+    assert.equal(remaining, .4);
+    pursuitChecks++;
+    return true;
+  }
+};
+deps.beginCombatLunge(384, .4, 0, { rangePx: 64, halfConeRad: .2, comboPursuit: true });
+player.x = 64;
+windowStub.Combat.update(.016);
+assert.equal(player.lunging, true, 'outgoing knockback cannot prematurely cancel earned pursuit');
+assert.equal(player.x, 64, 'the swept stop cannot rewind earned travel');
+assert.equal(pursuitChecks, 1, 'project only the intersecting sample, not every sweep sample');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLungeSweepWork.stopped, false);
+target.knockbackT = 0;
+player.x = 80;
+windowStub.Combat.update(.016);
+assert.equal(player.lunging, false, 'pursuit still stops once the victim is reachable and no longer departing');
+assert.equal(player.x, 64, 'the next sweep stops at its first reachable point');
+delete target.knockbackT;
+delete windowStub.Combat.comboData;
+
+// Use the production combo projection rather than a stub for a long frame
+// whose endpoint is safe but whose earlier geometric entry is not safe.
+const projectionWorld = { Combat: { abilities: { register() {} } } };
+vm.runInNewContext(comboSource, { window: projectionWorld, console });
+windowStub.Combat.comboData = projectionWorld.Combat.comboData;
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+target.knockbackT = .2;
+target.knockbackVX = 60;
+target.knockbackVY = 0;
+deps.beginCombatLunge(384, .4, 0, { rangePx: 64, halfConeRad: .2, comboPursuit: true });
+player.x = 80;
+windowStub.Combat.update(.016);
+assert.equal(player.lunging, false, 'safe projected entry can stop pursuit within a long frame');
+assert(player.x >= 75.99 && player.x < 76.2,
+  'clamp must not rewind to a point from which the departing victim leaves range: ' + player.x);
+delete target.knockbackT;
+delete target.knockbackVX;
+delete target.knockbackVY;
+
+// Circular pursuit stays flat even with an elevated camera target. Neither
+// the travel reconstruction nor a swept sample may pitch the attack upward.
+const savedPursuitBox = targetBox;
+targetBox = { min: { x: 1.4, y: 2, z: -.1 }, max: { x: 1.6, y: 3, z: .1 } };
+perspectivePointY = 3;
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+deps.beginCombatLunge(384, .4, 0, { rangePx: 64, halfConeRad: Math.PI, horizontalOnly: true, comboPursuit: true });
+assert.equal(player.lungeAimPitch, 0, 'horizontal circle keeps zero pitch despite elevated reticle');
+assert.equal(player.lungeVerticalTravelUnits, 0, 'horizontal circle has no upward displacement');
+assert.equal(player.lungeDistancePx, 384, 'horizontal circle retains the full earned travel budget');
+player.x = 64;
+windowStub.Combat.update(.016);
+assert.equal(player.lungeDistancePx, 384, 'elevated box cannot stop a flat circle');
+targetBox = savedPursuitBox;
+player.x = 80;
+windowStub.Combat.update(.016);
+assert.equal(player.lungeDistancePx, 0, 'reachable ground-level box still stops a flat circle');
+delete windowStub.Combat.comboData;
+
+// The production core's cookie test must also own vertical-only swept
+// lunge stops. Use the real intersection functions with this test's collider shim.
+const cookieGeometryStart=coreSource.indexOf('  function oblateContainsOffset(');
+const cookieGeometryEnd=coreSource.indexOf('  function rememberMeleeColliderDebug(',cookieGeometryStart);
+assert(cookieGeometryStart>=0 && cookieGeometryEnd>cookieGeometryStart);
+const cookieGeometry=vm.runInNewContext(coreSource.slice(cookieGeometryStart,cookieGeometryEnd)+'\noblateIntersectsBox');
+const originalVolume=windowStub.Combat.meleeColliderVolume;
+windowStub.Combat.oblateIntersectsBox=cookieGeometry;
+windowStub.Combat.meleeColliderVolume=function(actor,opts) {
+  const volume=originalVolume.call(this,actor,opts);
+  if(opts.halfConeRad>=Math.PI){
+    volume.shape='oblate-spheroid';
+    volume.horizontalRangeWorld=volume.rangeWorld;
+    volume.halfHeightWorld=volume.rangeWorld*.5;
+    volume.verticalRiseWorld=0;
+    volume.origin.y=actor.lungeFlightWorldY+.5;
+  }
+  return volume;
+};
+player.x=0;
+player.y=0;
+player.lunging=false;
+perspectivePointY=4;
+targetBox={min:{x:-.1,y:1.5,z:-.1},max:{x:.1,y:1.6,z:.1}};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true});
+assert(player.lungeVerticalTravelUnits>0,'circular attack may lunge upward');
+player.lungeFlightWorldY=2; // Simulate a slow frame passing the target vertically.
+windowStub.Combat.update(.016);
+assert.equal(player.lungeDistancePx,0,'vertical-only cookie sweep stops on the elevated target');
+assert(Math.abs(player.lungeFlightWorldY-.75)<.01,'clamp follows first 3D cookie entry: '+player.lungeFlightWorldY);
+assert.equal(player.lungeVerticalTravelUnits,0,'contact freezes further vertical displacement');
+// A final low-FPS frame can pass the target before the staged strike fires.
+player.x=0;
+player.y=0;
+player.lunging=false;
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI});
+player.lungeFlightWorldY=2;
+player.lunging=false;
+player.lungeT=0;
+player._cookieFinalSweep=true;
+windowStub.Combat.update(.016);
+assert(Math.abs(player.lungeFlightWorldY-.75)<.01,'final-frame sweep clamps before strike');
+assert.equal(player._cookieFinalSweep,false,'completion receipt consumed once');
+assert.equal(player.lunging,false,'clamping the final frame never restarts movement');
+windowStub.Combat.meleeColliderVolume=originalVolume;
+delete windowStub.Combat.oblateIntersectsBox;
+targetBox=savedPursuitBox;
+player.lungeLandingPending=false;
+player._cookieAirborne=false;
+
 // Charged/elevated lunges freeze only horizontal travel and retain their arc.
 perspectivePointY = 0.55; // Forward aim is airborne under the new pitch-only rule.
 player.x = 0;

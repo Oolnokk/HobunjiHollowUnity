@@ -7,9 +7,20 @@ const core = fs.readFileSync('docs/js/combat/combat-core.js','utf8'); // Actual 
 class Vector {
   set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
   applyMatrix4(matrix){return this.set(...matrix.localTarget(this));}
+  lerp(v,f){return this.set(this.x+(v.x-this.x)*f,this.y+(v.y-this.y)*f,this.z+(v.z-this.z)*f);}
 } // Projection seam: production camera errors use real angular geometry below.
 function tracker(distance=5) {
   const context={THREE:{Vector3:Vector},TILE:10,player:{x:0,y:0},mobileArchCombatAim:null,meleeAttackFacingCommit:null,meleeAttackCurrentlyActive:()=>false,_screenCenterNDC:{x:0,y:0},findAutoTarget:()=>context.target,autoTargetVisible:()=>!context.target.blocked,isDesktop:false,desktopLockOnActive:false,releaseLockOn:()=>false,autoTargetPlatformAllowed:()=>!context.isDesktop||context.desktopLockOnActive,menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},cameraAzimuthOffsetDeg:0,cameraAngleOffsetDeg:0,desiredYaw:0.6,desiredPitch:0.2,camera:{updateMatrixWorld(){}},wrapAzimuthDeg:value=>((value+540)%360)-180,clampCameraPitchOffsetDeg:value=>Math.max(-80,Math.min(80,value)),window:{},activeSurfaceYAtWorld:()=>0,_cachedPerspectiveTargetAt:1,target:{x:distance*10,y:0}}; // Deterministic geometry isolates the tracker from camera collision/layout.
+  context.cameraModeConfig=()=>({angleFromGroundDeg:32.73});
+  context.activeCameraMode='default';
+  context.activeCameraAzimuthRad=()=>context.cameraAzimuthOffsetDeg*Math.PI/180;
+  context.angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+  context.gameFrameSerial=0;
+  context._lastCameraLookPoint=new Vector().set(0,0.55,0);
+  context.camera.lookAt=(x,y,z)=>{context.lookedAt={x,y,z};};
+  context.manualAutoTarget=context.target;context.invalidateAutoTargetCache=()=>{};
+  context.cutscenePreviewActive=false;
+  context.autoTargetSightCache=new WeakMap();
   context.camera.matrixWorldInverse={localTarget(){const yaw=context.desiredYaw+context.cameraAzimuthOffsetDeg*Math.PI/180,pitch=context.desiredPitch+context.cameraAngleOffsetDeg*Math.PI/180;return [Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)];}};
   context.THREE.MathUtils={degToRad:d=>d*Math.PI/180,clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),lerp:(a,b,t)=>a+(b-a)*t};
   context.performance={now:()=>0};
@@ -60,6 +71,96 @@ orbit.camera.matrixWorldInverse.localTarget=(point)=>{
 for(let i=0;i<240;i++)orbit.updateMobileAutoTargetCamera(1/60);
 const local=orbit.camera.matrixWorldInverse.localTarget({x:5,y:0.4,z:0}); // Reticle center must actually converge on the prey with the real orbit geometry.
 assert(Math.abs(Math.atan2(local[0],-local[2]))<0.01&&Math.abs(Math.atan2(local[1],Math.hypot(local[0],local[2])))<0.01,'camera orbit centers prey horizontally and vertically');
+
+// An elevated creature follows its actual collider, rather than the ground tile.
+const elevated=tracker(0); // Directly above the player has no stable azimuth.
+elevated.window.RangedWeapons={actorHitbox: actor=>({center: actor===elevated.player?{x:0,y:0.55,z:0}:{x:0,y:4,z:0}})};
+elevated.cameraAzimuthOffsetDeg=37;
+for(let i=0;i<120;i++){
+  elevated.gameFrameSerial++;
+  elevated.updateMobileAutoTargetCamera(1/60);
+  assert(elevated.applyElevatedAutoTargetLook({x:0,y:1,z:0,lookAtX:0,lookAtZ:0},0.55,37*Math.PI/180));
+}
+assert.equal(elevated.cameraAzimuthOffsetDeg,37,'directly overhead keeps the existing yaw');
+assert(elevated.lookedAt.y>3.95,'elevated look converges on the live body rather than terrain');
+assert(Math.hypot(elevated.lookedAt.x,elevated.lookedAt.z)>0.2,'vertical look retains a finite horizontal bearing');
+assert(Math.abs(32.73+elevated.cameraAngleOffsetDeg)<80,'lock-on cannot pin the orbit at a vertical pole');
+const safePose={x:0,y:1,z:0,lookAtX:0,lookAtZ:0};
+elevated.gameFrameSerial++;
+assert.equal(elevated.applyElevatedAutoTargetLook(safePose,0.55,0),false,'a stale tracking frame cannot own camera pose');
+elevated.updateMobileAutoTargetCamera(1/60);
+elevated.manualAutoTarget=null;
+assert.equal(elevated.applyElevatedAutoTargetLook(safePose,0.55,0),false,'released target cannot write a second pose in the same frame');
+elevated.manualAutoTarget=elevated.target;
+const depthStart=game.indexOf('      function _computePlayerPerspectiveTarget()');
+const depthEnd=game.indexOf('      function currentPlayerPerspectiveDirection(',depthStart);
+elevated.currentPlayerAimRay=()=>({origin:{x:0,y:1,z:0},direction:{x:0.1,y:1,z:0}});
+elevated.playerPerspectiveOriginWorld=()=>({x:0,y:0.55,z:0});
+elevated.targetingConfig=()=>({perspectivePointDistanceTiles:160});
+vm.runInContext(game.slice(depthStart,depthEnd),elevated);
+const converged=elevated._computePlayerPerspectiveTarget();
+assert(Math.abs(converged.rayDistance-3/Math.sqrt(1.01))<1e-9,'elevated convergence uses projected live target depth, not 160 tiles');
+assert(Math.abs(converged.point.x-(converged.point.y-1)*0.1)<1e-9,'point remains on the actual reticle ray, not magnetized to the target');
+elevated.mobileArchCombatAim={angle:0};
+assert(elevated._computePlayerPerspectiveTarget().rayDistance>150,'manual attack returns to horizon depth');
+elevated.mobileArchCombatAim=null;
+elevated.target.blocked=true;
+for(let i=0;i<90;i++)elevated.updateMobileAutoTargetCamera(1/60);
+assert.equal(vm.runInContext('mobileAutoElevatedTarget',elevated),null,'persistent obstruction clears the elevated lock view');
+elevated.target.blocked=false;
+elevated.manualAutoTarget=elevated.target;
+elevated.target.y=20;
+elevated.window.RangedWeapons.actorHitbox=actor=>({center: actor===elevated.player?{x:0,y:0.55,z:0}:{x:0.2,y:-3,z:2}});
+elevated.updateMobileAutoTargetCamera(1/60);
+assert.equal(vm.runInContext('mobileAutoElevation',elevated),-3.55,'lower targets use actual negative elevation');
+const offsetPoint=elevated.resolveAutoTargetAimPoint(elevated.target,new Vector());
+assert.deepEqual([offsetPoint.x,offsetPoint.y,offsetPoint.z],[0.2,-3,2],'animal aim uses the complete world collider center');
+const groundNext={x:50,y:0};
+elevated.target=elevated.manualAutoTarget=groundNext;
+elevated.window.RangedWeapons.actorHitbox=actor=>({center:actor===elevated.player?{x:0,y:0.55,z:0}:{x:5,y:0.55,z:0}});
+elevated.updateMobileAutoTargetCamera(1/60);
+assert.equal(vm.runInContext('mobileAutoElevatedTarget',elevated),groundNext,'cycling to ground does not feed independent camera rotation into orbit tracker');
+elevated.cutscenePreviewActive=true;
+elevated.updateMobileAutoTargetCamera(1/60);
+assert.equal(elevated.applyElevatedAutoTargetLook(safePose,0.55,0),false,'cutscene owner overrides elevated lock');
+delete elevated.window.RangedWeapons.actorHitbox;
+assert.equal(elevated.resolveAutoTargetAimPoint({x:0,y:0,onBranch:{},branchSurfaceY:7},new Vector()).y,7.4,'missing avatar falls back to actual branch support');
+
+// Exercise the actual cached sight probe when a branch hides the center of a perched body.
+{
+  class SightVector extends Vector {
+    sub(v){return this.set(this.x-v.x,this.y-v.y,this.z-v.z);}
+    length(){return Math.hypot(this.x,this.y,this.z);}
+    normalize(){const l=this.length();return this.set(this.x/l,this.y/l,this.z/l);}
+  }
+  const sight=tracker();
+  const perched={x:20,y:0,onBranch:{},branchSurfaceY:3};
+  let casts=0, fullyBlocked=false, now=0, hiddenParent=false, obstacleArea='farm';
+  const obstruction={name:'branch',visible:true,parent:{visible:true}};
+  Object.assign(sight,{currentArea:'farm',autoTargetSightFrame:-1,autoTargetSightArea:null,autoTargetSightBlocker:null,autoTargetSightOffsetY:0,autoTargetSightObstacles:[],autoTargetSightHits:[],
+    autoTargetSightOrigin:new SightVector(),autoTargetSightDirection:new SightVector(),
+    currentAreaOcclusionMeshes:()=>{obstacleArea=sight.currentArea;return [obstruction];},
+    performance:{now:()=>now},
+    autoTargetSightRay:{set(origin,direction){this.direction=direction;},intersectObjects(meshes,recursive,out){casts++;obstruction.parent.visible=!hiddenParent;if(fullyBlocked||this.direction.y<0.80)out.push({object:obstruction});}}
+  });
+  sight.window.RangedWeapons={actorHitbox:actor=>actor===sight.player?{center:{x:0,y:0.55,z:0}}:{center:{x:2,y:3,z:0},height:1}};
+  const begin=game.indexOf('      const AUTO_TARGET_SIGHT_REUSE_MS');
+  // The tracker already supplies the cache. Load the real sight functions against it.
+  vm.runInContext(game.slice(begin,game.indexOf('      // Ranged reticle friction',begin)).replace(/      const autoTargetSightCache = new WeakMap\(\);[^\n]*\n/,''),sight);
+  assert.equal(sight.autoTargetVisible(perched),true,'exposed upper body makes a partially obscured perched target visible');
+  assert.equal(casts,2,'one failed center and one exposed sample, not a per-frame fan of rays');
+  assert.equal(sight.autoTargetSightCache.get(perched).offsetY,0.35);
+  assert.equal(sight.autoTargetVisible(perched),true);
+  assert.equal(casts,2,'cached sight result prevents repeat raycasts');
+  now=110;fullyBlocked=true;
+  assert.equal(sight.autoTargetVisible(perched),false,'solid obstruction still blocks the creature');
+  assert.equal(sight.autoTargetSightCache.get(perched).blocker,'branch');
+  now=220;hiddenParent=true;
+  assert.equal(sight.autoTargetVisible(perched),true,'hidden parent geometry does not occlude');
+  sight.currentArea='cave';
+  assert.equal(sight.autoTargetVisible(perched),true);
+  assert.equal(obstacleArea,'cave','same-frame area change refreshes obstacle list');
+}
 
 const rayFixture=tracker(); // Actual attacks must keep using the existing fixed-center camera ray.
 rayFixture.updateMobileAutoTargetCamera(1/60);
