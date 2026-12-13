@@ -225,7 +225,8 @@
     const panel = document.createElement('section'); // Rebuilt only when the equipment menu is rebuilt or a flask slot changes.
     panel.className = 'gear-flask-loadout';
     const heading = document.createElement('h3');
-    heading.textContent = 'Ranged Flask Loadout';
+    heading.className = 'gear-loadout-heading';
+    heading.textContent = 'Flask Loadout';
     panel.appendChild(heading);
     function render() {
       while (panel.children.length > 1) panel.lastChild.remove();
@@ -233,8 +234,11 @@
       const owned = ownedRangedFlasks();
       slots.forEach((recipeId,index) => {
         const row = document.createElement('label');
-        row.style.display = 'block';
-        row.textContent = 'Slot '+(index+1)+(index===selected?' (selected)':'')+' ';
+        row.className = 'gear-flask-slot';
+        const slotLabel=document.createElement('span'); // Stable short slot label keeps the select aligned in the narrow summary rail.
+        slotLabel.textContent=String(index+1)+(index===selected?' •':'');
+        slotLabel.title='Slot '+(index+1)+(index===selected?' (selected)':'');
+        row.appendChild(slotLabel);
         const select = document.createElement('select');
         select.setAttribute('aria-label','Flask slot '+(index+1));
         const empty = document.createElement('option');
