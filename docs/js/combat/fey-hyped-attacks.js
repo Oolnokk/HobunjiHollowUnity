@@ -252,10 +252,10 @@
       attacker: attack.actor, // Explicit replay owner for damage and collision attribution.
       abilityId: attack.context.abilityId,
       tag: deps.currentWeaponDamageType?.() || 'sharp',
-      heavy: !!attack.context.fullCharge || !!attack.context.comboFinisher,
+      heavy: !!attack.context.fullCharge || (!!attack.context.comboFinisher && !(Number(attack.context.metadata?.comboImpactCount) > 1)), // Interior combo echoes never become heavy power hits.
       deathMarkSetupReplay: !!attack.context.comboFinisher, // A repeated setup strike is still not an offensive held attack, and does not grant a second mark.
       afflictionBonuses: afflictions,
-      footingDamageMultiplier: numeric(mods.footingDamage, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
+      footingDamageMultiplier: numeric(mods.footingDamage, 1) * numeric(attack.context.metadata?.comboFootingScale, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
       feyHypedReplay: true, // Never creates another Hyped credit, mastery payout or recursive attack.
     });
     if (applied === false) return false; // A real rejected melee/iframes block must also suppress its secondary Fey procs.
@@ -314,14 +314,14 @@
       onStrike: () => {
         if (!attackValid(attack, combat.deps) || typeof deps.damageCreature !== 'function') return;
         let hits = 0; // Counts real target intersections of this second swing, not copies of the first hit list.
+        const opts = {rangePx:context.rangePx,halfConeRad:context.halfConeRad,yaw:numeric(context.metadata?.attackAngle,numeric(attack.actor.angle)),pitch:context.metadata?.comboCircular ? 0 : (deps.getPlayerMeleeAimPitch?.() || 0)};
+        const strikeNow = now();
+        let probe = null;
         for (const target of deps.hostileObjects || []) {
           if (!target || numeric(target.health) <= 0 || (attack.area && target.areaId !== attack.area)) continue;
-          const connected = combat.meleeHit?.(attack.actor, target, {
-            rangePx: context.rangePx, halfConeRad: context.halfConeRad,
-            yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
-            pitch: deps.getPlayerMeleeAimPitch?.() || 0,
-          });
-          if (!connected || numeric(target.invulnUntil) > now()) continue;
+          if (numeric(target.invulnUntil) > strikeNow) continue;
+          probe ||= combat.createMeleeStrikeProbe?.(attack.actor,opts) || (victim => combat.meleeHit?.(attack.actor,victim,opts));
+          if (!probe(target)) continue;
           if (replayTarget(attack, target, deps, ratio)) hits++; // Counts only a second impact admitted by the real damage authority.
         }
         lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, abilityId: context.abilityId };

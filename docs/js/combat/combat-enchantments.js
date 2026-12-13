@@ -919,7 +919,7 @@
   function applyPeripheralGust(context, ordinaryHitTargets = new Set()) {
     if (!hasBase('livingGust', context.weaponKey)) return 0;
     const deps = window.Combat?.deps;
-    if (!deps || !(context.rangePx > 0) || !(context.halfConeRad > 0)) return 0;
+    if (!deps || !(context.rangePx > 0) || !(context.halfConeRad > 0) || context.halfConeRad >= Math.PI) return 0; // A full circle has no peripheral sector to scan.
     const widened = context.halfConeRad * TUNING.LIVING_GUST_CONE_MULTIPLIER;
     const strength = Math.max(0, context.knockbackPxS)
       * (1 + (TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER - 1) * getEnchantmentPowerMultiplier(context.weaponKey)*levelMultiplier(context.weaponKey,'livingGust'))
@@ -927,8 +927,9 @@
       * TUNING.LIVING_GUST_PERIPHERAL_KNOCKBACK_MULTIPLIER
       * (window.WeaponShapeStats?.forKey?.(context.weaponKey, deps.getWeaponDefinition?.(context.weaponKey))?.power || 1); // Peripheral knockback bypasses ordinary hit modifiers, so apply shape Power explicitly once.
     let affected = 0;
+    const area = deps.getCurrentArea?.(); // Resolve the area once for the entire peripheral strike.
     for (const target of deps.hostileObjects || []) {
-      if (!target || target.health <= 0 || ordinaryHitTargets.has(target) || target.areaId !== deps.getCurrentArea?.()) continue;
+      if (!target || target.health <= 0 || ordinaryHitTargets.has(target) || target.areaId !== area) continue;
       const inWide = deps.inCone?.(context.attacker.x, context.attacker.y, context.metadata?.attackAngle ?? context.attacker.angle, target.x, target.y, context.rangePx, widened);
       const inNormal = deps.inCone?.(context.attacker.x, context.attacker.y, context.metadata?.attackAngle ?? context.attacker.angle, target.x, target.y, context.rangePx, context.halfConeRad);
       if (!inWide || inNormal) continue;

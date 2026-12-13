@@ -485,13 +485,13 @@
 
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
-  function meleeHit(attacker, target, opts = {}) {
+  function meleeHit(attacker, target, opts = {}, prepared = null) {
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
-    const solution = (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
+    const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.
     if (opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
-    const collider = meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
+    const collider = prepared?.collider || meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
     const targetBox = opts.targetBox || combatActorHitbox(target)?.box; // Furniture uses the same exact test as a portrait.
     const rangePx = Math.max(0, Number(opts.rangePx) || 0);
@@ -608,6 +608,30 @@
       bestVerticalOffsetWorld,
     };
     return hit;
+  }
+
+  // One physical strike has one origin/aim/volume, but every target retains its own current Box3 and duel/cover checks.
+  // Only the first candidate and first connected hit update Pixel Probe. Subsequent misses use the existing allocation-free path.
+  function createMeleeStrikeProbe(attacker, opts) {
+    const solution = meleeSolutionForOptions(attacker, opts); // Owned snapshot, not the shared mutable lunge scratch.
+    const prepared = { solution, collider: meleeColliderVolume(attacker, opts, solution) };
+    const fast = { ...opts, debug: false };
+    let sampled = false, recordedHit = false;
+    return target => {
+      if (opts.debug === false) return meleeHit(attacker, target, fast, prepared);
+      if (!sampled) {
+        sampled = true;
+        recordedHit = meleeHit(attacker, target, opts, prepared);
+        return recordedHit;
+      }
+      const hit = meleeHit(attacker, target, fast, prepared);
+      if (hit && !recordedHit) {
+        recordedHit = true;
+        // A useful actual hit replaces the first miss's diagnostic; the fast result remains authoritative.
+        meleeHit(attacker, target, opts, prepared);
+      }
+      return hit;
+    };
   }
 
   // Horizontal travel falls with aim angle, but the falloff is authored per
@@ -1112,6 +1136,7 @@
     meleeColliderWireframe,
     debugMeleeColliders,
     meleeHit,
+    createMeleeStrikeProbe,
     meleeLungeProfile,
     setWindupProgressTransform,
     windupPoseProgress,

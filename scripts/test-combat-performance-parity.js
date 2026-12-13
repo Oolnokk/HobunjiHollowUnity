@@ -65,6 +65,25 @@ const skippedBefore = runtime.window.__melee3DDebug.snapshot().meleeGridRejects;
 assert.equal(combat.meleeHit(attacker, target, attack), false, 'real strikes reject a box whose nearest edge is out of reach');
 assert.equal(runtime.window.__melee3DDebug.snapshot().meleeGridRejects, skippedBefore + 1, 'the real strike skips its detailed grid');
 assert.equal(runtime.window.__melee3DDebug.lastResult.bestDistanceWorld, 2.9, 'the broad-phase miss still reports the nearest distance');
+// Count geometry work across one real strike, rather than timing a noisy mock browser.
+const batchTargets = Array.from({length:100},(_,i)=>({id:'batch'+i,x:i%10===0?64:192,y:0}));
+let attackerReads=0;
+runtime.window.RangedWeapons.actorHitbox = actor => actor===attacker
+  ? (attackerReads++, {center:new Vector3(0,.5,0),box:makeBox(-.2,.2)})
+  : batchTargets.includes(actor) ? (actor.x===64?near:far) : null;
+const allocationsBeforeSingle=allocations;
+const oldResults=batchTargets.map(actor=>combat.meleeHit(attacker,actor,attack));
+const singleAllocations=allocations-allocationsBeforeSingle;
+assert.equal(attackerReads,100);
+attackerReads=0;
+const allocationsBeforeBatch=allocations;
+const probe=combat.createMeleeStrikeProbe(attacker,attack);
+assert.deepEqual(batchTargets.map(probe),oldResults,'one-strike snapshot preserves exact near/far geometry');
+const batchAllocations=allocations-allocationsBeforeBatch;
+assert.equal(attackerReads,1,'attacker Box3 resolved once per strike');
+assert(batchAllocations<singleAllocations/4,'large-strike collider allocations reduced by at least 75%');
+assert.equal(runtime.window.__melee3DDebug.lastResult.hit,true,'a connected hit stays visible in diagnostics');
+console.log('100-target strike: attacker hitbox reads 100 → '+attackerReads+', vector allocations '+singleAllocations+' → '+batchAllocations);
 const edgeBox = { box: makeBox(1.5, 2.5), center: new Vector3(2, .5, 0) }; // Its center is out of reach, but its near edge can be hit.
 runtime.window.RangedWeapons.actorHitbox = actor => actor === attacker
   ? { center: new Vector3(0, .5, 0), box: makeBox(-.2, .2) }

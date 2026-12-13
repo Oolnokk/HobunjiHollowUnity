@@ -55,7 +55,7 @@ const assert=require('node:assert/strict');
   assert(x.events.slice(3).filter(event=>event.metadata.comboFlourishEligible).length===1,'one finisher Flourish receipt per target');
   assert(x.events.slice(3).reduce((sum,event)=>sum+event.metadata.comboEffectScale,0)===1,'fixed enchantments share one effect budget');
   assert(x.hits.slice(3).every(hit=>hit.o.footingDamageMultiplier===1),'split damage already scales Footing; no squared multiplier');
-  assert(x.hits.slice(3).filter(h=>h.o.consumeHealthVulnerability).length===1,'one health-vulnerability consumption per target');
+  assert(x.hits.slice(3).filter(h=>h.o.consumeHealthVulnerability).length===1&&x.hits[5].o.consumeHealthVulnerability,'only final impact consumes power-hit vulnerability');
   for(const cancel of [f=>f.setWeapon('other'),f=>f.setArea('other')]){
     x=fixture();x.abilities.swingCombo.onTap();x.resolve();cancel(x);x.resolve();
     assert(x.hits.length===1&&x.pending.length===0,'weapon/area change cancels remaining impacts');
