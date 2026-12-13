@@ -90,11 +90,29 @@ B.attackFinished(player,diveStage);B.vaultLanding(player,0);
 currentStrike={data:{vaultComboCommitment:diveToken,feyHypedReplay:true}};B.noteHit(player,victim,{feyHypedReplay:true});B.attackFinished(player,currentStrike);B.finishComboVault(player,diveToken);B.tick(.01,area);
 assert.equal(fall.length,5);assert.equal(fall.at(-1).actor,victim);delete window.Combat;
 assert.equal(B.assign('beastTrap'),true);key='ordinary';
+const trapAudio=[],trapAudioTimers=[]; // Capture semantic sound order, exact pitch, position and deferred arming.
+window.AudioSystem={
+  playObjectSfxKeyAt:(...args)=>trapAudio.push(['impact',...args]),
+  playObjectSfxKeyIndependentPitch:(...args)=>trapAudio.push(['mechanism',...args]),
+};
+window.setTimeout=(callback,delay)=>{assert.equal(delay,90);trapAudioTimers.push(callback);};
 assert.equal(B.activateSelected(),true);
 player.x=64;assert.equal(B.activateSelected(),true);
 player.x=128;assert.equal(B.activateSelected(),true);
 assert.equal(B.trapChargeStatus().charges,0);assert.equal(B.trapChargeStatus().active,3);
 assert.equal(B.activateSelected(),false,'fourth deployment needs a replenished charge');
+assert.equal(trapAudio.length,3,'only accepted placements play the thud immediately');
+assert.equal(trapAudio[0][1],'witchBombGroundHit');
+assert.equal(trapAudio[0][2],.65);assert.equal(trapAudio[0][3],0);
+assert.equal(trapAudio[0][4],area);assert.equal(trapAudio[0][5],0);
+assert.equal(trapAudio[0][6].pitch,Math.pow(2,-9/12));
+assert.equal(trapAudioTimers.length,3);
+trapAudioTimers.splice(0).forEach(callback=>callback());
+assert.equal(trapAudio.length,6);
+assert.equal(trapAudio[3][1],'beastTrapMechanism');
+assert.equal(trapAudio[3][2],Math.pow(2,-4/12));
+assert.equal(trapAudio[3][4].x,41.6);assert.equal(trapAudio[3][4].worldY,0);
+assert.equal(trapAudio[3][4].areaId,area);
 player.x=0;
 const trapped={x:41.6,y:0,health:100,areaId:area,id:'trapped'};
 assert.equal(B.trapOwnsMovement({...trapped,isCompanion:true},area),false);
@@ -103,6 +121,9 @@ assert.equal(B.trapOwnsMovement({...trapped,combatTutorialTarget:true},area),fal
 assert.equal(B.trapOwnsMovement({...trapped,x:trapped.x+12},area),false,'narrow trap cannot capture beyond half-width');
 assert.equal(B.trapOwnsMovement(trapped,area),true);
 assert.equal(stopped,1);assert.equal(B.trapOwnsMovement(trapped,area),true);assert.equal(stopped,1);
+assert.equal(trapAudio.length,7,'held actor cannot replay the snap');
+assert.equal(trapAudio.at(-1)[1],'beastTrapMechanism');
+assert.equal(trapAudio.at(-1)[2],Math.pow(2,5/12));
 assert.equal(trapped._battleTrapHeld,true,'trap retains area ownership while captured');
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),true);
 assert.equal(impacts.length,1);assert.equal(impacts[0][1].bladedHazard,true);assert.equal(impacts[0][2],1);
@@ -142,6 +163,11 @@ player.x=64;assert.equal(B.activateSelected(),true);player.x=128;assert.equal(B.
 const rusher={x:0,y:32,health:100,areaId:area,id:'rusher',_banditLunging:true};
 assert.equal(B.trapOwnsMovement(rusher,area),false);
 const rush=B.interceptLunge(rusher,256,32,320,256);
+assert.equal(trapAudio.at(-2)[2],Math.pow(2,-4/12),'capture before timer flushes pending arm first');
+assert.equal(trapAudio.at(-1)[2],Math.pow(2,5/12),'swept capture plays the same snap');
+const cueCount=trapAudio.length;
+assert.equal(B.interceptLunge(rusher,256,32,320,192),null);
+assert.equal(trapAudio.length,cueCount,'repeat swept contact cannot replay the snap');
 assert.equal(rush.fraction,.25);assert.equal(rusher.x,64);assert.equal(rush.deficitPx,256);
 assert.equal(impacts.at(-1)[2],4);assert.equal(impacts.at(-1)[1].footingHazard,true);
 assert.equal(B.interceptLunge(rusher,256,32,320,192),null,'held actor cannot trigger a second trap');
@@ -151,6 +177,10 @@ const reverseRush={x:256,y:32,health:100,areaId:area};
 assert.equal(B.interceptLunge(reverseRush,0,32,320,256).fraction,.25);
 assert.equal(reverseRush.x,192);
 B.tick(24,area);player.x=0;
+const retiredCueCount=trapAudio.length;
+trapAudioTimers.splice(0).forEach(callback=>callback());
+assert.equal(trapAudio.length,retiredCueCount,'disposed traps cannot emit delayed arming sounds');
+delete window.AudioSystem;delete window.setTimeout;
 console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
 
 // The actual tactic module drives the same static arch nodes used by game.js.
