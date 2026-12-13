@@ -699,9 +699,10 @@
   const portraitCoverageRoots = new WeakMap(); // Texture owner -> extracted hostile meshes.
   const hostileCoverageRecipes = new WeakMap(); // Both converted faces share one variant-array scan, discarded with that build.
   const portraitCoverageStats = { checks: 0, expansions: 0, checkedPixels: 0, checkMs: 0 }; // Developer diagnostics.
+  // Fixed pants grids approximate twice the default 40%-density two-sided portrait budget, with even left/right halves.
   const MESH_BUDGETS = Object.freeze({
-    full: Object.freeze({ planeSegmentsX: 28, planeSegmentsY: 36, hostileMaskX: 48, hostileMaskY: 60, animalSegments: 72, pantsSegments: 64 }),
-    npc: Object.freeze({ planeSegmentsX: 20, planeSegmentsY: 26, hostileMaskX: 34, hostileMaskY: 44, animalSegments: 30, pantsSegments: 32 }),
+    full: Object.freeze({ planeSegmentsX: 28, planeSegmentsY: 36, hostileMaskX: 48, hostileMaskY: 60, animalSegments: 72, pantsSegments: 24 }),
+    npc: Object.freeze({ planeSegmentsX: 20, planeSegmentsY: 26, hostileMaskX: 34, hostileMaskY: 44, animalSegments: 30, pantsSegments: 18 }),
   });
   const PLAYER_BUDGET_KEY = 'hobunji_player_mesh_budget_v1'; // 'npc' | 'full'; per-device display preference, never part of a save.
   let playerBudgetMode = 'full';

@@ -12,10 +12,38 @@ for (const file of ['docs/config/pants-rigs.js', 'docs/js/pants-rig-core.js', 'd
 const Renderer = win.PantsGarmentRenderer;
 assert(Renderer, 'renderer did not install');
 
+// One leg gets approximately one complete two-sided portrait's default triangle budget.
+// Verify the actual shared budget table, plus the renderer's standalone fallbacks.
+{
+  const source = fs.readFileSync('docs/js/png-plane-avatar.js', 'utf8');
+  const tableStart = source.indexOf('  const MESH_BUDGETS = ');
+  const tableEnd = source.indexOf('  const PLAYER_BUDGET_KEY', tableStart);
+  const gridStart = source.indexOf('  function portraitGrid(');
+  const gridEnd = source.indexOf('  function animalGrid(', gridStart);
+  const density = Number(source.match(/const PORTRAIT_DENSITY_DEFAULT = (\d+)/)[1]);
+  const budget = new Function(source.slice(tableStart, tableEnd)
+    + 'let portraitDensityPercent = ' + density + ';\n' + source.slice(gridStart, gridEnd)
+    + 'return { table: MESH_BUDGETS, resolve: mode => MESH_BUDGETS[mode === "npc" ? "npc" : "full"], portraitGrid };')();
+  for (const [mode, expected] of [['full', 24], ['npc', 18], ['player', 24]]) {
+    assert.equal(Renderer.segmentsForBudget(mode), expected, 'standalone tool density');
+    const grid = budget.portraitGrid(mode);
+    const portraitTriangles = 4 * grid.segmentsX * grid.segmentsY;
+    assert.equal(expected % 2, 0, 'left/right legs use equal cell counts');
+    assert(Math.abs(expected ** 2 / portraitTriangles - 1) < 0.1, 'one pant leg costs approximately one full portrait');
+  }
+  win.PNGPlaneAvatar = { meshBudget: budget };
+  for (const mode of ['full', 'npc', 'player']) assert.equal(Renderer.segmentsForBudget(mode), budget.resolve(mode).pantsSegments);
+  win.PNGPlaneAvatar = { meshBudget: { resolve: () => ({ pantsSegments: 20 }) } };
+  assert.equal(Renderer.segmentsForBudget('player'), 20, 'full mode must honor the shared budget owner too');
+  delete win.PNGPlaneAvatar;
+  console.log('Pants portrait-relative mesh budgets: PASS');
+}
+
+
 // Preserve original triangles and left/right overlap order, including the
 // bilinear neighbor of a faint edge pixel. No triangle disappears from storage.
 {
-  const segments = 64, size = 256; // Real player density; synthetic transparent padding.
+  const segments = Renderer.segmentsForBudget('full'), size = 256; // Real player density; synthetic transparent padding.
   const full = new Uint16Array(segments * segments * 6);
   let at = 0;
   for (const [from, to] of [[0, segments >> 1], [segments >> 1, segments]]) {
@@ -35,7 +63,7 @@ assert(Renderer, 'renderer did not install');
   const visibleSet = new Set(visible);
   assert.deepStrictEqual(visible, original.filter(cell => visibleSet.has(cell)));
   assert.deepStrictEqual(cells(compact.indices).sort(), [...original].sort(), 'every original cell is retained once in storage');
-  const boundaryCell = original.find(cell => cell.startsWith('62,'));
+  const boundaryCell = original.find(cell => cell.startsWith(String(segments - 1) + ','));
   assert(visibleSet.has(boundaryCell), 'bilinear neighbor of faint boundary pixel must remain');
   for (const pixels of [null, new Uint8Array(rgba.length), new Uint8Array(rgba.length).fill(255)]) {
     const restored = Renderer.compactGarmentAlphaIndices(segments, full, size, size, pixels);
@@ -357,7 +385,7 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
   const prepare = new Function('handle', 'garment', 'LEG_SIDES', 'fitCuffs', source.slice(from, to));
   const install = new Function(source.slice(gpuFrom, gpuTo) + '; return installGpuSkin;')();
   const garment = rigs.garments.pants_basic, sides = ['left', 'right'];
-  for (const segments of [16, 32, 64]) {
+  for (const segments of [16, 18, 24, 32, 64]) {
     const stride = segments + 1, count = stride * stride;
     const sample = point => {
       const x = Math.min(segments - 1, Math.floor(point.x * segments)), y = Math.min(segments - 1, Math.floor(point.y * segments));

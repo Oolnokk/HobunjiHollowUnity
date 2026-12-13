@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261212pantsAlphaGrid';
+import { EnemyPreview } from './preview.js?v=20261212pantsPortraitBudget';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

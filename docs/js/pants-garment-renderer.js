@@ -16,10 +16,10 @@
   if (global.PantsGarmentRenderer) return;
 
   const HOOP_CORE = 0.03, HOOP_FADE = 0.07; // Distance (garment units) around an ankle spline that is fully rigid, and where that fades out.
-  const DEFAULT_SEGMENTS = 64; // Vertices per side of the garment grid: fine enough that weight transitions deform smoothly instead of faceting.
+  const DEFAULT_SEGMENTS = 24; // Standalone full-grid fallback: 576 triangles per leg, near the default player portrait's 616.
   const PANTS_REST_PLANE_Z = 0; // Garment rest art shares the portrait plane, rather than protruding through its front pixels.
-  const NPC_SEGMENTS = 32; // Fallback for meshBudget:'npc' when PNGPlaneAvatar.meshBudget is absent; its table is the one place to tune this.
-  const segmentsForBudget = mode => (mode === 'npc' ? (global.PNGPlaneAvatar?.meshBudget?.table?.npc?.pantsSegments || NPC_SEGMENTS) : DEFAULT_SEGMENTS);
+  const NPC_SEGMENTS = 18; // Standalone NPC-grid fallback: 324 triangles per leg, near the default NPC portrait's 320.
+  const segmentsForBudget = mode => global.PNGPlaneAvatar?.meshBudget?.resolve?.(mode)?.pantsSegments || (mode === 'npc' ? NPC_SEGMENTS : DEFAULT_SEGMENTS); // Shared budget owns both modes when loaded.
   const NPC_DEFAULT_PANTS_DYE = 'dye:CLOTH:brown'; // Same dye-reference format as the NPC overwear dye (appliedDyes.CLOTH).
   const PANTLESS_SPECIES = new Set(['omgurku', 'nohuknuk']); // Anatomies without ordinary humanoid pants geometry.
   const NO_DEFAULT_PANTS = new Set([...PANTLESS_SPECIES, 'kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Species that retain bare legs unless explicitly dressed.
@@ -870,7 +870,8 @@
     // Keep the authored character fit as the baseline; apply a separate width field to the torso, not the entire trousers.
     const feet = (footObjects || ['left_foot', 'right_foot'].map(foot => legHandle.group?.getObjectByName?.(foot))).filter(Boolean); // The procedural foot models.
     const footLift = footFrontLift(THREE, avatarGroup, feet);
-    const data = buildGarmentData(THREE, Core, avatarGroup, plane, garment, character, segmentsForBudget(meshBudget));
+    const segments = segmentsForBudget(meshBudget); // Resolve once for geometry construction and all later sampling.
+    const data = buildGarmentData(THREE, Core, avatarGroup, plane, garment, character, segments);
     if (!data) return null;
     const dims = portraitDimensions(avatarGroup, plane); // Loose character-sized envelope, independent of map position.
     const localPoseLimit = 8 * Math.max(dims.width, dims.height, 0.05); // Reject grossly invalid local samples, not normal animations.
@@ -881,7 +882,7 @@
       localPoseLimit, invalidPoseFrames: 0, invalidRestSamples: 0, invalidWaistSamples: 0, invalidCuffSamples: 0, // Existing mobile diagnostic snapshot exposes rejected inputs.
       name, garmentId, legHandle, model: avatarGroup, nodes, mesh: null, disposed: false, texture: null, material: null,
       portraitPriority: portraitPriorityFor(speciesId), // Intra-character color ordering, independent of authored fit and terrain X-ray.
-      segments: segmentsForBudget(meshBudget), geometry: data.geometry, basePositions: data.basePositions, weights: data.weights, bones2D: data.bones2D,
+      segments, geometry: data.geometry, basePositions: data.basePositions, weights: data.weights, bones2D: data.bones2D,
       beltCenter: data.beltCenter, beltEnds: data.beltEnds, beltFit: data.beltFit, torsoAlphaFit: torsoFit ? { source: torsoFit.source, row: torsoFit.row, width: torsoFit.width, authoredWidth: torsoFit.authoredWidth } : null, planeNormal: data.planeNormal, rings: data.rings, splineSpec: data.splines, debugLines: null, showSplines: !!debugSplines,
       legRollGain: Math.min(4, Math.max(1, Number(character.legRollGain) || 2)),
       openingWidthScale: 1, // Last applied X compensation; independent foot axes can change even without changing leg length.
@@ -1769,12 +1770,13 @@
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
     resolveCharacter,
     portraitPriorityFor, // Shared policy exposed for diagnostics and regression fixtures.
+    segmentsForBudget, // Shared runtime and standalone-tool density diagnostic.
     compactGarmentAlphaIndices, // Pure alpha-index regression entry.
     fitBeltToVisibleTorso, // Pure portrait-alpha fitting entry for the in-file mobile diagnostics and regression harness.
     portraitSourceCanvas, // Mobile and headless diagnostics for nested NPC canvas lookup.
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, alphaDrawTriangles: h.alphaDrawTriangles ?? null, fullGridTriangles: 2 * h.segments * h.segments, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation. Transparent garment cells are omitted from color and owner-foot stencil submissions.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, alphaDrawTriangles: h.alphaDrawTriangles ?? null, fullGridTriangles: 2 * h.segments * h.segments, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation. Pants use roughly two default portraits worth of triangles; transparent cells are omitted from color and owner-foot stencil submissions.' }),
   });
 })(window);
