@@ -11,7 +11,7 @@
   const urls = [
     new URL('../config/character-rig-scale-defaults.js?v=20261212maoaoExtremities1', base).href,
     ...(needsAgeAuthoring ? [
-      new URL('../config/romance-config.js?v=20261213familyAudit3', base).href, // Authoring stage defaults precede lineup registration.
+      new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
     ] : []),
     new URL('attachment-rig-latest-authored-snapshot-core.js?v=20261201bakedLimbs2', base).href,
