@@ -433,3 +433,42 @@ for (const species of ['mao-ao','tletingan','engh-sho','omgurku','unknown']) ass
   material.colorWrite=true;camera.layers.mask=8;mesh.onBeforeRender({}, {}, camera, null, material);assert.strictEqual(material.depthWrite,true,'private depth/outline layer unaffected');mesh.onAfterRender();
   camera.layers.mask=1;mesh.onBeforeRender({}, {}, camera, null, material);restore();assert.strictEqual(material.depthWrite,true,'explicit cleanup after interruption');
 }
+
+// Owner-local pants/foot stencil: production transaction on both direct-draw interfaces.
+{
+  const R=win.PantsGarmentRenderer;
+
+  const T={AlwaysStencilFunc:1,NotEqualStencilFunc:2,KeepStencilOp:3,ReplaceStencilOp:4,ZeroStencilOp:5,LessEqualDepth:6}; // Mock enums for production transaction.
+  const mat=()=>({map:{},visible:true,colorWrite:true,depthWrite:true,depthTest:true,depthFunc:9,stencilWrite:false,stencilWriteMask:255,stencilFunc:1,stencilRef:0,stencilFuncMask:255,stencilFail:3,stencilZFail:3,stencilZPass:3});
+  const scene={},source=mat(),footMat=mat(),foot={material:footMat}; // Independent foot and garment materials.
+  const pants={parent:scene,visible:true,layers:{mask:1},material:source,geometry:{},matrixWorld:{},modelViewMatrix:{multiplyMatrices(){}},normalMatrix:{getNormalMatrix(){}}};
+  const owner={ready:true,mesh:pants},camera={matrixWorldInverse:{}},draws=[];
+  const renderer={getRenderTarget:()=>({stencilBuffer:true}),drawObjectNow(mesh,m){draws.push({mesh,...m});return true;}};
+  const initialSource={...source},initialFoot={...footMat};
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  assert.equal(draws[0].mesh,pants);assert.equal(draws[0].map,source.map);
+  assert.equal(draws[0].colorWrite,false);assert.equal(draws[0].depthWrite,false);assert.equal(draws[0].depthTest,true);
+  assert.equal(draws[0].stencilWriteMask,2);assert.equal(footMat.stencilFunc,2);assert.equal(footMat.stencilFuncMask,2);
+  assert.equal(footMat.depthTest,true);assert.equal(footMat.depthWrite,true);assert.equal(footMat.stencilWriteMask,0);
+  assert.deepEqual(source,initialSource);R.finishFootOcclusion();
+  assert.equal(draws[1].stencilZPass,5);assert.equal(draws[1].depthTest,false);assert.deepEqual(footMat,initialFoot);assert.deepEqual(source,initialSource);
+  Object.assign(footMat,{stencilWrite:true,stencilWriteMask:1,stencilRef:1,stencilZPass:4});
+  const water={...footMat}; // Water bit-0 writes must survive.
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  assert.equal(footMat.stencilWriteMask,1);assert.equal(footMat.stencilRef,3);assert.equal(footMat.stencilZPass,4);
+  R.finishFootOcclusion();assert.deepEqual(footMat,water);
+  const outline=mat();outline.userData={hobunjiGeneratedShellOutline:true};scene.overrideMaterial=outline;
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,outline));R.finishFootOcclusion();delete scene.overrideMaterial;
+  owner.footOcclusionSuspended=true;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));owner.footOcclusionSuspended=false;
+  assert(!R.beginFootOcclusion(T,owner,{...renderer,getRenderTarget:()=>({stencilBuffer:false})},scene,camera,foot,footMat));
+  footMat.stencilFunc=2;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));footMat.stencilFunc=1;
+  pants.visible=false;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));pants.visible=true;
+  const failing={...renderer,drawObjectNow(){throw Error('draw interrupted');}};
+  assert(!R.beginFootOcclusion(T,owner,failing,scene,camera,foot,footMat));assert.deepEqual(source,initialSource);assert.deepEqual(footMat,water);
+  assert.equal(owner.footOcclusion.maskedDraws,3);assert.equal(owner.footOcclusion.releases,3);
+  const glDraws=[];const gl={getRenderTarget:renderer.getRenderTarget,state:{buffers:{stencil:{}}},renderBufferDirect(c,s,g,m,o){glDraws.push({mesh:o,...m});}};
+  assert(R.beginFootOcclusion(T,owner,gl,scene,camera,foot,footMat));R.finishFootOcclusion();
+  assert.equal(glDraws.length,2);assert.equal(glDraws[0].mesh,pants);assert.deepEqual(footMat,water);
+
+  console.log('Owner-local pants/foot stencil: PASS');
+}

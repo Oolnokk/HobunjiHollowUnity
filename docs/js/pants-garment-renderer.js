@@ -45,6 +45,74 @@
   // let the later owner face win over a geometrically nearer paired sprite.
   // Scope the same state to the pants' native color draw, so all tools use
   // it without needing the gameplay compositor or an extra render pass.
+  // Borrow the retired floor-reset bit for one owner's foot draw only.
+  // Bit 0 remains water tint; bits 2–7 remain shared owner/ruin masks.
+  const PANTS_FOOT_BIT = 0x02;
+  const footStencilKeys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
+  const pantsStampKeys = ['colorWrite','depthWrite','depthTest','depthFunc',...footStencilKeys];
+  let pendingFootOcclusion = null; // Synchronous direct-draw cleanup, never a scene-wide mask.
+  function finishFootOcclusion() { pendingFootOcclusion?.(); }
+  function beginFootOcclusion(THREE, handle, renderer, scene, camera, foot, drawMaterial) {
+    finishFootOcclusion();
+    if (!handle?.ready || handle.disposed || handle.footOcclusionSuspended || !drawMaterial) return false;
+    const pants = handle.mesh, source = pants?.material; // Live skinned sprite, including its alpha and overlay mask.
+    if (!source?.map || source === drawMaterial || source.visible === false || !pants.parent || !(pants.layers.mask & 1)) return false;
+    let node = pants; // Reject hidden or detached clothing.
+    while (node && node !== scene) { if (node.visible === false) return false; node = node.parent; }
+    if (node !== scene) return false;
+    const override = scene.overrideMaterial; // Only the actual foot or its generated outline may borrow the mask.
+    if (override && (drawMaterial !== override || !(override.userData?.hobunjiGeneratedShellOutline || override.userData?.hobunjiScreenOutlineMask))) return false;
+    if (!override && drawMaterial !== foot.material && !foot.material?.includes?.(drawMaterial)) return false;
+    const stats = handle.footOcclusion ||= {maskedDraws:0,releases:0,fallbacks:0,failures:0,lastMode:'none'};
+    const fallback = mode => { stats.fallbacks++; stats.lastMode=mode; return false; };
+    const gpu = typeof renderer.drawObjectNow === 'function'; // Existing WebGPU direct-draw bridge.
+    const target = renderer.getRenderTarget?.(); // Inspect the active framebuffer.
+    if (target ? !target.stencilBuffer : gpu ? renderer.stencil === false : !renderer.getContext?.()?.getContextAttributes?.()?.stencil) return fallback('no-stencil');
+    if (!gpu && (!renderer.renderBufferDirect || !renderer.state?.buffers?.stencil)) return fallback('no-direct-draw');
+    if (drawMaterial.stencilWrite && drawMaterial.stencilFunc !== THREE.AlwaysStencilFunc) return fallback('other-stencil-test');
+    const saved = Object.fromEntries(footStencilKeys.map(key => [key, drawMaterial[key]])); // Preserve water replay's writes.
+    const stamp = release => {
+      const prior = Object.fromEntries(pantsStampKeys.map(key => [key, source[key]])); // Restore garment flags even on failure.
+      try {
+        Object.assign(source,{colorWrite:false,depthWrite:false,depthTest:!release,depthFunc:THREE.LessEqualDepth,
+          stencilWrite:true,stencilWriteMask:PANTS_FOOT_BIT,stencilFunc:THREE.AlwaysStencilFunc,
+          stencilRef:PANTS_FOOT_BIT,stencilFuncMask:PANTS_FOOT_BIT,stencilFail:THREE.KeepStencilOp,
+          stencilZFail:THREE.KeepStencilOp,stencilZPass:release?THREE.ZeroStencilOp:THREE.ReplaceStencilOp});
+        if (gpu) return renderer.drawObjectNow(pants,source,scene,camera) !== false;
+        pants.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,pants.matrixWorld);
+        pants.normalMatrix.getNormalMatrix(pants.modelViewMatrix);
+        renderer.renderBufferDirect(camera,scene,pants.geometry,source,pants,null);
+        return true;
+      } finally { Object.assign(source,prior); }
+    };
+    const clearFailedMask = () => {
+      // Recover only the borrowed bit after an exceptional WebGL draw.
+      if (gpu) return;
+      const buffer=renderer.state?.buffers?.stencil;
+      if (!buffer) return;
+      try { buffer.setMask(PANTS_FOOT_BIT); buffer.setClear(0); renderer.clear(false,false,true); }
+      finally { buffer.setMask(0xff); buffer.setTest(false); }
+    };
+    pendingFootOcclusion = () => {
+      pendingFootOcclusion = null;
+      Object.assign(drawMaterial,saved);
+      try {
+        if (!stamp(true)) throw Error('pants stencil release unavailable');
+        stats.releases++;
+      } catch (_) { stats.failures++; stats.lastMode='release-failed'; try { clearFailedMask(); } catch (_) {} }
+    };
+    try {
+      if (!stamp(false)) { finishFootOcclusion(); return fallback('direct-draw-unavailable'); }
+      Object.assign(drawMaterial,{stencilWrite:true,stencilWriteMask:saved.stencilWrite?(saved.stencilWriteMask & ~PANTS_FOOT_BIT):0,
+        stencilFunc:THREE.NotEqualStencilFunc,stencilRef:(saved.stencilWrite?saved.stencilRef & ~PANTS_FOOT_BIT:0)|PANTS_FOOT_BIT,
+        stencilFuncMask:PANTS_FOOT_BIT,stencilFail:THREE.KeepStencilOp,
+        stencilZFail:saved.stencilWrite?saved.stencilZFail:THREE.KeepStencilOp,
+        stencilZPass:saved.stencilWrite?saved.stencilZPass:THREE.KeepStencilOp});
+      stats.maskedDraws++; stats.lastMode='owner-mask';
+      return true;
+    } catch (_) { stats.failures++; finishFootOcclusion(); return fallback('mask-failed'); }
+  }
+
   function installPortraitPriorityColor(mesh) {
     const before = mesh.onBeforeRender, after = mesh.onAfterRender;
     let pending = null; // The exact drawn material and its original flag (wardrobe/material replacement safe).
@@ -805,6 +873,7 @@
       let bias=handle.depthBiasBase||0; // Restores normal pants coverage automatically when animation scopes release.
       for(const value of depthBiasLimits.values())bias=Math.min(bias,value);
       appliedFootDepthBias=bias;
+      handle.footOcclusionSuspended=depthBiasLimits.size>0 && bias===0; // Honor exact-contact animation scopes.
       handle.maskUniforms.uPantsDepthBias.value=bias;
       legHandle.setFootDepthPush?.(bias); // Do not move the garment or the physical foot placement.
     };
@@ -816,7 +885,7 @@
       applyFootDepthBias();
       return true;
     };
-    handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()]}); // Diagnostic snapshot on mobile.
+    handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()],footOcclusion:handle.footOcclusion||null}); // Diagnostic snapshot on mobile.
     const createMesh = canvas => {
       const surface = global.HobunjiSpritePngSurface;
       const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
@@ -881,6 +950,7 @@
       handle.texture = texture;
       handle.material = material;
       handle.ready = true;
+      legHandle.setPantsFootOcclusion?.(handle); // Bind the ready garment to its own rig.
       return true;
     };
 
@@ -1310,6 +1380,7 @@
     handle.dispose = () => {
       if (handle.disposed) return;
       handle.disposed = true;
+      legHandle.setPantsFootOcclusion?.(null,handle); // Old garments cannot unbind replacements.
       handle.restorePriorityColor?.();
       handles.delete(handle);
       if (legHandle.pants === handle) { legHandle.pants = null; legHandle.setFootDepthPush?.(0); } // Removing the garment also removes its render-only foot displacement.
@@ -1606,6 +1677,7 @@
   }
 
   global.PantsGarmentRenderer = Object.freeze({
+    beginFootOcclusion, finishFootOcclusion,
     attach,
     attachToLegs,
     syncPresentation,
