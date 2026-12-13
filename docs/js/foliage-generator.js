@@ -1983,7 +1983,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
 
   // Converts a placed tree instance's cached local-space climb-branch
   // endpoints (see buildConiferTreeGroup's climbBranchLocal block) into
-  // world space, using the instance's own position/rotation.y/uniform scale
+  // world space, using the instance's own position/quaternion/uniform scale
   // — the only transforms buildTreeInstance/its caller ever apply. Called by
   // game.js once a shadewood instance has been positioned, to register the
   // branch (if this instance has one) with ClimbSystem. Returns null when
@@ -1991,14 +1991,13 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   function getClimbBranchWorld(inst) {
     const local = inst.userData?.climbBranchLocal;
     if (!local) return null;
-    const yaw = inst.rotation.y, scale = inst.scale.x;
-    const cos = Math.cos(yaw), sin = Math.sin(yaw);
-    const toWorld = (p) => ({
-      x: inst.position.x + (p.x * cos + p.z * sin) * scale,
-      y: inst.position.y + p.y * scale,
-      z: inst.position.z + (-p.x * sin + p.z * cos) * scale,
-    });
-    return { a: toWorld(local.a), b: toWorld(local.b), radius: local.radius * scale };
+    // Use the same quaternion as the rendered tree. Copying a yaw quaternion
+    // onto a baked Group can produce an equivalent Euler with x/z = PI and
+    // a different y; reading only rotation.y then points the perch elsewhere.
+    // Registration happens before parenting to the identity zone scene.
+    const toWorld = p => new T.Vector3(p.x, p.y, p.z)
+      .multiply(inst.scale).applyQuaternion(inst.quaternion).add(inst.position);
+    return { a: toWorld(local.a), b: toWorld(local.b), radius: local.radius * inst.scale.x };
   }
 
 
