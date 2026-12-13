@@ -135,6 +135,20 @@ async function testCombatDeathMark() {
   render.call({}, {}, camera);
   assert.strictEqual(quaternionReads, 2, 'a new synchronous frame must recompute billboard transforms exactly once');
 
+  // Verify the real resource wrapper, not a copy of its arithmetic.
+  const hit = (options) => windowObject.ResourceSystem.applyDamage(entity, 10, options); // Used by setup and payoff assertions.
+  assert.strictEqual(hit({ heavy: true, deathMarkSetupReplay: true }), 10, 'Hyped combo echo cannot cash out its first mark');
+  assert.strictEqual(entity._deathMarkStacks, 1);
+  assert.strictEqual(hit({ heavy: true, appliesDeathMark: true }), 10);
+  assert.strictEqual(entity._deathMarkStacks, 2);
+  assert.strictEqual(hit({ heavy: true }), 22, 'two marks empower the offensive heavy hit');
+  assert.strictEqual(entity._deathMarkStacks, 0);
+  assert.strictEqual(hit({ heavy: true, appliesDeathMark: true }), 10, 'new combo finishers do not inherit a held-attack multiplier');
+  assert.strictEqual(entity._deathMarkStacks, 1);
+  assert.strictEqual(hit({ heavy: true, deathMarkSetupReplay: true }), 10);
+  assert.strictEqual(entity._deathMarkStacks, 1);
+  assert.strictEqual(hit({ heavy: true }), 16, 'the next held hit can consume the newly earned mark');
+  assert.strictEqual(entity._deathMarkStacks, 0);
   console.log('combat-death-mark frame-dedup guard passed');
 }
 

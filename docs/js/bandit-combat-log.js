@@ -128,7 +128,8 @@ Companion-only fields (kind=COMPANION -- the player's own active whistle/stable 
     // Mid-combo continuation (comboIdx > 0) skips this gate -- see
     // updateBanditCombatAI's continuingCombo comment -- so it's only ever
     // the real block for an opening attack.
-    if (c._banditComboIndex === 0 && c.stamina < def.attackStaminaCost) return `in range but stamina=${Math.round(c.stamina)} < attackStaminaCost=${def.attackStaminaCost}, waiting to regen`;
+    const comboCost = def.attackStaminaCost * (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5); // Report the actual combo-opening budget rather than the unchanged special cost.
+    if (c._banditComboIndex === 0 && c.stamina < comboCost) return `in range but stamina=${Math.round(c.stamina)} < comboCost=${comboCost}, waiting to regen`;
     return `in range and off cooldown, about to pick an ability (chargedBreaker opener chance, then a favorable-condition Quick Attack, else the next Combo step); distPlayer=${distP}px`;
   }
 

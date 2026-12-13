@@ -82,8 +82,8 @@ roll = 0; // Below ABSTRACT_HIT_CHANCE -> hit.
 staging.update(e, 0.016, f, 60, 0, api);
 assert.equal(calls.swings, 1, 'no swing is staged for a fight nobody can see');
 assert.equal(calls.damage.length, 1, 'the abstract exchange still deals damage');
-assert.equal(f.health, 43);
-assert.equal(e.stamina, 30, 'and spends the same stamina as a swing');
+assert.equal(f.health, 46);
+assert.equal(e.stamina, 35, 'and spends the same stamina as a swing');
 assert.equal(e.attackCooldownT, 1.1, 'and keeps the normal attack cadence');
 roll = 0.99;
 e.attackCooldownT = 0;

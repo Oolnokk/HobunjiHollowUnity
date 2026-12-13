@@ -1395,7 +1395,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       BANDIT_COMBO_CHAIN_GAP_S:.1,BANDIT_LUNGE_HALT_MARGIN:.68,
     };
     try {
-      context.Combat.comboData={swingCombo:[
+      context.Combat.comboData={NPC_COST_MUL:0.5,swingCombo:[
         {name:'First swing',damageMul:2,rangeMul:2,halfConeDeg:55,knockbackMul:1,windupS:.2,strikeS:.1,lungeMul:1,anim:'thrust',dirSign:1},
         {name:'Second swing',damageMul:1,rangeMul:1,halfConeDeg:45,knockbackMul:1,windupS:.2,strikeS:.1,lungeMul:1,anim:'thrust',dirSign:1},
       ]};
@@ -1416,10 +1416,10 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       secondStage.onStrike(secondStage);secondStage.onComplete(secondStage);
       assert.equal(liveNpcHits.length,2,'real NPC melee damage authority dispatches exactly two independently tested strikes');
       assert.equal(liveNpcHits[0].damage,40);
-      assert(Math.abs(liveNpcHits[1].damage-6.4)<.00001,'real NPC second hit preserves the first hit’s true damage and scales 2% per Hyped point');
-      assert(Math.abs(liveNpcHits[1].knockback/liveNpcHits[0].knockback-.16)<.00001);
+      assert(Math.abs(liveNpcHits[1].damage-3.2)<.00001,'real NPC second hit scales 2% per Hyped point actually spent (4 of 8 available after combo cost reduction)');
+      assert(Math.abs(liveNpcHits[1].knockback/liveNpcHits[0].knockback-.08)<.00001);
       assert.equal(liveLunges.length,2,'the second real NPC combo stage launches its own swept lunge');
-      assert(Math.abs(liveLunges[1].distance/liveLunges[0].distance-.16)<.00001);
+      assert(Math.abs(liveLunges[1].distance/liveLunges[0].distance-.08)<.00001);
       assert.equal(npcCombatant._banditComboLandCount,1,'two Hyped hits count as one combo step for NPC chain timing');
       assert.equal(npcCombatant._banditAction,null,'completed NPC echo clears the combat owner');
     } finally {

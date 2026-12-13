@@ -16,6 +16,7 @@
   // A deliberately forgiving 1.8s window: tap again within this long and the
   // combo advances to its next step; wait longer and it resets to step 1.
   let COMBO_RESET_S = 1.8;
+  let NPC_COST_MUL = 0.5; // Humanoid AI uses its own flat per-attack cost; only combo swings receive this multiplier.
 
   // The combo's hit cone (scaled off the shared 'cut' ability's rangePx —
   // see baseAbil below) read as oversized in practice; shrink it here
@@ -82,15 +83,15 @@
   // the big shove for Cleave, means the combo has something left to hit by
   // the time the finisher's own knockbackMul (2.4) fires.
   const SWING_STEPS = [
-    { name: 'Forehand Swing', damageMul: 1.0, halfConeDeg: 26, rangeMul: 1.0,  knockbackMul: 0.45, staminaCost: 16, windupS: 0.345,  strikeS: 0.07,  anim: 'sweep', dirSign: 1,  pose: SWEEP_POSE, holdS: 0.43, dmgTag: 'blunt', lungeMul: 2.0 },
-    { name: 'Backhand Swing', damageMul: 1.25, halfConeDeg: 30, rangeMul: 1.05, knockbackMul: 0.55, staminaCost: 19, windupS: 0.345,  strikeS: 0.07,  anim: 'sweep', dirSign: -1, pose: SWEEP_POSE, holdS: 0.43, dmgTag: 'blunt', lungeMul: 1.0 },
+    { name: 'Forehand Swing', damageMul: 0.6, halfConeDeg: 26, rangeMul: 1.0,  knockbackMul: 0.45, staminaCost: 8, windupS: 0.276,  strikeS: 0.056,  anim: 'sweep', dirSign: 1,  pose: SWEEP_POSE, holdS: 0.344, dmgTag: 'blunt', lungeMul: 2.0 },
+    { name: 'Backhand Swing', damageMul: 0.75, halfConeDeg: 30, rangeMul: 1.05, knockbackMul: 0.55, staminaCost: 9.5, windupS: 0.276,  strikeS: 0.056,  anim: 'sweep', dirSign: -1, pose: SWEEP_POSE, holdS: 0.344, dmgTag: 'blunt', lungeMul: 1.0 },
     // Cleave is the combo's 3rd step and its `heavy` flag — see the `heavy`
     // handling in onTap below — barely outdamages Backhand Swing on its own
     // (1.35 vs 1.25); its real payoff is the Death Mark it leaves on
     // whatever it hits (see combat-death-mark.js), not its own base damage.
     // Keeps an extra x1.5 knockback bump (2.4) on top of the shared
     // knockback baseline, same as charged breaker/riposte/flurry.
-    { name: 'Cleave',         damageMul: 1.35, halfConeDeg: 42, rangeMul: 1.15, knockbackMul: 2.4,  staminaCost: 28, windupS: 0.5175, strikeS: 0.105, returnS: 0.30, anim: 'sweep', dirSign: 1, power: 1.3, pose: SWEEP_POSE, holdS: 0.41375, dmgTag: 'blunt', heavy: true, lungeMul: 1.0 },
+    { name: 'Cleave',         damageMul: 0.81, halfConeDeg: 42, rangeMul: 1.15, knockbackMul: 2.4,  staminaCost: 14, windupS: 0.414, strikeS: 0.084, returnS: 0.24, anim: 'sweep', dirSign: 1, power: 1.3, pose: SWEEP_POSE, holdS: 0.331, dmgTag: 'blunt', heavy: true, lungeMul: 1.0 },
   ];
 
   // Every poke plays the editor's pickshovel_swing template (comboStepPose
@@ -102,14 +103,14 @@
   // opener, so the follow-ups bias toward forgiving the combo continuing
   // over staying razor-precise.
   const POKE_STEPS = [
-    { name: 'Short Thrust', damageMul: 0.95, halfConeDeg: 9,  rangeMul: 1.15, knockbackMul: 0.4, staminaCost: 13,  windupS: 0.18, strikeS: 0.09, anim: 'thrust', dirSign: 1, holdS: 0.47, dmgTag: 'sharp', lungeMul: 2.0 },
-    { name: 'Step Thrust',  damageMul: 1.15, halfConeDeg: 12, rangeMul: 1.35, knockbackMul: 0.5, staminaCost: 16, windupS: 0.24, strikeS: 0.10, anim: 'thrust', dirSign: 1, holdS: 0.46, dmgTag: 'sharp', lungeMul: 1.0 },
+    { name: 'Short Thrust', damageMul: 0.57, halfConeDeg: 9,  rangeMul: 1.15, knockbackMul: 0.4, staminaCost: 6.5,  windupS: 0.144, strikeS: 0.072, anim: 'thrust', dirSign: 1, holdS: 0.376, dmgTag: 'sharp', lungeMul: 2.0 },
+    { name: 'Step Thrust',  damageMul: 0.69, halfConeDeg: 12, rangeMul: 1.35, knockbackMul: 0.5, staminaCost: 8, windupS: 0.192, strikeS: 0.08, anim: 'thrust', dirSign: 1, holdS: 0.368, dmgTag: 'sharp', lungeMul: 1.0 },
     // Long Lunge is the poke combo's 3rd step and its `heavy` flag — barely
     // outdamages Step Thrust on its own (1.25 vs 1.15); its real payoff is
     // the Death Mark it leaves on whatever it hits, the same way Cleave's
     // does (see combat-death-mark.js). Same extra x1.5 knockback bump as
     // Cleave.
-    { name: 'Long Lunge',   damageMul: 1.25, halfConeDeg: 13, rangeMul: 1.65, knockbackMul: 2.85, staminaCost: 25, windupS: 0.405, strikeS: 0.12, returnS: 0.35, anim: 'thrust', dirSign: 1, power: 1.35, holdS: 0.4325, dmgTag: 'sharp', heavy: true, lungeMul: 1.0 },
+    { name: 'Long Lunge',   damageMul: 0.75, halfConeDeg: 13, rangeMul: 1.65, knockbackMul: 2.85, staminaCost: 12.5, windupS: 0.324, strikeS: 0.096, returnS: 0.28, anim: 'thrust', dirSign: 1, power: 1.35, holdS: 0.346, dmgTag: 'sharp', heavy: true, lungeMul: 1.0 },
   ];
 
   function now() { return (window.SimClock ? window.SimClock.now() : performance.now()) / 1000; } // Shared sim clock (js/sim-clock.js).
@@ -405,7 +406,7 @@
   // stores, not the raw step-array constant names, so a lookup by loadout
   // value works directly.
   window.Combat.comboStepPose = comboStepPose;
-  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S };
+  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL };
 
   // Applies docs/config/combat/attack-values.json's `combo` section (called
   // by combat-config-loader.js once it's fetched, after this module has
@@ -424,8 +425,10 @@
     if (cfg.RANGE_SCALE != null) RANGE_SCALE = cfg.RANGE_SCALE;
     if (cfg.LUNGE_SCALE != null) LUNGE_SCALE = cfg.LUNGE_SCALE;
     if (cfg.COMBO_RESET_S != null) COMBO_RESET_S = cfg.COMBO_RESET_S;
+    if (Number.isFinite(cfg.NPC_COST_MUL) && cfg.NPC_COST_MUL >= 0) NPC_COST_MUL = cfg.NPC_COST_MUL;
     window.Combat.comboData.RANGE_SCALE = RANGE_SCALE;
     window.Combat.comboData.LUNGE_SCALE = LUNGE_SCALE;
     window.Combat.comboData.COMBO_RESET_S = COMBO_RESET_S;
+    window.Combat.comboData.NPC_COST_MUL = NPC_COST_MUL;
   };
 })();
