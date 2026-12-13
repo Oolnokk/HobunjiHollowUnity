@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const gear={},player={x:0,y:0,angle:0,health:100},fall=[],impacts=[];
-let area='farm',key='pole',ready=true,stopped=0,canPlace=true;
+let area='farm',key='pole',ready=true,stopped=0,canPlace=true,pendingAttack=false; // Shared input reservation used by tactic activation.
 const defs={pole:{shapeKey:'fishingspear'},axe:{shapeKey:'hatchet'},ordinary:{shapeKey:'workhammer'},torch:{shapeKey:'hachutuTorchStaff'},dagger:{shapeKey:'dagger',slots:['weapon','ranged']}};
 const learned=new Set();
 const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},HobunjiHandToolGrips:{isDualWieldWeapon:k=>k==='dagger'},PlayerJump:{
@@ -15,7 +15,7 @@ const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},Hobu
 }};
 vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window});
 const B=window.BattleTactics;
-B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,getVaultHeight:()=>2,getGroundY:()=>0,canPlaceTrap:()=>canPlace,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,canStartTactic:()=>!pendingAttack,getVaultHeight:()=>2,getGroundY:()=>0,canPlaceTrap:()=>canPlace,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
 assert.equal(B.eligibility('vault','pole'),true);
 assert.equal(B.eligibility('vault','torch'),true);
 assert.equal(B.eligibility('vault','mixed'),true);
@@ -31,7 +31,7 @@ assert.equal(B.eligibility('quickThrow','pole'),false);
 assert.equal(B.assign('hook'),false,'Hook starts locked');
 assert.equal(B.assign('vault'),true);
 key='ordinary';assert.equal(B.activateSelected(),false);
-key='pole';assert.equal(B.activateSelected(),true);
+key='pole';pendingAttack=true;assert.equal(B.activateSelected(),false,'a held or buffered attack keeps ownership');pendingAttack=false;assert.equal(B.activateSelected(),true);
 assert.equal(B.activateSelected(),false,'vault cannot restart in the same flight');
 const flight=player._freeJump;
 flight.vy=-.1;
@@ -75,6 +75,20 @@ B.vaultLanding(player,0);B.tick(.01,area);assert.equal(fall.length,3);
 B.finishComboVault(player,missedComboVault);B.finishComboVault(player,missedComboVault);B.tick(.01,area);
 assert.equal(fall.length,4,'a wholly missed maneuver punishes exactly once');
 assert.equal(fall.at(-1).actor,player);
+// A sideways circular attack cannot be turned into a dive by pointing the camera down.
+assert.equal(B.activateSelected(),true);B.noteVaultHeight(player,2);
+const circleStage={data:{horizontalOnly:true}};B.attackStarted(player,circleStage,-.8);B.noteHit(player,victim,{});B.attackFinished(player,circleStage);
+assert.equal(B.vaultLanding(player,0),false);player._freeJump=null;B.tick(.01,area);assert.equal(fall.length,4);
+// Only the paid stage (or its own echo) can transfer a dive; unrelated hits cannot steal it.
+let currentStrike=null;window.Combat={currentStagedStrike:()=>currentStrike};
+assert.equal(B.activateSelected(),true);B.noteVaultHeight(player,2);
+const diveToken=B.beginComboVault(player);B.takeVaultForLunge(player,-.7);
+const diveStage={data:{vaultComboCommitment:diveToken}};B.attackStarted(player,diveStage,-.7);
+B.noteHit(player,victim,{});currentStrike={data:{vaultComboCommitment:{}}};B.noteHit(player,victim,{});
+assert.equal(B.debugSnapshot().vault.hit,null,'no stage and foreign stage cannot claim the dive');
+B.attackFinished(player,diveStage);B.vaultLanding(player,0);
+currentStrike={data:{vaultComboCommitment:diveToken,feyHypedReplay:true}};B.noteHit(player,victim,{feyHypedReplay:true});B.attackFinished(player,currentStrike);B.finishComboVault(player,diveToken);B.tick(.01,area);
+assert.equal(fall.length,5);assert.equal(fall.at(-1).actor,victim);delete window.Combat;
 assert.equal(B.assign('beastTrap'),true);key='ordinary';
 assert.equal(B.activateSelected(),true);
 player.x=64;assert.equal(B.activateSelected(),true);
@@ -167,8 +181,8 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
 
 
 const captive={id:'captive',x:64,y:0,areaId:area,health:100,isBandit:true,enemyClass:'bandit',banditRank:'grunt'};
-const released=[],lunges=[],flights=[],landings=[];let head={x:1.2,y:.8,z:.2},obstacle=null,dev=false,strike=null,cancelThrow=null;
-B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>true,isDevMode:()=>dev,hookEquipmentActive:()=>true,creatureSize:c=>c.size,startHookLunge:(d,t)=>{lunges.push([d,t]);player.lunging=true;return true;},findHookTarget:(_reach,eligible)=>eligible(captive)?captive:null,captureHookTarget:()=>true,releaseHookTarget:(...args)=>released.push(args),getHookHead:()=>head,safeHookGround:()=>true,presentHookTarget:()=>true,getGroundY:()=>0,
+const released=[],lunges=[],flights=[],landings=[];let head={x:1.2,y:.8,z:.2},obstacle=null,dev=false,strike=null,cancelThrow=null,hookAim=null; // Committed capture bearing.
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>true,isDevMode:()=>dev,hookEquipmentActive:()=>true,creatureSize:c=>c.size,startHookLunge:(d,t)=>{lunges.push([d,t]);player.lunging=true;player.lungeDirX=1;player.lungeDirY=0;return true;},findHookTarget:(_reach,eligible,aim)=>{hookAim=aim;return eligible(captive)?captive:null;},captureHookTarget:()=>true,releaseHookTarget:(...args)=>released.push(args),getHookHead:()=>head,safeHookGround:()=>true,presentHookTarget:()=>true,getGroundY:()=>0,
   startHookThrowAction:(_key,onStrike,onCancel)=>{strike=onStrike;cancelThrow=onCancel;return {cancel:onCancel};},
   beginHookFlight:s=>{flights.push(s);return true;},presentHookFlight:()=>true,sweepHookFlight:()=>obstacle,finishHookFlight:(...args)=>landings.push(args)});
 assert.equal(B.weakHookTarget(captive),true);
@@ -183,7 +197,8 @@ assert.equal(B.activateSelected(),false);
 assert.equal(lunges.length,0);assert.equal(B.hasHook(),false);
 dev=true;assert.equal(B.assign('hook'),false,'developer mode does not bypass the permanent unlock');
 dev=false;learned.add('hook');assert.equal(B.assign('hook'),true,'learned Hook can be equipped normally');
-assert.equal(B.activateSelected(),true);assert.equal(lunges.length,1);player.lunging=false;B.tick(.24,area);
+assert.equal(B.activateSelected(),true);assert.equal(lunges.length,1);assert.equal(B.ownsAttackWindup(),true);player.lungeDirX=0;player.lungeDirY=1;player.lunging=false;B.tick(.24,area);
+assert.equal(hookAim.x,1);assert.equal(hookAim.z,0,'capture retains committed bearing when camera changes');assert.equal(B.ownsAttackWindup(),false);
 assert.equal(B.hookOwnsAttacks(),true);assert.equal(B.hookOwnsMovement(captive),true);
 assert.equal(B.activateSelected(),false,'Q cannot drop captive');
 assert.equal(B.startHookThrow(),true);assert.equal(B.startHookThrow(),false);
@@ -206,7 +221,7 @@ console.log('Hook learned capture, exclusive throw, strike-head release, deficit
 const quickThrows=[];let accepted=false,visualRefresh=0,throwReady=true;
 B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>throwReady,launchQuickThrow:k=>{quickThrows.push(k);assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowGesture().t,1);return accepted;},refreshQuickThrowVisual:()=>{visualRefresh++;}});
 key='dagger';assert.equal(B.assign('quickThrow'),true);
-assert.equal(B.activateSelected(),true);assert.equal(B.activateSelected(),false,'no duplicate windups');
+assert.equal(B.activateSelected(),true);assert.equal(B.ownsAttackWindup(),true);assert.equal(B.activateSelected(),false,'no duplicate windups');
 assert.equal(B.meleeDamageMultiplier(player),1);assert.equal(B.quickThrowOffhandMissing(),false);
 B.tick(.11,area);assert.equal(B.quickThrowGesture().from,'neutral');assert.equal(B.quickThrowGesture().t,.5);assert.equal(quickThrows.length,0);
 B.tick(.21,area);assert.equal(quickThrows.length,1);assert.equal(B.meleeDamageMultiplier(player),1,'failed launch does not penalize melee');
@@ -214,7 +229,7 @@ assert.equal(B.quickThrowOffhandMissing(),false);
 accepted=true;assert.equal(B.activateSelected(),true);B.tick(.22,area);
 assert.equal(B.quickThrowGesture().from,'windup');assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowOffhandMissing(),false);
 B.tick(.10,area);
-assert.equal(B.quickThrowOffhandMissing(),true);assert.equal(B.meleeDamageMultiplier(player),.5);
+assert.equal(B.quickThrowOffhandMissing(),true);assert.equal(B.ownsAttackWindup(),false);assert.equal(B.meleeDamageMultiplier(player),.5);
 assert.equal(B.quickThrowGesture().from,'strike');
 assert.equal(B.meleeDamageMultiplier({}),1);assert.equal(B.activateSelected(),false,'cannot throw a missing offhand');
 B.tick(.2,area);assert.equal(B.quickThrowGesture(),null,'no pose work during ordinary recovery');
@@ -296,6 +311,17 @@ assert.doesNotMatch(hookAdapter,/HobunjiRangedWeaponArchetypes/);
 assert.match(hookAdapter,/strikeFrac:impactAtS\/duration/);
 assert.match(hookAdapter,/windupS:impactAtS,strikeS:0/);
 assert.match(hookAdapter,/lungePx:0/);
+// Execute the native Hook release adapter; stamina precedes prepare, and Living Gust changes the actual throw budget.
+{
+  const order=[],actor={health:100},context={damage:10,knockbackPxS:100,modifiers:{damage:1,knockback:1,affliction:1},afflictionBonuses:{bleedingHealth:2}};
+  let staged=null,release=null;
+  const fakeWindow={Combat:{loadout:{getSlot:()=> 'swingCombo'},comboData:{swingCombo:[{pose:{},windupS:.2,strikeS:.1,returnS:.2}]},playerAttackSpeed:(_base,tempo)=>tempo,beginStagedAction:opts=>{staged=opts;return opts;},deps:{triggerWeaponSwingVisual(){}}},ResourceSystem:{spendStamina(){order.push('pay');}},FeyHypedAttacks:{speedMultiplierForNextAction(){order.push('tempo');return 2;},clearCredit(){order.push('clear');}},CombatAttackEvents:{prepare(){order.push('prepare');return context;}},EnchantmentSystem:{beginLivingGustImpact(ctx){order.push('gust');ctx.modifiers.damage=3;ctx.modifiers.knockback=3;ctx.modifiers.affliction=3;},finishLivingGustImpact(){order.push('finish');}}};
+  const start=new Function('window','player','weaponAbility','TILE','KNOCKBACK_DUR_S','currentPlayerMeleeAimDirection',hookAdapter+'\nreturn startHookThrowAction;')(fakeWindow,actor,()=>({damage:10,knockbackPxS:100}),64,.2,()=>({x:1,z:0}));
+  start('axe',stats=>{release=stats;return true;},()=>{});
+  assert.deepEqual(order,['pay','tempo','clear','prepare']);assert.ok(Math.abs(staged.windupS-.15)<1e-9);
+  staged.onStrike();assert.equal(release.distance,64+300*.2+30*64/10);assert.equal(release.afflictionMultiplier,3);assert.deepEqual(order,['pay','tempo','clear','prepare','gust']);assert.equal(release.attackContext,context,'self-knockdown waits for head-transform handoff');
+}
+
 // The actual shared furniture texture factory must separate legacy and sRGB
 // cache entries and preserve the RGB fill even when the PNG loads asynchronously.
 {

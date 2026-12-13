@@ -34073,15 +34073,22 @@
         const ctx=window.CombatAttackEvents?.prepare?.({attacker:player,weaponKey:key,abilityId:combo,
           damage:base.damage*(1+(effects.stats.damageMul||0)),knockbackPxS:base.knockbackPxS*(1+(effects.stats.knockbackMul||0)),
           afflictionBonuses:effects.afflictions,lungePx:0})||{};
-        const raw=Math.max(0,(ctx.damage??base.damage)*(ctx.modifiers?.damage??1)*(window.SkillSystem?.attackMultiplier?.()||1)*(window.AlchemySystem?.getOutgoingDamageMultiplier?.()||1)*(window.PerkSystem?.combatDamageMultiplier?.({abilityId:combo})||1)*(window.ResourceSystem?.timedDebuffModifier?.(player,'outgoingDamage')??1));
-        const kb=Math.max(0,(ctx.knockbackPxS??base.knockbackPxS)*(ctx.modifiers?.knockback??1));
-        const distance=Math.min(TILE*24,TILE+kb*KNOCKBACK_DUR_S+raw*TILE/10); // Provisional conversion: one extra tile per 10 raw damage, bounded for collision work.
+        const throwDistance=()=>{ // Resolve strike-time Living Gust modifiers before computing the single throw budget.
+          const raw=Math.max(0,(ctx.damage??base.damage)*(ctx.modifiers?.damage??1)*(window.SkillSystem?.attackMultiplier?.()||1)*(window.AlchemySystem?.getOutgoingDamageMultiplier?.()||1)*(window.PerkSystem?.combatDamageMultiplier?.({abilityId:combo})||1)*(window.ResourceSystem?.timedDebuffModifier?.(player,'outgoingDamage')??1));
+          const kb=Math.max(0,(ctx.knockbackPxS??base.knockbackPxS)*(ctx.modifiers?.knockback??1));
+          return Math.min(TILE*24,TILE+kb*KNOCKBACK_DUR_S+raw*TILE/10); // Preserve existing distance tuning and hard cap.
+        };
         const speed=Math.max(.1,C.playerAttackSpeed?.(1,hypedTempo)||1); // Share the paid tempo with the authored Hook sweep.
         const windupS=step.windupS/speed,strikeS=step.strikeS/speed,recoverS=(step.returnS||.23)/speed; // Keep a release recovery for the standalone opener.
         const impactAtS=windupS+strikeS,duration=impactAtS+recoverS; // Release at the actual authored strike endpoint.
         (C.deps?.triggerWeaponSwingVisual||triggerWeaponSwingVisual)(duration,{anim:step.anim,dirSign:step.dirSign,pose,windupFrac:windupS/duration,strikeFrac:impactAtS/duration,holdS:0,power:1}); // Same authored sweep as a normal combo; no lunge or ordinary melee hit.
-        return C.beginStagedAction({playerAttackTiming:true,windupS:impactAtS,strikeS:0,recoverS,attackContext:ctx,data:{attacker:player,hookThrow:true},
-          onStrike:()=>onRelease({distance,aim:currentPlayerMeleeAimDirection(),afflictionMultiplier:ctx.modifiers?.affliction??1,afflictionBonuses:ctx.afflictionBonuses||effects.afflictions}),
+        return C.beginStagedAction({playerAttackTiming:true,windupS:impactAtS,strikeS:0,recoverS,data:{attacker:player,hookThrow:true},
+          onStrike:()=>{
+            window.EnchantmentSystem?.beginLivingGustImpact?.(ctx);
+            const accepted=onRelease({distance:throwDistance(),aim:currentPlayerMeleeAimDirection(),afflictionMultiplier:ctx.modifiers?.affliction??1,afflictionBonuses:ctx.afflictionBonuses||effects.afflictions,attackContext:ctx});
+            // The weapon-head pose is sampled later in this frame. Do not knock the wielder prone until ownership has transferred.
+            if(accepted===false)window.EnchantmentSystem?.finishLivingGustImpact?.(ctx);
+          },
           onCancel});
       }
       function beginHookFlight(s){
@@ -34166,6 +34173,7 @@
         findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,
         cancelHookAttackInputs:()=>window.Combat?.input?.abortAllPresses?.(),
         startHookThrowAction,beginHookFlight,presentHookFlight,sweepHookFlight,finishHookFlight,
+        finishHookImpact:ctx=>window.EnchantmentSystem?.finishLivingGustImpact?.(ctx),
         hookCollisionDiagnostics:()=>hookCollision?.debugSnapshot()||null,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!_quickHeldDrink&&!_heldDrinkPhase&&!_heldThrowAimT&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools')&&!window.GameplayInputRouter?.isAttackBlocked?.()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.()&&!(window.Combat?.attackStartDelayS?.()>0)&&!window.FeyHypedAttacks?.isReplaying?.(player),

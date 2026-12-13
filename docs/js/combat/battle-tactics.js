@@ -172,7 +172,11 @@
   }
   function noteHit(actor,target,opts,amount,knockback) {
     const s=validVault(actor);
-    if(!s||!s.downward||!s.attack||s.strikeDone||s.hit||!target||opts?.ranged||opts?.environmentalImpact)return;
+    if(!s||!s.downward||!s.attack||s.strikeDone||s.hit||!target||opts?.ranged||opts?.environmentalImpact||opts?.environmental||opts?.noStagger)return;
+    if(window.Combat?.currentStagedStrike){
+      const action=window.Combat.currentStagedStrike();
+      if(!action||(action!==s.attack&&(!s.comboCommitment||action.data?.vaultComboCommitment!==s.comboCommitment)))return; // Unrelated proc, delayed effect or attack cannot pay for a missed dive.
+    }
     s.hit=target; // First accepted victim owns the collision; a cleave cannot multiply one fall.
   }
   function finishVault(actor,s) {
@@ -332,6 +336,7 @@
     hook = null; // Release authority before damage/death callbacks can reenter.
     session.throwAction?.cancel?.();
     if (session.target) deps.releaseHookTarget?.(session.target, session.lastSafe, reason);
+    if(session.throwStats?.attackContext)deps.finishHookImpact?.(session.throwStats.attackContext); // A paid strike still settles if its visual anchor was lost.
     lastEvent = {kind:'hook-release',reason,target:session.target?.id||null};
     return true;
   }
@@ -375,7 +380,8 @@
     if(!s?.target||s.throwAction||s.releasePending||deps.canActivate?.()!==true)return false;
     // The staged action owns the animation/strike clock; release is sampled after the final weapon transforms.
     const action=deps.startHookThrowAction?.(s.key,stats=>{
-      if(hook===s){s.throwStats=stats;s.releasePending=true;}
+      if(hook!==s)return false;
+      s.throwStats=stats;s.releasePending=true;return true;
     },()=>{if(hook===s&&!s.releasePending)s.throwAction=null;});
     if(!action||action.cancelled)return false;
     s.throwAction=action;lastEvent={kind:'hook-throw-windup'};return true;
@@ -402,8 +408,11 @@
     const flight={target,area:s.area,stats,distance,traveled:0,elapsed:0,duration:Math.max(.32,Math.min(1.3,distance/tile/7)),dirX:aim.x/len,dirY:aim.z/len,
       start:{x:anchor.x,y:anchor.y,z:anchor.z},point:{x:anchor.x,y:anchor.y,z:anchor.z},next:{x:0,y:0,z:0},peakY:anchor.y,lastSafe:s.lastSafe}; // Reuse next/point for all simulation steps.
     hook=null;hookFlight=flight; // Presentation/AI ownership transfers atomically at the strike.
-    if(deps.beginHookFlight?.(flight)!==true){finishHookFlight('pose-lost');return;}
-    lastEvent={kind:'hook-thrown',distance,target:target.id||null};
+    const context=stats.attackContext;delete stats.attackContext; // Do not retain the attack's context during flight.
+    try {
+      if(deps.beginHookFlight?.(flight)!==true){finishHookFlight('pose-lost');return;}
+      lastEvent={kind:'hook-thrown',distance,target:target.id||null};
+    } finally {if(context)deps.finishHookImpact?.(context);}
   }
   function tickHookFlight(dt,area){
     const s=hookFlight;if(!s)return;

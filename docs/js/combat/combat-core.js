@@ -30,6 +30,7 @@
   }
 
   const activeStaged = new Set();
+  let currentStagedStrike = null; // Synchronous strike identity for tactic hit attribution; restored across nested impacts.
   // The game frame publishes a bounded local-attack delta. Ordinary movement,
   // enemy stages, projectile flight and the world retain their simulation dt.
   const MAX_PLAYER_ATTACK_FRAME_S = 0.25; // Bound catch-up after a stalled/backgrounded frame.
@@ -1021,6 +1022,8 @@
     }
     const profiler = window.PerfProfiler; // Existing opt-in mobile profiler; no timing work while disabled.
     const timing = (profiler?.isTimingActive?.() ?? profiler?.isEnabled?.()) ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null; // Include the opt-in hitch recorder and Pixel Probe, not only the overlay.
+    const previousStrike=currentStagedStrike;
+    currentStagedStrike=action;
     try {
       if (!action.data?.silentSfx) deps?.playWeaponSlashSfx?.(action.data?.sfxPitch, action.data?.comboStep, action.data?.attacker || deps?.player); // NPC swings inherit their attacker's 3D audio origin.
       if (action.onStrike) {
@@ -1032,6 +1035,7 @@
         else action.onStrike(action);
       }
     } finally {
+      currentStagedStrike=previousStrike;
       if (timing) {
         const elapsedMs = profiler.end(timing); // Existing opt-in profiler owns the actual timing; no extra clock reads.
         const bucket = action.data?.isBandit ? strikeCpuStats.enemy : strikeCpuStats.player;
@@ -1163,6 +1167,7 @@
     currentPlayerMeleeThreat,
     cancelAllStaged,
     hasPlayerStagedAction, // Non-mutating eligibility check for low-priority bandaging.
+    currentStagedStrike:()=>currentStagedStrike, // Only the synchronous committed strike can claim a Vault hit.
     cancelStagedForAttacker,
     meleeAimSolution,
     targetInsideAttackCone,
