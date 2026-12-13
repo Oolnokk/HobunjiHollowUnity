@@ -980,7 +980,52 @@
   }
   function createShoulderHaftScratch(THREE) {
     return {shaftLocal:new THREE.Vector3(),pivot:new THREE.Vector3(),reference:new THREE.Vector3(),
-      left:new THREE.Vector3(),right:new THREE.Vector3(),haftStart:new THREE.Vector3(),haftEnd:new THREE.Vector3(),projection:new THREE.Vector3()};
+      left:new THREE.Vector3(),right:new THREE.Vector3(),haftStart:new THREE.Vector3(),haftEnd:new THREE.Vector3(),projection:new THREE.Vector3(),
+      neutralRest:new THREE.Vector3(),liveRest:new THREE.Vector3(),pinPoint:new THREE.Vector3(),pinStart:new THREE.Vector3(),pinEnd:new THREE.Vector3(),
+      pinScale:new THREE.Vector3(),pinPixel:{},pinKey:null,pinFraction:0};
+  }
+  // Select the material coordinate once in the unturned, authored weapon
+  // pose. Thereafter sample only the deforming shoulder, never reproject onto
+  // the shaft because the head turned. The two coordinates are independent.
+  function resolveShoulderRestAttachment(holder,mesh,avatar,percent,toolKey,s,pose,endpointsReady=false) {
+    const rig=avatar?.userData?.proceduralHandRig;
+    if(!rig?.shoulderRestWorldPoints||!holder?.parent)return false;
+    if(!endpointsReady&&!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd))return false;
+    if(!rig.shoulderRestWorldPoints(shoulderPivotPercent(percent)/100,s.neutralRest,s.liveRest,s.pinPixel))return false;
+    const key=s.pinKey;
+    // Stance edits, equipment, fitted geometry, scale and mirroring invalidate
+    // calibration. Neither live head angles nor the skinned position do.
+    if(!key||key.rig!==rig||key.mesh!==mesh||key.toolKey!==toolKey||key.percent!==percent||
+      key.x!==pose.x||key.y!==pose.y||key.z!==pose.z||key.pitch!==pose.pitch||key.yaw!==pose.yaw||
+      key.roll!==pose.roll||key.bodyYaw!==pose.bodyYaw||key.scale!==pose.scale||
+      s.pinStart.distanceToSquared(s.haftStart)>1e-12||s.pinEnd.distanceToSquared(s.haftEnd)>1e-12||
+      s.pinScale.distanceToSquared(holder.scale)>1e-12||
+      (key.pixelX===null)!==(s.pinPixel.x===null)||(key.pixelY===null)!==(s.pinPixel.y===null)||
+      Math.abs(key.pixelX-s.pinPixel.x)>1e-3||Math.abs(key.pixelY-s.pinPixel.y)>1e-3){
+      s.left.copy(s.haftStart).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
+      s.right.copy(s.haftEnd).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
+      holder.parent.localToWorld(s.left);holder.parent.localToWorld(s.right);
+      s.projection.copy(s.right).sub(s.left);
+      const length2=s.projection.lengthSq();
+      if(length2<=1e-12)return false;
+      s.pinFraction=Math.max(0,Math.min(1,s.reference.copy(s.neutralRest).sub(s.left).dot(s.projection)/length2));
+      s.pinStart.copy(s.haftStart);s.pinEnd.copy(s.haftEnd);s.pinScale.copy(holder.scale);
+      s.pinPoint.copy(s.pinStart).multiplyScalar(1-s.pinFraction).add(s.right.copy(s.pinEnd).multiplyScalar(s.pinFraction));
+      s.pinKey={rig,mesh,toolKey,percent,x:pose.x,y:pose.y,z:pose.z,pitch:pose.pitch,yaw:pose.yaw,roll:pose.roll,bodyYaw:pose.bodyYaw,scale:pose.scale,pixelX:s.pinPixel.x,pixelY:s.pinPixel.y};
+    }
+    holder.parent.worldToLocal(s.pivot.copy(s.liveRest));
+    s.reference.copy(s.pivot);
+    return true;
+  }
+  // Exact attachment equation: translation = shoulder - rotated, scaled
+  // material point. The point remains coincident under every subsequent turn.
+  function pinShoulderMaterialPoint(holder,point,target,scratch) {
+    scratch.copy(point).multiply(holder.scale).applyQuaternion(holder.quaternion);
+    holder.position.copy(target).sub(scratch);
+  }
+  function shoulderRestAttachmentFor(holder) {
+    const s=shoulderRestCache.get(holder);
+    return s?.pinActive ? {pivot:s.pivot,reference:s.reference,fraction:s.pinFraction} : null;
   }
   function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null,neutralHeadYawRad=null) {
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
@@ -997,6 +1042,7 @@
         headCorners:Array.from({length:4},()=>new THREE.Vector3()),headPoints:[],neutralCorners:Array.from({length:4},()=>new THREE.Vector3()),neutralPoints:[],yawLimit:{},restYawLimit:{}};
       shoulderRestCache.set(holder,s);
     }
+    s.pinActive=false;
     holder.parent.getWorldQuaternion(s.parentQ);
     s.worldToParent.copy(s.parentQ).invert();
     s.holderWorldQ.copy(s.parentQ).multiply(holder.quaternion);
@@ -1046,8 +1092,17 @@
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
     shoulderRestStats.offsetYawDeg=0;shoulderRestStats.offsetYawLimited=false;shoulderRestStats.offsetYawFeasible=true;shoulderRestStats.offsetYawConfidence=1;shoulderRestStats.neckPivotDistance=0;
-    if(!neck.getWorldPosition&&Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
-    if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
+    const hasSurfaceRest=typeof avatar.userData?.proceduralHandRig?.shoulderRestWorldPoints==='function';
+    if(!hasSurfaceRest&&!neck.getWorldPosition&&Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
+    if(hasSurfaceRest){
+      if(!resolveShoulderRestAttachment(holder,mesh,avatar,percent,toolKey,s,pose,true)){
+        shoulderRestStats.lastReason='shoulder-attachment-not-ready';return false;
+      }
+      pinShoulderMaterialPoint(holder,s.pinPoint,s.pivot,s.offset);
+      s.pinActive=true;
+      shoulderRestStats.haftFraction=s.pinFraction;
+      shoulderRestStats.attachmentSource=s.pinPixel.x===null?'anatomical-fallback':'skinned-shoulder-pixel';
+    }else if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
     // Account for the distinct neck and weapon rotation centers AFTER the
@@ -1096,7 +1151,10 @@
       shoulderRestStats.authoredYawMinDeg=limit.distance>=1e-6?limit.authoredLo*180/Math.PI:null;
       shoulderRestStats.authoredYawMaxDeg=limit.distance>=1e-6?limit.authoredHi*180/Math.PI:null;
     }
-    if(Math.abs(yaw)<=1e-7&&pitch<=1e-7&&Math.abs(offsetYaw)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
+    if(Math.abs(yaw)<=1e-7&&pitch<=1e-7&&Math.abs(offsetYaw)<=1e-7){
+      shoulderRestStats.lastReason=s.pinActive?'shoulder-pinned':'authored-clearance';
+      return s.pinActive;
+    }
     // Both axes pass through the identical neutral material point. Convert
     // them into the holder parent once; neither is carried by the first turn.
     if(Math.abs(yaw)>1e-7){
@@ -1112,6 +1170,9 @@
       rotateShoulderAtPoint(holder,s.pivot,s.axis,offsetYaw,s.deltaQ,s.offset);
       s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(0,1,0),offsetYaw));
     }
+    // Re-solve translation from the material coordinate after all rotations,
+    // rather than accumulating position changes or trusting a moved origin.
+    if(s.pinActive)pinShoulderMaterialPoint(holder,s.pinPoint,s.pivot,s.offset);
     shoulderRestStats.lastReason='shoulder-character-yaw-pitch';
     shoulderRestStats.yawDeg=yaw*180/Math.PI;
     shoulderRestStats.pitchDeg=pitch*180/Math.PI;
@@ -1124,7 +1185,7 @@
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderAuthoredYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderAuthoredYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, resolveShoulderRestAttachment, pinShoulderMaterialPoint, shoulderRestAttachmentFor, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
