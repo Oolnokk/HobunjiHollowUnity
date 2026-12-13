@@ -1995,8 +1995,11 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     // onto a baked Group can produce an equivalent Euler with x/z = PI and
     // a different y; reading only rotation.y then points the perch elsewhere.
     // Registration happens before parenting to the identity zone scene.
-    const toWorld = p => new T.Vector3(p.x, p.y, p.z)
-      .multiply(inst.scale).applyQuaternion(inst.quaternion).add(inst.position);
+    const toWorld = p => {
+      const point = new T.Vector3(p.x, p.y, p.z)
+        .multiply(inst.scale).applyQuaternion(inst.quaternion).add(inst.position); // Same local-to-world transform as the branch mesh.
+      return { x: point.x, y: point.y, z: point.z };
+    };
     return { a: toWorld(local.a), b: toWorld(local.b), radius: local.radius * inst.scale.x };
   }
 
