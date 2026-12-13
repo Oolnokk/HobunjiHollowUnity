@@ -2269,7 +2269,7 @@
   }
   function destroyTerrainTiles(mapId,rec,x,z,height=null,radius=RADIUS) {
     const g=grid(),types=deps()?.TileType || {};
-    if(!g)return 0;
+    if(!g||String(mapId)!==area()||rec?.scene!==scene())return 0; // Never mutate a new area's active grid after a lethal blast or transition.
     let count=0;
     const changedChunks=new Map(); // One zone visual refresh per affected 16x16 chunk rather than rebuilding 81 cells independently.
     for(let row=Math.floor(z-radius);row<=Math.ceil(z+radius);row++)
@@ -2395,14 +2395,15 @@
     for(const player of blastPlayers(d))targets.push(player);
     for(const actor of d?.hostileObjects||[])targets.push(actor);
     for(const actor of d?.npcWalkers||[])targets.push(actor);
+    for(const actor of options.extraTargets||[])targets.push(actor); // Ordinary flask query also supplies nearby companions.
     const seen=new Set();
+    const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3; // Compute the same blast center only once.
     let affected=0; // Number of eligible actors hit, returned to flask impact diagnostics.
     for(const actor of targets) {
-      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
+      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||(options.flaskBlast&&actor._denHidden)||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
       seen.add(actor);
       const ax=Number(actor.x)/t, az=Number(actor.y)/t;
       if(!Number.isFinite(ax)||!Number.isFinite(az))continue;
-      const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3;
       const dist=window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y:height,z},t,d)??Math.hypot(ax-x,az-z);
       if(!Number.isFinite(dist)||dist>radius)continue;
       affected++;
@@ -2411,9 +2412,9 @@
       const scale=Number(options.afflictionScale)||1; // Initial shard buildup follows blast power, never a periodic tick.
       const effects=scale===1?baseEffects:Object.fromEntries(Object.entries(baseEffects).map(([id,value])=>[id,value*scale]));
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
+      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5),...(options.flaskBlast?{attacker:options.responsibleActor??null,ranged:true}: {})}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
-      else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
+      else if(d?.hostileObjects?.has?.(actor)||(options.flaskBlast&&actor.isCompanion))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       if(Number(options.burningHealth)>0){
         const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
@@ -2443,14 +2444,18 @@
 
   function blastFromFlask(mapId,x,z,options={}) {
     // The active grid belongs to the current area only; never cut a departed map's tiles.
-    if(String(mapId)!==area()||![x,z,options.y,options.radius,options.terrainRadius,options.damage].every(Number.isFinite))return 0;
-    const targetScene=scene(); // Terrain rubble can only be attached to a live area scene.
-    const rec=records.get(String(mapId))||(targetScene?recordFor(String(mapId),targetScene):null);
+    if(String(mapId)!==area()||![x,z,options.y,options.radius,options.terrainRadius,options.damage].every(Number.isFinite)||options.radius<=0||options.terrainRadius<=0||options.damage<0)return 0;
+    loadPersistence(); // A first impact can precede the ordinary 140ms area poll.
+    const targetScene=scene(); // Never reuse an evicted scene's rubble record.
+    const rec=targetScene?recordFor(String(mapId),targetScene):null;
     explosionBatchDepth++;
     try {
-      const affected=applyBlast(mapId,x,z,options);
-      const cleared=rec?destroyTerrain(String(mapId),rec,x,z,options.y,Math.min(RADIUS,Math.max(0,options.terrainRadius))):0;
-      triggerBurdenBlastAt(mapId,x,z,options.radius,'',options.responsibleActor,options.y);
+      const cleared=rec?destroyTerrain(String(mapId),rec,x,z,options.y,Math.min(RADIUS,options.terrainRadius)):0;
+      // Clear and register terrain before damage can synchronously respawn the player in another area.
+      if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
+      else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
+      const affected=applyBlast(mapId,x,z,{...options,flaskBlast:true});
+      if(String(mapId)===area()&&scene()===targetScene)triggerBurdenBlastAt(mapId,x,z,options.radius,'',options.responsibleActor,options.y);
       lastEvent='Blasting Flask: terrain='+cleared+', actors='+affected;
       window.__farmLog?.('[shattercask] '+lastEvent,'world');
       return affected;

@@ -288,6 +288,7 @@ assert.strictEqual(blastCalls,1);
 assert.strictEqual(blastCall.responsibleActor,npcSource);
 assert.strictEqual(blastCall.terrainRadius,2);
 assert.strictEqual(blastCall.radius,2);
+assert.ok(blastCall.extraTargets.includes(victim),'blast forwards the normal flask entity query');
 assert.ok(Math.abs(blastCall.damage-18*A.potencyMultiplier(1))<1e-9);
 assert.strictEqual(window.AlchemyFlasks.diagnostics().lastImpact.affected,2);
 delete window.Shattercasks;

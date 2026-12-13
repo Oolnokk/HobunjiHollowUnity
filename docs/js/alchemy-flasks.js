@@ -689,7 +689,8 @@
           y:projectile.target.y,radius:radiusTiles,terrainRadius:projectile.definition.splashRadius,
           damage:projectile.definition.amount*factor,minimumDamage:4*factor,knockbackPxS:140*factor,
           footingDamage:14*factor,afflictionScale:.55*factor,reason:'Blasting Flask',
-          responsibleActor,killCreditAttacker,sourceId:projectile.itemKey
+          responsibleActor,killCreditAttacker,sourceId:projectile.itemKey,
+          extraTargets:deps.getSplashEntities?.(projectile.area,x,y,radiusTiles*tile) // Reuse ordinary flask companion eligibility.
         })||0;
         return;
       }
