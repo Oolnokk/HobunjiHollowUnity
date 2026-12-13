@@ -404,6 +404,8 @@
     function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
       const player = liveDeps?.player;
       const wasLunging = !!player?.lunging;
+      const cookie = hitTest?.halfConeRad >= Math.PI; // Full-circle geometry has independent vertical travel.
+      const inheritedFlightY = cookie && player?.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : null;
       const exactReticleTarget = player
         ? nearestReticleHostileTarget(liveDeps, rawInteractionRay, rawAimRay)
         : null; // Exact hostile Box3 point wins whenever the center reticle ray actually intersects one.
@@ -458,9 +460,15 @@
               y: (Number.isFinite(baseY) ? baseY : 0) + 0.55,
               z: (Number(player.y) || 0) / tile,
             }; // The reticle vector must be computed from the same body origin the melee collider uses, never from the head.
+        const vault = cookie && window.BattleTactics?.hasTransferredVault?.(player);
+        const flightStart = vault ? player.lungeFlightStartWorldY : inheritedFlightY; // Native vault transfer and existing airborne height win over smoothed meshes.
+        if (cookie) {
+          origin.x = player.x / tile; origin.z = player.y / tile;
+          if (Number.isFinite(flightStart) && Number.isFinite(baseY)) origin.y += flightStart - baseY;
+        }
         const ray = point ? null : centeredCameraRay(rawInteractionRay, rawAimRay); // Compatibility fallback for older callers without the point dependency.
         const dx = point ? point.x - origin.x : Number(ray?.direction?.x);
-        const dy = horizontalOnly || hitTest?.horizontalOnly ? 0 : (point ? point.y - origin.y : Number(ray?.direction?.y)); // Circular attacks retain the native horizontal-only travel rule.
+        const dy = horizontalOnly || hitTest?.horizontalOnly ? 0 : (point ? point.y - origin.y : Number(ray?.direction?.y)); // Explicitly flat techniques such as Hook retain their native rule.
         const dz = point ? point.z - origin.z : Number(ray?.direction?.z);
         if (![dx, dy, dz].every(Number.isFinite)) return result;
         const vectorLength = Math.hypot(dx, dy, dz); // Normalizes the complete 3D origin-to-point ray before splitting travel/pitch.
@@ -469,20 +477,20 @@
         const ny = dy / vectorLength; // Normalized Y used by vertical lunge profile logic.
         const nz = dz / vectorLength; // Normalized Z used for ground travel and debug.
         const horizontal = Math.hypot(nx, nz);
-        if (!(horizontal > EPSILON)) return result;
+        if (!(horizontal > EPSILON) && !cookie) return result;
 
         // Lunges are movement, so their ground-plane travel uses the point's
         // player-relative bearing. Pitch comes from that same origin-to-point
         // vector so upward/downward attacks keep their verticality.
-        const dirX = nx / horizontal;
-        const dirY = nz / horizontal;
+        const dirX = horizontal > EPSILON ? nx / horizontal : Math.cos(player.angle || 0);
+        const dirY = horizontal > EPSILON ? nz / horizontal : Math.sin(player.angle || 0);
         const pitch = Math.asin(Math.max(-1, Math.min(1, ny)));
         const yaw = Math.atan2(dirY, dirX); // Same ground-plane heading the triggered attack volume uses.
         const ungroundedByAim = pitch >= 0; // Forward/upward attacks use the committed 3D reticle ray itself; only below-forward aim keeps the old grounded/ballistic model.
         const effectivePitchDistanceResistance = ungroundedByAim
           ? 1
           : (hitTest?.pitchDistanceResistance || 0);
-        const effectiveDirectFlightStrength = ungroundedByAim
+        const effectiveDirectFlightStrength = ungroundedByAim || (cookie && (Number.isFinite(inheritedFlightY) || vault))
           ? 1
           : (hitTest?.directFlightStrength || 0); // Direct=1 completely bypasses the old diminished-vertical/hop blend for ordinary forward/upward player attacks.
         const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // The reticle reconstruction replaces native travel, so reapply the shared mobility scalar once to the original budget.
@@ -505,8 +513,9 @@
         player.lungeAimPitch = Number.isFinite(Number(profile.pitch)) ? Number(profile.pitch) : pitch;
         player.lungeDirectFlightStrength = Math.max(0, Math.min(1, Number(profile.directFlightStrength) || 0));
         player.lungeVerticalTravelUnits = Number(profile.verticalTravelUnits) || 0;
-        player.lungeFlightStartWorldY = Number(liveDeps?.getActorWorldY?.(player)) || player.lungeFlightStartWorldY || 0;
+        player.lungeFlightStartWorldY = Number.isFinite(flightStart) ? flightStart : (Number.isFinite(baseY) ? baseY : (player.lungeFlightStartWorldY || 0));
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
+        if (cookie) player._cookieAirborne = Number.isFinite(inheritedFlightY) || !!vault || Math.abs(player.lungeVerticalTravelUnits) > .01;
         player.lungeFallSpeedUnits = 0;
         if (player.lungeHitTest && Number.isFinite(Number(hitTest?.rangePx))) {
           player.lungeHitTest = {
@@ -709,7 +718,7 @@
       player.lungeStartX = player.x;
       player.lungeStartY = player.y;
       player.lungeDistancePx = 0;
-      player.lungeFlightStartWorldY = Number(player.lungeFlightWorldY) || Number(liveDeps?.getActorWorldY?.(player)) || 0;
+      player.lungeFlightStartWorldY = Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : (Number(liveDeps?.getActorWorldY?.(player)) || 0);
       player.lungeVerticalTravelUnits = 0;
       player.lungeHopUnits = 0;
       player.lungeHopCurrent = 0;
@@ -736,7 +745,8 @@
 
   function resolveSweptLungeEntry(liveDeps) {
     const player = liveDeps?.player;
-    if (!player?.lunging) {
+    const finalCookieSweep = player?._cookieFinalSweep === true && player.lungeHitTest?.halfConeRad >= Math.PI && !player.prone; // Only the explicit native final-frame receipt permits a completed sweep.
+    if (!player?.lunging && !finalCookieSweep) {
       lungeSweepAnchor = null;
       activeLungeReticleTarget = null; // Natural lunge completion releases movement's frozen endpoint without touching the newest attack's strike target.
       activeLungeMomentum = null; // The staged action retains its own recorded contact until its strike.
@@ -891,6 +901,8 @@
         checkPlayerAerialWall(liveDeps, enteredTargetVolume);
       } catch (error) {
         recordError('lunge-sweep', error);
+      } finally {
+        if (liveDeps?.player?._cookieFinalSweep) liveDeps.player._cookieFinalSweep = false; // Consume the one-frame receipt before the staged strike.
       }
       return previousUpdate.apply(this, arguments);
     }
