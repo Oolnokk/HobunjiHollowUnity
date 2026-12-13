@@ -733,7 +733,7 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // Reused per-holder scratch, no geometry or collision work.
-  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
+  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, yawSlackDeg:0, headYawDeg:0, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
   function shoulderLeadDeg(value) {
     const n=Number(value ?? 5);
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
@@ -887,7 +887,7 @@
     return {shaftLocal:new THREE.Vector3(),pivot:new THREE.Vector3(),reference:new THREE.Vector3(),
       left:new THREE.Vector3(),right:new THREE.Vector3(),haftStart:new THREE.Vector3(),haftEnd:new THREE.Vector3(),projection:new THREE.Vector3()};
   }
-  function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null) {
+  function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null,neutralHeadYawRad=null) {
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
     if(!pose?.shoulderRested||!neck||!body||!plane||!holder?.parent){
       shoulderRestStats.lastReason=pose?.shoulderRested?'waiting-for-rig':'off';
@@ -922,12 +922,13 @@
     const authoredClearance=shoulderPlaneClearance(s.shaft.dot(s.normal));
     // Authored body yaw is countered by the resting head. The editor may
     // supply its actual counter-turn when the neck preview strength differs.
-    const neutralYaw=Number.isFinite(pose.shoulderNeutralYawRad)?pose.shoulderNeutralYawRad:-(Number(pose.bodyYaw)||0)*Math.PI/180;
-    const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,neutralYaw);
+    const neutralYaw=Number.isFinite(neutralHeadYawRad)?neutralHeadYawRad:-(Number(pose.bodyYaw)||0)*Math.PI/180;
+    const neutralYawFit=shoulderNeutralYawCorrection(s.shaft.x,s.shaft.z,lead,neutralYaw);
+    const yawSlack=shoulderYawSlack(s.shaft.x,s.shaft.z,lead,neutralYaw); // Diagnostic of the same neutral angular deadband.
+    const yaw=neutralYawFit+shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,neutralYaw);
     // Use exactly the previous sagittal solver at the neutral head yaw.
     // Remove horizontal head motion from its inputs so a sideways turn
-    // cannot cause a pitch flip or force a correction at zero head pitch.
-    const neutralYawFit=shoulderNeutralYawCorrection(s.shaft.x,s.shaft.z,lead,neutralYaw);
+    // cannot cause a pitch flip or change the neutral pitch response.
     s.pitchShaft.copy(s.shaft).applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(0,1,0),neutralYawFit));
     const horizontal=Math.hypot(s.normal.x,s.normal.z);
     s.pitchNormal.set(Math.sin(neutralYaw)*horizontal,s.normal.y,Math.cos(neutralYaw)*horizontal);
@@ -938,6 +939,9 @@
     shoulderRestStats.samples++;
     shoulderRestStats.leadDeg=lead*180/Math.PI;
     shoulderRestStats.pivotPercent=percent;
+    shoulderRestStats.yawNeutralDeg=neutralYawFit*180/Math.PI;
+    shoulderRestStats.yawSlackDeg=yawSlack*180/Math.PI;
+    shoulderRestStats.headYawDeg=Math.atan2(s.normal.x,s.normal.z)*180/Math.PI;
     shoulderRestStats.clearanceDeg=authoredClearance*180/Math.PI;
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
