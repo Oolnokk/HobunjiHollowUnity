@@ -45,8 +45,11 @@ for (const [key, definition] of reagentEntries) {
   assert.ok(A.nativeRecipeForReagent(key), `${key}'s native trio must be authored`);
   assert.ok(['waterEdge','treeRoots','cliffBase','rockEdge','shrubEdge'].includes(definition.habitat), `${key} must declare a terrain sub-habitat`);
 }
-assert.strictEqual(Object.keys(A.RECIPE_DEFS).length, 50, 'existing reactions, thirteen persistent spouse perfumes, and Fertility must exist');
+assert.strictEqual(Object.keys(A.RECIPE_DEFS).length, 51, 'existing reactions, thirteen persistent spouse perfumes, and Fertility must exist');
 assert.strictEqual(A.RECIPE_BY_TRAITS['senses.afflict.fire']?.id, 'fireFlask', 'Fire Flask must be brewable from the standard three-trait reaction system');
+assert.strictEqual(A.RECIPE_BY_TRAITS['bones.afflict.fire']?.id, 'blastingFlask');
+assert.ok(A.enumerateRecipes(A.STANDARD_RECIPE_INGREDIENTS.blastingFlask).some(outcome=>outcome.recipeId==='blastingFlask'), 'Blasting Flask has a legal standard recipe');
+assert.strictEqual(A.RECIPE_DEFS.blastingFlask.application,'blast');
 assert.strictEqual(A.RECIPE_BY_TRAITS['senses.lighten.fire'], undefined, 'undefined permutations must remain invalid');
 
 function combinations(values, size, start = 0, prefix = [], out = []) {
@@ -275,6 +278,19 @@ window.AlchemyFlasks.update(1.2);
 assert.strictEqual(inventory[flaskKey] || 0, inventoryBeforeNpcThrow, 'NPC flask throws are infinite-use and never consume the player inventory stack');
 assert.ok(R.getAffliction(victim, 'poisonedHealth') > npcPoisonBefore, 'NPC flask projectiles resolve the same splash affliction gameplay');
 assert.strictEqual(window.AlchemyFlasks.diagnostics().lastNpcThrow.recipeId, 'venomFlask', 'NPC throw diagnostics expose the launched loadout type');
+
+// Blast projectiles must route once to the shared world destruction authority.
+let blastCall=null,blastCalls=0; // Capture the actual impact without simulating the terrain renderer here.
+window.Shattercasks={blastFromFlask:(area,x,z,options)=>{blastCalls++;blastCall={area,x,z,...options};return 2;}};
+assert.ok(window.AlchemyFlasks.throwFromEntity(npcSource,'blastingFlask',1,128,0));
+window.AlchemyFlasks.update(1.2);
+assert.strictEqual(blastCalls,1);
+assert.strictEqual(blastCall.responsibleActor,npcSource);
+assert.strictEqual(blastCall.terrainRadius,2);
+assert.strictEqual(blastCall.radius,2);
+assert.ok(Math.abs(blastCall.damage-18*A.potencyMultiplier(1))<1e-9);
+assert.strictEqual(window.AlchemyFlasks.diagnostics().lastImpact.affected,2);
+delete window.Shattercasks;
 
 // Breeding resolves normal genetics first, then applies one clamped pending
 // class shift and consumes both parent modifiers.

@@ -541,7 +541,7 @@
     record.mesh = group;
     record.disposables = [auraGeometry, auraMaterial]; // Released at impact with the projectile group.
     record.landingShadow = makeLandingShadow(record);
-    const harmful = record.definition.application === 'groundFire' || (record.definition.application === 'affliction' && window.ResourceSystem?.AFFLICTIONS?.[record.definition.afflictionId]?.family !== 'enhanced'); // Only offensive flasks can create a missed-attack opening.
+    const harmful = record.definition.application === 'blast' || record.definition.application === 'groundFire' || (record.definition.application === 'affliction' && window.ResourceSystem?.AFFLICTIONS?.[record.definition.afflictionId]?.family !== 'enhanced'); // Only offensive flasks can create a missed-attack opening.
     if (harmful) record.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(record.sourceEntity); // Keep the thrower's committed attack unresolved until the actual splash.
     return record;
   }
@@ -681,14 +681,26 @@
       window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,z:projectile.target.z,y:projectile.target.y,
         radius:radiusTiles,projectDown:true,source:'fireFlask',killCreditAttacker});
     }
-    const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
-    const applySplash = () => entities.forEach(entity => {
+    const applySplash = () => {
+      if(projectile.definition.application==='blast'){
+        const factor=window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier)*(projectile.flaskmasterPower||1)*(playerOwned?window.AlchemySystem.empowerFactor(projectile.definition):1); // Same potion potency, equipment and perk scaling as other flasks.
+        affected=window.Shattercasks?.blastFromFlask?.(projectile.area,projectile.target.x,projectile.target.z,{
+          y:projectile.target.y,radius:radiusTiles,terrainRadius:projectile.definition.splashRadius,
+          damage:projectile.definition.amount*factor,minimumDamage:4*factor,knockbackPxS:140*factor,
+          footingDamage:14*factor,afflictionScale:.55*factor,reason:'Blasting Flask',
+          responsibleActor,killCreditAttacker,sourceId:projectile.itemKey
+        })||0;
+        return;
+      }
+      const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
+      entities.forEach(entity => {
       const distance = window.ThrowCoverTrajectory?.actorDistance?.(entity,projectile.target,tile);
       if (distance != null && (!Number.isFinite(distance) || distance > radiusTiles)) return;
       const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (projectile.flaskmasterPower || 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, responsibleActor, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
       if (result.ok) affected++;
-    });
+      });
+    };
     if (projectile.attackOutcome && window.ResourceSystem?.withAttackOutcome) {
       window.ResourceSystem.withAttackOutcome(projectile.attackOutcome, applySplash);
       window.ResourceSystem.finishAttackOutcome(projectile.attackOutcome); // Only initial actual harmful application counts; persistent fire ticks do not renew it.
@@ -875,7 +887,7 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Automated neutral/windup/strike/recovery; exact 3D reticle surface, spherical splash, and shared six-charge pool.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Blasting Flasks use spherical Shattercask damage, terrain rubble, and chain reactions within the shared six-charge system.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
