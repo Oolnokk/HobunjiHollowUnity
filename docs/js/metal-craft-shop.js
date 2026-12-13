@@ -397,6 +397,202 @@
     } };
   }
 
+  // ── Menu layout ─────────────────────────────────────────────────────────
+  // Four pages instead of one long scroll: Forge (standard tools), Foundry
+  // (custom haft + head), Armor (metal clothing), My Gear (finishes and
+  // reforging for everything already owned). Weapons are picked by picture.
+  let activeTab = 'forge';
+  let forgeMetal = null; // Selected metal on the Forge page.
+  let gearSelection = null; // Preview key of the owned item open on My Gear.
+
+  function finishStatusText(itemKey) {
+    const plating = deps.toolPlating(itemKey);
+    if (plating?.mode === 'cosmetic') return `${deps.METAL_DEFS[plating.metalKey]?.label || plating.metalKey} finish — clean metal, verdigris hidden`;
+    if (plating?.mode === 'resistant') return 'Resistant coat — stays clean, no verdigris';
+    if (plating?.mode === 'pattern') {
+      const library = plating.patternLibraryId ? window.PatternLibrary?.getById?.(plating.patternLibraryId) : null;
+      return `Verdigris pattern${library?.label ? ' “' + library.label + '”' : ''} — motif stripped to bare metal`;
+    }
+    const level = deps.toolMasteryLevel(itemKey);
+    return `Live verdigris, ${Math.round(deps.toolVerdigrisFraction(itemKey) * 100)}% grown` + (level >= 5 ? '' : ' — it spreads as Mastery rises');
+  }
+
+  function currentFinishValue(itemKey) {
+    const plating = deps.toolPlating(itemKey);
+    if (!plating) return 'clear';
+    if (plating.mode === 'resistant') return 'resistant';
+    if (plating.mode === 'cosmetic') return 'cosmetic:' + plating.metalKey;
+    if (plating.mode === 'pattern') return plating.patternLibraryId ? 'library-pattern:' + plating.patternLibraryId : 'keep';
+    return 'keep';
+  }
+
+  function renderForgeTab(panel) {
+    const ui = window.SmithyMenuUI;
+    const shapes = deps.UNLOCKED_TOOL_SHAPES;
+    const metals = deps.VERDIGRIS_METAL_KEYS;
+    if (!shapes.length || !metals.length) { panel.appendChild(ui.el('p', 'smithy-hint', 'No tool shapes discovered yet.')); return; }
+    if (!metals.includes(forgeMetal)) forgeMetal = metals[0];
+    const gearInventory = deps.getGearInventory();
+    const ownedIn = shape => metals.filter(metal => gearInventory?.tools?.[deps.craftedToolItemKey(shape, metal)]).length;
+    panel.appendChild(ui.pictureGrid({
+      label: '1 · Choose a tool or weapon',
+      items: shapes.map(key => {
+        const shape = deps.TOOL_SHAPE_DEFS[key];
+        const owned = ownedIn(key);
+        const recipe = deps.craftedToolItemKey(key, forgeMetal); // Thumbnail is the real forged sprite in the chosen metal, flail heads included.
+        return { key, label: shape.label, icon: shape.icon, note: owned ? `${owned}/${metals.length} metals` : '',
+          ...(deps.TOOL_ITEM_DEFS[recipe] ? { visual: () => toolPreview(recipe, undefined, true) } : { sprite: shape.baseSprite || shape.sprite }) };
+      }),
+      value: metalCraftActiveShape,
+      onPick: key => { metalCraftActiveShape = key; renderMetalCraftShopPage(); window.SmithyItemPreview?.saved('forge-recipe'); },
+    }));
+    const forgeBars = window.MetalReinforcement.forgeBarCost(CRAFT_BAR_COST, forgeMetal, deps.METAL_DEFS); // Visible smithing bar cost matches purchase validation.
+    const ownedBars = deps.inventory[deps.metalBarItemKey(forgeMetal)] || 0;
+    const itemKey = deps.craftedToolItemKey(metalCraftActiveShape, forgeMetal);
+    const alreadyOwned = !!gearInventory?.tools?.[itemKey];
+    const fields = ui.el('div', 'smithy-fields');
+    fields.appendChild(ui.metalSelect({ label: '2 · Metal', keys: metals, metals: deps.METAL_DEFS, value: forgeMetal,
+      optionLabel: key => deps.METAL_DEFS[key].label + (gearInventory?.tools?.[deps.craftedToolItemKey(metalCraftActiveShape, key)] ? ' ✓ owned' : ` (${deps.inventory[deps.metalBarItemKey(key)] || 0} bars)`),
+      onChange: value => { forgeMetal = value; renderMetalCraftShopPage(); window.SmithyItemPreview?.saved('forge-recipe'); } }));
+    panel.appendChild(fields);
+    const card = ui.el('div', 'shop-row smithy-card');
+    const info = ui.el('div', 'sh-info');
+    info.appendChild(ui.el('div', 'sh-name', `${deps.METAL_DEFS[forgeMetal].label} ${deps.TOOL_SHAPE_DEFS[metalCraftActiveShape].label}`));
+    info.appendChild(ui.el('div', 'sh-desc', materialSummary(forgeMetal)));
+    info.appendChild(ui.el('div', 'sh-desc', `Bars: ${ownedBars}/${forgeBars}${alreadyOwned ? ' · already smithed' : ''}`));
+    info.appendChild(ui.el('div', 'sh-price', `${forgeBars} bars + ${CRAFT_LABOR_GOLD}g`));
+    card.appendChild(info);
+    const button = ui.el('button', 'shop-buy-btn', alreadyOwned ? 'Owned' : 'Smith');
+    button.type = 'button';
+    button.dataset.metal = forgeMetal;
+    button.disabled = alreadyOwned;
+    button.onclick = () => craftMetalTool(metalCraftActiveShape, forgeMetal);
+    card.appendChild(button);
+    window.SmithyItemPreview?.register(card, 'forge-recipe', () => toolPreview(itemKey, undefined, true));
+    panel.appendChild(card);
+    panel.appendChild(ui.el('p', 'smithy-hint', 'Every metal costs the same; each trades combat bonuses for penalties. Owned tools get finishes and reforging under My Gear.'));
+  }
+
+  function renderToolDetail(panel, itemKey, previewKey) {
+    const ui = window.SmithyMenuUI;
+    const def = deps.TOOL_ITEM_DEFS[itemKey];
+    const gearInventory = deps.getGearInventory();
+    const plating = deps.toolPlating(itemKey);
+    const reinforcement = deps.toolReinforcementProgress(itemKey); // Current saved reforge rank (legacy saves already converted).
+    const card = ui.el('div', 'shop-row smithy-card smithy-detail mc-tool-row');
+    const info = ui.el('div', 'sh-info');
+    info.appendChild(ui.el('div', 'sh-name', def.label));
+    info.appendChild(ui.el('div', 'sh-desc', `Mastery ${deps.toolMasteryLevel(itemKey)}/5 · ${materialSummary(def.metalKey)}`));
+
+    // Reforge: one rank at a time, with what is still missing spelled out.
+    const reforge = ui.el('div', 'smithy-subsection');
+    reforge.appendChild(ui.el('div', 'smithy-subsection-title', 'Reforge'));
+    const next = nextReforge(itemKey); // The one affordable-or-unaffordable step shown in the shop.
+    if (reinforcement) reforge.appendChild(ui.el('div', 'smithy-current', `Now: ${reinforcement.label} (${reinforcement.displayRank}/${reinforcement.maxRank + 1}) · Power ${reinforcement.multiplier.toFixed(3)}×`));
+    if (next) {
+      const oreLabel = window.MetalReinforcement.MATERIAL_BY_KEY[next.oreKey]?.label || next.oreKey;
+      const oreOwned = stock(oreItemKey(next.oreKey));
+      const barsOwned = stock(deps.metalBarItemKey(def.metalKey));
+      reforge.appendChild(ui.el('div', 'sh-desc', `Next: ${next.label} → ${next.multiplier.toFixed(3)}× · ${oreLabel} Ore ${oreOwned}/${next.oreCount} · ${deps.METAL_DEFS[def.metalKey].label} bars ${barsOwned}/${next.bars} · ${next.gold}g`));
+      const button = ui.el('button', 'shop-buy-btn mc-reinforce-btn', `Reforge to ${next.label}`);
+      button.type = 'button';
+      button.onclick = () => { window.SmithyItemPreview?.saved(previewKey); reinforceMetalTool(itemKey); };
+      reforge.appendChild(button);
+    } else reforge.appendChild(ui.el('div', 'sh-desc', 'No further reforge is possible yet.'));
+    info.appendChild(reforge);
+
+    // Finish: the dropdown starts on what the weapon has NOW, so Apply never
+    // silently reverts a pattern to plain verdigris.
+    const finish = ui.el('div', 'smithy-subsection');
+    finish.appendChild(ui.el('div', 'smithy-subsection-title', 'Finish'));
+    finish.appendChild(ui.el('div', 'smithy-current', 'Now: ' + finishStatusText(itemKey)));
+    const current = currentFinishValue(itemKey);
+    const unlocked = cosmeticFinishUnlocks(); // One read per render; unlocks are shared by every weapon.
+    const others = Object.keys(deps.METAL_DEFS).filter(k => k !== def.metalKey);
+    const patternEligible = deps.toolVerdigrisPatternEligible(itemKey);
+    const library = patternEligible ? (window.PatternLibrary?.listAvailable?.() || []).map(entry => ({ value: 'library-pattern:' + entry.id, label: entry.label || entry.id })) : [];
+    const currentLabel = current.startsWith('library-pattern:') ? window.PatternLibrary?.getById?.(current.slice('library-pattern:'.length))?.label : null;
+    if (current.startsWith('library-pattern:') && !library.some(option => option.value === current)) library.unshift({ value: current, label: currentLabel ? 'Current: ' + currentLabel : 'Current pattern' });
+    const motes = Math.max(0, Number(gearInventory?.motesOfProwess) || 0);
+    const chooser = window.SmithyMenuUI.finishChooser({
+      ariaLabel: 'Weapon finish',
+      current,
+      groups: [
+        { label: 'Plain', options: [
+          { value: 'clear', label: 'Live verdigris (grows with Mastery)' },
+          { value: 'resistant', label: `Resistant coat — stays clean ${deps.METAL_DEFS[def.metalKey].label}` },
+        ] },
+        { label: 'Metal finishes (unlocked)', options: others.filter(k => unlocked.has(k)).map(k => ({ value: 'cosmetic:' + k, label: deps.METAL_DEFS[k].label })) },
+        { label: `Unlock a finish (${COSMETIC_FINISH_MOTE_COST} motes · you have ${motes})`, options: others.filter(k => !unlocked.has(k)).map(k => ({ value: 'unlock:' + k, label: deps.METAL_DEFS[k].label })) },
+        { label: patternEligible ? 'Verdigris patterns' : 'Verdigris patterns (unlock at Mastery 5)', options: [
+          ...(current === 'keep' ? [{ value: 'keep', label: 'Current pattern (adjusted)' }] : []),
+          ...library, // Includes the current library pattern even below Mastery 5, so the dropdown never opens blank.
+          ...(patternEligible ? [{ value: 'pattern', label: 'Draw / edit a pattern…' }] : [{ value: 'pattern-locked', label: 'Reach Mastery 5 to strip new patterns', disabled: true }]),
+        ] },
+      ],
+      describe: value => value === 'pattern' ? { label: 'Open pattern editor…' }
+        : !value || value === current || value === 'keep' || value === 'pattern-locked' ? { label: 'Current finish', disabled: true }
+        : value === 'clear' ? { label: 'Strip back to live verdigris' }
+        : value.startsWith('unlock:') ? { label: `Unlock — ${COSMETIC_FINISH_MOTE_COST} motes`, disabled: motes < COSMETIC_FINISH_MOTE_COST }
+        : value.startsWith('cosmetic:') ? { label: `Apply — ${PLATE_LABOR_GOLD}g` }
+        : { label: `Apply — ${PLATE_BAR_COST} bar + ${PLATE_LABOR_GOLD}g` },
+      onPreview: value => window.SmithyItemPreview?.choose(previewKey, value),
+      onApply: choice => {
+        window.SmithyItemPreview?.choose(previewKey, choice);
+        if (choice === 'pattern') { openVerdigrisPatternEditor(itemKey); return; }
+        if (choice.startsWith('library-pattern:')) {
+          const patternId = choice.slice('library-pattern:'.length); // Selected owned library motif, without the authoring editor.
+          const pattern = window.PatternLibrary?.getById?.(patternId);
+          if (pattern) applyVerdigrisPattern(itemKey, pattern, patternId);
+          else deps.showToast('That pattern is unavailable.', false);
+          return;
+        }
+        applyMetalToolPlating(itemKey, choice);
+      },
+    });
+    finish.appendChild(chooser.element);
+    if (plating?.mode === 'pattern') {
+      const placement = ui.el('div', 'smithy-pattern-placement');
+      placement.appendChild(ui.el('div', 'smithy-subsection-title', 'Pattern placement'));
+      placement.appendChild(ui.el('div', 'smithy-hint', 'Changes here apply instantly and are free — no Apply needed.'));
+      finish.appendChild(placement);
+      window.PatternQuickControls?.mount(placement, {
+        title: 'Verdigris pattern placement',
+        summary: 'Fine-tune scale, position and rotation',
+        randomLabel: 'Randomize framing',
+        getPattern: () => {
+          const active = deps.toolPlating(itemKey);
+          return active?.mode === 'pattern' ? (active.pattern || window.PatternLibrary?.getById?.(active.patternLibraryId) || null) : null;
+        },
+        onChange: pattern => {
+          if (updateToolPatternPlacement(itemKey, pattern)) window.SmithyItemPreview?.saved(previewKey);
+        }, // No second plating charge for instance placement edits.
+      });
+    }
+    info.appendChild(finish);
+
+    card.appendChild(info);
+    window.SmithyItemPreview?.register(card, previewKey, choice => toolPreview(itemKey, choice));
+    panel.appendChild(card);
+  }
+
+  function renderGearTab(panel) {
+    const ui = window.SmithyMenuUI;
+    const gearInventory = deps.getGearInventory();
+    const tools = Object.keys(gearInventory?.tools || {}).filter(key => gearInventory.tools[key] && deps.TOOL_ITEM_DEFS[key]?.metalKey);
+    const entries = [
+      ...tools.map(itemKey => ({ key: 'tool:' + itemKey, label: deps.TOOL_ITEM_DEFS[itemKey].label, icon: deps.TOOL_ITEM_DEFS[itemKey].icon,
+        visual: () => toolPreview(itemKey), renderDetail: host => renderToolDetail(host, itemKey, 'tool:' + itemKey) })),
+      ...(window.MetalArmorSystem?.smithyGearItems?.() || []),
+    ];
+    if (!entries.length) { panel.appendChild(ui.el('p', 'smithy-hint', 'Nothing smithed yet. Weapons and metal clothing you own appear here for finishes and reforging.')); return; }
+    if (!entries.some(entry => entry.key === gearSelection)) gearSelection = entries[0].key;
+    panel.appendChild(ui.pictureGrid({ label: `Your metal gear · Motes of Prowess: ${Math.max(0, Number(gearInventory?.motesOfProwess) || 0)}`,
+      items: entries.map(entry => ({ key: entry.key, label: entry.label, icon: entry.icon, visual: entry.visual })),
+      value: gearSelection, onPick: key => { gearSelection = key; renderMetalCraftShopPage(); window.SmithyItemPreview?.saved(key); } }));
+    entries.find(entry => entry.key === gearSelection).renderDetail(panel);
+  }
+
   function renderMetalCraftShopPage() {
     window.WeaponTrustVisits?.syncSmithingShapeUnlocks?.();
     if (!deps.UNLOCKED_TOOL_SHAPES.includes(metalCraftActiveShape)) metalCraftActiveShape = deps.UNLOCKED_TOOL_SHAPES[0];
@@ -405,154 +601,29 @@
     const title = document.querySelector('#mpMetalCraftShop .menu-section-title'); // Reflects the permanent building upgrade in the existing shop header.
     if (title) title.textContent = window.TownMine?.hasImprovement?.('foundry') ? "Sloomi & Kzubug's Foundry" : "Sloomi & Kzubug's Smithing Counter";
     const list = document.getElementById('metalCraftShopList');
-    if (!list) return;
+    if (!list || !window.SmithyMenuUI) return;
+    const ui = window.SmithyMenuUI;
     const scrollHost = document.getElementById('smithyShopControls'); // Preserve the player's reading position when the list is rebuilt.
-    const scrollTop = scrollHost?.scrollTop || 0;
+    const tabs = [
+      { key: 'forge', label: '🔨 Forge' },
+      ...(window.FoundryShop && window.TownMine?.improvementStatus?.('foundry') ? [{ key: 'foundry', label: '⚒️ Foundry' }] : []),
+      ...(window.MetalArmorSystem?.ARMOR_BLUEPRINTS && Object.keys(window.MetalArmorSystem.ARMOR_BLUEPRINTS).length ? [{ key: 'armor', label: '🛡 Armor' }] : []),
+      { key: 'gear', label: '✨ My Gear' },
+    ];
+    if (!tabs.some(tab => tab.key === activeTab)) activeTab = 'forge';
+    const sameTab = list.dataset.smithyPage === activeTab;
+    const scrollTop = sameTab ? (scrollHost?.scrollTop || 0) : 0; // A new page starts at its top.
+    list.dataset.smithyPage = activeTab;
     window.SmithyItemPreview?.begin();
     list.innerHTML = '';
-    window.FoundryShop?.render?.(list);
-    const gearInventory = deps.getGearInventory();
-
-    const craftHdr = document.createElement('div');
-    craftHdr.className = 'shop-section-label';
-    craftHdr.textContent = `🔨 Craft a New Tool  (from ${CRAFT_BAR_COST} bars + ${CRAFT_LABOR_GOLD}g; every metal costs the same — each trades bonuses for penalties)`;
-    list.appendChild(craftHdr);
-
-    const shapeTabs = document.createElement('div');
-    shapeTabs.className = 'supply-tabs';
-    deps.UNLOCKED_TOOL_SHAPES.forEach(shapeKey => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'supply-tab' + (shapeKey === metalCraftActiveShape ? ' active' : '');
-      btn.textContent = deps.TOOL_SHAPE_DEFS[shapeKey].label;
-      btn.onclick = () => {
-        metalCraftActiveShape = shapeKey;
-        renderMetalCraftShopPage();
-        const firstMetal = deps.VERDIGRIS_METAL_KEYS[0]; // Show the newly selected shape rather than falling back to the Foundry builder.
-        if (firstMetal) window.SmithyItemPreview?.saved('forge:' + deps.craftedToolItemKey(shapeKey, firstMetal));
-      };
-      shapeTabs.appendChild(btn);
-    });
-    list.appendChild(shapeTabs);
-
-    deps.VERDIGRIS_METAL_KEYS.forEach(metalKey => {
-      const metal = deps.METAL_DEFS[metalKey];
-      const forgeBars = window.MetalReinforcement.forgeBarCost(CRAFT_BAR_COST, metalKey, deps.METAL_DEFS); // Visible smithing bar cost matches purchase validation.
-      const owned = deps.inventory[deps.metalBarItemKey(metalKey)] || 0;
-      const itemKey = deps.craftedToolItemKey(metalCraftActiveShape, metalKey);
-      const alreadyOwned = !!gearInventory?.tools?.[itemKey];
-      const row = document.createElement('div');
-      row.className = 'shop-row';
-      row.innerHTML = `
-        <div class="sh-icon">🔶</div>
-        <div class="sh-info">
-          <div class="sh-name">${deps.esc(metal.label)} ${deps.esc(deps.TOOL_SHAPE_DEFS[metalCraftActiveShape].label)}</div>
-          <div class="sh-desc">${deps.esc(materialSummary(metalKey))}</div>
-          <div class="sh-desc">Bars owned: ${owned}${alreadyOwned ? ' — already smithed' : ''}</div>
-          <div class="sh-price">${forgeBars} bars + ${CRAFT_LABOR_GOLD}g</div>
-        </div>
-        <button class="shop-buy-btn" data-metal="${metalKey}" ${alreadyOwned ? 'disabled' : ''}>${alreadyOwned ? 'Owned' : 'Smith'}</button>
-      `;
-      row.querySelector('[data-metal]')?.addEventListener('click', () => craftMetalTool(metalCraftActiveShape, metalKey));
-      window.SmithyItemPreview?.register(row, 'forge:' + itemKey, () => toolPreview(itemKey, undefined, true));
-      list.appendChild(row);
-    });
-
-    window.MetalArmorSystem?.renderSmithySection?.(list); // Metal-clothing subsection: registered armor blueprints can occupy any clothing slot and unlock cosmetic treatments at Temper 5.
-
-    const ownedCrafted = Object.keys(gearInventory?.tools || {}).filter(key => deps.TOOL_ITEM_DEFS[key]?.metalKey);
-    if (ownedCrafted.length) {
-      const plateHdr = document.createElement('div');
-      plateHdr.className = 'shop-section-label';
-      plateHdr.textContent = `✨ Tool Treatments — Finish, Clear, or Reforge · Motes of Prowess: ${Math.max(0, Number(gearInventory?.motesOfProwess) || 0)}`;
-      list.appendChild(plateHdr);
-
-      const unlockedFinishes = cosmeticFinishUnlocks(); // One read per render; unlocks are shared by every weapon.
-      ownedCrafted.forEach(itemKey => {
-        const def = deps.TOOL_ITEM_DEFS[itemKey];
-        const verdigrisPct = Math.round(deps.toolVerdigrisFraction(itemKey) * 100);
-        const plating = deps.toolPlating(itemKey);
-        const reinforcement = deps.toolReinforcementProgress(itemKey); // Current saved reforge rank (legacy saves already converted).
-        const nextReinforcement = nextReforge(itemKey); // The one affordable-or-unaffordable step shown in the shop.
-        const nextOreLabel = nextReinforcement ? (window.MetalReinforcement.MATERIAL_BY_KEY[nextReinforcement.oreKey]?.label || nextReinforcement.oreKey) : '';
-        const nextOreOwned = nextReinforcement ? stock(oreItemKey(nextReinforcement.oreKey)) : 0;
-        const nextBarsOwned = nextReinforcement ? stock(deps.metalBarItemKey(def.metalKey)) : 0; // Used by the visible cost/stock notice.
-        const platingText = plating
-          ? (plating.mode === 'cosmetic' ? `Finish: ${deps.METAL_DEFS[plating.metalKey]?.label}`
-            : plating.mode === 'pattern' ? 'Authored verdigris-removal pattern'
-            : 'Verdigris-resistant coat')
-          : `Live verdigris: ${verdigrisPct}%`;
-        const patternEligible = deps.toolVerdigrisPatternEligible(itemKey);
-        const plateOptions = [
-          `<option value="clear">— live verdigris (clear plating) —</option>`,
-          `<option value="resistant">Verdigris-resistant coat (${deps.esc(deps.METAL_DEFS[def.metalKey].label)})</option>`,
-          // Every other metal's clean color, verdigris alloys included. Unlocked
-          // finishes apply for labor only; locked ones offer a one-time mote unlock.
-          ...Object.keys(deps.METAL_DEFS).filter(k => k !== def.metalKey).map(k => unlockedFinishes.has(k)
-            ? `<option value="cosmetic:${k}">Finish: ${deps.esc(deps.METAL_DEFS[k].label)}</option>`
-            : `<option value="unlock:${k}">Unlock finish: ${deps.esc(deps.METAL_DEFS[k].label)} (${COSMETIC_FINISH_MOTE_COST} motes)</option>`),
-          // Only offered once this weapon has finished its procedural growth
-          // (mastery 5) — see toolVerdigrisPatternEligible. Mutually
-          // exclusive with every option above: picking it (and saving in the
-          // editor) replaces whatever plating/pattern this tool already had.
-          ...(patternEligible ? [
-            ...(window.PatternLibrary?.listAvailable?.() || []).map(entry => `<option value="library-pattern:${deps.esc(entry.id)}">Pattern: ${deps.esc(entry.label || entry.id)}</option>`),
-            '<option value="pattern">Author a verdigris-removal pattern…</option>',
-          ] : []),
-        ].join('');
-        const row = document.createElement('div');
-        row.className = 'shop-row mc-tool-row';
-        row.innerHTML = `
-          <div class="sh-icon">${def.icon}</div>
-          <div class="sh-info">
-            <div class="sh-name">${deps.esc(def.label)}</div>
-            <div class="sh-desc">${deps.esc(platingText)} — Mastery ${deps.toolMasteryLevel(itemKey)}/5 — Reforge: ${reinforcement ? deps.esc(reinforcement.label) + ' (' + reinforcement.displayRank + '/' + (reinforcement.maxRank + 1) + ')' : 'N/A'}</div>
-            <div class="sh-desc">${deps.esc(materialSummary(def.metalKey))}</div>
-            <div class="mc-tool-controls">
-              <select class="mc-plate-select">${plateOptions}</select>
-              <button class="shop-buy-btn mc-plate-btn">Apply</button>
-            </div>
-            ${nextReinforcement ? `<div class="mc-tool-controls">
-              <button class="shop-buy-btn mc-reinforce-btn">Reforge to ${deps.esc(nextReinforcement.label)} (${nextReinforcement.oreCount} ${deps.esc(nextOreLabel)} Ore + ${nextReinforcement.bars} bars + ${nextReinforcement.gold}g)</button>
-            </div>
-            <div class="sh-desc">Next: ${deps.esc(nextReinforcement.label)} · ${nextOreOwned}/${nextReinforcement.oreCount} ore · ${nextBarsOwned}/${nextReinforcement.bars} ${deps.esc(deps.METAL_DEFS[def.metalKey].label)} bars · Power ${reinforcement.multiplier.toFixed(3)}× → ${nextReinforcement.multiplier.toFixed(3)}×</div>` : '<div class="sh-desc">No further reforge is currently possible.</div>'}
-          </div>
-        `;
-        const previewKey = 'tool:' + itemKey; // Stable selection for this literal owned weapon.
-        window.SmithyItemPreview?.register(row, previewKey, choice => toolPreview(itemKey, choice));
-        row.querySelector('.mc-plate-select')?.addEventListener('change', event => window.SmithyItemPreview?.choose(previewKey, event.target.value));
-        row.querySelector('.mc-plate-btn')?.addEventListener('click', () => {
-          const choice = row.querySelector('.mc-plate-select').value;
-          window.SmithyItemPreview?.choose(previewKey, choice);
-          if (choice === 'pattern') { openVerdigrisPatternEditor(itemKey); return; }
-          if (choice.startsWith('library-pattern:')) {
-            const patternId = choice.slice('library-pattern:'.length); // Selected owned library motif, without the authoring editor.
-            const pattern = window.PatternLibrary?.getById?.(patternId);
-            if (pattern) applyVerdigrisPattern(itemKey, pattern, patternId);
-            else deps.showToast('That pattern is unavailable.', false);
-            return;
-          }
-          applyMetalToolPlating(itemKey, choice);
-        });
-        row.querySelector('.mc-reinforce-btn')?.addEventListener('click', () => {
-          window.SmithyItemPreview?.saved(previewKey);
-          reinforceMetalTool(itemKey);
-        });
-        if (plating?.mode === 'pattern') {
-          window.PatternQuickControls?.mount(row.querySelector('.sh-info') || row, {
-            title: 'Verdigris pattern placement',
-            getPattern: () => {
-              const active = deps.toolPlating(itemKey);
-              return active?.mode === 'pattern' ? (active.pattern || window.PatternLibrary?.getById?.(active.patternLibraryId) || null) : null;
-            },
-            onChange: pattern => {
-              if (updateToolPatternPlacement(itemKey, pattern)) window.SmithyItemPreview?.saved(previewKey);
-            }, // No second plating charge for instance placement edits.
-          });
-        }
-        list.appendChild(row);
-      });
-    }
+    list.appendChild(ui.tabs(tabs, activeTab, key => { activeTab = key; renderMetalCraftShopPage(); }));
+    const panel = ui.el('div', 'smithy-tab-panel');
+    panel.setAttribute('role', 'tabpanel');
+    list.appendChild(panel);
+    if (activeTab === 'forge') renderForgeTab(panel);
+    else if (activeTab === 'foundry') window.FoundryShop.render(panel);
+    else if (activeTab === 'armor') window.MetalArmorSystem?.renderSmithyCraftSection?.(panel); // Registered armor blueprints can occupy any clothing slot; finishes for owned pieces live under My Gear.
+    else renderGearTab(panel);
     window.SmithyItemPreview?.finish();
     if (scrollHost) scrollHost.scrollTop = scrollTop;
   }

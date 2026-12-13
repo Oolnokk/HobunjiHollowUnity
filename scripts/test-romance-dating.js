@@ -86,6 +86,7 @@ const run = file => vm.runInContext(read(file), context, { filename: file });
 run('docs/js/activity-events.js');
 run('docs/js/world-action-input-claims.js');
 run('docs/config/romance-config.js');
+run('docs/config/romance-family-reproduction.js');
 run('docs/js/npc-scheduling.js');
 run('docs/js/npc-social-relationship-bridge-v2.js');
 run('docs/js/romance-family.js');
@@ -336,7 +337,22 @@ townCfg.daysOfWeekMod = oldTownMod;
 const fam = W.RomanceFamily._test;
 assert.equal(fam.resolveKind('tooth_hatayap'), 'spouse_live', 'male player + female spouse of the same species → spouse pregnancy');
 W.__hobunjiPlayerProfile.appearance.speciesId = 'kenkari';
-assert.equal(fam.resolveKind('tooth_hatayap'), 'adoption', 'different species → adoption dream');
+assert.equal(fam.resolveKind('tooth_hatayap'), 'adoption', 'unrelated species → adoption dream');
+const compatibleGroups = [['engh-sho','mao-ao'], ['tletingan','nuhongan','longoran'], ['mashtzarr','mammakhbuur'], ['kenkari','rakakoan']];
+for (const group of compatibleGroups) for (const a of group) for (const b of group) {
+  const birthType = group[0] === 'kenkari' ? 'egg' : 'live';
+  for (const [playerGender, spouseGender, kind] of [['male','female','spouse_'+birthType], ['female','male','player_'+birthType], ['male','male','adoption'], ['female','female','adoption']]) {
+    assert.equal(fam.resolveKindFor({speciesId:a,gender:playerGender}, {speciesId:b,gender:spouseGender}), kind, a + '/' + b);
+  }
+  assert.equal(fam.inheritedSpecies(a,b,()=>0.1),a);
+  assert.equal(fam.inheritedSpecies(a,b,()=>0.9),b);
+}
+for (const a of compatibleGroups) for (const b of compatibleGroups) if (a !== b) {
+  assert.equal(fam.resolveKindFor({speciesId:a[0],gender:'male'}, {speciesId:b[0],gender:'female'}), 'adoption');
+}
+assert.equal(fam.resolveKindFor({speciesId:'porakaneki',gender:'male'},{speciesId:'kenkari',gender:'female'}),'adoption','art inheritance must not imply biological compatibility');
+assert.equal(fam.resolveKindFor({speciesId:"Rakako'an",gender:'female'},{speciesId:'kenkari',gender:'male'}),'player_egg','legacy Rakako’an spelling is an egg layer');
+assert.equal(fam.inheritedSpecies('mashtzarr','mammakh',()=>0.9),'mammakhbuur','legacy Mammakh is converted to an existing newborn asset ID');
 W.__hobunjiPlayerProfile.appearance.speciesId = 'engh-sho';
 clock.hour = 12;
 W.RomanceFamily.tick();
@@ -578,8 +594,41 @@ assert.equal(W.RomanceFamily.usefulnessInfo('tooth_hatayap').level, 2, 'invalid 
 W.RomanceFamily.restore(savedFamily);
 delete W.DewVats;
 const priorPlan = fam.getFamily().pregnancy; // Save the later biological plan while exercising adoption deferrals.
-const dream = { spouseId: 'tooth_hatayap', kind: 'adoption', dueRawDay: clock.rawDay, announced: true, born: false };
+const dream = { spouseId: 'tooth_hatayap', kind: 'adoption', dueRawDay: clock.rawDay, announceRawDay: clock.rawDay - 28, announced: false, born: false };
 fam.getFamily().pregnancy = dream;
+const originalDreamGender = W.__hobunjiPlayerProfile.appearance.gender; // A genuine same-sex pairing, not a compatible biological plan.
+W.__hobunjiPlayerProfile.appearance.gender = 'female';
+const sentAdoptionLetters = []; // Capture the real family announcement hook's mail handoff.
+let mailAvailable = false;
+W.MailDelivery = {
+  registerSeries(template) { assert.equal(template.body, ''); assert.equal(template.from, 'Father Hunundi Hodu'); },
+  sendSeries(prefix, instance) {
+    assert.equal(prefix, 'hunundi-adoption');
+    if (!mailAvailable) return {ok:false};
+    sentAdoptionLetters.push(instance);
+    return {ok:true};
+  },
+};
+const dreamDueDay = clock.rawDay;
+clock.rawDay = dream.announceRawDay - 1;
+fam.maybeAnnounce();
+assert.equal(dream.announced,false,'no letter before the pregnancy-equivalent date');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0);
+clock.rawDay = dream.announceRawDay;
+const timersBeforeAnnouncement = timeouts.length; // A non-sleep time passage must queue mail without opening a dream.
+fam.onTimePassage({detail:completion({kind:'wait',actualHours:8,to:{day:clock.rawDay,time01:0.1},participants:[participant({kind:'wait',bed:null,seat:SEAT})]})});
+assert.equal(timeouts.length,timersBeforeAnnouncement,'announcement is independent of the dream UI');
+assert.equal(dream.announced,true,'letter is scheduled on the pregnancy-equivalent date even if a Wait crossed midnight');
+assert.equal(dream.born,false,'letter does not open the child creator or deliver the child');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'failed enqueue is saved for retry');
+fam.maybeAnnounce();
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'same-day repeat does not enqueue twice');
+mailAvailable = true;
+fam.flushAdoptionMail();
+fam.flushAdoptionMail();
+assert.equal(sentAdoptionLetters.length,1,'successful retry sends exactly one letter');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0,'mail ownership transfers to the mail system');
+clock.rawDay = dreamDueDay;
 const oldArea = player.area;
 player.area = 'interior';
 assert.equal(fam.postponeDream(1), true);
@@ -618,7 +667,11 @@ const beforeDreamCountdownCheck = clock.rawDay; // Restores the same simulated d
 clock.rawDay = dream.nextDreamRawDay + 1;
 assert.match(familyPanel.render().summary, /Adoption dream eligible/, 'the panel distinguishes a ready dream from an arriving visitor');
 clock.rawDay = beforeDreamCountdownCheck;
-fam.getFamily().pendingAdoption = { spouseId: 'tooth_hatayap' }; // A finished dream queues Father Hunundi without an exact timestamp.
+assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),true);
+assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),false,'duplicate creator callback cannot complete twice');
+assert.equal(sentAdoptionLetters.length,1,'postponing and completing the dream do not send another letter');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0);
+delete W.MailDelivery;
 assert.match(familyPanel.render().summary, /Adoption visit queued/, 'finished dream reports the queued doorstep visit');
 assert.match(familyPanel.render().note, /Exit the farmhouse/, 'the visitor depends on a farmhouse exit');
 W.DoorstepVisits = {
@@ -639,6 +692,27 @@ assert.match(familyPanel.render().rows.find(([key]) => key === 'Status')[1], /Aw
 fam.getFamily().pendingBaby.bornRawDay = null; // A malformed legacy save must not imply a child arrived on raw day zero.
 assert.equal(familyPanel.render().rows.find(([key]) => key === 'Arrival date')[1], 'Not recorded');
 fam.getFamily().pendingBaby = null;
+W.__hobunjiPlayerProfile.appearance.gender = originalDreamGender;
+const legacyDream = {spouseId:'tooth_hatayap',kind:'adoption',announced:true,born:false,dueRawDay:clock.rawDay+28,nextDreamRawDay:clock.rawDay+56};
+fam.getFamily().pregnancy = legacyDream;
+const previousSpecies = W.__hobunjiPlayerProfile.appearance.speciesId;
+W.__hobunjiPlayerProfile.appearance.speciesId = 'mao-ao';
+fam.migrateFamilyPlan(legacyDream);
+assert.equal(legacyDream.kind,'spouse_live','uncompleted old Yubashi adoption plan migrates to pregnancy');
+assert.equal(legacyDream.announced,false);
+assert.equal(legacyDream.nextDreamRawDay,undefined);
+assert.equal(legacyDream.dueRawDay,clock.rawDay+28,'migration preserves due date');
+const oldSpouseSpecies = tooth.rec.avatarEditor.rawExport.appearance.speciesId; // Exercise both actual player and NPC appearance paths.
+W.__hobunjiPlayerProfile.appearance.speciesId = 'rakakoan';
+tooth.rec.avatarEditor.rawExport.appearance.speciesId = 'rakakoan';
+const oldLivePlan = {spouseId:'tooth_hatayap',kind:'spouse_live',announced:true,born:false,dueRawDay:clock.rawDay+28};
+fam.getFamily().pregnancy = oldLivePlan;
+fam.migrateFamilyPlan(oldLivePlan);
+assert.equal(oldLivePlan.kind,'spouse_egg','existing Rakako’an live-birth plans become egg plans');
+assert.equal(oldLivePlan.announced,false);
+assert.equal(oldLivePlan.dueRawDay,clock.rawDay+28);
+tooth.rec.avatarEditor.rawExport.appearance.speciesId = oldSpouseSpecies;
+W.__hobunjiPlayerProfile.appearance.speciesId = previousSpecies;
 fam.getFamily().pregnancy = priorPlan;
 player.area = oldArea;
 

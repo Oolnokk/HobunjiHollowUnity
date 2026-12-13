@@ -147,7 +147,20 @@
     entries.get(selected)?.row.classList?.add('smithy-preview-selected');
     refresh();
   }
+  // Small, cropped picture of an item for the smith's picker grids. Same
+  // renderer as the big preview, so a thumbnail shows the item's real finish.
+  const thumbnails = new Map(); // signature → Promise<data URL>; bounded, oldest evicted.
+  function thumbnail(visual) {
+    if (!visual?.sprite || !window.ToolMetalRecolor?.getRecoloredCanvas) return Promise.resolve(null);
+    const signature = JSON.stringify([visual.sprite, visual.options, visual.assembly || null]);
+    if (!thumbnails.has(signature)) {
+      const promise = renderVisual(visual).then(imageUrl).catch(() => { thumbnails.delete(signature); return null; });
+      thumbnails.set(signature, promise);
+      if (thumbnails.size > 96) thumbnails.delete(thumbnails.keys().next().value);
+    }
+    return thumbnails.get(signature);
+  }
   function choose(key, value) { activate(key, value, true); }
   function saved(key) { activate(key, undefined, true); } // Read the just-committed pattern, never the stale dropdown selection.
-  window.SmithyItemPreview = Object.freeze({ begin, reset, register, finish, choose, saved });
+  window.SmithyItemPreview = Object.freeze({ begin, reset, register, finish, choose, saved, thumbnail });
 })();

@@ -239,7 +239,7 @@
         continue;
       }
       if (!craftDeps.TOOL_SHAPE_DEFS[gift.shapeKey]) {
-        craftDeps.TOOL_SHAPE_DEFS[gift.shapeKey] = { ...base, label: base.label || gift.shapeKey, shapeKey: gift.shapeKey };
+        craftDeps.TOOL_SHAPE_DEFS[gift.shapeKey] = { ...base, baseSprite: base.baseSprite || base.sprite, label: base.label || gift.shapeKey, shapeKey: gift.shapeKey }; // Shape pickers (smith Forge grid) read baseSprite, like the built-in shapes.
       }
       for (const metalKey of (craftDeps.VERDIGRIS_METAL_KEYS || [])) {
         const itemKey = craftDeps.craftedToolItemKey?.(gift.shapeKey, metalKey) || `${gift.shapeKey}_${metalKey}`;

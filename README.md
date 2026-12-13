@@ -383,7 +383,7 @@ will need addressing.
   in your chairs, potters around the farm, some afternoons back on their old
   town schedule).
 - **Children** (`docs/js/romance-family.js`): 3 months after the wedding a
-  pregnancy/egg is announced for same-species opposite-gender couples; the
+  pregnancy/egg is announced for biologically compatible opposite-gender couples; the
   first sleep in your farmhouse bed after 4 months brings the birth/hatching
   (or, for any other pairing, a dream in which the real character creator —
   `HobunjiOnboarding.openCreator`, the same creator UI plus its redesign/life
@@ -413,7 +413,7 @@ will need addressing.
 
 ### Family roadmap and hybrid schedules
 
-- An adoption dream now offers a direct decision before opening child creation. You may accept, or postpone until a later farmhouse sleep after **1, 14, or 28 in-game days**; the chosen earliest day persists through saves. Biological pregnancy and eggs are unchanged.
+- An adoption dream now offers a direct decision before opening child creation. You may accept, or postpone until a later farmhouse sleep after **1, 14, or 28 in-game days**; the chosen earliest day persists through saves. Biological pregnancy and eggs also apply between the Yubashi, Slagothim, Oliphanti and Kenkari/Rakako’an subspecies; the newborn randomly inherits either parent's species ID. On the pregnancy/egg announcement day, one month before the first eligible adoption dream, Father Hunundi queues a separate Pingdort letter (body intentionally unauthored), without replacing his doorstep visit. The letter body and biological groups are authored in `docs/config/romance-family-reproduction.js`.
 - `romance.family.maxChildrenPerMarriage` defaults to zero (unlimited), with optional positive caps. Siblings share the current household routines and individually saved usefulness XP; unique sibling conversations are not yet authored.
 - Once children finish toddlerhood, they become tagged villagers, form a social friendship with **Gantami Ginju**, and may visit town between 11:00 and 16:00 on a stable roll of 65% of days. They react to live village-child locations, prefer their listed friends, or use valid public stations; they stay at the farm when no safe town spot exists. Vat work has priority.
 - Spouses continue their existing authored NPC agenda during town visits (normally noon–17:00 every third day), returning to the farm routine for the other hours. `romance.spouse.townVisitsByNpc` permits authoring visits by weekday/time per spouse. The Farmwork manager assigns spouses, children, and toddlers to plots; only children and toddlers can be assigned to squeezing vats through the character command wheel. Work levels are visible beside worker names.

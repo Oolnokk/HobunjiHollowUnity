@@ -9,7 +9,7 @@
   const base = selfUrl || new URL('./js/', location.href);
   const needsAgeAuthoring = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname); // Only the editor needs family age defaults ahead of lineup.
   const urls = [
-    new URL('../config/character-rig-scale-defaults.js?v=20261212maoaoExtremities1', base).href,
+    new URL('../config/character-rig-scale-defaults.js?v=20261213nuhonganSize1', base).href,
     ...(needsAgeAuthoring ? [
       new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
@@ -17,7 +17,7 @@
     new URL('attachment-rig-latest-authored-snapshot-core.js?v=20261201bakedLimbs2', base).href,
     new URL('character-rig-maoao-authored-20260905.js?v=20260905b', base).href,
     new URL('mammakhbuur-species-runtime.js?v=20261126neckAudit2', base).href,
-    new URL('nuhongan-species-runtime.js?v=20261126h1748a4f', base).href,
+    new URL('nuhongan-species-runtime.js?v=20261213nuhonganSize2', base).href,
     new URL('longoran-species-runtime.js?v=20261126h58b0f37', base).href,
     new URL('harlyao-species-runtime.js?v=20261126neckAudit2', base).href,
     new URL('omgurku-connector-rig.js?v=20261022pantsFallback1', base).href,
@@ -35,7 +35,7 @@
     new URL('maoao-arm-tint-runtime.js?v=20260907a', base).href,
     new URL('shoulder-camera-character-framing.js?v=20261024h224e340', base).href,
     new URL('shoulder-camera-reset-button.js?v=20261007h767d135', base).href,
-    new URL('character-scale-comparison-host-bridge.js?v=20261212maoaoExtremities2', base).href,
+    new URL('character-scale-comparison-host-bridge.js?v=20261213nuhonganSize2', base).href,
     new URL('character-scale-comparison.js?v=20261212starterPantsAudit3', base).href,
     new URL('character-scale-comparison-body-input-guard.js?v=20261126neckAudit2', base).href,
     new URL('character-scale-comparison-presentation.js?v=20261126neckAudit2', base).href,
