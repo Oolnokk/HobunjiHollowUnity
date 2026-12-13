@@ -1367,10 +1367,11 @@
       const solveTarget = solvedY === target.y ? target : groundedSolveTarget.copy(target); // Do not accumulate corrections into animation state.
       solveTarget.y = solvedY;
       const bend = legBend[side];
+      const bendWeight = state.motionMode === 'kick' && state.kickStart?.side === side ? 1 - state.kickStart.strikeWeight : 1; // Remove authored knee bend at full kick extension, then restore it during recovery.
       const kickDz = solveTarget.z - chain.hip.position.z; // Detect the singular forward-pole direction for kick IK.
       const kickPole = state.motionMode === 'kick' && Math.hypot(solveTarget.x - chain.hip.position.x, solveTarget.y - chain.hip.position.y) < Math.abs(kickDz) * 1e-4 ? kickVerticalPole : null;
       const solved = window.LegBones.solveTwoBoneLeg(THREE, {
-        hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z, foldForward: kickPole,
+        hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x * bendWeight, bendDegZ: bend.z * bendWeight, foldForward: kickPole,
         foldMaxLength: state.motionMode === 'kick' ? Math.max(0.001, posteriorY - contactY) : state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
       });
       // IK solves in the stationary leg-root frame. Convert only the thigh
@@ -1940,14 +1941,34 @@
 
     // Project the requested ankle onto the reachable sphere, accounting for
     // the foot solver's automatic sole clearance. Avoid singular hip targets.
-    function constrainKickFoot(target, side, length, contactY) {
+    function constrainKickFoot(target, side, length, contactY, straighten = 0) {
       const hip = legChains[side].hip.position, sole = kickSoleLift(side);
       target.y = Math.max(contactY, target.y);
       const dx = target.x - hip.x, dy = target.y + sole - hip.y, dz = target.z - hip.z;
       const distance = Math.hypot(dx, dy, dz);
-      if (distance < 1e-8) { target.set(hip.x, Math.max(contactY, hip.y - length * .025 - sole), hip.z); return target; }
-      const scale = Math.max(length * .025, Math.min(length, distance)) / distance;
-      if (Math.abs(scale - 1) > 1e-9) target.set(hip.x + dx * scale, Math.max(contactY, hip.y + dy * scale - sole), hip.z + dz * scale);
+      if (distance < 1e-8) {
+        target.set(hip.x, Math.max(contactY, hip.y - length * .025 - sole), hip.z);
+      } else {
+        const scale = Math.max(length * .025, Math.min(length, distance)) / distance;
+        if (Math.abs(scale - 1) > 1e-9) target.set(hip.x + dx * scale, Math.max(contactY, hip.y + dy * scale - sole), hip.z + dz * scale);
+      }
+      if (straighten > 0) {
+        // Preserve the authored (reachable) height and horizontal aim; extend
+        // along that heading until the *solved* hip-to-ankle length is full.
+        // Re-read sole lift after the first projection, since it depends on height.
+        const vertical = target.y + kickSoleLift(side) - hip.y;
+        const x = target.x - hip.x, z = target.z - hip.z;
+        const horizontal = Math.hypot(x, z);
+        const fullHorizontal = Math.sqrt(Math.max(0, length * length - vertical * vertical));
+        const reach = horizontal + (fullHorizontal - horizontal) * straighten;
+        if (horizontal > 1e-8) {
+          target.x = hip.x + x * reach / horizontal;
+          target.z = hip.z + z * reach / horizontal;
+        } else {
+          target.x = hip.x;
+          target.z = hip.z + reach; // Anatomical forward is the deterministic fallback for a vertical/zero aim.
+        }
+      }
       return target;
     }
 
@@ -1995,6 +2016,7 @@
       const plant = smoothstep01((returnT - 0.55) / 0.45); // Finish the landing with zero endpoint velocity.
       const chamberWeight = entry * (1 - extension + extension * retract) * (1 - plant);
       const strikeWeight = entry * extension * (1 - retract);
+      start.strikeWeight = strikeWeight; // Shared extension weight for the ankle projection and authored knee-bend fade.
       const recovery = smoothstep01(returnT); // Return support to any residual split stance.
       // Forward kicks counterbalance with a small lean; side kicks rotate the
       // portrait about its pelvis while the existing independent leg rig stays in attack space.
@@ -2035,7 +2057,7 @@
         // Respect the actual three-dimensional hip-to-ankle reach, not just Y/Z.
         // Preserve a running entry stride until the windup has finished.
         if (striking && (neutral || p >= wf || entry > .999)) {
-          constrainKickFoot(target, side, length, contactY); // Full 3D reach now measured from the rotated hip, for default and custom kicks.
+          constrainKickFoot(target, side, length, contactY, strikeWeight); // Fully extended at impact/hold; chamber and recovery retain their bend.
         }
         applyLegChain(side);
       }
@@ -2229,7 +2251,7 @@
       const rightBounds = footBoundsInRoot(state.right);
       const currentLegLength = standingLegLength(); // Shown in mobile-facing diagnostics so stride scaling can be verified without a console.
       return {
-        lastChange: 'Attack-clock kick pose temporarily replaces gait and restores normal leg ownership on release',
+        lastChange: 'Kicks reach full leg extension at strike/hold and restore authored bend through recovery',
         kick: { active: state.motionMode === 'kick', side: state.kickStart?.side || null, progress: state.kickStart?.progress ?? null, bodyRotationDeg: state.kickBodyRotation ? { pitch: state.kickBodyRotation.pitch * 180 / Math.PI, yaw: state.kickBodyRotation.yaw * 180 / Math.PI, roll: state.kickBodyRotation.roll * 180 / Math.PI } : null }, // Existing mobile-visible pose diagnostics.
         motionMode: state.motionMode,
         instancePosteriorFixed: fixedPosterior, gaitReachLimit: Number.isFinite(gaitReachLimit)?gaitReachLimit:null, stanceDropMax: Number.isFinite(stanceDropMax)?stanceDropMax:null, // Mobile diagnostics for short-legged actors.
