@@ -263,6 +263,8 @@
     const afflictionRatio = first ? ratio : numeric(mods.affliction, 1) * ratio; // First-hit maps already contain mastery/enchantment scaling; never apply it twice.
     const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(rawAfflictions, afflictionRatio)
       || Object.fromEntries(Object.entries(rawAfflictions || {}).map(([id, amount]) => [id, numeric(amount) * afflictionRatio]));
+    const previousKnockback = attack.onEchoHit ? target._knockbackCollisionImpact : null;
+    const hitX = target.x, hitY = target.y; // Independent echo's displacement.
     const healthBefore = Number(target.health); // Damage-derived enchantments receive only accepted post-mitigation damage.
     const applied = deps.damageCreature(target, damage, numeric(attack.actor.x), numeric(attack.actor.y), knockback, {
       attacker: attack.actor, // Explicit replay owner for damage and collision attribution.
@@ -284,6 +286,7 @@
         }); // Secondary illusion buildup and the 50% turning chance both scale by the echo's power.
       }
     }
+    attack.onEchoHit?.(target, window.Combat?.comboData?.landedKnockbackDistance?.(target, previousKnockback, hitX, hitY) || 0);
     replayCount++;
     return true;
   }
@@ -341,7 +344,7 @@
           if (numeric(target.invulnUntil) > strikeNow) continue;
           probe ||= combat.createMeleeStrikeProbe?.(attack.actor,opts) || (victim => combat.meleeHit?.(attack.actor,victim,opts));
           if (!probe(target)) continue;
-          if (replayTarget(attack, target, deps, ratio)) { hits++; attack.onEchoHit?.(target); } // Counts only a second impact admitted by the real damage authority.
+          if (replayTarget(attack, target, deps, ratio)) hits++; // Counts only a second impact admitted by the real damage authority.
         }
         lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, abilityId: context.abilityId };
       },

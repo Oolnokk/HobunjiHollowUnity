@@ -1706,6 +1706,12 @@
     const maneuver=catalog?.get(loadout?.comboManeuvers?.[index]);
     return maneuver&&!maneuver.isDefault&&maneuver.role===catalog.roles[index]?maneuver:null;
   }
+  function banditComboPursuitPx(c, target, loadout) {
+    const receipt = c._banditComboPursuit; // No target scan; only a live, same-opponent combo can use the bonus.
+    return c._banditComboIndex > 0 && receipt && receipt.loadout === loadout
+      && (!target || receipt.target === target) && receipt.target?.health > 0
+      && receipt.until > (window.SimClock?.now?.() ?? performance.now()) ? receipt.px : 0;
+  }
   function fireBanditComboStep(c,def,loadout,targetPlayer,opts=null) {
     const staged=opts?.staged===true&&!!window.NpcDuelStaging;
     const comboData=window.Combat?.comboData,steps=comboData?.[loadout.tap1];
@@ -1722,7 +1728,10 @@
     const comboIgnitionReceipt=splitEnchantment?{}:null;
     const outcome=count>1?window.ResourceSystem?.createAttackOutcome?.(c):null; // A maneuver owns one hit/miss receipt.
     let comboStepHit=false,ended=false;
-    if(comboStep===0){c._banditComboLandCount=0;c._banditComboImpactParity=0;}
+    let nextImpactPursuitPx=comboStep===0?0:banditComboPursuitPx(c,targetPlayer,loadout);
+    let slotKnockbackPx=0;
+    c._banditComboPursuit=null;
+    if(comboStep===0){c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboOpenerPx=0;}
     c._banditComboIndex=(c._banditComboIndex||0)+1;
     function valid(){
       return c.health>0&&!c.prone&&!c._downed&&!window.Combat?.isStaggered?.(c)&&c.def===def
@@ -1735,12 +1744,13 @@
       finishBanditAction(c);
       if(outcome)window.ResourceSystem?.finishAttackOutcome?.(outcome,cancelled&&!outcome.contact);
       if(cancelled){
-        cancelBanditLunge(c);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;
+        cancelBanditLunge(c);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;
         releaseBanditAttackTurn(c,targetPlayer);return;
       }
       const shouldRetreat=isFinalStep||!comboStepHit;
       c.attackCooldownT=shouldRetreat?def.attackCooldownS:BANDIT_COMBO_CHAIN_GAP_S/shapeStats.speed;
-      if(shouldRetreat){c.retreatT=banditRetreatDurationS((c._banditComboLandCount||0)/steps.length);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;}
+      if(shouldRetreat){c.retreatT=banditRetreatDurationS((c._banditComboLandCount||0)/steps.length);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;}
+      else if (targetPlayer.health>0&&!targetPlayer._downed) c._banditComboPursuit={target:targetPlayer,loadout,px:(c._banditComboOpenerPx||0)+slotKnockbackPx,until:(window.SimClock?.now?.()??performance.now())+(comboData.COMBO_RESET_S??1.8)*1000};
     }
     function runImpact(index){
       if(customChain&&!valid()){finish(true);return false;}
@@ -1760,7 +1770,11 @@
       if(customChain)c._banditComboImpactParity=(c._banditComboImpactParity||0)+1;
       c._banditSwingPower=pose?1:(step.power||1);c._banditSwingPoseScale=1;c._banditSwingWindupCurve=null;
       c._banditSwingHoldS=(step.holdS||0)/shapeStats.speed;c._banditSwingReturnS=(step.returnS||0)/shapeStats.speed;
-      const lungeBudgetPx=deps.TILE*(step.lungeMul??1)*(comboData.LUNGE_SCALE||1.5)*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,loadout.tap1,'lungeMul');
+      const authoredLungePx=deps.TILE*(step.lungeMul??1)*(comboData.LUNGE_SCALE||1.5)*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,loadout.tap1,'lungeMul');
+      const lungeBudgetPx=authoredLungePx+nextImpactPursuitPx;
+      nextImpactPursuitPx=0;
+      if(comboStep===0)c._banditComboOpenerPx+=authoredLungePx;
+      let impactKnockbackPx=0; // Only the committed opponent funds pursuit.
       const lungeDurationS=(step.windupS+step.strikeS)/shapeStats.speed;
       if(index>0&&c._banditLunging)cancelBanditLunge(c); // New impact owns its own swept movement.
       if(staged){
@@ -1789,8 +1803,10 @@
             if(!target||target.health<=0||target._denHidden||target._downed||target._inCutscene)return false;
             const landed=staged?window.NpcDuelStaging.strikeLands(c,target,rangePx,halfConeRad):(probe?probe(target):window.Combat?.meleeHit?.(c,target,hitOpts));
             if(!landed)return false;
+            const previousKnockback=target._knockbackCollisionImpact,hitX=target.x,hitY=target.y;
             const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1, ...(splitEnchantment?{enchantmentMetadata:{comboImpactCount:count,comboEffectScale:budget,comboEffectLedger,comboIgnitionReceipt}}:{})})});
             if(accepted===false)return false;
+            if(target===targetPlayer)impactKnockbackPx=Math.max(impactKnockbackPx,comboData.landedKnockbackDistance?.(target,previousKnockback,hitX,hitY)||0);
             window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch, ['small', 'medium', 'large'][comboStep], false, target);
             return true;
           };
@@ -1804,7 +1820,7 @@
           }
           if(landed&&!comboStepHit){comboStepHit=true;c._banditComboLandCount=(c._banditComboLandCount||0)+1;}
         },
-        onComplete:()=>{if(!finalImpact){if(valid()){runImpact(index+1);return;}finish(true);return;}finish();},
+        onComplete:()=>{slotKnockbackPx=Math.max(slotKnockbackPx,impactKnockbackPx);if(!finalImpact){nextImpactPursuitPx=impactKnockbackPx;if(valid()){runImpact(index+1);return;}finish(true);return;}finish();},
         onCancel:()=>finish(true),
       },targetPlayer);
       if(!action||action.cancelled){finish(true);return false;}
@@ -2159,13 +2175,14 @@
         old.opener===choices?.[0] && old.follow===choices?.[1] && old.finisher===choices?.[2]) return old;
     const tap1=loadout?.tap1,tap2=loadout?.tap2,hold1=loadout?.hold1; // Compile only the equipped abilities.
     const comboRangeMul=namedMasteryScale(def,tap1,'rangeMul'), comboLungeMul=namedMasteryScale(def,tap1,'lungeMul');
-    const reaches=(combo?.[tap1]||[]).map((step,index)=>{
+    const comboGeometry=(combo?.[tap1]||[]).map((step,index)=>{
       const maneuver=banditComboManeuver(loadout,index);
       const rangePx=range*step.rangeMul*(maneuver?.rangeScale??1)*(combo.RANGE_SCALE??1)*comboRangeMul;
       const lungePx=tile*(step.lungeMul??1)*(maneuver?.impacts[0].lunge??1)*(combo.LUNGE_SCALE||1.5)*lunge*comboLungeMul;
       const spin=maneuver?.id==='comboWhirl'||maneuver?.id==='comboCyclone', total=step.windupS+step.strikeS;
-      return banditAbilitySafeReachPx(rangePx,lungePx,spin?total*.35:step.windupS,spin?total*.65:step.strikeS);
+      return {rangePx,lungePx,windupS:spin?total*.35:step.windupS,strikeS:spin?total*.65:step.strikeS};
     });
+    const reaches=comboGeometry.map(g=>banditAbilitySafeReachPx(g.rangePx,g.lungePx,g.windupS,g.strikeS));
     const tech=qa?.TECHNIQUES?.[tap2];
     const quickReach=tech?banditAbilitySafeReachPx(range*tech.rangeMul*(qa.RANGE_SCALE??1)*namedMasteryScale(def,tap2,'rangeMul'),
       tile*(qa.LUNGE_TILE_MUL||5.5)*lunge*namedMasteryScale(def,tap2,'lungeMul'),qa.WINDUP_S,qa.STRIKE_S):Infinity;
@@ -2180,19 +2197,21 @@
       heldReach=banditAbilitySafeReachPx(rangePx,lungePx,windupS,cb.STRIKE_S);
     }
     const profile={tile,range,cost,speed,efficiency,lunge,staminaCost,mastery,catalog,combo,qa,cb,f,tap1,tap2,hold1,
-      opener:choices?.[0],follow:choices?.[1],finisher:choices?.[2],reaches,quickReach,heldReach,
+      opener:choices?.[0],follow:choices?.[1],finisher:choices?.[2],reaches,comboGeometry,quickReach,heldReach,
       openingCost:cost*(combo?.NPC_COST_MUL??.5)*(banditComboManeuver(loadout,0)?.staminaScale??1)*namedMasteryScale(def,tap1,'staminaCostMul'),
       heldCost:hold1==='acceleratingFlurry'?banditFlurryCost(def):cost};
     banditReachCache.set(def,profile);
     return profile;
   }
-  function banditComboReachPx(c,def,loadout) {
-    const profile=compileBanditReach(def,loadout);
-    return profile.reaches[(c._banditComboIndex||0)%profile.reaches.length]??profile.range;
+  function banditComboReachPx(c,def,loadout,target=null,profile=compileBanditReach(def,loadout)) {
+    const index=(c._banditComboIndex||0)%profile.reaches.length;
+    const bonus=banditComboPursuitPx(c,target,loadout);
+    const geometry=bonus>0?profile.comboGeometry[index]:null;
+    return geometry?banditAbilitySafeReachPx(geometry.rangePx,geometry.lungePx+bonus,geometry.windupS,geometry.strikeS):(profile.reaches[index]??profile.range);
   }
   function banditEngagementReachPx(c,def,loadout,targetPlayer,profile=compileBanditReach(def,loadout)) {
     const index=c._banditComboIndex||0;
-    let reach=profile.reaches[index%profile.reaches.length]??profile.range;
+    let reach=banditComboReachPx(c,def,loadout,targetPlayer,profile);
     // Only live, affordable attacks constrain approach. Prepared charges retain their reserved reach.
     const stamina=Number.isFinite(c.stamina)?c.stamina:Infinity;
     if(targetPlayer&&(index>0||stamina>=profile.cost))reach=Math.min(reach,profile.quickReach);
