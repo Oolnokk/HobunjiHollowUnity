@@ -18,7 +18,7 @@
     new URL('character-rig-maoao-authored-20260905.js?v=20260905b', base).href,
     new URL('mammakhbuur-species-runtime.js?v=20261126neckAudit2', base).href,
     new URL('nuhongan-species-runtime.js?v=20261213nuhonganSize90v2', base).href,
-    new URL('longoran-species-runtime.js?v=20261126h58b0f37', base).href,
+    new URL('longoran-species-runtime.js?v=20261213h0ba8f94', base).href,
     new URL('harlyao-species-runtime.js?v=20261126neckAudit2', base).href,
     new URL('omgurku-connector-rig.js?v=20261022pantsFallback1', base).href,
     ...(window.CreatureRunTiming ? [] : [new URL('creature-run-timing.js?v=20261204runTiming3', base).href]), // Shared pose timing is also available in standalone rig editors.

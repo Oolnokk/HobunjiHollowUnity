@@ -20,6 +20,12 @@
 
 **Ruled out:** the Omgurku hybrid rig. Its facing solve is cached per frame and camera, its gait discovery runs at 10 Hz, and its 104-vertex lower-body planes cost about a third of a bandit portrait plane in the aim raycast.
 
+**Follow-up (same day): where the rest of a crowd's CPU goes.** Headless, 16 enemies, the game's default WebGPU renderer (`navigator.gpu` is exposed headless too):
+- Per frame, a bandit is about 16 draws (main 8, PNG depth replay 3.5, screen-outline mask 4); an Omgurku hunter about 13 (main 5.6, depth replay 5, mask 2). The WebGPU renderer's per-draw CPU (`_renderObjectDirect`, node/binding updates) is about half of each enemy's CPU cost.
+- The enemy JS work is spread thin: no function's own time grows by more than about 0.5 ms per frame. Weapon pose (`updateBanditToolMesh`) about 1.4 ms, ring HUD about 0.9 ms, pants about 0.5 ms (16 enemies). Legs, pants and managed hand rigs already skip enemies behind the camera (`OffscreenRigLod.shouldAnimate`, `rigRecentlyRendered`). `updateBanditToolMesh` is not a safe skip: it also releases prepared charges, ends the swing tail and sets `_banditToolSettleUntil`, which other systems read.
+- **Ruled out:** the PNG depth replay flipping `colorWrite`/`depthWrite`/`alphaTest` on every avatar material twice per frame does not make the WebGPU main pass re-validate those objects. With enemies frozen, alternating six 25-frame windows: all `render()` calls 14.9 ms per frame with the replay and 12.5 ms without it. The 2.45 ms saved equals the replay's own measured 2.4 ms.
+- **Fixed:** three species modules (Mashtzarr female, Nuhongan, Longoran) wrap `Object.entries` during character creation and retire on `hobunjiPlayerReady`, but only the outermost layer could unhook itself. The inner layers stayed as pass-through frames on every `Object.entries` call for the whole session, about 0.1 ms per frame at 16 enemies (affliction and ring-HUD scans). A retired layer now unhooks the first time it is reached on top; `scripts/test-species-entries-capture-unwind.js` runs the three real install functions stacked.
+
 **Leads not fixed:** the per-enemy draw count, and an unnamed 10,830-vertex arena mesh that is now the most expensive single object in an aim scan (about 1.4 ms when the ray crosses it).
 
 ## 13 Dec 2026: second player trace (build fbf1417): 10 → 17 fps; one more descendant `:has()`; in-place text writes
