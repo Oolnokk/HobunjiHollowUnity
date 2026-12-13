@@ -1400,6 +1400,10 @@
     return fallbackTarget;
   } // Keeps ordinary player combat unchanged whenever no local faction target is assigned.
   function damageBanditCombatTarget(c, target, amount, fromX, fromY, knockbackPxS, opts = {}) {
+    const sequence = c?._feyHypedNpcSequence; // Only enchanted, paid NPC echoes need a shared fractional-grant receipt.
+    if (sequence && (c._banditCaptainArmament || c.ruinWallCoffin) && !opts.enchantmentMetadata?.comboEffectLedger) {
+      opts = { ...opts, enchantmentMetadata: { ...opts.enchantmentMetadata, comboEffectLedger: sequence.enchantmentLedger ||= new WeakMap(), comboIgnitionReceipt: sequence.ignitionReceipt ||= {} } };
+    }
     const echo = window.FeyHypedAttacks?.npcDamagePayload?.(c, target, amount, knockbackPxS, opts); // Real hit owner, including NPC→player and offscreen NPC→NPC, scales one independently tested second contact.
     if (echo) { amount = echo.damage; knockbackPxS = echo.knockback; opts = echo.opts; }
     const trinketHit = window.TrinketSystem?.scaleEnemyHit?.(c, amount, opts); // Shared trinket authority keeps Health and Footing separate for NPC→player and NPC→NPC hits.
@@ -1713,8 +1717,9 @@
     const configuredPitch=comboData.sfxPitchByStep?.[comboStep],sfxPitch=Number.isFinite(configuredPitch)&&configuredPitch>0?configuredPitch:undefined;
     const isFinalStep=comboStep===steps.length-1,base=banditAttackBaseline(def),area=c.areaId,weaponKey=def.weaponKey;
     const customChain=!!loadout.comboManeuvers?.some(id=>window.ComboManeuvers?.isManual(id)); // Resolve once per paid stage.
-    const comboEffectLedger=count>1?new WeakMap():null; // Only custom multi-impact NPCs with enchantments use fractional grants.
-    const comboIgnitionReceipt=count>1?{}:null;
+    const splitEnchantment = count > 1 && !!(c._banditCaptainArmament || c.ruinWallCoffin); // Ordinary unenchanted class fighters do not allocate enchantment receipts.
+    const comboEffectLedger=splitEnchantment?new WeakMap():null;
+    const comboIgnitionReceipt=splitEnchantment?{}:null;
     const outcome=count>1?window.ResourceSystem?.createAttackOutcome?.(c):null; // A maneuver owns one hit/miss receipt.
     let comboStepHit=false,ended=false;
     if(comboStep===0){c._banditComboLandCount=0;c._banditComboImpactParity=0;}
@@ -1784,7 +1789,7 @@
             if(!target||target.health<=0||target._denHidden||target._downed||target._inCutscene)return false;
             const landed=staged?window.NpcDuelStaging.strikeLands(c,target,rangePx,halfConeRad):(probe?probe(target):window.Combat?.meleeHit?.(c,target,hitOpts));
             if(!landed)return false;
-            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1, ...(count>1?{enchantmentMetadata:{comboImpactCount:count,comboEffectScale:budget,comboEffectLedger,comboIgnitionReceipt}}:{})})});
+            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1, ...(splitEnchantment?{enchantmentMetadata:{comboImpactCount:count,comboEffectScale:budget,comboEffectLedger,comboIgnitionReceipt}}:{})})});
             if(accepted===false)return false;
             window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch, ['small', 'medium', 'large'][comboStep], false, target);
             return true;
