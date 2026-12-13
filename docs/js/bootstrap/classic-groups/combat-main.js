@@ -5,7 +5,8 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261211attackTimingAudit4",
+    "js/combat/combat-core.js?v=20261213battleTactics2",
+    "js/combat/battle-tactics.js?v=20261213battleTactics2",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261206sharedImpact1",
@@ -29,7 +30,7 @@
     "js/combat/combat-blink-dodge.js?v=20261210hypedFeyMotion4",
     "js/combat/combat-charged-breaker.js?v=20261211attackTiming1",
     "js/combat/combat-flurry.js?v=20261211attackTimingAudit3",
-    "js/combat/combat-loadout-ui.js?v=20261213houndEggs2",
+    "js/combat/combat-loadout-ui.js?v=20261213battleTactics2",
     "js/combat/combat-enchantments.js?v=20261211headshotAudit2",
     "js/combat/fey-illusions.js?v=20261212targetDebuffs2",
     "js/combat/fey-hyped-attacks.js?v=20261211attackTiming1",
