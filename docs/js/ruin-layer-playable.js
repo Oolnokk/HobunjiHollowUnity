@@ -298,6 +298,7 @@
         if(!floorRoots.has(floor.floor)){
           const rootGroup=new THREE.Group(); // Per-story scene root used to occlude floors above current player elevation.
           rootGroup.name='ruin-layer-floor-'+floor.floor;
+          rootGroup.userData.ruinStoryGroup=true; // Story container, never a floor surface for pattern rules.
           floorRoots.set(floor.floor,rootGroup);group.add(rootGroup);
         }
         activeRoot=floorRoots.get(floor.floor);
