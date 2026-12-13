@@ -918,7 +918,7 @@
   // Resolve the finite physical haft in the uncorrected pose. Authored custom
   // endpoints take precedence, followed by the measured straight haft band.
   // Older weapons use the canonical sprite centerline and longitudinal bounds.
-  function shoulderHaftEndpoints(mesh,toolKey,start,end) {
+  function shoulderHaftEndpoints(mesh,toolKey,start,end,raw=false) {
     const plane=mesh?.userData?.toolPlane;
     if(!plane)return false;
     const grips=window.HobunjiHandToolGrips;
@@ -944,13 +944,30 @@
         start.set(0,box.min.y,0);end.set(0,box.max.y,0);
       }
     }
-    // Match the visible sprite's basis, placement, mirrors and fitted length.
-    for(const p of [start,end]){
-      window.HeldGroundPose?.adjustHaftPoint?.(plane,p);
-      p.multiply(plane.scale).applyQuaternion(plane.quaternion).add(plane.position)
-        .multiply(mesh.scale).applyQuaternion(mesh.quaternion).add(mesh.position);
+    // Raw coordinates are persistent material coordinates in the original
+    // PNG plane. Fitting may move those coordinates without reselecting them.
+    if(!raw){
+      shoulderHaftPointToHolder(mesh,start);
+      shoulderHaftPointToHolder(mesh,end);
     }
     return start.distanceToSquared(end)>1e-12;
+  }
+  function shoulderHaftPointToHolder(mesh,point,fit=true){
+    const plane=mesh.userData.toolPlane;
+    if(fit)window.HeldGroundPose?.adjustHaftPoint?.(plane,point);
+    return point.multiply(plane.scale).applyQuaternion(plane.quaternion).add(plane.position)
+      .multiply(mesh.scale).applyQuaternion(mesh.quaternion).add(mesh.position);
+  }
+  const shoulderNeutralFrames=new WeakMap(); // Captured before any live ground/clearance adjustment.
+  function captureShoulderRestNeutralFrame(holder){
+    let frame=shoulderNeutralFrames.get(holder);
+    if(!frame){
+      frame={position:holder.position.clone(),quaternion:holder.quaternion.clone(),scale:holder.scale.clone()};
+      shoulderNeutralFrames.set(holder,frame);
+    }else{
+      frame.position.copy(holder.position);frame.quaternion.copy(holder.quaternion);frame.scale.copy(holder.scale);
+    }
+    return frame;
   }
   function closestShoulderHaftPoint(reference,start,end,out,scratch) {
     scratch.copy(end).sub(start);
@@ -982,36 +999,43 @@
     return {shaftLocal:new THREE.Vector3(),pivot:new THREE.Vector3(),reference:new THREE.Vector3(),
       left:new THREE.Vector3(),right:new THREE.Vector3(),haftStart:new THREE.Vector3(),haftEnd:new THREE.Vector3(),projection:new THREE.Vector3(),
       neutralRest:new THREE.Vector3(),liveRest:new THREE.Vector3(),pinPoint:new THREE.Vector3(),pinStart:new THREE.Vector3(),pinEnd:new THREE.Vector3(),
-      pinScale:new THREE.Vector3(),pinPixel:{},pinKey:null,pinFraction:0};
+      rawStart:new THREE.Vector3(),rawEnd:new THREE.Vector3(),pinMaterial:new THREE.Vector3(),
+      pinPixel:{},pinKey:null,pinFraction:0,pinBinds:0};
   }
   // Select the material coordinate once in the unturned, authored weapon
   // pose. Thereafter sample only the deforming shoulder, never reproject onto
   // the shaft because the head turned. The two coordinates are independent.
-  function resolveShoulderRestAttachment(holder,mesh,avatar,percent,toolKey,s,pose,endpointsReady=false) {
+  function resolveShoulderRestAttachment(holder,mesh,avatar,percent,toolKey,s,pose,endpointsReady=false,neutralFrame=null) {
     const rig=avatar?.userData?.proceduralHandRig;
     if(!rig?.shoulderRestWorldPoints||!holder?.parent)return false;
     if(!endpointsReady&&!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd))return false;
     if(!rig.shoulderRestWorldPoints(shoulderPivotPercent(percent)/100,s.neutralRest,s.liveRest,s.pinPixel))return false;
+    if(!shoulderHaftEndpoints(mesh,toolKey,s.rawStart,s.rawEnd,true))return false;
     const key=s.pinKey;
-    // Stance edits, equipment, fitted geometry, scale and mirroring invalidate
-    // calibration. Neither live head angles nor the skinned position do.
+    // Only changes to authored anatomy/art or the stance select another
+    // material coordinate. Never use fitted endpoints, live holder scale,
+    // or an angle-corrected holder transform as a cache invalidation signal.
     if(!key||key.rig!==rig||key.mesh!==mesh||key.toolKey!==toolKey||key.percent!==percent||
       key.x!==pose.x||key.y!==pose.y||key.z!==pose.z||key.pitch!==pose.pitch||key.yaw!==pose.yaw||
       key.roll!==pose.roll||key.bodyYaw!==pose.bodyYaw||key.scale!==pose.scale||
-      s.pinStart.distanceToSquared(s.haftStart)>1e-12||s.pinEnd.distanceToSquared(s.haftEnd)>1e-12||
-      s.pinScale.distanceToSquared(holder.scale)>1e-12||
+      s.pinStart.distanceToSquared(s.rawStart)>1e-12||s.pinEnd.distanceToSquared(s.rawEnd)>1e-12||
       key.pixelX!==s.pinPixel.x||key.pixelY!==s.pinPixel.y||key.flipped!==s.pinPixel.flipped||key.plane!==s.pinPixel.plane){
-      s.left.copy(s.haftStart).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
-      s.right.copy(s.haftEnd).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
+      const frame=neutralFrame||holder;
+      shoulderHaftPointToHolder(mesh,s.left.copy(s.rawStart),false).multiply(frame.scale).applyQuaternion(frame.quaternion).add(frame.position);
+      shoulderHaftPointToHolder(mesh,s.right.copy(s.rawEnd),false).multiply(frame.scale).applyQuaternion(frame.quaternion).add(frame.position);
       holder.parent.localToWorld(s.left);holder.parent.localToWorld(s.right);
       s.projection.copy(s.right).sub(s.left);
       const length2=s.projection.lengthSq();
       if(length2<=1e-12)return false;
       s.pinFraction=Math.max(0,Math.min(1,s.reference.copy(s.neutralRest).sub(s.left).dot(s.projection)/length2));
-      s.pinStart.copy(s.haftStart);s.pinEnd.copy(s.haftEnd);s.pinScale.copy(holder.scale);
-      s.pinPoint.copy(s.pinStart).multiplyScalar(1-s.pinFraction).add(s.right.copy(s.pinEnd).multiplyScalar(s.pinFraction));
+      s.pinStart.copy(s.rawStart);s.pinEnd.copy(s.rawEnd);
+      s.pinMaterial.copy(s.pinStart).multiplyScalar(1-s.pinFraction).add(s.right.copy(s.pinEnd).multiplyScalar(s.pinFraction));
       s.pinKey={rig,mesh,toolKey,percent,x:pose.x,y:pose.y,z:pose.z,pitch:pose.pitch,yaw:pose.yaw,roll:pose.roll,bodyYaw:pose.bodyYaw,scale:pose.scale,pixelX:s.pinPixel.x,pixelY:s.pinPixel.y,flipped:s.pinPixel.flipped,plane:s.pinPixel.plane};
+      s.pinBinds++;
     }
+    // Apply live sprite fitting to the exact same original material point.
+    // Interpolating fitted endpoints would be wrong for piecewise contraction.
+    shoulderHaftPointToHolder(mesh,s.pinPoint.copy(s.pinMaterial));
     holder.parent.worldToLocal(s.pivot.copy(s.liveRest));
     s.reference.copy(s.pivot);
     return true;
@@ -1024,9 +1048,9 @@
   }
   function shoulderRestAttachmentFor(holder) {
     const s=shoulderRestCache.get(holder);
-    return s?.pinActive ? {pivot:s.pivot,reference:s.reference,point:s.pinPoint,fraction:s.pinFraction} : null;
+    return s?.pinActive ? {pivot:s.pivot,reference:s.reference,point:s.pinPoint,material:s.pinMaterial,fraction:s.pinFraction} : null;
   }
-  function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null,neutralHeadYawRad=null) {
+  function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null,neutralHeadYawRad=null,neutralFrame=null) {
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
     const previousPin=holder&&shoulderRestCache.get(holder);
     if(previousPin)previousPin.pinActive=false;
@@ -1045,11 +1069,15 @@
       shoulderRestCache.set(holder,s);
     }
     s.pinActive=false;
-    holder.parent.getWorldQuaternion(s.parentQ);
+    // A decomposed world matrix is not a valid rotation basis for a
+    // nonuniform or reflected character rig. Use the same scale-free
+    // quaternion hierarchy as shoulder pets and hand/foot attachments.
+    const worldQ=(node,out)=>window.ProceduralLegAnimation?.worldQuaternionWithoutScale?.(node,out)||node.getWorldQuaternion(out);
+    worldQ(holder.parent,s.parentQ);
     s.worldToParent.copy(s.parentQ).invert();
     s.holderWorldQ.copy(s.parentQ).multiply(holder.quaternion);
-    neck.getWorldQuaternion(s.headQ);
-    body.getWorldQuaternion(s.bodyQ);
+    worldQ(neck,s.headQ);
+    worldQ(body,s.bodyQ);
     s.worldToBody.copy(s.bodyQ).invert();
     s.bodyToParent.copy(s.worldToParent).multiply(s.bodyQ);
     s.normal.set(0,0,1).applyQuaternion(s.headQ).applyQuaternion(s.worldToBody).normalize();
@@ -1097,13 +1125,17 @@
     const hasSurfaceRest=typeof avatar.userData?.proceduralHandRig?.shoulderRestWorldPoints==='function';
     if(!hasSurfaceRest&&!neck.getWorldPosition&&Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     if(hasSurfaceRest){
-      if(!resolveShoulderRestAttachment(holder,mesh,avatar,percent,toolKey,s,pose,true)){
+      if(!resolveShoulderRestAttachment(holder,mesh,avatar,percent,toolKey,s,pose,true,neutralFrame)){
         shoulderRestStats.lastReason='shoulder-attachment-not-ready';return false;
       }
       pinShoulderMaterialPoint(holder,s.pinPoint,s.pivot,s.offset);
       s.pinActive=true;
       shoulderRestStats.haftFraction=s.pinFraction;
-      shoulderRestStats.attachmentSource=s.pinPixel.x===null?'anatomical-fallback':'skinned-shoulder-pixel';
+      shoulderRestStats.attachmentSource=s.pinPixel.source||(s.pinPixel.x===null?'anatomical-fallback':'skinned-shoulder-pixel');
+      shoulderRestStats.sourcePixelX=s.pinPixel.x;shoulderRestStats.sourcePixelY=s.pinPixel.y;
+      shoulderRestStats.sourceBinds=s.pinPixel.bindCount||0;shoulderRestStats.haftBinds=s.pinBinds;
+      shoulderRestStats.materialX=s.pinMaterial.x;shoulderRestStats.materialY=s.pinMaterial.y;shoulderRestStats.materialZ=s.pinMaterial.z;
+      shoulderRestStats.shoulderDisplacement=s.liveRest.distanceToSquared(s.neutralRest)**.5;
     }else if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
@@ -1187,7 +1219,7 @@
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderAuthoredYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, resolveShoulderRestAttachment, pinShoulderMaterialPoint, shoulderRestAttachmentFor, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
+    applyShoulderRest, captureShoulderRestNeutralFrame, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderAuthoredYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, resolveShoulderRestAttachment, pinShoulderMaterialPoint, shoulderRestAttachmentFor, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
