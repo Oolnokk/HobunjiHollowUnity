@@ -270,7 +270,7 @@
   function acquireCutsceneDoor(group) {
     for (const state of maps.values()) {
       const entry = state.doors.find(door => door.group === group);
-      if (!entry || entry.cutsceneOwner) continue;
+      if (!entry || entry.cutsceneOwner || custodyLocked(entry)) continue;
       const original = { active: entry.active, handOpened: entry.handOpened, idleFor: entry.idleFor }; // Restored on playback cleanup.
       const owner = {}; // Prevents stale sessions from modifying replacement doors.
       entry.cutsceneOwner = owner;
@@ -293,16 +293,20 @@
     return null;
   }
 
+  function custodyLocked(entry) { return entry.jail && window.PublicIndecency?.locked?.(entry.mapId, entry.col, entry.row) === true; }
+
   function interactableFor(entry) {
     return {
       navigationDoor: true, // Allows the travel provider to identify doors without querying unrelated furniture.
       getButtons() {
+        if (custodyLocked(entry)) return [{ icon: '🔒', label: 'Locked — serving sentence', action: 'obj_door_toggle', style: 'primary', allowed: false }];
         if (entry.cutsceneOwner) return [];
         if (!entry.active) return [{ icon: '🚪', label: 'Open Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         if (entry.handOpened) return [{ icon: '🚪', label: 'Close Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         return [];
       },
       onAction(action) {
+        if (custodyLocked(entry)) return { ok: false, message: 'The cell is locked until your sentence ends.' };
         if (entry.cutsceneOwner) return { ok: false, message: 'The door is controlled by a cutscene.' };
         if (action !== 'obj_door_toggle') return { ok: false, message: 'Unknown action.' };
         if (entry.active) {
@@ -384,6 +388,7 @@
         entry.projectileTopY = coverBox.max.y; // Shots above this height clear the actual furniture.
       }
       entry.jail = !!record.jail;
+      entry.mapId = mapId; // Used by the public-indecency sentence to identify the occupied gate.
       state.doors.push(entry);
       if (!entry.jail) state.lightDoors.push(entry); // Bar gaps must not act like opaque wooden panels.
       records.push({ id, itemKey: record.jail ? 'jailDoorFurniture' : record.tiles.length === 2 ? 'doubleWoodenDoorFurniture' : 'woodenDoorFurniture' });
@@ -404,7 +409,7 @@
   }
 
   function isBlocked(entry) {
-    return entry.group.userData.blocksMovement !== false; // Closed (or never registered) doors block; the runtime clears this once the leaf has swung open.
+    return custodyLocked(entry) || entry.group.userData.blocksMovement !== false; // Closed (or never registered) doors block; the runtime clears this once the leaf has swung open.
   }
 
   // tileActors: [[x,z], ...] NPC positions in tile units; player: [x,z] | null.
@@ -412,6 +417,10 @@
     const state = maps.get(mapId);
     if (!state) return;
     for (const entry of state.doors) {
+      if (custodyLocked(entry)) {
+        if (entry.active) { entry.handOpened = false; entry.idleFor = 0; setOpen(entry, false); }
+        continue;
+      }
       if (entry.cutsceneOwner) continue; // Authored state takes priority over proximity.
       let npcNear = false;
       if (!entry.jail) for (const actor of tileActors) { // A guard walking past a cell must not open its gate.
@@ -452,7 +461,7 @@
       mapId: state.mapId,
       jailBars: state.bars.map(record => [record.col, record.row, record.direction]),
       missingJailAssets: [...state.missingJailAssets],
-      doors: state.doors.map(entry => ({ col: entry.col, row: entry.row, width: entry.tiles.length, tiles: entry.tiles.map(tile => [tile.col, tile.row]), facing: entry.facing, jail: entry.jail, exitId: entry.exitId, open: entry.active, cutsceneControlled: !!entry.cutsceneOwner, handOpened: entry.handOpened, blocked: !entry.exitId && isBlocked(entry), progress: Number(entry.group.userData.puzzleProgress) || 0 })),
+      doors: state.doors.map(entry => ({ col: entry.col, row: entry.row, width: entry.tiles.length, tiles: entry.tiles.map(tile => [tile.col, tile.row]), facing: entry.facing, jail: entry.jail, locked: custodyLocked(entry), exitId: entry.exitId, open: entry.active, cutsceneControlled: !!entry.cutsceneOwner, handOpened: entry.handOpened, blocked: !entry.exitId && isBlocked(entry), progress: Number(entry.group.userData.puzzleProgress) || 0 })),
     }));
   }
 
