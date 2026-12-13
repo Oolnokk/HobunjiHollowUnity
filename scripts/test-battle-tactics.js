@@ -377,22 +377,21 @@ console.log('Hook collision deficit, body profile, and surface-specific afflicti
    assert.equal(get(tileId).style.gridColumn,'1 / -1');
    assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'RB');
    get(tileId).click();
-   assert.equal(get('combatLoadoutChoice_battleTactic_vault').disabled,true);
-   assert.match(get('combatLoadoutChoice_battleTactic_vault').textContent,/Rare Slagothim caravan stock/);
-   get('combatLoadoutChoice_battleTactic_vault').click();
+   const picker=get('combatLoadoutBattleTactic');
+   assert.deepEqual(picker.children.map(option=>option.value),['','hook'],'unlearned tactics and sources are not exposed');
    assert.equal(assigned,0);
-   get('combatLoadoutChoice_battleTactic_hook').click();
+   get('combatLoadoutBattleTactic-next').click();
    assert.equal(equipped,'hook');assert.equal(assigned,1);
-   assert.equal(doc.activeElement.id,'combatLoadoutChoice_battleTactic_hook');
+   assert.equal(doc.activeElement.id,'combatLoadoutBattleTactic-next');
    assert.equal(get(tileId).querySelector('.loadout-tile-name').textContent,'Hook');
    weapon='ordinary';glyph='X';ui.render();
    assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'X');
    assert.match(get(tileId).querySelector('.loadout-slot-combo-note').textContent,/Incompatible/);
    get('combatLoadoutMode_mounted').click();assert.equal(get(tileId),null);assert.equal(ui.getSelectedSlot(),null);
    get('combatLoadoutMode_foot').click();assert.equal(get(tileId).querySelector('.loadout-tile-name').textContent,'Hook');
-   get(tileId).click();get('combatLoadoutChoice_battleTactic_none').click();assert.equal(equipped,null);
+   get(tileId).click();get('combatLoadoutBattleTactic-prev').click();assert.equal(equipped,null);
    get('loadoutPage_stats').click();assert.equal(get(tileId),null);assert.ok(pane.querySelector('.loadout-stats'));
    get('loadoutPage_abilities').click();assert.ok(get(tileId));
    glyph='';ui.render();assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'Unbound');
-   console.log('Battle tactic tile, locked choices, controller focus, remapping, compatibility, mounted context and Stats page tests passed');
+   console.log('Battle tactic tile, discovered-only dropdown, controller focus, remapping, compatibility, mounted context and Stats page tests passed');
  }

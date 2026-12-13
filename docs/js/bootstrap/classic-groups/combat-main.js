@@ -30,7 +30,7 @@
     "js/combat/combat-blink-dodge.js?v=20261210hypedFeyMotion4",
     "js/combat/combat-charged-breaker.js?v=20261211attackTiming1",
     "js/combat/combat-flurry.js?v=20261211attackTimingAudit3",
-    "js/combat/combat-loadout-ui.js?v=20261213tacticTile1",
+    "js/combat/combat-loadout-ui.js?v=20261213tapFlaskTactics2",
     "js/combat/combat-enchantments.js?v=20261211headshotAudit2",
     "js/combat/fey-illusions.js?v=20261212targetDebuffs2",
     "js/combat/fey-hyped-attacks.js?v=20261213comboCycleAudit2",

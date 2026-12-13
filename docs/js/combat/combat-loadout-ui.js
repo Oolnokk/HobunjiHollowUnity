@@ -880,34 +880,29 @@
   }
 
   function renderTacticChoices(detail, selectedId, toolKey) {
-    const tactics = window.BattleTactics; // Canonical unlocks, compatibility and assignment are owned by the runtime.
-    const title = document.createElement('div');
-    title.className = 'loadout-detail-section';
-    title.textContent = 'Swap battle tactic';
-    detail.appendChild(title);
-    const choices = document.createElement('div');
-    choices.className = 'loadout-choices';
-    const entries = [[null, {label: 'None'}], ...Object.entries(tactics?.TACTICS || {}).filter(([, definition]) => definition.implemented)];
-    for (const [id, definition] of entries) {
-      const unlocked = id === null || tactics.isUnlocked(id); // A locked technique cannot be equipped even by controller confirmation.
-      const compatible = id === null || tactics.eligibility(id, toolKey);
-      const choice = document.createElement('button');
-      choice.type = 'button';
-      choice.id = 'combatLoadoutChoice_battleTactic_' + (id || 'none');
-      choice.className = 'loadout-choice' + (selectedId === id ? ' equipped' : '');
-      choice.disabled = !unlocked || !tactics;
-      choice.setAttribute('aria-pressed', String(selectedId === id));
-      choice.textContent = (selectedId === id ? '✓ ' : '') + definition.label +
-        (!unlocked ? ' · Locked: ' + tactics.UNLOCK_ITEMS[id].source : !compatible ? ' · Incompatible weapon' : '');
-      choice.title = definition.description || 'Clear the equipped battle tactic';
-      choice.addEventListener('click', () => {
-        if (choice.disabled || selectedId === id || !tactics.assign(id)) return;
-        lastLoadoutControlChange = {slotId: TACTIC_SLOT.id, source: 'choice', before: selectedId, after: tactics.selected(), changed: true, weaponKey: toolKey, mode: 'foot', at: Date.now()};
-        render(choice.id);
-      });
-      choices.appendChild(choice);
+    const tactics=window.BattleTactics; // Runtime owns learned techniques and weapon compatibility.
+    const title=document.createElement('div');
+    title.className='loadout-detail-section';title.textContent='Swap battle tactic';detail.appendChild(title);
+    const entries=[[null,{label:'None'}],...Object.entries(tactics?.TACTICS||{}).filter(([id,definition])=>definition.implemented&&tactics.isUnlocked(id))]; // Do not reveal undiscovered tactics or unlock sources.
+    const picker=document.createElement('div');picker.style.display='flex';picker.style.alignItems='center';picker.style.gap='4px';
+    const select=document.createElement('select');select.id='combatLoadoutBattleTactic';select.className='settings-select';select.style.flex='1 1 auto';select.style.minWidth='0';
+    select.setAttribute('aria-label','Battle tactic');select.setAttribute('data-ctrl-skip','');select.setAttribute('data-no-select-stepper','');
+    for(const [id,definition] of entries){
+      const option=document.createElement('option');option.value=id||'';option.textContent=definition.label+(id&&!tactics.eligibility(id,toolKey)?' · Incompatible weapon':'');select.appendChild(option);
     }
-    detail.appendChild(choices);
+    select.value=selectedId||'';select.disabled=entries.length<2;
+    const choose=(id,source,focusId)=>{
+      if(!tactics||!entries.some(([known])=>known===id)||id===tactics.selected()||!tactics.assign(id))return;
+      lastLoadoutControlChange={slotId:TACTIC_SLOT.id,source,before:selectedId,after:tactics.selected(),changed:true,weaponKey:toolKey,mode:'foot',at:Date.now()};render(focusId);
+    };
+    select.addEventListener('change',()=>choose(select.value||null,'select',select.id));
+    const arrow=(delta,suffix,label,symbol)=>{
+      const button=document.createElement('button');button.type='button';button.className='ii-btn';button.id=select.id+suffix;button.textContent=symbol;button.setAttribute('aria-label',label);button.disabled=select.disabled;
+      button.addEventListener('click',()=>{const current=Math.max(0,entries.findIndex(([id])=>id===tactics.selected()));choose(entries[(current+delta+entries.length)%entries.length][0],'cycle',button.id);});
+      return button;
+    };
+    picker.append(arrow(-1,'-prev','Previous battle tactic','◀'),select,arrow(1,'-next','Next battle tactic','▶'));detail.appendChild(picker);
+    if(entries.length===1){const hint=document.createElement('div');hint.className='loadout-slot-combo-note';hint.textContent='No battle tactics learned yet.';detail.appendChild(hint);}
   }
 
   function renderEnchantmentPage(pane, toolKey) {

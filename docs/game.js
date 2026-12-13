@@ -26089,8 +26089,10 @@
       let _heldDrinkApply = null; // Used to apply the held-item effect at the authored drink strike.
       let _heldDrinkApplied = false; // Used to guarantee at most one commit callback per drink animation.
       let _heldItemHandMode = null; // 'bottle' (one hand on the neck) or 'large' (both hands at the sides); read by getHeldItemHandTarget.
-      let _heldThrowAimT = 0; // Used as 0=neutral, 1=held windup aim, 2=windup-to-strike throw playback.
-      let _heldThrowAnimProgress = 0; // Used to resume confirmed throws from the indefinitely-held windup pose.
+      let _heldThrowAimT = 0; // Nonzero only while the simulation-owned automated tap is playing.
+      let _heldThrowAnimProgress = 0; // Normalized pose sample supplied by AlchemyFlasks, never advanced by rendering.
+      let _heldThrowReleased = false; // Hide the launched bottle while the authored hand recovers.
+      let _heldThrowTapAnimation = null; // Same authored poses, without the charge throw's strike hold.
       // Full authored duration in seconds, used to convert dt into animation progress.
       let _heldDrinkAnimDuration = 0;
       const _heldDrinkIdleStart = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), active: false }; // Saved visible carry transform used by drinking and processor insertion.
@@ -26584,13 +26586,9 @@
         }
         const throwAnimation = window.HeldActionAnimations?.throwFlask;
         if (_heldThrowAimT && throwAnimation && _heldItemPlane) {
-          if (_heldThrowAimT === 1) _heldThrowAnimProgress = throwAnimation.windupFrac || 0.44;
-          else {
-            _heldThrowAnimProgress = Math.min(1, _heldThrowAnimProgress + Math.max(0, dt) / Math.max(0.1, throwAnimation.durationS || 0.62));
-            if (_heldThrowAnimProgress >= 1) _heldThrowAimT = 0;
-          }
-          applyHeldDrinkPose(throwAnimation, _heldThrowAnimProgress);
-          heldItemHolder.visible = true;
+          applyHeldDrinkPose(_heldThrowTapAnimation||throwAnimation, _heldThrowAnimProgress);
+          _heldItemPlane.visible=!_heldThrowReleased;
+          heldItemHolder.visible = true; // The procedural hand still follows the empty holder during recovery.
           return;
         }
         if (!item) { heldItemHolder.visible = false; return; }
@@ -30515,7 +30513,7 @@
               if (act === 'nest_take' || act === 'corpse_hold_loot') activeAction = act;
               _flaskGesture = act === 'alchemy_flask_primary';
               _flaskCanceled = false;
-              if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
+              if (_flaskGesture && !window.AlchemyFlasks?.aiming && !el.classList.contains('blocked') && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea,act)) { interruptBandagingForAction('alchemy_flask_primary');window.AlchemyFlasks?.beginAim?.(); } // A touch hold only targets; release starts the automated tap pose.
               if (_flaskGesture) setMobileArchCombatAim(ev.pointerId, 0, 0, _sockR, act); // Claim the camera ray before the first drag.
               const thrownBridge=window.HobunjiRangedWeaponArchetypes;
               const rangedKey=window.RangedWeapons?.equippedRangedKey?.();
@@ -34178,6 +34176,7 @@
         equipQuickFlask,
         restoreQuickFlask,
         canContinueQuickFlask,
+        canContinueFlaskThrow:()=>heldMode==='item'&&canContinueQuickFlask(),
         getGearInventory:()=>gearInventory,
         saveGearInventory,
         canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&!quickHeldDrinkInterrupted()
@@ -34201,14 +34200,25 @@
         startThrowWindup: itemKey => {
           const item = getActiveInventoryItem(); // Resolve the actual current stack even on a press before the next render.
           if (item?.key !== itemKey) return false;
-          _heldThrowAimT = 0;
-          updateHeldItemHolder(0, item); // Build the correct bottle before the animation can reuse an older held plane.
-          _heldThrowAimT = 1;
-          updateHeldItemHolder(0, item); // Sample the windup now; an immediate input release cannot start at stale progress.
-          return true;
+          _heldThrowAimT = 0; _heldThrowAnimProgress=0; _heldThrowReleased=false;
+          updateHeldItemHolder(0, item); // Build and display the neutral bottle while targeting; no held windup.
+          if(_heldItemPlane)_heldItemPlane.visible=true;
+          return !!_heldItemPlane;
         },
-        confirmThrowAnimation: () => { _heldThrowAimT = 2; },
-        cancelThrowWindup: () => { _heldThrowAimT = 0; },
+        confirmThrowAnimation: () => {
+          const authored=window.HeldActionAnimations?.throwFlask; // Reuse the existing spin-throw neutral, windup and strike poses.
+          if(!authored||!_heldItemPlane)return false;
+          const strikeFrac=Math.max(.02,Math.min(.98,Number(authored.strikeFrac)||.57));
+          _heldThrowTapAnimation={...authored,holdFrac:strikeFrac}; // No pause at strike; return immediately to neutral.
+          _heldThrowAimT=2;_heldThrowAnimProgress=0;_heldThrowReleased=false;
+          return {durationS:Math.max(.1,Number(authored.durationS)||.62),strikeFrac};
+        },
+        sampleThrowAnimation:(progress,atStrike,released)=>{
+          _heldThrowAnimProgress=progress;_heldThrowReleased=released;
+          if(atStrike)updateHeldItemHolder(0); // Evaluate the exact strike transform before the projectile reads the hand socket.
+          if(_heldItemPlane)_heldItemPlane.visible=!released;
+        },
+        cancelThrowWindup: () => { _heldThrowAimT=0;_heldThrowAnimProgress=0;_heldThrowReleased=false;_heldThrowTapAnimation=null;if(_heldItemPlane)_heldItemPlane.visible=true; },
         refreshItemScroll: window.HudUpdate.refreshItemScroll,
         refreshActionBar,
         saveMemberWorldData,

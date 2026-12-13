@@ -14,10 +14,10 @@
     if (owner === chargeOwner) return;
     chargeOwner = owner; flaskCharges = FLASK_CHARGES.max; flaskRecharge = 0;
     // Do not restore an old character's equipment into the newly loaded record.
-    const previousQuick=quickFlask; // Session callback is safe after the old equipment ownership is cleared.
+    const previousQuick=quickFlask, wasReleased=aimState?.phase==='recovering'; // Old character's launched shot remains spent.
     quickFlask=null;
     if (aimState) cancelAim('character-changed');
-    previousQuick?.onFinish?.({reason:'character-changed',ok:false,restored:false,priorSlot:previousQuick.priorSlot});
+    previousQuick?.onFinish?.({reason:'character-changed',ok:wasReleased,restored:false,priorSlot:previousQuick.priorSlot});
   }
   function chargeStatus() {
     syncChargeOwner();
@@ -124,8 +124,8 @@
 
   function quickFlaskInterrupted() {
     return !!quickFlask && (quickFlask.area !== deps.getCurrentArea?.()
-      || !quickFlaskCurrent() || deps.canContinueQuickFlask?.() === false
-      || !(deps.inventory?.[quickFlask.itemKey] > 0));
+      || deps.canContinueQuickFlask?.() === false
+      || (aimState?.phase !== 'recovering' && (!quickFlaskCurrent() || !(deps.inventory?.[quickFlask.itemKey] > 0))));
   }
 
   function finishQuickFlask(reason, released = false) {
@@ -417,8 +417,8 @@
     if (!ring) return;
     const scene = deps.getActiveScene?.(); // Current zone/farm/building scene.
     if (ring.parent !== scene) { ring.parent?.remove?.(ring); scene?.add?.(ring); }
-    ring.visible = !!aimState;
-    if (!aimState) return;
+    ring.visible = !!aimState&&aimState.phase!=='recovering';
+    if (!ring.visible) return;
     const tile = deps.TILE || 64; // World-pixel to Three-unit conversion.
     const groundY = aimState.targetHeight ?? groundAt(aimState.targetX / tile, aimState.targetY / tile); // Landing surface shared with the projectile.
     const radius = splashRadius(aimState.definition); // Preview includes the player's radius perk, just like impact.
@@ -448,14 +448,14 @@
     syncChargeOwner();
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     const held = heldPayload(); // Flask selected through the ordinary item flow.
-    if (!held || aimState || chargeStatus().charges <= 0) return false;
+    if (!held || aimState || chargeStatus().charges <= 0 || deps.canContinueFlaskThrow?.() === false) return false;
     const player = deps.getPlayer?.(); // Default target origin/direction.
     const direction = deps.getAimAngle?.() ?? (Number(player?.angle) || 0); // Existing targeting language.
     const distance = 3 * (deps.TILE || 64); // Readable initial aim distance.
     aimState = { ...held, area: deps.getCurrentArea?.(), targetX: player.x + Math.cos(direction) * distance, targetY: player.y + Math.sin(direction) * distance, phase: 'aim', releaseT: 0 };
-    setCoveredAimTarget(aimState.targetX, aimState.targetY); // Respect cover even before the first camera/stick update.
+    if (deps.startThrowWindup?.(held.itemKey) === false) { cancelAim('flask-pose-unavailable'); return false; } // Prepare the actual neutral bottle before sampling its release socket.
+    setCoveredAimTarget(aimState.targetX, aimState.targetY);
     syncShoulderRayTarget();
-    if (deps.startThrowWindup?.(held.itemKey) === false) { cancelAim('flask-pose-unavailable'); return false; }
     emitSfx('aimStart', { itemKey: held.itemKey, recipeId: held.definition.id });
     syncTargetRing();
     deps.refreshActionBar?.();
@@ -483,11 +483,11 @@
 
   function cancelAim(reason = 'flask-aim-cancel') {
     if (!aimState) return false;
-    const itemKey = aimState.itemKey; // Used in cancellation diagnostics.
+    const itemKey = aimState.itemKey, released=aimState.phase==='recovering'; // Recovery can be interrupted, but a launched bottle is never refunded.
     aimState = null;
     if (targetRing) targetRing.visible = false;
     deps.cancelThrowWindup?.();
-    finishQuickFlask(typeof reason === 'string' ? reason : 'flask-aim-cancel');
+    finishQuickFlask(released?'flask-release':typeof reason === 'string' ? reason : 'flask-aim-cancel',released);
     deps.refreshActionBar?.();
     document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-aim-cancel', itemKey } }));
     return true;
@@ -496,12 +496,15 @@
   function confirmThrow() {
     syncChargeOwner();
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
-    if (!aimState || aimState.phase !== 'aim') return false;
+    if (!aimState || aimState.phase !== 'aim' || deps.canContinueFlaskThrow?.()===false) return false;
     if (!syncShoulderRayTarget(true)) setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY, aimState.requestedHeight, true); // Freeze the exact live hit once.
     syncTargetRing();
     aimState.phase = 'releasing';
-    aimState.releaseT = RELEASE_DELAY_S;
-    deps.confirmThrowAnimation?.(aimState.itemKey);
+    const timing=deps.confirmThrowAnimation?.(aimState.itemKey); // Authored tap timing returned by the real pose adapter.
+    if(timing===false){cancelAim('flask-pose-unavailable');return false;}
+    if(timing&&Number.isFinite(timing.durationS)&&timing.durationS>0&&Number.isFinite(timing.strikeFrac)&&timing.strikeFrac>0&&timing.strikeFrac<1&&typeof deps.sampleThrowAnimation==='function'){
+      aimState.tap={elapsed:0,durationS:timing.durationS,strikeFrac:timing.strikeFrac}; // One simulation clock samples the exact strike before debiting.
+    }else aimState.releaseT=RELEASE_DELAY_S; // Retain legacy isolated adapters.
     deps.refreshActionBar?.();
     return true;
   }
@@ -597,12 +600,9 @@
     flaskCharges--; publishChargeUI(); // Consume exactly one shared charge only after a projectile launches.
     deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
     emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
-    aimState = null;
+    if(state.tap){state.phase='recovering';deps.sampleThrowAnimation(state.tap.strikeFrac,false,true);} // Finish the same pose cycle with an empty hand.
+    else {aimState=null;if(isQuickRelease){deps.cancelThrowWindup?.();finishQuickFlask('flask-release',true);}}
     if (targetRing) targetRing.visible = false;
-    if (isQuickRelease) {
-      deps.cancelThrowWindup?.();
-      finishQuickFlask('flask-release', true); // Projectile is airborne; return weapon before the next render, even for the last stack item.
-    }
     deps.refreshItemScroll?.(); deps.refreshActionBar?.(); deps.saveMemberWorldData?.();
     document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-release', itemKey: state.itemKey } }));
     return true;
@@ -763,13 +763,27 @@
     trail?.geometry?.dispose?.(); trail?.material?.dispose?.();
   }
 
+  function advanceTap(dt){
+    const state=aimState,tap=state?.tap; // The same elapsed time drives windup, exact strike, and recovery.
+    if(!tap)return;
+    tap.elapsed=Math.min(tap.durationS,tap.elapsed+dt);
+    const progress=tap.elapsed/tap.durationS;
+    if(state.phase==='releasing'&&progress>=tap.strikeFrac){
+      deps.sampleThrowAnimation(tap.strikeFrac,true,false);
+      if(!releaseProjectile()||aimState!==state)return;
+    }
+    deps.sampleThrowAnimation(progress,false,state.phase==='recovering');
+    if(progress>=1&&state.phase==='recovering'){aimState=null;deps.cancelThrowWindup?.();finishQuickFlask('flask-release',true);deps.refreshActionBar?.();}
+  }
+
   function update(dt) {
     if (!Number.isFinite(dt) || dt < 0) return;
     tickCharges(dt);
     window.PersistentGroundFire?.update?.(dt); // Fire patches continue ticking with no flask in flight.
     if (quickFlaskInterrupted()) cancelQuickFlask('interrupted'); // Also handles a readied but not yet aimed flask.
-    if (aimState && (aimState.area !== deps.getCurrentArea?.() || heldPayload()?.itemKey !== aimState.itemKey)) cancelAim(); // Selection/map changes cannot release a stale held flask.
-    if (aimState?.phase === 'releasing') {
+    if (aimState && (aimState.area !== deps.getCurrentArea?.() || deps.canContinueFlaskThrow?.()===false || (aimState.phase!=='recovering'&&heldPayload()?.itemKey !== aimState.itemKey))) cancelAim(); // Selection/map changes cannot launch a stale flask.
+    if(aimState?.tap)advanceTap(dt);
+    else if (aimState?.phase === 'releasing') {
       aimState.releaseT -= Math.max(0, dt); // Windup→strike release countdown.
       if (aimState.releaseT <= 0) releaseProjectile();
     }
@@ -838,14 +852,14 @@
     syncChargeOwner();
     if (!heldPayload() && !aimState) return [];
     if (aimState) return [
-      { icon: '🎯', label: aimState.phase === 'aim' ? 'Throw' : 'Releasing…', action: 'alchemy_flask_primary', style: 'primary', allowed: aimState.phase === 'aim' },
+      { icon: '🎯', label: aimState.phase === 'aim' ? 'Throw' : aimState.phase==='recovering'?'Recovering…':'Throwing…', action: 'alchemy_flask_primary', style: 'primary', allowed: aimState.phase === 'aim' },
       { icon: '✕', label: 'Cancel', action: 'alchemy_flask_cancel', style: 'secondary', allowed: aimState.phase === 'aim' },
     ];
-    return [{ icon: '🎯', label: flaskCharges > 0 ? 'Aim / Throw' : 'Flask recharging', action: 'alchemy_flask_primary', style: 'primary', allowed: flaskCharges > 0 }];
+    return [{ icon: '🎯', label: flaskCharges > 0 ? 'Throw' : 'Flask recharging', action: 'alchemy_flask_primary', style: 'primary', allowed: flaskCharges > 0 }];
   }
 
-  function primaryAction() { return aimState ? confirmThrow() : beginAim(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Exact reticle surface and spherical splash; all player flasks share six charges, restoring one every eight simulation seconds.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
+  function primaryAction() { return aimState ? confirmThrow() : beginAim() && confirmThrow(); }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Exact reticle surface and spherical splash; all player flasks share six charges, restoring one every eight simulation seconds.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
