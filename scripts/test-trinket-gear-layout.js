@@ -207,3 +207,7 @@ assert.match(compactSource, /\.gear-owned-section\.gear-middle-inventory \{[\s\S
 assert.match(compactSource, /\.inv-equip-section \{[\s\S]*?display:grid !important;/, 'the outer Gear workspace still has two columns');
 
 console.log('Trinket Gear layout regression tests passed');
+
+assert.match(inventoryUiSource,/if \(flaskLoadout\) used\.add\(flaskLoadout\)/,'flask loadout is not a third workspace grid row');
+assert.match(inventoryUiSource,/if \(flaskLoadout\) loadout\.appendChild\(flaskLoadout\)/,'flask loadout belongs in the left Gear summary');
+assert.match(compactSource,/summary\.replaceChildren\(slotPair, \.\.\.\(flaskLoadout\?\[flaskLoadout\]:\[\]\), toolStats, outfitStats\)/,'compact summary preserves flask loadout below equipment slots');
