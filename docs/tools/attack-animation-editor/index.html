@@ -150,7 +150,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
-    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">100% — Right</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="100"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Yellow marker shows the origin. Saved with this animation.</div></div>
+    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">100% — Right</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="100"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan marker is the shoulder reference; yellow is the closest neutral haft point. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
@@ -361,7 +361,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest6"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderRest7"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -447,7 +447,11 @@ shoulderPivotDot.name='editor_shoulder_rotation_pivot';
 shoulderPivotDot.renderOrder=100;
 shoulderPivotDot.visible=false;
 rig.add(shoulderPivotDot);
-const shoulderPivotLeft=new THREE.Vector3(),shoulderPivotRight=new THREE.Vector3(); // Reused exclusively by the preview marker.
+const shoulderReferenceDot=shoulderPivotDot.clone(); // Cyan anatomical reference, separate from the yellow rotation origin.
+shoulderReferenceDot.material=new THREE.MeshBasicMaterial({color:0x22d3ee,depthTest:false,depthWrite:false});
+shoulderReferenceDot.name='editor_shoulder_reference_marker';
+rig.add(shoulderReferenceDot);
+const shoulderPivotScratch=window.SharedAttackPose.createShoulderHaftScratch(THREE); // Reused for both marker positions.
 
 function avatarCfg() { return window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {}; }
 // Same modelWidth===modelHeight square-prism scheme refreshPlayerAvatar() uses for the
@@ -2324,7 +2328,7 @@ function updateGroundPreviewStatus(now){
   if(node.textContent!==text)node.textContent=text;
 }
 function applyPoseToRig(pose) {
-  shoulderPivotDot.visible=false;
+  shoulderPivotDot.visible=shoulderReferenceDot.visible=false;
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
   applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw);
@@ -2420,8 +2424,14 @@ function applyPoseToRig(pose) {
   // authoring remains uncorrected so dragging does not bake avoidance into the pose.
   if (currentActionId === 'heavy_idle' && previewT <= .00001 && anim.poses.neutral.shoulderRested && !anim.headRelative && !handCalibrationPresentationActive && !rotationPreview.captureActive) {
     // The marker remains visible while authoring the raw pose, even when the gizmo disables correction.
-    shoulderPivotDot.visible=SharedAttackPose.resolveShoulderPivot(avatarModel,rig,anim.poses.neutral.shoulderPivotPercent,shoulderPivotLeft,shoulderPivotRight,shoulderPivotDot.position);
-    if(gizmoMode==='off')SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x));
+    if(SharedAttackPose.resolveShoulderHaftPivot(toolHolder,toolPlaneMesh,avatarModel,anim.poses.neutral.shoulderPivotPercent,currentToolKey,shoulderPivotScratch)){
+      shoulderPivotDot.position.copy(shoulderPivotScratch.pivot);
+      shoulderReferenceDot.position.copy(shoulderPivotScratch.reference);
+      toolHolder.parent.localToWorld(shoulderPivotDot.position);rig.worldToLocal(shoulderPivotDot.position);
+      toolHolder.parent.localToWorld(shoulderReferenceDot.position);rig.worldToLocal(shoulderReferenceDot.position);
+      shoulderPivotDot.visible=shoulderReferenceDot.visible=true;
+    }
+    if(gizmoMode==='off')SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,anim.poses.neutral,Math.sign(toolBase.position.x),currentToolKey);
   }
 }
 
