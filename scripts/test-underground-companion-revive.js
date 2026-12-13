@@ -70,6 +70,11 @@ let targetOverride = undefined;
 win.CorpseHoldLoot.init({ getActiveAction: () => visibleAction, getActionHeldDown: () => held,
   getAimedHoldCorpse: target, getAimedHoldRevive: id => targetOverride === undefined ? reviveTarget(id) : targetOverride });
 // Exercise the actual game.js physical hold dispatcher, not only the router's internal claim API.
+const prepareSource = between('function prepareWorldInput(', '      let heldWorldInputSource = null');
+const prepare = id => invoke(prepareSource + '\nreturn prepareWorldInput(id);', {
+  ...context(), id, currentArea: area, computeActionButtons: () => router.assignWorldInputs(buttons(), b => b.action === 'corpse_hold_loot'),
+  worldInputForButton: b => b.worldInput,
+});
 const routeSource = between('function routePreparedWorldInput(', '      function dispatchWorldInputClaim(');
 const route = invoke('let heldWorldInputSource = null, heldChargeInputId = null, actionHeldDown = false;\n' + routeSource + '\nreturn routePreparedWorldInput;', {
   window: win, campfireActionPresses: new Set(), heldItemActionPresses: new Set(),
@@ -129,6 +134,9 @@ held = true;
 const start = (source = 'controller:X') => assert(route('interactA', reviveButton, source));
 const release = (source = 'controller:X', phase = 'release') => { router.routePhysical(null, phase, { source }); held = false; win.CorpseHoldLoot.update(0); };
 nearbyNpcWalker = { rec: { id: 'testNpc' } }; // A noncombat-only provider must not displace the revive prompt.
+router.setClaims('npc-command-wheel', [{ actionId: 'interactA', label: 'Talk / Commands', onPress: () => { throw Error('NPC stole pet input'); } }]);
+assert.equal(prepare('interactA').holdTargetId, reviveButton.holdTargetId, 'real press-time arbitration agrees with the revive prompt even over NPC claims');
+router.clearClaims('npc-command-wheel');
 start();
 for (let i = 0; i < 7; i++) {
   combat = i % 2 === 0;
@@ -172,7 +180,7 @@ win.CorpseHoldLoot.update(1);
 const second = { ...companion, stableId: 'wolf2', name: 'Second', x: 1010, avatarRef: { group: {} }, _downed: false };
 companions.push(second);
 assert(win.CompanionDowned.tryDown(second));
-assert.equal(buttons()[0].holdTargetId, 'companion-revive:wolf2');
+assert.equal(buttons()[0].holdTargetId, 'companion-revive:wolf', 'arch also remains pinned while the original pet is in reach');
 assert.equal(reviveTarget(reviveButton.holdTargetId).id, 'companion-revive:wolf');
 win.CorpseHoldLoot.update(3);
 assert(!companion._downed && second._downed, 'only the captured original pet revives');
