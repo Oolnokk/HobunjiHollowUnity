@@ -376,6 +376,42 @@ pendingNoodleBatch();
 assert.equal(noodleInventory.needlegrainFlour, 2, 'a full output stack preserves flour');
 assert.equal(noodleInventory.nelkEggs, 1, 'a full output stack preserves eggs');
 assert.equal(noodleInventory[generatedNoodle.key], noodleContext.window.InventoryStacks.MAX_TOTAL);
+// Force the real perk's extra-serving roll, with normal, partial and zero capacity.
+noodleContext.window.PerkSystem = { rank: (skill, perk) => skill === 'cooking' && perk === 'increaseCookingYield' ? 1 : 0 };
+noodleContext.window.FestivalSystem = { fortuneBonus: () => 0.2 };
+let yieldRoll = 0; // The production output-quality roll stays at 0.5, the yield roll succeeds, ingredient-saving rolls fail.
+const yieldToasts = []; // Used to verify the visible serving count.
+let yieldAwards = 0; // A rejected full stack must not award cooking XP.
+noodleContext.window.SkillSystem = { award() { yieldAwards++; }, craftIngredientSaveChance: () => 0 };
+noodleSystem.init({
+  ITEM_DEFS: noodleDefs, inventory: noodleInventory, inventoryItems: [],
+  random: () => [0.5, 0.1, 0.9, 0.9][yieldRoll++ % 4], clampInventoryStack: noopNoodle,
+  refreshItemScroll: noopNoodle, buildInventoryGrid: noopNoodle, refreshActionBar: noopNoodle,
+  saveMemberWorldData: noopNoodle, showToast: (message, ok) => yieldToasts.push({ message, ok }),
+});
+for (const [before, expected] of [[0, 2], [998, 1], [999, 0]]) {
+  // Restore the same input quality and a fully reconciled output stack each time.
+  noodleInventory.needlegrainFlour = 2;
+  noodleInventory.nelkEggs = 1;
+  noodleInventory[generatedNoodle.key] = before;
+  const snapshot = noodleSystem.serialize();
+  snapshot.qualityBuckets = {};
+  noodleSystem.restore(snapshot);
+  yieldRoll = 0;
+  const priorAwards = yieldAwards;
+  assert(noodleSystem.loadFavorite(noodleSystem.favoriteRecipes.find(entry => entry.recipeId === 'basicNoodles').id));
+  noodleSystem.openAtHearth();
+  noodleCookClick();
+  pendingNoodleBatch();
+  assert.equal(noodleInventory[generatedNoodle.key], before + expected);
+  assert.equal(noodleSystem.availableQualityEntries(generatedNoodle.key).reduce((sum, entry) => sum + entry.count, 0), before + expected);
+  assert.equal(Object.values(noodleSystem.serialize().qualityBuckets[generatedNoodle.key] || {}).reduce((sum, count) => sum + count, 0), before + expected);
+  assert.equal(noodleInventory.needlegrainFlour, expected ? 1 : 2);
+  assert.equal(noodleInventory.nelkEggs, expected ? 0 : 1);
+  assert.equal(yieldAwards - priorAwards, expected ? 1 : 0);
+  assert.equal(yieldToasts.at(-1).ok, !!expected);
+  assert.equal(yieldToasts.at(-1).message.includes('×2 yield'), expected === 2);
+}
 console.log('skill and hearth cooking tests passed');
 
   // Regression: raw ingredients, processing and meals share effects, stock and a monotonic clock.
