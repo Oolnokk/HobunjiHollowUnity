@@ -5,7 +5,7 @@
   const scripts=[
   "js/GLTFLoader.js",
   "config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1",
-  "config/character-rig-scale-defaults.js?v=20261212maoaoExtremities1",
+  "config/character-rig-scale-defaults.js?v=20261213nuhonganSize1",
   "js/character-rig-scale.js?v=20261202rigScale2",
   "js/portrait-breathing.js?v=20261028a",
   "js/character-spine.js?v=20261202rigSpine1",
@@ -24,7 +24,7 @@
   "js/pattern-library.js?v=20261026hPlayerDefaults5",
   "js/repo-pattern-library.js?v=20261111h873ccf1",
   "js/pattern-authoring.js?v=20261124patternNestAudit5",
-  "js/furniture-pattern-surfaces.js?v=20261128hd05951c",
+  "js/furniture-pattern-surfaces.js?v=20261213h0734236",
   "config/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/faceted-rocks.js?v=20261120h4dacd76",
@@ -37,8 +37,8 @@
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
   "js/sprite-recolor.js?v=20261204h9b4821f",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
-  "js/clothing-weaving-system.js?v=20261203hachutukaraAudit1",
-  "js/npc-wardrobe.js?v=20261212overwearHandAudit2",
+  "js/clothing-weaving-system.js?v=20261213materialColors2",
+  "js/npc-wardrobe.js?v=20261213materialColors2",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
   "js/pants-garment-renderer.js?v=20261212overwearHandAudit2",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261213ha934870"
+  "js/held-action-animations.js?v=20261213nuhonganSize2"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

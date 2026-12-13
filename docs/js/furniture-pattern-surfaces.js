@@ -4,6 +4,7 @@
   'use strict';
   const TILE_PX = 256; // Raster density for one pattern tile, independent of furniture dimensions.
   const MAX_ATLAS_PX = 1024; // Default longest atlas edge; ruin decorations may lower it through RuinPatternSurfaceRules.
+  const CARVING_TRACK_MAX_MS = 90000; // A ruin torn down mid-carve must not leave a loading task (and every later loader) waiting forever.
   const ATLAS_QUANTUM_PX = 64; // Atlas edges round up to this step so similarly sized surfaces share one composited GPU tile.
   const textureCache = new WeakMap(); // Identical tiles share one GPU texture while any furniture material still uses it.
   const tileCache = new Map(); // Bounded composite promises shared by identical pattern/palette definitions.
@@ -154,7 +155,7 @@
       };
     }
     field('overpass')?.addEventListener?.('change', () => { frameDrafts[1] = null; rerollers[1] = null; refreshFrameButton(1); });
-    const dyes = () => window.DyeSystem?.getCatalog?.() || window.ScratchbonesAccount?.getDyeCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || [];
+    const dyes = () => (window.DyeSystem?.getCatalog?.() || window.ScratchbonesAccount?.getDyeCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(dye => (dye.group || 'cloth') === 'cloth');
     const populate = (select, entries, first, selected) => {
       select.replaceChildren(); select.add(new Option(first,''));
       const seen = new Set();
@@ -618,7 +619,10 @@
       mesh.add(overlay);
       let ownedTexture = null; // Material disposal releases exactly one reference to a shared GPU tile.
       let disposed = false; // Prevents asynchronous tile completion from reviving disposed preview/world objects.
+      let settle = null; // Resolves once this surface stops loading (ready, failed, skipped or disposed); a rescale never reopens it.
+      overlay.userData.patternSettled = new Promise(resolve => { settle = resolve; }); // Area loaders hold on this (decorateRuin tracks it).
       material.addEventListener?.('dispose', () => {
+        settle();
         if (disposed) return;
         disposed = true;
         const glow=overlay.userData.engravingGlowMesh;
@@ -634,16 +638,16 @@
           const previousTexture = ownedTexture; // Both decal passes borrow this retained texture.
           ownedTexture = retainTexture(canvas);
           material.map = ownedTexture.texture; material.needsUpdate = true;
-          overlay.visible = true; overlay.userData.furniturePattern.status = 'ready';
+          overlay.visible = true; overlay.userData.furniturePattern.status = 'ready'; settle();
           const glow = overlay.userData.engravingGlowMesh; // A resized atlas must update both passes before the old texture is released.
           if (glow) glow.material.map = ownedTexture.texture;
           else installEngravingGlow(overlay, ownedTexture.texture, mesh, record); // A separate additive pass makes only the cut-out glyph pixels emit light.
           releaseTexture(previousTexture);
           if (record.mode === 'glass') syncGlass(mesh);
-        }).catch(error => { if (!disposed && request === generation) { overlay.visible = false; overlay.userData.furniturePattern.status = error.message; } });
+        }).catch(error => { if (!disposed && request === generation) { overlay.visible = false; overlay.userData.furniturePattern.status = error.message; settle(); } });
       };
       overlay.onBeforeRender(); // Build the first atlas while invisible; later render hooks react only to resizing.
-      if (overlay.userData.furniturePattern.status === 'skipped') { mesh.remove(overlay); material.dispose(); geometry.dispose(); } // Slivers too small to show a motif cost a draw call and an atlas for nothing.
+      if (overlay.userData.furniturePattern.status === 'skipped') { settle(); mesh.remove(overlay); material.dispose(); geometry.dispose(); } // Slivers too small to show a motif cost a draw call and an atlas for nothing.
       }
     }
     return mesh;
@@ -817,6 +821,8 @@
     const awardRoot=ruinAwardTargets.get(root); // Some shaft/wing glyph groups are separate visuals but grant to their owning playable ruin.
     if(awardRoot?.userData && awardRoot!==root)
       awardRoot.userData.ruinPatternIds=[...new Set([...(awardRoot.userData.ruinPatternIds||[]),...ids])];
+    const carving = overlays.filter(item => item.userData?.furniturePattern?.status === 'loading').map(item => item.userData.patternSettled).filter(Boolean);
+    if (carving.length) window.HobunjiLiveLoadingStatus?.track?.(Promise.race([Promise.all(carving), new Promise(resolve => setTimeout(resolve, CARVING_TRACK_MAX_MS))]), 'ruin engravings'); // The arrival loader stays up until the walls are carved (js/loading-screen-runtime.js settle gate).
     root.userData.ruinPatternGlow = {engraved:overlays.length, glowing:overlays.filter(item => !!item.userData?.engravingGlowMesh).length,
       pending:overlays.filter(item => item.userData?.furniturePattern?.status === 'loading').length}; // Inspect readiness via mobile diagnostics.
     return [...ids];

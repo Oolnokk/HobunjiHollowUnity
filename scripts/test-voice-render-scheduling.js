@@ -39,5 +39,10 @@ const context = { createBuffer: buffer }; // Real sample math with a minimal Aud
     assert.equal(await sandbox.testDsp.renderBufferFor(`test-${tempo}.wav`, input, context, tempo, 2), rendered);
     assert.equal(yields, cachedYields);
   }
+  const rootExpected=sandbox.testDsp.processConstantAxes(input,.25,27,4,30,{tailPadS:0});
+  const rootRendered=await sandbox.testDsp.renderBufferFor('root.wav',input,context,.25,27,4,30,{tailPadS:0});
+  assert.equal(rootRendered.sampleRate,11025,'one-shot renderer uses the same sample rate as the timed path');
+  assert(Math.abs(rootRendered.duration/Math.pow(2,27/12)-input.duration/.25)<.001);
+  for(let channel=0;channel<2;channel++)assert.deepEqual(Array.from(rootRendered.getChannelData(channel)),Array.from(rootExpected[channel]));
   console.log('Voice processing yields during search, preserves stereo samples, and reuses cached renders.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

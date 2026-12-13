@@ -46,6 +46,18 @@ assert.equal(pitch({ id: 'loud', rec: { ageBand: 'baby', appearance: { speciesId
   'age offset is additive even with a high female species pitch');
 const loud = { id: 'max', rec: { ageBand: 'baby', appearance: { speciesId: 'nuhongan', gender: 'female' } } }; // Clamp only the final summed pitch.
 assert.equal(api.voicePlaybackPlan(5, loud).pitchSemitones, 24, 'total pitch clamps once at the renderer maximum');
+// Real Rootledoot ranks borrow Mao-ao geometry; even their lowest voice must exceed a maximally randomized baby.
+for (const identity of [{rootledoot:true}, {rootledootBig:true}, {enemyClass:'rootledoot'}, {rosterRecord:{rootledoot:true, appearance:{speciesId:'mao-ao',gender:'male'}}}]) {
+  const actor = { appearance:{speciesId:'mao-ao',gender:'male'}, ...identity }; // Covers runtime and roster-only identity.
+  for (const offset of [-100,-1.5,0,1.5,100]) {
+    const plan = api.voicePlaybackPlan(offset, actor); // Uses the real voice planner, including extreme imported variation.
+    assert(plan.pitchSemitones > api.voicePlaybackPlan(100,loud).pitchSemitones);
+    assert(plan.pitchSemitones >= 25.5 && plan.pitchSemitones <= 28.5);
+    assert.equal(plan.tempo,1);
+    assert.equal(plan.modulation.rootledoot,true);
+  }
+}
+assert.equal(pitch(adult),1,'ordinary Mao-ao voices remain unchanged');
 config.utteranceModulation.agePitchSemitones.toddler = -2;
 assert.equal(pitch({ ageBand: 'toddler', appearance: { speciesId: 'mao-ao', gender: 'male' } }), -1,
   'live age-slider changes replace the default offset without changing the species');

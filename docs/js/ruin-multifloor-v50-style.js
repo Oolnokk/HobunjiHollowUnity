@@ -168,6 +168,7 @@
       if(!group){
         group=new THREE.Group();
         group.name='ruin-v50-masonry-floor-'+story;
+        group.userData.ruinStoryGroup=true; // Its "floor" name must not make RuinPatternSurfaceRules treat every wall panel as a floor.
         floorGroups.set(story,group);
         accents.add(group);
       }

@@ -320,10 +320,41 @@
   let stagedOffering = null; // Only live during the synchronous, shared member-save transaction.
   function captureStagedOffering(member) {
     if (!stagedOffering) return;
-    if (currentIds().identity !== stagedOffering.identity) throw new Error('Offering lineage identity changed');
+    if (currentIds().identity !== stagedOffering.identity) throw new Error('Staged lineage identity changed');
     const saved = serializedQueues();
     if (Object.keys(saved).length) member[MEMBER_FIELD] = saved;
     else delete member[MEMBER_FIELD];
+  }
+
+  // Stage a purchased lineage in the same canonical member snapshot as the wallet,
+  // bag and merchant stock. The merchant owns rolling back its live count and gold.
+  function commitAcquisition(itemKey, genotype, finalizePurchase) {
+    if (!itemKey || !genotype || typeof finalizePurchase !== 'function' || stagedOffering ||
+        !ensureLoaded() || injectedIntoFarmAnimals.has(itemKey)) return false;
+    const copy = clonePlain(genotype); // Separate immutable carried genes from the merchant/escort object.
+    if (!copy) return false;
+    const list = queues[itemKey] || (queues[itemKey] = []);
+    list.push(copy);
+    groupCache.delete(itemKey);
+    let persisted = false;
+    try {
+      stagedOffering = { identity: activeIdentity };
+      persisted = finalizePurchase() === true;
+    } catch (error) { debug.errors.push('purchase: ' + String(error?.message || error)); }
+    finally { stagedOffering = null; }
+    if (!persisted) {
+      list.pop();
+      if (!list.length) delete queues[itemKey];
+      groupCache.delete(itemKey);
+      debug.lastAction = 'purchase-save-failed';
+      return false;
+    }
+    debug.queued++;
+    debug.lastItemKey = itemKey;
+    debug.lastAction = 'purchase';
+    try { window.CompendiumDiscovery?.offspring?.(itemKey, copy); }
+    catch (error) { debug.errors.push('purchase-discovery: ' + String(error?.message || error)); }
+    return true;
   }
 
   function consumeVariant(itemKey, variant, availableTotal, consumeUnit, finalizeOffering) {
@@ -415,7 +446,7 @@
   window.LivestockItemGenotypePersistence = {
     install: ensureReady,
     groupsFor,
-    consumeVariant, captureStagedOffering,
+    consumeVariant, captureStagedOffering, commitAcquisition,
     acquireNestItem, ruinBroodRemaining,
     flush: saveQueues,
     reload() { activeIdentity = null; return ensureLoaded(); },

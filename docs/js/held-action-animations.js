@@ -430,7 +430,7 @@
     new URL('js/overwear-hand-occlusion.js?v=20261212overwearHandAudit2', docsBase).href,
     new URL('js/procedural-hand-attachments.js?v=20261212overwearHandAudit2', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261212maoaoExtremities1', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213nuhonganSize2', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
     new URL('js/procedural-hand-shoulder-aim.js?v=20261213hfe4d588', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261212overwearHandAudit2', docsBase).href,
@@ -439,7 +439,7 @@
     // The editor starts its first avatar rebuild immediately after these parser-time
     // scripts. Repair the shared NpcAvatarPreview dependency before any hand/editor
     // adapters run so a missed/cached helper request cannot strand the preview.
-    handScripts.push(new URL('js/attack-editor-npc-preview-guard.js?v=20261129bowlKasaSync1', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-npc-preview-guard.js?v=20261213materialColors2', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-configurator.js?v=20260919handreview1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-inverse-configurator.js?v=20260919handreview1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-mirror-toggle.js?v=20260817a', docsBase).href);

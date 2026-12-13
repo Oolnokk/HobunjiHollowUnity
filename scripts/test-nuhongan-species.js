@@ -33,6 +33,12 @@ const tletinganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tle
 const tletinganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tletingan', 'female'); // Female ratio donor.
 const nuhonganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'male'); // Male Nuhongan proportions.
 const nuhonganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'female'); // Female Nuhongan proportions.
+// Dec 13: literal adult dimensions and independent extremities retain exactly 85% of the previous Nuhongan size.
+const expectedAdults = { male: { x: .578, y: .541875, legLength: .541875, head: .68, handScale: .531940625, footScale: .531940625 }, female: { x: .6222, y: .567375, legLength: .567375, head: .75004, handScale: .5501784375, footScale: .6096571875 } };
+for (const [gender, expected] of Object.entries(expectedAdults)) {
+  const actual = scaleWindow.HobunjiCharacterRigScaleDefaults.uploadedScaleRestoreValues['nuhongan::' + gender];
+  for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, gender + ' ' + key);
+}
 // Nov 22 visual pass: Nuhongans are Ewok-like (shorter, stubbier, relatively
 // bigger-headed) and no longer a fixed 0.8x/0.75x copy of the stocky Tletingan.
 for (const [nuhongan, tletingan] of [[nuhonganMale, tletinganMale], [nuhonganFemale, tletinganFemale]]) {
@@ -127,10 +133,10 @@ vm.runInNewContext(runtimeSource, { window: runtimeWindow, console, MutationObse
 assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.appearanceEditor.species.nuhongan.parentSpecies, 'tletingan');
 assert.equal(JSON.stringify(runtimeWindow.SCRATCHBONES_CONFIG.game.appearanceEditor.bodyPalettes.nuhongan), JSON.stringify(runtimeWindow.SCRATCHBONES_CONFIG.game.appearanceEditor.bodyPalettes.tletingan));
 assert.equal(runtimeWindow.HobunjiHandModelProfiles.modelKeyForSpecies('nuhongan'), 'sloth', 'Nuhongan must resolve the Tletingan/sloth hand model');
-assert.equal(runtimeWindow.HobunjiHandModelProfiles.data.speciesScaleOverrides.nuhongan.male, 0.9, 'male hand scale must survive rig cloning');
-assert.equal(runtimeWindow.HobunjiHandModelProfiles.data.speciesScaleOverrides.nuhongan.female, 0.925, 'female hand scale must survive rig cloning');
-assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale.nuhongan.male, 1, 'male foot scale must be published under Nuhongan');
-assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale.nuhongan.female, 1.025, 'female foot scale must be published under Nuhongan');
+assert.equal(runtimeWindow.HobunjiHandModelProfiles.data.speciesScaleOverrides.nuhongan.male, expectedAdults.male.handScale, 'male authored hand scale must be published immediately');
+assert.equal(runtimeWindow.HobunjiHandModelProfiles.data.speciesScaleOverrides.nuhongan.female, expectedAdults.female.handScale, 'female authored hand scale must be published immediately');
+assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale.nuhongan.male, expectedAdults.male.footScale, 'male authored foot scale must be published under Nuhongan');
+assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale.nuhongan.female, expectedAdults.female.footScale, 'female authored foot scale must be published under Nuhongan');
 assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.species.nuhongan.glb, 'sloth-feet.glb', 'Nuhongan must inherit the Tletingan foot model');
 assert.equal(runtimeWindow.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.behindView.headUrls.nuhongan.male, 'tl-behind-m.png', 'rear head must inherit Tletingan direct-lookup art');
 assert.equal(runtimeWindow.HobunjiSpeciesPoseScale.values['nuhongan::male'], 0.5);
@@ -157,17 +163,19 @@ for (const gender of ['male', 'female']) {
   assert.equal(profile.anatomy.headScale, undefined);
   assert.equal(profile.anatomy.headOffsetY, undefined);
   assert.equal(profile.anatomy.legLengthScale, undefined, 'Nuhongan never inherits the Tletingan leg length');
-  assert(Number.isFinite(profile.anatomy.handScale), `${gender} Nuhongan must retain Tletingan handScale`);
-  assert(Number.isFinite(profile.anatomy.footScale), `${gender} Nuhongan must retain Tletingan footScale`);
+  assert.equal(profile.anatomy.handScale, expectedAdults[gender].handScale, `${gender} Nuhongan uses independent authored hand size`);
+  assert.equal(profile.anatomy.footScale, expectedAdults[gender].footScale, `${gender} Nuhongan uses independent authored foot size`);
   assert.equal(profile.anatomy.footScaleAxes, undefined, 'Nuhongan feet use their own independent defaults');
   assert.equal(profile.anatomy.handScaleAxes, undefined, 'Nuhongan hands use their own independent defaults');
 }
 const runtimeDebug = runtimeWindow.HobunjiNuhonganSpecies.debugSnapshot();
-assert.equal(runtimeDebug.rigHeightMultiplier, 0.75);
-assert.equal(runtimeDebug.rigWidthMultiplier, 0.8);
+assert.equal(runtimeDebug.rigHeightMultiplier, 0.6375);
+assert.equal(runtimeDebug.rigWidthMultiplier, 0.68);
 assert.equal(runtimeDebug.handModelKey, 'sloth');
-assert.equal(runtimeDebug.handScale.male, 0.9);
-assert.equal(runtimeDebug.footScale.female, 1.025);
+assert.equal(runtimeDebug.handScale.male, expectedAdults.male.handScale);
+assert.equal(runtimeDebug.footScale.female, expectedAdults.female.footScale);
+assert.equal(runtimeWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['tletingan::male'].anatomy.handScale, 0.9, 'donor rig must remain untouched');
+assert.equal(runtimeWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['tletingan::female'].anatomy.footScale, 1.025, 'donor foot scale must remain untouched');
 assert.equal(runtimeDebug.behindHeadInstalled, true);
 assert.equal(runtimeDebug.armMaskProfilesInstalled, 2);
 assert.equal(runtimeDebug.metalArmorInheritanceInstalled, true);

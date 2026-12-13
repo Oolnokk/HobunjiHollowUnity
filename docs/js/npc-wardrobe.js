@@ -81,15 +81,19 @@
     const [primaryKey, secondaryKey] = tintKeysForSlot(slot); // Resolves the currently worn article's actual dye channels instead of borrowing an unrelated appliedDyes entry.
     const dyes = rec?.appliedDyes || {}; // Read by default-outfit trait snapshots and when a worn garment is moved into storage.
     return {
-      colorA: primaryKey ? (dyes[primaryKey] || null) : null,
-      colorB: secondaryKey ? (dyes[secondaryKey] || null) : null,
+      colorA: primaryKey ? (dyes[primaryKey] || rec.appearance?.bodyColors?.[primaryKey] || null) : null,
+      colorB: secondaryKey ? (dyes[secondaryKey] || rec.appearance?.bodyColors?.[secondaryKey] || null) : null,
     };
   }
 
   function rawWornClothingItem(rec, cosmeticId, slot) {
     if (!rec || !cosmeticId || !slot) return null;
     const live = wornMapFor(rec.id)?.[slot];
-    if (live?.cosmeticId === cosmeticId) return clone(live); // Gifted/manual garment keeps complete weaving, colorC, material and player-return metadata.
+    if (live?.cosmeticId === cosmeticId) {
+      const item = clone(live); // Preserve all gifted/manual garment metadata.
+      window.ClothingDyeGroups?.normalizeItem?.(item, (rec.id || rec.appearance?.randomSeed || rec.name || '') + ':' + cosmeticId);
+      return item;
+    }
     const authored = clothingPatternPolicy(rec)?.defaultClothing?.[slot];
     const crafted = (Array.isArray(rec.metalArmorItems) ? rec.metalArmorItems : []).find(item =>
       [item?.baseCosmeticId, item?.cosmeticId, item?.blueprintId].includes(cosmeticId)); // Keep hostile smith records (Temper + verdigris motifs) when the cloth adapter decorates the same portrait.
@@ -98,7 +102,7 @@
       ...(crafted ? clone(crafted) : {}),
     };
     const colors = clothingColorsFromWorn(rec, slot);
-    return {
+    const item = {
       uid: base.uid || `npc_default_${rec.id}_${slot}`,
       ...base,
       cosmeticId,
@@ -107,6 +111,8 @@
       colorA: base.colorA ?? colors.colorA,
       colorB: base.colorB ?? colors.colorB,
     }; // Default NPC clothing can carry the same full weaving/colorC shape as player clothing.
+    window.ClothingDyeGroups?.normalizeItem?.(item, (rec.id || rec.appearance?.randomSeed || rec.name || '') + ':' + cosmeticId);
+    return item;
   }
 
   const HEAD_PATTERN_SLOTS = new Set(['hood', 'mask', 'hat', 'upperFace', 'facialHair']); // Head-weighted portrait pieces stretch by Head scale, everything else by body width/height.
