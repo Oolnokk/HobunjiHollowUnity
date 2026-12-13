@@ -1,9 +1,9 @@
 // Run from repository root with node scripts/test-enemy-combat-classes.js.
 const fs=require('node:fs');
-const sources=["docs/js/combat/resource-system.js","docs/js/perk-system.js","docs/js/combat/combat-bandit.js"].map(path=>fs.readFileSync(path,'utf8'));
+const sources=["docs/js/combat/resource-system.js","docs/js/perk-system.js","docs/js/combat/combo-maneuvers.js","docs/js/combat/combat-progression.js","docs/js/combat/npc-combat-profiles.js","docs/js/combat/combat-bandit.js"].map(path=>fs.readFileSync(path,'utf8'));
 
 const player = {health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100}; // Isolate the live player's resources and ranks from enemy builds.
-const document = {getElementById:()=>null}; // Perk restore renders the existing UI if present.
+const document = {getElementById:()=>null,addEventListener(){}}; // Perk restore renders the existing UI if present.
 const window = {SkillSystem:{MAX_LEVEL:20},Combat:{deps:{player}},dispatchEvent(){}};
 const performance = {now:()=>1000};
 class CustomEvent {}
@@ -176,4 +176,21 @@ payer._rangedCooldownT=0;
 const beforeMiss=payer.stamina;
 abstractThrow(payer,{x:100,y:0},'spear',{rangedType:'thrown',chargeWindupS:1,fireDurationS:1,damage:10}, {rollAbstractHit:()=>false});
 close(payer.stamina,beforeMiss-Math.round(10*discount*10)/10,'Missed hidden throws still pay for the attack');
+for(const cls of Object.keys(P.ENEMY_COMBAT_CLASSES)){
+  const template=P.ENEMY_COMBAT_CLASSES[cls];
+  for(let seed=0;seed<40;seed++){
+    const roll=P.enemyCombatRandom(seed);
+    const selections=P.enemyComboManeuvers(cls,roll);
+    check(selections.every((id,j)=>template.comboPools[j].includes(id)&&window.ComboManeuvers.get(id).role===window.ComboManeuvers.roles[j]),'Class-specific legal combo pool');
+    const loadout={tap1:'swingCombo',tap2:P.enemyQuickAttack(cls,roll),hold1:'chargedBreaker',hold2:'counterShield'};
+    const profile=window.NpcCombatProfiles.rollClassMasteries(cls,loadout,5,'sharp',roll);
+    check(Object.values(profile.choices).every(track=>track.length<=5),'Class mastery rank cap');
+    check(profile.choices.swingCombo.length===5,'All five standard combo rows are executable');
+  }
+}
+check(P.ENEMY_COMBAT_CLASSES.assassin.wool==='light'&&P.ENEMY_COMBAT_CLASSES.assassin.clothingCoverage<P.ENEMY_COMBAT_CLASSES.bruiser.clothingCoverage,'Assassin wears lighter, fewer garments');
+check(['bruiser','guardian','vanguard'].every(cls=>P.ENEMY_COMBAT_CLASSES[cls].wool==='heavy'&&P.ENEMY_COMBAT_CLASSES[cls].comboPools[2].some(id=>window.ComboManeuvers.get(id).geometry==='circle')),'Heavy classes have heavy wool and area finishers');
+const custom=baseDef();custom.weaponMasteryLevel=3;
+B.applyEnemyCombatBuild(custom,'lieutenant',7,false,{combatBuildSeed:'class-rogue'});
+check(custom.banditAbilityLoadout.comboManeuvers.length===3&&custom.combatClassMasteryChoices.swingCombo.length===3,'Generated class includes persistent combos and masteries');
 console.log('Enemy combat class progression passed: '+cases+' allocation combinations plus spawn, hit, and resource tests.');

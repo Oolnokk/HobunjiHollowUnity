@@ -245,7 +245,8 @@
     const supportedGenders = speciesDef?.genders;
     if (supportedGenders?.length && !supportedGenders.includes(gender)) gender = supportedGenders[0];
     const slots = cfg?.clothingPool?.slots || [];
-    const fillP = Number(cfg?.clothingPool?.fillProbabilityByRank?.[rank] ?? 0.5);
+    const classWardrobe = cfg?._combatClassWardrobe; // Resolved once before portrait baking; Workshop rules still apply afterwards.
+    const fillP = classWardrobe?.clothingCoverage ?? Number(cfg?.clothingPool?.fillProbabilityByRank?.[rank] ?? 0.5);
     const equippedCosmetics = [];
     const cosmeticSlots = {};
     const appliedDyes = {};
@@ -267,6 +268,10 @@
       return true;
     };
     for (const slot of slots) { if (deps.rnd() < fillP) fillSlot(slot); }
+    if (classWardrobe?.wool === 'heavy') {
+      // Heavy fighters visibly cover body and legs whenever the species actually supports the garments.
+      for (const slot of ['overwear','pants']) if (!Object.values(cosmeticSlots).includes(slot)) fillSlot(slot);
+    }
     // See the config's _fillComment -- nobody walks around in nothing, so
     // an all-empty roll force-fills one slot the species can actually wear.
     if (!equippedCosmetics.length) {
@@ -300,6 +305,7 @@
       name: nameOverride || _banditName(rank),
       appearance: { speciesId, gender, cosmetics: {} },
       equippedCosmetics, appliedDyes, cosmeticSlots,
+      ...(classWardrobe ? { classWoolMaterial:classWardrobe.wool } : {}),
     };
   }
 
@@ -1147,6 +1153,7 @@
       attackCooldownS: (rank === 'captain' ? BANDIT_ATTACK_COOLDOWN_S_CAPTAIN : BANDIT_ATTACK_COOLDOWN_S_OTHER) / shapeStats.speed,
       attackTag: weapon.dmgType,
       weaponKey: weapon.weaponKey,
+      weaponMasteryLevel: mastery, // Same rank drives the class's executable mastery choices.
       ...(cfg._ruinCoffinWeapon||cfg._rootledootWeaponPool||cfg._namedNpcCombat?{weaponShapeKey:weapon.shapeKey,weaponMetalKey:weapon.metalKey}:{}), // Preserve the exact rolled shape for bound relic loot even before generated item definitions settle.
       weaponMetalPowerMultiplier: weapon.dmgMultiplier, // Arena and combat diagnostics show the exact effective metal grade, not only the metal's name.
       weaponShapeStats: shapeStats, // Used below to keep NPC attack windups, lunges and affliction delivery in sync.
@@ -1174,10 +1181,16 @@
   }
 
 
+  function supportsClassManeuvers(rank, opts) {
+    const extra=opts.extra||{};
+    return ['grunt','lieutenant'].includes(rank) && !opts.npcCombatProfile && !opts.disableCombatClass
+      && !extra.combatTutorialTarget && !extra.combatTutorialPreview && !extra.isMaskboundTitan && !extra.isHarlyaoDemolitionist
+      && !extra.lichType && !opts.rosterOverride?.lichType && extra.maskboundTroop!=='headtaker' && !extra.mineWyrmWitchType;
+  }
   function applyEnemyCombatBuild(def, rank, tier, mineEnemy, opts = {}, authoredRule = null) {
     const perks = window.PerkSystem; // Live player tree also powers ordinary humanoid combat progression.
     const extra = opts.extra || {}; // Bespoke boss/caster choreography retains its authored tuning.
-    if (!perks?.buildEnemyCombatProfile || def.combatPerkModifiers || opts.disableCombatClass || extra.combatTutorialTarget || extra.combatTutorialPreview || extra.isMaskboundTitan || extra.isHarlyaoDemolitionist || extra.lichType || opts.rosterOverride?.lichType || extra.maskboundTroop === 'headtaker' || extra.mineWyrmWitchType || !def.banditAbilityLoadout?.tap1) return def;
+    if (!perks?.buildEnemyCombatProfile || def.combatPerkModifiers || opts.npcCombatProfile || opts.disableCombatClass || extra.combatTutorialTarget || extra.combatTutorialPreview || extra.isMaskboundTitan || extra.isHarlyaoDemolitionist || extra.lichType || opts.rosterOverride?.lichType || extra.maskboundTroop === 'headtaker' || extra.mineWyrmWitchType || !def.banditAbilityLoadout?.tap1) return def;
     const random = perks.enemyCombatRandom(opts.combatBuildSeed, deps.rnd); // Persistent abstract actors get the same class and loadout when their rig is rebuilt.
     const combatClass = perks.rollEnemyCombatClass(random); // Separate from enemyClass, which identifies faction/species elsewhere.
     const level = perks.enemyCombatLevel(rank, tier, mineEnemy);
@@ -1195,11 +1208,26 @@
       loadout.hold1 = null;
       loadout.hold2 = 'counterShield';
     }
+    if (supportsClassManeuvers(rank,opts) && !authoredRule?.attacks?.tap1 && !Object.hasOwn(fixedSlots,'tap1') && !Object.hasOwn(fixedSlots,'comboManeuvers')) {
+      const choices=perks.enemyComboManeuvers?.(combatClass,random);
+      if (choices) loadout.comboManeuvers=choices; // Persistent, seeded loadout independent of the player's manual ownership.
+    }
     def.banditAbilityLoadout = loadout;
+    if (supportsClassManeuvers(rank,opts) && !def.npcCombatMasteryEffects) {
+      def.combatClassMasteryRank=Math.max(0,Math.min(5,Number(def.weaponMasteryLevel)||0));
+      def.combatClassMasterySeed=opts.combatBuildSeed??Math.floor(random()*0x100000000); // Separate stable stream for equipment reconciliation.
+      refreshClassMasteries(def,combatClass);
+    }
     def.combatPerkMinimumAttacks = mineEnemy ? 1 : 2; // Preserve the factory's original opening stamina budget when equipment changes.
     return installEnemyCombatProfile(def, combatClass, level);
   }
 
+  function refreshClassMasteries(def,combatClass) {
+    if (def.combatClassMasterySeed == null) return;
+    const random=window.PerkSystem.enemyCombatRandom('mastery:'+def.combatClassMasterySeed);
+    const profile=window.NpcCombatProfiles?.rollClassMasteries?.(combatClass,def.banditAbilityLoadout,def.combatClassMasteryRank,def.attackTag,random);
+    if (profile) {def.npcCombatMasteryEffects=profile.effects;def.combatClassMasteryChoices=profile.choices;}
+  }
   function installEnemyCombatProfile(def, combatClass, level) {
     const previous = def.combatPerkModifiers; // Equipment wrappers may rebuild a profile; remove its old multipliers before installing the new ones.
     const baseHealth = def.combatPerkBaseHealth ??= def.maxHealth; // Retain exact unscaled capacities across weapon swaps.
@@ -1224,6 +1252,7 @@
       return maximum > 0 ? Math.max(0, Math.min(1, entity[key] / maximum)) : 0;
     }; // Reconciliation is spawn-time, but preserves missing-resource fractions rather than granting a heal.
     const healthFraction = fraction('health'), staminaFraction = fraction('stamina');
+    refreshClassMasteries(def,def.combatClass); // Sharp/blunt swaps must use the real new weapon's mastery tree.
     installEnemyCombatProfile(def, def.combatClass, def.combatLevel);
     entity.maxHealth = def.maxHealth;
     entity.maxStamina = def.maxStamina;
@@ -3573,6 +3602,12 @@
     if (mineEnemy) cfg = { ...cfg, _preserveMineEnemyTiers: true }; // Local override is never written into the global gang configuration.
     if (!opts.extra?.rootledoot && !loadoutKind?.startsWith('bandit:') && (cfg?.combatPursuit || cfg?.quickAttackTuning))
       cfg = { ...cfg, combatPursuit: null, quickAttackTuning: null }; // Special humanoids and mine enemies retain their prior pace and Quick Attack probability.
+    if (supportsClassManeuvers(rank,opts) && window.PerkSystem?.rollEnemyCombatClass) {
+      // A stable class seed exists before portrait generation; the same first draw is used later by applyEnemyCombatBuild.
+      opts={...opts,combatBuildSeed:opts.combatBuildSeed??Math.floor(deps.rnd()*0x100000000)};
+      const cls=window.PerkSystem.rollEnemyCombatClass(window.PerkSystem.enemyCombatRandom(opts.combatBuildSeed,deps.rnd));
+      if (loadoutKind?.startsWith('bandit:')&&!opts.rosterOverride&&!opts.preserveRoster) cfg={...cfg,_combatClassWardrobe:window.PerkSystem.ENEMY_COMBAT_CLASSES[cls]};
+    }
     const wearsRankMetal = ['lieutenant', 'captain'].includes(rank) && loadoutKind?.startsWith('bandit:') && !opts.rosterOverride && !opts.preserveRoster; // Rank metal armor must match the weapon's metal, which is otherwise rolled after the portrait is baked.
     if (wearsRankMetal && !configuredWeaponMetalKey(cfg)) cfg = { ...cfg, weaponMetalKey: rollBanditWeaponMetalKey(cfg, rank, tier) };
     let roster = opts.rosterOverride || await rollBanditRoster(cfg, rank, opts.nameOverride, cfg._enemyLoadoutGender);
