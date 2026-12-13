@@ -6404,6 +6404,9 @@
       const autoTargetSightDirection = new THREE.Vector3(); // Shared direction toward each candidate's combat center.
       const autoTargetSightHits = []; // Reused intersection output for the current area's existing obstacle collection.
       let autoTargetSightFrame = -1; // Keeps obstacle collection to one lookup per frame.
+      let autoTargetSightArea = null; // Invalidates the obstacle list on same-frame area changes.
+      let autoTargetSightBlocker = null; // Name of the actual blocker saved with the target's cached result.
+      let autoTargetSightOffsetY = 0; // Visible upper-body offset for a perched target.
       let autoTargetSightObstacles = []; // Cached active-area geometry for all candidate checks in the same frame.
 
       function rangedAutoTargetBlocked() {
@@ -6427,6 +6430,7 @@
         if (!desktopLockOnActive) return false;
         desktopLockOnActive = false;
         manualAutoTarget = null;
+        resetAutoTargetCameraTracking();
         invalidateAutoTargetCache();
         window.GameFeel?.blip?.(880, 0.14, 0.35);
         return true;
@@ -6444,10 +6448,11 @@
         const maxDist = TILE * LOCK_ON_ACQUIRE_TILES;
         let best = null, bestScore = Infinity;
         for (const c of hostileObjects) {
-          if (!autoTargetCandidateValid(c, maxDist)) continue;
+          const distance = autoTargetCandidateDistance(c, maxDist);
+          if (!Number.isFinite(distance) || distance > maxDist) continue;
           const error = autoTargetBearingError(c, aimAngle);
           if (error > LOCK_ON_ACQUIRE_HALF_CONE) continue;
-          const score = error + autoTargetDistancePx(c) / maxDist * 0.6; // Prefer bearing, then real 3D distance.
+          const score = error + distance / maxDist * 0.6; // Prefer bearing, then real 3D distance.
           if (score >= bestScore || !autoTargetVisible(c)) continue;
           bestScore = score; best = c;
         }
@@ -6481,6 +6486,8 @@
       let mobileAutoBlockedTarget = null; // Tracks only uninterrupted obstruction of the current lock.
       let mobileAutoBlockedS = 0; // Grace time before an unreachable lock yields to manual aim.
       let mobileAutoElevation = 0; // Debug: world-space target height relative to player body center.
+      let mobileAutoCameraTarget = null; // Creature actually driving the current camera pose.
+      let mobileAutoTrackingFrame = -1; // Prevents stale writes on paused/loading frames.
       const AUTO_TARGET_BLOCK_GRACE_S = 1.25; // Brief cover retains a lock; permanent cover does not trap the camera.
       const AUTO_TARGET_MAX_ORBIT_PITCH_DEG = 80; // Auto tracking never enters the manual camera's exact vertical poles.
 
@@ -6493,11 +6500,21 @@
         return _screenCenterNDC;
       }
 
+      function resetAutoTargetCameraTracking() {
+        mobileAutoCameraActive = false;
+        mobileAutoCameraResponseS = 0;
+        mobileAutoElevatedTarget = mobileAutoBlockedTarget = mobileAutoCameraTarget = null;
+        mobileAutoLookInitialized = false;
+        mobileAutoBlockedS = 0;
+        mobileAutoTrackingFrame = -1;
+      }
+
       function resolveAutoTargetAimPoint(target, out) {
         if (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target, out)) return out;
         const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Live animal collider follows climbing, perching, jumping and falling.
         if (Number.isFinite(center?.x) && Number.isFinite(center?.y) && Number.isFinite(center?.z)) return out.set(center.x, center.y, center.z);
-        const feetY = Number.isFinite(target.physicalFeetY) ? target.physicalFeetY : activeSurfaceYAtWorld(target.x / TILE, target.y / TILE);
+        const feetY = (target.onBranch || target.onPerch) && Number.isFinite(target.branchSurfaceY) ? target.branchSurfaceY
+          : Number.isFinite(target.physicalFeetY) ? target.physicalFeetY : activeSurfaceYAtWorld(target.x / TILE, target.y / TILE);
         return out.set(target.x / TILE, feetY + 0.4, target.y / TILE);
       }
 
@@ -6506,31 +6523,27 @@
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
         window.PlayerVitals?.refreshTargetVitalsHud?.(target); // Present the existing lock; the HUD never initiates targeting.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
-          || farmEditMode || characterViewMode.enabled || window.AuthoredCutsceneRuntime?.isActive?.()
+          || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
+          || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
+          || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
           || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.(); // Scripted/menu/editor camera owners remain authoritative.
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
-        if (suppressed) {
-          mobileAutoElevatedTarget = mobileAutoBlockedTarget = null;
-          mobileAutoLookInitialized = false;
-          mobileAutoBlockedS = 0;
-          return;
-        }
+        if (suppressed) { resetAutoTargetCameraTracking(); return; }
         if (!autoTargetVisible(target)) {
           if (mobileAutoBlockedTarget !== target) { mobileAutoBlockedTarget = target; mobileAutoBlockedS = 0; }
           mobileAutoBlockedS += Math.max(0, Math.min(0.1, Number(dt) || 0));
           if (mobileAutoBlockedS >= AUTO_TARGET_BLOCK_GRACE_S) {
             if (desktopLockOnActive) releaseLockOn();
             else { manualAutoTarget = null; invalidateAutoTargetCache(); }
-            mobileAutoElevatedTarget = mobileAutoBlockedTarget = null;
-            mobileAutoLookInitialized = false;
-            mobileAutoBlockedS = 0;
+            resetAutoTargetCameraTracking();
           }
           return; // Brief obstruction pauses tracking and keeps the selected creature.
         }
         mobileAutoBlockedTarget = null;
         mobileAutoBlockedS = 0;
         resolveAutoTargetAimPoint(target, mobileAutoAimWorld);
+        mobileAutoAimWorld.y += autoTargetSightCache.get(target)?.offsetY || 0; // Track the same exposed body sample used by sight.
         if (!Number.isFinite(mobileAutoAimWorld.x) || !Number.isFinite(mobileAutoAimWorld.y) || !Number.isFinite(mobileAutoAimWorld.z)) return;
         const playerCenter = window.RangedWeapons?.actorHitbox?.(player)?.center; // Same body-height authority as the sight ray.
         const playerY = Number.isFinite(playerCenter?.y) ? playerCenter.y : (Number.isFinite(player.physicalFeetY) ? player.physicalFeetY : activeSurfaceYAtWorld(player.x / TILE, player.y / TILE)) + 0.55;
@@ -6538,10 +6551,11 @@
         const horizontalTiles = Math.hypot(dx, dz); // True horizontal separation, not a camera-space projection.
         mobileAutoElevation = mobileAutoAimWorld.y - playerY;
         const basePitch = Number(cameraModeConfig(activeCameraMode).angleFromGroundDeg ?? 32.73);
-        if (mobileAutoElevatedTarget !== target) {
-          mobileAutoElevatedTarget = null;
-          mobileAutoLookInitialized = false;
-        }
+        // Keep independent look mode across cycling and landing: feeding its rotated
+        // view into the legacy orbit controller creates a false angular error.
+        if (mobileAutoElevatedTarget && mobileAutoElevatedTarget !== target) mobileAutoElevatedTarget = target;
+        mobileAutoCameraTarget = target;
+        mobileAutoTrackingFrame = gameFrameSerial;
         // The legacy orbit can center ground targets, but an elevated target can
         // be impossible to center by moving a collision-constrained boom alone.
         if (Math.abs(mobileAutoElevation) > 0.35 + horizontalTiles * 0.04
@@ -6563,7 +6577,7 @@
           const desiredOrbitPitch = Math.max(8, Math.min(70, basePitch - Math.atan2(mobileAutoElevation, Math.max(horizontalTiles, 0.15)) * 90 / Math.PI));
           const pitchError = (desiredOrbitPitch - basePitch - cameraAngleOffsetDeg) * Math.PI / 180;
           cameraAngleOffsetDeg = clampAutoTargetOrbitPitch(cameraAngleOffsetDeg + combat.alignmentTurnStep(pitchError, dt, distanceTiles, multiplier) * 180 / Math.PI, basePitch);
-          mobileAutoLookBlend = 1 - Math.exp(-Math.max(0, Number(dt) || 0) / Math.max(0.001, mobileAutoCameraResponseS));
+          mobileAutoLookBlend = 1 - Math.exp(-Math.min(0.1, Math.max(0, Number(dt) || 0)) * Math.max(0, combat.postAttackTurnMultiplier?.(player) ?? 1) / Math.max(0.001, mobileAutoCameraResponseS));
           mobileAutoCameraActive = true;
           _cachedPerspectiveTargetAt = -1;
           return;
@@ -6594,7 +6608,8 @@
       }
 
       function applyElevatedAutoTargetLook(safe, lookY, azimuth) {
-        if (!mobileAutoCameraActive || !mobileAutoElevatedTarget) return false;
+        if (!mobileAutoCameraActive || !mobileAutoElevatedTarget || mobileAutoTrackingFrame !== gameFrameSerial
+          || mobileAutoCameraTarget !== manualAutoTarget) return false; // No stale writes after switch, release or pause.
         if (!mobileAutoLookInitialized) {
           mobileAutoLookWorld.set(safe.lookAtX, lookY, safe.lookAtZ);
           mobileAutoLookInitialized = true;
@@ -6611,24 +6626,31 @@
         // boom's horizontal facing and limit automatic view pitch to 85 degrees.
         const minHorizontal = Math.max(0.025, Math.abs(dy) / Math.tan(85 * Math.PI / 180));
         if (horizontal < minHorizontal) {
-          if (horizontal > 1e-4) { dx *= minHorizontal / horizontal; dz *= minHorizontal / horizontal; }
-          else { dx = -Math.sin(azimuth) * minHorizontal; dz = -Math.cos(azimuth) * minHorizontal; }
+          // Even tiny target movement near the pole can reverse the view yaw.
+          dx = -Math.sin(azimuth) * minHorizontal;
+          dz = -Math.cos(azimuth) * minHorizontal;
         }
         camera.lookAt(safe.x + dx, mobileAutoLookWorld.y, safe.z + dz);
         _lastCameraLookPoint.set(safe.x + dx, mobileAutoLookWorld.y, safe.z + dz);
+        _cachedPerspectiveTargetAt = -1; // The actual center ray has changed.
         return true;
       }
 
       function autoTargetCandidateValid(target, maxDist = autoTargetRange()) {
-        return autoTargetCandidateDistance(target, maxDist) <= maxDist;
+        const distance = autoTargetCandidateDistance(target, maxDist);
+        return Number.isFinite(distance) && distance <= maxDist;
+      }
+
+      function autoTargetCandidatePresent(target) {
+        return !!target && target.health > 0 && target.areaId === currentArea
+          && !target._denHidden && !target._grehlrBurrowProtected && !target._wildlifeVisualsReleased && !target.isCompanion
+          && window.FestivalDuels?.playerCanTarget?.(target) !== false
+          && Number.isFinite(target.x) && Number.isFinite(target.y)
+          && (typeof hostileObjects.has !== 'function' || hostileObjects.has(target));
       }
 
       function autoTargetCandidateDistance(target, maxDist) {
-        if (!target || !(target.health > 0) || target.areaId !== currentArea
-          || target._denHidden || target._grehlrBurrowProtected || target.isCompanion
-          || window.FestivalDuels?.playerCanTarget?.(target) === false
-          || !Number.isFinite(target.x) || !Number.isFinite(target.y)
-          || (typeof hostileObjects.has === 'function' && !hostileObjects.has(target))) return Infinity;
+        if (!autoTargetCandidatePresent(target) || !(maxDist >= 0)) return Infinity;
         const dx = target.x - player.x, dz = target.y - player.y;
         if (dx * dx + dz * dz > maxDist * maxDist) return Infinity; // Cheap broad phase before cached 3D collider lookup.
         return autoTargetDistancePx(target);
@@ -6641,7 +6663,9 @@
           && Number.isFinite(origin?.x) && Number.isFinite(origin?.y) && Number.isFinite(origin?.z)) {
           return Math.hypot(center.x - origin.x, center.y - origin.y, center.z - origin.z) * TILE;
         }
-        const height = Number.isFinite(target.physicalFeetY) && Number.isFinite(player.physicalFeetY) ? (target.physicalFeetY - player.physicalFeetY) * TILE : 0;
+        const targetY = (target.onBranch || target.onPerch) && Number.isFinite(target.branchSurfaceY) ? target.branchSurfaceY : target.physicalFeetY;
+        const playerY = (player.onBranch || player.onPerch) && Number.isFinite(player.branchSurfaceY) ? player.branchSurfaceY : player.physicalFeetY;
+        const height = Number.isFinite(targetY) && Number.isFinite(playerY) ? (targetY - playerY) * TILE : 0;
         return Math.hypot(target.x - player.x, target.y - player.y, height);
       }
 
@@ -6657,36 +6681,60 @@
       const AUTO_TARGET_SIGHT_REUSE_MS = 100;
       const autoTargetSightCache = new WeakMap(); // target -> { area, at, visible }
       function autoTargetVisible(target) {
-        if (!target || typeof target !== 'object') return computeAutoTargetVisible(target);
+        if (!target || typeof target !== 'object') return false;
         const now = performance.now();
         const cached = autoTargetSightCache.get(target);
         if (cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
         const visible = computeAutoTargetVisible(target);
-        autoTargetSightCache.set(target, { area: currentArea, at: now, visible });
+        autoTargetSightCache.set(target, { area: currentArea, at: now, visible, blocker: autoTargetSightBlocker, offsetY: autoTargetSightOffsetY });
         return visible;
       }
       function computeAutoTargetVisible(target) {
-        if (autoTargetSightFrame !== gameFrameSerial) {
+        autoTargetSightBlocker = null;
+        autoTargetSightOffsetY = 0;
+        if (autoTargetSightFrame !== gameFrameSerial || autoTargetSightArea !== currentArea) {
           autoTargetSightObstacles = currentAreaOcclusionMeshes();
-          if (currentArea === 'interior' && activeCameraMode !== 'seated' && interiorWallGroup) autoTargetSightObstacles.push(interiorWallGroup);
+          if (currentArea === 'interior' && activeCameraMode !== 'seated' && interiorWallGroup && !autoTargetSightObstacles.includes(interiorWallGroup)) autoTargetSightObstacles.push(interiorWallGroup);
           autoTargetSightFrame = gameFrameSerial;
+          autoTargetSightArea = currentArea;
         }
         if (!autoTargetSightObstacles.length) return true;
         const origin = window.RangedWeapons?.actorHitbox?.(player)?.center; // Existing collider supplies species-correct targeting height.
         const feetY = Number.isFinite(player.physicalFeetY) ? player.physicalFeetY : activeSurfaceYAtWorld(player.x / TILE, player.y / TILE);
         autoTargetSightOrigin.set(origin?.x ?? player.x / TILE, origin?.y ?? feetY + 0.55, origin?.z ?? player.y / TILE);
-        resolveAutoTargetAimPoint(target, autoTargetSightDirection).sub(autoTargetSightOrigin);
+        resolveAutoTargetAimPoint(target, autoTargetSightDirection);
+        if (autoTargetSightSampleClear()) return true;
+        // A branch can hide the center while leaving the upper body exposed.
+        // At most one additional ray on a failed cached probe of a perched actor.
+        if (target.onBranch || target.onPerch) {
+          const height = window.RangedWeapons?.actorHitbox?.(target)?.height;
+          if (Number.isFinite(height) && height > 0.1) {
+            const offset = height * 0.35;
+            resolveAutoTargetAimPoint(target, autoTargetSightDirection);
+            autoTargetSightDirection.y += offset;
+            if (autoTargetSightSampleClear()) { autoTargetSightOffsetY = offset; return true; }
+          }
+        }
+        return false;
+      }
+
+      function autoTargetSightSampleClear() {
+        autoTargetSightDirection.sub(autoTargetSightOrigin);
         const distance = autoTargetSightDirection.length(); // Limits occlusion to geometry between the player and target.
-        if (distance < 0.05) return true;
+        if (!Number.isFinite(distance)) return false;
+        if (distance < 0.05) { autoTargetSightBlocker = null; return true; }
         autoTargetSightRay.set(autoTargetSightOrigin, autoTargetSightDirection.normalize());
         autoTargetSightRay.near = 0.03;
         autoTargetSightRay.far = Math.max(0.03, distance - 0.05);
         autoTargetSightHits.length = 0;
         autoTargetSightRay.intersectObjects(autoTargetSightObstacles, true, autoTargetSightHits);
-        return !autoTargetSightHits.some(hit => {
-          for (let node = hit.object; node; node = node.parent) if (node.visible === false) return false; // Hidden parents must not block a visible animal.
-          return true;
-        });
+        for (const hit of autoTargetSightHits) {
+          let visible = true;
+          for (let node = hit.object; node; node = node.parent) if (node.visible === false) { visible = false; break; }
+          if (visible) { autoTargetSightBlocker = hit.object?.name || 'unnamed geometry'; return false; }
+        }
+        autoTargetSightBlocker = null;
+        return true;
       }
 
       // Ranged reticle friction is input-only: no lock, camera correction, projectile magnetism or target HUD.
@@ -6803,9 +6851,12 @@
         let best = null, bestDist = maxDist, bestAimError = Infinity;
         for (const c of hostileObjects) {
           const dist = autoTargetCandidateDistance(c, maxDist);
-          if (dist > maxDist) continue;
-          const aimError = autoTargetBearingError(c, aimAngle);
-          if (aimError > Math.PI / 2) continue;
+          if (!Number.isFinite(dist) || dist > maxDist) continue;
+          // Retain the established screen-reticle cone for ordinary targets.
+          const nearVertical = Math.hypot(c.x - player.x, c.y - player.y) < TILE * 0.15;
+          const alignment = nearVertical ? null : window.Combat?.attackAlignmentStep?.(player, c, 0, { facing: aimAngle, halfConeRad: Math.PI / 2 });
+          if (!nearVertical && !alignment?.eligible) continue;
+          const aimError = nearVertical ? autoTargetBearingError(c, aimAngle) : Math.abs(Number(alignment.deltaRad) || 0);
           const clearlyBetterAim = aimError < bestAimError - 1e-4;
           const sameAim = Math.abs(aimError - bestAimError) <= 1e-4;
           if (!clearlyBetterAim && !(sameAim && dist < bestDist)) continue;
@@ -6831,9 +6882,10 @@
           const threatRange = autoTargetRetentionRange(); // Hostiles pursuing the player can inherit a fallen lock within its retention range.
           let closestThreat = null, closestDistance = Infinity; // Nearest actual player threat wins, not passive prey or an ecology fight.
           for (const c of hostileObjects) {
-            if (!autoTargetCandidateValid(c, threatRange) || c.denDisplacedPrey || c._porakanekiPlannerControlled === true
+            if (c.denDisplacedPrey || c._porakanekiPlannerControlled === true
               || (c.state !== 'chase' && c.state !== 'searching') || c._chunkCombatTarget?.health > 0) continue;
-            const distance = autoTargetDistancePx(c);
+            const distance = autoTargetCandidateDistance(c, threatRange);
+            if (!Number.isFinite(distance) || distance > threatRange) continue;
             if (distance < closestDistance && autoTargetVisible(c)) { closestThreat = c; closestDistance = distance; }
           }
           if (closestThreat) { manualAutoTarget = closestThreat; return closestThreat; }
@@ -6850,7 +6902,7 @@
         let best = null, bestDist = maxDist;
         for (const c of hostileObjects) {
           const dist = autoTargetCandidateDistance(c, maxDist); // Select the nearest actual 3D enemy without replacing a still-valid lock.
-          if (dist <= bestDist && autoTargetVisible(c)) { best = c; bestDist = dist; }
+          if (Number.isFinite(dist) && dist <= bestDist && autoTargetVisible(c)) { best = c; bestDist = dist; }
         }
         if (!preview) manualAutoTarget = best;
         return best;
@@ -6864,6 +6916,7 @@
       function findAutoTarget() {
         if (rangedAutoTargetBlocked()) {
           if (desktopLockOnActive) releaseLockOn();
+          else if (mobileAutoCameraActive) resetAutoTargetCameraTracking();
           manualAutoTarget = null;
           if (autoTargetCacheFrame !== -1 || availableAutoTargetCacheFrame !== -1 || autoTargetCacheValue || availableAutoTargetCacheValue) {
             autoTargetCacheValue = availableAutoTargetCacheValue = null;
@@ -6871,7 +6924,7 @@
           }
           return null; // Same-frame dismount or weapon swap cannot reuse an earlier lock.
         }
-        if (autoTargetCacheFrame === gameFrameSerial && autoTargetCacheValue?.health <= 0) invalidateAutoTargetCache(); // A death this frame must not return the old target.
+        if (autoTargetCacheFrame === gameFrameSerial && autoTargetCacheValue && !autoTargetCandidatePresent(autoTargetCacheValue)) invalidateAutoTargetCache(); // Same-frame death, despawn, hiding and travel invalidate the lock.
         if (autoTargetCacheFrame === gameFrameSerial) return autoTargetCacheValue;
         autoTargetCacheValue = computeAutoTarget();
         autoTargetCacheFrame = gameFrameSerial;
@@ -6955,10 +7008,9 @@
         const maxDist = autoTargetRange(); // Shares acquisition's authored weapon range.
         let best = null, bestScore = Infinity; // Angular priority picks the indicated enemy rather than a closer one off to the side.
         for (const c of hostileObjects) {
-          if (!autoTargetCandidateValid(c, maxDist)) continue;
-          const dx = c.x - player.x, dy = c.y - player.y; // Candidate bearing is compared with the target stick's current direction.
-          const dist = autoTargetDistancePx(c); // Real 3D distance breaks directional ties.
-          const error = Math.abs(angleDiff(Math.atan2(dy, dx), aimAngle)); // Directional selection includes the current target to prevent repeated drag oscillation.
+          const dist = autoTargetCandidateDistance(c, maxDist);
+          if (!Number.isFinite(dist) || dist > maxDist) continue;
+          const error = autoTargetBearingError(c, aimAngle); // Directional selection includes the current target to prevent repeated drag oscillation.
           const score = error + dist / Math.max(1, maxDist) * 0.05; // Angle dominates distance while nearby equal-bearing targets win.
           if (error > Math.PI / 2 || score >= bestScore || !autoTargetVisible(c)) continue;
           bestScore = score;
@@ -11877,7 +11929,7 @@
         }); // Projects the player-root-to-perspective-point ray onto the movement plane.
         const dx = Number(direction?.x); // Used with dz to resolve the shared point's horizontal bearing.
         const dz = Number(direction?.z); // Used with dx to resolve the shared point's horizontal bearing.
-        if (Number.isFinite(dx) && Number.isFinite(dz) && Math.hypot(dx, dz) > 1e-8) {
+        if (Number.isFinite(dx) && Number.isFinite(dz) && Math.hypot(dx, dz) > (mobileAutoCameraActive ? 0.025 : 1e-8)) {
           return Math.atan2(dz, dx);
         }
         return cameraFacingAngleRad();
@@ -23287,7 +23339,15 @@
         const distanceBeyondPlayer = Number.isFinite(configuredDistance) && configuredDistance > 0
           ? configuredDistance
           : DEFAULT_PERSPECTIVE_POINT_DISTANCE_TILES; // Stable far-distance fallback for old/custom configs.
-        const rayDistance = Math.max(0.5, alongToPlayer + distanceBeyondPlayer); // Keeps the point forward of the camera even at extreme offsets.
+        let rayDistance = Math.max(0.5, alongToPlayer + distanceBeyondPlayer); // Manual aim retains the distant horizon.
+        if (mobileAutoCameraActive && mobileAutoCameraTarget && mobileAutoCameraTarget === manualAutoTarget && !manualCombatReticleAim()) {
+          // Preserve the actual center ray, changing only convergence depth.
+          // A distant horizon can send a nearby elevated melee/lunge above or below its intended body.
+          const targetDepth = (mobileAutoAimWorld.x - ox) * direction.x
+            + (mobileAutoAimWorld.y - oy) * direction.y
+            + (mobileAutoAimWorld.z - oz) * direction.z;
+          if (Number.isFinite(targetDepth) && targetDepth > 0.05) rayDistance = targetDepth;
+        }
         return {
           point: {
             x: ox + direction.x * rayDistance,
@@ -29108,7 +29168,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        else window.PlayerVitals?.refreshTargetVitalsHud?.(null); // Hide the combat HUD while simulation is paused.
+        else { resetAutoTargetCameraTracking(); window.PlayerVitals?.refreshTargetVitalsHud?.(null); } // Paused camera must not keep the last lock pose.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
@@ -31226,6 +31286,7 @@
 
       window.addEventListener('hobunji-auto-target-change', () => {
         manualAutoTarget = null;
+        resetAutoTargetCameraTracking();
         invalidateAutoTargetCache();
         syncMobileAutoTargetButton();
       });
@@ -33147,7 +33208,7 @@
           const target = manualAutoTarget;
           const availableTarget = findAvailableAutoTarget(); // Reports a candidate only for available mobile assist or deliberate lock-on.
           return {
-            latestChange: 'Lock-on uses live 3D range and animal anchors; elevated aim is separate from the boom and avoids vertical poles.',
+            latestChange: 'Elevation lock audit: visible perch samples, actual reticle depth, safe target cycling and camera-owner release.',
             rangedAimAssist: rangedFrictionSnapshot(),
             rangedAutoTargetBlocked: rangedAutoTargetBlocked(),
             peakTurnDegS: window.Combat?.targetingConfig?.enemyAlignmentTurnRateDegS,
@@ -33162,7 +33223,8 @@
               const visible = eligible && autoTargetVisible(c); // Uses the actual shared sight test, rather than a second targeting policy.
               return { id: c.id ?? c.creatureKey ?? c.def?.label, eligible, visible, hidden: !!c._denHidden, companion: !!c.isCompanion,
                 distanceTiles: autoTargetDistancePx(c) / TILE,
-                obstruction: eligible && !visible ? autoTargetSightHits.find(hit => hit.object?.visible !== false)?.object?.name || 'unnamed geometry' : null };
+                obstruction: eligible && !visible ? autoTargetSightCache.get(c)?.blocker || 'unnamed geometry' : null,
+                visibleAimOffsetY: visible ? autoTargetSightCache.get(c)?.offsetY || 0 : null };
             }),
             settings: window.Combat?.input?.autoTargetSettingsSnapshot?.(),
             controlLayout: ['btnUtilityMenu', 'btnSocialActions', 'btnSwapTarget'].map(id => {
