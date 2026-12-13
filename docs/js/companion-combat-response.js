@@ -117,7 +117,9 @@
     const radius = Number(alertPx) > 0 ? Number(alertPx) : 0; // Masters' alert radius keeps pets from chasing faraway enemies.
     let chosen = null, chosenScore = Infinity, currentSeen = false; // Keep a stable target without creating a new array of hostile objects every frame.
     const current = companion._companionCombatTarget; // Current committed enemy is retained unless it becomes invalid or an urgent threat supersedes it.
-    for (const enemy of enemies || []) {
+    // One enclosing square covers both the owner alert circle and the pet's shorter self-defense circle. Exact checks and roster-order ties stay unchanged.
+    const candidates=enemies?.querySquare?.(master.x,master.y,Math.max(radius,Math.hypot(companion.x-master.x,companion.y-master.y)+radius*.5)) || enemies || [];
+    for (const enemy of candidates) {
       if (enemy === current) currentSeen = true;
       if (enemy === companion || enemy === master || !validEnemy(enemy, areaId)) continue;
       const ownerDistance = Math.hypot(enemy.x - master.x, enemy.y - master.y); // Owner alert range normally anchors companion fights.

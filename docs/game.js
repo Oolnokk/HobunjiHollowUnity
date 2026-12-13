@@ -6855,7 +6855,7 @@
         const maxDist = desktopLockOnActive ? Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES) : autoTargetRange(); // Desktop and mobile retain their authored ranges.
         const azimuth = activeCameraAzimuthRad(); // Camera-relative horizontal positions match what the player sees.
         // Candidate ordering now lives in js/auto-target-cycle.js (window.AutoTargetCycle); hostileObjects is a Set.
-        const next = window.AutoTargetCycle.next(hostileObjects, selected,
+        const next = window.AutoTargetCycle.next(hostileObjects.querySquare?.(player.x, player.y, Math.max(maxDist, autoTargetRetentionRange())) || hostileObjects, selected,
           c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
             || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)), // Keep a valid retained lock in the cycle.
           player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction); // Same camera axes as targetStickWorldAngle.
@@ -28656,6 +28656,7 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        hostileObjects.advanceFrame?.(); // Adaptive broadphase demand gate; no actor walk while inactive or disabled.
         if(bootResidencyPending&&gameStarted){
           const loader=window.LoadingScreenRuntime;
           const foreground=document.documentElement?.classList;

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const index=require('../docs/js/combat/hostile-spatial-index.js');
-const roster=index.createRoster(64);
+const roster=index.createRoster(64,{adaptive:false});
 const actors=Array.from({length:256},(_,id)=>({id,x:(id%16)*128-800,y:Math.floor(id/16)*128-800,areaId:id%2?'a':'b'}));
 for(const a of actors)roster.add(a);
 assert(roster instanceof Set);
@@ -46,11 +46,27 @@ assert(Object.getOwnPropertyDescriptor(a,'x').writable);
 for(const a of actors.slice(0,12))roster.add(a);
 assert.equal(roster.querySquare(0,0,1),roster);
 assert.equal(index.debugSnapshot().active,false);
+// In the normal game, sustained narrow queries must pay for the movement observers.
+const adaptive=index.createRoster(64);
+for(const a of actors)adaptive.add(a);
+for(let f=0;f<20;f++){adaptive.querySquare(0,0,32);adaptive.advanceFrame();}
+assert.equal(adaptive.snapshot().active,false);
+for(let f=0;f<6;f++){for(let q=0;q<10;q++)adaptive.querySquare(q*16,0,32);adaptive.advanceFrame();}
+assert.equal(adaptive.snapshot().active,true);
+for(let f=0;f<12;f++)adaptive.advanceFrame();
+assert.equal(adaptive.snapshot().active,false);
+assert(Object.getOwnPropertyDescriptor(actors[0],'x').writable);
+index.setForced(true);adaptive.querySquare(0,0,32);
+assert.equal(adaptive.snapshot().active,true);
+index.setForced(false);assert.equal(adaptive.snapshot().active,false);
+index.setEnabled(false);assert.equal(adaptive.querySquare(0,0,32),adaptive);
+index.setEnabled(true);
+adaptive.clear();
 const game=fs.readFileSync(path.join(__dirname,'../docs/game.js'),'utf8');
 const hud=fs.readFileSync(path.join(__dirname,'../docs/js/combat/quick-attack-bonus-indicator.js'),'utf8');
 const html=fs.readFileSync(path.join(__dirname,'../docs/index.html'),'utf8');
 assert(game.includes('HostileSpatialIndex?.createRoster'));
-assert((game.match(/hostileObjects\.querySquare\?\./g)||[]).length>=5);
+assert((game.match(/hostileObjects\.querySquare\?\./g)||[]).length>=6);
 assert(hud.includes('hostileObjects?.querySquare?.'));
 assert(html.indexOf('js/combat/hostile-spatial-index.js?v=')<html.indexOf('src="game.js?v='));
 console.log('hostile spatial index: 2,000 movement/query parity cases, lifecycle, order, fallbacks and production wiring passed');

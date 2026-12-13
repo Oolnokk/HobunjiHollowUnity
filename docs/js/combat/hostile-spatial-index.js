@@ -7,13 +7,15 @@
 })(typeof window!=='undefined'?window:globalThis,function createHostileSpatialIndex() {
   'use strict';
   const START_SIZE=48, STOP_SIZE=24; // Hysteresis: small rosters are cheaper to scan and do not need coordinate observers.
-  let current=null; // Only the active game roster is exposed to the mobile diagnostics.
+  const HOT_QUERIES=8, HOT_FRAMES=4, COOL_QUERIES=4, COOL_FRAMES=12, RETRY_FRAMES=120; // Demand gate: maintenance is not worthwhile for one ordinary query/frame.
+  let current=null,enabled=true,forced=false; // Persisted settings may be applied before the game constructs its roster.
   class SpatialRoster extends Set {
-    constructor(cellSize) {
+    constructor(cellSize, adaptive) {
       super();
       if (!(cellSize>0) || !Number.isFinite(cellSize)) throw new RangeError('Invalid spatial cell size');
       this.cellSize=cellSize; // Gameplay pixels, shared by all center-based consumers.
-      this.enabled=true; this.active=false;
+      this.enabled=enabled; this.forced=forced; this.adaptive=adaptive; this.active=false;
+      this.frameQueries=0; this.frameHits=0; this.hotFrames=0; this.coolFrames=0; this.retryFrames=0; // Constant-size workload history; no recurring actor scan.
       this.rows=new Map(); // X cell -> Y cell -> actor records; no string keys or per-movement allocations inside a cell.
       this.records=new Map(); // Membership/registration order; the native Set remains authoritative.
       this.unknown=new Set(); // Unobservable, invalid or nonnumeric positions always fail open.
@@ -36,12 +38,34 @@
     }
     clear() {
       this.deactivate();
+      this.resetDemand();
       super.clear();
     }
     setEnabled(value) {
       this.enabled=value!==false;
-      if (!this.enabled) this.deactivate();
+      if (!this.enabled) { this.deactivate(); this.resetDemand(); }
       return this.enabled;
+    }
+    setForced(value) {
+      this.forced=value===true;
+      if (!this.forced && this.adaptive) { this.deactivate(); this.resetDemand(); }
+      return this.forced;
+    }
+    resetDemand() {
+      this.frameQueries=0;this.frameHits=0;this.hotFrames=0;this.coolFrames=0;this.retryFrames=0;
+    }
+    advanceFrame() {
+      if (!this.enabled || !this.adaptive || this.forced) return;
+      if (this.retryFrames>0) this.retryFrames--;
+      if (this.active) {
+        this.coolFrames=this.frameHits<COOL_QUERIES?this.coolFrames+1:0;
+        if (this.coolFrames>=COOL_FRAMES) {
+          this.deactivate();this.resetDemand();this.retryFrames=RETRY_FRAMES;
+        }
+      } else {
+        this.hotFrames=this.frameQueries>=HOT_QUERIES&&this.size>=START_SIZE&&!this.retryFrames?Math.min(HOT_FRAMES,this.hotFrames+1):0;
+      }
+      this.frameQueries=0;this.frameHits=0;
     }
     activate() {
       if (this.active || !this.enabled) return;
@@ -59,7 +83,9 @@
       const record={actor,order:++this.serial,owner:null,bucket:null,cx:0,cy:0}; // One record per registered actor, retired with Set membership.
       this.records.set(actor,record);
       if (!actor || typeof actor!=='object') { this.unknown.add(record); return; }
-      const xDesc=Object.getOwnPropertyDescriptor(actor,'x'), yDesc=Object.getOwnPropertyDescriptor(actor,'y');
+      let xDesc,yDesc; // Read only ordinary own coordinate descriptors; unusual objects fail open.
+      try { xDesc=Object.getOwnPropertyDescriptor(actor,'x');yDesc=Object.getOwnPropertyDescriptor(actor,'y'); }
+      catch (_) { this.unknown.add(record);return; }
       // Do not wrap inherited, readonly, existing accessor or nonconfigurable coordinates.
       if (!xDesc?.configurable || !xDesc.writable || !yDesc?.configurable || !yDesc.writable) {
         this.unknown.add(record); return;
@@ -95,7 +121,8 @@
       const actor=record.actor;
       if (!actor || !record.xDesc) return;
       for (const key of ['x','y']) {
-        const descriptor=Object.getOwnPropertyDescriptor(actor,key);
+        let descriptor; // Proxies that reject descriptor inspection stay on the conservative fallback.
+        try { descriptor=Object.getOwnPropertyDescriptor(actor,key); } catch (_) { continue; }
         const getter=key==='x'?record.getX:record.getY;
         const setter=key==='x'?record.setX:record.setY;
         if (descriptor?.get!==getter || descriptor?.set!==setter || !descriptor.configurable) continue;
@@ -123,8 +150,11 @@
     }
     relocate(record) {
       const size=this.cellSize;
+      if (!Number.isFinite(record.x)||!Number.isFinite(record.y)) {
+        this.removeBucket(record);this.unknown.add(record);return;
+      }
       const cx=Math.floor(record.x/size),cy=Math.floor(record.y/size);
-      if (!Number.isFinite(record.x)||!Number.isFinite(record.y)||!Number.isSafeInteger(cx)||!Number.isSafeInteger(cy)) {
+      if (!Number.isSafeInteger(cx)||!Number.isSafeInteger(cy)) {
         this.removeBucket(record); this.unknown.add(record); return;
       }
       if (record.bucket && record.cx===cx && record.cy===cy) return;
@@ -153,6 +183,10 @@
       const x0=Math.floor((x-radius-margin)/size),x1=Math.floor((x+radius+margin)/size);
       const y0=Math.floor((y-radius-margin)/size),y1=Math.floor((y+radius+margin)/size);
       if (![x0,x1,y0,y1].every(Number.isSafeInteger) || (x1-x0+1)*(y1-y0+1)>this.size/2) return this.linear();
+      if(this.adaptive&&!this.forced){
+        this.frameQueries++;
+        if(!this.active&&(this.hotFrames<HOT_FRAMES||this.retryFrames>0))return this.linear();
+      }
       if (!this.active) this.activate();
       // Dense/unobservable populations are still cheaper as a native scan.
       if (this.unknown.size>this.size/2) return this.linear();
@@ -169,16 +203,20 @@
       for (const record of this.unknown) candidates.push(record);
       candidates.sort((a,b)=>a.order-b.order); // Same native Set insertion order, including exact tie-breaking.
       this.stats.indexedQueries++;
+      if(this.adaptive&&!this.forced)this.frameHits++;
       this.stats.candidatesReturned+=candidates.length;
       return candidates.map(record=>record.actor);
     }
     snapshot() {
-      return {enabled:this.enabled,active:this.active,actors:this.size,tracked:this.records.size-this.unknown.size,unknown:this.unknown.size,columns:this.rows.size,cellSize:this.cellSize,...this.stats};
+      return {enabled:this.enabled,forced:this.forced,adaptive:this.adaptive,active:this.active,hotFrames:this.hotFrames,coolFrames:this.coolFrames,retryFrames:this.retryFrames,actors:this.size,tracked:this.records.size-this.unknown.size,unknown:this.unknown.size,columns:this.rows.size,cellSize:this.cellSize,...this.stats};
     }
   }
   return Object.freeze({
-    createRoster(cellSize) { current=new SpatialRoster(cellSize); return current; },
-    setEnabled(value) { return current?.setEnabled(value); },
+    createRoster(cellSize,{adaptive=true}={}) { current=new SpatialRoster(cellSize,adaptive); return current; },
+    isEnabled() { return enabled; },
+    setEnabled(value) { enabled=value!==false;current?.setEnabled(enabled);return enabled; },
+    isForced() { return forced; },
+    setForced(value) { forced=value===true;current?.setForced(forced);return forced; },
     debugSnapshot() { return current?.snapshot() || null; },
   });
 });

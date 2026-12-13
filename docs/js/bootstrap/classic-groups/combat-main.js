@@ -20,7 +20,7 @@
     "js/combat/combat-progression.js?v=20261213rangedMasteryAudit1",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261123companionAudit3",
-    "js/companion-combat-response.js?v=20261206mastery2",
+    "js/companion-combat-response.js?v=20261213hostileIndex2",
     "js/combat/enemy-pet-targeting.js?v=20261206mastery2",
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261213integrationRepair2",
