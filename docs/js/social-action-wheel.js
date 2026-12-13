@@ -9,7 +9,7 @@
   const DEFAULTS = Object.freeze({
     desktopOpen: 'Shift+KeyQ',
     controllerOpen: 'Button15',
-    outerButtonIcon: '☺',
+    outerButtonIcon: '🎭',
     wheelRadiusPx: 190,
     wheelInnerRadiusPx: 68,
     danceBpm: 104,

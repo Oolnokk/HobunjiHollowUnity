@@ -27,6 +27,7 @@
     btnCallMount: 'toggleMount',
     btnPerceptionMode: 'perceptionMode',
     btnUtilityMenu: 'utilityMenu',
+    btnSocialActions: 'socialWheel',
     btnSwapTarget: 'swapTarget',
   }); // Maps permanent arch controls to the same semantic actions exposed in Settings.
   const FIXED_MEANING_BY_BUTTON_ID = Object.freeze({
@@ -38,6 +39,7 @@
     btnCallMount: 'MOUNT',
     btnPerceptionMode: 'SENSE',
     btnUtilityMenu: 'UTILITY',
+    btnSocialActions: 'SOCIAL',
     btnSwapTarget: 'TARGET',
     btnAmmoSelect: 'AMMO',
     potionBtn: 'POTION',
