@@ -19,7 +19,7 @@
   const REAR_OFFSETS = [0, 1, -1, 2, -2, 3, -3]; // Rear cone, directly behind first; at most 63 candidate probes.
   const debug = { teleports: 0, lastEvent: null, lastFailure: null };
 
-  const spawnRetries = new WeakMap(); // Failed cave placements retry at most twice per second per owner.
+  const spawnRetries = new WeakMap(); // Failed stationary spawns retry twice per second; moving owners have a separate minimum interval.
   const spawnRadii = [1.4, 0.9, 0.45, 2, 0]; // Prefer the normal rear offset, then nearby alternatives and finally the owner's position.
   const spawnAngles = [0, 1, -1, 2, -2, 3, -3, 4]; // Eight directions, rear first; search the front when a door backs onto rock.
 
@@ -31,39 +31,47 @@
     const tile = deps?.TILE, grid = activeGrid(), currentArea = area();
     if (!master || !def || !grid || !(tile > 0) || ![master.x, master.y, now].every(Number.isFinite)) return null;
     const retry = spawnRetries.get(master);
-    if (retry?.area === currentArea && retry.id === stableId && now < retry.until &&
-        Math.hypot(master.x - retry.x, master.y - retry.y) < tile * 0.25) return null;
+    if (retry?.area === currentArea && retry.id === stableId &&
+        (now < retry.earliest || (now < retry.until &&
+        Math.hypot(master.x - retry.x, master.y - retry.y) < tile * 0.25))) return null;
     const half = Math.max(.08, Math.min(.45, (visualWidth || def.modelWidth || .5) * .25)); // Same scaled body radius as creatureCanEnterTile.
     const probe = { def, visualModelWidth: visualWidth, stableRole: 'companion', isCompanion: true,
       master, areaId: currentArea, areaGrid: grid, x: master.x, y: master.y };
     const ownerTile = tileAt(grid, master.x, master.y, tile);
     const ownerY = ownerTile && deps.surfaceYForTile?.(ownerTile, currentArea);
     const rear = (Number.isFinite(master.angle) ? master.angle : 0) + Math.PI;
-    function clear(x, y, fromX, fromY) {
+    function clear(x, y, fromX, fromY, radius = half) {
       const cell = tileAt(grid, x, y, tile);
       if (!cell || cell.incline || UNSAFE_TYPES.has(String(cell.type).toLowerCase()) ||
           window.MapBoundaryGuard?.isBoundaryTile?.(cell)) return false;
       const floor = deps.surfaceYForTile?.(cell, currentArea);
       if (!Number.isFinite(floor) || !Number.isFinite(ownerY) || Math.abs(floor - ownerY) > .55) return false;
-      if (window.InteriorDoorTiles?.blocksBox?.(currentArea, x / tile, y / tile, half)) return false;
-      if (window.DynamicSurfaces?.blockerAt?.(x / tile, y / tile, { radius: half, actorHeight: 1.25, worldY: floor, y: floor })) return false;
-      return deps.canOccupy?.(x, y, half * tile) === true &&
-        deps.creatureCanEnter?.(def, x, y, fromX, fromY, probe, false) === true;
+      if (window.InteriorDoorTiles?.blocksBox?.(currentArea, x / tile, y / tile, radius)) return false;
+      if (window.DynamicSurfaces?.blockerAt?.(x / tile, y / tile, { scope: currentArea, radius, actorHeight: 1.25, worldY: floor, y: floor })) return false;
+      if (deps.canOccupy?.(x, y, radius * tile) !== true) return false;
+      // Only the initial owner-to-clearance segment may use a narrow probe; actual animal landings always use full movement collision.
+      return radius !== half || deps.creatureCanEnter?.(def, x, y, fromX, fromY, probe, false) === true;
     }
-    for (const radius of spawnRadii) {
+    const startClear = clear(master.x, master.y, master.x, master.y); // The owner may fit against a wall where the wider pet does not.
+    const narrow = Math.min(.04, half / 2); // Center-line route proof for leaving that initial overlap, not a valid spawn footprint.
+    const canLeaveStart = startClear || clear(master.x, master.y, master.x, master.y, narrow);
+    for (const radius of canLeaveStart ? spawnRadii : []) {
       for (const offset of radius ? spawnAngles : [0]) {
         const angle = rear + offset * Math.PI / 4;
         const x = master.x + Math.cos(angle) * radius * tile, y = master.y + Math.sin(angle) * radius * tile;
-        // Check a short continuous route from the owner, not just the destination:
-        // a legal floor on the far side of a thin cave wall is not a safe spawn.
-        const steps = Math.max(1, Math.ceil(radius / Math.min(.2, half)));
-        let valid = true, fromX = master.x, fromY = master.y;
+        if (!clear(x, y, x, y)) continue; // Reject bad endpoints before any route probes.
+        // Check the full route, allowing only a short initial narrow segment when the
+        // owner is already against a wall. Once clear, never enter an obstruction again.
+        const steps = Math.max(1, Math.ceil(radius / (startClear ? Math.min(.2, half) : narrow)));
+        let valid = true, fullClear = startClear, fromX = master.x, fromY = master.y;
         for (let step = 1; step <= steps; step++) {
           const px = master.x + (x - master.x) * step / steps, py = master.y + (y - master.y) * step / steps;
-          if (!clear(px, py, fromX, fromY)) { valid = false; break; }
+          if (clear(px, py, fromX, fromY)) fullClear = true;
+          else if (fullClear || radius * step / steps > half + .1 ||
+              !clear(px, py, fromX, fromY, narrow)) { valid = false; break; }
           fromX = px; fromY = py;
         }
-        if (valid) {
+        if (valid && fullClear) {
           spawnRetries.delete(master);
           debug.lastSpawn = { area: currentArea, x, y, radius, offset };
           if (radius !== 1.4 || offset !== 0) window.__farmLog?.('[companion] adjusted cavern spawn to clear geometry', 'wildlife');
@@ -71,7 +79,7 @@
         }
       }
     }
-    spawnRetries.set(master, { area: currentArea, id: stableId, x: master.x, y: master.y, until: now + 500 });
+    spawnRetries.set(master, { area: currentArea, id: stableId, x: master.x, y: master.y, earliest: now + 125, until: now + 500 });
     debug.lastSpawn = { area: currentArea, failure: 'no clear cavern landing' };
     if (!retry || retry.area !== currentArea || retry.id !== stableId) window.__farmLog?.('[companion] cavern spawn deferred: no clear landing', 'wildlife');
     return null;

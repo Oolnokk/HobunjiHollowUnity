@@ -272,10 +272,30 @@ assert.doesNotMatch(game, /function companionFollowGoal\(c, master\)/,
   assert.equal(probes,failedProbes,'stationary failed placement is throttled');
   sealed = false; cut = true;
   master.x += .3*TILE;
+  assert.equal(Navigation.findCaveSpawn(master,def,1,'hound',200),null,'moving owner still respects minimum retry interval');
+  assert.equal(probes,failedProbes,'movement cannot trigger a search every frame');
   spawn = Navigation.findCaveSpawn(master,def,1,'hound',250);
   assert(spawn && spawn.x < 5.1*TILE,'moving owner permits retry; no landing across a thin blocker');
   cut = false;
+  // The player can stand close to a cave wall even though a large animal cannot.
+  master.x = 4.12*TILE;
+  spawn = Navigation.findCaveSpawn(master,def,1.8,'large-hound',500);
+  assert(spawn && spawn.x >= 4.45*TILE, 'large companion escapes the initial narrow owner position into full clearance');
+  assert(occupancy(spawn.x,spawn.y,.45*TILE),'large animal landing never uses a reduced radius');
+  // Area-scoped blockers must not inherit stale collision from a cached cave.
+  let scopedChecks = 0;
+  windowMock.DynamicSurfaces.blockerAt = (_x,_z,opts) => {
+    scopedChecks++;
+    assert.equal(opts.scope,cave,'dynamic blocker queries stay in the destination cave');
+    return null;
+  };
+  windowMock.InteriorDoorTiles = { blocksBox: (_area,x,_z,half) => x+half > 5.15 }; // A closed door ahead must reject crossing.
   master.x = 4.5*TILE;
+  spawn = Navigation.findCaveSpawn(master,def,1,'hound',750);
+  assert(spawn && spawn.x+.25*TILE <= 5.15*TILE,'closed door rejects body overlap');
+  assert(scopedChecks>0,'checks dynamic blockers for the actual destination cave');
+  delete windowMock.InteriorDoorTiles;
+  windowMock.DynamicSurfaces.blockerAt = () => null;
   for (let row=0;row<9;row++) for(let col=0;col<9;col++) if(col!==4 || row!==4) cells[row][col].surfaceY=2;
   spawn=Navigation.findCaveSpawn(master,def,1,'hound',1000);
   assert(spawn && Math.floor(spawn.x/TILE)===4 && Math.floor(spawn.y/TILE)===4,'reject disconnected elevation and allow clear owner-tile fallback');
