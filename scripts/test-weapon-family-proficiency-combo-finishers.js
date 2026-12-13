@@ -146,7 +146,7 @@ function testSpecialFinishers() {
   tap('swingCombo', [a], 1000);
   tap('swingCombo', [a], 1000.5);
   tap('swingCombo', [a,b], 1001);
-  assert.deepEqual(damage.slice(-2).map(h => [h.target,h.amount,h.special]), [['a',41,true],['b',27,false]], 'special bonuses apply per enemy; Cleave stays normal on non-qualifying targets');
+  assert.deepEqual(damage.slice(-2).map(h => [h.target,h.amount,h.special]), [['a',24,true],['b',16,false]], 'special bonuses apply per enemy; Cleave stays normal on non-qualifying targets');
   assert.equal(damage[2].afflictions.bleedingHealth, 0.5, 'qualified finisher gets half the Quick Attack affliction burst (base 0.5 × bonus 2 × half)');
   assert.equal(bleedoutRequests[0], 6, 'qualified finisher Bleedout is half the equivalent Quick Attack amount (6 × 2 × half)');
   assert.ok(!('bleedingHealth' in damage[3].afflictions), 'special afflictions do not leak to other targets');
@@ -251,7 +251,7 @@ function testSpecialFinishers() {
   reset();
   tap('swingCombo', [a], 1030.5);
   assert.equal(damage.length, 1, 'combo must accept input again after immediate action cancellation');
-  assert.equal(damage[0].amount, 20, 'cancelled attack cannot advance the next swing to step two');
+  assert.equal(damage[0].amount, 12, 'cancelled attack cannot advance the next swing to step two');
   assert.equal(damage[0].special, false, 'cancelled attack cannot seed an earned special finisher');
 }
 

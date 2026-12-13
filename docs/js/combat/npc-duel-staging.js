@@ -136,12 +136,14 @@
   // rhythm as a swing, plain damage roll, no pose/lunge/trail/audio.
   function resolveAbstractExchange(c, target, api) {
     const def = c.def;
-    window.ResourceSystem?.spendStamina?.(c, def.attackStaminaCost, 'bandit attack', { actionKind: 'combatNpcMelee', abilityId: 'npcMelee' }); // Hidden NPC duels pay the same action-eligible Hyped Stamina as visible swings.
+    const comboCost = def.attackStaminaCost * (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5); // Abstract melee represents a combo swing, not a held or Quick Attack.
+    window.ResourceSystem?.spendStamina?.(c, comboCost, 'bandit attack', { actionKind: 'combatNpcMelee', abilityId: 'npcMelee' }); // Hidden NPC duels pay the same action-eligible Hyped Stamina as visible swings.
     const hyped = window.FeyHypedAttacks?.claimNpcMelee?.(c); // One paid attack may produce two independent abstract strikes while both rigs are offscreen.
     c.attackCooldownT = def.attackCooldownS || 1;
     c._banditComboIndex = 0;
     stats.abstractExchanges++;
-    const damage = Math.max(1, Math.round(def.attackDamage || 1)); // Existing NPC attack rank and metal multipliers remain authoritative.
+    const openingStep = window.Combat?.comboData?.[def.banditAbilityLoadout?.tap1 || 'swingCombo']?.[0]; // Hidden exchanges approximate the ordinary opening swing without pose work.
+    const damage = Math.max(1, Math.round((def.attackDamage || 1) * (openingStep?.damageMul ?? 0.6))); // Retain NPC rank and metal scaling while matching the weaker combo.
     for (let strike = 0; strike < (hyped ? 2 : 1); strike++) {
       if (!(Number(target.health) > 0) || rnd() >= ABSTRACT_HIT_CHANCE || target.dodging) {
         stats.stagedMisses++;
@@ -191,7 +193,8 @@
     const def = c.def;
     const reach = s.reachPx;
     const aligned = turnToward(c, towardAngle, dt);
-    const staminaOk = (c._banditComboIndex || 0) > 0 || c.stamina >= def.attackStaminaCost;
+    const comboCost = def.attackStaminaCost * (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5); // Matches both the real and abstract staged swing's cost.
+    const staminaOk = (c._banditComboIndex || 0) > 0 || c.stamina >= comboCost;
     const canStrike = distPx <= reach && c.attackCooldownT <= 0 && staminaOk;
     if (canStrike && aligned) {
       if (isHidden(c) && isHidden(target)) resolveAbstractExchange(c, target, api);

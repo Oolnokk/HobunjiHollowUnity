@@ -52,8 +52,8 @@ const visualStrikeAtS = visualCall.durationS * visualCall.opts.strikeFrac; // Ex
 assert.ok(Math.abs(stagedCall.windupS - visualStrikeAtS) < 1e-9, `impact ${stagedCall.windupS}s must equal visual Strike ${visualStrikeAtS}s`);
 assert.strictEqual(stagedCall.strikeS, 0, 'the hit fires at the endpoint rather than starting another post-impact strike interval');
 // Forehand: windup 0.345s, strike interpolation 0.07s, hold 0.43s (halved).
-assert.ok(Math.abs(stagedCall.windupS - (0.345 + 0.07)) < 1e-9, 'Forehand impact lands at windup + strike');
-assert.ok(Math.abs(visualCall.opts.holdS - 0.43) < 1e-9, 'Forehand hold is 0.43s');
+assert.ok(Math.abs(stagedCall.windupS - (0.276 + 0.056)) < 1e-9, 'Forehand impact lands at windup + strike');
+assert.ok(Math.abs(visualCall.opts.holdS - 0.344) < 1e-9, 'Forehand hold is 0.344s');
 
 // The editor shows Forehand Swing with its 'hatchet_swing' template (ACTION_DEFS);
 // the game must play exactly those poses.

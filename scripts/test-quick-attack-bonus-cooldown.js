@@ -32,7 +32,7 @@ assert.equal(Q.BONUS_EFFECT_POWER_MULTIPLIER, 2, 'mastery bonus payloads default
 const readyTechnique = context.Combat.buildQuickAttack(def, matching, true);
 assert.equal(readyTechnique.conditionMatched, true);
 assert.equal(readyTechnique.bonusActive, true);
-assert.equal(readyTechnique.damageMul, 3.9, 'Exhaust Cutter uses its stronger authored bonus while ready');
+assert.equal(readyTechnique.damageMul, 2.925, 'Exhaust Cutter uses its stronger authored bonus while ready');
 assert.equal(readyTechnique.knockbackMul, 2.5);
 
 const wolf = { id: 'wolf' }; // The cooldown clock lives on the enemy that received the bonus.

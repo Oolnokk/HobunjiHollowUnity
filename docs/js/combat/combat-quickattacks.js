@@ -189,21 +189,21 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
-    opportunistJab: { label: 'Opportunist Strike', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 2 seconds' },
-    balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
-    crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 2 seconds"},
-    groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
-    momentumBreaker: {"label":"Momentum Breaker","condKey":"momentumBreaker","halfConeDeg":20,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target is rapidly approaching"},
-    retaliator: {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 3 seconds"},
-    reelingStrike: {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
-    crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 2.5 seconds"},
-    bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
+    opportunistJab: { label: 'Opportunist Strike', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 3, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 2 seconds' },
+    balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
+    crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.25,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 2 seconds"},
+    groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
+    momentumBreaker: {"label":"Momentum Breaker","condKey":"momentumBreaker","halfConeDeg":20,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.5},"bonusText":"bonus: target is rapidly approaching"},
+    retaliator: {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 3 seconds"},
+    reelingStrike: {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
+    crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 2.5 seconds"},
+    bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
     exhaustCutter: { label: 'Exhaustion Strike', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
-      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.9, knockbackMul: 2.5 }, bonusText: 'bonus: target is Exhausted or has 20% Stamina or less' },
+      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 2.925, knockbackMul: 2.5 }, bonusText: 'bonus: target is Exhausted or has 20% Stamina or less' },
     backstabFlick: { label: 'Blindside Strike', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
-      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 4.5, knockbackMul: 3.0 }, bonusText: 'bonus: player was behind target' },
+      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.375, knockbackMul: 3.0 }, bonusText: 'bonus: player was behind target' },
     mercySpike: { label: 'Mercy Strike', condKey: 'lowHealth', halfConeDeg: 14, rangeMul: 1.5,
-      base: { damageMul: 0.43, knockbackMul: 0.85 }, bonus: { damageMul: 4.9, knockbackMul: 2.1 }, bonusText: 'bonus: target was below 30% health' },
+      base: { damageMul: 0.43, knockbackMul: 0.85 }, bonus: { damageMul: 3.675, knockbackMul: 2.1 }, bonusText: 'bonus: target was below 30% health' },
   };
 
   // Integer severity grants per chosen mastery, weighted by setup, opportunity and risk.
