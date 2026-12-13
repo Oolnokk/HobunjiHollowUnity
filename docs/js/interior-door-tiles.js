@@ -293,7 +293,7 @@
     return null;
   }
 
-  function custodyLocked(entry) { return entry.jail && window.PublicIndecency?.locked?.(entry.mapId, entry.col, entry.row) === true; }
+  function custodyLocked(entry) { return entry.jail && window.JailSystem?.locked?.(entry.mapId, entry.col, entry.row) === true; }
 
   function interactableFor(entry) {
     return {
@@ -388,7 +388,7 @@
         entry.projectileTopY = coverBox.max.y; // Shots above this height clear the actual furniture.
       }
       entry.jail = !!record.jail;
-      entry.mapId = mapId; // Used by the public-indecency sentence to identify the occupied gate.
+      entry.mapId = mapId; // Used by the shared jail sentence to identify the occupied gate.
       state.doors.push(entry);
       if (!entry.jail) state.lightDoors.push(entry); // Bar gaps must not act like opaque wooden panels.
       records.push({ id, itemKey: record.jail ? 'jailDoorFurniture' : record.tiles.length === 2 ? 'doubleWoodenDoorFurniture' : 'woodenDoorFurniture' });
