@@ -24,7 +24,8 @@ const expectedController = {
   perceptionMode: 'Button14',
   weaponSwitch: 'Button3',
   utilityMenu: 'Button12',
-  toolSelect: 'Button5',
+  toolSelect: 'Button4',
+  combatInput: 'Button5',
   itemPrev: null,
   itemNext: null,
   toolPrev: null,
@@ -56,7 +57,6 @@ const expectedController = {
   musicScalePrev: 'Button14',
   musicScaleNext: 'Button15',
   socialWheel: 'Button15',
-  itemSelect: 'Button4',
   jump: null,
 }; // Exact approved controller JSON binding map; changing a shipped default must intentionally update this fixture.
 
@@ -165,3 +165,14 @@ assert.equal(api.loadInputBindings().controller.interactA, null, 'explicit unbin
 context.localStorage.getItem = () => JSON.stringify({ desktop: {enterTravel: 'KeyF'}, controller: {enterTravel: null} });
 assert.equal(api.loadInputBindings().desktop.enterTravel, 'KeyF', 'a saved travel remap survives load');
 assert.equal(api.loadInputBindings().controller.enterTravel, null, 'travel can be explicitly unbound');
+
+assert.equal(api.getDefaultBindings('desktop').toolSelect,'KeyE');
+assert.equal(api.getDefaultBindings('desktop').combatInput,'KeyQ');
+context.localStorage.getItem=()=>JSON.stringify({desktop:{interact:'KeyE',toolSelect:'KeyT'},controller:{toolSelect:'Button5',itemSelect:'Button4'}});
+const merged=api.loadInputBindings();
+assert.equal(merged.desktop.toolSelect,'KeyE');
+assert.equal(merged.desktop.interact,null);
+assert.equal(merged.desktop.combatInput,'KeyQ');
+assert.equal(merged.controller.toolSelect,'Button4');
+assert.equal(merged.controller.combatInput,'Button5');
+assert.equal(Object.hasOwn(merged.controller,'itemSelect'),false);
