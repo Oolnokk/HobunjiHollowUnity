@@ -3166,6 +3166,7 @@
         // Production jobs all use the monotonic in-game hour clock. Legacy
         // saved readyDay/readyAtMs jobs migrate once, preserving progress.
         let job = savedJob ? { ...savedJob, kind: savedJob.kind || (savedJob.readyDay != null ? 'aging' : 'timed'), inputStars: Number(savedJob.inputStars) || 3 } : null;
+        if (job && Array.isArray(job.outputs)) job.outputs = job.outputs.map(output => window.ItemProcessing?.migrateQueuedOutput?.(output) ?? output); // Rekey old completed/pending batches without touching existing bag stock.
         if (job && !Number.isFinite(job.readyAtGameHour)) {
           const durationHours = baseProcessingHours(def.method); // Used for legacy-to-hour conversion without applying perks.
           const elapsedToday = Math.max(0, Number(calendar.time01) || 0) * (NIGHT_HOUR - MORNING_HOUR); // Old aging jobs were collectible as soon as the ready day began.

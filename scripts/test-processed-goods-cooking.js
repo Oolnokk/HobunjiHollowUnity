@@ -141,5 +141,23 @@ assert.equal(jerky.cookingCategories.join(), 'meat');
     assert.equal(JSON.stringify(ITEM_DEFS[output.key]), before[index], 'save/load keeps the exact variant metadata');
   });
   assert.equal(JSON.stringify(ITEM_DEFS.butter), legacy);
+  const { processingProductKey, ...oldButter } = wolf; // Simulate the old generic key plus the original completed output snapshot.
+  oldButter.key = processingProductKey;
+  const migrated = processor.migrateQueuedOutput(JSON.parse(JSON.stringify(oldButter)));
+  assert.equal(migrated.key, wolf.key, 'old queued product with matching provenance joins its corresponding new stack');
+  const ready = processor.migrateQueuedOutput({ ...oldButter, stars: 5, count: 42 });
+  assert.equal(ready.key, migrated.key, 'grade and quantity are not part of identity');
+  assert.equal(ready.stars, 5);
+  assert.equal(ready.count, 42);
+  assert.equal(processor.migrateQueuedOutput(ready), ready, 'migration is idempotent');
+  const unknown = { key:'butter', label:'Old Butter' };
+  assert.equal(processor.migrateQueuedOutput(unknown), unknown, 'unrecoverable provenance is never invented');
+  const oldCheese = { ...redCheese, key:'uumkaoiiCheese', cookingCategories:['curds'] };
+  delete oldCheese.processingProductKey;
+  const fixedCheese = processor.migrateQueuedOutput(oldCheese);
+  assert.equal(fixedCheese.key, redCheese.key);
+  assert.equal(fixedCheese.cookingPrimaryEffect, redCheese.cookingPrimaryEffect);
+  assert.ok(fixedCheese.cookingCategories.includes('cheese'));
+  assert.equal(JSON.stringify(ITEM_DEFS.butter), legacy, 'migration itself does not modify legacy bag definitions');
 }
 console.log('processed goods cooking ok');

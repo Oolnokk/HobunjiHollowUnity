@@ -90,6 +90,10 @@
         ready: (record.ready || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0).map(copy),
         nextAt: Number.isFinite(record.nextAt) ? record.nextAt : null, water: Math.min(definition.waterCapacity, Math.max(0, Number(record.water) || 0)),
         ...(record.house && typeof record.house === 'object' ? { house: copy(record.house) } : {}) }; // World-scoped durable queue and tank state; a Honeyfuzzle House also keeps its egg/swarm slot.
+      if (definition.family !== 'seedMaker' && window.ItemProcessing?.migrateQueuedOutput) {
+        for (const batch of entry.queue) batch.outputs = batch.outputs.map(window.ItemProcessing.migrateQueuedOutput);
+        entry.ready = entry.ready.map(window.ItemProcessing.migrateQueuedOutput); // Preserve counts and grades while separating legacy output identities.
+      }
       buildings.push(entry); spawn(entry);
     }
     loaded = true;
@@ -285,7 +289,8 @@
     for (let index = 0; index < count; index++) {
       const stars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : source === 'bag' ? deps.consumeInput(itemKey) : 3; // Family output uses their own usefulness; manual storage inputs retain default quality.
       const previous = entry.queue[entry.queue.length - 1]; // Coalesces identical quality batches without limiting queue capacity.
-      if (previous?.itemKey === itemKey && previous.stars === stars) previous.count++;
+      if (previous?.itemKey === itemKey && previous.stars === stars && previous.outputs.length === outputs.length &&
+          previous.outputs.every((output, index) => output.key === outputs[index].key)) previous.count++; // Never merge batches with different frozen product identities.
       else entry.queue.push({ itemKey, count: 1, stars, outputs: copy(outputs) });
     }
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;
