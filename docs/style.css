@@ -492,6 +492,34 @@
       gap: .14dvh;
       transition: none;
     }
+    /* The name occupies its own row between the compass and the enemy pools. */
+    #tvbTargetHeading {
+      display: flex; justify-content: center; align-items: center; flex-wrap: wrap;
+      gap: 3px 6px; min-width: 0; margin-bottom: 2px;
+    }
+    #tvbTargetName {
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: center;
+      font-size: clamp(12px, 1.8dvh, 18px);
+      font-weight: 700;
+      line-height: 1.2;
+      color: #f3ead3;
+      text-shadow: 0 1px 3px #000, 0 0 6px #000;
+    }
+    #tvbTargetName:empty { display: none; }
+    #tvbTargetDebuffs { display: none; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; max-width: 100%; min-width: 0; }
+    #tvbTargetDebuffs .buff-icon {
+      position: relative; width: 22px; padding: 2px 3px; gap: 1px; border-radius: 5px;
+      background: rgba(20, 16, 16, .8); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none;
+    }
+    #tvbTargetDebuffs .buff-icon-glyph { font-size: 12px; }
+    #tvbTargetDebuffs .buff-icon-track { height: 3px; }
+    #tvbTargetDebuffs .buff-icon-fill { transition: none; } /* Switching between equal-status enemies must not animate from the previous timer. */
+    #tvbTargetDebuffs .buff-icon-stacks { top: 0; right: 0; margin: -4px -4px 0 0; min-width: 10px; padding: 0 2px; font-size: 8px; }
     /* Each lower resource track is 90% as long as the one above it. */
     #targetVitalsBar .vb-row { margin-inline: auto; }
     #targetVitalsBar #tvbHealthRow { width: 100%; }

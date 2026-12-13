@@ -262,6 +262,51 @@ PD.noteKill(passive);
 assert.equal(PD.isDowned(), true, 'killing passive wildlife does not count for Second Wind');
 assert.equal(PD.isTeamKill({ ...burned }), false, 'a new actor does not inherit participation from a previous life');
 
+// Exercise the real territorial state machine, which keeps hostile=false in fights.
+context.addEventListener ||= () => {};
+context.WildlifeSpawn = { init() {}, updateHostileSpawning() {} };
+load('docs/js/wildlife-territorial.js');
+const territorialActors = new Set();
+context.WildlifeSpawn.init({ player, TILE, hostileObjects: territorialActors, getCurrentArea: () => 'zone' });
+function territorialDrenkirra(id) {
+  const actor = { id, creatureKey: 'drenkirra', def: { hostile: false }, health: 30,
+    x: player.x + TILE * 3, y: player.y, homeX: player.x + TILE * 3, homeY: player.y, areaId: 'zone' };
+  territorialActors.add(actor);
+  return actor;
+}
+const warningDrenkirra = territorialDrenkirra('warning-drenkirra');
+context.WildlifeSpawn.updateHostileSpawning(.1);
+assert.equal(warningDrenkirra._territorialBehavior.phase, 'warning');
+PD.noteTeamHit(warningDrenkirra, { attacker: player, ranged: true });
+PD.noteKill(warningDrenkirra);
+assert.equal(PD.isDowned(), true, 'a warning-only territorial animal is not an enemy yet');
+territorialActors.delete(warningDrenkirra);
+
+const fightingDrenkirra = territorialDrenkirra('fighting-drenkirra');
+assert.equal(context.HobunjiTerritorialWildlife.provoke(fightingDrenkirra, player), true);
+assert.equal(fightingDrenkirra.def.hostile, false, 'territorial AI must retain its non-hostile flag');
+PD.noteKill(fightingDrenkirra);
+assert.equal(PD.isDowned(), true, 'an uncredited territorial enemy cannot grant Second Wind');
+PD.noteTeamHit(fightingDrenkirra, { attacker: player, ranged: true });
+assert.equal(PD.getFocusTarget(), fightingDrenkirra, 'ranged hits can focus a companion on a territorial enemy');
+PD.noteKill(fightingDrenkirra);
+assert.equal(PD.isDowned(), false, 'a fighting Drenkirra grants Second Wind');
+assert.equal(player.health, 50);
+territorialActors.delete(fightingDrenkirra);
+
+player.health = 0; PD.tryDown('damage');
+const retreatingDrenkirra = territorialDrenkirra('retreating-drenkirra');
+context.HobunjiTerritorialWildlife.provoke(retreatingDrenkirra, player);
+PD.noteTeamHit(retreatingDrenkirra, { fromCompanion: companion });
+retreatingDrenkirra.state = 'return';
+context.WildlifeSpawn.updateHostileSpawning(.25);
+assert.equal(retreatingDrenkirra._territorialBehavior.phase, 'disengage');
+retreatingDrenkirra._deathByAffliction = true;
+PD.noteKill(retreatingDrenkirra);
+assert.equal(PD.isDowned(), false, 'a retreating territorial enemy still grants Second Wind from lingering damage');
+territorialActors.clear();
+player.health = 0; PD.tryDown('damage');
+
 // A companion kill gets the player back up at half Health.
 const prey = { id: 'wolfkill', health: 30, def: { hostile: true }, areaId: 'zone' };
 PD.noteTeamHit(prey, { fromCompanion: companion });

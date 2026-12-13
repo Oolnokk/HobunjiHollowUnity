@@ -133,4 +133,33 @@ assert(!corpses.includes(nonCorpse.id), 'special death bypasses ordinary corpse'
 assert.equal(context.SkillSystem.snapshot(false).experience.combat, motes.length * xpPerKill, 'special deaths still grant the shared XP once');
 assert.equal(training.length, motes.length, 'central death dispatches animal training only for shared kills');
 assert(!training.includes(victim.id) && !training.includes(uncredited.id), 'NPC-only and obsolete legacy tags never dispatch training');
+// Real death dispatcher + real territorial AI: the species' auto-aggro flag is
+// deliberately false even in a fight, but a credited combat death must revive.
+context.addEventListener = () => {};
+context.WildlifeSpawn = { init() {}, updateHostileSpawning() {} };
+vm.runInContext(fs.readFileSync('docs/js/wildlife-territorial.js', 'utf8'), context);
+context.WildlifeSpawn.init({ player, TILE: context.TILE, hostileObjects: context.hostileObjects, getCurrentArea: () => 'zone' });
+const drenkirra = actor('territorial-drenkirra', { creatureKey: 'drenkirra', def: { hostile: false }, areaId: 'zone', x: 180, homeX: 180, homeY: 0 });
+context.hostileObjects.add(drenkirra);
+assert.equal(context.HobunjiTerritorialWildlife.provoke(drenkirra, player), true);
+assert.equal(drenkirra.def.hostile, false, 'fighting does not change territorial auto-aggro');
+PD.recordDamageContribution(drenkirra, { attacker: player, ranged: true }, 1);
+player.health = 0;
+PD.tryDown('damage');
+assert.equal(kill(drenkirra), true);
+assert.equal(PD.isDowned(), false, 'real territorial death dispatch grants Second Wind');
+assert.equal(player.health, 50, 'Second Wind revives with half maximum Health');
+assert.equal(PD.debugSnapshot().lastKillDecision.territorialPhase, 'fight');
+assert.equal(PD.debugSnapshot().lastKillDecision.participated, true);
+assert(!context.hostileObjects.has(drenkirra), 'revival does not skip ordinary death cleanup');
+
+player.health = 0;
+PD.tryDown('damage');
+assert.equal(kill(drenkirra), false, 'repeat death is rejected by the death authority');
+assert.equal(PD.isDowned(), true, 'an already-dead creature cannot revive a later downing');
+const freshDrenkirra = actor('fresh-drenkirra', { creatureKey: 'drenkirra', def: { hostile: false }, areaId: 'zone' });
+PD.recordDamageContribution(freshDrenkirra, { attacker: player }, 1);
+kill(freshDrenkirra);
+assert.equal(PD.isDowned(), true, 'fresh passive territorial spawn does not inherit combat eligibility');
+PD.reset();
 console.log('Kill attribution checks passed.');
