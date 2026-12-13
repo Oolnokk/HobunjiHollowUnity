@@ -375,7 +375,7 @@
       // early the moment a hostile is inside this step's own hit cone
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(circular ? { horizontalOnly: true } : {}), ...(earnedPursuitPx > 0 ? { comboPursuit: true } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       // The pose reaches its authored Strike endpoint only after BOTH the
       // windup and strike interpolation intervals. Firing gameplay impact at
@@ -433,7 +433,7 @@
           const bonusPower = (Number.isFinite(quickBonusPower) ? Math.max(0, quickBonusPower) : 2) * FINISHER_MASTERY_SCALE; // Qualified finisher afflictions, debuffs and instant effects get half of Quick Attack strength.
           const strikeArea = deps.getCurrentArea?.() ?? deps.player?.areaId; // One area/aim/time snapshot per strike, not per hostile.
           const strikeYaw = deps.player.angle;
-          const strikePitch = circular ? 0 : (deps.getPlayerMeleeAimPitch?.() || 0);
+          const strikePitch = deps.getPlayerMeleeAimPitch?.() || 0; // Full-circle collision is pitch-independent; lunge travel can aim vertically.
           const strikeNow = performance.now();
           const normalOpts = {rangePx:normalRangePx,halfConeRad:normalHalfConeRad,yaw:strikeYaw,pitch:strikePitch};
           const specialOpts = rangePx === normalRangePx && halfConeRad === normalHalfConeRad ? normalOpts : {rangePx,halfConeRad,yaw:strikeYaw,pitch:strikePitch};
@@ -539,7 +539,7 @@
         },
         onCancel: cancelSlot, // A stagger/cancel cannot preserve earned setup hits.
         data: {
-          comboId: id, comboStep, sfxPitch, ...(circular ? {horizontalOnly:true} : {}),
+          comboId: id, comboStep, sfxPitch,
           ...(vaultCommitment ? {vaultComboCommitment: vaultCommitment} : {}), // All paid impacts share one dive outcome.
           ...(attackOutcome ? {attackOutcome} : {}), // Shared ResourceSystem outcome is owned by this slot, not by the individual staged action.
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {

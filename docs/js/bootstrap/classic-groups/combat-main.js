@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261213integrationRepair3",
+    "js/combat/combat-core.js?v=20261213cookieAudit3",
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
     "js/combat/battle-tactics.js?v=20261213holsterAudit1",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
@@ -25,7 +25,7 @@
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261213integrationRepair2",
     "js/combat/attack-pose-templates.js?v=20261210quickAimAudit1",
-    "js/combat/combat-combo.js?v=20261213integrationRepair2",
+    "js/combat/combat-combo.js?v=20261213cookieAudit3",
     "js/combat/combat-quickattacks.js?v=20261213comboDeepRepair2",
     "js/combat/combat-mounted.js?v=20261211attackTiming1",
     "js/combat/combat-counter-shield.js?v=20261211attackTimingAudit3",
@@ -35,7 +35,7 @@
     "js/combat/combat-loadout-ui.js?v=20261213comboTactics1",
     "js/combat/combat-enchantments.js?v=20261213comboEnchant2",
     "js/combat/fey-illusions.js?v=20261213comboEnchant1",
-    "js/combat/fey-hyped-attacks.js?v=20261213integrationRepair2",
+    "js/combat/fey-hyped-attacks.js?v=20261213cookieAudit3",
     "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.
