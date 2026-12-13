@@ -733,14 +733,14 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // Reused per-holder scratch, no geometry or collision work.
-  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:100, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
+  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
   function shoulderLeadDeg(value) {
     const n=Number(value ?? 5);
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
   }
   function shoulderPivotPercent(value) {
-    const n=Number(value ?? 100);
-    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):100;
+    const n=Number(value ?? 70);
+    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):70;
   }
   function shoulderPlaneClearance(dot) {
     return -Math.asin(Math.max(-1,Math.min(1,dot)));
@@ -756,10 +756,10 @@
     const bearing=Math.atan2(cross,dot);
     const limit=Math.PI/2+lead;
     if(Math.abs(bearing)>=limit-1e-7)return 0;
-    // Keep yielding toward the original shoulder side even as the head
-    // passes directly over the shaft; shortest-arc sign would flip there.
-    const sign=Math.sign(side)||Math.sign(bearing)||1;
-    return sign*(limit-sign*bearing);
+    // Either edge of the exclusion cone is valid. Yield to the nearer
+    // edge; the authored shoulder side only breaks exact alignment ties.
+    const sign=Math.abs(bearing)>1e-7?Math.sign(bearing):(Math.sign(side)||1);
+    return sign*(limit-Math.abs(bearing));
   }
   // After character yaw, solve the remaining signed clearance using only
   // backward character pitch (-X). The dot product along that rotation is
