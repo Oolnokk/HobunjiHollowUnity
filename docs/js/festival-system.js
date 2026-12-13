@@ -666,6 +666,7 @@
     const distance = prop => { const center = propCenter(prop); return Math.hypot(position.c - center.c, position.r - center.r); }; // Use the rendered center for differently sized tables and rugs.
     return activityProps().filter(atProp).sort((a, b) => distance(a) - distance(b))[0] || null;
   }
+  const FESTIVAL_MASK_WOOD_IDS = new Set(['amber', 'warm_brown', 'reddish_brown', 'dark_brown', 'gray_brown', 'near_black'].map(shade => 'dye:VARNISH:' + shade)); // Medium-to-dark finishes for generated masks only.
   let classifiedMaskDyes = null; // Reuse catalog classifications across portrait bakes; refresh when catalog or classifier changes.
   function festivalMaskPalette(rec, maskId) {
     const catalog = window.DyeSystem?.getCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []; // Existing clothing dye catalog.
@@ -690,7 +691,7 @@
     const channels = maskId === 'festivalmask_grehlr' ? ['MASK', 'MASK_B', 'MASK_C'] : ['MASK', 'MASK_B']; // Grehlr has an additional authored accent.
     for (const channel of channels) {
       if (channel === 'MASK' && window.ClothingDyeGroups) {
-        const finishes = window.ClothingDyeGroups.palette('varnish', catalog); // Wooden face stays natural; cloth accents retain gift preferences.
+        const finishes = window.ClothingDyeGroups.palette('varnish', catalog).filter(dye => FESTIVAL_MASK_WOOD_IDS.has(dye.id)); // Generated festival wood stays medium-to-dark; painted layers retain gift preferences.
         if (finishes.length) {
           let hash = 2166136261;
           for (const letter of `${year()}:${rec?.id || ''}:${maskId}:${channel}`) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
@@ -1475,7 +1476,7 @@
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
       maskDyes:festival()?.id === 'hachutukara' && hachutukaraOpen() ? Object.fromEntries([...festivalMaskDyeDebug].filter(([, entry]) => entry.year === year())) : {},
-      latestChange:festival()?.id === 'hachutukara' ? 'Arena paper schedule: signups, 45-minute absence, persisted bouts. Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      latestChange:festival()?.id === 'hachutukara' ? 'Arena paper schedule: signups, 45-minute absence, persisted bouts. Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes, medium-to-dark generated wood, swapped Gar-wolf paint/wood layers and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
