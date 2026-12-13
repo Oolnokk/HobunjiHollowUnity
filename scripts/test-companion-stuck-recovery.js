@@ -244,4 +244,41 @@ assert(loop.indexOf('isHardDistance(c, followGoal)') < loop.indexOf('shouldReeva
 assert.match(loop, /!hardCatchup && window\.CompanionFollowNavigation\.tickRecovery/, 'no double recovery timer tick');
 assert.doesNotMatch(game, /function companionFollowGoal\(c, master\)/,
   'follow destination calculations have been extracted from game.js');
+// Cave entry uses the same collision authority before constructing a companion.
+{
+  const cave = 'map_i_den_test';
+  const cells = Array.from({length: 9}, () => Array.from({length: 9}, () => ({type:'floor', surfaceY:0})));
+  const master = { x: 4.5*TILE, y: 4.5*TILE, angle:0 };
+  const def = { modelWidth: 1 };
+  let probes = 0, sealed = false, cut = false;
+  const occupancy = (x,y,r) => {
+    probes++;
+    if (sealed) return false;
+    // Solid wall immediately behind the entry; a separate narrow blocker tests the route sweep.
+    if (x-r < 4*TILE) return false;
+    return !cut || Math.abs(x-5.1*TILE) > r + .02*TILE;
+  };
+  windowMock.DynamicSurfaces.blockerAt = () => null;
+  windowMock.DevRandomRuin.shaftCreatureCanEnter = () => true;
+  Navigation.init({TILE, player:master, getCurrentArea:()=>cave, getActiveGrid:()=>cells,
+    surfaceYForTile:cell=>cell.surfaceY, canOccupy:occupancy, creatureCanEnter:()=>true});
+  let spawn = Navigation.findCaveSpawn(master,def,1,'hound',0);
+  assert(spawn && occupancy(spawn.x,spawn.y,.25*TILE), 'cave spawn must avoid the wall behind the player');
+  assert(spawn.x >= 4.25*TILE, 'never place a companion through the entry wall');
+  sealed = true;
+  assert.equal(Navigation.findCaveSpawn(master,def,1,'hound',100),null,'no legal landing means no spawn');
+  const failedProbes = probes;
+  assert.equal(Navigation.findCaveSpawn(master,def,1,'hound',200),null);
+  assert.equal(probes,failedProbes,'stationary failed placement is throttled');
+  sealed = false; cut = true;
+  master.x += .3*TILE;
+  spawn = Navigation.findCaveSpawn(master,def,1,'hound',250);
+  assert(spawn && spawn.x < 5.1*TILE,'moving owner permits retry; no landing across a thin blocker');
+  cut = false;
+  master.x = 4.5*TILE;
+  for (let row=0;row<9;row++) for(let col=0;col<9;col++) if(col!==4 || row!==4) cells[row][col].surfaceY=2;
+  spawn=Navigation.findCaveSpawn(master,def,1,'hound',1000);
+  assert(spawn && Math.floor(spawn.x/TILE)===4 && Math.floor(spawn.y/TILE)===4,'reject disconnected elevation and allow clear owner-tile fallback');
+  assert.match(game,/if \(role === 'companion' && _isCavernBuildingArea\(currentArea\)[\s\S]{0,700}findCaveSpawn[\s\S]{0,180}if \(!safe\) continue;/,'live stable spawn uses validated cavern placement and defers failures');
+}
 console.log('Companion off-screen stuck recovery and ruin-floor safety passed');

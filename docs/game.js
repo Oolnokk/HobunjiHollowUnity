@@ -10484,8 +10484,15 @@
             && JSON.stringify(existing.genotype || null) === JSON.stringify(desired.genotype || null)
             && (existing.swarmColor || null) === (desired.swarmColor || null)) continue;
           despawnCompanions(master, role);
-          const spawnX = master.x + Math.cos(master.angle + Math.PI) * TILE * 1.4;
-          const spawnY = master.y + Math.sin(master.angle + Math.PI) * TILE * 1.4;
+          let spawnX = master.x + Math.cos(master.angle + Math.PI) * TILE * 1.4;
+          let spawnY = master.y + Math.sin(master.angle + Math.PI) * TILE * 1.4;
+          if (role === 'companion' && _isCavernBuildingArea(currentArea) && currentArea !== 'map_i_dev_random_ruin') {
+            const def = CREATURE_DB[desired.creatureKey]; // Match the factory's authored genotype-dependent body width.
+            const scale = window.CreatureGenetics.creatureSizeScale(desired.creatureKey, desired.genotype);
+            const safe = window.CompanionFollowNavigation.findCaveSpawn(master, def, def.modelWidth * scale.x, desired.stableId, performance.now());
+            if (!safe) continue; // Keep the stable selection; retry without constructing an embedded actor or rig.
+            spawnX = safe.x; spawnY = safe.y;
+          }
           const companion = makeCreatureEntity(desired.creatureKey, spawnX, spawnY, {
             isCompanion: true, name: desired.name, homeX: spawnX, homeY: spawnY, state: 'idle', master, genotype: desired.genotype, swarmColor: desired.swarmColor, stableRole: role, stableId: desired.stableId,
           });
