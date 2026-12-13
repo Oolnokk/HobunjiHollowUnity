@@ -141,11 +141,11 @@ assert.match(gameSource, /window\.HOBUNJI_CONTROLLER_STATUS = status/, 'controll
 assert.doesNotMatch(gameSource, /meleeAutoTargetToggle|meleeTargetPrev|meleeTargetNext/, 'removed persistent melee targeting has no gameplay input path');
 assert.match(probeSource, /Controller: #\$\{controllerDebug\.index\}[\s\S]{0,260}owner=\$\{controllerDebug\.owner\}/, 'Pixel Probe includes controller identity and current input owner');
 assert.match(uiSource, /function moveOrAdjust\(dir\)/, 'menu directional input uses the shared navigation path');
-assert.match(loadoutUiSource, /combatLoadoutPrev_[\s\S]{0,1800}cycleSlotChoice\(slot\.id, -1, 'controller-prev'/, 'combat loadout exposes a controller-confirmable previous-attack control');
-assert.match(loadoutUiSource, /combatLoadoutNext_[\s\S]{0,1800}cycleSlotChoice\(slot\.id, 1, 'controller-next'/, 'combat loadout exposes a controller-confirmable next-attack control');
+assert.match(loadoutUiSource, /combatLoadoutTile_[\s\S]{0,1800}selectedSlot = selectedSlot === slot\.id \? null : slot\.id/, 'each loadout slot is a controller-confirmable tile that opens its detail');
+assert.match(loadoutUiSource, /combatLoadoutChoice_[\s\S]{0,800}setSlotChoice\(slot\.id, ability\.id/, 'slot detail exposes controller-confirmable technique choice buttons');
 assert.match(loadoutUiSource, /const restoreFocusId = requestedFocusId \|\| focusedLoadoutControlId\(pane\)/, 'loadout rerenders remember the controller focus target before rebuilding the pane');
 assert.match(loadoutUiSource, /restoreLoadoutControlFocus\(pane, restoreFocusId\)/, 'loadout rerenders reconnect controller focus to the replacement control instead of snapping back to the menu header');
-assert.match(loadoutUiSource, /const canCycle = abilities\.length > 0/, 'an empty slot with exactly one learned technique remains controller-equipable');
+assert.match(loadoutUiSource, /for \(const ability of abilities\)[\s\S]{0,200}combatLoadoutChoice_/, 'an empty slot with exactly one learned technique remains controller-equipable');
 assert.match(loadoutUiSource, /Copy Loadout Controller Debug/, 'loadout controller diagnostics are copyable in dev mode without browser devtools');
 assert.match(uiSource, /scrollStick[\s\S]{0,900}scrollTop \+=/, 'right stick scrolls long menu panes');
 // Menu ownership is still announced while the gameplay loop is paused, but it
