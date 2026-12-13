@@ -438,6 +438,48 @@ assert.equal(player.x, 64, 'the next sweep stops at its first reachable point');
 delete target.knockbackT;
 delete windowStub.Combat.comboData;
 
+// Use the production combo projection rather than a stub for a long frame
+// whose endpoint is safe but whose earlier geometric entry is not safe.
+const projectionWorld = { Combat: { abilities: { register() {} } } };
+vm.runInNewContext(comboSource, { window: projectionWorld, console });
+windowStub.Combat.comboData = projectionWorld.Combat.comboData;
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+target.knockbackT = .2;
+target.knockbackVX = 60;
+target.knockbackVY = 0;
+deps.beginCombatLunge(384, .4, 0, { rangePx: 64, halfConeRad: .2, comboPursuit: true });
+player.x = 80;
+windowStub.Combat.update(.016);
+assert.equal(player.lunging, false, 'safe projected entry can stop pursuit within a long frame');
+assert(player.x >= 75.99 && player.x < 76.2,
+  'clamp must not rewind to a point from which the departing victim leaves range: ' + player.x);
+delete target.knockbackT;
+delete target.knockbackVX;
+delete target.knockbackVY;
+
+// Circular pursuit stays flat even with an elevated camera target. Neither
+// the travel reconstruction nor a swept sample may pitch the attack upward.
+const savedPursuitBox = targetBox;
+targetBox = { min: { x: 1.4, y: 2, z: -.1 }, max: { x: 1.6, y: 3, z: .1 } };
+perspectivePointY = 3;
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+deps.beginCombatLunge(384, .4, 0, { rangePx: 64, halfConeRad: Math.PI, horizontalOnly: true, comboPursuit: true });
+assert.equal(player.lungeAimPitch, 0, 'horizontal circle keeps zero pitch despite elevated reticle');
+assert.equal(player.lungeVerticalTravelUnits, 0, 'horizontal circle has no upward displacement');
+assert.equal(player.lungeDistancePx, 384, 'horizontal circle retains the full earned travel budget');
+player.x = 64;
+windowStub.Combat.update(.016);
+assert.equal(player.lungeDistancePx, 384, 'elevated box cannot stop a flat circle');
+targetBox = savedPursuitBox;
+player.x = 80;
+windowStub.Combat.update(.016);
+assert.equal(player.lungeDistancePx, 0, 'reachable ground-level box still stops a flat circle');
+delete windowStub.Combat.comboData;
+
 // Charged/elevated lunges freeze only horizontal travel and retain their arc.
 perspectivePointY = 0.55; // Forward aim is airborne under the new pitch-only rule.
 player.x = 0;
