@@ -291,8 +291,8 @@
       const portrait = api?.resolveSkinnedPortraitRoot?.(avatarRoot);
       const plane = portrait?.userData?.neckRig?.skinnedPlane;
       const data = portrait?.userData, canvas = data?.sourceCanvas;
-      const width = Number(data?.portraitModelWidth), height = Number(data?.portraitModelHeight);
-      const pxW = Number(canvas?.naturalWidth || canvas?.width), pxH = Number(canvas?.naturalHeight || canvas?.height);
+      const width = Number(data?.portraitModelWidth)||0, height = Number(data?.portraitModelHeight)||0;
+      const pxW = Number(canvas?.naturalWidth || canvas?.width)||0, pxH = Number(canvas?.naturalHeight || canvas?.height)||0;
       const flipped=api?.getPortraitsFlipped?.()===true;
       // Bind the source coordinate once per anatomical setup, not per pose.
       // A moving / stretching spine must never select another source pixel.
