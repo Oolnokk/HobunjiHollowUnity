@@ -188,7 +188,8 @@ assert(dressed.equippedCosmetics.some(id=>id.startsWith('festivalmask_')));
 const maskChannels = Object.keys(dressed.appliedDyes).filter(key=>key.startsWith('MASK')); // A/B plus authored C accent.
 assert.equal(maskChannels.length,dressed.equippedCosmetics.includes('festivalmask_grehlr')?3:2);
 assert.equal(new Set(maskChannels.map(key=>dressed.appliedDyes[key])).size,maskChannels.length);
-for (const key of maskChannels) {
+assert.equal(window.DyeSystem.getById(dressed.appliedDyes.MASK).group,'varnish','wooden primary is independent of color preferences');
+for (const key of maskChannels.filter(key=>key!=='MASK')) {
   const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv(dressed.appliedDyes[key]));
   assert(tags.every(tag=>npcs[0].gifts.liked.includes(tag)),'all dye classifications are liked');
   assert(tags.includes('muted')&&!tags.includes('hot'),'hated saturation excluded');
@@ -203,7 +204,8 @@ const visitorCostume=costume(visiting); // Unseeded visitors receive vivid fallb
 assert(visitorCostume.equippedCosmetics.some(id=>id.startsWith('festivalmask_')),'visiting NPC wears a mask too');
 assert(visitorCostume.appliedDyes.MASK&&visitorCostume.appliedDyes.MASK_B);
 assert.notEqual(visitorCostume.appliedDyes.MASK,visitorCostume.appliedDyes.MASK_B);
-for (const key of ['MASK','MASK_B']) assert(window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv(visitorCostume.appliedDyes[key])).includes('hot'));
+assert.equal(window.DyeSystem.getById(visitorCostume.appliedDyes.MASK).group,'varnish');
+assert(window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv(visitorCostume.appliedDyes.MASK_B)).includes('hot'));
 const donor={rec:npcs[0],area:'town',root:{position:{x:30,z:30}}};
 suspended=true;assert.strictEqual(costume(original),original,'flood suspension removes costumes');assert.equal(api.greetHachutukara(donor),false,'suspended festival does not grant masks');suspended=false;
 assert.equal(api.actionButton(),null);assert.equal(api.activityProps().length,0);assert.equal(api.npcRewardAction(donor),null);
@@ -211,8 +213,8 @@ assert.equal(api.perform('duel',{propId:'festival_hachutukara_18'}).ok,false);as
 hour=14.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(costume(original),original);
 hour=15;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
 assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
-const tradeDye = window.DyeSystem.getCatalog().find(dye=>{const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex}));return tags.length && tags.every(tag=>npcs[0].gifts.liked.includes(tag));}); // An actually liked color.
-let tradeItem={uid:'trade-mask',cosmeticId:'festivalmask_gar-wolf',slot:'mask',label:'Gar Wolf Festival Mask',colorA:window.DyeSystem.toClothingColor(tradeDye),colorB:window.DyeSystem.toClothingColor(tradeDye),colorC:window.DyeSystem.toClothingColor(tradeDye),weaving:{layers:{base:{pattern:{patternLabel:'Festival weave'}}}}};
+const tradeDye = window.DyeSystem.getCatalog().find(dye=>{const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex}));return (dye.group || 'cloth') === 'cloth' && tags.length && tags.every(tag=>npcs[0].gifts.liked.includes(tag));}); // An actually liked color.
+let tradeItem={uid:'trade-mask',cosmeticId:'festivalmask_gar-wolf',slot:'mask',label:'Gar Wolf Festival Mask',colorA:window.DyeSystem.toClothingColor(window.ClothingDyeGroups.defaultFor('varnish')),colorB:window.DyeSystem.toClothingColor(tradeDye),colorC:window.DyeSystem.toClothingColor(tradeDye),weaving:{layers:{base:{pattern:{patternLabel:'Festival weave'}}}}};
 const oldGifting = window.NpcGifting; // Load the production reaction scoring, then restore existing fixture for later festival tests.
 delete window.NpcGifting; load(context,'npc-gifting');
 Object.assign(context.document,{documentElement:{dataset:{}},addEventListener(){}}); // Clothing's shared DOM hook registers once in the headless fixture.
@@ -221,7 +223,7 @@ window.EquipmentPanel={festivalMaskForTrade:()=>tradeItem,exchangeFestivalMask:(
 assert(api.socialOptionsFor(donor).some(option=>option.id==='trade-masks'));
 favors.friend=79;assert.equal(api.tradeMask(donor).ok,false,'requires at least two hearts');
 favors.friend=80;const disliked=window.DyeSystem.getCatalog().find(dye=>window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex})).includes('hot')&&window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex})).includes('hueRed'));
-const likedCopy=tradeItem;tradeItem={...tradeItem,colorA:window.DyeSystem.toClothingColor(disliked),colorB:window.DyeSystem.toClothingColor(disliked),colorC:window.DyeSystem.toClothingColor(disliked)};
+const likedCopy=tradeItem;tradeItem={...tradeItem,colorB:window.DyeSystem.toClothingColor(disliked),colorC:window.DyeSystem.toClothingColor(disliked)};
 assert.equal(api.tradeMask(donor).ok,false,'unliked colors rejected');
 tradeItem=likedCopy;const beforeTrade=costume(original);assert.equal(api.tradeMask(donor).ok,true);
 assert.equal(tradeItem.cosmeticId,beforeTrade.equippedCosmetics.find(id=>id.startsWith('festivalmask_')));

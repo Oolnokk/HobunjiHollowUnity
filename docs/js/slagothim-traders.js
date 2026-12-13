@@ -732,7 +732,10 @@
     // Keep the imported clothing roll last so adding hats cannot alter earlier seeded fish, bar, trinket, or relic rolls.
     if (rng() < TUNING.BOWL_KASA_CHANCE) {
       const cosmeticId = BOWL_KASA_COSMETIC_ID; // All species and genders buy the same inventory item.
+      const finishes = window.ClothingDyeGroups?.palette?.('varnish') || []; // Stable imported finish, independent of the escort egg stock.
+      const finish = finishes.length ? finishes[Math.floor(rng() * finishes.length)] : null;
       stock.push({ id: `clothing:${cosmeticId}`, kind: 'clothing', cosmeticId, slot: 'hat', qty: 1,
+        colorA: window.ClothingDyeGroups?.colorOf?.(finish) || null,
         price: Math.ceil(Number((TUNING.BOWL_KASA_BASE_PRICE * TUNING.PRICE_MARKUP).toFixed(2))),
         sellPrice: Math.floor(TUNING.BOWL_KASA_BASE_PRICE * 0.4),
         icon: '👒', label: 'Bowl-Kasa', desc: 'A carved wooden bowl-kasa with a fitted crown.',
@@ -1315,7 +1318,7 @@
       deps.inventory.gold = gold - entry.price;
       entry.qty -= 1;
       const article = grant({
-        cosmeticId: entry.cosmeticId, slot: entry.slot, label: entry.label, baseLabel: entry.label,
+        cosmeticId: entry.cosmeticId, slot: entry.slot, label: entry.label, baseLabel: entry.label, colorA: entry.colorA || null,
         description: entry.desc, sellPrice: entry.sellPrice,
         sprite: window.EquipmentPanel?.clothingSpriteForCosmetic?.(entry.cosmeticId)
           || 'assets/cosmetics/clothes/hat/bowlkasa-front.png', // Authored PNG fallback until the layered Pack icon is composited.

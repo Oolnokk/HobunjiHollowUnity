@@ -318,7 +318,7 @@
 
     const selectedHat = overlay.querySelector('.ob-equip-sel[data-ob-equip-cat="hat"]')?.selectedOptions?.[0] || null;
     const kasaKind = kasaKindForOption(selectedHat);
-    return { kasaSelected: !!kasaKind, kasaKind };
+    return { kasaSelected: !!kasaKind && (window.ClothingDyeGroups?.groupFor(selectedHat?.value) || 'cloth') === 'cloth', kasaKind }; // Material hats no longer constrain ordinary cloth dyes.
   }
 
   function kasaRandomDyeButtonAllowed(button) {
@@ -352,7 +352,7 @@
       collectionsTab?.click(); // Core rerenders synchronously; all following queries intentionally reacquire the current DOM.
       let current = creatorOverlay();
       const clothingRoll = current ? randomizeVisibleClothing(current, speciesId, gender) : { kasaSelected: false, kasaKind: null };
-      const restrictOrdinaryKasaDyes = clothingRoll.kasaKind === 'ordinary-kasa' && (speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'longoran' || speciesId === 'mao-ao');
+      const restrictOrdinaryKasaDyes = clothingRoll.kasaKind === 'ordinary-kasa' && clothingRoll.kasaSelected && (speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'longoran' || speciesId === 'mao-ao');
 
       clickRandomDye('data-ob-cloth-dye-a', restrictOrdinaryKasaDyes);
       clickRandomDye('data-ob-cloth-dye-b', restrictOrdinaryKasaDyes);

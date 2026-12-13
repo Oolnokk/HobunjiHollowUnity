@@ -77,7 +77,7 @@
 
   function ownedDyes() {
     const catalog = window.DyeSystem?.getCatalog?.() || [];
-    return catalog.filter(dye => window.DyeSystem?.owns?.(dye.id));
+    return catalog.filter(dye => (dye.group || 'cloth') === 'cloth' && window.DyeSystem?.owns?.(dye.id));
   }
 
   function availablePatterns() {

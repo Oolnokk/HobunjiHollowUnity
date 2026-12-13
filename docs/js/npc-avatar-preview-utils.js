@@ -205,6 +205,7 @@
   function buildProfileFromNpcExport(npc) {
     const cosmetics = cosmeticsCache;
     if (!cosmetics || !npc?.appearance) return null;
+    npc = window.ClothingDyeGroups?.normalizeRoster?.(npc) || npc; // Resolve active slots before deriving woven descriptors.
     if (npc.id !== 'player' && (npc.id || npc.clothingPatterns) && window.NpcWardrobe?.wornClothingItemsForRecord && window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems) {
       const items = window.NpcWardrobe.wornClothingItemsForRecord(npc, true); // Supplies both cloth weaving and metal verdigris-removal treatments.
       npc = window.ClothingWeavingSystem.decorateAvatarDataWithWovenItems(npc, items);
