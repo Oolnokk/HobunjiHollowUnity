@@ -50,6 +50,8 @@ async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
   assert.equal(f.gate(),false,'idle scheduler has no work');
   assert.equal(f.mail.register({id:'bad space',title:'Bad',from:'X',body:'Text'}),false);
   assert.equal(f.mail.register(definitions[0]),false,'duplicate authored IDs are rejected');
+  assert.equal(f.mail.register({id:'blank',title:'Blank',from:'Hunundi',body:''}),true,'empty authored placeholder is valid');
+  assert.equal(f.mail.register({id:'missing',title:'Missing',from:'Hunundi'}),false,'body must still be a string');
   assert.equal(f.mail.send('unknown').ok,false);
   assert.equal(f.mail.send('first').queued,true);
   assert.equal(f.mail.send('first').queued,false);
@@ -98,5 +100,14 @@ async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
   f.sendDev();
   assert.equal(f.keys.has('mail:dev-courier-test'),false);
   assert.equal(f.keys.has('mail-pending:dev-courier-test'),true);
-  console.log('Mail: durable queue, bounded retry, superseded loads, exactly-once grant, unread state and repeatable dev mail passed');
+  const series = {id:'hunundi-adoption',title:'Letter from Father Hunundi',from:'Father Hunundi Hodu',body:''};
+  assert.equal(f.mail.registerSeries(series),true);
+  assert.equal(f.mail.sendSeries(series.id,'world-112').queued,true);
+  assert.equal(f.mail.sendSeries(series.id,'world-112').queued,false);
+  assert.equal(f.mail.sendSeries(series.id,'world-280').queued,true,'each dream has a separate letter');
+  f=fixture(); assert.equal(f.mail.registerSeries(series),true);
+  assert.ok(f.mail.snapshot().queued.includes('hunundi-adoption-world-112'));
+  assert.ok(f.mail.snapshot().queued.includes('hunundi-adoption-world-280'));
+  assert.equal(f.keys.definitionFor('mail:hunundi-adoption-world-112').label,series.title);
+  console.log('Mail: durable queue, bounded retry, superseded loads, exactly-once grant, unread state and repeatable dev and story mail passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
