@@ -210,6 +210,7 @@
       npc = window.ClothingWeavingSystem.decorateAvatarDataWithWovenItems(npc, items);
       npc = window.MetalArmorSystem?.decorateAvatarDataWithMetalArmor?.(npc, items) || npc;
     }
+    npc = window.ClothingDyeGroups?.normalizeRoster?.(npc) || npc; // Authored and generated material wardrobes use the same natural colors.
     installAccountShim();
     activeNpcForShim = npc;
     const appearance = npc.appearance || {};

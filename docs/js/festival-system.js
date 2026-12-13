@@ -674,7 +674,7 @@
     const liked = new Set([...(rec?.gifts?.liked || []), ...(rec?.gifts?.loved || [])]); // Positive gift tags.
     const avoided = new Set([...(rec?.gifts?.disliked || []), ...(rec?.gifts?.hated || [])]); // Negative gift tags.
     if (classifiedMaskDyes?.catalog !== catalog || classifiedMaskDyes?.classifier !== classifier) {
-      classifiedMaskDyes = {catalog,classifier,entries:catalog.filter(dye=>dye.id && dye.hex && !dye.neutral).map(dye=>({
+      classifiedMaskDyes = {catalog,classifier,entries:catalog.filter(dye=>dye.id && dye.hex && !dye.neutral && (dye.group || 'cloth') === 'cloth').map(dye=>({
         dye,traits:classifier.colorTraitsForHsv(classifier.resolveHsv({dyeId:dye.id,hex:dye.hex}))
       })).filter(entry=>entry.traits.length)};
     }
@@ -689,6 +689,17 @@
     const result = {}; // Render-only appliedDyes.
     const channels = maskId === 'festivalmask_grehlr' ? ['MASK', 'MASK_B', 'MASK_C'] : ['MASK', 'MASK_B']; // Grehlr has an additional authored accent.
     for (const channel of channels) {
+      if (channel === 'MASK' && window.ClothingDyeGroups) {
+        const finishes = window.ClothingDyeGroups.palette('varnish', catalog); // Wooden face stays natural; cloth accents retain gift preferences.
+        if (finishes.length) {
+          let hash = 2166136261;
+          for (const letter of `${year()}:${rec?.id || ''}:${maskId}:${channel}`) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+          const dye = finishes[(hash >>> 0) % finishes.length];
+          result[channel] = dye.id;
+          chosen.push({ dye, traits: classifier.colorTraitsForHsv(classifier.resolveHsv({ dyeId: dye.id, hex: dye.hex })) || [] });
+          continue;
+        }
+      }
       const unused = candidates.filter(entry => !chosen.includes(entry)); // Prefer distinct dyes.
       const available = unused.length ? unused : candidates;
       const contrast = available.map(entry => ({ entry, score: chosen.reduce((sum, previous) => sum

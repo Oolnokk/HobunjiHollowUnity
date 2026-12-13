@@ -703,10 +703,11 @@
 
   function ensureArticleDyeIds(item) {
     if (!item) return false;
+    const materialChanged = window.ClothingDyeGroups?.normalizeItem?.(item) || false; // Migrate primary finishes before collecting article-local shades.
     const nextDyeIds = clothingDyeIds(item); // Used as the normalized per-article dye list persisted on the clothing entry.
     const previousDyeIds = Array.isArray(item.articleDyeIds) ? item.articleDyeIds : []; // Used to avoid unnecessary save writes when already normalized.
     const unchanged = previousDyeIds.length === nextDyeIds.length && previousDyeIds.every((dyeId, index) => dyeId === nextDyeIds[index]); // Used to detect one-time migration work.
-    if (unchanged) return false;
+    if (unchanged) return materialChanged;
     item.articleDyeIds = nextDyeIds;
     return true;
   }
@@ -1446,7 +1447,7 @@
 
     function renderGroups() {
       groupsEl.innerHTML = '';
-      const groups = window.DyeSystem.ownedByHue(item.articleDyeIds);
+      const groups = window.DyeSystem.ownedByHue(item.articleDyeIds, window.ClothingDyeGroups?.groupFor(item, activeSubslot) || 'cloth');
       if (!groups.length) {
         groupsEl.innerHTML = '<div class="dye-panel-empty">No dyes available for this article yet.</div>';
         return;
