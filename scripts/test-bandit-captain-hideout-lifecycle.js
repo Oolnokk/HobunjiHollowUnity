@@ -204,6 +204,21 @@ async function main(){
  assert.equal(hostileObjects.size,beforeCancel);assert.equal(cancelled.reserveByRank.grunt,1);
  assert.equal(camps.preparedReserveSnapshot().prepared.length,0);
  assert.equal(camps.preparedReserveSnapshot().retainedCanvasBytes,0);
+ // Idle admission is single-ticket, refuses insufficient budget and invalidates stale travel callbacks.
+ area=zone;clock+=1500;let idleCallback=null,idleRequests=0;
+ window.requestIdleCallback=callback=>{idleCallback=callback;return ++idleRequests;};
+ window.cancelIdleCallback=()=>{};
+ hydra.updatePreparedCamp();hydra.updatePreparedCamp();
+ assert.equal(idleRequests,1,'only one pending idle request');
+ const beforeIdle=builds;idleCallback({timeRemaining:()=>2});await settle();
+ assert.equal(builds,beforeIdle,'insufficient idle budget does not start a bake');
+ hydra.updatePreparedCamp();const staleIdle=idleCallback;
+ area='town';hydra.updatePreparedCamp();staleIdle({timeRemaining:()=>20});await settle();
+ assert.equal(builds,beforeIdle,'stale callback cannot prepare after travel');
+ area=zone;hydra.updatePreparedCamp();idleCallback({timeRemaining:()=>20});await settle();
+ assert.equal(builds,beforeIdle+1,'one bake is admitted with spare idle time');
+ hydra.clearPreparedCamp();await settle();
+ delete window.requestIdleCallback;delete window.cancelIdleCallback;
  // Actual production split: baking returns before any avatar model can be constructed.
  const banditSource=fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
  const bakeStart=banditSource.indexOf('async function buildBanditAvatar(');
