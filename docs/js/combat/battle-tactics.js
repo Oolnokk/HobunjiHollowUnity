@@ -459,6 +459,23 @@
     trap.visualProgress=Math.min(1,trap.visualProgress+Math.max(0,dt)/duration);
     window.FurniturePuzzleRuntime?.applyMechanism?.(trap.visual,trap.visualProgress);
   }
+  function playTrapLoadSfx(trap,semitones){
+    const source={x:trap.x,y:trap.y,areaId:trap.area,worldY:trap.ground}; // Static emitter in combat pixel coordinates, independent of the caught actor.
+    window.AudioSystem?.playObjectSfxKeyIndependentPitch?.('beastTrapMechanism',Math.pow(2,semitones/12),1,source);
+  }
+  function finishTrapArmSfx(trap){
+    if(!trap.armSfxPending)return;
+    trap.armSfxPending=false;
+    const owner=deps?.getGearInventory?.()||deps?.getPlayer?.()||null; // Reject deferred sounds from a previous character or area.
+    if(owner===trapOwner&&trap.area===deps.getCurrentArea()&&traps.includes(trap))playTrapLoadSfx(trap,-4);
+  }
+  function playTrapPlacementSfx(trap){
+    const tile=deps.TILE||64;
+    window.AudioSystem?.playObjectSfxKeyAt?.('witchBombGroundHit',trap.x/tile,trap.y/tile,trap.area,trap.ground,{pitch:Math.pow(2,-9/12),earshotTiles:14});
+    trap.armSfxPending=true; // Separate the impact and mechanism onsets without a frame-loop check.
+    if(typeof window.setTimeout==='function')window.setTimeout(()=>finishTrapArmSfx(trap),90);
+    else finishTrapArmSfx(trap);
+  }
   function startTrap(actor){
     syncTrapOwner();
     if(trapCharges<=0)return false; // No debit or eviction on a rejected deployment.
@@ -472,9 +489,11 @@
     for(let i=traps.length-1;i>=0;i--)if(traps[i].area!==area)disposeTrap(i);
     if(traps.length>=TRAP.maxActive)disposeTrap(0); // Recycle the oldest group before building: at most three groups in total.
     const visual=makeTrapVisual(x/tile,ground,y/tile,scene,asset);
-    traps.push({area,x,y,ground,left:Math.floor(x/tile)*tile,top:Math.floor(y/tile)*tile,remaining:TRAP.armedS,target:null,visual,visualProgress:0});
+    const trap={area,x,y,ground,left:Math.floor(x/tile)*tile,top:Math.floor(y/tile)*tile,remaining:TRAP.armedS,target:null,visual,visualProgress:0,armSfxPending:false}; // Placement owns exactly one impact and one arming cue.
+    traps.push(trap);
     if(trapCharges===TRAP.maxCharges)trapRecharge=0;
     trapCharges--;
+    playTrapPlacementSfx(trap);
     lastEvent={kind:'trap-deployed',x,y};refreshCombatArch();return true;
   }
   function tick(dt,area,attackDt=dt,deferFlight=false) {
@@ -509,6 +528,8 @@
   }
   function captureTrap(trap,c){
     trap.target=c;trap.remaining=TRAP.heldS;c._battleTrapHeld=true;
+    finishTrapArmSfx(trap); // A same-tick capture must not leave a stale arming click after the snap.
+    playTrapLoadSfx(trap,5);
     resolvingTrapImpact=true;
     try{deps.stopTrappedActor?.(c);}finally{resolvingTrapImpact=false;}
     lastEvent={kind:'trap-caught',target:c.id||c.name||null};
