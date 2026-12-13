@@ -613,6 +613,7 @@
     let nextId = 0; // Additional monotonic component ensures uniqueness even when two random/time values collide.
     for (const item of (items || [])) {
       if (!item || typeof item !== 'object') continue;
+      if (window.ClothingDyeGroups?.normalizeItem?.(item)) changed = true; // Existing Pack articles share the existing one-time migration save.
       if (typeof item.uid === 'string' && item.uid && !seen.has(item.uid)) {
         seen.add(item.uid);
         continue;
@@ -698,6 +699,7 @@
     for (const dyeId of (Array.isArray(item?.articleDyeIds) ? item.articleDyeIds : [])) addDyeId(dyeId);
     addDyeId(item?.colorA?.dyeId);
     addDyeId(item?.colorB?.dyeId);
+    addDyeId(item?.colorC?.dyeId); // Preserve a looted or traded mask's authored accent.
     return articleDyeIds;
   }
 
@@ -1066,6 +1068,7 @@
       label: String(article.label || cosmeticId),
       baseLabel: String(article.baseLabel || article.label || cosmeticId),
       sprite: article.sprite || clothingSpriteForCosmetic(cosmeticId) };
+    window.ClothingDyeGroups?.normalizeItem?.(item); // Normalize grants before Pack rendering or persistence.
     pack.push(item);
     if (!options.deferCommit) { deps.saveMemberWorldData?.(); deps.buildInventoryGrid?.(); } // Festival claims and Pack award commit together.
     return item;
@@ -1493,6 +1496,8 @@
       if (!pendingDyeIdA) { deps.showToast('Pick a dye first.', false); return; }
       const dyeA = window.DyeSystem.getById(pendingDyeIdA);
       const dyeB = hasSecondary && pendingDyeIdB ? window.DyeSystem.getById(pendingDyeIdB) : null;
+      const policy = window.ClothingDyeGroups; // Reject invalid state even if a stale panel was open during migration.
+      if (!dyeA || (policy && (!policy.accepts(item, 'A', dyeA) || (dyeB && !policy.accepts(item, 'B', dyeB))))) { deps.showToast('Choose compatible shades.', false); return; }
       const dyeLbl = hasSecondary && dyeB ? (dyeA.label + ' & ' + dyeB.label) : dyeA.label;
       item.label = dyeLbl + ' ' + articleLabel;
       item.baseLabel = articleLabel;

@@ -24,7 +24,7 @@
   let lastDyeItemEvent = null; // Used by mobile-friendly debug inspection without requiring a browser console.
 
   const MYSTERY_DYE_POOL_ICONS = {
-    red: '🔴', orange: '🟠', yellow: '🟡', green: '🟢', blue: '🔵', indigo: '🟣', violet: '🟪',
+    red: '🔴', orange: '🟠', yellow: '🟡', green: '🟢', blue: '🔵', indigo: '🟣', violet: '🟪', varnish: '🪵', fiber: '🌾', leather: '🟫',
   }; // Used as the fallback inventory icon for each authored mystery-dye pool.
 
   function init(injectedDeps) {
@@ -71,6 +71,7 @@
     return true;
   }
   function ownedByHue(articleDyeIds = [], materialGroup = 'cloth') {
+    ensureCollection(); // Existing characters immediately see their one basic finish.
     const localDyeIds = new Set(Array.isArray(articleDyeIds) ? articleDyeIds : []); // Used only to add this article's learned shades to the redye picker.
     const groups = new Map();
     for (const dye of getCatalog(materialGroup)) {
@@ -90,7 +91,7 @@
   }
   function awardMaterialReward(event) {
     const group = { tree_felled: 'varnish', herb_picked: 'fiber', wild_plant_picked: 'fiber', crop_harvested: 'fiber', creature_killed: 'leather' }[event?.type]; // Successful player activities only.
-    if (!group || (group === 'leather' && (!event.creatureKey || event.isBandit || event.isBarbarian || event.isAnimal === false))) return false;
+    if (!group || (group === 'leather' && (!event.creatureKey || event.isBandit || event.isBarbarian || event.isAnimal !== true))) return false;
     const chance = Number(window.SCRATCHBONES_CONFIG?.game?.dyes?.materialDropChances?.[event.type]);
     const pool = mysteryPools().find(entry => entry.group === group);
     const key = mysteryItemKeyForPool(pool);
@@ -104,7 +105,8 @@
     lastMaterialReward = { group, itemKey: key, source: event.type, at: Date.now() };
     itemDeps.refreshItemScroll?.();
     itemDeps.showToast?.('Found a ' + pool.label + '!', true);
-    // Source actions own persistence; never save mid-harvest.
+    // Harvest transactions save their own completed state; kills need the ordinary deferred loot save, even without butchering.
+    if (event.type === 'creature_killed') itemDeps.scheduleMemberSave?.();
     return true;
   }
   function mysteryItemKeyForPool(pool) {
@@ -135,8 +137,8 @@
         label: old.label || pool.label || 'Mystery Dye',
         cat: old.cat || 'dye',
         sellPrice: old.sellPrice ?? Math.floor((window.SCRATCHBONES_CONFIG?.game?.dyes?.mysteryDyePrice || 35) * 0.4),
-        tags: [...new Set([...(old.tags || []), 'Dye', 'Mystery', 'Consumable', ...(pool.hueFamilies || [])])],
-        desc: old.desc || `${pool.description || 'A sealed packet of unknown dye.'} Use it to permanently unlock one new dye shade from this family.`,
+        tags: [...new Set([...(old.tags || []), 'Dye', 'Mystery', 'Consumable', ...(pool.hueFamilies || []), ...(pool.group ? [pool.group] : [])])],
+        desc: old.desc || `${pool.description || 'A sealed packet of unknown dye.'} Use it to permanently unlock one new shade from this family.`,
         mysteryDyePoolId: pool.id,
       };
       if (!sourceDeps.inventoryItems.some(item => item.key === key)) {
@@ -172,7 +174,7 @@
       && (pool.group ? dye.acquisition !== 'starter' : (pool.hueFamilies || []).includes(dye.hueFamily))
       && !owns(dye.id)); // Used to ensure the item always grants a genuinely new global shade.
     if (!candidates.length) {
-      return { ok: false, message: `You already own every dye ${pool.label || 'this mystery dye'} can grant.` };
+      return { ok: false, message: `You already own every shade ${pool.label || 'this mystery dye'} can grant.` };
     }
     const dye = candidates[Math.floor(Math.random() * candidates.length)]; // Used as the single newly unlocked shade for this consumed item.
     if (!unlock(dye.id)) return { ok: false, message: 'That dye could not be unlocked.' };

@@ -1562,7 +1562,7 @@
     const cost = baseCost * (weavingHasOverpass(weaving) ? 2 : 1);
     const inventory = equipmentDeps?.inventory;
     const missing = maskRecipe && missingMaskMaterial(maskRecipe,inventory); // Validate every material before any inventory mutation.
-    if (!inventory || Number(inventory[material.itemKey]) < cost || missing) {
+    if (!inventory || (Number(inventory[material.itemKey]) || 0) < cost || missing) {
       equipmentDeps?.showToast?.(missing ? `Need ${missing.count} ${missing.label}.` : `Need ${cost} ${material.label}.`, false);
       return false;
     }
@@ -1655,7 +1655,7 @@
       return false;
     }
 
-    if ((isReweavableClothComponent(item) || item?.furTrimColorName) && !primaryDye) { equipmentDeps?.showToast?.('Choose a cap dye first.', false); return false; }
+    if ((isReweavableClothComponent(item) || item?.furTrimColorName) && (!primaryDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'A', primaryDye)))) { equipmentDeps?.showToast?.('Choose a cap dye first.', false); return false; }
     inventory[material.itemKey] -= cost;
     equipmentDeps?.clampInventoryStack?.(material.itemKey);
     if (isReweavableClothComponent(item) || item?.furTrimColorName) {

@@ -205,12 +205,12 @@
   function buildProfileFromNpcExport(npc) {
     const cosmetics = cosmeticsCache;
     if (!cosmetics || !npc?.appearance) return null;
+    npc = window.ClothingDyeGroups?.normalizeRoster?.(npc) || npc; // Resolve active slots before deriving woven descriptors.
     if (npc.id !== 'player' && (npc.id || npc.clothingPatterns) && window.NpcWardrobe?.wornClothingItemsForRecord && window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems) {
       const items = window.NpcWardrobe.wornClothingItemsForRecord(npc, true); // Supplies both cloth weaving and metal verdigris-removal treatments.
       npc = window.ClothingWeavingSystem.decorateAvatarDataWithWovenItems(npc, items);
       npc = window.MetalArmorSystem?.decorateAvatarDataWithMetalArmor?.(npc, items) || npc;
     }
-    npc = window.ClothingDyeGroups?.normalizeRoster?.(npc) || npc; // Authored and generated material wardrobes use the same natural colors.
     installAccountShim();
     activeNpcForShim = npc;
     const appearance = npc.appearance || {};

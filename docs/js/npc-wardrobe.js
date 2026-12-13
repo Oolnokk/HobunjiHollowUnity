@@ -81,8 +81,8 @@
     const [primaryKey, secondaryKey] = tintKeysForSlot(slot); // Resolves the currently worn article's actual dye channels instead of borrowing an unrelated appliedDyes entry.
     const dyes = rec?.appliedDyes || {}; // Read by default-outfit trait snapshots and when a worn garment is moved into storage.
     return {
-      colorA: primaryKey ? (dyes[primaryKey] || null) : null,
-      colorB: secondaryKey ? (dyes[secondaryKey] || null) : null,
+      colorA: primaryKey ? (dyes[primaryKey] || rec.appearance?.bodyColors?.[primaryKey] || null) : null,
+      colorB: secondaryKey ? (dyes[secondaryKey] || rec.appearance?.bodyColors?.[secondaryKey] || null) : null,
     };
   }
 
@@ -91,7 +91,7 @@
     const live = wornMapFor(rec.id)?.[slot];
     if (live?.cosmeticId === cosmeticId) {
       const item = clone(live); // Preserve all gifted/manual garment metadata.
-      window.ClothingDyeGroups?.normalizeItem?.(item, rec.id + ':' + cosmeticId);
+      window.ClothingDyeGroups?.normalizeItem?.(item, (rec.id || rec.appearance?.randomSeed || rec.name || '') + ':' + cosmeticId);
       return item;
     }
     const authored = clothingPatternPolicy(rec)?.defaultClothing?.[slot];
@@ -111,7 +111,7 @@
       colorA: base.colorA ?? colors.colorA,
       colorB: base.colorB ?? colors.colorB,
     }; // Default NPC clothing can carry the same full weaving/colorC shape as player clothing.
-    window.ClothingDyeGroups?.normalizeItem?.(item, rec.id + ':' + cosmeticId);
+    window.ClothingDyeGroups?.normalizeItem?.(item, (rec.id || rec.appearance?.randomSeed || rec.name || '') + ':' + cosmeticId);
     return item;
   }
 

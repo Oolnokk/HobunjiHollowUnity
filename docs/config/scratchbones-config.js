@@ -5645,7 +5645,12 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
   }
   const tintForSlot = { hat: 'HAT', mask: 'MASK', torso: 'TORSO', hood: 'HOOD', overwear: 'CLOTH', pants: 'PANTS', pauldron: 'PAULDRON' }; // Clothing tint namespace.
   function cosmeticId(item) {
-    return String(typeof item === 'string' ? item : item?.baseCosmeticId || item?.cosmeticId || item?.id || '').toLowerCase();
+    const id = String(typeof item === 'string' ? item : item?.baseCosmeticId || item?.cosmeticId || item?.id || '');
+    return String(root.canonicalRiverlandKasaId?.(id) || id).toLowerCase(); // Match legacy variant IDs as well as current shop IDs.
+  }
+  const catalogById = new Map(config.catalog.map(dye => [dye.id, dye])); // Reused by normalization; no full catalog scan for every wardrobe channel.
+  function lookup(id) {
+    return catalogById.get(id) || catalogById.get(config.legacyDyeMigrations?.[id]) || null;
   }
   function groupFor(item, channel = 'A') {
     if (!['A','PRIMARY','HAT','MASK','TORSO'].includes(String(channel).toUpperCase())) return 'cloth';
@@ -5665,9 +5670,9 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
   function resolve(item, channel, color, seed = '') {
     const group = groupFor(item, channel); // Legacy shades map to nearest natural finish.
     const id = typeof color === 'string' ? color : color?.dyeId || color?.id;
-    const old = config.catalog.find(dye => dye.id === id);
+    const old = lookup(id);
     if (old && accepts(item, channel, old)) return old;
-    if (group === 'cloth' && !old) return null;
+    if (group === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) return old || null;
     const options = palette(group);
     const rgb = hexChannels(color?.hex || old?.hex || (typeof color === 'string' ? color : null));
     if (rgb) {
@@ -5696,12 +5701,10 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
       const key = 'color' + channel;
       const current = item[key];
       const group = groupFor(item, channel);
-      if (group === 'cloth' && !current) continue;
-      const dye = resolve(item, channel, current, seed);
-      if (!dye || current?.dyeId === dye.id || (group === 'cloth' && typeof current === 'string' && current === dye.id)) continue;
-      // Ordinary authored cloth hex and color descriptors are not rewritten.
-      const old = config.catalog.find(entry => entry.id === (typeof current === 'string' ? current : current?.dyeId));
+      const old = lookup(typeof current === 'string' ? current : current?.dyeId); // Fast lookup preserves ordinary cloth/custom descriptors.
       if (group === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) continue;
+      const dye = resolve(item, channel, current, seed);
+      if (!dye || (current?.dyeId === dye.id && current.hex === dye.hex && current.label === dye.label)) continue;
       item[key] = colorOf(dye);
       changed = true;
     }
@@ -5713,26 +5716,37 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
   }
   function normalizeRoster(roster) {
     if (!roster) return roster;
-    let dyes = roster.appliedDyes || {};
-    for (const id of roster.equippedCosmetics || []) {
+    const original = roster.appliedDyes || {}; // Read-only source; never mutate an authored record.
+    let dyes = original;
+    const equipped = roster.equippedCosmetics || [];
+    const shop = root.SCRATCHBONES_CONFIG.game.account?.shopCatalog || [];
+    const active = new Map(); // Match portrait preview's catalog-first single winner per slot, even for legacy double-equipped hats.
+    for (const rawId of equipped) {
+      const id = root.canonicalRiverlandKasaId?.(rawId) || rawId;
+      const catalogIndex = shop.findIndex(entry => entry.id === id);
       const group = groupFor(id);
-      const slot = roster.cosmeticSlots?.[id] || root.SCRATCHBONES_CONFIG.game.account.shopCatalog.find(entry => entry.id === id)?.category
+      const slot = roster.cosmeticSlots?.[rawId] || roster.cosmeticSlots?.[id] || shop[catalogIndex]?.category
         || (group !== 'cloth' ? (/mask/.test(id) ? 'mask' : /bandolier/.test(id) ? 'torso' : 'hat') : null);
+      if (!tintForSlot[slot]) continue;
+      const priority = catalogIndex < 0 ? Infinity : catalogIndex;
+      if (!active.has(slot) || priority < active.get(slot).priority) active.set(slot, { id, rawId, priority });
+    }
+    for (const [slot, {id,rawId}] of active) {
       const baseKey = tintForSlot[slot];
-      if (!baseKey) continue;
-      const seed = (roster.id || roster.appearance?.randomSeed || roster.name || '') + ':' + id;
+      const seed = (roster.id || roster.appearance?.randomSeed || roster.name || '') + ':' + rawId;
       for (const channel of ['A','B','C']) {
         const key = baseKey + (channel === 'A' ? '' : '_' + channel);
-        const color = dyes[key] || roster.appearance?.bodyColors?.[key];
-        if (groupFor(id, channel) === 'cloth' && !dyes[key]) continue; // Preserve absent/custom authored cloth colors.
+        const color = original[key] || roster.appearance?.bodyColors?.[key];
+        const old = lookup(original[key]);
+        if (groupFor(id, channel) === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) continue; // Preserve unrelated authored colors.
         const dye = resolve(id, channel, color, seed);
-        if (dye && dyes[key] !== dye.id) {
-          if (dyes === roster.appliedDyes) dyes = { ...dyes };
+        if (dye && original[key] !== dye.id) {
+          if (dyes === original) dyes = { ...original };
           dyes[key] = dye.id;
         }
       }
     }
-    return dyes === roster.appliedDyes || !Object.keys(dyes).length ? roster : { ...roster, appliedDyes: dyes };
+    return dyes === original ? roster : { ...roster, appliedDyes: dyes };
   }
   root.ClothingDyeGroups = Object.freeze({ groupFor, palette, defaultFor, accepts, resolve, colorOf, normalizeItem, normalizeRoster,
     labelFor: group => groups[group]?.label || 'Dyes',
