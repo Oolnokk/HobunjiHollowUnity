@@ -21,6 +21,8 @@
   let hudRoot = null; // The bottom-center #vitalsBar; resolved after the body exists.
   const targetHudNodes = Object.create(null); // Independent DOM cache for the currently locked enemy.
   let targetHudRoot = null; // The compact top-center HUD under the compass.
+  let targetHudName = null; // Cached name element in the locked enemy HUD.
+  let targetHudDebuffs = null; // Cached strip beside the name.
   let displayedTarget = null; // Identity of the enemy currently painted, never a second targeting authority.
   let targetHudUpdatedAt = -Infinity; // Throttles steady-target painting to 30 Hz, not target acquisition or loss.
   const TARGET_HUD_INTERVAL_MS = 1000 / 30;
@@ -704,6 +706,8 @@
     if (!targetHudRoot) {
       targetHudRoot = document.getElementById('targetVitalsBar');
       if (!targetHudRoot) return;
+      targetHudName = document.getElementById('tvbTargetName');
+      targetHudDebuffs = document.getElementById('tvbTargetDebuffs');
       resolveResourceRows(targetHudNodes, 'tvb');
       setClass(targetHudRoot, 'vb-fx-names', appliedNames === true);
     }
@@ -723,12 +727,21 @@
       }
     }
     if (!target) {
+      if (targetHudName && targetHudName.textContent !== '') targetHudName.textContent = '';
+      window.EffectBuffBar?.refreshTarget?.(targetHudDebuffs, null);
       setClass(targetHudRoot, 'is-active', false);
       return;
     }
     const now = performance.now(); // Presentation time only; never advances enemy resources.
     if (now - targetHudUpdatedAt < TARGET_HUD_INTERVAL_MS) return;
     targetHudUpdatedAt = now;
+    // Prefer the live actor's authored name (including named humanoids and veterans).
+    const actorName = typeof target.name === 'string' ? target.name.trim() : ''; // Used before the species-label fallback.
+    const speciesLabel = typeof target.def?.label === 'string' ? target.def.label.trim() : ''; // Used for older or unnamed actors.
+    const name = (actorName && actorName.toLowerCase() !== 'undefined' ? actorName : '') ||
+      (speciesLabel && speciesLabel.toLowerCase() !== 'undefined' ? speciesLabel : '') || 'Enemy'; // Never display internal spawn IDs.
+    if (targetHudName && targetHudName.textContent !== name) targetHudName.textContent = name;
+    window.EffectBuffBar?.refreshTarget?.(targetHudDebuffs, target);
     renderResourceHud(targetHudRoot, targetHudNodes, target, rs, true);
   }
 
@@ -783,6 +796,8 @@
       targetHud: {
         visible: !!targetHudRoot?.classList.contains('is-active'),
         target: displayedTarget?.id ?? displayedTarget?.def?.label ?? displayedTarget?.creatureKey ?? null,
+        name: displayedTarget ? targetHudName?.textContent || '' : '',
+        debuffs: displayedTarget ? window.EffectBuffBar?.getTargetDebug?.() || [] : [],
         rows: Object.fromEntries(HUD_RESOURCES.map(spec => [spec.key, displayedTarget ? targetHudNodes[spec.key]?.row?.title || '' : ''])),
       },
     }),

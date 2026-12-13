@@ -100,6 +100,34 @@ assert.equal(buffRoot.markupWrites, 1, 'replaced HUD root rebuilds its cached ic
 seconds = 0;
 buffWindow.EffectBuffBar.refresh();
 assert.equal(buffRoot.style.display, 'none', 'expired effect hides the bar');
+const enemyStrip = createBuffRoot(); // Independent status DOM and countdown cache.
+let enemyEffects = [{ id: 'exposed', name: 'Exposed', durationS: 10, remainingS: 5, stacks: 3 }];
+buffWindow.ResourceSystem = { getTimedDebuffs: () => enemyEffects };
+buffWindow.RangedWeapons = { actorDebuffEntries: () => [{ key: 'sticky', label: 'Sticky', icon: '🍈', kind: 'bane', durationS: 2, remainingS: 1 }] };
+buffWindow.FeyIllusions = { actorSymptoms: () => [{ key: 'hypedStamina', kind: 'boon', remainingS: 1 }, { key: 'panickedStamina', label: 'Panicked', kind: 'bane', timeBasis: 'conditional', remainingLabel:'Until perception clears', remainingS: 1 }] };
+const actor = {}; // Selected enemy supplied by the lock owner.
+buffWindow.EffectBuffBar.refreshTarget(enemyStrip, actor);
+assert.match(enemyStrip.innerHTML, /combat:exposed/);
+assert.match(enemyStrip.innerHTML, /rangedImpact:sticky/);
+assert.match(enemyStrip.innerHTML, /fey-illusions:panickedStamina/);
+assert.doesNotMatch(enemyStrip.innerHTML, /hypedStamina/);
+assert.match(enemyStrip.innerHTML, /Until perception clears/);
+assert.equal(buffWindow.EffectBuffBar.getTargetDebug().find(effect=>effect.label==='Panicked').remainingS,null,'conditional symptom is not a fake one-second countdown');
+assert.equal(enemyStrip.fills()[0].style.width, '50%');
+const firstEnemyWrites = enemyStrip.markupWrites;
+buffWindow.EffectBuffBar.refreshTarget(enemyStrip, actor);
+assert.equal(enemyStrip.markupWrites, firstEnemyWrites, 'unchanged target effects retain markup');
+seconds = 1800;
+buffWindow.EffectBuffBar.refresh();
+assert.match(buffRoot.innerHTML, /alchemy:boost/);
+assert.doesNotMatch(buffRoot.innerHTML, /combat:exposed/);
+enemyEffects = [];
+buffWindow.EffectBuffBar.refreshTarget(enemyStrip, actor);
+assert.doesNotMatch(enemyStrip.innerHTML, /combat:exposed/);
+buffWindow.EffectBuffBar.refreshTarget(enemyStrip, null);
+assert.equal(enemyStrip.style.display, 'none');
+assert.equal(enemyStrip.innerHTML, '');
+assert.equal(buffWindow.EffectBuffBar.getTargetDebug().length, 0);
 
 const elements = new Map(); // Supplies stable pre-existing child nodes for the action prompt.
 for (const id of ['actionPrompt', 'apBtn', 'apCancel', 'apStatus', 'apPanicWrap', 'apPanicFill']) {

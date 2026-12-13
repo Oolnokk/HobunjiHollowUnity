@@ -31,7 +31,7 @@
     "js/combat/combat-flurry.js?v=20261211attackTimingAudit3",
     "js/combat/combat-loadout-ui.js?v=20261211ancestorSaveAudit2",
     "js/combat/combat-enchantments.js?v=20261211headshotAudit2",
-    "js/combat/fey-illusions.js?v=20261210enchantBalance3",
+    "js/combat/fey-illusions.js?v=20261212targetDebuffs2",
     "js/combat/fey-hyped-attacks.js?v=20261211attackTiming1",
     "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
