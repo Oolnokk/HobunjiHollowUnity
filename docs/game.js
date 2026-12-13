@@ -14800,7 +14800,7 @@
             window.FurnitureTableSystem?.setSeatTarget(this.rec.id, target); // Publish the reservation before movement/arrival so later walkers cannot choose the same physical seat.
             this.currentScheduleTarget = target || null;
             // Running remains limited to player-following, combat escape and flood evacuation.
-            this._npcRunMode = target?.floodShelter ? 'flood' : target?.activity === 'taking cover' ? 'cover' : target?.activity === 'following you' ? 'follow' : null;
+            this._npcRunMode = target?.floodShelter ? 'flood' : target?.overrideOwner === 'guard-pursuit' ? 'guard' : target?.activity === 'taking cover' ? 'cover' : target?.activity === 'following you' ? 'follow' : null;
             this._npcRunning = !this.animalDef && !!this._npcRunMode && (this._npcRunMode !== 'flood' || this.area === 'town')
               && (target?.run !== false || this._npcRunMode === 'flood')
               && (target?.floodShelter || target?.area !== this.area || Math.hypot(root.position.x - (target.c + 0.5), root.position.z - (target.r + 0.5)) > (npcMovementConfig().arrivalRadiusTiles ?? 0.18));
@@ -25067,7 +25067,7 @@
             if (!valid()) return false;
             if (sitInteraction) endSitInteraction();
             enterBuilding(f.mapId, f.col, f.row);
-            farmPlayerSave = { x: (f.returnCol + .5) * TILE, y: (f.returnRow + .5) * TILE, angle: 0, area: 'town' }; // Always release to the Watch House's real town doorway.
+            farmPlayerSave = { x: (f.returnCol + .5) * TILE, y: (f.returnRow + .5) * TILE, angle: 0, area: f.returnArea }; // Facility-authored return destination.
             return true;
           };
           if (boot) return enter();
@@ -25077,7 +25077,7 @@
       });
       window.JailSystem?.registerFacility('watchhouse-west', {
         mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
-        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnCol: 53, returnRow: 34,
+        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34,
       });
       window.GuardSystem?.init({
         area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness,
@@ -36471,7 +36471,7 @@
         const _resumeCampfire = window.WildernessCampfire?.serialize?.();
         // A Dev Companion quick load returns to the exact saved spot (any
         // area) instead of the login spawn — see js/quick-save.js.
-        const _quickResumed = !window.__hobunjiCutscenePreview && await window.HobunjiQuickSave?.restoreResume?.(playerData);
+        const _quickResumed = !window.__hobunjiCutscenePreview && !window.JailSystem?.active?.() && await window.HobunjiQuickSave?.restoreResume?.(playerData);
         if (!window.__hobunjiCutscenePreview && window.JailSystem?.active?.() && await window.JailSystem.place({ boot: true })) {
           // A saved sentence takes precedence over ordinary and developer login placement.
         } else if (_quickResumed) {
