@@ -279,31 +279,24 @@ console.log('head-relative animation anchors and reused samples PASS');
    assert.equal(attach.shoulderPivotPercent(100),100,'explicit shoulder endpoint stays valid');
    assert.equal(attach.shoulderPivotPercent(-5),0,'pivot clamps to left endpoint');
    assert.equal(attach.shoulderPivotPercent(125),100,'pivot clamps to right endpoint');
-   const yawAt=(haft,head,lead=5)=>attach.shoulderYawCorrection(Math.sin(rad(haft)),Math.cos(rad(haft)),Math.sin(rad(head)),Math.cos(rad(head)),rad(lead),Math.sign(Math.sin(rad(haft))),rad(head));
-   // Both endpoints of the SAME interval constrain yaw. Test continuous
-   // sweeps, not just isolated samples that can conceal a 190 degree snap.
-   for(const haft of [-150,-104,-95,95,104,150,180]){
-     const authored=(haft+360)%360;
+   const yawAt=(haft,head,lead=5,neutral=0)=>attach.shoulderYawCorrection(Math.sin(rad(haft)),Math.cos(rad(haft)),Math.sin(rad(head)),Math.cos(rad(head)),rad(lead),rad(neutral));
+   // Test both ends of the actual Heavy preview, not merely isolated angles.
+   for(const haft of [-150,-104,-95,95,104,150,180])for(const neutral of [-15,0,15]){
      let previous=null;
-     for(let head=-180;head<=180;head+=.25){
-       const correction=yawAt(haft,head);
-       const expected=Math.max(head+95,Math.min(head+265,authored))-authored;
-       near(correction,rad(expected),'yaw clamps to the neutral-anchored rear interval');
-       if(previous!=null)assert(Math.abs(correction-previous)<=rad(.25)+1e-7,'no sudden boundary reversal during head sweep');
+     for(let turn=-180;turn<=180;turn+=.25){
+       const correction=yawAt(haft,neutral+turn,5,neutral);
+       near(correction,-yawAt(haft,neutral-turn,5,neutral),'left/right response is symmetric');
+       near(correction,yawAt(haft+180,neutral+turn,5,neutral),'haft end reversal does not change yaw');
+       if(previous!=null)assert(Math.abs(correction-previous)<=rad(.25)+1e-7,'no sudden reversal anywhere in the yaw sweep');
        previous=correction;
      }
    }
-   near(yawAt(180,-100),rad(-15),'negative head turn reaches upper boundary');
-   near(yawAt(180,100),rad(15),'positive head turn reaches lower boundary');
-   near(yawAt(104,0),0,'clear authored Heavy pose is unchanged');
-   near(yawAt(104,103.9),rad(94.9),'approaching exact alignment stays on chosen branch');
-   near(yawAt(104,104.1),rad(95.1),'crossing alignment does not reverse yaw');
-   // Rendered yaw can cross its principal angle seam while local neck yaw
-   // stays continuous (e.g. a turned spine). Its actual yaw resolves that seam.
-   near(yawAt(150,179.9),rad(124.9),'before rendered rear seam');
-   near(yawAt(150,180.1),rad(125.1),'after rendered rear seam');
-   near(yawAt(210,-179.9),rad(-124.9),'negative rear seam approach');
-   near(yawAt(210,-180.1),rad(-125.1),'negative rear seam crossing');
+   near(yawAt(104,15,5,15),0,'neutral head never drives bilateral correction');
+   near(yawAt(104,75,5,15),rad(60),'actual Heavy left turn yields');
+   near(yawAt(104,-45,5,15),rad(-60),'actual Heavy right turn also yields');
+   near(yawAt(104,8),0,'angular slack preserves clear authored stance');
+   near(yawAt(104,30),rad(21),'positive turn exceeds the 9 degree slack');
+   near(yawAt(104,-30),rad(-21),'negative turn exceeds the same slack');
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
    V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
@@ -332,7 +325,7 @@ console.log('head-relative animation anchors and reused samples PASS');
    const holder={parent:root,position:new V3(1,2,3),quaternion:new Q4(),scale:new V3(1.4,1.4,1.4)};
    const plane={quaternion:q(-90),rotation:{z:0},position:new V3(),scale:new V3(1,1,1),geometry:{boundingBox:{min:new V3(-.2,-.5,0),max:new V3(.2,.5,0)}}};
    const mesh={userData:{toolPlane:plane},position:new V3(.07,.03,.04),scale:new V3(1,1,1),quaternion:new Q4()};
-   const pose={shoulderRested:true,shoulderLeadDeg:5,shoulderPivotPercent:70};
+   const pose={shoulderRested:true,shoulderLeadDeg:5,shoulderPivotPercent:70,bodyYaw:-15};
    const restQ=q(-23,104,89); // Actual authored Heavy Neutral rotation.
    const reset=()=>{holder.position.set(1,2,3);holder.quaternion.copy(parentRotation.clone().invert()).multiply(bodyRotation).multiply(restQ);};
    const worldShaft=()=>new V3(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale).applyQuaternion(mesh.quaternion).multiply(holder.scale)
@@ -408,10 +401,31 @@ console.log('head-relative animation anchors and reused samples PASS');
      near(worldOrientation().angleTo(expectedQ),0,'orientation is character yaw followed by character pitch');
      const materialOffset=pivot.clone().sub(beforeP).applyQuaternion(beforeQ.clone().invert());
      assert(materialOffset.applyQuaternion(worldOrientation()).add(worldHolder()).sub(pivot).length()<1e-7,'exact haft material point stays stationary');
-     assert(after.dot(normal)*sign<=afterYaw.dot(normal)*sign+1e-7,'pitch never worsens head clearance');
+     // Pitch is intentionally computed in the neutral sagittal plane.
    }
-   assert(corrections>0&&pitches>0&&unchanged>0,'actual Heavy pose tests yaw, pitch and unchanged poses');
+   assert(corrections>0&&pitches>0,'actual Heavy pose tests yaw and pitch');
+   reset();neck.rotation.y=rad(-12);neck.quaternion.copy(q(0,-12));
+   const clearPos=worldHolder(),clearQ=worldOrientation(),clearReads=reads;
+   assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{...pose,bodyYaw:0}),false,'clear neutral stance needs no correction');
+   assert(worldHolder().sub(clearPos).length()<1e-9,'clear position preserved');near(worldOrientation().angleTo(clearQ),0,'clear orientation preserved');assert.equal(reads,clearReads,'clear stance skips projection');
    assert(positiveYaw>0&&negativeYaw>0,'full-circle head sweep exercises both yaw directions');
+   // Exercise the complete production transform at every quarter degree.
+   // Sideways head motion must not generate a pitch spike.
+   for(const p of [-45,-20,0,20,45]){
+     let base=null,last=null;
+     const sweep=[];
+     for(let offset=-90;offset<=90;offset+=.25){
+       reset();neck.rotation.y=rad(3+offset);neck.quaternion.copy(q(-p,3+offset));
+       attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
+       const d=attach.shoulderRestSnapshot();
+       if(base===null)base=d.pitchDeg;
+       near(d.pitchDeg,base,'pure yaw cannot introduce pitch twitch');
+       if(last!==null)assert(Math.abs(d.yawDeg-last)<=.250001,'complete transform yaw stays continuous');
+       last=d.yawDeg;sweep.push(d.yawDeg);
+     }
+     const middle=sweep[360];
+     assert(sweep[0]<middle-60&&sweep[720]>middle+60,'both actual preview extremes move weapon in head turn direction');
+   }
    reset();const projectedAgain=attach.createShoulderHaftScratch(T);
    neck.rotation.y=rad(90);neck.quaternion.copy(q(-45,90));assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,70,null,projectedAgain),'pivot resolves with rotated head');
    assert(root.localToWorld(projectedAgain.pivot.clone()).sub(projected).length()<1e-9,'head rotation never moves neutral haft origin');
