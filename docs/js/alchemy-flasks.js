@@ -192,18 +192,22 @@
     const entry = ownedRangedFlasks().get(slots[selected]);
     const player = deps.getPlayer?.();
     if (!entry || !player) return false;
+    const record = {recipeId:entry.payload.recipeId,itemKey:entry.itemKey,ok:null,phase:'drawing',at:Date.now()}; // Mobile diagnostic follows the actual release, not the initial input.
+    if (!selectQuickFlask(entry.itemKey, result => {
+      lastRangedThrow = {...record,ok:result.ok,phase:result.ok?'released':'cancelled',reason:result.reason,restored:result.restored};
+    })) return false;
+    lastRangedThrow = record;
+    // Draw the real inventory bottle and reuse the authored held-item throw pose.
+    // The quick-flask owner restores the original combat slot on launch or cancellation.
+    if (!beginAim()) { cancelQuickFlask('ranged-flask-draw-failed'); return false; }
     const angle = deps.getAimAngle?.() ?? (Number(player.angle) || 0);
     const tile = deps.TILE || 64;
-    // Snapshot the camera-ground target once, then use the normal player projectile/debit/impact path.
-    aimState = {...entry, area:deps.getCurrentArea?.(), phase:'aim', rangedQuick:true,
-      targetX:player.x+Math.cos(angle)*MAX_THROW_RADIUS_TILES*tile,
-      targetY:player.y+Math.sin(angle)*MAX_THROW_RADIUS_TILES*tile};
-    const rayTarget = interactionRayGroundTarget();
-    if (rayTarget) { aimState.targetX=rayTarget.x; aimState.targetY=rayTarget.y; }
-    aimState.phase = 'releasing';
-    const ok = releaseProjectile();
-    lastRangedThrow = {recipeId:entry.payload.recipeId,itemKey:entry.itemKey,ok,at:Date.now()};
-    return ok;
+    const rayTarget = interactionRayGroundTarget(true);
+    setCoveredAimTarget(rayTarget?.x ?? player.x+Math.cos(angle)*MAX_THROW_RADIUS_TILES*tile,
+      rayTarget?.y ?? player.y+Math.sin(angle)*MAX_THROW_RADIUS_TILES*tile);
+    if (!confirmThrow()) { cancelQuickFlask('ranged-flask-release-failed'); return false; }
+    lastRangedThrow = {...record,phase:'windup'};
+    return true;
   }
 
   function clampTarget(worldX, worldY) {
@@ -232,8 +236,8 @@
     return injected == null ? window.__hobunjiFurnitureDebug?.camState?.mode === 'shoulderSurf' : !!injected; // Existing camera diagnostic keeps the module independent from game.js state.
   }
 
-  function interactionRayGroundTarget() {
-    if (!aimState || aimState.phase !== 'aim' || !shoulderViewActive()) return null;
+  function interactionRayGroundTarget(force = false) {
+    if (!aimState || aimState.phase !== 'aim' || (!force && !shoulderViewActive())) return null;
     const ray = deps.getPlayerInteractionRay?.() || window.__hitboxDebug?.interactionRay; // Same centered ray used by shoulder-view world interaction and its debug overlay.
     if (!ray?.origin || !ray?.direction) return null;
     const origin = ray.origin; // Three.js world units.
@@ -498,7 +502,7 @@
     if ((deps.inventory?.[state.itemKey] || 0) < 1) { cancelAim(); return false; }
     // Build the flight sprite before debiting the inventory: a throw that changes the
     // stack's majority must retain the color of the bottle that was thrown.
-    const origin = (state.rangedQuick ? deps.getRangedFlaskWorldPosition?.() : deps.getHeldWorldPosition?.()) || { x: deps.getPlayer().x / (deps.TILE || 64), y: groundAt(deps.getPlayer().x/(deps.TILE||64),deps.getPlayer().y/(deps.TILE||64))+1.05, z: deps.getPlayer().y / (deps.TILE || 64) }; // A ranged quick throw never reads the hidden held-item socket.
+    const origin = deps.getHeldWorldPosition?.() || { x: deps.getPlayer().x / (deps.TILE || 64), y: groundAt(deps.getPlayer().x/(deps.TILE||64),deps.getPlayer().y/(deps.TILE||64))+1.05, z: deps.getPlayer().y / (deps.TILE || 64) }; // Both ordinary and ranged shortcuts release from the visible bottle socket.
     const tile = deps.TILE || 64; // Target conversion.
     const finalAim = coveredTarget(state.requestedX ?? state.targetX, state.requestedY ?? state.targetY, origin); // Release-frame socket is authoritative even if the held animation moved.
     const target = { x: finalAim.x / tile, y:groundAt(finalAim.x / tile, finalAim.y / tile), z: finalAim.y / tile }; // Preview and in-flight destination use the identical height-aware cover resolver.
@@ -756,7 +760,7 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY } : null, latestChange:'Flask launch captures thrower and their own power/radius; impact records source ID, including NPC throws.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY } : null, latestChange:'Ranged shortcut draws the actual flask, plays the shared throw animation, debits at release, and restores the weapon.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
