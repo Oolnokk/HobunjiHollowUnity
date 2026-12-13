@@ -158,7 +158,7 @@
       const catalog = window.ComboManeuvers; // Optional for legacy test and NPC-only preview consumers.
       const selections = window.Combat.loadout?.getComboManeuvers?.(weaponKey) || [];
       const choiceSignature = selections.join('|'); // Computed only on player input.
-      const area = deps.getCurrentArea();
+      const area = deps.getCurrentArea?.() ?? deps.player?.areaId; // Legacy preview consumers may not expose the live area getter.
       const customChain = !!catalog && selections.some((choice, index) => choice !== catalog.defaults[index]);
       if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey || choiceSignature !== lastChoiceSignature || area !== lastArea) {
         impactParity = 0;
@@ -217,7 +217,7 @@
         busyAction = null; comboIndex = 0; impactParity = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99;
       }
       function validSlot() {
-        return deps.currentWeaponKey() === weaponKey && deps.getCurrentArea() === area && !window.Combat.isStaggered(deps.player) && !deps.player._downed && !(Number(deps.player.health) <= 0) && !window.Combat.loadout?.isMounted?.() && (window.Combat.loadout?.getComboManeuvers?.(weaponKey) || []).join('|') === choiceSignature;
+        return deps.currentWeaponKey() === weaponKey && (deps.getCurrentArea?.() ?? deps.player?.areaId) === area && !window.Combat.isStaggered(deps.player) && !deps.player._downed && !(Number(deps.player.health) <= 0) && !window.Combat.loadout?.isMounted?.() && (window.Combat.loadout?.getComboManeuvers?.(weaponKey) || []).join('|') === choiceSignature;
       }
       function runImpact(impactIndex) {
       if (customChain && !validSlot()) { cancelSlot(); return; }
@@ -391,7 +391,9 @@
           window.EnchantmentSystem?.applyPeripheralGust?.(attackContext, ordinaryHitTargets);
           slotSpecials += specialProcs;
           slotVegetation += vegetationCleared;
-          if (hits > 0 && (!customized || lungeAccepted)) window.PlayerLunge?.confirmEnemyHit?.();
+          if (hits > 0) {
+            if (!customized || lungeAccepted) window.PlayerLunge?.confirmEnemyHit?.(); // Only actual hits from accepted lunges authorize aerial chaining.
+          }
           if (hits > 0 && !slotMasteryGranted) { deps.awardWeaponMasteryXp(); slotMasteryGranted = true; }
           if (customChain) window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
           if (!finalImpact) return;

@@ -128,7 +128,7 @@
         ['tap2', 'hold1', 'hold2'].forEach(slot => {
           const savedId = slots?.[slot]; // Saved technique used to migrate disabled Jab slots.
           const id = savedId; // Previously learned Jab owners retain the restored technique.
-          if (typeof id === 'string' && isUnlocked(id)) kept[slot] = id;
+          if (typeof id === 'string' && !window.ComboManeuvers?.get(id) && isUnlocked(id)) kept[slot] = id;
         });
         if (Array.isArray(slots?.comboManeuvers) && window.ComboManeuvers) {
           const choices = window.ComboManeuvers.normalize(slots.comboManeuvers, id => unlocked.has(id)); // Keep learned, role-correct choices during migration.
@@ -141,7 +141,7 @@
         const mounted = {};
         for (const [weapon, slots] of Object.entries(savedMounted)) {
           const id = slots?.tap2;
-          if (typeof id === 'string' && isUnlocked(id)) mounted[weapon] = { tap2: id };
+          if (typeof id === 'string' && !window.ComboManeuvers?.get(id) && isUnlocked(id)) mounted[weapon] = { tap2: id };
         }
         clean[mountedKey] = mounted;
       }
@@ -192,13 +192,13 @@
       const saved = serialize();
       const slots = mounted ? saved?.[combat.loadout.MOUNTED_STORAGE_KEY]?.[key] : saved?.[key];
       if (!Object.prototype.hasOwnProperty.call(slots || {}, slot)) return null;
-      return isUnlocked(id) ? id : null;
+      return !window.ComboManeuvers?.get(id) && isUnlocked(id) ? id : null;
     };
     combat.loadout.get = (mode = 'auto') => ({ ...getLoadout(mode), tap1: combat.loadout.getSlot('tap1', mode), tap2: combat.loadout.getSlot('tap2', mode), hold1: combat.loadout.getSlot('hold1', mode), hold2: combat.loadout.getSlot('hold2', mode) });
     combat.loadout.setSlot = (slot, id, mode = 'auto') => {
       const mounted = mode === 'mounted' || (mode === 'auto' && combat.loadout.isMounted?.()); // Keeps the current action routing distinct from an inspected loadout.
       if (mounted && slot !== 'tap2') return false;
-      if (slot !== 'tap1' && id && !isUnlocked(id)) return false;
+      if (slot !== 'tap1' && id && (window.ComboManeuvers?.get(id) || !isUnlocked(id))) return false;
       if (mounted) return setSlot(slot, id, mode); // Mounted tap2 writes only its own slot and does not seed default on-foot abilities.
       const key = combat.deps?.currentWeaponKey?.() || 'none'; // Used to preserve only choices that existed before this one explicit slot change.
       const beforeAll = rawLoadoutSerialize(); // Used as the clean explicit record before original setSlot potentially seeds legacy defaults.
