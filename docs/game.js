@@ -974,6 +974,7 @@
           vx = Math.cos(awayAngle) * minSpeed;
           vy = Math.sin(awayAngle) * minSpeed;
         }
+        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),PRONE_THROW_DUR_S,entity.x-vx,entity.y-vy,popupCredit))return;
         entity.proneThrowT = PRONE_THROW_DUR_S;
         entity.proneThrowVX = vx;
         entity.proneThrowVY = vy;
@@ -11416,7 +11417,7 @@
         const aimYaw = Math.atan2(aimDirection.z, aimDirection.x);
         const aimPitch = Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1));
         const aimUsesDirectReticleFlight = aimPitch >= 0; // Forward/upward melee displacement follows the full 3D reticle vector; only below-forward aim keeps the old grounded/ballistic model.
-        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player); // Transfer physical elevation to the existing combat movement owner.
+        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch); // Transfer physical elevation to the existing combat movement owner.
         let lungeProfile = window.Combat?.meleeLungeProfile?.(
           distancePx,
           aimPitch,
@@ -21068,7 +21069,9 @@
           // would otherwise tunnel clean through a one-tile-thick plateau
           // wall instead of stopping at it.
           const lungeStartX = player.x, lungeStartY = player.y; // Wind costs only the actual committed lunge sweep.
-          const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, canPlayerOccupy);
+          const vaultSweep=window.BattleTactics?.hasTransferredVault?.(player); // Only a vault borrows the native height-aware occupancy test.
+          const sweepHeight=player.lungeFlightStartWorldY+player.lungeVerticalTravelUnits*eased;
+          const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultSweep?(x,y)=>canPlayerOccupyAtHeight(x,y,Math.max(activeSurfaceYAtWorld(x/TILE,y/TILE),sweepHeight)):canPlayerOccupy);
           player.x = lungeSwept.x; player.y = lungeSwept.y;
           commitComposedMovement(player, lungeMotion, Math.hypot(lungeMotion?.x || 0, lungeMotion?.y || 0), Math.hypot(player.x - lungeStartX, player.y - lungeStartY));
           if (player.prone) return;
@@ -33806,7 +33809,7 @@
         THREE,TILE,getPlayer:()=>player,getCurrentArea:()=>currentArea,getActiveScene:window.GridTileAccessors.getActiveScene,
         currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory,
         showToast:message=>showToast(message,false),
-        canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&!player._freeJump&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
+        canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
         getVaultHeight:key=>{
           const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
           const profile=C?.quickAttackData?.getReachProfile?.(C.deps,slot,null,null,null,{weaponKey:key,aimPitch:0});
@@ -33818,7 +33821,13 @@
         stopTrappedActor:c=>{
           window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
           c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
-          c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;window.KnockbackCollisionImpact?.cancel?.(c);
+          const impact=window.KnockbackCollisionImpact;
+          if(c._knockbackCollisionImpact){
+            const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
+            const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,-Math.cos(a),-Math.sin(a)));
+          }
+          c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;impact?.cancel?.(c);
         },
         resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
           const angle=Math.atan2(c.y-fromY,c.x-fromX);
