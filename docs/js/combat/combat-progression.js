@@ -332,6 +332,18 @@
     }));
   }
 
+  // Ranged tracks borrow the exact existing lesson IDs and payloads, but
+  // omit movement/charge stats which cannot affect a resolved projectile.
+  // Construct once, after the legacy catalog expansion, to preserve melee indexes.
+  const rangedAbilities = new Set(['rangedAttack', 'rangedHeadshot']);
+  for (const [id, source] of [['rangedAttack', TREES.swingCombo], ['rangedHeadshot', TREES.swingComboFinisher]]) {
+    TREES[id] = Object.fromEntries(['sharp', 'blunt'].map(type => [type, source[type].map(row => row.filter(option =>
+      !option.stat || Object.keys(option.stat).every(key => key === 'damageMul' || key === 'knockbackMul')
+    ).map(option => ({ ...option, desc: option.desc
+      .replace(/Qualified third combo hits|Successful condition-bonus procs|A successful Quick Attack condition bonus/gi, 'Headshots')
+      .replace(/on every landed hit|per hit/gi, 'on every landed shot') })))]));
+  }
+
   let effectUnlocks = new Set(); // Character-wide learned damage-type/rank/effect combinations; never consumed when assigning a weapon.
   let itemDeps = null; // Existing item initialization supplies inventory metadata and the canonical save/refresh callbacks.
   let lastUnlockEvent = null; // Mobile-readable mastery diagnostics retain the most recent successful read or loot roll.
@@ -340,8 +352,12 @@
   function validUnlock(type, rank, id) { return (['sharp', 'blunt'].includes(type) && Number.isInteger(rank) && rank >= 1 && rank <= 5 && !!effectCatalog.get(id)?.types.includes(type)) || !!window.AnimalAttackMastery?.validLesson(type, rank, id, getTree); }
   function hasEffectUnlock(type, rank, id) { return effectUnlocks.has(unlockKey(type, rank, id)); }
   function isOptionUnlocked(toolKey, abilityId, rank, index) {
-    const option = getTree(abilityId, weaponTypeForTool(toolKey))?.[rank - 1]?.[index]; // Validation is shared by the UI, tutorials and the spend boundary.
-    return Number.isInteger(index) && !!option && (index < 2 || hasEffectUnlock(weaponTypeForTool(toolKey), rank, option.effectId));
+    const type = weaponTypeForTool(toolKey);
+    const option = getTree(abilityId, type)?.[rank - 1]?.[index]; // Validation is shared by the UI, tutorials and the spend boundary.
+    // Filtering melee-only choices must not turn an originally locked lesson into a free one.
+    const source = abilityId === 'rangedAttack' ? 'swingCombo' : abilityId === 'rangedHeadshot' ? 'swingComboFinisher' : abilityId;
+    const free = getTree(source, type)?.[rank - 1]?.slice(0, 2).some(entry => entry.effectId === option?.effectId);
+    return Number.isInteger(index) && !!option && (free || hasEffectUnlock(type, rank, option.effectId));
   }
 
   function itemKey(type, rank, id, form = 'tablet') { return `mastery${form === 'scroll' ? 'Scroll' : 'Tablet'}:${unlockKey(type, rank, id)}`; }
@@ -352,7 +368,7 @@
     for (const effect of effectCatalog.values()) for (const type of effect.types) for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
       const key = itemKey(type, rank, effect.id, form); // Deterministic item key lets ordinary inventory/world saves retain the precise lesson.
       const label = `${effect.label} — ${type === 'blunt' ? 'Blunt' : 'Sharp'} Mastery ${rank} ${form === 'scroll' ? 'Scroll' : 'Tablet'}`; // Used by loot toasts and inventory details.
-      deps.ITEM_DEFS[key] = { ...deps.ITEM_DEFS[key], icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Mastery', 'Combat', 'Consumable'], masteryUnlock: { type, rank, effectId: effect.id }, desc: `${effect.desc} Read to permanently unlock this bonus at Mastery ${rank} for all ${type} melee weapons. Reading consumes one copy; the learned bonus is permanent and works on all matching weapons.` };
+      deps.ITEM_DEFS[key] = { ...deps.ITEM_DEFS[key], icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Mastery', 'Combat', 'Consumable'], masteryUnlock: { type, rank, effectId: effect.id }, desc: `${effect.desc} Read to permanently unlock this bonus at Mastery ${rank} for all ${type} melee and ranged weapons. Reading consumes one copy; the learned bonus is permanent and works on all matching weapons.` };
       if (!known.has(key)) deps.inventoryItems.push({ key, icon: deps.ITEM_DEFS[key].icon, label: label.toUpperCase(), max: 99 });
     }
     // Preserve already-owned literature as sellable retired items; it grants no lesson and is not in the active catalog.
@@ -383,7 +399,7 @@
     }
     lastUnlockEvent = { kind: 'learned', ...lesson, key, consumed: 1, remaining: Number(itemDeps.inventory[key]) || 0 };
     persist();
-    itemDeps.showToast?.(`Learned ${itemDeps.ITEM_DEFS[key].label}. Available on all ${lesson.type.startsWith('companion-') ? 'compatible animal companions' : lesson.type + ' melee weapons'}.`, true);
+    itemDeps.showToast?.(`Learned ${itemDeps.ITEM_DEFS[key].label}. Available on all ${lesson.type.startsWith('companion-') ? 'compatible animal companions' : lesson.type + ' compatible weapons'}.`, true);
     itemDeps.buildInventoryGrid?.();
     itemDeps.refreshItemScroll?.();
     itemDeps.saveMemberWorldData?.();
@@ -638,7 +654,8 @@
     // Immundanity weakens only effects granted by Weapon Mastery choices.
     // Combat perks are added AFTER this pass so a magical weapon does not
     // silently reduce unrelated perk/base-weapon stats.
-    const masteryPower = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1; // Shared Immundanity calculation; never re-derived per ability.
+    const masteryKey = rangedAbilities.has(abilityId) ? window.EnchantmentSystem?.rangedKey?.(toolKey) || toolKey : toolKey; // Ranged and melee enchantment power remain independent.
+    const masteryPower = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(masteryKey) ?? 1; // Shared Immundanity calculation; never re-derived per ability.
     for (const id of Object.keys(afflictions)) afflictions[id] *= masteryPower;
     for (const id of Object.keys(quickBonusAfflictions)) quickBonusAfflictions[id] *= masteryPower;
     for (const debuff of quickBonusDebuffs) debuff.power = masteryPower;
@@ -798,7 +815,7 @@
         }
         ranged.add(def.rangedType);
       }
-      if (!def?.slots?.includes('weapon')) continue;
+      if (!def?.slots?.includes('weapon') && !def?.slots?.includes('ranged')) continue;
       const type = weaponTypeForTool(key);
       if (type in ranks) ranks[type] = Math.max(ranks[type], masteryLevel(key));
     }
