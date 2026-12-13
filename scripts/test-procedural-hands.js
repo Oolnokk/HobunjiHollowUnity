@@ -318,7 +318,9 @@ assert.match(handSource, /animation-author.*esm\.sh\/three@\$\{version\}\/exampl
 assert.match(handSource, /RIGHT_SHOULDER_AXIS_TWIST_DEG = 180/, 'right hand must twist 180 degrees around its shoulder-pointing local axis');
 assert.match(handSource, /side === 'right'.*group\.rotation\.y = THREE\.MathUtils\.degToRad\(RIGHT_SHOULDER_AXIS_TWIST_DEG\)/, 'right-hand twist must be applied around visual local +Y without changing shoulder aim');
 assert.match(handSource, /modelKey === 'parrot' && role === 'body'/, 'Kenkari-family modeled wing continuation must be identified independently of its talons');
-assert.match(handSource, /depthWrite: !isParrotWingLayer/, 'portrait clothing must be able to occlude the parrot body-colored wing continuation');
+assert.doesNotMatch(handSource, /depthWrite: !isParrotWingLayer/, 'bare portrait must not override physically foreground hand geometry');
+assert.match(handSource, /HobunjiOverwearHandOcclusion\?\.create/, 'parrot hand attaches only an isolated owner clothing mask');
+assert.match(handSource, /hobunjiPortraitOccludedWingLayer === true\) overwearOcclusion\?\.attach/, 'only the body/wing primitive receives clothing occlusion');
 assert.match(handSource, /ownedMaterials\.every\(material => material\?\.userData\?\.hobunjiHandRole === 'body'\)/, 'the repository GLTFLoader\'s already-separated parrot body primitive must be tagged directly');
 assert.match(handSource, /hobunjiPortraitOccludedWingLayer: true,[\s\S]*hobunjiOutlineOccluderDepthReplay: true,[\s\S]*layers\.enable\(OUTLINE_OCCLUDER_DEPTH_LAYER\)/, 'the body-colored parrot hand must join both shell rendering and the portrait-aware pre-shell depth replay');
 assert.match(handSource, /registerDepthMesh\?\.\(child\)/, 'the parrot body primitive must register its material for colorless replay as well as joining layer 4');

@@ -4629,6 +4629,7 @@
     return renderActorWorld.call(this, scene, camera, held, feet, ground, topFaceGround, tintCovers,
       replayOthers, canTintPortraits, portraits, portraitOrder, renderBase, originalCameraMask);
     } finally {
+      window.HobunjiOverwearHandOcclusion?.finish?.(); // Recover an interrupted owner-local wing draw.
       window.PantsGarmentRenderer?.finishFootOcclusion?.(); // Recover an interrupted owner-local foot draw.
       if(shoulderColorPass && shoulderPetPresentation?.pairedDepth && previouslyPresentedPet){
         releaseShoulderColorState(shoulderPetPresentation,true); // Later PNG depth, mist and shell passes see ordinary depth flags.

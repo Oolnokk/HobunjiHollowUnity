@@ -48,7 +48,8 @@ assert.deepEqual([meshBudget.animalGrid(48, 128/75).segmentsX, meshBudget.animal
 assert.deepEqual([meshBudget.animalGrid(48, 75/128).segmentsX, meshBudget.animalGrid(48, 75/128).segmentsY], [7, 12], 'tall animal UV maps keep their authored aspect');
 assert.deepEqual([meshBudget.animalGrid(12, 12).segmentsX, meshBudget.animalGrid(12, 12).segmentsY], [5, 4], 'minimum preserves a usable skin grid even for narrow painted rigs');
 assert.deepEqual([meshBudget.animalGrid(48, NaN).segmentsX, meshBudget.animalGrid(48, NaN).segmentsY], [12, 12], 'invalid authored aspect cannot poison GPU geometry');
-assert.equal(meshBudget.resolve('npc').pantsSegments, 32, 'portrait density leaves pants budget intact');
+assert.equal(meshBudget.resolve('npc').pantsSegments, 18, 'portrait density leaves the approved pants budget intact');
+assert.equal(meshBudget.resolve('full').pantsSegments, 24, 'full mode also retains its approved budget');
 assert.equal(meshBudget.resolve('npc').animalSegments, 30, 'portrait density leaves animal budget intact');
 
 const skeleton = { id: 'live-rig' }; // Shared with mesh to prove no replacement/rebind happens.
@@ -92,6 +93,7 @@ assert.equal(builds.length, 2);
 assert.equal(meshBudget.setPortraitDensityPercent(NaN), false, 'bad input is ignored');
 assert.equal(meshBudget.setPortraitDensityPercent(0), true, 'out-of-range value clamps');
 assert.equal(meshBudget.portraitDensityPercent(), 20);
+assert.equal(meshBudget.resolve('npc').pantsSegments, 18, 'slider does not retessellate garment rigs');
 assert.equal(meshBudget.portraitGrid('npc').segmentsX, 4, 'minimum still permits a valid weighted grid');
 assert.equal(meshBudget.portraitGrid('npc').segmentsY, 6);
 assert.equal(meshBudget.setPortraitDensityPercent(100), true, 'original resolution restored without recreating actors');

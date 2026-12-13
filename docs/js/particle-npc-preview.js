@@ -10,7 +10,7 @@
   "js/portrait-breathing.js?v=20261028a",
   "js/character-spine.js?v=20261202rigSpine1",
   "js/hat-overflow-plane.js?v=20261212rearCoordinate2",
-  "js/png-plane-avatar.js?v=20261212pantsPortraitBudget",
+  "js/png-plane-avatar.js?v=20261212overwearHand1",
   "js/species-pose-scaling.js?v=20261115shoulders3",
   "js/character-dimensions.js?v=20261126neckAudit2",
   "js/transform-dump-utils.js?v=20261017h3ce7f8d",
@@ -38,10 +38,10 @@
   "js/sprite-recolor.js?v=20261204h9b4821f",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261203hachutukaraAudit1",
-  "js/npc-wardrobe.js?v=20261212starterPantsAudit3",
+  "js/npc-wardrobe.js?v=20261212overwearHand1",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
-  "js/pants-garment-renderer.js?v=20261212pantsPortraitBudget",
+  "js/pants-garment-renderer.js?v=20261212overwearHand1",
   "js/perp-rotation.js?v=20261129perchedAudit1",
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261202rigCombatGrowth1",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261212maoaoExtremities2"
+  "js/held-action-animations.js?v=20261212overwearHand1"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

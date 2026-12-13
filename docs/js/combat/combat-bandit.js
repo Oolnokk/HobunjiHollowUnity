@@ -524,7 +524,7 @@
       : null;
     const renderedFrontMesh = frontNeckSkin?.mesh || frontMesh;
     const renderedBackMesh = backNeckSkin?.mesh || backMesh;
-    window.PNGPlaneAvatar.linkPortraitCoverageRoot?.(portrait, [frontNeckSkin?.mesh, backNeckSkin?.mesh]); // Later uploads still use the original texture owner.
+    window.PNGPlaneAvatar.linkPortraitCoverageRoot?.(portrait, [renderedFrontMesh, renderedBackMesh]); // Later uploads still use the original texture owner.
 
     const group = new THREE.Group();
     group.name = 'bandit_avatar_group';

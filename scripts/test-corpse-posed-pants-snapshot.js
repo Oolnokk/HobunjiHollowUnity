@@ -17,10 +17,10 @@ const avatar = fs.readFileSync(path.join(root, 'docs/js/png-plane-avatar.js'), '
 assert(index.indexOf('js/corpse-posed-pants-snapshot.js?v=') >= 0, 'corpse compositor is included in the shipped game');
 assert(index.indexOf('js/corpse-posed-pants-snapshot.js?v=') < index.indexOf('js/bandit-corpse-retirement.js?v='), 'compositor loads before retirement');
 assert(corpse.includes('CorpsePosedPantsSnapshot?.capture?.(canvas, rig)'), 'the real retirement path paints posed pants');
-assert.match(avatar, /pantsSegments: 64\b/, 'living player pants are unchanged');
-assert.match(avatar, /pantsSegments: 32\b/, 'living NPC pants are unchanged');
-assert.match(renderer, /const DEFAULT_SEGMENTS = 64;/, 'renderer full grid is unchanged');
-assert.match(renderer, /const NPC_SEGMENTS = 32;/, 'renderer NPC grid is unchanged');
+assert.match(avatar, /pantsSegments: 24\b/, 'living player uses the approved portrait-relative budget');
+assert.match(avatar, /pantsSegments: 18\b/, 'living NPC uses the approved portrait-relative budget');
+assert.match(renderer, /const DEFAULT_SEGMENTS = 24;/, 'standalone full grid agrees');
+assert.match(renderer, /const NPC_SEGMENTS = 18;/, 'standalone NPC grid agrees');
 
 class Vector3 {
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
@@ -62,7 +62,7 @@ vm.runInNewContext(source, environment, { filename: 'corpse-posed-pants-snapshot
 const painter = environment.window.CorpsePosedPantsSnapshot;
 assert(painter?.capture && painter?.rasterize, 'standalone helper is installed');
 
-const SEGMENTS = 32; // The unmodified NPC pants grid that the corpse-only 14x14 sample reduces.
+const SEGMENTS = 18; // Current NPC pants grid; corpse bake must retain its previous 14x14 quality.
 const clothing = { width: 100, height: 100, id: 'spread-leg-source-png' }; // The same image must be warped instead of drawn flat.
 const overpass = { width: 256, height: 256, id: 'upper-body-mask' }; // Cloth beneath torso/arms/hood stays correctly occluded.
 
@@ -113,9 +113,9 @@ function buildRig(poseScale) {
   const { rig, pants, calls } = buildRig(0.6);
   const result = painter.capture(dest, rig);
   assert.equal(result.ok, true, 'a ready corpse pants rig creates one baked texture');
-  assert.equal(result.segments, 14, '32x32 original grid reduces to 14x14 ONLY for corpse capture');
-  assert.equal(result.originalTriangles, 2048);
-  assert.equal(result.triangles, 392, '19.1% of original cloth triangles are drawn into the corpse canvas');
+  assert.equal(result.segments, 14, '18x18 living grid retains 14x14 corpse bake quality');
+  assert.equal(result.originalTriangles, 648);
+  assert.equal(result.triangles, 392, 'corpse bake retains the original 392 triangle quality floor');
   assert.deepEqual(calls, [false, true], 'CPU pose is sampled then the original per-handle GPU setting restored');
   assert.equal(pants.gpuSkinOption, true);
   const layer = canvases.at(-1);

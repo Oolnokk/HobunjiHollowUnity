@@ -111,6 +111,62 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       const one=parity.rasterResults.find(r=>r.size===200&&r.warp);
       const two=parity.rasterResults.find(r=>r.size===400&&r.warp);
       assert(Math.abs(two.visible/one.visible-4)<.2, 'warped portrait scales with canvas resolution: '+JSON.stringify(parity.rasterResults));
+      // Real stencil pixels: bare body remains physical depth, only actual
+      // overwear masks its own wing, and no bit leaks to subsequent actors.
+      await parityPage.addScriptTag({path:path.join(root,'docs/js/overwear-hand-occlusion.js')});
+      const wingPixels=await parityPage.evaluate(async()=>{
+        const T=window.THREE,A=window.PNGPlaneAvatar;
+        const canvas=()=>Object.assign(document.createElement('canvas'),{width:200,height:200});
+        const front=canvas(),back=canvas(),head=canvas();
+        const paint=(c,rear)=>{const ctx=c.getContext('2d');ctx.fillStyle='#ff0000';ctx.fillRect(0,0,200,200);ctx.fillStyle='#00ff00';ctx.fillRect(rear?100:0,0,100,200);};
+        paint(front,false);paint(back,true);head.getContext('2d').fillRect(70,20,60,50);
+        let maskBakes=0;
+        window.NpcAvatarPreview={async renderProfileToCanvas(c,_profile,opts){
+          if(!opts.onlyOverwear)throw Error('unexpected full portrait bake');
+          c.getContext('2d').fillRect(opts.portraitView==='behind'?100:0,0,100,200);
+          c.hobunjiOverwearOnly=true;maskBakes++;
+        }};
+        A.setPortraitsFlipped(false,{persist:false});
+        const scene=new T.Scene(), camera=new T.OrthographicCamera(-.6,.6,.6,-.6,.1,10);
+        const renderer=new T.WebGLRenderer({stencil:true,antialias:false,preserveDrawingBuffer:true});
+        renderer.setSize(120,120,false);
+        const gl=renderer.getContext();
+        const model=A.buildSinglePlaneAvatarModel(T,front,{backCanvas:back,headCanvas:head,neckRig:true,
+          modelWidth:1,modelHeight:1,portraitPlacementRatioOverride:.5});
+        scene.add(model);
+        if(!model.userData.neckRig.available)throw Error('expected skinned portrait');
+        const wing=new T.Mesh(new T.PlaneGeometry(.9,.9),new T.MeshBasicMaterial({color:0x0000ff,
+          transparent:true,depthWrite:true,depthTest:true,side:T.DoubleSide}));
+        wing.renderOrder=0;scene.add(wing);
+        const other=new T.Mesh(new T.PlaneGeometry(.15,.15),wing.material.clone());
+        other.renderOrder=1;other.position.x=-.25;other.visible=false;scene.add(other);
+        const mask=window.HobunjiOverwearHandOcclusion.create(T,model,null);
+        mask.attach(wing);
+        const outfit={armCosmetic:{id:'overwear',slot:'overwear',layers:[{}]}};
+        if(!await mask.refresh(outfit))throw Error('mask not ready: '+JSON.stringify(mask.debug()));
+        const sample=x=>{const p=new T.Vector3(x,0,0).project(camera),out=new Uint8Array(4);
+          gl.readPixels(Math.floor((p.x*.5+.5)*120),60,1,1,gl.RGBA,gl.UNSIGNED_BYTE,out);return [...out].slice(0,3);};
+        const draw=(z,wingZ)=>{camera.position.set(0,0,z);camera.lookAt(0,0,0);wing.position.z=wingZ;renderer.render(scene,camera);return [sample(-.25),sample(.25)];};
+        const dressedFront=draw(3,.2),dressedBack=draw(-3,-.2),behind=draw(3,-.2);
+        other.visible=true;other.position.z=.3;
+        const unrelated=draw(3,.2);other.visible=false;
+        const dressedDebug=mask.debug();
+        await mask.refresh(null);
+        const bare=draw(3,.2),bareDebug=mask.debug();
+        mask.dispose();renderer.dispose();A.disposeAvatarModel(model);wing.geometry.dispose();wing.material.dispose();other.geometry.dispose();other.material.dispose();
+        return {dressedFront,dressedBack,behind,unrelated,bare,maskBakes,dressedDebug,bareDebug};
+      });
+      const green=[0,255,0],red=[255,0,0],blue=[0,0,255];
+      assert.deepEqual(wingPixels.dressedFront,[green,blue],'front wing is masked only by actual overwear pixels');
+      assert.deepEqual(wingPixels.dressedBack,[green,blue],'rear mask uses the real mirrored rear UV and skin geometry');
+      assert.deepEqual(wingPixels.behind,[green,red],'hand behind the bare body obeys physical depth');
+      assert.deepEqual(wingPixels.unrelated,[blue,blue],'owner stencil releases before unrelated foreground geometry');
+      assert.deepEqual(wingPixels.bare,[blue,blue],'unequipping overwear restores the complete foreground hand');
+      assert.equal(wingPixels.maskBakes,2,'one cached front and rear mask, not a per-frame canvas render');
+      assert.equal(wingPixels.dressedDebug.maskedDraws,4);
+      assert.equal(wingPixels.dressedDebug.stamps,wingPixels.dressedDebug.releases);
+      assert.equal(wingPixels.bareDebug.maskedDraws,4,'bare owner needs no extra submissions');
+      console.log('Owner overwear wing stencil WebGL: PASS '+JSON.stringify(wingPixels));
     } finally { await parityPage.close(); }
 
     const page = await browser.newPage({ viewport: { width: 450, height: 450 } });

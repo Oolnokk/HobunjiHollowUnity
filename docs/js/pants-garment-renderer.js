@@ -51,7 +51,7 @@
   const footStencilKeys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
   const pantsStampKeys = ['colorWrite','depthWrite','depthTest','depthFunc',...footStencilKeys];
   let pendingFootOcclusion = null; // Synchronous direct-draw cleanup, never a scene-wide mask.
-  const unsafeFootMaskRenderers = new WeakSet(); // A failed GPU release must not affect the next owner's feet.
+  const unsafeFootMaskRenderers = global.HobunjiOwnerStencilUnsafeRenderers ||= new WeakSet(); // A failed GPU release must not affect the next owner's feet.
   function pantsVisibleInFootPass(pants, camera) {
     const layers = pants.layers.mask; // World membership survives shell and water-only portrait passes.
     const overlay = 1 << (global.HobunjiRenderLayers?.HELD_OVERLAY ?? 29);
@@ -59,6 +59,7 @@
   }
   function finishFootOcclusion() { pendingFootOcclusion?.(); }
   function beginFootOcclusion(THREE, handle, renderer, scene, camera, foot, drawMaterial) {
+    global.HobunjiOverwearHandOcclusion?.finish?.(); // The two sequential owner-local masks borrow the same bit, never concurrently.
     finishFootOcclusion();
     if (!handle?.ready || handle.disposed || handle.footOcclusionSuspended || !drawMaterial) return false;
     const pants = handle.mesh, source = pants?.material; // Live skinned sprite, including its alpha and overlay mask.

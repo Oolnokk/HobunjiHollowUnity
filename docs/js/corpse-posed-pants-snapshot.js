@@ -4,6 +4,7 @@
 (() => {
   'use strict';
 
+  const MIN_CAPTURE_SEGMENTS = 14; // Preserve the previous NPC corpse bake resolution after the live pants budget reduction.
   const CAPTURE_TRIANGLE_FRACTION = 0.20; // Controls how many posed triangles are sampled into a corpse-only texture.
   const diagnostics = { captured: 0, skipped: 0, triangles: 0, last: null }; // Read by the mobile Pixel Probe and corpse retirement debug.
 
@@ -58,7 +59,7 @@
   // One garment's original grid is already posed at death. Sample a smaller,
   // split-in-two grid so the right leg still paints over the left when crossing.
   function rasterize(ctx, source, points, uv, segments) {
-    const reduced = Math.max(2, Math.min(segments, 2 * Math.floor(segments * Math.sqrt(CAPTURE_TRIANGLE_FRACTION) / 2)));
+    const reduced = Math.max(2, Math.min(segments, Math.max(MIN_CAPTURE_SEGMENTS, 2 * Math.floor(segments * Math.sqrt(CAPTURE_TRIANGLE_FRACTION) / 2))));
     const target = Math.max(2, reduced - (reduced % 2)); // Even width keeps the authored left/right overlap seam intact.
     const stride = segments + 1; // Maps the reduced sample positions to the ORIGINAL skinned garment grid.
     const sampleRow = row => Math.round(row * segments / target);

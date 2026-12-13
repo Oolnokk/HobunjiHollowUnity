@@ -2589,6 +2589,7 @@
     makeSpriteMaterial,
     refreshSinglePlaneAvatarModel,
     linkPortraitCoverageRoot,
+    portraitFaceMeshes: root => portraitCoverageRoots.get(root) || (root?.userData?.neckRig?.skinnedPlane ? [root.userData.neckRig.skinnedPlane] : (root?.userData?.portraitAssembly?.children || []).filter(mesh => mesh.isMesh)), // Exact live faces, including extracted hostile meshes.
     buildAnimalPlaneAvatarModel,
     animalSourceTextureSnapshot: () => {
       let avatars = 0; // Counts live references without retaining an avatar registry.

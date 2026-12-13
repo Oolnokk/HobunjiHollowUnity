@@ -544,6 +544,7 @@
       walker.profile = profile;
       if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(walker.avatarGroup, walker.avatarFrontCanvas, { backCanvas: walker.avatarBackCanvas }))
         throw new Error('NPC portrait texture upload failed.');
+      walker.avatarGroup?.userData?.proceduralHandRig?.refreshOverwearMask?.(profile); // Only after the winning wardrobe generation commits.
       const pantsRenderer = window.PantsGarmentRenderer; // Resolve after the same generation guard as the portrait, never from stale wardrobe records.
       if (walker.legs && pantsRenderer?.syncPresentation) {
         const presentation = pantsRenderer.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender,
