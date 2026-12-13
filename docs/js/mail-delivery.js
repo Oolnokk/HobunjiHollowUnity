@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const global = window; // Runtime dependencies and existing UI/asset owners.
+  const series = new Map(); // Repeatable authored letter templates; instance ownership remains in KeyItemSystem.
   const letters = new Map(); // Authored immutable letters, registered by their producing content module on every boot.
   const paperPath = 'assets/objectsprites/scroll.png'; // Same paper used by mastery scrolls.
   const paperColor = 0xE7D5AF, bindingMode = 'layered-scroll:795033'; // Existing paper color with a plain brown binding.
@@ -36,7 +37,7 @@
   }
   function register(letter) {
     if (!letter || typeof letter.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(letter.id)
-      || ![letter.title, letter.from, letter.body].every(value => typeof value === 'string' && value.trim())) return false;
+      || ![letter.title, letter.from].every(value => typeof value === 'string' && value.trim()) || typeof letter.body !== 'string') return false;
     if (letters.has(letter.id)) return false;
     const copy = Object.freeze({ id: letter.id, title: letter.title, from: letter.from, body: letter.body }); // Content is authored, not read from untrusted markup.
     letters.set(copy.id, copy);
@@ -48,6 +49,35 @@
     ]);
     refreshQueue();
     return true;
+  }
+  function restoreSeries() {
+    const owned = global.__hobunjiPlayerProfile?.gearInventory?.keyItems; // Character mail travels across worlds.
+    if (!Array.isArray(owned)) return;
+    for (const key of owned) {
+      const match = typeof key === 'string' && key.match(/^mail(?:-pending)?:([a-zA-Z0-9_-]{1,100})$/);
+      if (!match || letters.has(match[1])) continue;
+      for (const [prefix, template] of series) {
+        if (match[1].startsWith(prefix + '-') && match[1].length > prefix.length + 1) {
+          register({ ...template, id: match[1] });
+          break;
+        }
+      }
+    }
+  }
+  function registerSeries(template) {
+    if (!template || typeof template.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(template.id)
+      || ![template.title, template.from].every(value => typeof value === 'string' && value.trim()) || typeof template.body !== 'string') return false;
+    if (series.has(template.id)) return false;
+    series.set(template.id, Object.freeze({ ...template }));
+    restoreSeries();
+    return true;
+  }
+  function sendSeries(prefix, instance) {
+    const template = series.get(prefix); // Template text is authored once, not stored in player saves.
+    if (!template || typeof instance !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(instance)) return { ok: false, message: 'Unknown or invalid letter instance.' };
+    const id = prefix + '-' + instance;
+    if (!letters.has(id) && !register({ ...template, id })) return { ok: false, message: 'Invalid letter instance.' };
+    return send(id);
   }
   function refreshQueue() {
     const keys = keyItems(); // Queue derives from canonical persisted keys, never a competing save blob.
@@ -179,6 +209,7 @@
   }
   function init(value) {
     deps = value;
+    restoreSeries();
     refreshQueue();
     global.RuntimeFrameScheduler.register('pingdort-mail', tick, { phase: 'pre-render', when: () => !!active || queue.length > 0 });
     const sendButton = document.getElementById('devMailBtn');
@@ -206,9 +237,9 @@
       catch (_) { global.__farmLog?.('[mail] ' + report, 'items'); deps.showToast('Mail diagnostics written to debug log.', true); }
     };
   }
-  global.MailDelivery = Object.freeze({ register, send, open, received, snapshot, init });
+  global.MailDelivery = Object.freeze({ register, registerSeries, sendSeries, send, open, received, snapshot, init });
   register(devLetter); // The only built-in message is explicitly a developer test; story authors register their own content.
-  document.addEventListener('hobunjiPlayerReady', () => { cancel(); loading = null; retryAt = 0; refreshQueue(); });
+  document.addEventListener('hobunjiPlayerReady', () => { cancel(); loading = null; retryAt = 0; restoreSeries(); refreshQueue(); });
   const style = document.createElement('style'); // CSS derives every ancestor pulse from body.mail-unread-present, which KeyItems.renderPackKeys sets from the actual unread key chips (no polling, no :has()).
   style.textContent = `
     @keyframes mail-unread-pulse { 0%,100% { box-shadow: inset 0 0 0 1px #f5d58b66; } 50% { box-shadow: inset 0 0 0 2px #ffe3a1, 0 0 8px #eac36aaa; } }
