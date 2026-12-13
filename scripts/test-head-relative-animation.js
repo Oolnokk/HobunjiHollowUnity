@@ -569,6 +569,33 @@ console.log('head-relative animation anchors and reused samples PASS');
    const original=worldHolder();assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,pose),false,'missing shoulders safely skip correction');
    assert(worldHolder().sub(original).length()<1e-9,'missing shoulders leave the authored pose untouched');
    avatar.userData.proceduralHandRig=rig;
+   // Production surface-attachment contract: the neutral projected fraction
+   // is chosen once, the live skinned point moves with deformation. Start at
+   // a far head turn to ensure calibration does not depend on the first pose.
+   reset();attach.invalidateShoulderRest(holder);
+   const neutralEndsForPin=neutralEnds(),fixedFraction=.37;
+   const neutralShoulder=neutralEndsForPin[0].clone().multiplyScalar(1-fixedFraction).add(neutralEndsForPin[1].clone().multiplyScalar(fixedFraction));
+   const liveShoulder=neutralShoulder.clone(); // Changed each frame to simulate skinning of the same source coordinate.
+   rig.shoulderRestWorldPoints=(fraction,neutral,live,pixel)=>{
+     near(fraction,.70,'authored shoulder percent is forwarded');
+     neutral.copy(neutralShoulder);live.copy(liveShoulder);
+     pixel.x=72;pixel.y=108;return true;
+   };
+   let fixedMaterial=null;
+   for(const turn of [93,60,0,-45,-90,90,0]){
+     reset();neck.rotation.y=rad(turn);neck.quaternion.copy(q(-turn/3,turn));
+     liveShoulder.copy(neutralShoulder).add(new V3(Math.sin(rad(turn))*.19,Math.cos(rad(turn))*.06,turn*.001));
+     if(fixedMaterial)holder.position.add(new V3(.08,.04,-.03)); // Live posture must not reselect the authored point.
+     assert(attach.applyShoulderRest(T,holder,mesh,avatar,body,pose),'surface attachment applies even at clear angles');
+     const pin=attach.shoulderRestAttachmentFor(holder);
+     assert(pin,'independent material and shoulder coordinates are exposed');
+     near(pin.fraction,fixedFraction,'haft fraction remains the neutral projection');
+     if(!fixedMaterial)fixedMaterial=pin.point.clone();
+     assert(pin.point.distanceToSquared(fixedMaterial)<1e-12,'same material point for every deformation');
+     const actual=root.localToWorld(pin.point.clone().multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position));
+     assert(actual.distanceToSquared(liveShoulder)<1e-12,'material point stays on the moving skinned shoulder');
+   }
    assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false}),false,'toggle off bypasses correction');
+   assert.equal(attach.shoulderRestAttachmentFor(holder),null,'disabled attachment does not expose stale preview markers');
  }
  console.log('shoulder-rested anatomical pivot, character yaw and pitch PASS');
