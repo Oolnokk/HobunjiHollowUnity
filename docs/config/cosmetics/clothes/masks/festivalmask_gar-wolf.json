@@ -11,8 +11,8 @@
   },
   "palette": {
     "layers": {
-      "base": "A",
-      "trim": "B",
+      "base": "B",
+      "trim": "A",
       "accent": "C",
       "fixed": "NONE"
     }
