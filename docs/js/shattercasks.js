@@ -2434,7 +2434,11 @@
         ?Math.max(0,Number(options.footingDamage)*(1-dist/radius))
         :Math.max(8,24*(1-dist/radius)); // Preserve Shattercask's original minimum Footing loss unless a new blast explicitly overrides it.
       const footingScale=Math.max(0,Number(options.footingDamageScale)||1); // Flaskmaster boosts combat Footing impacts, never terrain destruction.
-      window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale,reason);
+      const footingLost=window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale,reason); // Actual extra blast Footing loss after mitigation.
+      if(options.flaskBlast&&footingLost>0){
+        const popup=window.WorldPopupText; // Reuse local combat ownership and target anchor; direct Health and attack afflictions already report themselves.
+        if(popup?.isLocalCombatSource?.(opts.attacker))popup.showCombatEffect?.(actor,'footing',footingLost,true,'flask');
+      }
     }
     return affected;
   }

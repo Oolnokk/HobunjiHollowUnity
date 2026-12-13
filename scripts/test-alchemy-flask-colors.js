@@ -199,3 +199,26 @@ for (const [index, targetHue, sourceValue] of [[0, primaryHue, sourceValues[0]],
 assert.deepEqual(Array.from(pixels.slice(16, 20)), [0x44, 0x4B, 0x6F, 203], 'non-keyed bottle detail remains untouched');
 
 console.log('ok: 49 standard recipes, stack majorities, world save/loading, storage/shipping provenance, old saves, flask pigments, keyed pixels');
+
+// Flask numbers describe accepted buildup, not recipe potency or subsequent ticks.
+{
+  const owner = {}, enemy = {}, victim = {}; // Distinct thrower/target identities for ownership filtering.
+  const popups = []; // Records combat presentation requests only.
+  let accepted = 7.5; // Simulated post-resistance/cap delta from either resource path.
+  window.ResourceSystem = { addAttackAffliction: () => accepted, addAffliction: () => accepted };
+  window.WorldPopupText = { isLocalCombatSource: actor => actor === owner, showCombatEffect: (...args) => popups.push(args) };
+  for (const recipe of Object.values(A.RECIPE_DEFS).filter(r => r.useMode === 'throw' && r.application !== 'blast')) {
+    popups.length = 0;
+    A.applyRecipeToEntity(recipe.id, 1, victim, { splash: true, responsibleActor: owner, killCreditAttacker: owner });
+    assert.deepEqual(popups, [[victim, recipe.application === 'groundFire' ? 'burningHealth' : recipe.afflictionId, accepted, true, 'flask']]);
+  }
+  popups.length = 0;
+  A.applyRecipeToEntity('venomFlask', 1, victim, { splash: true, responsibleActor: enemy, skipEmpower: true });
+  A.applyRecipeToEntity('venomFlask', 1, victim, { responsibleActor: owner, killCreditAttacker: owner });
+  assert.equal(popups.length, 0, 'NPC throws and non-splash applications do not publish outgoing combat text');
+  accepted = 0;
+  A.applyRecipeToEntity('venomFlask', 1, victim, { splash: true, responsibleActor: owner, killCreditAttacker: owner });
+  assert.equal(popups.length, 0, 'capped or resisted buildup produces no number');
+  delete window.ResourceSystem;
+  delete window.WorldPopupText;
+}
