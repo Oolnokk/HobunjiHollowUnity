@@ -23,6 +23,8 @@
   const traps = []; // FIFO of at most three live, area-local deployables.
   let trapOwner = null, trapCharges = TRAP.maxCharges, trapRecharge = 0; // Character-owned transient charge pool; recharge is elapsed simulation time.
   let combatButton = null, combatIcon = null, combatFraction = null, combatLevel = null, renderedLevel = -1; // Cached arch nodes; no per-frame DOM lookups or redundant style writes.
+  const trapVisualPool = []; // Reuse up to three detached authored groups; avoids repeated mesh/material construction.
+  let renderedHudKey = null; // Scalar display identity: unchanged simulation ticks do no DOM work.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
   function init(injected) { deps = injected; window.AuthoredFurniture?.load?.('beastTrap'); } // Warm the authored furniture cache before the first deployment.
   function shapes(key, definition) {
@@ -41,11 +43,12 @@
   }
   function eligibility(id,key=deps?.currentWeaponKey?.()) {
     if(!TACTICS[id]||!key)return false;
+    if(id==='beastTrap')return true;
     const t=traits(key,deps?.getWeaponDefinition?.(key));
     return id==='vault'?t.pole:id==='hook'?t.hooked:id==='quickThrow'?t.throwable:true;
   }
-  function quickThrowOffhandMissing(key=deps?.currentWeaponKey?.()) {
-    return quickThrow?.phase==='away' && quickThrow.actor===deps?.getPlayer?.() && quickThrow.key===key;
+  function quickThrowOffhandMissing(key) {
+    return quickThrow?.phase==='away' && quickThrow.actor===deps?.getPlayer?.() && quickThrow.key===(key??deps?.currentWeaponKey?.());
   }
   function meleeDamageMultiplier(actor) {
     return quickThrow?.phase==='away' && quickThrow.actor===actor && actor ? .5 : 1;
@@ -194,8 +197,11 @@
     const trap=traps[index];
     if(!trap)return;
     traps.splice(index,1);
-    trap.visual?.parent?.remove?.(trap.visual);
-    trap.visual?.traverse?.(node=>{
+    const visual=trap.visual;
+    if(!visual)return;
+    visual.parent?.remove?.(visual);
+    if(trapVisualPool.length<TRAP.maxActive){trapVisualPool.push(visual);return;}
+    visual.traverse?.(node=>{
       node.geometry?.dispose?.();
       if(Array.isArray(node.material))node.material.forEach(material=>material.dispose?.());
       else node.material?.dispose?.();
@@ -218,6 +224,16 @@
   }
   function refreshCombatArch(){
     if(typeof document==='undefined')return;
+    const mode=deps?.getCombatInputMode?.();
+    const id=mode==='weapon'?selected():null;
+    const definition=TACTICS[id];
+    const icon=mode==='ranged'?(deps.getRangedFlaskIcon?.()||'🧪'):definition?.icon||'⚔️';
+    const flask=window.AlchemyFlasks;
+    const legacyStatus=mode==='ranged'&&!flask?.chargeDisplayCode?flask?.chargeStatus?.():null;
+    const code=mode==='ranged'?(flask?.chargeDisplayCode?.()??(legacyStatus?legacyStatus.charges*101+Math.min(99,Math.floor(100*legacyStatus.rechargeProgress)): -1)):
+      id==='beastTrap'?trapCharges*101+Math.min(99,Math.floor(100*trapRecharge/TRAP.rechargeS)):-1;
+    // No strings, status objects, or DOM reads on unchanged normal frames.
+    if(combatButton&&renderedHudKey&&renderedHudKey.mode===mode&&renderedHudKey.id===id&&renderedHudKey.icon===icon&&renderedHudKey.code===code)return;
     if(!combatButton?.isConnected){
       combatButton=document.getElementById('btnCombatInput');
       combatIcon=combatButton?.querySelector('.combat-tactic-icon');
@@ -226,22 +242,19 @@
       renderedLevel=-1;
     }
     if(!combatIcon||!combatFraction||!combatLevel)return;
-    const mode=deps?.getCombatInputMode?.(); // Same held equipment context as Q/RB routing.
-    const id=mode==='weapon'?selected():null;
-    const definition=TACTICS[id];
-    const icon=mode==='ranged'?(deps.getRangedFlaskIcon?.()||'🧪'):definition?.icon||'⚔️';
-    const flaskStatus=mode==='ranged'?window.AlchemyFlasks?.chargeStatus?.():null;
-    const status=flaskStatus||(id==='beastTrap'?trapChargeStatus():null);
-    const showCharges=!!status;
-    const fraction=status?status.charges+'/'+status.maxCharges:'';
+    renderedHudKey={mode,id,icon,code};
+    const showCharges=code>=0;
+    const charges=showCharges?Math.floor(code/101):0;
+    const maxCharges=mode==='ranged'?(legacyStatus?.maxCharges??6):TRAP.maxCharges;
+    const fraction=showCharges?charges+'/'+maxCharges:'';
     const label=mode==='ranged'?'Ranged flask'+(showCharges?' · '+fraction+' charges':''):definition?definition.label+(showCharges?' · '+fraction+' charges':''):'Battle tactic or ranged flask';
     if(combatIcon.textContent!==icon)combatIcon.textContent=icon;
     if(combatFraction.textContent!==fraction)combatFraction.textContent=fraction;
     if(combatFraction.hidden===showCharges)combatFraction.hidden=!showCharges;
-    const charging=showCharges&&status.charges<status.maxCharges;
+    const charging=showCharges&&charges<maxCharges;
     if(combatLevel.hidden===charging)combatLevel.hidden=!charging;
     if(charging){
-      const level=Math.min(99,Math.floor(100*status.rechargeProgress)); // Quantized cosmetic water level; at most 100 style writes per recharge.
+      const level=code%101; // Quantized cosmetic water level; at most 100 style writes per recharge.
       if(renderedLevel!==level){combatLevel.style.setProperty('--trap-recharge',level+'%');renderedLevel=level;}
     }else renderedLevel=-1;
     if(combatButton.getAttribute('aria-label')!==label)combatButton.setAttribute('aria-label',label);
@@ -388,7 +401,9 @@
   function makeTrapVisual(x,y,z){
     const scene=deps.getActiveScene?.(),asset=window.AuthoredFurniture?.peek?.('beastTrap');
     if(!scene||!asset||!window.AuthoredFurniture?.buildGroup||!window.FurniturePuzzleRuntime?.applyMechanism)return null;
-    const group=window.AuthoredFurniture.buildGroup(asset,0xCD7F32);
+    const group=trapVisualPool.pop()||window.AuthoredFurniture.buildGroup(asset,0xCD7F32);
+    // Reset a recycled group's root before recording its new placement transform.
+    group.quaternion.identity?.();group.scale.set?.(1,1,1);
     group.position.set(x,y,z);scene.add(group);
     // Use the existing authored OFF/ON transform player without registering a transient combat
     // deployable as a map puzzle or subscribing it to unrelated puzzle channels.
@@ -416,23 +431,26 @@
     const area=deps.getCurrentArea(); // Retire stale area visuals before counting the new deployment.
     for(let i=traps.length-1;i>=0;i--)if(traps[i].area!==area)disposeTrap(i);
     if(traps.length>=TRAP.maxActive)disposeTrap(0);
-    traps.push({area,x,y,ground,remaining:TRAP.armedS,target:null,visual,visualProgress:0});
+    traps.push({area,x,y,ground,left:Math.floor(x/tile)*tile,top:Math.floor(y/tile)*tile,remaining:TRAP.armedS,target:null,visual,visualProgress:0});
     if(trapCharges===TRAP.maxCharges)trapRecharge=0;
     trapCharges--;
     lastEvent={kind:'trap-deployed',x,y};refreshCombatArch();return true;
   }
-  function tick(dt,area) {
-    tickQuickThrow(dt);
+  function tick(dt,area,attackDt=dt) {
+    tickQuickThrow(quickThrow?.phase==='windup'?attackDt:dt);
     tickHook(dt,area);
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
     tickTraps(dt,area);
   }
+  function trapEligible(c){
+    return !!c&&grounded(c)&&!c._festivalDuel&&!c.combatTutorialTarget&&!c.prone&&!c.dodging&&!c._enemyDodge&&!hookOwnsMovement(c);
+  }
   function trapOwnsMovement(c,area){
     if(!traps.length||!c)return false;
     const owned=trappedBy(c); // An already held actor cannot trigger another overlapping trap.
     if(owned)return owned.area===area&&c.health>0;
-    if(!grounded(c)||c.prone||c.dodging||c._enemyDodge||hookOwnsMovement(c))return false;
+    if(!trapEligible(c))return false;
     const special=c._animalAttack; // Committed lunges use swept interception to retain the untraveled budget.
     if(c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge')return false;
     const radius=TRAP.radiusTiles*(deps.TILE||64),radiusSq=radius*radius;
@@ -455,7 +473,7 @@
   }
   // Segment versus the trap's whole tile, not the tiny standing contact radius.
   function tileEntry(x,y,dx,dy,trap,tile){
-    const left=Math.floor(trap.x/tile)*tile,top=Math.floor(trap.y/tile)*tile;
+    const left=trap.left,top=trap.top;
     let enter=0,exit=1; // Parametric segment interval, clipped against both tile axes.
     for(let axis=0;axis<2;axis++){
       const origin=axis?y:x,delta=axis?dy:dx,min=axis?top:left,max=min+tile;
@@ -467,9 +485,9 @@
     return enter;
   }
   function interceptLunge(c,endX,endY,remainingPx,stepBudgetPx){
-    if(!traps.length||!c||c.areaId!==deps.getCurrentArea()||!grounded(c)||c._festivalDuel||c.combatTutorialTarget||c.prone||c.dodging||c._enemyDodge||hookOwnsMovement(c)||trappedBy(c))return null;
+    if(!traps.length||!c||c.areaId!==deps.getCurrentArea()||!trapEligible(c)||trappedBy(c))return null;
     const x=c.x,y=c.y,dx=endX-x,dy=endY-y,tile=deps.TILE||64;
-    if(![x,y,dx,dy,remainingPx,stepBudgetPx].every(Number.isFinite)||remainingPx<=0||stepBudgetPx<=0||(!dx&&!dy))return null;
+    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(dx)||!Number.isFinite(dy)||!Number.isFinite(remainingPx)||!Number.isFinite(stepBudgetPx)||remainingPx<=0||stepBudgetPx<=0||(!dx&&!dy))return null;
     let chosen=null,entry=Infinity; // Earliest eligible tile along accepted terrain movement.
     for(const trap of traps){
       if(trap.target||trap.area!==c.areaId)continue;

@@ -25,17 +25,23 @@
       rechargeSeconds:flaskCharges === FLASK_CHARGES.max ? 0 : Math.max(0,FLASK_CHARGES.rechargeS-flaskRecharge),
       rechargeProgress:flaskCharges === FLASK_CHARGES.max ? 1 : flaskRecharge/FLASK_CHARGES.rechargeS};
   }
+  function chargeDisplayCode() {
+    return flaskCharges*101+Math.min(99,Math.floor(100*flaskRecharge/FLASK_CHARGES.rechargeS));
+  }
   function publishChargeUI() {
     const charging = flaskCharges < FLASK_CHARGES.max;
     const level = charging ? Math.min(99,Math.floor(100*flaskRecharge/FLASK_CHARGES.rechargeS)) : 0;
     if (renderedCharge === flaskCharges && renderedLevel === level) return;
-    const style = typeof document !== 'undefined' ? document.documentElement?.style : null;
-    if (!style?.setProperty) return;
-    // Each new tile inherits the current progress; no DOM traversal or redraw loop.
-    if (renderedLevel !== level) style.setProperty('--flask-charge-level',level+'%');
-    if (renderedCharge !== flaskCharges) {
-      style.setProperty('--flask-charge-visible',charging ? '1' : '0');
-      style.setProperty('--flask-charge-fraction','"'+flaskCharges+'/'+FLASK_CHARGES.max+'"');
+    const styles=deps?.getFlaskChargeStyles?.() || (typeof document!=='undefined'?[document.documentElement?.style]:[]);
+    if (!styles.length) return;
+    // Scope inherited variables to the actual inventory/arc roots in the game.
+    for(const style of styles){
+      if(!style?.setProperty)continue;
+      if (renderedLevel !== level) style.setProperty('--flask-charge-level',level+'%');
+      if (renderedCharge !== flaskCharges) {
+        style.setProperty('--flask-charge-visible',charging ? '1' : '0');
+        style.setProperty('--flask-charge-fraction','"'+flaskCharges+'/'+FLASK_CHARGES.max+'"');
+      }
     }
     renderedCharge = flaskCharges; renderedLevel = level;
   }
@@ -114,24 +120,27 @@
         || !(deps?.inventory?.[itemKey] > 0)) return false;
     const priorSlot = deps.equipQuickFlask?.(itemKey); // Game's own inventory and equipment transition.
     if (!priorSlot) return false;
-    quickFlask = { itemKey, priorSlot, area: deps.getCurrentArea?.(), selectedAt: Date.now(), onFinish };
+    quickFlask = { itemKey, priorSlot, area: deps.getCurrentArea?.(), selection:deps.getEquipmentSelectionToken?.(), selectedAt: Date.now(), onFinish };
     return true;
   }
 
+  function ownsQuickSelection() {
+    return !!quickFlask && (typeof deps.getEquipmentSelectionToken!=='function'||quickFlask.selection===deps.getEquipmentSelectionToken());
+  }
   function quickFlaskCurrent() {
-    return !!quickFlask && deps.getSelectedItemKey?.() === quickFlask.itemKey;
+    return ownsQuickSelection() && deps.getSelectedItemKey?.() === quickFlask.itemKey;
   }
 
   function quickFlaskInterrupted() {
     return !!quickFlask && (quickFlask.area !== deps.getCurrentArea?.()
-      || deps.canContinueQuickFlask?.() === false
+      || !ownsQuickSelection() || deps.canContinueQuickFlask?.() === false
       || (aimState?.phase !== 'recovering' && (!quickFlaskCurrent() || !(deps.inventory?.[quickFlask.itemKey] > 0))));
   }
 
   function finishQuickFlask(reason, released = false) {
     const session = quickFlask; // Capture before restoring equipment; callbacks cannot replay this session.
     if (!session) return false;
-    const ownsSelection = released || quickFlaskCurrent();
+    const ownsSelection = ownsQuickSelection() && (released || quickFlaskCurrent());
     quickFlask = null;
     const restored = ownsSelection && deps.restoreQuickFlask?.(session.priorSlot) === true;
     session.onFinish?.({ reason, ok: released, restored, priorSlot: session.priorSlot });
@@ -252,12 +261,11 @@
     lastRangedThrow = record;
     // Draw the real inventory bottle and reuse the authored held-item throw pose.
     // The quick-flask owner restores the original combat slot on launch or cancellation.
-    if (!beginAim()) { cancelQuickFlask('ranged-flask-draw-failed'); return false; }
+    if (!beginAim(true)) { cancelQuickFlask('ranged-flask-draw-failed'); return false; }
     const angle = deps.getAimAngle?.() ?? (Number(player.angle) || 0);
     const tile = deps.TILE || 64;
-    const rayTarget = interactionRayGroundTarget(true);
-    setCoveredAimTarget(rayTarget?.x ?? player.x+Math.cos(angle)*MAX_THROW_RADIUS_TILES*tile,
-      rayTarget?.y ?? player.y+Math.sin(angle)*MAX_THROW_RADIUS_TILES*tile,rayTarget?.height,true);
+    aimState.requestedX=player.x+Math.cos(angle)*MAX_THROW_RADIUS_TILES*tile;
+    aimState.requestedY=player.y+Math.sin(angle)*MAX_THROW_RADIUS_TILES*tile;
     if (!confirmThrow()) { cancelQuickFlask('ranged-flask-release-failed'); return false; }
     lastRangedThrow = {...record,phase:'windup'};
     return true;
@@ -413,6 +421,7 @@
   }
 
   function syncTargetRing() {
+    if(!aimState||aimState.phase==='recovering'){if(targetRing)targetRing.visible=false;return;}
     const ring = makeTargetRing(); // Lazily created aim presentation.
     if (!ring) return;
     const scene = deps.getActiveScene?.(); // Current zone/farm/building scene.
@@ -444,7 +453,7 @@
     }
   }
 
-  function beginAim() {
+  function beginAim(immediate = false) {
     syncChargeOwner();
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     const held = heldPayload(); // Flask selected through the ordinary item flow.
@@ -454,10 +463,10 @@
     const distance = 3 * (deps.TILE || 64); // Readable initial aim distance.
     aimState = { ...held, area: deps.getCurrentArea?.(), targetX: player.x + Math.cos(direction) * distance, targetY: player.y + Math.sin(direction) * distance, phase: 'aim', releaseT: 0 };
     if (deps.startThrowWindup?.(held.itemKey) === false) { cancelAim('flask-pose-unavailable'); return false; } // Prepare the actual neutral bottle before sampling its release socket.
-    setCoveredAimTarget(aimState.targetX, aimState.targetY);
-    syncShoulderRayTarget();
+    aimState.selection=deps.getEquipmentSelectionToken?.(); // Stable ownership even when the final stack disappears.
+    if(!immediate&&!syncShoulderRayTarget())setCoveredAimTarget(aimState.targetX, aimState.targetY);
     emitSfx('aimStart', { itemKey: held.itemKey, recipeId: held.definition.id });
-    syncTargetRing();
+    if(!immediate)syncTargetRing();
     deps.refreshActionBar?.();
     document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-aim-start', itemKey: held.itemKey } }));
     return true;
@@ -776,20 +785,20 @@
     if(progress>=1&&state.phase==='recovering'){aimState=null;deps.cancelThrowWindup?.();finishQuickFlask('flask-release',true);deps.refreshActionBar?.();}
   }
 
-  function update(dt) {
+  function update(dt, attackDt=dt) {
     if (!Number.isFinite(dt) || dt < 0) return;
     tickCharges(dt);
     window.PersistentGroundFire?.update?.(dt); // Fire patches continue ticking with no flask in flight.
     if (quickFlaskInterrupted()) cancelQuickFlask('interrupted'); // Also handles a readied but not yet aimed flask.
-    if (aimState && (aimState.area !== deps.getCurrentArea?.() || deps.canContinueFlaskThrow?.()===false || (aimState.phase!=='recovering'&&heldPayload()?.itemKey !== aimState.itemKey))) cancelAim(); // Selection/map changes cannot launch a stale flask.
-    if(aimState?.tap)advanceTap(dt);
+    if (aimState && (aimState.area !== deps.getCurrentArea?.() || (typeof deps.getEquipmentSelectionToken==='function'&&aimState.selection!==deps.getEquipmentSelectionToken()) || deps.canContinueFlaskThrow?.()===false || (aimState.phase!=='recovering'&&heldPayload()?.itemKey !== aimState.itemKey))) cancelAim(); // Selection/map changes cannot launch a stale flask.
+    const poseDt=Number.isFinite(attackDt)?Math.max(0,attackDt):0;
+    if(aimState?.tap)advanceTap(poseDt);
     else if (aimState?.phase === 'releasing') {
-      aimState.releaseT -= Math.max(0, dt); // Windup→strike release countdown.
+      aimState.releaseT -= poseDt; // Windup→strike release countdown.
       if (aimState.releaseT <= 0) releaseProjectile();
     }
     if (!aimState && !projectiles.length && !projectileTrails.length && !impactEffects.length) return; // Idle combat pays no flask presentation cost.
-    syncShoulderRayTarget();
-    syncTargetRing();
+    if(aimState){syncShoulderRayTarget();syncTargetRing();}
     for (let index = projectiles.length - 1; index >= 0; index--) {
       const projectile = projectiles[index]; // Active deterministic flight.
       if (deps.getCurrentArea?.() !== projectile.area) { disposeProjectile(projectile); projectiles.splice(index, 1); continue; } // Never render an old-area splash in the new scene.
@@ -858,13 +867,13 @@
     return [{ icon: '🎯', label: flaskCharges > 0 ? 'Throw' : 'Flask recharging', action: 'alchemy_flask_primary', style: 'primary', allowed: flaskCharges > 0 }];
   }
 
-  function primaryAction() { return aimState ? confirmThrow() : beginAim() && confirmThrow(); }
+  function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
   function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Automated neutral/windup/strike/recovery; exact 3D reticle surface, spherical splash, and shared six-charge pool.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both
