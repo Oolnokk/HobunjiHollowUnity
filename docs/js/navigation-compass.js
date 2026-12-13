@@ -147,15 +147,26 @@
   function dedupeTargets(targets) {
     let comparisons=0; // Exact distance checks rather than bucket probes.
     const linear=()=>{
-      const result=targets.filter((target,index,all)=>!all.some((other,otherIndex)=>{
-        if(!(otherIndex<index&&other.priority<target.priority))return false;
-        comparisons++;
-        return Math.hypot(other.col-target.col,other.row-target.row)<DEDUPE_DISTANCE;
-      }));
+      const result=[];
+      for(let i=0;i<targets.length;i++){
+        const target=targets[i];let suppressed=false;
+        // Only the original prefix can suppress a marker; never scan its suffix.
+        for(let j=0;j<i;j++){
+          const other=targets[j];if(!(other.priority<target.priority))continue;
+          comparisons++;
+          if(Math.hypot(other.col-target.col,other.row-target.row)<DEDUPE_DISTANCE){suppressed=true;break;}
+        }
+        if(!suppressed)result.push(target);
+      }
       lastDedupe={targets:targets.length,comparisons,strategy:'linear'};
       return result;
     };
-    if(targets.length<16)return linear(); // Avoid grid allocations for ordinary sparse displays.
+    if(targets.length<32)return linear(); // Avoid grid allocations below the measured sparse crossover.
+    const firstPriority=targets[0].priority; // Identical priority cannot suppress any other marker.
+    if(targets.every(target=>target.priority===firstPriority)){
+      lastDedupe={targets:targets.length,comparisons:0,strategy:'same-priority'};
+      return targets.slice();
+    }
     const columns=new Map(); // One-tile cells: pairs less than .75 apart occupy neighboring cells.
     const kept=[]; // Preserve original source/insertion order.
     for(const target of targets){

@@ -100,11 +100,16 @@ const originalDedupe=targets=>targets.filter((target,i,all)=>!all.some((other,j)
 const parity=targets=>assert.deepEqual(Array.from(test.dedupeTargets(targets),a=>a.id),Array.from(originalDedupe(targets),a=>a.id));
 const chain=[{id:'a',col:0,row:0,priority:0},{id:'b',col:.6,row:0,priority:1},{id:'c',col:1.2,row:0,priority:2},{id:'edge',col:.75,row:0,priority:1}];
 parity(chain);
-parity([...chain,...Array.from({length:20},(_,i)=>({id:'far'+i,col:i+20,row:-10,priority:2}))]);
+parity([...chain,...Array.from({length:40},(_,i)=>({id:'far'+i,col:i+20,row:-10,priority:2}))]);
 for(let trial=0;trial<200;trial++){
  const targets=Array.from({length:16+trial%160},(_,i)=>({id:i,col:((i*37+trial*13)%173)/10-8.6,row:((i*97+trial*11)%151)/10-7.5,priority:(i*7+trial)%5-1}));
  parity(targets);
 }
+const samePriority=Array.from({length:80},(_,i)=>({id:i,col:i%5,row:0,priority:2}));
+parity(samePriority);
+assert.equal(context.NavigationCompass.getDebug().dedupe.strategy,'same-priority');
+const dense=Array.from({length:100},(_,i)=>({id:i,col:i%5*.1,row:i%7*.1,priority:i%4}));
+parity(dense);
 const sparse=Array.from({length:500},(_,i)=>({id:i,col:i*2,row:-i*3,priority:i%4}));
 parity(sparse);
 assert.equal(context.NavigationCompass.getDebug().dedupe.strategy,'grid');
