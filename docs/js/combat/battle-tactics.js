@@ -36,6 +36,7 @@
   function assign(id) {
     const gear=deps?.getGearInventory?.();
     if(!gear || (id!==null && !TACTICS[id]?.implemented))return false;
+    if(id!=='hook'&&hook)releaseHook('tactic-changed');
     gear.battleTactic=id; deps.saveGearInventory?.(); return true;
   }
   function renderControls(parent) {
@@ -139,9 +140,9 @@
   const HOOK_LUNGE_S = .24; // Uses the existing combat lunge solver, not a teleport.
   const HOOK_REACH_TILES = .9; // Contact allowance after the one-tile lunge; no distant capture.
   function weakHookTarget(c) {
-    if (!c || !grounded(c) || c._deathTransitionStarted || c.combatTutorialTarget || c._attachment || c._inCutscene
+    if (!c || !grounded(c) || trap?.target===c || c._deathTransitionStarted || c.combatTutorialTarget || c._attachment || c._inCutscene || c._festivalDuel
         || c.dodging || c._enemyDodge || c.isDenMother || c.veteran || c.isHarlyaoLich
-        || c.isGhoulShadowknight || c.mineWyrmWitchType || c.maskboundTroop) return false;
+        || c.isGhoulShadowknight || c.mineWyrmWitchType || c.maskboundTroop || c.enemyClass==='harlyao-lich' || c.lichType) return false;
     if (c.isBandit) {
       const species = String(c.avatarRef?.speciesId || c.speciesId || '').toLowerCase();
       if (c.isMinion || c.ruinSkeletonTheme) return true;
@@ -152,7 +153,7 @@
     const size = deps?.creatureSize?.(c);
     return size === 'small' || size === 'medium';
   }
-  function hookOwnsMovement(c) { return !!hook && hook.target === c; }
+  function hookOwnsMovement(c) { return !!c && hook?.target === c; }
   function releaseHook(reason = 'released', target = null) {
     const session = hook;
     if (!session || (target && session.target !== target)) return false;
@@ -194,7 +195,7 @@
   }
   function hookStrikeStarted(actor,action) {
     if (hook?.actor !== actor || !hook.target || !action?.data?.meleeThreat) return;
-    hook.action=action;hook.collateral=false;hook.objectHit=false;hook.previous=null;
+    hook.action=action;hook.collateral=false;hook.objectHit=false; // Retain the last actual head position across the first swing frame.
   }
   function hookStrikeHit(actor,target,opts,amount,knockback) {
     const session=hook;
@@ -209,6 +210,7 @@
     const session=hook;
     if (!session?.target) return;
     const target=session.target;
+    if(session.area!==deps.getCurrentArea()||deps.hookEquipmentActive?.()!==true||deps.currentWeaponKey()!==session.key||session.actor.health<=0||target.health<=0){releaseHook('interrupted');return;}
     const anchor=deps.getHookHead?.(session.key);
     if (!anchor || ![anchor.x,anchor.y,anchor.z].every(Number.isFinite)) {
       releaseHook('head-lost');return;
@@ -222,13 +224,15 @@
       const hit=deps.hookObstacle?.(target,previous,anchor);
       if(hit) {
         session.objectHit=true;
-        deps.resolveHookObstacle?.(target,hit,session.action);
+        const applyDirect=!session.collateral; // At most one regular damage application to the captive per swing.
+        session.collateral=true;
+        deps.resolveHookObstacle?.(target,hit,session.action,applyDirect);
         if(hook!==session)return;
         lastEvent={kind:'hook-object-impact',target:target.id||null,obstacle:hit.descriptor?.label||null};
       }
     }
     target.x=x;target.y=y;
-    if(deps.safeHookGround?.(target,x,y))session.lastSafe={x,y};
+    if((!session.lastSafe||Math.hypot(x-session.lastSafe.x,y-session.lastSafe.y)>.08*tile)&&deps.safeHookGround?.(target,x,y))session.lastSafe={x,y};
     session.previous={x:anchor.x,y:anchor.y,z:anchor.z}; // Only one carried enemy has an active sweep.
     if(deps.presentHookTarget?.(target,anchor)!==true)releaseHook('pose-lost');
     if(session.action?.phase==='done'||session.action?.cancelled)session.action=null;
