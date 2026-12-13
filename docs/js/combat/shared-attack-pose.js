@@ -779,7 +779,74 @@
     holderParent.worldToLocal(out);
     return [out.x,out.y,out.z].every(Number.isFinite);
   }
-  function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0) {
+  // Resolve the finite physical haft in the uncorrected pose. Authored custom
+  // endpoints take precedence, followed by the measured straight haft band.
+  // Older weapons use the canonical sprite centerline and longitudinal bounds.
+  function shoulderHaftEndpoints(mesh,toolKey,start,end) {
+    const plane=mesh?.userData?.toolPlane;
+    if(!plane)return false;
+    const grips=window.HobunjiHandToolGrips;
+    const custom=toolKey?grips?.customGripAxisForTool?.(toolKey):null;
+    if(custom?.enabled){
+      start.set(custom.start.x,-custom.start.z,custom.start.y);
+      end.set(custom.end.x,-custom.end.z,custom.end.y);
+    }else{
+      const profile=toolKey?grips?.groundProfileForTool?.(toolKey):null;
+      let band=null;
+      for(const candidate of profile?.segments||[]){
+        if(Number.isFinite(candidate.a)&&Number.isFinite(candidate.b)&&candidate.b>candidate.a&&(!band||candidate.b-candidate.a>band.b-band.a))band=candidate;
+      }
+      const bounds=band||profile;
+      if(bounds&&Number.isFinite(bounds.a)&&Number.isFinite(bounds.b)&&bounds.b>bounds.a){
+        const x=Number.isFinite(band?.x0)&&Number.isFinite(band?.x1)?(band.x0+band.x1)/2:0;
+        start.set(x,-bounds.a,0);end.set(x,-bounds.b,0);
+      }else{
+        const geometry=window.HeldGroundPose?.originalGeometryFor?.(plane.geometry)||plane.geometry;
+        if(geometry&&!geometry.boundingBox)geometry.computeBoundingBox?.();
+        const box=geometry?.boundingBox;
+        if(!box||!Number.isFinite(box.min.y)||!Number.isFinite(box.max.y)||box.max.y-box.min.y<1e-7)return false;
+        start.set(0,box.min.y,0);end.set(0,box.max.y,0);
+      }
+    }
+    // Match the visible sprite's basis, placement, mirrors and fitted length.
+    for(const p of [start,end]){
+      window.HeldGroundPose?.adjustHaftPoint?.(plane,p);
+      p.multiply(plane.scale).applyQuaternion(plane.quaternion).add(plane.position)
+        .multiply(mesh.scale).applyQuaternion(mesh.quaternion).add(mesh.position);
+    }
+    return start.distanceToSquared(end)>1e-12;
+  }
+  function closestShoulderHaftPoint(reference,start,end,out,scratch) {
+    scratch.copy(end).sub(start);
+    const length2=scratch.lengthSq();
+    if(length2<=1e-12)return false;
+    out.copy(reference).sub(start);
+    const t=Math.max(0,Math.min(1,out.dot(scratch)/length2));
+    out.copy(start).add(scratch.multiplyScalar(t));
+    return true;
+  }
+  // The holder has not received any head correction yet. Project the shoulder
+  // onto its neutral haft in world units, then retain that same material point
+  // as the pivot for BOTH rotations. No neck-dependent position is sampled.
+  function resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s) {
+    if(!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd))return false;
+    if(!resolveShoulderPivot(avatar,holder.parent,percent,s.left,s.right,s.reference))return false;
+    s.shaftLocal.copy(s.haftEnd).sub(s.haftStart).multiply(holder.scale).normalize();
+    for(const p of [s.haftStart,s.haftEnd]){
+      p.multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
+      holder.parent.localToWorld(p);
+    }
+    holder.parent.localToWorld(s.reference);
+    if(!closestShoulderHaftPoint(s.reference,s.haftStart,s.haftEnd,s.pivot,s.projection))return false;
+    holder.parent.worldToLocal(s.reference);
+    holder.parent.worldToLocal(s.pivot);
+    return true;
+  }
+  function createShoulderHaftScratch(THREE) {
+    return {shaftLocal:new THREE.Vector3(),pivot:new THREE.Vector3(),reference:new THREE.Vector3(),
+      left:new THREE.Vector3(),right:new THREE.Vector3(),haftStart:new THREE.Vector3(),haftEnd:new THREE.Vector3(),projection:new THREE.Vector3()};
+  }
+  function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null) {
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
     if(!pose?.shoulderRested||!neck||!body||!plane||!holder?.parent){
       shoulderRestStats.lastReason=pose?.shoulderRested?'waiting-for-rig':'off';
@@ -788,9 +855,8 @@
     }
     let s=shoulderRestCache.get(holder);
     if(!s){
-      s={parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),bodyForward:new THREE.Vector3(),
-        shaft:new THREE.Vector3(),shaftLocal:new THREE.Vector3(),normal:new THREE.Vector3(),headRight:new THREE.Vector3(),
-        axis:new THREE.Vector3(),pivot:new THREE.Vector3(),left:new THREE.Vector3(),right:new THREE.Vector3(),
+      s={...createShoulderHaftScratch(THREE),parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),bodyForward:new THREE.Vector3(),
+        shaft:new THREE.Vector3(),normal:new THREE.Vector3(),headRight:new THREE.Vector3(),axis:new THREE.Vector3(),
         deltaQ:new THREE.Quaternion(),offset:new THREE.Vector3()};
       shoulderRestCache.set(holder,s);
     }
@@ -800,8 +866,10 @@
     neck.getWorldQuaternion(s.headQ);
     s.normal.set(0,0,1).applyQuaternion(s.headQ).normalize();
     s.headRight.set(1,0,0).applyQuaternion(s.headQ).normalize();
-    s.shaftLocal.set(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale)
-      .applyQuaternion(mesh.quaternion).multiply(holder.scale).normalize();
+    if(!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd)){
+      shoulderRestStats.lastReason='haft-not-ready';return false;
+    }
+    s.shaftLocal.copy(s.haftEnd).sub(s.haftStart).multiply(holder.scale).normalize();
     s.shaft.copy(s.shaftLocal).applyQuaternion(s.holderWorldQ);
     // The haft is a line, so use the upward end for both mirrored art and
     // deliberate end flips. Keep its local axis consistent with that sign.
@@ -828,9 +896,13 @@
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.rollDeg=0;
     if(Math.abs(yaw)<=1e-7&&Math.abs(roll)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
-    if(!resolveShoulderPivot(avatar,holder.parent,percent,s.left,s.right,s.pivot)){
-      shoulderRestStats.lastReason='shoulders-not-ready';return false;
+    if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s)){
+      shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
+    // The projection resolver restores the native axis; match the upward-end
+    // sign used when computing the signed roll above.
+    if(s.shaftLocal.applyQuaternion(s.holderWorldQ).y<0)s.shaftLocal.negate();
+    s.shaftLocal.applyQuaternion(s.holderWorldQ.invert());
     // Yaw is about actual world up, converted to the holder parent's frame.
     if(Math.abs(yaw)>1e-7){
       s.axis.set(0,1,0).applyQuaternion(s.worldToParent);
@@ -854,7 +926,7 @@
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, resolveShoulderPivot, rotateShoulderAtPoint,
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
