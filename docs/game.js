@@ -6559,6 +6559,7 @@
         // The legacy orbit can center ground targets, but an elevated target can
         // be impossible to center by moving a collision-constrained boom alone.
         if (Math.abs(mobileAutoElevation) > 0.35 + horizontalTiles * 0.04
+          || horizontalTiles < 0.15
           || Math.abs(basePitch + cameraAngleOffsetDeg) >= AUTO_TARGET_MAX_ORBIT_PITCH_DEG) {
           mobileAutoElevatedTarget = target;
         }
@@ -6684,7 +6685,7 @@
         if (!target || typeof target !== 'object') return false;
         const now = performance.now();
         const cached = autoTargetSightCache.get(target);
-        if (cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
+        if (cached && cached.area === currentArea && now >= cached.at && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
         const visible = computeAutoTargetVisible(target);
         autoTargetSightCache.set(target, { area: currentArea, at: now, visible, blocker: autoTargetSightBlocker, offsetY: autoTargetSightOffsetY });
         return visible;
