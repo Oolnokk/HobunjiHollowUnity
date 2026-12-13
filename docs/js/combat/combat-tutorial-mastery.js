@@ -30,11 +30,10 @@
     const { family, weapon, rank, def } = equipped(quest, deps); // Snapshot the exact weapon for every generated trial.
     const options = []; // Flattened live upgrade options become generated practice stages.
     if (family === 'ranged') {
-      const type = window.Combat?.deps?.weaponDamageTypeForTool?.(weapon) || 'sharp';
       for (const [ability, abilityName] of [['rangedAttack', 'Attack'], ['rangedHeadshot', 'Headshot']]) {
-        const row = window.CombatProgression?.getTree(ability, type)?.[rank - 1] || [];
+        const row = window.CombatProgression?.getTreeForTool(weapon, ability)?.[rank - 1] || [];
         for (const [index, option] of row.entries()) if (window.CombatProgression.isOptionUnlocked(weapon, ability, rank, index)) options.push({
-          id: `${ability}_${index}`, label: option.label, desc: option.desc, abilityName, check: 'rangedHit', count: 1, hostile: false,
+          id: `${ability}_${option.effectId}`, label: option.label, desc: option.desc, abilityName, check: 'rangedHit', count: 1, hostile: false,
           instruction: ability === 'rangedHeadshot' ? 'Load, fire and land a headshot on Oddclaw.' : 'Load, fire and hit Oddclaw.',
           preview: { kind: 'rangedMastery', ability, rank, index },
         });
