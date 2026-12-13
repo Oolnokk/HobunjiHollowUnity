@@ -22,7 +22,7 @@
     utilityMenu: Object.freeze({ kind: 'utilities', open: 'openUtilities', step: 'scrollEntries' }),
     socialWheel: Object.freeze({ kind: 'social' }),
   }); // Maps bindable opener actions to the existing selector APIs they own while held.
-  const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS)); // Used each frame to find the first configured selector opener currently held.
+  const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS).filter(id=>id!=='itemSelect')); // Used each frame to find the first configured selector opener currently held.
 
   const state = {
     inputSource: null, // Original physical controller opener; router owns its terminal edge.
