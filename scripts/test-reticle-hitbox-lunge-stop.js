@@ -480,6 +480,41 @@ windowStub.Combat.update(.016);
 assert.equal(player.lungeDistancePx, 0, 'reachable ground-level box still stops a flat circle');
 delete windowStub.Combat.comboData;
 
+// The production core's cookie test must also own vertical-only swept
+// lunge stops. Use the real intersection functions with this test's collider shim.
+const cookieGeometryStart=coreSource.indexOf('  function oblateContainsOffset(');
+const cookieGeometryEnd=coreSource.indexOf('  function rememberMeleeColliderDebug(',cookieGeometryStart);
+assert(cookieGeometryStart>=0 && cookieGeometryEnd>cookieGeometryStart);
+const cookieGeometry=vm.runInNewContext(coreSource.slice(cookieGeometryStart,cookieGeometryEnd)+'\noblateIntersectsBox');
+const originalVolume=windowStub.Combat.meleeColliderVolume;
+windowStub.Combat.oblateIntersectsBox=cookieGeometry;
+windowStub.Combat.meleeColliderVolume=function(actor,opts) {
+  const volume=originalVolume.call(this,actor,opts);
+  if(opts.halfConeRad>=Math.PI){
+    volume.shape='oblate-spheroid';
+    volume.horizontalRangeWorld=volume.rangeWorld;
+    volume.halfHeightWorld=volume.rangeWorld*.5;
+    volume.verticalRiseWorld=0;
+    volume.origin.y=actor.lungeFlightWorldY+.5;
+  }
+  return volume;
+};
+player.x=0;
+player.y=0;
+player.lunging=false;
+perspectivePointY=4;
+targetBox={min:{x:-.1,y:1.5,z:-.1},max:{x:.1,y:1.6,z:.1}};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true});
+assert(player.lungeVerticalTravelUnits>0,'circular attack may lunge upward');
+player.lungeFlightWorldY=2; // Simulate a slow frame passing the target vertically.
+windowStub.Combat.update(.016);
+assert.equal(player.lungeDistancePx,0,'vertical-only cookie sweep stops on the elevated target');
+assert(Math.abs(player.lungeFlightWorldY-.75)<.01,'clamp follows first 3D cookie entry: '+player.lungeFlightWorldY);
+assert.equal(player.lungeVerticalTravelUnits,0,'contact freezes further vertical displacement');
+windowStub.Combat.meleeColliderVolume=originalVolume;
+delete windowStub.Combat.oblateIntersectsBox;
+targetBox=savedPursuitBox;
+
 // Charged/elevated lunges freeze only horizontal travel and retain their arc.
 perspectivePointY = 0.55; // Forward aim is airborne under the new pitch-only rule.
 player.x = 0;
