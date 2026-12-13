@@ -105,15 +105,25 @@ function glbTemplate(filename) {
   const json = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
   const scene = json.scenes[json.scene || 0];
   const node = json.nodes[scene.nodes[0]];
+  const identity = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
   const template = {
     userData: node.extras || {},
+    json, bytes, // Raw buffer and metadata are used to verify the actual branch vertices.
     traverse(fn) {
-      function walk(i) {
+      function walk(i, parent) {
         const n = json.nodes[i];
-        fn({ isMesh: n.mesh !== undefined, name: n.name, userData: n.extras || {} });
-        for (const child of n.children || []) walk(child);
+        const primitive = json.meshes[n.mesh]?.primitives?.[0];
+        const position = primitive && json.accessors[primitive.attributes.POSITION];
+        const child = i === scene.nodes[0] ? template : {
+          isMesh: n.mesh !== undefined, name: n.name, userData: n.extras || {},
+          parent, matrix: { elements: n.matrix || identity },
+          geometry: { getAttribute: name => name === 'position' && position },
+          material: { visible: true, opacity: 1 },
+        };
+        fn(child);
+        for (const index of n.children || []) walk(index, child);
       }
-      walk(scene.nodes[0]);
+      walk(scene.nodes[0], null);
     },
   };
   return template;
@@ -140,14 +150,52 @@ for (const entry of Trees.entriesFor('shadewood')) {
     'root extras without a visible branch mesh must not register a ghost perch');
   assert.strictEqual(Trees.selectClimbBranchTemplates(entry, missing, far).far, far,
     'valid far asset must remain visible even at close range');
-  const make = (local, visible = true) => ({
+  const make = (local, visible = true, translated = false, vertexCount = 3) => ({
     userData: { trunkBaseLocal: [0, 0, 0] },
-    traverse(fn) { fn({ isMesh: true, visible, name: 'climbBranch', userData: { climbBranchLocal: local } }); },
+    traverse(fn) {
+      fn({ isMesh: true, visible, name: 'climbBranch', parent: this,
+        userData: { climbBranchLocal: local }, material: { opacity: 1 },
+        geometry: { getAttribute: () => ({ count: vertexCount }) },
+        matrix: { elements: [1,0,0,0,0,1,0,0,0,0,1,0,translated ? 1 : 0,0,0,1] },
+      });
+    },
   });
   const good = make(raw), matching = make(raw), shifted = make({ ...raw, b: { ...raw.b, x: raw.b.x + 1 } });
   assert.strictEqual(Trees.selectClimbBranchTemplates(entry, good, matching).far, matching);
   assert.equal(Trees.selectClimbBranchTemplates(entry, good, shifted).far, null,
     'changing LOD must never change the walkable segment');
   assert.equal(Trees.selectClimbBranchTemplates(entry, make(raw, false), null).local, null);
+  assert.equal(Trees.selectClimbBranchTemplates(entry, make(raw, true, true), null).local, null,
+    'a translated mesh with root-local metadata must not be accepted');
+  assert.equal(Trees.selectClimbBranchTemplates(entry, make(raw, true, false, 0), null).local, null,
+    'an empty branch mesh must not support walking');
+
+  // The shipped branch is an actual tube along its authored local segment,
+  // not just a named node with plausible metadata. Check raw vertex bounds.
+  const { json, bytes } = source;
+  const branchNode = json.nodes.find(n => n.name === 'climbBranch' || n.extras?.isClimbBranch);
+  const primitive = json.meshes[branchNode.mesh].primitives[0];
+  const accessor = json.accessors[primitive.attributes.POSITION];
+  const view = json.bufferViews[accessor.bufferView];
+  assert.equal(accessor.componentType, 5126);
+  assert.equal(accessor.type, 'VEC3');
+  const binaryStart = 28 + bytes.readUInt32LE(12);
+  const start = binaryStart + (view.byteOffset || 0) + (accessor.byteOffset || 0);
+  const stride = view.byteStride || 12;
+  const a = raw.a, b = raw.b;
+  const axis = [b.x-a.x, b.y-a.y, b.z-a.z];
+  const len = Math.hypot(...axis);
+  let minAlong = Infinity, maxAlong = -Infinity, maxSide = 0;
+  for (let i = 0; i < accessor.count; i++) {
+    const at = start + i * stride;
+    const p = [bytes.readFloatLE(at)-a.x, bytes.readFloatLE(at+4)-a.y, bytes.readFloatLE(at+8)-a.z];
+    const along = p.reduce((sum, v, k) => sum + v*axis[k]/len, 0);
+    minAlong = Math.min(minAlong, along);
+    maxAlong = Math.max(maxAlong, along);
+    maxSide = Math.max(maxSide, Math.hypot(...p.map((v,k) => v - along*axis[k]/len)));
+  }
+  assert.ok(Math.abs(minAlong) < raw.radius * 2 && Math.abs(maxAlong-len) < raw.radius * 2,
+    'walkable segment reaches both ends of the real branch geometry');
+  assert.ok(maxSide < raw.radius * 2, 'walkable segment follows the actual branch tube');
 }
 console.log('PASS baked climb-branch visual and LOD parity');

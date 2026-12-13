@@ -344,6 +344,22 @@
     template.traverse?.(child => {
       if (result || !child?.isMesh || child.visible === false ||
           (child.name !== 'climbBranch' && !child.userData?.isClimbBranch)) return;
+      // The exporter writes endpoints in root space and the current branch
+      // mesh has identity-local geometry. Reject a hidden, empty or moved
+      // branch rather than silently registering an unverifiable perch.
+      const position = child.geometry?.getAttribute?.('position');
+      if (!position || position.count < 3 ||
+          (child.geometry.index && child.geometry.index.count < 3) ||
+          child.geometry.drawRange?.count === 0) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      if (!materials.some(m => m && m.visible !== false && m.opacity !== 0)) return;
+      for (let node = child; node && node !== template; node = node.parent) {
+        if (node.visible === false) return;
+        node.updateMatrix?.(); // Loaded nodes are static; validate once before cloning.
+        const e = node.matrix?.elements;
+        if (!e || e.some((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) > 1e-7)) return;
+      }
+      if (template.visible === false) return;
       const local = child.userData?.climbBranchLocal || template.userData?.climbBranchLocal;
       const a = local?.a, b = local?.b, radius = local?.radius;
       if (!a || !b || ![a.x, a.y, a.z, b.x, b.y, b.z, radius].every(Number.isFinite) ||
@@ -465,13 +481,13 @@
 
     const near = cloneLevelRoot(nearTemplate || farTemplate, wantsClimbBranch, entry);
     const far = nearTemplate && farTemplate ? cloneLevelRoot(farTemplate, wantsClimbBranch, entry) : null;
-    if (T.LOD && near) {
+    if (T.LOD && near && far) {
       const lod = new T.LOD();
       lod.name = 'treeVisualLOD';
       lod.userData.treeLodController = true;
       lod.userData.treeVisualBranched = wantsClimbBranch;
       lod.addLevel(near, 0);
-      if (far) lod.addLevel(far, LOD_SWITCH_DISTANCE);
+      lod.addLevel(far, LOD_SWITCH_DISTANCE);
       outer.add(lod);
     } else if (near) {
       outer.add(near);
