@@ -914,6 +914,8 @@
   function memberRecord(caravan, member) {
     const speciesId = member.roster?.appearance?.speciesId || member.speciesId || 'tletingan'; // Prior save records remain valid and keep their already-generated appearance.
     const roster = member.roster || { appearance: { speciesId, gender: member.gender, cosmetics: {} }, equippedCosmetics: [], appliedDyes: {} };
+    // Equip real trousers before building the walker; cached rosters retain their existing garment and dye.
+    window.PantsGarmentRenderer?.ensureNpcPants?.(roster);
     const greeting = pick(Math.random, [
       'Goods from past the southern road, friend. Have a look.',
       'Hobunji Hollow is growing. Good — growing towns buy.',
@@ -1571,6 +1573,6 @@
     awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
-    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, ensureEggStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
+    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, ensureEggStock, buildItinerary, createCaravan, rollMemberRoster, memberRecord, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
   });
 })();
