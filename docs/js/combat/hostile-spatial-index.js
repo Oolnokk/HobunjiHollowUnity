@@ -1,0 +1,184 @@
+// Exact, adaptive broadphase for gameplay-coordinate targeting. No frame callback; native Set membership is authoritative.
+// Only ordinary mutable actor x/y data properties are observed. Geometry-based queries must keep their exact collision source.
+(function(root,factory){
+  const api=factory();
+  if(typeof module==='object'&&module.exports)module.exports=api;
+  else root.HostileSpatialIndex=api;
+})(typeof window!=='undefined'?window:globalThis,function createHostileSpatialIndex() {
+  'use strict';
+  const START_SIZE=48, STOP_SIZE=24; // Hysteresis: small rosters are cheaper to scan and do not need coordinate observers.
+  let current=null; // Only the active game roster is exposed to the mobile diagnostics.
+  class SpatialRoster extends Set {
+    constructor(cellSize) {
+      super();
+      if (!(cellSize>0) || !Number.isFinite(cellSize)) throw new RangeError('Invalid spatial cell size');
+      this.cellSize=cellSize; // Gameplay pixels, shared by all center-based consumers.
+      this.enabled=true; this.active=false;
+      this.rows=new Map(); // X cell -> Y cell -> actor records; no string keys or per-movement allocations inside a cell.
+      this.records=new Map(); // Membership/registration order; the native Set remains authoritative.
+      this.unknown=new Set(); // Unobservable, invalid or nonnumeric positions always fail open.
+      this.serial=0;
+      this.stats={queries:0,indexedQueries:0,linearQueries:0,candidatesReturned:0,linearEquivalent:0,cellMoves:0,activations:0,deactivations:0};
+    }
+    add(actor) {
+      if (this.has(actor)) return this;
+      super.add(actor);
+      if (this.active) this.track(actor);
+      return this;
+    }
+    delete(actor) {
+      if (!super.delete(actor)) return false;
+      if (this.active) {
+        this.untrack(actor);
+        if (this.size<=STOP_SIZE) this.deactivate();
+      }
+      return true;
+    }
+    clear() {
+      this.deactivate();
+      super.clear();
+    }
+    setEnabled(value) {
+      this.enabled=value!==false;
+      if (!this.enabled) this.deactivate();
+      return this.enabled;
+    }
+    activate() {
+      if (this.active || !this.enabled) return;
+      this.active=true;
+      this.stats.activations++;
+      for (const actor of this) this.track(actor);
+    }
+    deactivate() {
+      if (!this.active) return;
+      for (const actor of this.records.keys()) this.untrack(actor);
+      this.rows.clear(); this.unknown.clear(); this.serial=0;
+      this.active=false; this.stats.deactivations++;
+    }
+    track(actor) {
+      const record={actor,order:++this.serial,owner:null,bucket:null,cx:0,cy:0}; // One record per registered actor, retired with Set membership.
+      this.records.set(actor,record);
+      if (!actor || typeof actor!=='object') { this.unknown.add(record); return; }
+      const xDesc=Object.getOwnPropertyDescriptor(actor,'x'), yDesc=Object.getOwnPropertyDescriptor(actor,'y');
+      // Do not wrap inherited, readonly, existing accessor or nonconfigurable coordinates.
+      if (!xDesc?.configurable || !xDesc.writable || !yDesc?.configurable || !yDesc.writable) {
+        this.unknown.add(record); return;
+      }
+      record.x=xDesc.value; record.y=yDesc.value; record.xDesc=xDesc; record.yDesc=yDesc;
+      record.getX=function(){return record.x;};
+      record.getY=function(){return record.y;};
+      record.setX=function(value){
+        record.x=value;
+        const owner=record.owner;
+        if (owner && (!record.bucket || typeof value!=='number' || !(value>=record.minX&&value<record.maxX))) owner.relocate(record);
+      };
+      record.setY=function(value){
+        record.y=value;
+        const owner=record.owner;
+        if (owner && (!record.bucket || typeof value!=='number' || !(value>=record.minY&&value<record.maxY))) owner.relocate(record);
+      };
+      try {
+        Object.defineProperties(actor,{
+          x:{configurable:true,enumerable:xDesc.enumerable,get:record.getX,set:record.setX},
+          y:{configurable:true,enumerable:yDesc.enumerable,get:record.getY,set:record.setY},
+        });
+        record.owner=this;
+        this.relocate(record);
+      } catch (_) {
+        // A special actor/proxy may reject the descriptor change. Restore any installed observer and include it unconditionally.
+        this.restoreCoordinates(record);
+        this.unknown.add(record);
+      }
+    }
+    restoreCoordinates(record) {
+      record.owner=null;
+      const actor=record.actor;
+      if (!actor || !record.xDesc) return;
+      for (const key of ['x','y']) {
+        const descriptor=Object.getOwnPropertyDescriptor(actor,key);
+        const getter=key==='x'?record.getX:record.getY;
+        const setter=key==='x'?record.setX:record.setY;
+        if (descriptor?.get!==getter || descriptor?.set!==setter || !descriptor.configurable) continue;
+        try { Object.defineProperty(actor,key,{...(key==='x'?record.xDesc:record.yDesc),value:record[key]}); }
+        catch (_) { /* A retired observer is inert even if a special actor rejects restoration. */ }
+      }
+    }
+    untrack(actor) {
+      const record=this.records.get(actor);
+      if (!record) return;
+      this.removeBucket(record);
+      this.unknown.delete(record);
+      this.restoreCoordinates(record);
+      this.records.delete(actor);
+    }
+    removeBucket(record) {
+      const bucket=record.bucket;
+      if (!bucket) return;
+      bucket.delete(record); record.bucket=null;
+      if (!bucket.size) {
+        const row=this.rows.get(record.cx);
+        row?.delete(record.cy);
+        if (row && !row.size) this.rows.delete(record.cx);
+      }
+    }
+    relocate(record) {
+      const size=this.cellSize;
+      const cx=Math.floor(record.x/size),cy=Math.floor(record.y/size);
+      if (!Number.isFinite(record.x)||!Number.isFinite(record.y)||!Number.isSafeInteger(cx)||!Number.isSafeInteger(cy)) {
+        this.removeBucket(record); this.unknown.add(record); return;
+      }
+      if (record.bucket && record.cx===cx && record.cy===cy) return;
+      if (record.bucket) this.stats.cellMoves++;
+      this.removeBucket(record); this.unknown.delete(record);
+      let row=this.rows.get(cx);
+      if (!row) { row=new Map(); this.rows.set(cx,row); }
+      let bucket=row.get(cy);
+      if (!bucket) { bucket=new Set(); row.set(cy,bucket); }
+      record.cx=cx; record.cy=cy; record.bucket=bucket;
+      record.minX=cx*size; record.maxX=(cx+1)*size;
+      record.minY=cy*size; record.maxY=(cy+1)*size;
+      bucket.add(record);
+    }
+    linear() {
+      this.stats.linearQueries++;
+      this.stats.candidatesReturned+=this.size;
+      return this;
+    }
+    querySquare(x,y,radius) {
+      this.stats.queries++;
+      this.stats.linearEquivalent+=this.size;
+      if (!this.enabled || (!this.active && this.size<START_SIZE) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radius) || radius<0) return this.linear();
+      // Guard floating-point boundary rounding; the consumers still own exact circle/cone tests.
+      const margin=4*Number.EPSILON*Math.max(1,Math.abs(x),Math.abs(y),radius),size=this.cellSize;
+      const x0=Math.floor((x-radius-margin)/size),x1=Math.floor((x+radius+margin)/size);
+      const y0=Math.floor((y-radius-margin)/size),y1=Math.floor((y+radius+margin)/size);
+      if (![x0,x1,y0,y1].every(Number.isSafeInteger) || (x1-x0+1)*(y1-y0+1)>this.size/2) return this.linear();
+      if (!this.active) this.activate();
+      // Dense/unobservable populations are still cheaper as a native scan.
+      if (this.unknown.size>this.size/2) return this.linear();
+      const candidates=[]; // Caller-owned snapshot; nested targeting queries cannot overwrite it.
+      for (let cx=x0;cx<=x1;cx++) {
+        const row=this.rows.get(cx);
+        if (!row) continue;
+        for (let cy=y0;cy<=y1;cy++) {
+          const bucket=row.get(cy);
+          if (bucket) for (const record of bucket) candidates.push(record);
+          if (candidates.length+this.unknown.size>this.size/2) return this.linear();
+        }
+      }
+      for (const record of this.unknown) candidates.push(record);
+      candidates.sort((a,b)=>a.order-b.order); // Same native Set insertion order, including exact tie-breaking.
+      this.stats.indexedQueries++;
+      this.stats.candidatesReturned+=candidates.length;
+      return candidates.map(record=>record.actor);
+    }
+    snapshot() {
+      return {enabled:this.enabled,active:this.active,actors:this.size,tracked:this.records.size-this.unknown.size,unknown:this.unknown.size,columns:this.rows.size,cellSize:this.cellSize,...this.stats};
+    }
+  }
+  return Object.freeze({
+    createRoster(cellSize) { current=new SpatialRoster(cellSize); return current; },
+    setEnabled(value) { return current?.setEnabled(value); },
+    debugSnapshot() { return current?.snapshot() || null; },
+  });
+});

@@ -1142,6 +1142,8 @@
     if (banubuClouds?.length && window.Combat?.deps?.getCurrentArea?.() === 'map_i_den_banubu') {
       lines.push(`Banubu clouds: ${banubuClouds.map(cloud => `${cloud.name} floorY=${cloud.floorY.toFixed(3)} cloudY=${cloud.y.toFixed(3)}`).join(' | ')}`);
     }
+    const hostileIndexDebug=window.HostileSpatialIndex?.debugSnapshot?.(); // On-demand broadphase workload and fallback counters; no extra frame work.
+    if(hostileIndexDebug)lines.push('Hostile spatial index: '+JSON.stringify(hostileIndexDebug));
     const tacticDebug=window.BattleTactics?.debugSnapshot?.(); // Mobile-safe tactic state and last collision outcome.
     if(tacticDebug)lines.push('Battle tactic: '+JSON.stringify(tacticDebug));
     const knockbackImpactDebug = window.KnockbackCollisionImpact?.debugSnapshot?.(); // Latest forced-movement collision so mobile testing can verify collider type, scaling, and lethal suppression without a console.

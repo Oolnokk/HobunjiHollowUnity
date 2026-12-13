@@ -3054,7 +3054,7 @@
       // Mount ride state/logic (toggleMount, updateMountRide,
       // updateMountedMovement, etc.) lives in js/mount-system.js
       // (window.Mounts) — see window.Mounts.init(...) below for the wiring.
-      const hostileObjects = new Set();   // Ambient-spawned hostile creatures (Gar-wolf / Gar-wolf Alpha).
+      const hostileObjects = window.HostileSpatialIndex?.createRoster(TILE * 4) || new Set(); // Native Set authority plus adaptive center broadphase for targeting.
       const corpseObjects = new Set();    // Creatures mid-death-lerp ('dying') or settled and lootable ('corpse').
 
       // Live entity/object counts, not really "caches" in the evict-when-
@@ -6621,7 +6621,7 @@
           rangedFrictionScanAt = now;
           rangedFrictionScans++;
           let best = null, bestOffset = RANGED_FRICTION_OUTER; // Smallest screen-angle error wins; no sort or candidate allocation.
-          for (const target of hostileObjects) {
+          for (const target of hostileObjects.querySquare?.(player.x, player.y, maxDist) || hostileObjects) {
             if (!autoTargetCandidateValid(target, maxDist)) continue;
             const offset = rangedFrictionOffset(target);
             if (!(offset < bestOffset) || !autoTargetVisible(target)) continue;
@@ -6674,7 +6674,7 @@
         const aimAngle = currentMeleeAimAngle(); // Live camera/stick/body bearing used for initial acquisition in the front half-plane.
         const maxDist = TILE * (Number(combatConfig().autoTargetRangeTiles) || 0); // Existing melee assist range remains authoritative.
         let best = null, bestDist = maxDist, bestAimError = Infinity;
-        for (const c of hostileObjects) {
+        for (const c of hostileObjects.querySquare?.(player.x, player.y, maxDist) || hostileObjects) {
           if (!autoTargetCandidateValid(c, maxDist)) continue;
           const dx = c.x - player.x, dy = c.y - player.y;
           const dist = Math.hypot(dx, dy);
@@ -6706,7 +6706,7 @@
         if (!preview && manualAutoTarget && manualAutoTarget.health <= 0) {
           const threatRange = autoTargetRetentionRange(); // Hostiles pursuing the player can inherit a fallen lock within its retention range.
           let closestThreat = null, closestDistance = Infinity; // Nearest actual player threat wins, not passive prey or an ecology fight.
-          for (const c of hostileObjects) {
+          for (const c of hostileObjects.querySquare?.(player.x, player.y, threatRange) || hostileObjects) {
             if (!autoTargetCandidateValid(c, threatRange) || c.denDisplacedPrey || c._porakanekiPlannerControlled === true
               || (c.state !== 'chase' && c.state !== 'searching') || c._chunkCombatTarget?.health > 0) continue;
             const distance = Math.hypot(c.x - player.x, c.y - player.y);
@@ -6724,7 +6724,7 @@
         if (autoTargetCandidateValid(manualAutoTarget, autoTargetRetentionRange())) return manualAutoTarget;
         if (!preview) manualAutoTarget = null;
         let best = null, bestDist = maxDist;
-        for (const c of hostileObjects) {
+        for (const c of hostileObjects.querySquare?.(player.x, player.y, maxDist) || hostileObjects) {
           if (!autoTargetCandidateValid(c, maxDist)) continue;
           const dist = Math.hypot(c.x - player.x, c.y - player.y); // Select nearest valid enemy without replacing a still-valid lock.
           if (dist <= bestDist && autoTargetVisible(c)) { best = c; bestDist = dist; }
@@ -34003,7 +34003,7 @@
         const aim=committedAim||currentPlayerMeleeAimDirection(); // Capture along the committed lunge, not the later camera direction.
         const length=Math.hypot(aim.x,aim.z)||1,ax=aim.x/length,az=aim.z/length;
         let best=null,bestDistSq=reach*reach;
-        for(const c of hostileObjects){
+        for(const c of hostileObjects.querySquare?.(player.x,player.y,reach)||hostileObjects){
           if(c.areaId!==currentArea)continue;
           const dx=c.x-player.x,dy=c.y-player.y,distSq=dx*dx+dy*dy,dot=dx*ax+dy*az;
           if(!Number.isFinite(distSq)||distSq>bestDistSq||dot<0||dot*dot<distSq*.45*.45||!eligible(c))continue; // Reject distant actors before genotype, trap and line-of-sight work.

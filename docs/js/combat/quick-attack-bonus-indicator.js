@@ -118,9 +118,8 @@
     return Math.abs(targetY - playerY) <= SAME_ELEVATION_MAX_DELTA;
   }
 
-  // Spatial broadphase only: scanning the area's hostile list is unavoidable
-  // without a shared spatial index, but remote/rear enemies never need their
-  // hierarchy, terrain, condition, cooldown graphics, or matrix evaluated.
+  // Shared gameplay-coordinate broadphase; the exact radius/forward checks below remain authoritative.
+  // Standalone fixtures and small or dense populations retain the native roster scan.
   function nearbyCandidates(deps, reachPx) {
     if (!(reachPx > 0) || !Number.isFinite(reachPx)) return [];
     const area = deps.getCurrentArea?.(); // Current loaded area limits the scan.
@@ -133,7 +132,7 @@
     const facingY = aimLength > 0.0001 ? ay / aimLength : Math.sin(fallbackAngle); // Unit half-moon forward normal.
     const reachSq = reachPx * reachPx; // Squared range avoids a sqrt for each distant actor.
     const out = []; // Nearby forward-only candidates, ordered nearest first below.
-    for (const target of deps.hostileObjects || []) {
+    for (const target of deps.hostileObjects?.querySquare?.(px, py, reachPx) || deps.hostileObjects || []) {
       if (!target || !(target.health > 0) || (area && target.areaId !== area)) continue;
       if (target.isCompanion || target._denHidden || target._grehlrBurrowProtected) continue;
       const dx = (Number(target.x) || 0) - px, dy = (Number(target.y) || 0) - py; // Horizontal separation in gameplay pixels.
