@@ -333,6 +333,32 @@ assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack tra
       api.sync();
       body.updateMatrixWorld(true);
       for(const axis of ['x','y','z']) assert(Math.abs(bag.getWorldScale(new THREE.Vector3())[axis]-.9*1.015)<1e-6,'Longoran sack follows its width, not its stretched height: '+axis);
+      if (species === 'longoran') {
+        const rig = portrait.userData.neckRig; // Give this stretched rig real plane-local anatomical landmarks.
+        rig.spinePosteriorY = -.25;
+        rig.spineBase = { y: .27 };
+        let sampledY = null; // Verify the spine curve is evaluated at the lowered contact, not the portrait center.
+        const priorSpine = window.HobunjiCharacterSpine;
+        window.HobunjiCharacterSpine = { deformAt(_profile,y,out) { sampledY = y; Object.assign(out,{x:.01,y:-.04,z:.08}); return out; } };
+        api.sync();
+        body.updateMatrixWorld(true);
+        const expectedY = -.25 + anchor.position.y / anchor.size * 1.015 / 2.45;
+        assert(Math.abs(sampledY-expectedY)<1e-6,'Longoran contact rises only one width-scaled sack anchor above the hip');
+        const lowerContact = portrait.localToWorld(new THREE.Vector3(.03,.58+expectedY-.04,.01+.08-.09));
+        assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(lowerContact)<1e-6,'lowered anchor remains on the deformed back');
+        assert(api.debugSnapshot().traders.find(entry=>entry.id===trader.rec.id).bagMount.planeY<-.1,'mobile diagnostics expose the lowered plane-local contact');
+        for(const pitch of [0,.33,.6]) {
+          lean.rotation.x=pitch;
+          body.updateMatrixWorld(true);
+          assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(portrait.localToWorld(new THREE.Vector3(.03,.58+expectedY-.04,.01+.08-.09)))<1e-6,'lowered contact follows lurch');
+          for(const axis of ['x','y','z']) assert(Math.abs(bag.getWorldScale(new THREE.Vector3())[axis]-.9*1.015)<1e-6,'lowered sack keeps width-led sizing');
+        }
+        delete rig.spinePosteriorY; delete rig.spineBase;
+        window.HobunjiCharacterSpine=priorSpine;
+        lean.rotation.x=0;
+        api.sync();
+        body.updateMatrixWorld(true);
+      }
       // Intra-character x-ray: from the front the sack is depth-pushed behind the front plane; from behind it is untouched.
       const camera=new THREE.PerspectiveCamera(50,1,.1,100), renderer={info:{render:{frame:1}}};
       const part=bag.children[0], portraitPos=portrait.getWorldPosition(new THREE.Vector3());
@@ -371,13 +397,14 @@ assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack tra
     for (const hunch of [0,.15,1]) {
       const profile = realSpine.profileFor(hunch, 0, 1);
       assert(realSpine.applyToRig(rig, profile, .9));
-      const displacement = realSpine.deformAt(profile, 0, {});
+      const planeY = species === 'longoran' ? Math.min(rig.spinePosteriorY + anchor.position.y / anchor.size * 1.25 / 1.5, (rig.spinePosteriorY + rig.spineBase.y) * .5) : 0; // Contact is sampled at the same anatomical point as the pack.
+      const displacement = realSpine.deformAt(profile, planeY, {});
       if(hunch > 0) assert(displacement.y < 0 && displacement.z > 0, 'real curled spine moves its center down and forward');
       api.sync();
       for (const pitch of [0,.33,.6,-.1]) {
         lean.rotation.x = pitch;
         body.updateMatrixWorld(true);
-        const expectedContact = portrait.localToWorld(new THREE.Vector3(.02+displacement.x,.58+displacement.y,.01+displacement.z-.09)); // The authored sack grip stays on the one deformed back point.
+        const expectedContact = portrait.localToWorld(new THREE.Vector3(.02+displacement.x,.58+planeY+displacement.y,.01+displacement.z-.09)); // The authored sack grip stays on the one deformed back point.
         assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(expectedContact)<1e-6,'actual spine and lurch preserve grip contact');
         const columns = [0,1,2].map(i=>new THREE.Vector3().setFromMatrixColumn(bag.matrixWorld,i));
         for(const column of columns) assert(Math.abs(column.length()-uniform)<1e-6,'real spine/lean preserves width-led world size');
