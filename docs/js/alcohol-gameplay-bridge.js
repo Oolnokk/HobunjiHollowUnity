@@ -542,14 +542,8 @@
   }
 
   function isPotionOrDrink(key, def) {
-    if (!key || !def || recipeScrollIdForHeld(key, def)) return false;
-    const alchemyPayload = window.AlchemySystem?.POTION_ITEMS?.[key] || window.AlchemySystem?.getPotionEffectsFromKey?.(key); // Used to respect explicit alchemy use modes.
-    const alchemyRecipe = alchemyPayload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[alchemyPayload.recipeId]; // Central recipe definition.
-    if (alchemyRecipe) return alchemyRecipe.useMode === 'drink';
-    if (alchemyPayload?.legacyEffects) return true;
-    const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
-    return /\b(alcohol|wine|sake|vodka|nectar|airag|liquor|spirit|potion|drink|tea|juice|milk)\b/
-      .test(`${def.label || ''} ${tags.join(' ')}`.toLowerCase());
+    const kind = foodActionKind(key, def); // Preserve the wheel predicate without a second semantic classifier.
+    return kind === 'drink' || kind === 'foodDrink';
   }
 
   function isFood(def) {
@@ -559,6 +553,8 @@
   // Potion payloads and alcohol retain their owners; ordinary liquids share food consumption.
   function foodActionKind(key, def) {
     if (!key || !def || recipeScrollIdForHeld(key, def)) return null;
+    if (def.isCookedFood) return window.CookingSystem?.foodUseKind?.(def) || null; // Meals containing wine are not bottles.
+    if (def.useMode && !['eat', 'drink'].includes(def.useMode)) return null;
     const alchemy = window.AlchemySystem; // Explicit potion modes win over broad food tags.
     const payload = alchemy?.POTION_ITEMS?.[key] || alchemy?.parseBrewedItemKey?.(key) || alchemy?.getPotionEffectsFromKey?.(key);
     if (payload?.recipeId) return alchemy?.RECIPE_DEFS?.[payload.recipeId]?.useMode === 'drink' ? 'drink' : null;
@@ -605,7 +601,7 @@
         ? getBottleSwigStatus(held.key, held.def, held.inventory)
         : null;
     return {
-      icon: held.def.icon || (held.kind === 'drink' ? '🥤' : '🍽️'),
+      icon: held.def.icon || (held.kind === 'drink' || held.kind === 'foodDrink' ? '🥤' : '🍽️'),
       label: `${held.kind === 'drink' || held.kind === 'foodDrink' ? 'Drink' : held.kind === 'recipe' ? 'Read' : 'Eat'} ${held.def.label || held.key}`,
       action: 'consume_held_item',
       style: 'primary',
@@ -734,7 +730,7 @@
       itemDeps?.showToast?.('Nothing to consume.', false);
       return null;
     }
-    const { key, def, inventory } = held;
+    const { key } = held;
 
     if (held.kind === 'drink') {
       if (held.virtual) {
@@ -804,7 +800,10 @@
     if (immediate != null) return immediate;
 
     const key = held.key;
+    let committed = false; // A repeated animation callback cannot consume a second unit.
     const commit = () => {
+      if (committed) return;
+      committed = true;
       commitHeldConsumable(key);
       lockAfterHeldConsumeCommit();
     };

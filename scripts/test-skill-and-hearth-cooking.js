@@ -365,3 +365,57 @@ assert(!noodleSystem.listIngredientDefinitions('noodleBase').some(entry => entry
 assert.match(noodleDetail.innerHTML, /data-cook-now disabled/, 'the spent saved combination cannot be cooked again');
 
 console.log('skill and hearth cooking tests passed');
+
+  // Regression: raw ingredients, processing and meals share effects, stock and a monotonic clock.
+  {
+    const foodWindow = {}; // Independent real cooking system, with no world/rendering dependencies.
+    const foodDocument = { getElementById: () => ({}) };
+    new Function('window', 'document', fs.readFileSync('docs/js/cooking-data.js', 'utf8'))(foodWindow, foodDocument);
+    new Function('window', 'document', fs.readFileSync('docs/js/cooking-system.js', 'utf8'))(foodWindow, foodDocument);
+    let absoluteHour = 23.75; // Simulates crossing midnight, dawn and save/load.
+    foodWindow.CalendarSystem = { isInitialized: () => true, getAbsoluteGameHour: () => absoluteHour, getHour: () => absoluteHour % 24 };
+    const inventory = { redberries: 3, juiceTest: 1, mealTest: 1, seedTest: 1, prepTest: 1, perfumeTest: 1 };
+    const defs = {
+      juiceTest: { label: 'Redberry Juice', cat: 'processed', cookingCategories: ['juice'], cookingPrimaryEffect: 'fortitude', cookingBaseBoost: 1, cookingProcessMultiplier: 1.5, cookingProcessSteps: [{ multiplier: 1.5 }] },
+      seedTest: { label: 'Seed', cat: 'seed', cookingCategories: ['seeds'], cookingPrimaryEffect: 'farming' },
+      prepTest: { label: 'Preparation only', cat: 'food', requiresPreparation: true },
+      perfumeTest: { label: 'Perfume', cat: 'processed', useMode: 'gift' },
+    };
+    const owner = foodWindow.CookingSystem;
+    owner.init({ ITEM_DEFS: defs, inventory, inventoryItems: [], clampInventoryStack() {} });
+    owner.registerCookedDefinition('mealTest', { label: 'Cooked meal', foodEffects: { fortitude: 7 }, cookingDefaultStars: 4 });
+    owner.recordItemQuality('redberries', 1, 1);
+    owner.recordItemQuality('redberries', 3, 1);
+    owner.recordItemQuality('redberries', 5, 1);
+    owner.recordItemQuality('juiceTest', 3);
+    owner.recordItemQuality('mealTest', 4);
+    const expectedRaw = owner.ingredientEffectTotals(defs.redberries, 5); // Exact Pack-visible formula.
+    const raw = owner.consumeFood('redberries', 5);
+    assert.equal(raw.ok, true);
+    assert.deepEqual(raw.effects, expectedRaw);
+    assert.equal(owner.consumeFood('redberries', 5).ok, false, 'an exhausted selected tier cannot consume another tier');
+    assert.equal(owner.consumeFood('redberries').stars, 1, 'automatic consumption protects better stock');
+    owner.setHeldQuality('redberries', 3);
+    assert.equal(owner.consumeFood('redberries').stars, 3);
+    assert.equal(inventory.redberries, 0);
+    const juice = owner.consumeFood('juiceTest', 3);
+    assert.equal(juice.ok, true);
+    assert.match(juice.message, /^Drank/);
+    assert.deepEqual(juice.effects, owner.ingredientEffectTotals(defs.juiceTest, 3));
+    assert.equal(owner.eat('mealTest', 4).effects.fortitude, 7, 'cooked effects are not multiplied twice');
+    for (const key of ['seedTest', 'prepTest', 'perfumeTest']) {
+      assert.equal(owner.consumeFood(key).ok, false);
+      assert.equal(inventory[key], 1);
+    }
+    const active = owner.getFoodEffectStacks('fortitude');
+    assert.ok(active >= 10);
+    absoluteHour = 24.25;
+    assert.equal(owner.getFoodEffectStacks('fortitude'), active, 'midnight never expires food or extends it by a day');
+    const saved = owner.serialize();
+    assert.ok(saved.activeFoodEffects.every(effect => effect.remainingHours === 23.5));
+    absoluteHour = 100;
+    owner.restore(saved);
+    assert.equal(owner.getFoodEffectStacks('fortitude'), active);
+    absoluteHour += 23.5;
+    assert.equal(owner.getFoodEffectStacks('fortitude'), 0);
+  }

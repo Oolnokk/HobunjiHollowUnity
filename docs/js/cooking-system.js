@@ -123,6 +123,8 @@
         cookingBaseBoost: Number(item.baseBoost) || 1,
         cookingProcessingTier: item.processingTier || 'raw',
         cookingDefaultStars: defaultStarsFor(item),
+        ...(typeof item.edible === 'boolean' ? { edible: item.edible } : {}),
+        ...(typeof item.requiresPreparation === 'boolean' ? { requiresPreparation: item.requiresPreparation } : {}),
       });
       if (key === 'feyHeftroot') {
         const ordinary = deps.ITEM_DEFS.heftroot; // Match ordinary root art and economics without inheriting its Fortitude effect.
@@ -673,10 +675,10 @@
     if (!definition || definition.requiresPreparation || definition.edible === false) return null;
     if (definition.useMode && !['eat', 'drink'].includes(definition.useMode)) return null;
     if (definition.seedFor || definition.cat === 'seed') return null;
-    if (definition.isCookedFood) return 'food';
+    if (definition.isCookedFood) return definition.useMode === 'drink' || /\btea\b/i.test(definition.label || '') ? 'foodDrink' : 'food';
     const categories = definition.cookingCategories || []; // Authored ingredient categories identify edible processed goods.
     const tags = (definition.tags || []).map(tag => String(tag).toLowerCase()); // Legacy foods without cooking metadata remain consumable.
-    const edible = definition.edible === true || definition.useMode === 'eat' ||
+    const edible = definition.edible === true || definition.useMode === 'eat' || definition.useMode === 'drink' ||
       categories.some(category => !NON_INGREDIENT_CATEGORIES.has(category)) ||
       ['crop', 'food', 'meal'].includes(String(definition.cat || '').toLowerCase()) ||
       tags.some(tag => ['food', 'meal', 'crop', 'berry', 'fruit', 'vegetable', 'meat', 'poultry', 'fish', 'mollusk', 'noodles', 'bread', 'cheese', 'curd', 'milk', 'juice', 'tea', 'egg'].includes(tag));
@@ -704,7 +706,8 @@
     const definition = deps?.ITEM_DEFS?.[key]; // Canonical registry, not a transient item-wheel entry.
     const kind = foodUseKind(definition); // Reject materials and target-dependent items before changing stock.
     if (!kind || window.AlchemySystem?.REAGENT_DEFS?.[key] || window.AlchemySystem?.POTION_ITEMS?.[key] ||
-        window.AlchemySystem?.parseBrewedItemKey?.(key) || window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(definition) ||
+        window.AlchemySystem?.parseBrewedItemKey?.(key) ||
+        (!definition.isCookedFood && window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(definition)) ||
         !(deps.inventory[key] > 0)) return { ok: false, message: 'Nothing edible is selected.' };
     const quality = selectedStars ?? peekLowestQuality(key); // Explicit Pack/Hold tier wins; automatic use protects the best stock.
     const effects = ingredientEffectTotals(definition, quality); // Exact same contribution displayed in the Pack and hearth.

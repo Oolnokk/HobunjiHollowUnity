@@ -22749,7 +22749,7 @@
         }
         if (activeAction === 'consume_food_item') {
           const held = getActiveInventoryItem();
-          const result = window.CookingSystem.consumeFood(held?.key);
+          const result = window.CookingSystem.eat(held?.key); // Compatibility dispatch uses the same food consumption owner.
           showToast(result.message, result.ok !== false);
           refreshActionBar();
           return;
