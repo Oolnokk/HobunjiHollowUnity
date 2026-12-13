@@ -86,4 +86,19 @@ cover=null;
 hit({...projectile,team:'bandit',owner:{health:100}});
 assert.equal(damage[2].n,20,'enemy projectiles use the same headshot multiplier');
 assert.equal(effects.length,2,'enemy attacks do not use player enchantments');
-console.log('Ranged head geometry, moving animal skin, impact scaling and cover precedence passed.');
+// A headshot inherits ordinary mastery and its own conditional package.
+target.health = 100;
+const mastered = { ...projectile, masteryDamageMultiplier: 1.2,
+  headshotMastery: { stats: { damageMul: .25, knockbackMul: .5 }, quickBonusAfflictions: { bleedingHealth: .4, woundedStamina: .2 }, quickBonusDebuffs: [{id:'exposed',durationS:12,power:1}] } };
+hit(mastered);
+assert.equal(damage.at(-1).n,30);
+assert.equal(damage.at(-1).k,15);
+assert.equal(damage.at(-1).opts.afflictionBonuses.bleedingHealth,1.1);
+assert.equal(damage.at(-1).opts.afflictionBonuses.woundedStamina,.4);
+assert.equal(damage.at(-1).opts.rangedHeadshotMastery,mastered.headshotMastery);
+hit({...mastered,prevWorldY:1,worldY:1});
+assert.equal(damage.at(-1).n,12);
+assert.equal(damage.at(-1).opts.afflictionBonuses,projectile.afflictionBonuses);
+assert.equal(damage.at(-1).opts.rangedHeadshotMastery,null);
+assert.equal(mastered.afflictionBonuses.bleedingHealth,.15);
+console.log('Ranged head geometry, moving animal skin, impact scaling, mastery isolation and cover precedence passed.');
