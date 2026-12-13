@@ -1080,9 +1080,10 @@
   const MAX_PREPARED_CANVAS_BYTES = 8 * 1024 * 1024; // Bound unique RGBA backing-store bytes, not total process memory.
   const MIN_PREP_INTERVAL_MS = 1500; // Avoid a steady stream of expensive portrait baking while exploring.
   let nextPreparationAt = 0; // Global real-time cooldown, including when switching camps.
+  let idlePreparation = null; // At most one browser idle callback; never force a bake into a busy frame.
   const PREPARE_RANKS = ['grunt', 'lieutenant', 'flasker', 'captain']; // Ordinary support first, captain included.
   let preparedCamp = null, preparingSlot = null; // One background build at a time across all camps.
-  const prepareStats = { ready: 0, reused: 0, coldEscapes: 0, cancelled: 0, failed: 0, lastBuildMs: 0 }; // Mobile diagnostic counters.
+  const prepareStats = { ready: 0, reused: 0, coldEscapes: 0, pendingEscapes: 0, warmEscapes: 0, cancelled: 0, failed: 0, lastBuildMs: 0 }; // Mobile diagnostic counters.
 
   function clearPreparedCamp(rec = preparedCamp) {
     if (!rec) return;
@@ -1093,7 +1094,10 @@
     }
     rec.preparedReserve = [];
     rec.reservePrepBudgetFull = false;
-    if (preparedCamp === rec) preparedCamp = null;
+    if (preparedCamp === rec) {
+      preparedCamp = null;
+      if (idlePreparation) { window.cancelIdleCallback?.(idlePreparation.id); idlePreparation = null; }
+    }
   }
 
   function prepareReserveSlot(rec, rank) {
@@ -1146,7 +1150,7 @@
     return slot;
   }
 
-  function updatePreparedCamp() {
+  function updatePreparedCamp(inIdleBudget = false) {
     if (!deps || !campsEnabled || !window.BanditCombat?.supportsPreparedCampSpawn) {
       clearPreparedCamp();
       return;
@@ -1174,34 +1178,47 @@
       preparedCamp = closest;
     }
     const rec = preparedCamp;
-    if (!rec || preparingSlot || rec.reservePrepBudgetFull || rec.initialGuardsPending || rec.initialGuardSpawnInFlight ||
+    if (!rec || preparingSlot || idlePreparation || rec.reservePrepBudgetFull || rec.initialGuardsPending || rec.initialGuardSpawnInFlight ||
         rec.fireEscapeQueue?.length || rec.fireEscapeInFlight ||
         (rec.preparedReserve?.length || 0) >= MAX_PREPARED_RESERVES ||
         (window.performance?.now?.() ?? Date.now()) < (rec.nextReservePrepAt || 0)) return;
-    // Do not compete with existing live character builds; fill one idle queue slot.
-    if (window.BanditCombat.hasPendingCharacterBuild?.() || window.GameplayInputRouter?.isInCombat?.() ||
-        window.MobileRenderBudget?.shouldSuspend?.()) return;
     const now = window.performance?.now?.() ?? Date.now();
     if (now < nextPreparationAt) return; // One paced bake, never a burst of queued speculative work.
     const rank = PREPARE_RANKS.find(r => (rec.reserveByRank[r] || 0) >
       (rec.preparedReserve || []).filter(slot => slot.rank === r).length);
-    if (rank) { nextPreparationAt = now + MIN_PREP_INTERVAL_MS; prepareReserveSlot(rec, rank); }
+    if (!rank) return; // Fully prepared camps never query combat or request an idle callback.
+    // Do not compete with existing live character builds or active combat.
+    if (window.BanditCombat.hasPendingCharacterBuild?.() || window.GameplayInputRouter?.isInCombat?.() ||
+        window.MobileRenderBudget?.shouldSuspend?.() || window.__climbDebug?.isPaused?.()) return;
+    if (!inIdleBudget && typeof window.requestIdleCallback === 'function') {
+      const ticket = { id: null }; // Identity rejects an obsolete callback even if cancellation is unavailable.
+      idlePreparation = ticket;
+      ticket.id = window.requestIdleCallback(deadline => {
+        if (idlePreparation !== ticket) return;
+        idlePreparation = null;
+        if (deadline.timeRemaining() >= 6) updatePreparedCamp(true); // Recheck all eligibility after waiting; no timeout override.
+      });
+      return;
+    }
+    nextPreparationAt = now + MIN_PREP_INTERVAL_MS;
+    prepareReserveSlot(rec, rank);
   }
 
-  function takePreparedReserve(rec, rank, point, extra) {
+  function takePreparedReserve(rec, rank, point, extra, escape) {
     const slots = rec.preparedReserve;
     const index = slots?.findIndex(slot => slot.rank === rank) ?? -1;
     if (index < 0) return null;
     const [slot] = slots.splice(index, 1); // A reserve slot is consumed only by the existing rank claim.
     rec.reservePrepBudgetFull = false; // Consuming a slot frees capacity for a subsequent bake.
     prepareStats.reused++;
+    if (escape) prepareStats[slot.ready ? 'warmEscapes' : 'pendingEscapes']++;
     slot.release({ x: point.x, y: point.y, extra });
     return slot.promise;
   }
 
   function preparedReserveSnapshot() {
     return { ...prepareStats, camp: preparedCamp?.instance?.id || null,
-      preparing: preparingSlot?.rank || null,
+      preparing: preparingSlot?.rank || null, idleCallbackPending: !!idlePreparation,
       retainedCanvasBytes: (preparedCamp?.preparedReserve || []).reduce((sum, slot) => sum + (slot.canvasBytes || 0), 0),
       canvasBudgetBytes: MAX_PREPARED_CANVAS_BYTES,
       prepared: (preparedCamp?.preparedReserve || []).map(slot => ({ rank: slot.rank, ready: slot.ready })) };
@@ -1315,7 +1332,7 @@
         ...(point.tentExit ? { _banditTentExit: point.tentExit } : {}), // Only ordinary inside-tent reinforcements get an exit permit.
         state: 'idle',
       };
-      const prepared = takePreparedReserve(rec, rank, point, extra);
+      const prepared = takePreparedReserve(rec, rank, point, extra, escape);
       if (escape && !prepared) prepareStats.coldEscapes++;
       c = await (prepared || spawnConfiguredBandit(rec, rank, point.x, point.y, {
         zoneId: rec.zoneId, extra, nameOverride, captainIdentity: rank === 'captain' ? rec : null,
