@@ -403,7 +403,7 @@
       return;
     }
     const script = document.createElement('script');
-    script.src = 'js/performance-debug.js?v=20261212portraitBounds1';
+    script.src = 'js/performance-debug.js?v=20261212merge2693v1';
     script.async = true;
     script.dataset.hobunjiPerformanceDebug = '1';
     script.onload = _installCloudForestDevModeGate;

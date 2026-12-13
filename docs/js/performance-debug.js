@@ -67,6 +67,8 @@
     return String(Math.round(n));
   }
 
+  let saveBlobLengthCache = { revision: null, length: 0 }; // Profiler overlay's save-size line, keyed by HobunjiStorageQuota's save revision.
+
   function ensureProfilerOverlay() {
     let el = document.getElementById('perfProfilerOverlay');
     if (el) return el;
@@ -77,7 +79,11 @@
       padding: '8px 10px', borderRadius: '8px', pointerEvents: 'none',
       background: 'rgba(3,8,16,.82)', color: '#dbeafe', border: '1px solid rgba(125,211,252,.3)',
       font: '11px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
-      whiteSpace: 'pre', textShadow: '0 1px 2px #000', minWidth: '230px'
+      whiteSpace: 'pre-wrap', textShadow: '0 1px 2px #000', minWidth: '230px',
+      // Bounded so it never covers the game: lists are capped in the overlay
+      // text (overlayList), long lines wrap, and anything past the box is clipped.
+      // Copy current (HobunjiCacheAudit) still reports everything.
+      maxWidth: 'min(560px, 48vw)', maxHeight: '58vh', overflow: 'hidden', fontSize: '10px'
     });
     document.body.appendChild(el);
     return el;
@@ -340,6 +346,13 @@
     };
   }
 
+  const OVERLAY_TIMED_ROWS = 12; // On-screen rows per list; the lists accumulate every name ever seen.
+  const OVERLAY_CALLER_ROWS = 4;
+  function overlayList(rows, limit) {
+    if (rows.length <= limit) return rows;
+    return [...rows.slice(0, limit), `  … +${rows.length - limit} more (Copy current has all)`];
+  }
+
   function profilerText() {
     const avgRender = perfState.renderSamples ? perfState.renderCpuMs / perfState.renderSamples : 0;
     const geom = Object.entries(perfState.geometryCategories).sort((a,b) => b[1] - a[1]);
@@ -410,13 +423,13 @@
       // the same 2ms average firing hundreds of times is a real per-second
       // budget problem the plain average alone can't distinguish.
       subsystems.length
-        ? `Timed (≥${SUBSYSTEM_DISPLAY_FLOOR_MS}ms):\n${subsystems.map(([name, value]) => `  ${name} ${value.avg.toFixed(2)} ms  ×${value.samples}`).join('\n')}`
+        ? `Timed (≥${SUBSYSTEM_DISPLAY_FLOOR_MS}ms):\n${overlayList(subsystems.map(([name, value]) => `  ${name} ${value.avg.toFixed(2)} ms  ×${value.samples}`), OVERLAY_TIMED_ROWS).join('\n')}`
         : 'Timed subsystems: none above the display floor',
       ...(livestockCallers.length
-        ? [`_loadWorldLivestock cache-miss callers:\n${livestockCallers.map(([name, value]) => `  ${name.slice('_loadWorldLivestock miss caller: '.length)}  ×${value.samples}`).join('\n')}`]
+        ? [`_loadWorldLivestock cache-miss callers:\n${overlayList(livestockCallers.map(([name, value]) => `  ${name.slice('_loadWorldLivestock miss caller: '.length)}  ×${value.samples}`), OVERLAY_CALLER_ROWS).join('\n')}`]
         : []),
       ...(currentLivestockCallers.length
-        ? [`currentLivestock() (livestock-nursery.js) callers:\n${currentLivestockCallers.map(([name, value]) => `  ${name.slice('currentLivestock miss caller: '.length)}  ×${value.samples}`).join('\n')}`]
+        ? [`currentLivestock() (livestock-nursery.js) callers:\n${overlayList(currentLivestockCallers.map(([name, value]) => `  ${name.slice('currentLivestock miss caller: '.length)}  ×${value.samples}`), OVERLAY_CALLER_ROWS).join('\n')}`]
         : []),
       wildlifeLod ? `LOD bandits ${wildlifeLod.activeBandits}/${wildlifeLod.totalBandits} active · wildlife ${wildlifeLod.visuallyActiveWildlife}/${wildlifeLod.totalWildlife} visible` : 'LOD counts unavailable',
       // longTaskMs is the browser's OWN measured total main-thread-blocking
@@ -457,18 +470,34 @@
       // reads its live size directly to confirm or rule that out.
       (() => {
         try {
-          const raw = root.localStorage?.getItem('hobunjiSaveMeta');
-          return raw ? `Save blob (hobunjiSaveMeta): ${(raw.length / 1e6).toFixed(2)} MB (${formatCount(raw.length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
+          // Re-read only when the storage guard reports a new save revision: a
+          // multi-MB getItem twice a second was itself a visible overlay cost.
+          const revision = root.HobunjiStorageQuota?.getSaveMetaRevision?.();
+          if (revision === undefined || revision !== saveBlobLengthCache.revision) {
+            const raw = root.localStorage?.getItem('hobunjiSaveMeta');
+            saveBlobLengthCache = { revision, length: raw ? raw.length : 0 };
+          }
+          const length = saveBlobLengthCache.length;
+          return length ? `Save blob (hobunjiSaveMeta): ${(length / 1e6).toFixed(2)} MB (${formatCount(length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
         } catch (_) { return 'Save blob (hobunjiSaveMeta): unavailable'; }
       })(),
     ].join('\n');
+  }
+
+  // Periodic text updates change the existing text node in place. Replacing it
+  // (textContent =) is a child-list change, which makes Chrome re-check :has()
+  // rules on its ancestors; a character-data change does not.
+  function setTextInPlace(element, text) {
+    const node = element.firstChild;
+    if (node && node.nodeType === 3 && !node.nextSibling) { if (node.data !== text) node.data = text; }
+    else if (element.textContent !== text) element.textContent = text;
   }
 
   function updatePerformanceUI(now) {
     const fpsEl = document.getElementById('fpsCounter');
     if (fpsEl) {
       fpsEl.style.display = fpsEnabled ? 'block' : 'none';
-      if (fpsEnabled) fpsEl.textContent = `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`;
+      if (fpsEnabled) setTextInPlace(fpsEl, `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`);
     }
     const overlay = document.getElementById('perfProfilerOverlay');
     if (profilerEnabled) {
@@ -478,7 +507,7 @@
       }
       const target = overlay || ensureProfilerOverlay();
       target.style.display = 'block';
-      target.textContent = profilerText();
+      setTextInPlace(target, profilerText());
       perfState.renderCpuMs = 0;
       perfState.renderSamples = 0;
       perfState.longTasks = 0;
@@ -1387,30 +1416,40 @@
     const lagBtnLabel = document.createElement('span');
     lagBtnLabel.textContent = 'Copy hitch / lunge history';
     lagBtnLabel.style.fontSize = '12px';
-    lagBtnLabel.title = 'Copies bounded gameplay hitch history with baseline, browser timing and script attribution, enemy, attack and activity context.';
+    lagBtnLabel.title = 'Summary: a few KB of plain text (where the time went, slowest frames, per-lunge lines) that fits in a chat message. Full JSON: every frame row and raw browser evidence; can be megabytes.';
+    const btnCss = 'font-size:11px;padding:3px 10px;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#d1d5db';
     const lagBtn = document.createElement('button');
     lagBtn.type = 'button';
-    lagBtn.textContent = 'Copy';
-    lagBtn.style.cssText = 'font-size:11px;padding:3px 10px;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#d1d5db';
+    lagBtn.textContent = 'Summary';
+    lagBtn.style.cssText = btnCss;
+    const lagJsonBtn = document.createElement('button');
+    lagJsonBtn.type = 'button';
+    lagJsonBtn.textContent = 'Full JSON';
+    lagJsonBtn.style.cssText = btnCss+';opacity:.75';
     const hitchText = document.createElement('textarea'); // Local fallback directly beneath hitch controls.
     hitchText.readOnly = true;
     hitchText.setAttribute('aria-label', 'Gameplay hitch report');
     hitchText.style.cssText = reportText.style.cssText;
-    lagBtn.addEventListener('click', async () => {
-      if (!hitchHistory.length) { flashButtonLabel(lagBtn, 'None yet'); return; }
-      const text = JSON.stringify(root.GameplayHitchRecorder.history(), null, 2);
+    const copyHitch = async (button, makeText) => {
+      if (!hitchHistory.length) { flashButtonLabel(button, 'None yet'); return; }
+      const text = makeText();
       try {
         if (typeof root.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
         await root.navigator.clipboard.writeText(text);
-        flashButtonLabel(lagBtn, 'Copied!');
+        flashButtonLabel(button, 'Copied!');
       } catch (_) {
         hitchText.value = text;
         hitchText.style.display = 'block';
         hitchText.focus(); hitchText.select();
-        flashButtonLabel(lagBtn, 'Report shown');
+        flashButtonLabel(button, 'Report shown');
       }
-    });
-    lagBtnRow.append(lagBtnLabel, lagBtn);
+    };
+    lagBtn.addEventListener('click', () => copyHitch(lagBtn, () => summarizeHitchHistory()));
+    lagJsonBtn.addEventListener('click', () => copyHitch(lagJsonBtn, () => JSON.stringify(exportHitchHistory()))); // Minified: pretty-printing roughly doubled an already huge export.
+    const lagBtns = document.createElement('span');
+    lagBtns.style.cssText = 'display:flex;gap:6px';
+    lagBtns.append(lagBtn, lagJsonBtn);
+    lagBtnRow.append(lagBtnLabel, lagBtns);
     box.appendChild(lagBtnRow);
     box.appendChild(hitchText);
 
@@ -1995,6 +2034,93 @@
     return JSON.parse(JSON.stringify(hitchHistory.map(report=>({...report,timeline:{...report.timeline,frameGaps:summarizeFrameGaps(report)}}))));
   }
 
+  // Short plain-text digest of an exported history (default: the live one).
+  // The full export is often megabytes (every report carries up to 90 frame
+  // rows plus raw browser evidence); this answers "where did the time go" in
+  // a few KB that fit in a chat message or bug report. Pure: it reads only the
+  // exported JSON shape, so an old saved export can be summarized from the
+  // console with GameplayHitchRecorder.summary(JSON.parse(text)).
+  function summarizeHitchHistory(history) {
+    const reports=Array.isArray(history)?history:exportHitchHistory();
+    if(!reports.length)return 'No hitch or lunge reports recorded yet.';
+    const ms=v=>Number.isFinite(v)?(Math.abs(v)>=10?Math.round(v):Math.round(v*10)/10)+'ms':'?';
+    const pct=(a,b)=>b>0?Math.round(100*a/b)+'%':'?';
+    const quant=(values,q)=>{const s=values.filter(Number.isFinite).sort((a,b)=>a-b);return s.length?s[Math.min(s.length-1,Math.floor(q*(s.length-1)+0.5))]:NaN;};
+    const frames=new Map(),gaps=new Map(); // Overlapping reports share frames; count each once.
+    for(const report of reports){
+      for(const f of timelineFrames(report))frames.set(f.area+':'+f.frameId,f);
+      for(const g of report.timeline?.frameGaps?.gaps||[])gaps.set(report.area+':'+g.nextFrameId,{...g,area:report.area});
+    }
+    const frameList=[...frames.values()],gapList=[...gaps.values()];
+    const lunges=reports.filter(r=>r.kind==='player-lunge');
+    const build=reports.at(-1).captureBuild||{};
+    const areas=[...new Set(reports.map(r=>r.area).filter(Boolean))];
+    const lines=[];
+    lines.push('== Hobunji hitch/lunge summary ==');
+    lines.push(reports.length+' reports ('+lunges.length+' lunges, '+(reports.length-lunges.length)+' relative hitches) · area '+(areas.join(', ')||'?')+
+      ' · commit '+(build.commit?build.commit.slice(0,10):'not in URL')+' · '+(build.renderer||'?')+(build.backend?'/'+build.backend:'')+
+      ' · pixelRatio '+(build.pixelRatio??'?')+' · fullResidency '+build.fullResidency+' · profiler '+(build.profilerEnabled?'ON (adds cost)':'off'));
+    const sched=frameList.map(f=>f.schedulerMs),gapMs=gapList.map(g=>g.gapMs);
+    const baseline=quant(reports.map(r=>r.baselineFrameMs),0.5);
+    const gcFrames=frameList.filter(f=>f.majorGcBefore===true);
+    lines.push('');
+    lines.push('Frames: '+frameList.length+' unique · game work (scheduler) median '+ms(quant(sched,0.5))+', p95 '+ms(quant(sched,0.95))+', max '+ms(Math.max(...sched.filter(Number.isFinite)))+
+      ' · baseline frame '+ms(baseline)+(Number.isFinite(baseline)?' (~'+Math.round(1000/baseline)+' fps)':''));
+    const gapTotal=gapMs.reduce((a,b)=>a+(b||0),0);
+    const schedAdj=gapList.reduce((a,g)=>a+(frames.get(g.area+':'+g.nextFrameId)?.schedulerMs||0),0); // Game work of the frame each gap leads into.
+    if(gapList.length){
+      const identified=gapList.reduce((a,g)=>a+(g.identifiedWorkOverlapMs||0),0);
+      lines.push('Between frames (browser render/GPU/GC/other tasks): '+gapList.length+' gaps, median '+ms(quant(gapMs,0.5))+', max '+ms(Math.max(...gapMs))+
+        ' · '+pct(gapTotal,gapTotal+schedAdj)+' of measured wall time is BETWEEN frames, '+pct(schedAdj,gapTotal+schedAdj)+' inside game scripts'+
+        ' · only '+pct(identified,gapTotal)+' of gap time is attributed to a named source');
+    }
+    lines.push('Major GCs detected: '+gcFrames.length+' of '+frameList.length+' frames had a full GC just before them'+(gcFrames.length?' (frames '+gcFrames.slice(0,8).map(f=>f.frameId).join(', ')+')':''));
+
+    const tally=(rows,key)=>{const m=new Map();for(const f of frameList)for(const row of f[key]||[]){const e=m.get(row.name)||{total:0,max:0,n:0};e.total+=row.ms;e.max=Math.max(e.max,row.ms);e.n++;m.set(row.name,e);}
+      return [...m].sort((a,b)=>b[1].total-a[1].total);};
+    const fmtTally=(rows,n)=>rows.slice(0,n).map(([name,e])=>'  '+name+': avg '+ms(e.total/frameList.length)+'/frame, worst '+ms(e.max)).join('\n');
+    const subs=tally(frameList,'subsystems'),subscribers=tally(frameList,'subscribers');
+    if(subs.length){lines.push('');lines.push('Top game subsystems (inclusive — nested rows overlap, do not add up):');lines.push(fmtTally(subs,8));}
+    if(subscribers.length){lines.push('Top frame subscribers:');lines.push(fmtTally(subscribers,6));}
+
+    const gapSources=new Map();
+    for(const g of gapList)for(const [kind,list] of [['producer',g.producerSources],['callback',g.callbackSources],['script',g.scriptSources]])
+      for(const s of list||[]){const k=kind+': '+s.source,e=gapSources.get(k)||{total:0,max:0};e.total+=s.overlapMs||0;e.max=Math.max(e.max,s.overlapMs||0);gapSources.set(k,e);}
+    const gapTop=[...gapSources].filter(([,e])=>e.total>=1).sort((a,b)=>b[1].total-a[1].total).slice(0,6);
+    if(gapTop.length){lines.push('');lines.push('Named work found between frames:');lines.push(gapTop.map(([k,e])=>'  '+k+': total '+ms(e.total)+', worst '+ms(e.max)).join('\n'));}
+
+    const gapBefore=f=>gaps.get(f.area+':'+f.frameId)?.gapMs??0;
+    const slow=frameList.map(f=>({f,total:(f.schedulerMs||0)+gapBefore(f)})).sort((a,b)=>b.total-a.total).slice(0,6);
+    lines.push('');
+    lines.push('Slowest frames (gap before + game work):');
+    for(const {f,total} of slow){
+      const top=(f.subsystems||[]).slice(0,3).map(s=>s.name+' '+ms(s.ms)).join(', ');
+      lines.push('  #'+f.frameId+' '+ms(total)+' = gap '+ms(gapBefore(f))+' + game '+ms(f.schedulerMs)+(f.majorGcBefore?' · MAJOR GC':'')+(f.after?.lunging?' · lunging':'')+
+        (f.draws?' · '+(f.draws.calls??'?')+' draws':'')+(top?' · '+top:''));
+    }
+
+    if(lunges.length){
+      lines.push('');
+      lines.push('Per lunge:');
+      for(const r of lunges.slice(-12)){
+        const own=timelineFrames(r),worst=own.reduce((w,f)=>(f.schedulerMs||0)+gapBefore(f)>((w?.schedulerMs||0)+(w?gapBefore(w):0))?f:w,null);
+        lines.push('  lunge '+(r.lunge?.sequence??'?')+': input→commit '+ms(r.lunge?.inputToCommitMs)+' · '+own.length+' frames · worst '+(worst?'#'+worst.frameId+' '+ms((worst.schedulerMs||0)+gapBefore(worst)):'?')+
+          ' · GC frames '+own.filter(f=>f.majorGcBefore===true).length+' · '+(r.timeline?.recoveryEnded||'?'));
+      }
+      if(lunges.length>12)lines.push('  ('+(lunges.length-12)+' older lunges omitted)');
+    }
+
+    lines.push('');
+    const verdict=[];
+    if(gapList.length&&gapTotal>schedAdj)verdict.push('Most frame time is spent OUTSIDE game scripts (between frames). Look at rendering/GPU cost, garbage collection and browser work before optimizing gameplay code.');
+    else if(subs.length)verdict.push('Most frame time is inside game scripts; biggest inclusive subsystem: '+subs[0][0]+'.');
+    const slowGc=slow.filter(s=>s.f.majorGcBefore).length;
+    if(slowGc)verdict.push(slowGc+' of the '+slow.length+' slowest frames follow a major GC — allocation pressure, not a single slow system.');
+    if(build.profilerEnabled)verdict.push('The live profiler was on during capture; it inflates timings. Record again with it off for cleaner numbers.');
+    lines.push('Reading: '+(verdict.join(' ')||'not enough data.'));
+    return lines.join('\n');
+  }
+
   function ingestHitchBrowser(type, entries) {
     if (!hitchEnabled) return;
     for (const entry of entries || []) {
@@ -2445,6 +2571,7 @@
     noteMeasuredSpan(label,start,end){if(hitchEnabled&&end-start>=2)appendHitchActivity(label,null,start,end,null,null,null);}, // Synchronous producer spans; never mark async waits as CPU.
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: exportHitchHistory,
+    summary: summarizeHitchHistory, // Compact text; pass a saved export (parsed JSON array) to summarize an old capture.
     majorGcCount: () => gcMajorCount, // Canary-detected full GCs while the recorder was timing frames.
   });
   document.addEventListener('visibilitychange', () => {

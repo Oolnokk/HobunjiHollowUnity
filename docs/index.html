@@ -220,7 +220,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261211prConflictBundle1"></script>
+  <script src="js/format-utils.js?v=20261212ha0a33bd"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -330,7 +330,7 @@
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
-  <script src="debug.js?v=20261212portraitBounds1"></script>
+  <script src="debug.js?v=20261212merge2693v1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
   <script src="config/scratchbones-config.js?v=20261211tothalCadence2"></script>
@@ -343,7 +343,7 @@
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261211compactPackAudit2">
+  <link rel="stylesheet" href="style.css?v=20261212closedPanelsHidden2">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -380,7 +380,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261202rigGaze1"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261212h0d46df9"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261212h26a7b66"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261208lazyNpc4"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -592,7 +592,7 @@
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="cooking-runtime"></script>
-  <script src="js/key-item-system.js?v=20261205mail1"></script>
+  <script src="js/key-item-system.js?v=20261212h0dbb2c1"></script>
   <!-- Alchemy (reagent/effect defs, potion brewing, shared timed effects) —
        window.AlchemySystem. Self-contained aside from deps injected via
        init(), so load order relative to the other systems above doesn't
@@ -640,7 +640,7 @@
   <script src="js/farm-production.js?v=20261130farmRebase1"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261207barnrot2"></script>
-  <script src="js/world-meta-store.js?v=20261130retirementAudit2"></script>
+  <script src="js/world-meta-store.js?v=20261212hf6af57e"></script>
   <script src="js/farm-animals.js?v=20261208perfIntegration2"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -863,7 +863,7 @@
   <script src="js/modular-weapons.js?v=20261130flailRestAngle1"></script>
   <script src="js/bandit-captain-armaments.js?v=20261207custodyRecovery2"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261206fightClub1"></script>
-  <script src="js/mail-delivery.js?v=20261205mail2"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
+  <script src="js/mail-delivery.js?v=20261212h5ba6186"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/foundry-shop.js?v=20261202h2dacc22"></script>
   <script src="js/metal-reinforcement.js?v=20261202h3d2fc96"></script>
   <script src="js/metal-rarity.js?v=20261202rarity1"></script>
@@ -910,7 +910,7 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
-  <script src="js/dev-spawner.js?v=20261208perfIntegration2"></script>
+  <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
   <script src="js/dev-inspect-tools.js?v=20261202worldCollision2"></script> <!-- Developer-only fly camera, enemy freeze and random dungeon jump (window.DevInspectTools); before game.js. -->
@@ -1005,7 +1005,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261212starterPantsAudit3"></script>
+  <script src="js/equipment-panel.js?v=20261213hf602051"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1063,7 +1063,7 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261212h5b43db9"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261212h5f20a8d"></script>
   <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
@@ -1126,7 +1126,7 @@
        each zone's deterministic complete tile blueprint. -->
   <script src="js/mobile-render-budget.js?v=20261009ha68a47f"></script>
   <script src="js/player-tile-events.js?v=20261210tileCadence1"></script> <!-- Shared tile transitions for stationary-world caches. -->
-  <script src="js/wilderness-chunks.js?v=20261210smoothstrideMerge1"></script>
+  <script src="js/wilderness-chunks.js?v=20261213heeba67a"></script>
   <!-- PNG-plane avatar outline occluders: registry of sprite-plane meshes on
        outline layer 4 plus the depth-only replay game.js runs before its
        outline passes (window.PngPlaneOutlineOccluder; game.js calls init). -->
@@ -1142,6 +1142,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261210tileCadence1"></script>
   <script src="js/world-portrait-life.js?v=20261116nearbyExpressions1"></script>
+  <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
   <div id="gameShell">
@@ -2701,6 +2702,13 @@
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
+              <div class="settings-name">Teleport to Empty Test Room</div>
+              <div class="settings-desc">Warp to a bare interior room with nothing in it, to see whether this machine can reach 30 fps at all (Debug → Base cost A/B works here too). Press again to warp back to where you were.</div>
+            </div>
+            <button type="button" id="devTeleportEmptyRoomBtn" class="settings-small-btn">Teleport</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
               <div class="settings-name">Teleport to Wilderness Chunk Lab</div>
               <div class="settings-desc">Warp to a real procedurally generated wilderness zone sized down to just a few chunks, instead of a full map — for isolating terrain/foliage render cost and checking chunk unload/rebuild for anything that doesn't get released (pair with "Show Chunk Grid"/"Audit Loaded Chunks" below and the Performance Profiler's GPU counts). Press again to warp back.</div>
             </div>
@@ -3281,7 +3289,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261212waistNeck1"></script>
+  <script src="game.js?v=20261212merge2693v1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
