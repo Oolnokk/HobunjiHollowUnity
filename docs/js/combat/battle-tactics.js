@@ -462,9 +462,13 @@
     trap.visualProgress=Math.min(1,trap.visualProgress+Math.max(0,dt)/duration);
     window.FurniturePuzzleRuntime?.applyMechanism?.(trap.visual,trap.visualProgress);
   }
+  let lastTrapAudioError=null; // Mobile-readable audio faults must never abort trap gameplay.
+  function safeTrapAudio(cue,play){
+    try{play();}catch(error){lastTrapAudioError={cue,message:String(error?.message||error)};}
+  }
   function playTrapLoadSfx(trap,semitones){
     const source={x:trap.x,y:trap.y,areaId:trap.area,worldY:trap.ground}; // Static emitter in combat pixel coordinates, independent of the caught actor.
-    window.AudioSystem?.playObjectSfxKeyIndependentPitch?.('beastTrapMechanism',Math.pow(2,semitones/12),1,source);
+    safeTrapAudio('mechanism:'+semitones,()=>window.AudioSystem?.playObjectSfxKeyIndependentPitch?.('beastTrapMechanism',Math.pow(2,semitones/12),1,source));
   }
   function finishTrapArmSfx(trap){
     if(!trap.armSfxPending)return;
@@ -474,7 +478,7 @@
   }
   function playTrapPlacementSfx(trap){
     const tile=deps.TILE||64;
-    window.AudioSystem?.playObjectSfxKeyAt?.('witchBombGroundHit',trap.x/tile,trap.y/tile,trap.area,trap.ground,{pitch:Math.pow(2,-9/12),earshotTiles:14});
+    safeTrapAudio('placement-impact',()=>window.AudioSystem?.playObjectSfxKeyAt?.('witchBombGroundHit',trap.x/tile,trap.y/tile,trap.area,trap.ground,{pitch:Math.pow(2,-9/12),earshotTiles:14}));
     trap.armSfxPending=true; // Separate the impact and mechanism onsets without a frame-loop check.
     if(typeof window.setTimeout==='function')window.setTimeout(()=>finishTrapArmSfx(trap),90);
     else finishTrapArmSfx(trap);
@@ -588,9 +592,9 @@
     const id=selected(),actor=deps?.getPlayer?.();
     if(!actor||!available(id)||!eligibility(id)||deps.canActivate?.()!==true||deps.canStartTactic?.()===false){deps?.showToast?.('Battle tactic unavailable');return false;}
     const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):id==='flaskHolster'?window.AlchemyFlasks?.throwRandomLoadoutFlaskAtFeet?.(deps.dodgeForFlaskTactic)===true:false;
-    if(ok){if(id==='flaskHolster')refreshCombatArch();deps.onActivated?.(id);}else deps.showToast?.(TACTICS[id].label+' unavailable');
+    if(ok){if(id==='flaskHolster'){lastEvent={kind:'flask-holster',x:actor.x,y:actor.y};refreshCombatArch();}deps.onActivated?.(id);}else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();
