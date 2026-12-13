@@ -802,52 +802,41 @@
     const root=(phase+Math.acos(Math.max(-1,Math.min(1,(target-c)/radius)))+2*Math.PI)%(2*Math.PI);
     return root<=best+1e-7?Math.min(root,best):best;
   }
-  // A directed shaft line through its own pivot must keep the head on the
-  // same side as in the authored rest. Work in the character XZ plane:
-  // each head landmark gives an interval of allowed shaft bearings, and
-  // intersecting those intervals gives the exact angular limit for this proxy.
-  // No triangle tests, sampled blend grids, or temporal branch switching.
-  function shoulderOffsetYawLimit(referenceYaw,desiredYaw,neck,points,lead,result) {
-    const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  // Clamp the shaft on the same side of the neck as its authored rest.
+  // Work in neck-relative coordinates: when a head corner approaches the
+  // pivot's transverse plane, yaw clearance is becoming ill-conditioned.
+  // Gradually contract the allowed interval toward the neck tangent BEFORE
+  // a corner reaches the pivot, rather than selecting a new angular branch.
+  function shoulderOffsetYawLimit(referenceYaw,desiredYaw,neck,points,lead,result,restSide=0) {
     const distance=Math.hypot(neck.x,neck.z);
     result.distance=distance;result.feasible=true;result.correction=0;
     if(distance<1e-6){result.feasible=false;return result;}
-    const neckBearing=Math.atan2(neck.x,neck.z);
-    // The neutral line chooses the half-plane, never the live head turn.
-    const side=Math.sin(neckBearing-referenceYaw)>=0?1:-1;
-    const anchor=referenceYaw+wrap(neckBearing-referenceYaw-side*Math.PI/2)+side*Math.PI/2;
-    const center=anchor-side*Math.PI/2;
-    const neckLo=center-Math.PI/2+lead,neckHi=center+Math.PI/2-lead;
-    let lo=neckLo,hi=neckHi,ambiguous=0;
+    const nx=neck.x/distance,nz=neck.z/distance;
+    const neckBearing=Math.atan2(nx,nz);
+    const side=restSide|| (Math.sin(neckBearing-referenceYaw)>=0?1:-1);
+    const centerRaw=neckBearing-side*Math.PI/2;
+    const center=referenceYaw+Math.atan2(Math.sin(centerRaw-referenceYaw),Math.cos(centerRaw-referenceYaw));
+    const half=Math.PI/2-lead;
+    let lo=-half,hi=half,confidence=1;
     for(const point of points){
-      const radius=Math.hypot(point.x,point.z);
-      if(radius<1e-6){result.feasible=false;ambiguous=1;continue;}
-      const relative=wrap(Math.atan2(point.x,point.z)-anchor);
-      // Near an antipodal bearing the pivot lies on/inside the head proxy.
-      // Fade toward the fixed neck-normal fallback across this impossible
-      // sector so crossing +/-pi cannot select the opposite branch.
-      const fade=Math.max(lead,Math.PI/180);
-      ambiguous=Math.max(ambiguous,Math.max(0,Math.min(1,(Math.abs(relative)-(Math.PI-fade))/fade)),Math.max(0,1-radius/(distance*.025)));
-      const bearing=anchor+relative;
-      const middle=bearing-side*Math.PI/2;
-      lo=Math.max(lo,middle-Math.PI/2+lead);
-      hi=Math.min(hi,middle+Math.PI/2-lead);
+      const along=point.x*nx+point.z*nz;
+      const across=point.x*nz-point.z*nx;
+      // Half of the neck separation is a continuous transition band.
+      // Inside it, the proxy is too close to guarantee a stable yaw-only
+      // solution. The bounded atan2 input has no origin or antipodal seam.
+      const t=Math.max(0,Math.min(1,along/(distance*.5)));
+      confidence=Math.min(confidence,t*t*(3-2*t));
+      const bearing=Math.atan2(across,Math.max(along,distance*.1));
+      lo=Math.max(lo,bearing-half);
+      hi=Math.min(hi,bearing+half);
     }
-    // When the projected head surrounds the pivot there is no yaw-only
-    // solution. Use the center of the conflicting bounds within the
-    // neck-safe interval, rather than jumping to the opposite half-plane.
-    if(lo>hi){
-      result.feasible=false;
-      lo=hi=Math.max(neckLo,Math.min(neckHi,(lo+hi)/2));
-    }
-    const desired=desiredYaw;
-    let bounded=Math.max(lo,Math.min(hi,desired));
-    if(ambiguous>0){
-      result.feasible=false;
-      bounded+=(center-bounded)*ambiguous;
-    }
-    result.correction=bounded-desired;
-    result.lo=lo;result.hi=hi;result.side=side;
+    if(lo>hi){result.feasible=false;lo=hi=(lo+hi)/2;}
+    if(confidence<1-1e-9)result.feasible=false;
+    const bounded=center+Math.max(lo,Math.min(hi,desiredYaw-center));
+    const final=center+(bounded-center)*confidence;
+    result.correction=final-desiredYaw;
+    result.lo=center+lo*confidence;result.hi=center+hi*confidence;result.side=side;
+    result.confidence=confidence;
     return result;
   }
   // The head is a flat skinned portrait. Use its existing head-scale bone
