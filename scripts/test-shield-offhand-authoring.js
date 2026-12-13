@@ -77,10 +77,30 @@ assert.equal(G.offhandStanceKeyForAction('counter_shield','strike'),'counterWind
 assert.equal(G.offhandStanceKeyForAction('counter_shield_riposte','neutral'),'counterWindup');
 assert.equal(G.offhandStanceKeyForAction('counter_shield_riposte','strike'),'counterStrike');
 controls.actionSelect.value='something_else';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').guard);
+// Async compatible weapon swaps must never overwrite a selected Counter Shield timeline.
+let idlePreviewCalls=0;root.AttackIdleStanceEditor={previewDualWieldMain:()=>idlePreviewCalls++};
+for(const action of ['counter_shield','counter_shield_riposte']){
+  controls.actionSelect.value=action;
+  S.setPreview('');G.editorToolChanged();
+  assert.equal(idlePreviewCalls,0);
+  S.setPreview('roundshield');G.editorToolChanged();
+  assert.equal(idlePreviewCalls,0);
+}
+controls.actionSelect.value='something_else';G.editorToolChanged();assert.equal(idlePreviewCalls,0);
+S.setPreview('');G.editorToolChanged();assert.equal(idlePreviewCalls,1);
+S.setPreview('roundshield');
+controls.actionSelect.value='counter_shield_riposte';
+root.HobunjiAttackEditorToolContext.previewProgress=.8;
+controls.scrub.value='.799';
+assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterStrike);
+delete root.HobunjiAttackEditorToolContext.previewProgress;
 delete root.HobunjiAttackEditorToolContext;root.location.pathname='/index.html';root.Combat.deps.equipmentSlots.shield='roundshield';
 weaponSnapshot={...weaponSnapshot,combatNeutralInjected:true,combatOffhandStance:'counterShield',combatProgress:.5,combatWindupFrac:.5,combatStrikeFrac:.8,combatHoldFrac:.9};
 assert.equal(G.currentOffhandStance().elbow.z,.27);
 assert.equal(G.currentSecondaryGripAnimationState().offhandIdlePose.elbow.z,.27);
 weaponSnapshot.combatOffhandStance=null;assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').guard);
+root.Combat.counterShieldPlayerPresentation={isRaised:key=>key==='roundshield'};
+assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterWindup);
+delete root.Combat.counterShieldPlayerPresentation;
 root.Combat.deps.equipmentSlots.shield=null;assert.equal(G.currentOffhandStance(),null);
 console.log('offhand calibration, elbow and guard authoring: passed');

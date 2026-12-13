@@ -963,6 +963,7 @@
     });
 
     window.Combat.counterShieldPlayerPresentation = {
+      isRaised: key => active&&guardItemKey===key, // Cheap pose continuity query; no debug snapshot allocation.
       snapshot: getPresentationSnapshot,
       logSnapshot: (reason = 'manual') => logPresentationSnapshot(reason, true),
       resolveToolHolder: () => window.Combat.deps?.toolHolder?.() || null,

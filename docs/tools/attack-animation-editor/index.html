@@ -358,7 +358,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
 <script src="../../js/shield-equipment.js?v=20261213offhandEditor1"></script>
 <script src="../../js/shield-visuals.js?v=20261213offhandElbow1"></script>
-<script src="../../js/held-action-animations.js?v=20261213parryAuthored1"></script>
+<script src="../../js/held-action-animations.js?v=20261213counterShieldParity1"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -3055,6 +3055,11 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   setOffhandAuthoringBase(active) { offhandAuthoringBase = !!active; toolBase.position.x = toolBaseSideX(); toolBase.updateMatrixWorld?.(true); refreshGizmoTarget(); },
   get toolKey() { return currentToolKey; },
   get editPhase() { return editPhase; }, // Offhand stance authoring follows the existing selected phase.
+  get previewProgress() { return previewT; }, // Exact pose clock shared with offhand sampling.
+  focusOffhandEditPhase() {
+    if(!playing&&Math.abs(previewT-phasePreviewT(editPhase))<1e-9)return;
+    selectEditPhase(editPhase); // Stop playback and show the exact frame being authored.
+  },
   previewTorchIdlePose(pose) {
     if (currentActionId !== 'torch_idle' || !pose) return false;
     anim.poses.neutral = { ...anim.poses.neutral, ...pose }; // The exported torch has distinct Windup/Strike: sidebar edits only the live Neutral.

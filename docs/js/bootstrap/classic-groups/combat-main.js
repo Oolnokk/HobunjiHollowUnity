@@ -25,7 +25,7 @@
     "js/combat/combat-combo.js?v=20261213comboCycle1",
     "js/combat/combat-quickattacks.js?v=20261213comboCycle1",
     "js/combat/combat-mounted.js?v=20261211attackTiming1",
-    "js/combat/combat-counter-shield.js?v=20261213offhandElbow1",
+    "js/combat/combat-counter-shield.js?v=20261213counterShieldParity1",
     "js/combat/combat-blink-dodge.js?v=20261210hypedFeyMotion4",
     "js/combat/combat-charged-breaker.js?v=20261211attackTiming1",
     "js/combat/combat-flurry.js?v=20261211attackTimingAudit3",

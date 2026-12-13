@@ -3541,12 +3541,12 @@
     if(inAttackEditor()){
       kind=counterOffhandKindForAction(document.getElementById('actionSelect')?.value);
       if(!kind)return sampleOffhandStance(entry,null,0);
-      progress=Number(document.getElementById('scrub')?.value)||0;
+      progress=global.HobunjiAttackEditorToolContext?.previewProgress??(Number(document.getElementById('scrub')?.value)||0); // Exact animation time, not a rounded HTML range value.
       wf=Number(document.getElementById('windupFrac')?.value??.5);sf=Number(document.getElementById('strikeFrac')?.value??1);hf=Number(document.getElementById('holdFrac')?.value??1);
     }else{
       const snapshot=runtimeSnapshot===undefined?global.WeaponToolStances?.getRuntimeState?.():runtimeSnapshot;
       kind=snapshot?.combatOffhandStance;
-      if(!kind)return sampleOffhandStance(entry,null,0);
+      if(!kind)return global.Combat?.counterShieldPlayerPresentation?.isRaised?.(shield.key)?entry.counterWindup:sampleOffhandStance(entry,null,0); // No guard drop in the brief gap before the next hold visual.
       progress=snapshot.combatProgress;wf=snapshot.combatWindupFrac;sf=snapshot.combatStrikeFrac;hf=snapshot.combatHoldFrac;slow=snapshot.combatWindupSlowdown;
     }
     const cached=offhandSampleCache;
@@ -4637,6 +4637,7 @@
     function updateStance(channel,value,elbow=false){
       const key=select.value,stance=stanceKey();
       if(!key)return;
+      if(counterOffhandKindForAction(document.getElementById('actionSelect')?.value))global.HobunjiAttackEditorToolContext?.focusOffhandEditPhase?.(); // Editing a keyframe freezes its exact pose instead of an unrelated scrub time.
       mutate(next=>{
         const base=OFFHAND_DEFAULTS[key][stance],pose=next.offhandAttachments[key][stance];
         if(elbow)pose.elbow[channel]=offhandNumber(value,base.elbow[channel],-1.5,1.5);
@@ -4887,7 +4888,7 @@
         setEditorIdlePreview(false);
         editorSecondaryPoses[phase].dualWield = dual.checked;
         if (dual.checked) {
-          if (phase === 'neutral' && isDualWieldWeapon(editorCurrentToolKey())) global.AttackIdleStanceEditor?.previewDualWieldMain?.();
+          if (phase === 'neutral' && !counterOffhandKindForAction(document.getElementById('actionSelect')?.value) && !global.HobunjiShieldEquipment?.getPreview?.() && isDualWieldWeapon(editorCurrentToolKey())) global.AttackIdleStanceEditor?.previewDualWieldMain?.();
         }
         patchEditorJsonView();
         syncEditorSpanUi();
