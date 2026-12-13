@@ -3647,6 +3647,18 @@
     if(opts.extra?.ruinSkeletonHealthMultiplier)def.maxHealth=Math.round(def.maxHealth*opts.extra.ruinSkeletonHealthMultiplier); // Before perks and resource initialization.
     if(opts.extra?.ruinWallCoffin)def.weaponShapeKey=deps.TOOL_ITEM_DEFS?.[def.weaponKey]?.shapeKey||def.weaponShapeKey;
     applyEnemyCombatBuild(def, rank, tier, mineEnemy, opts, authoredRule); // After authored weapon and projectile definitions exist; before resources initialize.
+    // Camp reserves finish expensive portrait work before ignition, but do not attach
+    // to a scene or register a live entity until their normal spawn owner releases them.
+    if (opts.prepareCampSpawn) {
+      const placement = await opts.prepareCampSpawn();
+      if (!placement || (opts.zoneId && opts.zoneId !== deps.getCurrentArea())) {
+        avatarRef.dispose();
+        return null;
+      }
+      x = placement.x;
+      y = placement.y;
+      opts = { ...opts, extra: { ...opts.extra, ...placement.extra } };
+    }
     const targetScene = opts.scene || deps.getActiveScene();
     const targetGrid = opts.grid || deps.getActiveGrid();
     const gridCols = opts.cols || deps.getActiveCols();
@@ -3812,6 +3824,7 @@
     loadCampLocaleDefs: loadBanditCampLocaleDefs,
     async prepareAppearanceSources(){await Promise.all([window.NpcAvatarPreview?.ensurePortraitCosmetics?.({assetBase:'./assets/',configBase:'./config/'}),window.ProceduralMaskPatterns?.ready]);},
     makeEntity: makeBanditEntity,
+    supportsPreparedCampSpawn: true, // Camp adapter may defer publication after the existing serialized portrait builder.
     applyRiderMount, // Shared by the ranged visual so thrown/held ranged weapons follow a mounted compound rider too.
     rollFlaskLoadout: rollBanditFlaskLoadout,
     availableFlaskRecipeIds: availableBanditFlaskRecipeIds,
