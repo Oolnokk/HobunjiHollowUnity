@@ -809,7 +809,7 @@
   // a corner reaches the pivot, rather than selecting a new angular branch.
   function shoulderOffsetYawLimit(referenceYaw,desiredYaw,neck,points,lead,result,restSide=0) {
     const distance=Math.hypot(neck.x,neck.z);
-    result.distance=distance;result.feasible=true;result.correction=0;result.confidence=0;
+    result.distance=distance;result.feasible=true;result.correction=0;result.confidence=0;result.originWeight=0;
     if(distance<1e-6){result.feasible=false;return result;}
     const nx=neck.x/distance,nz=neck.z/distance;
     const neckBearing=Math.atan2(nx,nz);
@@ -846,6 +846,26 @@
     result.correction=(final-desiredYaw)*originWeight;
     result.lo=center+lo*confidence;result.hi=center+hi*confidence;result.side=side;
     result.confidence=confidence;
+    result.originWeight=originWeight;
+    return result;
+  }
+  // Calibrate the live interval against the actual authored haft bearing
+  // with the head at its neutral yaw. Retain existing clearance, even
+  // when the authored stance already intersects the conservative proxy.
+  // Only a change from that rest relationship may push the weapon.
+  function shoulderAuthoredYawLimit(referenceYaw,neutralBearing,desiredYaw,neck,points,neutralPoints,lead,result,restResult,side=0) {
+    shoulderOffsetYawLimit(referenceYaw,desiredYaw,neck,points,lead,result,side);
+    if(result.distance<1e-6)return result;
+    restResult.center=result.center;
+    shoulderOffsetYawLimit(referenceYaw,neutralBearing,neck,neutralPoints,lead,restResult,result.side);
+    const liveLo=result.lo,liveHi=result.hi;
+    const lo=liveLo-Math.max(0,restResult.lo-neutralBearing);
+    const hi=liveHi+Math.max(0,neutralBearing-restResult.hi);
+    const bounded=Math.max(lo,Math.min(hi,desiredYaw));
+    result.correction=(bounded-desiredYaw)*result.originWeight;
+    const final=desiredYaw+result.correction;
+    result.feasible=result.feasible&&final>=liveLo-1e-7&&final<=liveHi+1e-7;
+    result.authoredLo=lo-neutralBearing;result.authoredHi=hi-neutralBearing;
     return result;
   }
   // The head is a flat skinned portrait. Use its existing head-scale bone
@@ -972,9 +992,9 @@
     let s=shoulderRestCache.get(holder);
     if(!s){
       s={...createShoulderHaftScratch(THREE),parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),worldToBody:new THREE.Quaternion(),bodyToParent:new THREE.Quaternion(),
-        shaft:new THREE.Vector3(),normal:new THREE.Vector3(),pitchShaft:new THREE.Vector3(),pitchNormal:new THREE.Vector3(),axis:new THREE.Vector3(),
+        shaft:new THREE.Vector3(),normal:new THREE.Vector3(),pitchShaft:new THREE.Vector3(),pitchNormal:new THREE.Vector3(),neutralShaft:new THREE.Vector3(),axis:new THREE.Vector3(),
         deltaQ:new THREE.Quaternion(),offset:new THREE.Vector3(),pivotWorld:new THREE.Vector3(),neckOffset:new THREE.Vector3(),
-        headCorners:Array.from({length:4},()=>new THREE.Vector3()),headPoints:[],yawLimit:{}};
+        headCorners:Array.from({length:4},()=>new THREE.Vector3()),headPoints:[],neutralCorners:Array.from({length:4},()=>new THREE.Vector3()),neutralPoints:[],yawLimit:{},restYawLimit:{}};
       shoulderRestCache.set(holder,s);
     }
     holder.parent.getWorldQuaternion(s.parentQ);
@@ -1001,7 +1021,8 @@
     const neutralYaw=Number.isFinite(neutralHeadYawRad)?neutralHeadYawRad:-(Number(pose.bodyYaw)||0)*Math.PI/180;
     const neutralYawFit=shoulderNeutralYawCorrection(s.shaft.x,s.shaft.z,lead,neutralYaw);
     const yawSlack=shoulderYawSlack(s.shaft.x,s.shaft.z,lead,neutralYaw); // Diagnostic of the same neutral angular deadband.
-    const yaw=neutralYawFit+shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,neutralYaw);
+    const referenceYaw=Math.atan2(s.shaft.x,s.shaft.z); // Raw authored shaft, not the generic head-plane fit.
+    const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,neutralYaw);
     // Use exactly the previous sagittal solver at the neutral head yaw.
     // Remove horizontal head motion from its inputs so a sideways turn
     // cannot cause a pitch flip or change the neutral pitch response.
@@ -1009,13 +1030,14 @@
     const horizontal=Math.hypot(s.normal.x,s.normal.z);
     s.pitchNormal.set(Math.sin(neutralYaw)*horizontal,s.normal.y,Math.cos(neutralYaw)*horizontal);
     const pitch=shoulderPitchCorrection(s.pitchShaft,s.pitchNormal,lead);
+    s.neutralShaft.copy(s.shaft).applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(-1,0,0),pitch));
     s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(0,1,0),yaw));
     s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(-1,0,0),pitch));
     const percent=shoulderPivotPercent(pose.shoulderPivotPercent);
     shoulderRestStats.samples++;
     shoulderRestStats.leadDeg=lead*180/Math.PI;
     shoulderRestStats.pivotPercent=percent;
-    shoulderRestStats.yawNeutralDeg=neutralYawFit*180/Math.PI;
+    shoulderRestStats.yawNeutralDeg=0; // Authored stance receives no baseline yaw correction.
     shoulderRestStats.yawSlackDeg=yawSlack*180/Math.PI;
     shoulderRestStats.headYawDeg=Math.atan2(s.normal.x,s.normal.z)*180/Math.PI;
     shoulderRestStats.clearanceDeg=authoredClearance*180/Math.PI;
@@ -1033,8 +1055,9 @@
     let offsetYaw=0;
     if(neck.getWorldPosition&&Math.hypot(s.shaft.x,s.shaft.z)>1e-7){
       shoulderHeadEnvelope(avatar,neck,s.pivotWorld,s.worldToBody,s);
-      const referenceYaw=Math.atan2(s.pitchShaft.x,s.pitchShaft.z);
-      const expectedYaw=referenceYaw+yaw-neutralYawFit;
+      const neutralRaw=Math.atan2(s.neutralShaft.x,s.neutralShaft.z);
+      const neutralBearing=referenceYaw+Math.atan2(Math.sin(neutralRaw-referenceYaw),Math.cos(neutralRaw-referenceYaw));
+      const expectedYaw=neutralBearing+yaw;
       const rawYaw=Math.atan2(s.shaft.x,s.shaft.z);
       const desiredYaw=rawYaw+2*Math.PI*Math.round((expectedYaw-rawYaw)/(2*Math.PI)); // Keep the known yaw branch through pitch and angle wrap.
       // Lock the side of the rest to the authored pose, not to a live
@@ -1049,7 +1072,19 @@
       if(!s.yawRestSide&&Math.hypot(s.neckOffset.x,s.neckOffset.z)>1e-6){
         s.yawRestSide=Math.sin(Math.atan2(s.neckOffset.x,s.neckOffset.z)-referenceYaw)>=0?1:-1;
       }
-      const limit=shoulderOffsetYawLimit(referenceYaw,desiredYaw,s.neckOffset,s.headPoints,lead,s.yawLimit,s.yawRestSide);
+      // Undo only the live lateral head turn about the NECK, not the
+      // haft pivot. This reconstructs the neutral envelope at the same
+      // pitch, scale and spine placement without mutating the live rig.
+      const turn=Math.atan2(s.normal.x,s.normal.z)-neutralYaw;
+      const c=Math.cos(turn),sn=Math.sin(turn);
+      s.neutralPoints.length=0;
+      for(let i=0;i<s.headPoints.length;i++){
+        const p=s.headPoints[i],dx=p.x-s.neckOffset.x,dz=p.z-s.neckOffset.z;
+        const neutral=s.neutralCorners[i];
+        neutral.set(s.neckOffset.x+dx*c-dz*sn,p.y,s.neckOffset.z+dx*sn+dz*c);
+        s.neutralPoints.push(neutral);
+      }
+      const limit=shoulderAuthoredYawLimit(referenceYaw,neutralBearing,desiredYaw,s.neckOffset,s.headPoints,s.neutralPoints,lead,s.yawLimit,s.restYawLimit,s.yawRestSide);
       offsetYaw=limit.correction;
       shoulderRestStats.neckPivotDistance=limit.distance;
       shoulderRestStats.offsetYawDeg=offsetYaw*180/Math.PI;
@@ -1085,7 +1120,7 @@
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderAuthoredYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
