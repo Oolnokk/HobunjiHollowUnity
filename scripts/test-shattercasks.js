@@ -728,6 +728,12 @@ async function arenaScenario() {
   // Non-cask Burdens still use their legacy carrier-specific ordering.
   const legacy=game.Shattercasks.registerHangingBurden({id:'legacy-carry-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
   assert(game.Shattercasks.pickUp(legacy));
+  let crateSurfaceQueries=0; // A non-explosive crate must not aim at a high wall and become suspended there.
+  game.HobunjiRangedCameraFocus={firstSurfacePoint(){crateSurfaceQueries++;return {x:3,y:10,z:3};}};
+  assert(game.Shattercasks.startShatterAim());
+  assert.equal(crateSurfaceQueries,0,'non-explosive crates retain ground targeting');
+  assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.surfaceHit,false);
+  game.Shattercasks.cancelShatterAim();delete game.HobunjiRangedCameraFocus;
   const legacyMesh=legacy.group.userData.meshById.values().next().value; // Same authored model, different carry policy.
   assert.equal(legacyMesh.material.depthWrite,false);
   assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,1);

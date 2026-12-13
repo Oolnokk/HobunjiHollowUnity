@@ -1654,7 +1654,8 @@
     let x=p.x+heading.x*3,z=p.z+heading.z*3;
     const ray=d?.getPlayerInteractionRay?.()||carryDeps()?.getPlayerInteractionRay?.()
       ||window.__hitboxDebug?.interactionRay;
-    const hit=window.ThrowCoverTrajectory?.surfaceTarget?.(ray,hand,MAX_THROW_RADIUS,exact);
+    const hasBlast=held?.kind==='shattercask'||held?.kind==='flameShattercask'||held?.kind==='soursap'||!!profile; // Only area-effect payloads use the new 3D targeting; ordinary carried objects keep their ground landing contract.
+    const hit=hasBlast?window.ThrowCoverTrajectory?.surfaceTarget?.(ray,hand,MAX_THROW_RADIUS,exact):null;
     if(hit)return resolveShatterCover({...hit,surfaceHit:true},hand,profile);
     if(aimingThrow?.manualTarget)return resolveShatterCover(aimingThrow.manualTarget);
     if(ray?.origin&&ray?.direction){
@@ -2402,7 +2403,7 @@
       if(!Number.isFinite(ax)||!Number.isFinite(az))continue;
       const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3;
       const dist=window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y:height,z},t,d)??Math.hypot(ax-x,az-z);
-      if(dist>radius)continue;
+      if(!Number.isFinite(dist)||dist>radius)continue;
       const damage=Math.max(minimumDamage,blastDamage*(1-.55*dist/radius));
       const baseEffects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
       const scale=Number(options.afflictionScale)||1; // Initial shard buildup follows blast power, never a periodic tick.
@@ -2995,7 +2996,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Loose Witch-bombs use weapon knockback rather than impact detonation; shared ballistic and collision paths preserve the fuse.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Spherical blast targeting preserves wall height and projects lingering flames downward; ordinary burdens retain ground aim and Witch-bombs retain their fuse.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),
