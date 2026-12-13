@@ -98,6 +98,114 @@
     return { itemKey, priorSlot, area, selectedAt };
   }
 
+  const RANGED_FLASK_SLOT_COUNT = 4; // Character gear loadout size; stores recipe IDs, not volatile potency stacks.
+  let lastRangedThrow = null; // Mobile diagnostic for the ranged combat-input path.
+  function ownedRangedFlasks() {
+    const A = window.AlchemySystem; // Resolve live inventory only when opening/configuring/throwing, not on each frame.
+    const byRecipe = new Map();
+    for (const entry of A?.potionCategoryState?.()?.flasks?.items || []) {
+      const payload = entry.payload || A.POTION_ITEMS?.[entry.itemKey] || A.parseBrewedItemKey?.(entry.itemKey);
+      const definition = A.RECIPE_DEFS?.[payload?.recipeId];
+      if (definition?.useMode !== 'throw' || !(deps?.inventory?.[entry.itemKey] > 0)) continue;
+      const prior = byRecipe.get(payload.recipeId);
+      if (!prior || Number(payload.potencyTier) > Number(prior.payload.potencyTier)) byRecipe.set(payload.recipeId, { itemKey:entry.itemKey, payload, definition });
+    }
+    return byRecipe;
+  }
+  function rangedLoadout() {
+    const gear = deps?.getGearInventory?.(); // Character-scoped record shared with other gear loadouts.
+    const slots = Array.from({length:RANGED_FLASK_SLOT_COUNT}, (_, i) => {
+      const id = gear?.rangedFlaskLoadout?.[i];
+      return window.AlchemySystem?.RECIPE_DEFS?.[id]?.useMode === 'throw' ? id : null;
+    });
+    const selected = Number.isInteger(gear?.rangedFlaskSelected) && gear.rangedFlaskSelected >= 0 && gear.rangedFlaskSelected < RANGED_FLASK_SLOT_COUNT ? gear.rangedFlaskSelected : 0;
+    return {slots, selected};
+  }
+  function assignRangedFlask(index, recipeId) {
+    const gear = deps?.getGearInventory?.();
+    if (!gear || !Number.isInteger(index) || index < 0 || index >= RANGED_FLASK_SLOT_COUNT) return false;
+    if (recipeId !== null && !ownedRangedFlasks().has(recipeId)) return false;
+    const {slots, selected} = rangedLoadout();
+    // A recipe occupies only one slot; moving it clears the previous slot.
+    if (recipeId !== null) for (let i=0;i<slots.length;i++) if (slots[i] === recipeId) slots[i] = null;
+    slots[index] = recipeId;
+    gear.rangedFlaskLoadout = slots;
+    gear.rangedFlaskSelected = slots[selected] ? selected : Math.max(0, slots.findIndex(Boolean));
+    deps.saveGearInventory?.();
+    return true;
+  }
+  function selectRangedFlask(index) {
+    const gear = deps?.getGearInventory?.();
+    const {slots} = rangedLoadout();
+    if (!gear || !Number.isInteger(index) || !slots[index]) return false;
+    gear.rangedFlaskSelected = index;
+    deps.saveGearInventory?.();
+    return true;
+  }
+  function rangedFlaskEntries() {
+    const {slots, selected} = rangedLoadout();
+    const owned = ownedRangedFlasks();
+    return slots.map((recipeId,index) => {
+      const entry = owned.get(recipeId);
+      const definition = window.AlchemySystem?.RECIPE_DEFS?.[recipeId];
+      return {id:'flask-slot-'+index, icon:definition?.icon || '🫙', label:definition ? definition.label + ' ×' + (entry ? deps.inventory[entry.itemKey] : 0) : 'Empty slot '+(index+1), active:index===selected, disabled:!entry, onSelect:()=>selectRangedFlask(index)};
+    });
+  }
+  function renderRangedFlaskLoadout(parent) {
+    if (!parent || !deps?.getGearInventory?.()) return;
+    const panel = document.createElement('section'); // Rebuilt only when the equipment menu is rebuilt or a flask slot changes.
+    panel.className = 'gear-flask-loadout';
+    const heading = document.createElement('h3');
+    heading.textContent = 'Ranged Flask Loadout';
+    panel.appendChild(heading);
+    function render() {
+      while (panel.children.length > 1) panel.lastChild.remove();
+      const {slots, selected} = rangedLoadout();
+      const owned = ownedRangedFlasks();
+      slots.forEach((recipeId,index) => {
+        const row = document.createElement('label');
+        row.style.display = 'block';
+        row.textContent = 'Slot '+(index+1)+(index===selected?' (selected)':'')+' ';
+        const select = document.createElement('select');
+        select.setAttribute('aria-label','Flask slot '+(index+1));
+        const empty = document.createElement('option');
+        empty.value = ''; empty.textContent = 'Empty'; select.appendChild(empty);
+        const choices = new Set([...owned.keys(), ...(recipeId ? [recipeId] : [])]);
+        for (const id of choices) {
+          const option = document.createElement('option');
+          option.value = id;
+          option.textContent = window.AlchemySystem.RECIPE_DEFS[id].label + (owned.has(id) ? '' : ' (out of stock)');
+          select.appendChild(option);
+        }
+        select.value = recipeId || '';
+        select.addEventListener('change',()=>{ assignRangedFlask(index,select.value || null); render(); });
+        row.appendChild(select);
+        panel.appendChild(row);
+      });
+    }
+    render();
+    parent.appendChild(panel);
+  }
+  function throwSelectedRangedFlask() {
+    if (aimState || quickFlask || deps?.canThrowRangedFlask?.() !== true) return false;
+    const {slots, selected} = rangedLoadout();
+    const entry = ownedRangedFlasks().get(slots[selected]);
+    const player = deps.getPlayer?.();
+    if (!entry || !player) return false;
+    const angle = deps.getAimAngle?.() ?? (Number(player.angle) || 0);
+    const tile = deps.TILE || 64;
+    // Snapshot the camera-ground target once, then use the normal player projectile/debit/impact path.
+    aimState = {...entry, area:deps.getCurrentArea?.(), phase:'aim', rangedQuick:true,
+      targetX:player.x+Math.cos(angle)*MAX_THROW_RADIUS_TILES*tile,
+      targetY:player.y+Math.sin(angle)*MAX_THROW_RADIUS_TILES*tile};
+    const rayTarget = interactionRayGroundTarget();
+    if (rayTarget) { aimState.targetX=rayTarget.x; aimState.targetY=rayTarget.y; }
+    aimState.phase = 'releasing';
+    const ok = releaseProjectile();
+    lastRangedThrow = {recipeId:entry.payload.recipeId,itemKey:entry.itemKey,ok,at:Date.now()};
+    return ok;
+  }
+
   function clampTarget(worldX, worldY) {
     const player = deps?.getPlayer?.(); // Throw-radius origin.
     const tile = deps?.TILE || 64; // World-pixel to tile conversion.
@@ -390,7 +498,7 @@
     if ((deps.inventory?.[state.itemKey] || 0) < 1) { cancelAim(); return false; }
     // Build the flight sprite before debiting the inventory: a throw that changes the
     // stack's majority must retain the color of the bottle that was thrown.
-    const origin = deps.getHeldWorldPosition?.() || { x: deps.getPlayer().x / (deps.TILE || 64), y: 1, z: deps.getPlayer().y / (deps.TILE || 64) }; // Hand/source transform.
+    const origin = (state.rangedQuick ? deps.getRangedFlaskWorldPosition?.() : deps.getHeldWorldPosition?.()) || { x: deps.getPlayer().x / (deps.TILE || 64), y: groundAt(deps.getPlayer().x/(deps.TILE||64),deps.getPlayer().y/(deps.TILE||64))+1.05, z: deps.getPlayer().y / (deps.TILE || 64) }; // A ranged quick throw never reads the hidden held-item socket.
     const tile = deps.TILE || 64; // Target conversion.
     const finalAim = coveredTarget(state.requestedX ?? state.targetX, state.requestedY ?? state.targetY, origin); // Release-frame socket is authoritative even if the held animation moved.
     const target = { x: finalAim.x / tile, y:groundAt(finalAim.x / tile, finalAim.y / tile), z: finalAim.y / tile }; // Preview and in-flight destination use the identical height-aware cover resolver.
@@ -653,7 +761,7 @@
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { flightDuration,flightPosition,init, selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both
