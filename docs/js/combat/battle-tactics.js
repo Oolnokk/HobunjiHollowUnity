@@ -3,12 +3,14 @@
   'use strict';
   const TACTICS = Object.freeze({
     vault: Object.freeze({label:'Vault',icon:'⬆️',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
+    flaskHolster: Object.freeze({label:'Flask Holster',icon:'🧪',description:'Throw a random stocked flask from your loadout at your feet and dodge in your movement direction, or backward when stationary. Uses one shared flask charge.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',icon:'🪤',description:'Place up to three traps; regain one charge every 8 seconds. Immobilize grounded enemies and turn prevented knockback into bladed collision damage.',implemented:true}),
     hook: Object.freeze({label:'Hook',icon:'🪝',description:'Hooked weapon head · catch a weaker enemy, then Action 1 sweeps them away.',implemented:true}),
     quickThrow: Object.freeze({label:'Quick-throw',icon:'🗡️',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const UNLOCK_ITEMS = Object.freeze({
-    beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'material',source:'General Store',verb:'Use',sellPrice:90}),
+    beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'scroll',source:'General Store',verb:'Use',sellPrice:90}),
+    flaskHolster:Object.freeze({key:'battleTacticFlaskHolster',label:'Flask Holster',icon:'🧪',cat:'scroll',source:'Potion Shop',verb:'Use',sellPrice:90}),
     vault:Object.freeze({key:'battleTacticVaultScroll',label:'Monastic Technique: Vault',icon:'📜',cat:'scroll',source:'Rare Slagothim caravan stock',verb:'Read',sellPrice:120}),
     hook:Object.freeze({key:'battleTacticHookScroll',label:'Technique: Hook',icon:'📜',cat:'scroll',source:'Gullet Fish',verb:'Read',sellPrice:120}),
     quickThrow:Object.freeze({key:'battleTacticQuickThrowScroll',label:'Technique: Quick-throw',icon:'📜',cat:'scroll',source:'Buried chests or Gullet Fish',verb:'Read',sellPrice:120}),
@@ -43,7 +45,7 @@
   }
   function eligibility(id,key=deps?.currentWeaponKey?.()) {
     if(!TACTICS[id]||!key)return false;
-    if(id==='beastTrap')return true;
+    if(id==='beastTrap'||id==='flaskHolster')return true;
     const t=traits(key,deps?.getWeaponDefinition?.(key));
     return id==='vault'?t.pole:id==='hook'?t.hooked:id==='quickThrow'?t.throwable:true;
   }
@@ -257,8 +259,9 @@
     const definition=TACTICS[id];
     const icon=mode==='ranged'?(deps.getRangedFlaskIcon?.()||'🧪'):definition?.icon||'⚔️';
     const flask=window.AlchemyFlasks;
-    const legacyStatus=mode==='ranged'&&!flask?.chargeDisplayCode?flask?.chargeStatus?.():null;
-    const code=mode==='ranged'?(flask?.chargeDisplayCode?.()??(legacyStatus?legacyStatus.charges*101+Math.min(99,Math.floor(100*legacyStatus.rechargeProgress)): -1)):
+    const usesFlaskCharges=mode==='ranged'||id==='flaskHolster'; // Same HUD pool for either way of throwing.
+    const legacyStatus=usesFlaskCharges&&!flask?.chargeDisplayCode?flask?.chargeStatus?.():null;
+    const code=usesFlaskCharges?(flask?.chargeDisplayCode?.()??(legacyStatus?legacyStatus.charges*101+Math.min(99,Math.floor(100*legacyStatus.rechargeProgress)): -1)):
       id==='beastTrap'?trapCharges*101+Math.min(99,Math.floor(100*trapRecharge/TRAP.rechargeS)):-1;
     // No strings, status objects, or DOM reads on unchanged normal frames.
     if(combatButton?.isConnected&&renderedHudKey&&renderedHudKey.mode===mode&&renderedHudKey.id===id&&renderedHudKey.icon===icon&&renderedHudKey.code===code)return;
@@ -273,7 +276,7 @@
     renderedHudKey={mode,id,icon,code};
     const showCharges=code>=0;
     const charges=showCharges?Math.floor(code/101):0;
-    const maxCharges=mode==='ranged'?(legacyStatus?.maxCharges??6):TRAP.maxCharges;
+    const maxCharges=usesFlaskCharges?(legacyStatus?.maxCharges??6):TRAP.maxCharges;
     const fraction=showCharges?charges+'/'+maxCharges:'';
     const label=mode==='ranged'?'Ranged flask'+(showCharges?' · '+fraction+' charges':''):definition?definition.label+(showCharges?' · '+fraction+' charges':''):'Battle tactic or ranged flask';
     if(combatIcon.textContent!==icon)combatIcon.textContent=icon;
@@ -584,8 +587,8 @@
     syncTrapOwner();
     const id=selected(),actor=deps?.getPlayer?.();
     if(!actor||!available(id)||!eligibility(id)||deps.canActivate?.()!==true||deps.canStartTactic?.()===false){deps?.showToast?.('Battle tactic unavailable');return false;}
-    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):false;
-    if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
+    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):id==='flaskHolster'?window.AlchemyFlasks?.throwRandomLoadoutFlaskAtFeet?.(deps.dodgeForFlaskTactic)===true:false;
+    if(ok){if(id==='flaskHolster')refreshCombatArch();deps.onActivated?.(id);}else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
