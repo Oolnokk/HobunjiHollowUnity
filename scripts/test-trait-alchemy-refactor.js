@@ -179,7 +179,7 @@ require(path.join(root, 'docs/js/alchemy-flasks.js'));
 const flaskKey = A.ensureRecipeItemDef('venomFlask', 0);
 inventory[flaskKey] = 3;
 let heldKey = flaskKey;
-const rangedFlaskGear = {}; // Character-scoped loadout under test.
+let rangedFlaskGear = {}; // Character-scoped loadout under test.
 let rangedFlaskAllowed = true, rangedFlaskSaves = 0;
 let priorFlaskKey = null, flaskDraws = 0, flaskStrikes = 0; // Observe real temporary-equipment and animation adapters.
 const victim = { health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100 };
@@ -482,3 +482,55 @@ assert.equal(F.throwSelectedRangedFlask(),true);
 F.update(1.2);
 assert.equal(F.throwSelectedRangedFlask(),false,'depleted loadout slot cannot throw');
 assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase loadout');
+
+ // Shared charge pool: independent of recipe, potency and ordinary/ranged input.
+ F.update(48);
+ assert.equal(F.chargeStatus().charges,6);
+ const chargeProps = {}; // Observe synchronized UI variables without a browser.
+ document.documentElement = {style:{setProperty:(key,value)=>{chargeProps[key]=value;}}};
+ const otherFlask = A.ensureRecipeItemDef('woundingFlask',0);
+ inventory[flaskKey]=12; inventory[otherFlask]=12;
+ assert.equal(F.assignRangedFlask(1,'woundingFlask'),true);
+ assert.equal(F.selectRangedFlask(1),true);
+ heldKey=flaskKey;
+ assert.equal(F.beginAim(),true);
+ assert.equal(F.cancelAim(),true);
+ assert.equal(F.chargeStatus().charges,6,'cancel does not spend the shared pool');
+ for(let i=0;i<6;i++){
+   const ranged=i%2===1;
+   if(ranged) assert.equal(F.throwSelectedRangedFlask(),true);
+   else { assert.equal(F.beginAim(),true); assert.equal(F.confirmThrow(),true); }
+   F.update(.3);
+   assert.equal(F.chargeStatus().charges,5-i,'all recipes draw from one charge pool');
+ }
+ assert.equal(inventory[flaskKey],9);
+ assert.equal(inventory[otherFlask],9);
+ assert.equal(chargeProps['--flask-charge-fraction'],'"0/6"');
+ assert.equal(F.beginAim(),false);
+ assert.equal(F.throwSelectedRangedFlask(),false);
+ assert.equal(F.heldActions()[0].allowed,false);
+ const timeLeft=F.chargeStatus().rechargeSeconds;
+ F.update(timeLeft/2);
+ assert.equal(F.chargeStatus().charges,0);
+ assert.ok(Number.parseInt(chargeProps['--flask-charge-level'])>0);
+ F.update(timeLeft/2);
+ assert.equal(F.chargeStatus().charges,1);
+ assert.equal(F.heldActions()[0].allowed,true);
+ assert.equal(chargeProps['--flask-charge-fraction'],'"1/6"');
+ F.update(16);
+ assert.equal(F.chargeStatus().charges,3,'elapsed simulation time restores successive charges');
+ F.update(24);
+ assert.equal(F.chargeStatus().charges,6);
+ assert.equal(chargeProps['--flask-charge-visible'],'0');
+ assert.equal(F.rangedFlaskEntries()[1].flaskCharge,true);
+ assert.equal(F.isThrowingFlask(otherFlask),true);
+ assert.equal(F.isThrowingFlask(A.ensureRecipeItemDef('potionOfStrength',0)),false);
+ assert.equal(F.beginAim(),true);
+ assert.equal(F.confirmThrow(),true);
+ F.update(.3);
+ assert.equal(F.chargeStatus().charges,5);
+ rangedFlaskGear={};
+ assert.equal(F.chargeStatus().charges,6,'a different character gets an independent initial pool');
+ F.update(0);
+ assert.equal(chargeProps['--flask-charge-fraction'],'"6/6"');
+ console.log('shared throwing flask charge and recharge tests passed');

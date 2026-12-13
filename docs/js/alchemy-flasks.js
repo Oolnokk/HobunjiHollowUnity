@@ -8,7 +8,7 @@
   let aimState = null; // {itemKey,payload,definition,targetX,targetY,phase,releaseT}.
   const FLASK_CHARGES = Object.freeze({max:6,rechargeS:8}); // Shared by every player throwing-flask recipe and potency.
   let chargeOwner = null, flaskCharges = FLASK_CHARGES.max, flaskRecharge = 0; // Transient character-owned simulation timer.
-  let renderedCharge = ''; // Publish only changed percentages/counts, never rebuild inventory for the timer.
+  let renderedCharge = -1, renderedLevel = -1; // Publish only changed percentages/counts, never rebuild inventory for the timer.
   function syncChargeOwner() {
     const owner = deps?.getGearInventory?.() || deps?.getPlayer?.() || null;
     if (owner === chargeOwner) return;
@@ -21,16 +21,18 @@
       rechargeProgress:flaskCharges === FLASK_CHARGES.max ? 1 : flaskRecharge/FLASK_CHARGES.rechargeS};
   }
   function publishChargeUI() {
-    const status = chargeStatus();
-    const charging = status.charges < status.maxCharges;
-    const level = charging ? Math.min(99,Math.floor(100*status.rechargeProgress)) : 0;
-    const signature = status.charges + ':' + level;
+    const charging = flaskCharges < FLASK_CHARGES.max;
+    const level = charging ? Math.min(99,Math.floor(100*flaskRecharge/FLASK_CHARGES.rechargeS)) : 0;
+    if (renderedCharge === flaskCharges && renderedLevel === level) return;
     const style = typeof document !== 'undefined' ? document.documentElement?.style : null;
-    if (!style?.setProperty || renderedCharge === signature) return;
-    renderedCharge = signature;
-    style.setProperty('--flask-charge-level',level+'%');
-    style.setProperty('--flask-charge-visible',charging ? '1' : '0');
-    style.setProperty('--flask-charge-fraction','"'+status.charges+'/'+status.maxCharges+'"');
+    if (!style?.setProperty) return;
+    // Each new tile inherits the current progress; no DOM traversal or redraw loop.
+    if (renderedLevel !== level) style.setProperty('--flask-charge-level',level+'%');
+    if (renderedCharge !== flaskCharges) {
+      style.setProperty('--flask-charge-visible',charging ? '1' : '0');
+      style.setProperty('--flask-charge-fraction','"'+flaskCharges+'/'+FLASK_CHARGES.max+'"');
+    }
+    renderedCharge = flaskCharges; renderedLevel = level;
   }
   function tickCharges(dt) {
     syncChargeOwner();

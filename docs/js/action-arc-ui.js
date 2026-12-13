@@ -91,7 +91,8 @@
     el.className = 'arc-slot' + (extra ? ' ' + extra : '');
     el.style.cssText = `position:fixed;left:${pt.x}px;top:${pt.y}px;z-index:201;pointer-events:none;`;
     el.innerHTML = `<span class="arc-icon">${icon}</span>`
-                 + (label ? `<span class="arc-label">${label}</span>` : '');
+                 + (label ? `<span class="arc-label">${label}</span>` : '')
+                 + (extra?.includes('flask-charge-tile') ? '<span class="flask-charge-overlay" aria-hidden="true"></span>' : '');
     document.body.appendChild(el);
     _arcEls.push(el);
     return el;
@@ -373,7 +374,8 @@
         el.className = 'arc-slot' + (extra ? ' ' + extra : '');
         el.style.cssText = `position:fixed;left:${pt.x}px;top:${pt.y}px;z-index:201;pointer-events:none;opacity:0;`;
         el.innerHTML = `<span class="arc-icon">${s.icon}</span>`
-                     + (s.label ? `<span class="arc-label">${s.label}</span>` : '');
+                     + (s.label ? `<span class="arc-label">${s.label}</span>` : '')
+                     + '<span class="flask-charge-overlay" aria-hidden="true"></span>'; // Slot reuse across categories is safe: the flask class owns visibility.
         document.body.appendChild(el);
         _arcEls.push(el);
         requestAnimationFrame(() => { el.style.opacity = '1'; });
