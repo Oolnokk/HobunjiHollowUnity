@@ -404,10 +404,14 @@ assert.match(source, /weightedNeckDelta\(neckCache\.samples/);
 }
 }
 
-// Automatic starting profiles are not authored values; clothing descendants reuse their donor seed.
+// New authored Kenkari waistlines win; removing a fit retains its reusable automatic starting profile.
 for (const gender of ['male','female']) {
   const key='kenkari::'+gender;
-  assert(!rigs.characters[key]);
-  assert.strictEqual(Renderer.resolveCharacter('kenkari',gender),rigs.automaticCharacters[key]);
+  const authored=rigs.characters[key];
+  assert(authored && Renderer.resolveCharacter('kenkari',gender).portraitBeltSpline === authored.portraitBeltSpline);
+  assert.strictEqual(authored.legThickness, 1);
   assert.deepStrictEqual(Array.from(rigs.automaticCharacters[key].portraitBeltSpline,p=>p.x),[.34,.42,.5,.58,.66]);
+  delete rigs.characters[key];
+  assert.strictEqual(Renderer.resolveCharacter('kenkari',gender),rigs.automaticCharacters[key]);
+  rigs.characters[key]=authored;
 }

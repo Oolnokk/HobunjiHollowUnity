@@ -298,7 +298,7 @@ for (const meshBudget of ['player', 'npc']) {
 
 // The exact authored waist wins over either automatic torso source in game and tools.
 for (const budget of ['npc', 'player']) {
-  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male']]) {
+  for (const [species, gender] of [['mao-ao','male'], ['mao-ao','female'], ['nuhongan','male'], ['kenkari','male'], ['kenkari','female'], ['rakakoan','male'], ['rakakoan','female'], ['porakaneki','male']]) {
     const character = rigs.characters[species + '::' + gender];
     const actor = makeAvatar(), control = makeAvatar();
     let scans = 0, revision = 0;
@@ -490,7 +490,9 @@ console.log(`ok pants GPU skin parity (${cpu.length / 3} vertices, max error ${w
 // Automatic waist fallback: original Kenkari seed, generic partial record, and explicit reauthoring.
 for (const budget of ['npc','player']) for (const gender of ['male','female']) {
   const key='kenkari::'+gender, seed=rigs.automaticCharacters[key];
-  assert(!rigs.characters[key], 'Kenkari has no authored waist override');
+  const savedAuthored = rigs.characters[key]; // Temporarily remove the new authored fit to test the reusable fallback.
+  assert(savedAuthored, 'new Kenkari waist is authored');
+  delete rigs.characters[key];
   assert.deepStrictEqual(Array.from(seed.portraitBeltSpline,p=>p.x),[.34,.42,.5,.58,.66]);
   const actor=makeAvatar(); let bounds=null, scans=0;
   actor.model.userData.sourceCanvas={width:200,height:200,getContext:()=>({getImageData:(_x,_y,w)=>{const data=new Uint8Array(w*4);for(let x=75;x<125;x++)data[x*4+3]=255;return {data};}})};
@@ -513,4 +515,5 @@ for (const budget of ['npc','player']) for (const gender of ['male','female']) {
   assert(explicit && explicit.measuredFit.waistSource==='authored');
   assert(Math.abs(explicit.measuredFit.waistActual-.24)<1e-6);
   automatic.dispose();partial.dispose();explicit.dispose();
+  rigs.characters[key] = savedAuthored;
 }
