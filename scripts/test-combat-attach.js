@@ -136,6 +136,45 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   assert.equal(swarm._attachVisualSpread, 1, 'returns to ordinary free-flight spread when detached');
 }
 
+// ---- live portrait anchor: local player, remote player, and missing rig --------------
+{
+  const w = world();
+  const swarm = w.make({ x: 401, y: 400, groundLift: 0.3, avatarRef: {
+    group: { position: { x: 0, y: 0, z: 0 }, scale: { y: 1.5 } },
+    frontPlane: { position: { y: 0.12 } },
+  } });
+  let playerRig = { id: 'first-portrait' }; // Represents the currently rendered species/gender assembly.
+  let point = { x: 10.2, y: 3.4, z: 9.8 }; // An asymmetric portrait center above raised ground.
+  w.context.WorldPortraitLife = { getPlayerAvatar: () => ({ group: playerRig }) };
+  w.context.PNGPlaneAvatar = { actorCombatAimPoint: actor => actor.avatarGroup === playerRig ? point : actor.portraitPoint || null };
+  w.deps.worldSurfaceY = () => 2;
+  w.deps.getActorWorldY = () => 2.5;
+  w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
+  run(w, swarm, 0.05);
+  assert(w.Combat.attach.isAttached(swarm));
+  const near = (actual, expected) => assert(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected);
+  near(swarm.x, point.x * TILE); near(swarm.y, point.z * TILE);
+  near(swarm.avatarRef.group.position.x, point.x); near(swarm.avatarRef.group.position.z, point.z);
+  near(swarm.avatarRef.group.position.y + 0.18, point.y);
+  near(swarm._banditLungeHopCurrent + 2 + 0.3 + 0.18, point.y);
+  playerRig = { id: 'rebuilt-portrait' }; // A new species/gender or rebuilt avatar must not use the old rig.
+  point = { x: 10.8, y: 4.6, z: 10.1 };
+  run(w, swarm, 0.05);
+  near(swarm.avatarRef.group.position.y + 0.18, point.y); near(swarm.x, point.x * TILE);
+  const remote = w.make({ x: 160, y: 200, portraitPoint: { x: 4.3, y: 2.9, z: 5.1 } });
+  w.deps.players.push(remote);
+  const remotePose = w.Combat.attach.poseFor(swarm, 'swarm', remote);
+  near(remotePose.x, 4.3 * TILE); near(remotePose.y, 5.1 * TILE); near(remotePose.worldY + 0.18, 2.9);
+  const animal = w.make({ x: 100, y: 100 });
+  const fallback = w.Combat.attach.poseFor(swarm, 'swarm', animal);
+  near(fallback.x, animal.x); near(fallback.worldY + 0.18, 2.5 + 1.2 * 0.375);
+  point = { x: NaN, y: 2.9, z: 5.1 };
+  run(w, swarm, 0.05);
+  near(swarm.x, w.player.x); near(swarm.avatarRef.group.position.y + 0.18, 2.5 + 1.7 * 0.375);
+  w.Combat.animalAttacks.cancel(swarm);
+  assert.equal(swarm._attachVisualSpread, 1);
+}
+
 // ---- ending early -------------------------------------------------------------------
 {
   const w = world();

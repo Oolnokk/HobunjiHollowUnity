@@ -303,10 +303,34 @@
   // Compute the exact same attachment anchor for a descending attacker without
   // moving it. Only the Headtaker uses the optional read-only preview; every
   // existing attach animal still calls syncAttachedPosition as before.
+  let swarmPortraitPoint = null; // Reused output vector for active Swarm attachments only.
+  const swarmPlayerPortrait = { avatarGroup: null }; // Adapter for the physics-only local player.
+  function resolveSwarmPortraitPose(c, host, d, cfg) {
+    const aim = window.PNGPlaneAvatar?.actorCombatAimPoint;
+    if (!aim) return null;
+    let actor = host;
+    if (host === d.player) {
+      swarmPlayerPortrait.avatarGroup = window.WorldPortraitLife?.getPlayerAvatar?.()?.group || null;
+      if (swarmPlayerPortrait.avatarGroup) actor = swarmPlayerPortrait;
+    }
+    if (!swarmPortraitPoint && window.THREE?.Vector3) swarmPortraitPoint = new window.THREE.Vector3();
+    const point = aim(actor, swarmPortraitPoint); // Cached painted centroid, including species/gender and live world transforms.
+    swarmPlayerPortrait.avatarGroup = null; // Do not keep a retired player rig alive.
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) return null;
+    const x = point.x * d.TILE, y = point.z * d.TILE; // World-space portrait point converted to combat pixel coordinates.
+    const groundY = d.worldSurfaceY?.(x, y); // Same floor reference used by ordinary attachment height.
+    if (!Number.isFinite(groundY)) return null;
+    const lift = Number(c.groundLift ?? c.halfHeight); // Swarm's own center-to-floor distance, including authored zero.
+    const ownLift = (Number.isFinite(lift) ? lift : 0.3) * (c.scaleY ?? 1);
+    const pivotOffset = (Number(c.avatarRef?.frontPlane?.position?.y) || 0) * (Number(c.avatarRef?.group?.scale?.y) || 1);
+    const worldY = point.y + (cfg.heightAboveHost ?? 0) - pivotOffset; // Root height places the cloud itself at the portrait centroid.
+    return { x, y, hop: worldY - groundY - ownLift, worldY, snapXZ: true };
+  }
+
   function resolveAttachedPose(c, host, cfg) {
     const d = deps(); // Shared world-height and ground-height providers.
-    // Explicit per-attack pose overrides are optional; ordinary Honeyfuzzle/rider anchors remain unchanged.
-    const custom = cfg.resolvePose?.(c, host, d);
+    // Explicit per-attack pose overrides are optional; legacy anchors remain available as fallbacks.
+    const custom = cfg.resolvePose?.(c, host, d, cfg);
     if (custom && [custom.x, custom.y, custom.hop, custom.worldY].every(Number.isFinite)) {
       return {
         ...custom,
@@ -343,7 +367,9 @@
     c.vx = 0; c.vy = 0;
     c._banditLungeHopCurrent = pose.hop;
     if (pose.worldY !== null && c.avatarRef?.group?.position) {
-      c.avatarRef.group.position.y = pose.worldY; // Preserve the original direct world-space upper-quarter anchor.
+      const position = c.avatarRef.group.position; // Direct world-space attachment anchor.
+      position.y = pose.worldY;
+      if (pose.snapXZ) { position.x = pose.x / deps().TILE; position.z = pose.y / deps().TILE; } // No extra horizontal smoothing away from the live portrait.
     }
     c._attachVisualSpread = cfg.visualSpreadScale ?? 1;
   }
@@ -476,7 +502,8 @@
     durationS: 6,
     cooldownS: 5,
     tickIntervalS: 0.5,
-    verticalAnchor: 'upper-quarter',
+    verticalAnchor: 'upper-quarter', // Fallback for animals or unloaded portraits.
+    resolvePose: resolveSwarmPortraitPose, // Humanoids use their actual painted portrait instead of an estimated body fraction.
     heightAboveHost: 0,
     visualSpreadScale: 0.71,
     maxPerHost: 3,
