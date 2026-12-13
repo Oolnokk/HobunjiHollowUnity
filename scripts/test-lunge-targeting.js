@@ -123,6 +123,17 @@ assert.equal(LT.hasTargetInCone({...cone,halfConeRad:Math.PI,horizontalOnly:true
 assert.equal(probes[0].opts.pitch,0);assert.equal(probes[0].opts.direction,undefined);
 delete globalThis.Combat.deps;
 
+// Pursuit-only filtering retains exact hit tests, excluding victims moving beyond reach.
+globalThis.Combat.comboData={knockbackWillLeaveRange:(attacker,target,range,horizon)=>target.departing===true};
+hostiles=[{id:'departing',health:5,areaId:'mapA',hit:true,departing:true}];reset();
+assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),false);
+assert.equal(probes.length,0,'departing target does not prematurely stop pursuit');
+assert.equal(LT.hasTargetInCone(cone),true,'unrelated attacks keep their previous behavior');
+hostiles=[{id:'invulnerable',health:5,areaId:'mapA',hit:true,invulnUntil:Infinity},{id:'stationary',health:5,areaId:'mapA',hit:true}];reset();
+assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),true);
+assert.deepEqual(probes.map(p=>p.id),['stationary']);
+delete globalThis.Combat.comboData;
+
 // uninitialised use is safe
 delete require.cache[require.resolve('../docs/js/lunge-targeting.js')];
 const fresh = require('../docs/js/lunge-targeting.js');

@@ -2,7 +2,7 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
 function run(read,assert) {
   const window={},pending=[],hits=[],payments=[],outcomes=[];
-  let connected=true,rejected=false,now=1000,receiptDistance=null;
+  let connected=true,rejected=false,now=1000,receiptDistance=null,ambiguousBlock=false;
   const victim={health:1000,x:100,y:0,areaId:'test'},player=victim;
   const step={damageMul:1,knockbackMul:1,rangeMul:1,halfConeDeg:30,lungeMul:1,windupS:.2,strikeS:.1,holdS:.1,returnS:.1,anim:'sweep',dirSign:1};
   window.Combat={comboData:{swingCombo:[step,step,{...step,heavy:true}],RANGE_SCALE:1,LUNGE_SCALE:1,NPC_COST_MUL:.5},deps:{player},
@@ -18,7 +18,7 @@ function run(read,assert) {
   const B=window.BanditCombat,loadout={tap1:'swingCombo',comboManeuvers:['comboRapidOpener','comboWhirl','comboFinalBarrage']};
   const def={banditAbilityLoadout:loadout,weaponKey:'hatchet',attackDamage:20,attackRangePx:100,attackStaminaCost:10,attackCooldownS:1,attackTag:'sharp',weaponShapeStats:{power:1,speed:1,range:1}};
   const c={def,health:100,stamina:100,banditRank:'lieutenant',x:0,y:0,areaId:'test',state:'chase',_banditComboIndex:0};
-  B.init({player,TILE:64,HOSTILE_BITE_KNOCKBACK_PX_S:100,TOOL_ITEM_DEFS:{hatchet:{animStyle:'sweep'}},JUMP_BACK_DUR_S:.4,clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),damagePlayer(d,x,y,k,o){if(rejected)return false;hits.push({d,k,o});if(receiptDistance!==null)victim._knockbackCollisionImpact={intendedPx:receiptDistance};if(c._banditAction?.data?.attackOutcome)c._banditAction.data.attackOutcome.contact=true;return true;}});
+  B.init({player,TILE:64,HOSTILE_BITE_KNOCKBACK_PX_S:100,TOOL_ITEM_DEFS:{hatchet:{animStyle:'sweep'}},JUMP_BACK_DUR_S:.4,clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),damagePlayer(d,x,y,k,o){if(ambiguousBlock)return undefined;if(rejected)return false;hits.push({d,k,o});if(receiptDistance!==null)victim._knockbackCollisionImpact={intendedPx:receiptDistance};if(c._banditAction?.data?.attackOutcome)c._banditAction.data.attackOutcome.contact=true;return true;}});
   function tick(){const stage=pending.shift();assert.ok(stage);stage.onStrike(stage);if(!stage.cancelled){stage.phase='done';stage.onComplete(stage);}return stage;}
   assert.equal(B.fireComboStep(c,def,loadout,victim),true);
   assert.equal(payments.length,1);assert.equal(payments[0],5*1.15);assert.equal(c._banditComboIndex,1);
@@ -52,6 +52,7 @@ function run(read,assert) {
   const expired=B.engagementReachPx(c,def,loadout,victim);assert.ok(boosted>expired,'compiled NPC reach includes the unexpired per-actor pursuit');
   B.cancelLunge(c);B.fireComboStep(c,def,loadout,victim);tick();assert.equal(c._banditComboPursuit.px,90,'expired opener distance cannot reappear');
   B.cancelLunge(c);B.fireComboStep(c,def,loadout,victim);tick();tick();tick();assert.equal(c._banditComboPursuit,null,'finisher clears NPC pursuit');
+  c.stamina=100;B.cancelLunge(c);ambiguousBlock=true;B.fireComboStep(c,def,loadout,victim);tick();tick();assert.equal(c._banditComboIndex,0,'legacy undefined block is not a landed setup');assert.equal(c._banditComboPursuit,null);ambiguousBlock=false;
   // Count geometry reads and prove tuning/loadout changes invalidate the compiled profile.
   let rangeReads=0;Object.defineProperty(step,'rangeMul',{get(){rangeReads++;return 1;}});
   loadout.hold1='acceleratingFlurry';c.stamina=100;c._banditHold1CdT=0;

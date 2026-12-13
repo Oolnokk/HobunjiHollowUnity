@@ -1364,20 +1364,22 @@
     if (!payment) return window.Combat.beginStagedAction(guardedOptions);
     c._banditSwingHoldS = Math.max(0, Number(c._banditSwingHoldS) || 0) / payment.tempo; // Existing SharedAttackPose holder follows its own doubled-speed attack clock.
     c._banditSwingReturnS = Math.max(0, Number(c._banditSwingReturnS) || 0) / payment.tempo;
-    const firstLunge = c._banditLunging && (Number(c._banditLungeDistancePx) || 0) > 0
-      ? { distancePx: Math.min(c._banditLungeDistancePx, c._banditLungeHitTest?.authoredLungePx ?? Infinity), hitTest: c._banditLungeHitTest } : null; // Captured once because the live lunge's hit-stop clears its cone metadata.
+    const firstLunge = options.feyHypedComboLunge || (c._banditLunging && (Number(c._banditLungeDistancePx) || 0) > 0
+      ? { distancePx: c._banditLungeDistancePx, hitTest: c._banditLungeHitTest } : null); // Captured once because the live lunge's hit-stop clears its cone metadata.
     if (c._banditLunging) {
       c._banditLungeDur /= payment.tempo; // The same swept lunge travels its authored distance within the accelerated first windup.
       c._banditLungeT /= payment.tempo;
     }
-    const firstLungeDuration = Number(c._banditLungeDur) || 0; // Used only if the second authored strike also has a legal original lunge.
+    const firstLungeDuration = options.feyHypedComboLunge ? options.feyHypedComboLunge.durationS / payment.tempo : Number(c._banditLungeDur) || 0; // Used only if the second authored strike also has a legal original lunge.
     return hype.beginNpcMelee(c, {
       ...guardedOptions,
       feyHypedNpcTarget: target, // Protects the second strike from a vanished or map-transitioned enemy.
       onFeyHypedNpcEchoStart: ratio => {
         if (!firstLunge || !(ratio > 0) || !target || !(Number(target.health) > 0)) return;
         if (c._banditLunging) cancelBanditLunge(c); // Finish the original movement budget before launching an independent second burst.
-        beginBanditLunge(c, firstLunge.distancePx * ratio, firstLungeDuration, firstLunge.hitTest, firstLunge.hitTest ? target : null);
+        const echoPursuitPx = Math.max(0, Number(options.getFeyHypedNpcPursuitPx?.()) || 0); // Fresh primary displacement, not the earlier setup slot.
+        const echoHitTest = echoPursuitPx > 0 && firstLunge.hitTest ? {...firstLunge.hitTest, comboPursuit:true} : firstLunge.hitTest;
+        beginBanditLunge(c, firstLunge.distancePx * ratio + echoPursuitPx, firstLungeDuration, echoHitTest, echoHitTest ? target : null);
       }, // NPC echo movement has the same original obstacle sweeps but 2%-per-point scaled travel, as player Hyped echoes do.
     }, payment);
   }
@@ -1415,6 +1417,10 @@
       || typeof target.creatureKey === 'string'
     ); // Staged swings retain actor identity even if the 5 Hz ecology pass changes c._chunkCombatTarget before impact.
     const beforeHealth = Number(target?.health); // Enchantment events use the post-mitigation difference, not the telegraph's predicted damage.
+    const confirmCombo = !actorTarget && opts.enchantmentSlot === 'tap1' && !!target; // The ambiguous player-side damage path needs a contact receipt.
+    const beforeContact = confirmCombo ? target.lastAttackReceivedAt : null;
+    const beforeKnockback = confirmCombo ? target._knockbackCollisionImpact : null;
+    const beforeFooting = confirmCombo ? target.footing : null;
     let outcome;
     if (actorTarget && typeof deps.damageCreature === 'function') {
       outcome = deps.damageCreature(target, amount, fromX, fromY, knockbackPxS, {
@@ -1429,6 +1435,7 @@
         ? window.DamageAuthority.hit(struckPlayer, amount, fromX, fromY, knockbackPxS, { ...opts, attacker: c })
         : deps.damagePlayer(amount, fromX, fromY, knockbackPxS, { ...opts, attacker: c });
     }
+    if (confirmCombo && outcome == null && target.lastAttackReceivedAt === beforeContact && target._knockbackCollisionImpact === beforeKnockback && target.health === beforeHealth && target.footing === beforeFooting) return false; // Blocked/rejected hits cannot earn pursuit or proc enchantments.
     if (outcome !== false && (c?._banditCaptainArmament || c?.ruinWallCoffin)) {
       const afterHealth = Number(target?.health); // Uses the actual victim (player or NPC), so allied skirmishes can proc enchantments too.
       const actualDamage = Number.isFinite(beforeHealth) && Number.isFinite(afterHealth)
@@ -1603,7 +1610,7 @@
   const BANDIT_LUNGE_HALT_MARGIN = 0.68;
   function isPlayerInBanditLungeCone(c, hitTest, targetPlayer) {
     if (!hitTest || targetPlayer.health <= 0) return false;
-    if (hitTest.comboPursuit && (Number(targetPlayer.invulnUntil) > performance.now() || ((targetPlayer.knockbackT > 0 || targetPlayer.proneThrowT > 0) && (window.Combat?.comboData?.projectedKnockbackRange?.(c,targetPlayer,c._banditLungeT) ?? 0) > hitTest.rangePx))) return false;
+    if (hitTest.comboPursuit && (Number(targetPlayer.invulnUntil) > performance.now() || window.Combat?.comboData?.knockbackWillLeaveRange?.(c,targetPlayer,hitTest.rangePx,c._banditLungeT))) return false;
     return window.Combat?.meleeHit?.(c, targetPlayer, {
       rangePx: hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN,
       halfConeRad: hitTest.halfConeRad,
@@ -1790,6 +1797,7 @@
       const afflictions=staged?null:namedMasteryAfflictions(def,loadout.tap1),budget=impact?.effect??1;
       const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
       const action=beginBanditMeleeStage(c,{
+        ...(!staged?{feyHypedComboLunge:{distancePx:authoredLungePx, durationS:lungeDurationS,hitTest:{rangePx,halfConeRad}},getFeyHypedNpcPursuitPx:()=>targetPlayer.health>0?impactKnockbackPx:0}:{}),
         windupS:step.windupS/shapeStats.speed,strikeS:step.strikeS/shapeStats.speed,recoverS:0,
         data: {
           isBandit: true, attacker: c, comboId: loadout.tap1, comboStep,
@@ -1894,7 +1902,7 @@
         finishBanditAction(c);
         c.attackCooldownT = def.attackCooldownS;
         c.retreatT = banditRetreatDurationS(techHit ? 1 : 0);
-        c._banditComboIndex = 0;
+        c._banditComboIndex = 0; c._banditComboPursuit = null; c._banditComboOpenerPx = 0;
       },
       onCancel: () => finishBanditAction(c),
     }, targetPlayer);
@@ -1919,7 +1927,7 @@
       if(ended)return;ended=true;
       finishBanditAction(c);releaseBanditAttackTurn(c,target);
       if(cancelled)cancelBanditLunge(c);
-      c._banditComboIndex=0;c._banditComboLandCount=0;c._banditHold1CdT=BANDIT_HOLD1_COOLDOWN_S/(shape.speed||1);
+      c._banditComboIndex=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;c._banditComboLandCount=0;c._banditHold1CdT=BANDIT_HOLD1_COOLDOWN_S/(shape.speed||1);
       c.attackCooldownT=def.attackCooldownS;c.retreatT=banditRetreatDurationS(index?Math.min(1,hits/index):0);
     }
     function strike(){
@@ -2044,7 +2052,7 @@
         finishBanditAction(c);
         c.attackCooldownT = def.attackCooldownS;
         c.retreatT = banditRetreatDurationS(techHit ? 1 : 0);
-        c._banditComboIndex = 0;
+        c._banditComboIndex = 0; c._banditComboPursuit = null; c._banditComboOpenerPx = 0;
         c._banditHold1CdT = BANDIT_HOLD1_COOLDOWN_S / shapeStats.speed;
       },
       onCancel: () => finishBanditAction(c),

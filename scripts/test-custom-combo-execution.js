@@ -125,6 +125,23 @@ const assert=require('node:assert/strict');
   assert(x.lunges.at(-1).g.halfConeRad===Math.PI,'pursuit does not change circular hit geometry');
   x=fixture();x.setHittable(false);x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.abilities.swingCombo.onTap();
   near(x.lunges.at(-1).d,96*.2,'unearned Whirl retains short authored lunge');
+  x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.target.health=0;
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96,'dead prior contact cannot fund pursuit');
+  x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.target.areaId='other';
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96,'transferred target cannot fund pursuit');
+  x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.w.Combat.deps.hostileObjects.length=0;
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96,'despawned target cannot fund pursuit');
+  x=fixture();const smaller={...x.target,def:{label:'survivor'}};x.addTarget(smaller);
+  x.setReceipt(t=>t===smaller?30:180);x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.target.health=0;
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96*.2+192*.9+30,'dead largest impulse cannot inflate a surviving target credit');
+  const project=x.w.Combat.comboData.projectedKnockbackRange,leave=x.w.Combat.comboData.knockbackWillLeaveRange;
+  const attacker={x:0,y:0}, fleeing={x:40,y:0,knockbackT:.18,knockbackVX:400,knockbackVY:0};
+  near(project(attacker,fleeing,.1),80,'projection uses only remaining strike horizon');
+  assert(leave(attacker,fleeing,60,.1),'outgoing victim would leave attack range');
+  assert(!leave(attacker,fleeing,90,.1),'victim remaining inside reach permits stop');
+  fleeing.knockbackVX=-400;assert(!leave(attacker,fleeing,30,.1),'approaching victim retains collider stop');
+  fleeing.prone=true;fleeing.proneThrowT=.34;fleeing.proneThrowVX=600;fleeing.proneThrowVY=0;
+  near(project(attacker,fleeing,.2),160,'prone throw uses its separate movement owner');
   const variants=new Set(); // Distinct, finite authored forms, rather than duplicate placeholder animations.
   for(const def of x.w.ComboManeuvers.list().filter(d=>!d.isDefault))for(const form of def.forms){
     const pose=x.w.ComboManeuvers.poseFor(def.id,form);

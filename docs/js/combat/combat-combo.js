@@ -169,6 +169,12 @@
     return Math.max(current, Math.hypot(dx + vx * dt, dy + vy * dt));
   }
 
+  function knockbackWillLeaveRange(attacker, target, rangePx, horizonS) {
+    if (!(target.knockbackT > 0) && !(target.proneThrowT > 0)) return false; // Stationary actors need no extra geometry.
+    const projected = projectedKnockbackRange(attacker, target, horizonS);
+    return projected > rangePx && projected > Math.hypot(target.x - attacker.x, target.y - attacker.y) + 1e-6;
+  }
+
   const STANDARD_IMPACTS = Object.freeze([Object.freeze({damage:1,lunge:1,effect:1,knockback:1})]); // Reuse the baseline budget instead of allocating it on every ordinary tap.
   function registerCombo(id, label, steps, templateId) {
     COMBO_TEMPLATE_IDS[id] = templateId;
@@ -561,7 +567,7 @@
   // stores, not the raw step-array constant names, so a lookup by loadout
   // value works directly.
   window.Combat.comboStepPose = comboStepPose;
-  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, landedKnockbackDistance, projectedKnockbackRange };
+  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, landedKnockbackDistance, projectedKnockbackRange, knockbackWillLeaveRange };
 
   // Applies docs/config/combat/attack-values.json's `combo` section (called
   // by combat-config-loader.js once it's fetched, after this module has
