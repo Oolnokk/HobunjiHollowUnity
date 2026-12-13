@@ -605,9 +605,9 @@
       { key: 'gear', label: '✨ My Gear' },
     ];
     if (!tabs.some(tab => tab.key === activeTab)) activeTab = 'forge';
-    const sameTab = list.dataset.smithyTab === activeTab;
+    const sameTab = list.dataset.smithyPage === activeTab;
     const scrollTop = sameTab ? (scrollHost?.scrollTop || 0) : 0; // A new page starts at its top.
-    list.dataset.smithyTab = activeTab;
+    list.dataset.smithyPage = activeTab;
     window.SmithyItemPreview?.begin();
     list.innerHTML = '';
     list.appendChild(ui.tabs(tabs, activeTab, key => { activeTab = key; renderMetalCraftShopPage(); }));
