@@ -2011,7 +2011,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   // Capture current time after image loading so blink-state timing is accurate.
   const nowMs = Date.now();
-  const headBlinkState = getBlinkState(headUrl);
+  const headBlinkState = onlyOverwear ? null : getBlinkState(headUrl); // Clothing-only bakes must not change shared head blink capabilities.
   if (headBlinkState) {
     headBlinkState.supported = false;
     for (const blinkUrl of blinkOverlayUrlsByBase.values()) {
@@ -2028,7 +2028,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // forceEyesOpen callers: makeNpcWalker/refreshPlayerAvatar's world avatar
   // builds). A continuously-refreshed canvas (dialogue portraits, cutscenes)
   // doesn't set this and blinks normally.
-  const isBlinkFrame = !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
+  const isBlinkFrame = !onlyOverwear && !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
   const resolveXform = (layer) => layer.frame
     ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame, rearMirrored: layer.rearMirrored === true } // Padded PNG: see _portraitLayerDrawRect.
     : layer.xformPreset
