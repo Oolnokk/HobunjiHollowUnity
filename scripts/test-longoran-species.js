@@ -79,11 +79,21 @@ for (const gender of ['male','female']) {
   for (const field of ['x','y','head','legLength','handScale','footScale']) assert(near(saved[field], expected[field]), `${gender} saved ${field} must migrate`);
   assert(near(resized.profiles['nuhongan::'+gender].anatomy.handScale, expected.handScale), 'live limb gets the same authored value');
 }
-assert.equal(resized.items.get('hobunjiNuhonganExtremityScalars.v1'), '1');
+assert.equal(resized.items.get('hobunjiNuhonganExtremityScalars.v2'), '1');
+const supersededNuhongan = restoreScaleBridge({
+  'nuhongan::male': { x: .578, y: .541875, head: .68, offsetY: 0, legLength: .541875, handScale: .531940625, footScale: .531940625 },
+  'nuhongan::female': { x: .6222, y: .567375, head: .75004, offsetY: 0, legLength: .567375, handScale: .5501784375, footScale: .6096571875 },
+}, [...previousMigrationKeys, 'hobunjiNuhonganExtremityScalars.v1']); // A browser that already loaded the 85% build must upgrade to 90%.
+for (const gender of ['male','female']) {
+  const saved = supersededNuhongan.host.rigScaleFor('nuhongan', gender);
+  const expected = defaults.uploadedScaleRestoreValues['nuhongan::'+gender];
+  for (const field of ['x','y','head','legLength','handScale','footScale']) assert(near(saved[field], expected[field]), '85% saved '+gender+' '+field+' must migrate');
+}
+assert.equal(supersededNuhongan.items.get('hobunjiNuhonganExtremityScalars.v2'), '1');
 const customNuhongan = restoreScaleBridge({ 'nuhongan::male': { ...priorNuhongan, legLength: .8, handScale: .7 } }, previousMigrationKeys).host.rigScaleFor('nuhongan','male');
 assert.equal(customNuhongan.legLength, .8, 'independent leg edit survives old default body migration');
 assert.equal(customNuhongan.handScale, .7, 'independent hand edit survives migration');
-assert.equal(customNuhongan.x, .578, 'only old default dimensions update');
+assert.equal(customNuhongan.x, .612, 'only old default dimensions update');
 const w = { // Minimum donor registries for the same browser inheritance bridge.
   HobunjiCharacterRigScaleDefaults: scaleWindow.HobunjiCharacterRigScaleDefaults,
   SCRATCHBONES_CONFIG: { game: {

@@ -14,7 +14,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 39; // Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 15% smaller.
+  const VERSION = 40; // Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
@@ -27,8 +27,8 @@
     'kenkari::female': Object.freeze({"x":1.1,"y":1.1,"legLength":1.1,"head":1,"offsetY":0}),
     'tletingan::male': Object.freeze({"x":0.85,"y":0.85,"legLength":0.85,"head":0.8,"offsetY":0}),
     'tletingan::female': Object.freeze({"x":0.915,"y":0.89,"legLength":0.89,"head":0.8824,"offsetY":0}),
-    'nuhongan::male': Object.freeze({"x":0.578,"y":0.541875,"legLength":0.541875,"head":0.68,"offsetY":0}),
-    'nuhongan::female': Object.freeze({"x":0.6222,"y":0.567375,"legLength":0.567375,"head":0.75004,"offsetY":0}),
+    'nuhongan::male': Object.freeze({"x":0.612,"y":0.57375,"legLength":0.57375,"head":0.72,"offsetY":0}),
+    'nuhongan::female': Object.freeze({"x":0.6588,"y":0.60075,"legLength":0.60075,"head":0.79416,"offsetY":0}),
     'longoran::male': Object.freeze({"x":1.015,"y":2.45,"legLength":2.45,"head":1,"offsetY":-0.055}),
     'longoran::female': Object.freeze({"x":1.1303,"y":2.78,"legLength":2.78,"head":1.064,"offsetY":-0.055}),
     'engh-sho::male': Object.freeze({"x":0.7,"y":0.725,"legLength":0.725,"head":0.7895,"offsetY":0}),
@@ -88,8 +88,8 @@
     'kenkari::female': Object.freeze([1.023, 1.1]),
     'tletingan::male': Object.freeze([0.8075, 0.8075]),
     'tletingan::female': Object.freeze([0.8348125, 0.9250625]),
-    'nuhongan::male': Object.freeze([0.531940625, 0.531940625]),
-    'nuhongan::female': Object.freeze([0.5501784375, 0.6096571875]),
+    'nuhongan::male': Object.freeze([0.56323125, 0.56323125]),
+    'nuhongan::female': Object.freeze([0.582541875, 0.645519375]),
     'longoran::male': Object.freeze([1.645875, 1.645875]),
     'longoran::female': Object.freeze([1.80851375, 2.00402875]),
     'engh-sho::male': Object.freeze([1.033125, 1.1364375]),
@@ -151,6 +151,7 @@
   }
   const PRIOR_MAOAO_LIMBS = Object.freeze({ male: Object.freeze([1.04819, 1.25068125]), female: Object.freeze([0.9175, 1.17559275]) }); // Recognize unchanged v37 defaults without touching separately authored limb sizes.
   const PRIOR_NUHONGAN_LIMBS = Object.freeze({ male: Object.freeze([0.6258125, 0.6258125]), female: Object.freeze([0.64726875, 0.71724375]) }); // Recognizes only untouched pre-resize saved limb values.
+  const PRIOR_NUHONGAN_85_LIMBS = Object.freeze({ male: Object.freeze([0.531940625, 0.531940625]), female: Object.freeze([0.5501784375, 0.6096571875]) }); // Recognizes the brief 85% shipped defaults in existing author saves.
   function migrateLegacyLimbScalar(species, gender, part, value, axes) {
     const key = `${normalizeSpecies(species)}::${normalizeGender(gender)}`;
     const index = part === 'hand' ? 0 : 1;
@@ -161,7 +162,8 @@
     if (axes && !['x', 'y', 'z'].every(axis => Math.abs(Number(axes[axis]) - expected[axis]) <= .000051)) return value;
     const priorMaoao = normalizeSpecies(species) === 'mao-ao' ? PRIOR_MAOAO_LIMBS[normalizeGender(gender)][index] : null; // Aliases share the adult default.
     const priorNuhongan = normalizeSpecies(species) === 'nuhongan' ? PRIOR_NUHONGAN_LIMBS[normalizeGender(gender)][index] : null; // Exact old authored size, not a runtime multiplier.
-    return Math.abs(Number(value) - previous) <= .000051 || (priorMaoao != null && Math.abs(Number(value) - priorMaoao) <= .000051) || (priorNuhongan != null && Math.abs(Number(value) - priorNuhongan) <= .000051) ? next : value;
+    const priorNuhongan85 = normalizeSpecies(species) === 'nuhongan' ? PRIOR_NUHONGAN_85_LIMBS[normalizeGender(gender)][index] : null; // Used only for migrating superseded 85% limb defaults.
+    return Math.abs(Number(value) - previous) <= .000051 || (priorMaoao != null && Math.abs(Number(value) - priorMaoao) <= .000051) || (priorNuhongan != null && Math.abs(Number(value) - priorNuhongan) <= .000051) || (priorNuhongan85 != null && Math.abs(Number(value) - priorNuhongan85) <= .000051) ? next : value;
   }
   const uniformScaleFor = (species, gender) => scaleFor(species, gender).x; // Back-compat for readers that only need one scalar.
 

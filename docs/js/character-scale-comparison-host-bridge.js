@@ -272,8 +272,8 @@
         { x: 1.130294117647059, y: 2.0941176470588236, head: 1.0640073529411764, offsetY: -0.055 }, { x: 1.1, y: 2.25, head: 1.05, offsetY: -0.055 }],
       'tletingan::male': [{ x: 0.85, y: 0.85, head: 0.8, offsetY: 0 }, { x: 0.9, y: 1.2, head: 0.85, offsetY: 0 }, { x: 0.675, y: 0.9, head: 0.638, offsetY: 0 }],
       'tletingan::female': [{ x: 0.915, y: 0.89, head: 0.8823529411764706, offsetY: 0 }, { x: 0.9, y: 1.15, head: 0.85, offsetY: 0 }, { x: 0.771, y: 0.986, head: 0.728, offsetY: 0 }],
-      'nuhongan::male': [{ x: 0.68, y: 0.6375, head: 0.8, offsetY: 0 }, { x: 0.78, y: 0.7, head: 0.8, offsetY: 0 }, { x: 0.654, y: 0.587, head: 0.671, offsetY: 0 }],
-      'nuhongan::female': [{ x: 0.732, y: 0.6675, head: 0.8823529411764706, offsetY: 0 }, { x: 0.8, y: 0.7, head: 0.85, offsetY: 0 }, { x: 0.71, y: 0.622, head: 0.755, offsetY: 0 }],
+      'nuhongan::male': [{ x: 0.578, y: 0.541875, head: 0.68, offsetY: 0 }, { x: 0.68, y: 0.6375, head: 0.8, offsetY: 0 }, { x: 0.78, y: 0.7, head: 0.8, offsetY: 0 }, { x: 0.654, y: 0.587, head: 0.671, offsetY: 0 }],
+      'nuhongan::female': [{ x: 0.6222, y: 0.567375, head: 0.75004, offsetY: 0 }, { x: 0.732, y: 0.6675, head: 0.8823529411764706, offsetY: 0 }, { x: 0.8, y: 0.7, head: 0.85, offsetY: 0 }, { x: 0.71, y: 0.622, head: 0.755, offsetY: 0 }],
       'kenkari::male': [{ x: 1.225, y: 1.225, head: 1, offsetY: 0 }],
       'kenkari::female': [{ x: 1.1, y: 1.1, head: 1, offsetY: 0 }],
     }[key];
@@ -296,7 +296,7 @@
     const defaults = window.HobunjiCharacterRigScaleDefaults;
     if (!defaults?.migrateLegacyPartAxes) return;
     const scalarMigrationKey = 'hobunjiAuthoredExtremityScalars.v1'; // One-time upgrade of untouched previous scalar defaults only.
-    const nuhonganMigrationKey = 'hobunjiNuhonganExtremityScalars.v1'; // One-time migration of pre-resize Nuhongan limb defaults.
+    const nuhonganMigrationKey = 'hobunjiNuhonganExtremityScalars.v2'; // One-time migration of pre-resize and superseded 85% Nuhongan limb defaults.
     const maoaoMigrationKey = 'hobunjiMaoaoExtremityScalars.v1'; // Only revisit Mao-ao's old defaults on existing migrated devices.
     try {
       const migrateAxes = !localStorage.getItem(migrationKey);

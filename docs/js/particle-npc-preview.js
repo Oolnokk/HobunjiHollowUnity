@@ -5,7 +5,7 @@
   const scripts=[
   "js/GLTFLoader.js",
   "config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1",
-  "config/character-rig-scale-defaults.js?v=20261213nuhonganSize1",
+  "config/character-rig-scale-defaults.js?v=20261213nuhonganSize90v1",
   "js/character-rig-scale.js?v=20261202rigScale2",
   "js/portrait-breathing.js?v=20261028a",
   "js/character-spine.js?v=20261202rigSpine1",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261213h091674e"
+  "js/held-action-animations.js?v=20261213nuhonganSize90v3"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

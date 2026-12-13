@@ -33,8 +33,8 @@ const tletinganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tle
 const tletinganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tletingan', 'female'); // Female ratio donor.
 const nuhonganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'male'); // Male Nuhongan proportions.
 const nuhonganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'female'); // Female Nuhongan proportions.
-// Dec 13: literal adult dimensions and independent extremities retain exactly 85% of the previous Nuhongan size.
-const expectedAdults = { male: { x: .578, y: .541875, legLength: .541875, head: .68, handScale: .531940625, footScale: .531940625 }, female: { x: .6222, y: .567375, legLength: .567375, head: .75004, handScale: .5501784375, footScale: .6096571875 } };
+// Dec 13: literal adult dimensions and independent extremities retain exactly 90% of the original Nuhongan size.
+const expectedAdults = { male: { x: .612, y: .57375, legLength: .57375, head: .72, handScale: .56323125, footScale: .56323125 }, female: { x: .6588, y: .60075, legLength: .60075, head: .79416, handScale: .582541875, footScale: .645519375 } };
 for (const [gender, expected] of Object.entries(expectedAdults)) {
   const actual = scaleWindow.HobunjiCharacterRigScaleDefaults.uploadedScaleRestoreValues['nuhongan::' + gender];
   for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, gender + ' ' + key);
@@ -169,8 +169,8 @@ for (const gender of ['male', 'female']) {
   assert.equal(profile.anatomy.handScaleAxes, undefined, 'Nuhongan hands use their own independent defaults');
 }
 const runtimeDebug = runtimeWindow.HobunjiNuhonganSpecies.debugSnapshot();
-assert.equal(runtimeDebug.rigHeightMultiplier, 0.6375);
-assert.equal(runtimeDebug.rigWidthMultiplier, 0.68);
+assert.equal(runtimeDebug.rigHeightMultiplier, 0.675);
+assert.equal(runtimeDebug.rigWidthMultiplier, 0.72);
 assert.equal(runtimeDebug.handModelKey, 'sloth');
 assert.equal(runtimeDebug.handScale.male, expectedAdults.male.handScale);
 assert.equal(runtimeDebug.footScale.female, expectedAdults.female.footScale);
