@@ -23,7 +23,11 @@
   const NPC_DEFAULT_PANTS_DYE = 'dye:CLOTH:brown'; // Same dye-reference format as the NPC overwear dye (appliedDyes.CLOTH).
   const PANTLESS_SPECIES = new Set(['omgurku', 'nohuknuk']); // Anatomies without ordinary humanoid pants geometry.
   const NO_DEFAULT_PANTS = new Set([...PANTLESS_SPECIES, 'kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Species that retain bare legs unless explicitly dressed.
-  const DEFAULT_PANTS_APPEARANCE = Object.freeze({ primaryHex: '#FFF0CC', secondaryHex: '#FFF0CC', patternHex: '#ffffff', weaving: null }); // Canonical starter Cream dye; never creates an inventory article.
+  const DEFAULT_PANTS_APPEARANCE = Object.freeze({ primaryHex: '#FFF0CC', secondaryHex: '#FFF0CC', patternHex: '#ffffff', weaving: null, cut: 'underwear' }); // Cream underwear: visual-only, never an inventory article, and still nude for PublicIndecency.
+  // Underwear hem, in each leg's own 2D thigh bone: fraction hip->knee where the hem crosses the bone. Kept above the art's
+  // thigh/calf weight blend (pants_basic: pure thigh to v~0.53, calf by v~0.60), so the whole visible garment rides the thigh.
+  const UNDERWEAR_HEM_T = 0.55;
+  const UNDERWEAR_HEM_INK = 0.022; // Hem ink thickness as a fraction of art width (matches pants_basic's ~11px cuff outline at 500px).
   const DEFAULT_GARMENT_ID = 'pants_basic';
   const FALLBACK_CHARACTER_KEY = '__default'; // Species/gender without their own authored record share this fit.
   const DOUBLE_SIDE = 2;
@@ -836,6 +840,54 @@
     return canvas;
   }
 
+  // Shorten a pants texture into thigh-only underwear: below a hem perpendicular to each 2D thigh bone becomes transparent, and
+  // the hem gets an ink band in the texture itself (authored-ink style, not a generated outline pass). Fully transparent grid
+  // cells are then dropped by updateGarmentAlphaDrawRange, so the mesh shrinks with the art. Copies: the source may be a cached
+  // weaving canvas. Runs only at appearance changes.
+  function cutUnderwearCanvas(source, garment) {
+    const bones = global.HobunjiPantsRig?.normalizeLegBones?.(garment?.legBones) || garment?.legBones;
+    const w = source?.width || 0, h = source?.height || 0;
+    if (!bones?.left?.hip || !bones?.right?.hip || !(w > 0 && h > 0)) return source;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const context = canvas.getContext('2d');
+    context.drawImage(source, 0, 0);
+    const midX = (bones.left.hip.x + bones.right.hip.x) / 2 * w; // Each leg is cut only on its own half (the crotch gap sits above the hem).
+    const ink = Math.max(1, UNDERWEAR_HEM_INK * w);
+    const hems = [];
+    for (const side of LEG_SIDES) {
+      const hip = bones[side].hip, knee = bones[side].knee;
+      const dx = (knee.x - hip.x) * w, dy = (knee.y - hip.y) * h, len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len; // Down the thigh.
+      const px = hip.x * w + dx * UNDERWEAR_HEM_T, py = hip.y * h + dy * UNDERWEAR_HEM_T; // Hem crosses the bone here.
+      const far = 2 * Math.hypot(w, h), nx = -uy, ny = ux; // Hem direction (perpendicular to the bone).
+      const a = { x: px - nx * far, y: py - ny * far }, b = { x: px + nx * far, y: py + ny * far };
+      hems.push({ side, a, b, ux, uy, far });
+    }
+    const clipHalf = side => { context.beginPath(); side === 'left' ? context.rect(0, 0, midX, h) : context.rect(midX, 0, w - midX, h); context.clip(); };
+    context.save();
+    context.globalCompositeOperation = 'destination-out'; // Erase everything past each hem, within that leg's half.
+    for (const hem of hems) {
+      context.save(); clipHalf(hem.side);
+      context.beginPath();
+      context.moveTo(hem.a.x, hem.a.y); context.lineTo(hem.b.x, hem.b.y);
+      context.lineTo(hem.b.x + hem.ux * hem.far, hem.b.y + hem.uy * hem.far); context.lineTo(hem.a.x + hem.ux * hem.far, hem.a.y + hem.uy * hem.far);
+      context.closePath(); context.fill();
+      context.restore();
+    }
+    context.globalCompositeOperation = 'source-atop'; // Ink lands only on remaining cloth: half of a 2*ink band, i.e. one ink width at the hem.
+    context.strokeStyle = '#000000';
+    context.lineWidth = 2 * ink;
+    context.lineCap = 'butt';
+    for (const hem of hems) {
+      context.save(); clipHalf(hem.side);
+      context.beginPath(); context.moveTo(hem.a.x, hem.a.y); context.lineTo(hem.b.x, hem.b.y); context.stroke();
+      context.restore();
+    }
+    context.restore();
+    return canvas;
+  }
+
   /**
    * Attach a pants garment to an avatar.
    * @param THREE            three.js namespace
@@ -1001,6 +1053,7 @@
       try {
         canvas = await renderGarmentCanvas(garmentId, garment, handle.appearance);
         if(transformCanvas&&!handle.disposed&&token===handle.renderToken)canvas=await transformCanvas(canvas); // Optional owner-specific postprocess, only at appearance changes.
+        if (handle.appearance.cut === 'underwear') canvas = cutUnderwearCanvas(canvas, garment); // Default cream underwear: thigh-only.
       } catch (error) { console.warn('[PantsGarmentRenderer] could not render garment art', error); return false; }
       if (handle.disposed || token !== handle.renderToken) return false;
       const { texture, material } = createMesh(canvas);
@@ -1737,7 +1790,7 @@
     const wornItem = item?.archived !== true ? item : null; // Archived clothing is not a physical wearer.
     const garmentId = wornItem ? (wornItem.baseCosmeticId || wornItem.cosmeticId) : garmentForCosmetics(cosmetics); // Woven instances resolve through their authored base; archived articles are not worn.
     if (garmentId && canWearPants(speciesId, gender, garmentId)) {
-      return { garmentId, appearance: wornItem ? appearanceFromItem(wornItem) : appearanceFromBodyColors(bodyColors), fallback: false };
+      return { garmentId, appearance: { ...(wornItem ? appearanceFromItem(wornItem) : appearanceFromBodyColors(bodyColors)), cut: null }, fallback: false }; // Explicit cut:null: setAppearance merges, so a real garment must clear an earlier underwear cut.
     }
     if (noPants || !allowsDefaultPants(speciesId, gender)) return null;
     return { garmentId: DEFAULT_GARMENT_ID, appearance: DEFAULT_PANTS_APPEARANCE, fallback: true };
