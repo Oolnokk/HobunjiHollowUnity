@@ -405,8 +405,9 @@ assert.ok(!toolDefs.daggerSword_copper.slots.includes('ranged'), 'Dagger-swords 
 assert.strictEqual(windowObject.RangedWeapons.config.daggerSword_copper, undefined, 'Dagger-swords must never receive ranged projectile configuration.');
 assert.strictEqual(windowObject.RangedWeapons.config.kylie_copper.rangedType, 'thrown');
 assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.rangedType, 'blowgun');
-assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.damage, 2, 'Blowgun should use deliberately tiny raw damage.');
-assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.basicAfflictionScale, 10, 'Blowgun afflictions now scale from independent Attack Power, not two raw damage.');
+assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.damage, 4, 'Blowgun divides ordinary 16 damage by the same factor that boosts buildup.');
+assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.basicAfflictionScale, 4, 'Blowgun buildup scales from independent Attack Power.');
+assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.damage * windowObject.RangedWeapons.config.bshuakauitl_copper.basicAfflictionScale, windowObject.RangedWeapons.config.crossbow.damage, 'The same ratio governs both sides.');
 assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.firePose.neutral.pitch, -180, 'Blowgun stance should copy Drink strike pitch.');
 const blowgunRest = windowObject.RangedWeapons.config.bshuakauitl_copper.loadPose.neutral; // Unloaded stance is the same thrust rest a shovel idles in outside the weapon slot.
 for (const [channel, expected] of Object.entries({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, roll: 0, bodyYaw: 0 })) assert.strictEqual(blowgunRest[channel], expected, `Blowgun unloaded neutral ${channel} should match the shovel's thrust rest.`);
@@ -434,6 +435,9 @@ assert.equal(windowObject.RangedWeapons.config.bshuakauitl_copper.fireWindupFrac
 equippedRanged = 'bshuakauitl_copper';
 const blowgunDebug = windowObject.HobunjiRangedWeaponArchetypes.debugSnapshot(); // Verifies the same effective delay is exposed to mobile debugging.
 assert.strictEqual(blowgunDebug.blowgunFireSpeedMultiplier, 2);
+assert.strictEqual(blowgunDebug.equippedBlowgunBalance.rawDamage, 4);
+assert.strictEqual(blowgunDebug.equippedBlowgunBalance.baseDamage, 16);
+assert.strictEqual(blowgunDebug.equippedBlowgunBalance.afflictionScale, 4);
 assert.ok(Math.abs(blowgunDebug.blowgunFireTiming.triggerToShotS - 0.2945) < 1e-9, 'mobile debug must show the actual active trigger-to-shot delay');
 assert.equal(blowgunDebug.blowgunFireTiming.reloadDurationS, 1.04, 'loading speed stays unchanged');
 equippedRanged = 'kylie_copper'; // Restore the baseline equipped item for the remaining mastery and thrown-weapon tests.
@@ -447,13 +451,13 @@ assert.deepStrictEqual(baseEffectSelections.map(entry => entry.effectId), ['brui
 // The closure-private ranged payload builder still sees the original effect objects.
 // While a Blowgun is equipped, their afflictionId getter emits a projectile-carried
 // alias. ResourceSystem resolves that alias at impact and multiplies the normal 0.15
-// amount by 10 from the dart's independent 18 Attack Power without increasing Health damage.
+// amount by 4 from the dart's independent 18 Attack Power.
 equippedRanged = 'bshuakauitl_copper';
 const poisonAlias = baseBasicEffects.find(effect => effect.id === 'poisonedHealth').afflictionId;
-assert.match(poisonAlias, /^__ranged_blowgun_10x_poisonedHealth$/);
+assert.match(poisonAlias, /^__ranged_blowgun_4x_poisonedHealth$/);
 windowObject.ResourceSystem.addAffliction({}, poisonAlias, 2.7); // 18 Attack Power × the ranged system's normal 0.15 mastery coefficient.
 assert.strictEqual(addedAfflictions.at(-1).id, 'poisonedHealth');
-assert.strictEqual(addedAfflictions.at(-1).amount, 27, 'A low-damage Blowgun dart builds 27 affliction from 18 Attack Power per chosen mastery rank.');
+assert.strictEqual(addedAfflictions.at(-1).amount, 10.8, 'Legacy ammo choices use the same fourfold multiplier, applied once.');
 
 equippedRanged = 'kylie_copper';
 assert.strictEqual(baseBasicEffects.find(effect => effect.id === 'bruisedHealth').afflictionId, 'bruisedHealth', 'Kylie should use normal ranged buildup multipliers rather than Blowgun scaling aliases.');

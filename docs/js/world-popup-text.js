@@ -855,13 +855,18 @@
     return sequence;
   }
 
-  // One prominent callout per resolved collision, not one suffix per number.
-  function showImpactCallout(entity) {
+  // One prominent callout per resolved hit, not one suffix per damage number.
+  function showCombatCallout(entity, text) {
     if (window.ActorRegistry?.isPlayer(entity)) return null;
     const root = entity?.avatarRef?.group || entity?.root; // Same target anchor as the applied numbers.
     const scene = state.deps?.getActiveScene?.();
     if (!root || !scene || iconAnchorScene(root) !== scene) return null;
-    return spawn({ kind: 'damage', text: 'IMPACT!!!', root, scene, scatter: true, emphasis: true, color: '#ffe181' });
+    return spawn({ kind: 'damage', text, root, scene, scatter: true, emphasis: true, color: '#ffe181' });
+  }
+
+  function showImpactCallout(entity) { return showCombatCallout(entity, 'IMPACT!!!'); }
+  function showHeadshotCallout(entity, attacker) {
+    return isLocalCombatSource(attacker) ? showCombatCallout(entity, 'HEADSHOT!!!') : null;
   }
 
   function finishLevelUpAnnouncement() {
@@ -1387,7 +1392,7 @@
 
   const api = {
     releaseScene,
-    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showFamilyUsefulness, queueReward, withBonusReward, queueSocialGain, queueLevelUp,
+    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showHeadshotCallout, showFamilyUsefulness, queueReward, withBonusReward, queueSocialGain, queueLevelUp,
     showIconEffect, countIconEffects, iconResourceSnapshot,
     setInteractionPrompts, syncInteractionPrompts, clearInteractionPrompts,
     setConditionCallout, clearConditionCallout,

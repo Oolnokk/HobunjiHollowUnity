@@ -184,7 +184,7 @@
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
     window.EffectBuffBar?.registerProvider?.('rangedImpact', () => actorDebuffEntries(deps?.player));
-    deps.debugLog?.('Ranged update: dungeon projectile targets activate when the live shot reaches them.');
+    deps.debugLog?.('Ranged update: shared Attack/Headshot mastery, accepted-hit statuses and HEADSHOT!!! callouts; blowgun retains both affliction pools.');
   }
 
   function actorDebuffEntries(actor) {
@@ -327,10 +327,26 @@
   function playerAmmoPayload(itemKey) {
     const loadout = ammoLoadout(itemKey);
     const ammoId = activeAmmoId(itemKey);
+    const progression = window.CombatProgression;
+    // Snapshot once per volley, not per projectile frame or target. The
+    // headshot package is only consumed after the swept hit classifies a head.
+    const attackMastery = progression?.getRangedEffects?.(itemKey, 'rangedAttack');
+    const headshotMastery = progression?.getRangedEffects?.(itemKey, 'rangedHeadshot');
+    const hasAttackMastery = !!attackMastery;
+    const scale = Number(defFor(itemKey)?.basicAfflictionScale) || 1; // Retain the blowgun's authored affliction-heavy identity.
+    const afflictionBonusesFor = effects => Object.fromEntries(Object.entries(effects || {}).map(([id, amount]) => [id, amount * scale]));
+    const attackAfflictions = afflictionBonusesFor(attackMastery?.afflictions);
+    const masteryPayload = {
+      masteryDamageMultiplier: Math.max(0, 1 + (attackMastery?.stats?.damageMul || 0)), // Scalar used only on impact.
+      headshotMastery: headshotMastery && { ...headshotMastery, quickBonusAfflictions: afflictionBonusesFor(headshotMastery.quickBonusAfflictions) },
+    };
     if (ammoId !== 'basic') {
       const special = SPECIAL_AMMO_TYPES[ammoId];
-      return { ammoId, specialAmmoId: ammoId, afflictionBonuses: {}, knockbackMul: special.knockbackMul || 1, footingDamageMultiplier: special.footingDamageMultiplier || 0, trailColors: special.trailColors };
+      return { ...masteryPayload, ammoId, specialAmmoId: ammoId, afflictionBonuses: attackAfflictions, knockbackMul: (special.knockbackMul || 1) * Math.max(0, 1 + (attackMastery?.stats?.knockbackMul || 0)), footingDamageMultiplier: special.footingDamageMultiplier || 0, trailColors: special.trailColors };
     }
+    // Older saved free ammo choices remain effective until the new Attack
+    // track is first selected; they never stack with that track.
+    if (hasAttackMastery) return { ...masteryPayload, ammoId: 'basic', afflictionBonuses: attackAfflictions, knockbackMul: Math.max(0, 1 + (attackMastery?.stats?.knockbackMul || 0)), footingDamageMultiplier: 0 };
     const afflictionBonuses = {};
     let knockbackMul = 1;
     const mastery = rangedMastery(itemKey);
@@ -342,7 +358,7 @@
       if (effect?.afflictionId && (!effect.onlyRangedType || defFor(itemKey)?.rangedType === effect.onlyRangedType)) afflictionBonuses[effect.afflictionId] = (afflictionBonuses[effect.afflictionId] || 0) + 0.15 * masteryPower; // Invalid old loadouts cannot leak blowgun-only scent onto other weapon types.
       knockbackMul += (effect?.knockbackMul || 0) * masteryPower;
     }
-    return { ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
+    return { ...masteryPayload, ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
   }
 
   function consumeSpecialAmmo(payload) {
@@ -1280,6 +1296,7 @@
       spinRad: 0,
       spinRateRad: mesh.userData.spinningWeapon ? fishingMaceSpinRateRad() : 0,
       afflictionBonuses, trailAfflictionIds: trailColors.map(entry => entry.id),
+      masteryDamageMultiplier: ammoPayload?.masteryDamageMultiplier ?? 1, headshotMastery: ammoPayload?.headshotMastery || null, // Release-time scalar and conditional package shared by the volley.
       ammoId: ammoPayload?.ammoId || 'enemy',
       specialAmmoId: ammoPayload?.specialAmmoId || null,
       knockbackMul: Number(ammoPayload?.knockbackMul) || 1,
@@ -1685,10 +1702,15 @@
   function impactPower(p, actor, start, end, radius) {
     const headshot = p.itemKey !== 'torch' && (p.forceHeadshot===true || headshotForImpact(actor, start, end, radius));
     const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
-    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius };
-    return { headshot, multiplier, afflictionBonuses: headshot || (p.rangedEnchantment?.modifiers?.affliction ?? 1) !== 1
-      ? Object.fromEntries(Object.entries(p.afflictionBonuses || {}).map(([id, value]) => [id, value * multiplier * (p.rangedEnchantment?.modifiers?.affliction ?? 1)]))
-      : p.afflictionBonuses };
+    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius, conditionalMastery: headshot && !!p.headshotMastery };
+    const bonus = headshot && p.team === 'player' ? p.headshotMastery : null; // No body-shot or NPC headshot inherits the player's conditional build.
+    const afflictions = p.afflictionBonuses || {};
+    const enchantmentPower = p.rangedEnchantment?.modifiers?.affliction ?? 1;
+    const resolved = headshot || enchantmentPower !== 1
+      ? Object.fromEntries(Object.entries(afflictions).map(([id, value]) => [id, value * multiplier * enchantmentPower]))
+      : afflictions;
+    if (bonus) for (const [id, value] of Object.entries(bonus.quickBonusAfflictions || {})) resolved[id] = (resolved[id] || 0) + value * multiplier * enchantmentPower;
+    return { headshot, multiplier, afflictionBonuses: resolved, headshotMastery: bonus };
   }
 
   function actorDebugHitbox(label, actor) {
@@ -2057,7 +2079,7 @@
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage * (p.masteryDamageMultiplier ?? 1) * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.damageMul || 0)), p.prevX, p.prevY, knockbackPxS * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.knockbackMul || 0)), { tag: 'sharp', ranged: true, headshot: power.headshot, rangedHeadshotMastery: power.headshotMastery, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
       const es = window.EnchantmentSystem;

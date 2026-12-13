@@ -114,7 +114,7 @@ console.log('World popup row layout and family visibility parity: PASS');
     isPlayer: actor => actor === local || actor === remote,
   };
   const gate = vm.runInNewContext(
-    block('  function isLocalCombatSource(', '  function finishLevelUpAnnouncement(') + '\n({isLocalCombatSource,showCombatEffect,showImpactCallout});',
+    block('  function isLocalCombatSource(', '  function finishLevelUpAnnouncement(') + '\n({isLocalCombatSource,showCombatEffect,showImpactCallout,showHeadshotCallout});',
     {window:{ActorRegistry:registry,HOBUNJI_CONFIG:{resourceRings:{colors:{footing:'#67b7ff'},afflictionColors:{bleedingHealth:'#d11832'}}},ResourceSystem:{AFFLICTIONS:{bleedingHealth:{name:'Bleeding Health'},woundedStamina:{name:'Wounded Stamina'},shatteredStamina:{name:'Shattered Stamina'},shamblingFooting:{name:'Shambling Footing'},scentMarkedHealth:{name:'Scent Marked Health'}}}},
       state:{deps:{getActiveScene:()=>scene}},iconAnchorScene:root=>root.visible===false?null:root.parent,
       showChange:(kind,amount,options)=>{calls.push({kind,amount,...options});return calls.length;}, spawn:entry=>{callouts.push(entry);return callouts.length;}}
@@ -137,10 +137,18 @@ console.log('World popup row layout and family visibility parity: PASS');
   assert.equal(callouts[0].text,'IMPACT!!!');
   assert.equal(callouts[0].emphasis,true);
   assert.equal(callouts[0].scatter,true);
+  assert.equal(gate.showHeadshotCallout(target,local),2);
+  assert.equal(callouts[1].text,'HEADSHOT!!!');
+  assert.deepEqual({...callouts[1],text:'IMPACT!!!'},{...callouts[0]},'headshots reuse the exact impact presentation');
+  assert.equal(gate.showHeadshotCallout(target,remote),null);
+  assert.equal(gate.showHeadshotCallout(target,wild),null);
+  assert.equal(gate.showHeadshotCallout(local,local),null);
   assert.equal(gate.showCombatEffect(target,'health',3,false),null);
   assert.equal(gate.showCombatEffect(target,'health',0,true),null);
   assert.equal(gate.showCombatEffect(local,'health',3,true),null);
   target.root.parent={};
+  assert.equal(gate.showHeadshotCallout(target,local),null,'wrong-scene headshots do not draw');
+  assert.equal(callouts.length,2);
   assert.equal(gate.showCombatEffect(target,'health',3,true),null);
   assert.equal(calls.length,4);
   target.root.parent=scene;
@@ -219,13 +227,13 @@ assert.equal(combatScales.COMBAT_FLOAT_RADIUS_SCALE,.8);
 // The candidate radius alone is not sufficient: an elliptical spiral can
 // encounter a farther valid point first even when its nominal radius shrinks.
 for (const height of [.07,.13,.36,.4]) {
-  const labels=['-18','-6 Bleeding','-4 Wounded','-20 Footing','IMPACT!!!','-5 Scent Marked','-4 Shattered','-3 Shambling'];
+  const labels=['-18','-6 Bleeding','-4 Wounded','-20 Footing','IMPACT!!!','HEADSHOT!!!','-5 Scent Marked','-4 Shattered','-3 Shambling'];
   for (const count of [5,8,16,32]) {
     function buildBurst(compact) {
       const root={}, active=[], state={active,settings:{floatPlus:{worldHeight:height}}};
       const claim=vm.runInNewContext(block('  function claimFloatOffset(', '  function spawn(')+'\nclaimFloatOffset;', {state,...combatScales});
       for (let i=0;i<count;i++) {
-        const label=labels[i%labels.length], emphasis=label==='IMPACT!!!';
+        const label=labels[i%labels.length], emphasis=label==='IMPACT!!!'||label==='HEADSHOT!!!';
         const size=height*(compact?.65:1)*(emphasis?1.65:1);
         const bounds={height:size,width:Math.max(64,label.length*38+28)/92*size}; // Approximate real canvas widths with varied labels.
         const point=claim(root,bounds,true,emphasis,compact);

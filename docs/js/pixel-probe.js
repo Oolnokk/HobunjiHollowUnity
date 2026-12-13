@@ -1196,7 +1196,10 @@
       lines.push('Hidden ruin alcove: '+JSON.stringify(owner.userData.ruinSecretSnapshot()));
       break;
     }
-    const rubblePickupPerf = window.Shattercasks?.debugSnapshot?.().performance; // Read only on Pixel Probe request, never on a gameplay frame.
+    const shattercaskDebug = window.Shattercasks?.debugSnapshot?.(); // One on-demand snapshot for both particle colors and pickup timing.
+    const rubblePickupPerf = shattercaskDebug?.performance;
+    const flameCharges = shattercaskDebug?.vases?.filter(vase=>vase.kind==='flameShattercask'); // Include only current-area fire charges in the copyable mobile probe.
+    if(flameCharges?.length)lines.push('Flame Shattercask bubbles: '+JSON.stringify(flameCharges.map(vase=>({id:vase.id,colors:vase.flameBubbleColors,carried:vase.carried,flying:vase.flying}))));
     const junkPickupPerf = window.CratePiles?.debugSnapshot?.(); // Mobile-only loot hitch timing and save diagnostics.
     if (rubblePickupPerf || junkPickupPerf || window.BanditCamps) {
       lines.push(`Loot pickup CPU (last): rubble=${rubblePickupPerf?.lastPilePickupMs ?? '-'}ms junk=${junkPickupPerf?.lastJunkPickupMs ?? '-'}ms enemy=${window.BanditCamps?.lastEnemyLootMs ?? '-'}ms; queued saves rubble=${!!rubblePickupPerf?.pileSaveQueued} junk=${!!junkPickupPerf?.supplySaveQueued}`);

@@ -211,6 +211,7 @@
       weaponShapeStats: window.WeaponShapeStats?.snapshot?.() || null,
       weaponProficiency: window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(window.Combat.deps?.currentWeaponKey?.()) || null, // Family rank and next threshold for mobile debugging.
       lastQuickAttack: window.Combat.quickAttackData?.lastResolution || null, // Includes secondary condition and per-target scaling for mobile inspection.
+      rangedMasteries: (() => { const key = window.RangedWeapons?.equippedRangedKey?.(); return key ? { key, attack: window.CombatProgression?.getRangedEffects?.(key, 'rangedAttack') || null, headshot: window.CombatProgression?.getRangedEffects?.(key, 'rangedHeadshot') || null } : null; })(), // Existing mobile-copyable debug snapshot.
       lastSpecialFinisher: window.Combat.comboData?.lastSpecialFinisher || null, // Latest resolved third hit, including any qualified special procs.
       weaponPreview: window.CombatLoadoutWeaponPreview?.debugSnapshot?.() || null, // Includes GPU/mesh/VFX status in the existing mobile-copyable debug report.
     };
@@ -254,21 +255,42 @@
     note.style.marginBottom = '8px';
     note.textContent = `${weaponLabel} — Mastery ${view.mastery}/5 · Special Ammo ${view.specialAmmo}/${view.specialAmmoMax}`;
     pane.appendChild(note);
+    if (!window.CombatProgression?.getUnlockedLevel?.(itemKey, 'rangedAttack') && Object.values(view.loadout.basicEffects || {}).some(Boolean)) {
+      const legacy = document.createElement('div'); // Explain former basic-ammo effects in older builds.
+      legacy.className = 'loadout-slot-combo-note';
+      legacy.textContent = 'Saved basic-ammo effects remain active until you choose your first Attack Mastery.';
+      pane.appendChild(legacy);
+    }
 
-    for (const rank of [1, 2, 3, 4, 5]) {
-      const isBasic = rank % 2 === 1;
+    for (const [abilityId, titleText, description] of [
+      ['rangedAttack', 'Attack Mastery', 'Applies to every landed shot, including headshots and special ammunition.'],
+      ['rangedHeadshot', 'Headshot Mastery', 'Additional conditional effects only on successful headshots.'],
+    ]) {
+      const section = document.createElement('div');
+      section.className = 'loadout-slot';
+      const heading = document.createElement('div');
+      heading.className = 'settings-name';
+      heading.textContent = titleText;
+      const detail = document.createElement('div');
+      detail.className = 'settings-desc';
+      detail.textContent = description;
+      section.append(heading, detail);
+      renderLevelPicker(section, itemKey, abilityId);
+      pane.appendChild(section);
+    }
+    for (const rank of [2, 4]) {
       const card = document.createElement('div');
       card.className = 'loadout-slot ranged-rank-card' + (view.mastery < rank ? ' ranged-rank-locked' : '');
       const label = document.createElement('div');
       label.className = 'settings-label';
       const name = document.createElement('div');
       name.className = 'settings-name';
-      name.textContent = `Rank ${rank}: ${isBasic ? `Basic Ammo Effect ${(rank + 1) / 2}` : `Special Ammo Slot ${rank / 2}`}`;
+      name.textContent = `Rank ${rank}: Special Ammo Slot ${rank / 2}`;
       const desc = document.createElement('div');
       desc.className = 'settings-desc';
       desc.textContent = view.mastery < rank
         ? `Unlocks at ${weaponLabel} Mastery ${rank}.`
-        : isBasic ? 'Free choice; repeated effects stack.' : 'Free unlocked ammo choice; one shared charge is spent per volley.';
+        : 'Free unlocked ammo choice; one shared charge is spent per volley.';
       label.append(name, desc);
       card.appendChild(label);
 
@@ -276,26 +298,13 @@
       select.className = 'settings-select ranged-loadout-select';
       select.id = 'combatRangedLoadout_' + rank;
       select.disabled = view.mastery < rank;
-      if (isBasic) {
-        const empty = document.createElement('option');
-        empty.value = ''; empty.textContent = 'Choose an effect';
-        select.appendChild(empty);
-        for (const effect of ranged.BASIC_AMMO_EFFECTS) {
-          const option = document.createElement('option');
-          option.value = effect.id; option.textContent = effect.label; option.title = effect.desc;
-          if (view.loadout.basicEffects[rank] === effect.id) option.selected = true;
-          select.appendChild(option);
-        }
-        select.addEventListener('change', () => { if (select.value) ranged.setBasicEffect(itemKey, rank, select.value); render(select.id); });
-      } else {
-        for (const ammo of Object.values(ranged.SPECIAL_AMMO_TYPES).filter(entry => view.unlockedSpecialAmmo.includes(entry.id))) {
-          const option = document.createElement('option');
-          option.value = ammo.id; option.textContent = `${ammo.icon} ${ammo.label}`; option.title = ammo.desc;
-          if (view.loadout.specialSlots[rank] === ammo.id) option.selected = true;
-          select.appendChild(option);
-        }
-        select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
+      for (const ammo of Object.values(ranged.SPECIAL_AMMO_TYPES).filter(entry => view.unlockedSpecialAmmo.includes(entry.id))) {
+        const option = document.createElement('option');
+        option.value = ammo.id; option.textContent = `${ammo.icon} ${ammo.label}`; option.title = ammo.desc;
+        if (view.loadout.specialSlots[rank] === ammo.id) option.selected = true;
+        select.appendChild(option);
       }
+      select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
       card.appendChild(select);
       pane.appendChild(card);
     }
@@ -305,7 +314,7 @@
 
   function renderLevelPicker(container, toolKey, abilityId) {
     const weaponType = window.Combat.deps?.weaponDamageTypeForTool?.(toolKey) || 'sharp';
-    const tree = window.CombatProgression.getTree(abilityId, weaponType);
+    const tree = window.CombatProgression.getTreeForTool?.(toolKey, abilityId) || window.CombatProgression.getTree(abilityId, weaponType);
     if (!tree) return; // abilities with no defined tree (shouldn't happen) render nothing
     const motes = window.Combat.deps?.getMotesOfProwess?.() ?? 0;
 
@@ -489,7 +498,7 @@
         name.textContent = `${option.label} · ${cost}◆`;
         const desc = document.createElement('div');
         desc.className = 'loadout-option-desc';
-        desc.textContent = option.desc + (learned ? '' : ` Find a ${weaponType} Mastery ${expandedFor.level} Tablet or Scroll to unlock.`);
+        desc.textContent = option.desc + (learned ? '' : ` Find a ${(window.CombatProgression.lessonTypesForOption?.(toolKey, abilityId, expandedFor.level, idx) || [weaponType]).join(' or ')} Mastery ${expandedFor.level} Tablet or Scroll to unlock.`);
         btn.appendChild(name);
         btn.appendChild(desc);
         btn.addEventListener('click', () => {
@@ -1008,7 +1017,7 @@
   if (window.CompendiumUI?.install) { window.CompendiumUI.install(); return; }
   if (document.querySelector('script[data-hobunji-compendium]')) return;
   const script = document.createElement('script'); // Used to load the isolated player-facing Compendium module once.
-  script.src = 'js/compendium-ui.js?v=20261206vaultAudit4';
+  script.src = 'js/compendium-ui.js?v=20261213rangedMasteryAudit1';
   script.async = false;
   script.dataset.hobunjiCompendium = 'true';
   script.onload = () => window.CompendiumUI?.install?.();

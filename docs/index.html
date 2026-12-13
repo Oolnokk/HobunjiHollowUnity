@@ -527,7 +527,7 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261210rangedHeadshots1"></script>
-  <script src="js/combat/resource-system.js?v=20261211quickConditionAudit2"></script>
+  <script src="js/combat/resource-system.js?v=20261213rangedMasteryAudit1"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261213trapLunge3"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -1091,7 +1091,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261213blastingFlaskAudit2"></script>
+  <script src="js/shattercasks.js?v=20261213tacticsRangedMerge1"></script>
   <script src="js/crate-piles.js?v=20261210ruinImpactAudit2"></script>
   <script src="js/hronal-witch-bombs.js?v=20261213sphereAudit4"></script>
   <script src="js/pingdort-flocks.js?v=20261207quickFinish10"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -3136,10 +3136,10 @@
   <!-- Authored world-space dialogue/cutscene cameras. Must load before DialogueContent/game.js. -->
   <!-- Cinematic and dialogue cameras, authored dialogue content, rich text and voice ownership. Edit js/bootstrap/classic-groups/dialogue.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="dialogue"></script>
-  <script src="js/combat/combat-tutorial-content.js?v=20261210h2ca7cb6"></script>
-  <script src="js/combat/combat-tutorial-mastery.js?v=20261211quickConditionAudit3"></script>
+  <script src="js/combat/combat-tutorial-content.js?v=20261213rangedMasteryAudit1"></script>
+  <script src="js/combat/combat-tutorial-mastery.js?v=20261213rangedMasteryAudit1"></script>
   <script src="js/combat/combat-tutorial-partner.js?v=20261211quickConditionAudit2"></script>
-  <script src="js/combat/combat-tutorial.js?v=20261206fightClub1"></script>
+  <script src="js/combat/combat-tutorial.js?v=20261213rangedMasteryAudit1"></script>
   <!-- Festival scripts are maintained in their manifest. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="festival"></script>
   <script src="js/tutorial-unlock-visits.js?v=20260930doorstep1"></script>
@@ -3149,7 +3149,7 @@
   <!-- Completed world-space loot and XP rewards move into the five-row, screen-fixed reading queue. -->
   <script src="js/reward-readout.js?v=20261201compendiumDiscovery1"></script>
   <!-- World-space Float+ combat text and centered five-row reward lists. -->
-  <script src="js/world-popup-text.js?v=20261204bonding1"></script>
+  <script src="js/world-popup-text.js?v=20261213rangedMasteryAudit1"></script>
   <!-- Quick Attack opportunity reticle needs WorldPopupText's avatar centroid
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
@@ -3159,7 +3159,7 @@
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
-  <script src="js/loading-screen-runtime.js?v=20261210smoothstrideMerge2"></script>
+  <script src="js/loading-screen-runtime.js?v=20261213rangedMasteryAudit1"></script>
   <script id="hobunjiBootHandoff">
     // If the lore loader is late or failed, keep the diagnostic splash only
     // until another real foreground (save menu, recovery gate, game) exists.

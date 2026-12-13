@@ -128,7 +128,7 @@
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
     ['js/combat/enemy-weapon-stances.js?v=20261213h1bec7cc', () => !!window.EnemyWeaponStances],
     ['js/npc-held-equipment-v4.js?v=20261212hb0bf5f8', () => Number(window.NpcHeldEquipment?.version) >= 4],
-    ['js/combat/ranged-weapon-archetypes.js?v=20261211attackTiming1', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 17],
+    ['js/combat/ranged-weapon-archetypes.js?v=20261213blowgunReciprocal1', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
     ['js/combat/ranged-camera-focus.js?v=20261213sphereAudit3', () => Number(window.HobunjiRangedCameraFocus?.version) >= 15],
     ['js/combat/combat-camera-alignment-bridge.js?v=20261210smoothstrideMerge1', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 9],

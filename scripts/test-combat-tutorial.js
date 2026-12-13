@@ -33,7 +33,7 @@ function harness() {
   for (const [id, category] of Object.entries({ swingCombo: 'combo', pokeCombo: 'combo', opportunistJab: 'quickAttack', exhaustCutter: 'quickAttack', mercySpike: 'quickAttack', backstabFlick: 'quickAttack', chargedBreaker: 'offensiveHold', acceleratingFlurry: 'offensiveHold', counterShield: 'defensiveHold', blinkDodge: 'defensiveHold' })) window.Combat.abilities.register(id, { category, slotFamily: category === 'combo' || category === 'quickAttack' ? 'tap' : 'hold', label: id });
   const api = window.CombatTutorial; // Actual controller under test.
   api.init({ getQuestProgress: () => progress, getArea: () => area, getGear: () => gear, equipment, toolDefs: { hatchet: { label: 'Test Hatchet', slots: ['weapon'], dmgType: 'sharp' }, crossbow: { label: 'Test Crossbow', slots: ['ranged'] } }, mastery: () => mastery, save: () => { saves++; }, getWalker: () => walker, closeDialogue: () => { dialogue = false; }, openDialogue: async () => { dialogue = true; dialogueCount++; }, dialogueOpen: () => dialogue, toast() {}, capture: () => ({ equipmentSlots: { ...equipment }, activeTool: 'weapon' }), restore: original => { Object.assign(equipment, original.equipmentSlots); restores++; }, enterArena: async practice => { if (failTravel) throw new Error('map unavailable'); area = practice?.area || window.CombatTutorialContent.ARENA; }, exitArena: async () => { area = 'map_i_watchhouse'; }, resetPractice() {}, equip: (key, slot) => { equipment[slot] = key; }, spawnTarget: lesson => { target = { lesson }; return spawnWait ? spawnWait.then(() => target) : target; }, removeTarget: () => { target = null; }, maintainTarget() {} });
-  return { loadProfile(profile) { Object.assign(window.__hobunjiPlayerProfile, profile); (listeners.hobunjiPlayerReady || []).forEach(fn => fn({ detail: window.__hobunjiPlayerProfile })); }, setSpawnWait(value) { spawnWait = value; }, advance(ms) { for (let remaining = ms; remaining > 0; remaining -= 100) { clock += Math.min(100, remaining); api.update(); } }, get dialogueCount() { return dialogueCount; }, closeDialogue() { dialogue = false; }, document, api, window, progress, gear, equipment, walker, body, setLevel: value => { combatLevel = value; }, setMastery: value => { mastery = value; }, setFailTravel: value => { failTravel = value; }, setArea: value => { area = value; }, get saves() { return saves; }, get restores() { return restores; }, get target() { return target; }, explain() { api.onNode({ combatTutorialPractice: true }, {}); dialogue = false; api.update(); }, finishStep() { const lesson = api.debugSnapshot().steps.find(s => s.id === api.debugSnapshot().step); this.explain(); for (let i = 0; i < (lesson.count || 1); i++) api.observe(lesson.check, { target, abilityId: lesson.ability, ammoId: lesson.preview?.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic' }); return api.next(); } };
+  return { loadProfile(profile) { Object.assign(window.__hobunjiPlayerProfile, profile); (listeners.hobunjiPlayerReady || []).forEach(fn => fn({ detail: window.__hobunjiPlayerProfile })); }, setSpawnWait(value) { spawnWait = value; }, advance(ms) { for (let remaining = ms; remaining > 0; remaining -= 100) { clock += Math.min(100, remaining); api.update(); } }, get dialogueCount() { return dialogueCount; }, closeDialogue() { dialogue = false; }, document, api, window, progress, gear, equipment, walker, body, setLevel: value => { combatLevel = value; }, setMastery: value => { mastery = value; }, setFailTravel: value => { failTravel = value; }, setArea: value => { area = value; }, get saves() { return saves; }, get restores() { return restores; }, get target() { return target; }, explain() { api.onNode({ combatTutorialPractice: true }, {}); dialogue = false; api.update(); }, finishStep() { const lesson = api.debugSnapshot().steps.find(s => s.id === api.debugSnapshot().step); this.explain(); for (let i = 0; i < (lesson.count || 1); i++) api.observe(lesson.check, { target, abilityId: lesson.ability, ammoId: lesson.preview?.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic', headshot: lesson.preview?.ability === 'rangedHeadshot' }); return api.next(); } };
 }
 (async () => {
   const migrated = harness(); // Existing Jab owners retain an unlocked, equipped quick attack.
@@ -131,7 +131,9 @@ function harness() {
   h.api.loanAmmo().specialAmmo = 0;
   assert.equal(h.gear.specialAmmo, 2, 'borrowed ammo never spends the real charges');
   await h.finishStep(); h.explain();
-  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.basicEffects[1], 'bleedingHealth');
+  assert.equal(h.api.debugSnapshot().preview.ability, 'rangedAttack');
+  assert.ok(h.window.CombatProgression.getRangedEffects('crossbow', 'rangedAttack').afflictions.bleedingHealth > 0);
+  assert.equal(h.window.CombatProgression.getChosenOption('crossbow', 'rangedAttack', 1), null);
   assert.equal(h.gear.rangedAmmoLoadouts.crossbow, undefined, 'ammo preview leaves saved weapon configuration untouched');
   h.api.hit(h.target, { abilityId: 'swingCombo' });
   assert.equal(h.api.debugSnapshot().hits, 0);
@@ -171,13 +173,16 @@ function harness() {
   h.progress.spearhead_ranged_1.status = 'completed'; h.setMastery(2);
   assert.equal(await h.api.start(h.window.CombatTutorialContent.masteryQuestTemplate(2, { ranged: true }), h.walker), true);
   await h.finishStep(); h.explain();
-  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.activeAmmo, 'shrapnel');
-  h.api.hit(h.target, { ranged: true, ammoId: 'basic' });
-  assert.equal(h.api.debugSnapshot().hits, 0, 'special-ammo trial requires the previewed ammunition');
-  h.api.hit(h.target, { ranged: true, ammoId: 'shrapnel' });
+  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.activeAmmo, 'basic');
+  assert.equal(h.api.debugSnapshot().preview.ability, 'rangedAttack');
+  for (let i = 0; i < 20 && h.api.debugSnapshot().preview?.ability === 'rangedAttack'; i++) await h.finishStep();
+  h.explain();
+  assert.equal(h.api.debugSnapshot().preview.ability, 'rangedHeadshot');
+  h.api.hit(h.target, { ranged: true, ammoId: 'basic', headshot: false });
+  assert.equal(h.api.debugSnapshot().hits, 0, 'body shots cannot complete a Headshot mastery trial');
+  h.api.hit(h.target, { ranged: true, ammoId: 'basic', headshot: true });
   assert.equal(h.api.debugSnapshot().hits, 1);
-  await h.api.next();
-  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.activeAmmo, 'concussive');
+  assert.equal(h.window.CombatProgression.getChosenOption('crossbow', 'rangedHeadshot', 2), null, 'preview never purchases ranks');
   await h.api.leave();
   assert.equal(h.gear.rangedAmmoLoadouts.crossbow, undefined);
 
