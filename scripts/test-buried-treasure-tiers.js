@@ -83,7 +83,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
       },
     },
   };
-  if(tactics){context.window.BattleTactics={UNLOCK_ITEMS:{quickThrow:{key:'battleTacticQuickThrowScroll'}}};itemDefs.battleTacticQuickThrowScroll={label:'Technique: Quick-throw'};}
+  if(tactics){context.window.BattleTactics={UNLOCK_ITEMS:{quickThrow:{key:'battleTacticQuickThrowScroll'},hook:{key:'battleTacticHookScroll'}}};itemDefs.battleTacticQuickThrowScroll={label:'Technique: Quick-throw'};itemDefs.battleTacticHookScroll={label:'Technique: Hook'};}
   context.window.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
   context.window.TownMine = { getTownValue: () => townValue };
   vm.runInNewContext(progressionSource, { window: context.window });
@@ -257,9 +257,17 @@ console.log('PASS buried treasure tiers: rarity bounds, specialty loot, zone re-
 
 const tacticTreasure=harness(.5,null,false,false,false,true);
 assert.equal(tacticTreasure.placement.loot.battleTacticKey,'battleTacticQuickThrowScroll','buried placement saves its exact scroll');
-const tacticGullet=tacticTreasure.api.rollTreasureBundle(1);
+assert.equal(tacticTreasure.placement.loot.hookTacticKey,undefined,'buried chest cannot roll Hook');
+assert.equal(tacticTreasure.api.rollTreasureBundle(1).hookTacticKey,undefined,'default source cannot roll Hook');
+const tacticGullet=tacticTreasure.api.rollTreasureBundle(1,'gulletFish');
 assert.equal(tacticGullet.battleTacticKey,'battleTacticQuickThrowScroll');
+assert.equal(tacticGullet.hookTacticKey,'battleTacticHookScroll','both scrolls can roll in a Gullet');
+tacticTreasure.api.grantTreasureBundle({hookTacticKey:tacticGullet.hookTacticKey},'buried-treasure');
+assert.equal(tacticTreasure.inventory.battleTacticHookScroll,undefined,'wrong source cannot grant Hook');
 tacticTreasure.api.grantTreasureBundle(tacticGullet,'gulletFish');
 assert.equal(tacticTreasure.inventory.battleTacticQuickThrowScroll,1);
+assert.equal(tacticTreasure.inventory.battleTacticHookScroll,1);
+assert.equal(tacticTreasure.api.rollTreasureLootAsItems().battleTacticHookScroll,undefined);
 assert.equal(tacticTreasure.api.rollTreasureLootAsItems().battleTacticQuickThrowScroll,undefined,'corpse/generic flat loot cannot award the unique scroll');
-tacticTreasure.setLootRandom(.99);assert.equal(tacticTreasure.api.rollTreasureBundle(1).battleTacticKey,undefined);
+tacticTreasure.setLootRandom(.99);assert.equal(tacticTreasure.api.rollTreasureBundle(1,'gulletFish').battleTacticKey,undefined);
+assert.equal(tacticTreasure.api.rollTreasureBundle(1,'gulletFish').hookTacticKey,undefined);

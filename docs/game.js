@@ -33935,7 +33935,8 @@
         if(!C?.beginStagedAction||!base)return null;
         const combo=C.loadout?.getSlot?.('tap1')||'swingCombo';
         const effects=window.CombatProgression?.getEffects?.(key,combo)||{stats:{},afflictions:{}};
-        const pose=window.HobunjiRangedWeaponArchetypes?.animations?.thrown?.()||C.comboStepPose?.('swingCombo',C.comboData?.swingCombo?.[0]);
+        const step=C.comboData?.swingCombo?.[0]; // Hook release always uses the authored forehand sweep, irrespective of the equipped combo.
+        const pose=step&&(C.comboStepPose?.('swingCombo',step)||step.pose);
         if(!pose)return null;
         const ctx=window.CombatAttackEvents?.prepare?.({attacker:player,weaponKey:key,abilityId:combo,
           damage:base.damage*(1+(effects.stats.damageMul||0)),knockbackPxS:base.knockbackPxS*(1+(effects.stats.knockbackMul||0)),
@@ -33943,10 +33944,12 @@
         const raw=Math.max(0,(ctx.damage??base.damage)*(ctx.modifiers?.damage??1)*(window.SkillSystem?.attackMultiplier?.()||1)*(window.AlchemySystem?.getOutgoingDamageMultiplier?.()||1)*(window.PerkSystem?.combatDamageMultiplier?.({abilityId:combo})||1)*(window.ResourceSystem?.timedDebuffModifier?.(player,'outgoingDamage')??1));
         const kb=Math.max(0,(ctx.knockbackPxS??base.knockbackPxS)*(ctx.modifiers?.knockback??1));
         const distance=Math.min(TILE*24,TILE+kb*KNOCKBACK_DUR_S+raw*TILE/10); // Provisional conversion: one extra tile per 10 raw damage, bounded for collision work.
-        const speed=C.playerAttackSpeed?.(1,1)||1,duration=.72/Math.max(.1,speed);
+        const speed=Math.max(.1,C.playerAttackSpeed?.(1,1)||1); // Scale the native sweep and Hook's recovery on the same clock.
+        const windupS=step.windupS/speed,strikeS=step.strikeS/speed,recoverS=(step.returnS||.23)/speed; // Keep a release recovery for the standalone opener.
+        const impactAtS=windupS+strikeS,duration=impactAtS+recoverS; // Release at the actual authored strike endpoint.
         window.ResourceSystem?.spendStamina?.(player,8*(1+(effects.stats.staminaCostMul||0)),'Hook throw',{actionKind:'combatCombo',abilityId:combo});
-        (C.deps?.triggerWeaponSwingVisual||triggerWeaponSwingVisual)(duration,{anim:'sweep',pose,windupFrac:.42,strikeFrac:.68,power:1}); // Preserve the shared hand/stance timing wrapper.
-        return C.beginStagedAction({playerAttackTiming:true,windupS:duration*.68,strikeS:0,recoverS:duration*.32,data:{attacker:player,hookThrow:true},
+        (C.deps?.triggerWeaponSwingVisual||triggerWeaponSwingVisual)(duration,{anim:step.anim,dirSign:step.dirSign,pose,windupFrac:windupS/duration,strikeFrac:impactAtS/duration,holdS:0,power:1}); // Same authored sweep as a normal combo; no lunge or ordinary melee hit.
+        return C.beginStagedAction({playerAttackTiming:true,windupS:impactAtS,strikeS:0,recoverS,data:{attacker:player,hookThrow:true},
           onStrike:()=>onRelease({distance,aim:currentPlayerMeleeAimDirection(),afflictionMultiplier:ctx.modifiers?.affliction??1,afflictionBonuses:ctx.afflictionBonuses||effects.afflictions}),
           onCancel});
       }
@@ -34025,7 +34028,6 @@
         refreshQuickThrowVisual:()=>window.HobunjiDualWieldWeaponVisuals?.syncNow?.(), // Update immediately at release/recovery; normal pre-render sync retains ownership.
         hookEquipmentActive:()=>heldMode==='tool'&&activeTool==='weapon'&&toolHolder.visible,
         findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,
-        isDevMode:()=>s_devMode===true,
         cancelHookAttackInputs:()=>window.Combat?.input?.abortAllPresses?.(),
         startHookThrowAction,beginHookFlight,presentHookFlight,sweepHookFlight,finishHookFlight,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),

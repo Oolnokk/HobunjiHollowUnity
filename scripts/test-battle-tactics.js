@@ -28,7 +28,7 @@ learned.add('quickThrow');learned.add('vault');learned.add('beastTrap');
 assert.equal(B.assign('quickThrow'),true);
 assert.equal(B.eligibility('quickThrow','dagger'),true);
 assert.equal(B.eligibility('quickThrow','pole'),false);
-assert.equal(B.assign('hook'),false,'Hook is disabled even if learned');
+assert.equal(B.assign('hook'),false,'Hook starts locked');
 assert.equal(B.assign('vault'),true);
 key='ordinary';assert.equal(B.activateSelected(),false);
 key='pole';assert.equal(B.activateSelected(),true);
@@ -76,12 +76,13 @@ for(const banditRank of ['lieutenant','captain'])assert.equal(B.weakHookTarget({
 assert.equal(B.weakHookTarget({...captive,isMineGhoul:true}),true);
 for(const exclusion of [{isGhoulShadowknight:true},{mineWyrmWitchType:'witch'},{isHarlyaoLich:true},{isDenMother:true},{veteran:true}])assert.equal(B.weakHookTarget({...captive,...exclusion}),false);
 for(const size of ['small','medium','large'])assert.equal(B.weakHookTarget({health:100,creatureKey:'wolf',size}),size!=='large');
-key='axe';learned.add('hook');gear.battleTactic='hook';
-assert.equal(B.selected(),null,'legacy Hook slot cannot activate while disabled');
+key='axe';gear.battleTactic='hook';
+assert.equal(B.selected(),null,'legacy Hook slot cannot activate before learning');
 assert.equal(B.assign('hook'),false);
 assert.equal(B.activateSelected(),false);
 assert.equal(lunges.length,0);assert.equal(B.hasHook(),false);
-dev=true;assert.equal(B.assign('hook'),true,'developer-only preview while unlock source is undecided');
+dev=true;assert.equal(B.assign('hook'),false,'developer mode does not bypass the permanent unlock');
+dev=false;learned.add('hook');assert.equal(B.assign('hook'),true,'learned Hook can be equipped normally');
 assert.equal(B.activateSelected(),true);assert.equal(lunges.length,1);player.lunging=false;B.tick(.24,area);
 assert.equal(B.hookOwnsAttacks(),true);assert.equal(B.hookOwnsMovement(captive),true);
 assert.equal(B.activateSelected(),false,'Q cannot drop captive');
@@ -100,7 +101,7 @@ obstacle=null;assert.equal(B.activateSelected(),true);player.lunging=false;B.tic
 strike({distance:128,aim:{x:1,y:0,z:0},radius:.2});B.hookVisualTick();B.tick(1,area);
 assert.equal(landings.length,2);assert.equal(landings[1][1],'landed');assert.ok(Math.abs(landings[1][0].traveled-128)<1e-6);
 assert.equal(B.hasHook(),false);
-console.log('Hook developer-only capture, exclusive throw, strike-head release, deficit collision and unobstructed flight tests passed');
+console.log('Hook learned capture, exclusive throw, strike-head release, deficit collision and unobstructed flight tests passed');
 
 const quickThrows=[];let accepted=false,visualRefresh=0,throwReady=true;
 B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>throwReady,launchQuickThrow:k=>{quickThrows.push(k);assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowGesture().t,1);return accepted;},refreshQuickThrowVisual:()=>{visualRefresh++;}});
@@ -181,7 +182,15 @@ const trapAsset=JSON.parse(fs.readFileSync('docs/config/furniture-authored/beast
 assert.equal(trapAsset.key,'beastTrap');assert.equal(trapAsset.puzzle.blocksMovement,false);
 assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.materialFillEnabled));
 assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
-assert.equal(B.UNLOCK_ITEMS.hook,undefined);
+assert.equal(B.UNLOCK_ITEMS.hook.source,'Gullet Fish');
+const gameSource=fs.readFileSync('docs/game.js','utf8'); // Inspect the live Hook animation adapter rather than the dependency stub above.
+const hookAdapter=gameSource.slice(gameSource.indexOf('function startHookThrowAction('),gameSource.indexOf('function beginHookFlight('));
+assert.match(hookAdapter,/comboData\?\.swingCombo\?\.\[0\]/);
+assert.match(hookAdapter,/comboStepPose\?\.\('swingCombo',step\)/);
+assert.doesNotMatch(hookAdapter,/HobunjiRangedWeaponArchetypes/);
+assert.match(hookAdapter,/strikeFrac:impactAtS\/duration/);
+assert.match(hookAdapter,/windupS:impactAtS,strikeS:0/);
+assert.match(hookAdapter,/lungePx:0/);
 console.log('Authored bronze trap and A/B pose metadata tests passed');
 
 const collisionWindow={ResourceSystem:{spendFooting:(_actor,amount)=>amount,addAffliction:(_actor,_id,amount)=>amount}};

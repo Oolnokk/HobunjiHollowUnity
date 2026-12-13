@@ -4,12 +4,13 @@
   const TACTICS = Object.freeze({
     vault: Object.freeze({label:'Vault',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',description:'Immobilize a grounded enemy and turn prevented knockback into bladed collision damage.',implemented:true}),
-    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · catch a weaker enemy, then Action 1 throws them.',implemented:false}),
+    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · catch a weaker enemy, then Action 1 sweeps them away.',implemented:true}),
     quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const UNLOCK_ITEMS = Object.freeze({
     beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'material',source:'General Store',verb:'Use',sellPrice:90}),
     vault:Object.freeze({key:'battleTacticVaultScroll',label:'Monastic Technique: Vault',icon:'📜',cat:'scroll',source:'Rare Slagothim caravan stock',verb:'Read',sellPrice:120}),
+    hook:Object.freeze({key:'battleTacticHookScroll',label:'Technique: Hook',icon:'📜',cat:'scroll',source:'Gullet Fish',verb:'Read',sellPrice:120}),
     quickThrow:Object.freeze({key:'battleTacticQuickThrowScroll',label:'Technique: Quick-throw',icon:'📜',cat:'scroll',source:'Buried chests or Gullet Fish',verb:'Read',sellPrice:120}),
   }); // These unique consumables are deliberately outside the ordinary technique-manual pools.
   const POLE = new Set(['bshuakauitl','fishingspear','spear','hachututorchstaff']); // Shaft donors determine pole eligibility.
@@ -103,8 +104,8 @@
     s.remaining-=dt;
     if(s.remaining<=1e-6)clearQuickThrow('quick-throw-retrieved');
   }
-  function available(id){return TACTICS[id]?.implemented===true||(id==='hook'&&deps?.isDevMode?.()===true);}
-  function isUnlocked(id){return id==='hook'?available(id):available(id)&&window.TechniqueScrolls?.isBattleTacticUnlocked?.(id)===true;}
+  function available(id){return TACTICS[id]?.implemented===true;}
+  function isUnlocked(id){return available(id)&&window.TechniqueScrolls?.isBattleTacticUnlocked?.(id)===true;}
   function selected() { const id=deps?.getGearInventory?.()?.battleTactic; return isUnlocked(id)?id:null; }
   function assign(id) {
     const gear=deps?.getGearInventory?.();

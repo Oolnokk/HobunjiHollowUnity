@@ -540,7 +540,7 @@
   function grantGulletTreasure() {
     if (gulletState.treasureGranted) return false;
     const treasure = window.WildTreasure; // Same tier table, MetalRarity, combat manuals and rich bundle as buried chests.
-    const bundle = treasure?.rollTreasureBundle?.(gulletState.tier || 1);
+    const bundle = treasure?.rollTreasureBundle?.(gulletState.tier || 1, 'gulletFish');
     if (!bundle) {
       fishingDeps?.showToast?.('The Gullet Fish had treasure, but the treasure pool was unavailable.', false);
       window.__farmLog?.('[fishing-events] Gullet treasure grant failed: WildTreasure deps unavailable', 'fish');

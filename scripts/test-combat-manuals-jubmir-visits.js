@@ -146,7 +146,7 @@ assert.equal(scrollApi.isBattleTacticUnlocked('vault'),false);
 assert.equal(windowStub.BattleTactics.selected(),null);
 windowStub.__hobunjiPlayerProfile={characterId:'a',combatTechniqueUnlocks:learnedA};playerReady({detail:windowStub.__hobunjiPlayerProfile});
 assert.equal(scrollApi.isBattleTacticUnlocked('vault'),true);
-assert.equal(windowStub.BattleTactics.assign('hook'),false);
+assert.equal(windowStub.BattleTactics.assign('hook'),true,'Hook unlock restores with the original character');
 activeItem=null;
 assert.equal(windowStub.HobunjiDrunkGameplayBridge.getHeldItemAction(),null,'empty held stack falls through');
 const lootConfig = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8'));
@@ -210,6 +210,7 @@ assert.equal(schedulingWindow.NpcScheduling.getVisitorPresence(jubmir).active, f
 const wildTreasure = fs.readFileSync('docs/js/wild-treasure.js', 'utf8');
 const fishingEvents = fs.readFileSync('docs/js/fishing-events.js', 'utf8');
 assert.match(wildTreasure, /combatManualKey[\s\S]*?rollManualKey/, 'buried chests roll and carry combat manuals');
+assert.match(fishingEvents, /rollTreasureBundle\?\.\(gulletState\.tier \|\| 1, 'gulletFish'\)/, 'live fishing explicitly identifies the Gullet-only reward source');
 assert.match(fishingEvents, /rollTreasureBundle[\s\S]*?grantTreasureBundle/, 'Gullet Fish uses the shared treasure bundle and grant authority, including combat manuals');
 
 console.log('combat manual, technique-scroll action, and Jubmir visit tests passed');
