@@ -22,7 +22,7 @@ function fixture(){
   const devButton = {}; // The actual developer repeat-delivery handler is exercised below.
   const document = { addEventListener(name,fn){const list=events.get(name)||[]; list.push(fn);events.set(name,list);},
     createElement(){return {};}, getElementById(id){return id==='devMailBtn'?devButton:null;}, head:{appendChild(){}} };
-  let onRead, selected, tick, gate, canFly=true, area='farm', rigDisposals=0, flaps=0, toasts=0, now=10000;
+  let onRead, selected, openedBody, tick, gate, canFly=true, area='farm', rigDisposals=0, flaps=0, toasts=0, now=10000;
   const defaultRig=()=>({root:new Mesh(),update(_,pose){assert.equal(pose,'flap');flaps++;},dispose(){rigDisposals++;}});
   let rigFactory=defaultRig; // Injectable asynchronous boundary for superseded-load regression.
   const window = {
@@ -32,7 +32,7 @@ function fixture(){
     SpriteRecolor:{getRecoloredCanvas:async()=>({width:32,height:32})},
     PingdortRegistration:{createRig:async()=>rigFactory()},
     HobunjiSpritePngSurface:{makeCanvasTexture(){return {dispose(){}};},makeMaterial(){return {dispose(){}};}},
-    TownProposals:{openMail(letters,id,callback){assert.equal(letters.length,2);selected=id;onRead=callback;return true;}},
+    TownProposals:{openMail(letters,id,callback){const letter=letters.find(entry=>entry.id===id);assert.ok(letter);openedBody=letter.body;selected=id;onRead=callback;return true;}},
   };
   const context = vm.createContext({window,document,performance:{now:()=>now},console});
   for (const path of ['docs/js/key-item-system.js','docs/js/mail-delivery.js']) vm.runInContext(fs.readFileSync(path,'utf8'),context);
@@ -41,7 +41,7 @@ function fixture(){
   mail.init({THREE:{Vector3:Vec,Mesh,PlaneGeometry:Geometry,DoubleSide:2},TILE:64,camera:{quaternion:{}},
     getArea:()=>area,getScene:()=>scene,getPlayerWorldY:()=>0,getPlayerGroundY:()=>0,canFly:()=>canFly,isDevMode:()=>true,showToast(){toasts++;}});
   return {window,mail,keys,scene,gate:()=>gate(),frame:()=>{now+=80;tick({deltaMs:80});},advance:ms=>{now+=ms;},setArea:value=>area=value,setCanFly:value=>canFly=value,
-    selected:()=>selected,read:id=>onRead(id),metrics:()=>({rigDisposals,flaps,toasts}),setRigFactory:fn=>{rigFactory=fn||defaultRig;},
+    selected:()=>selected,openedBody:()=>openedBody,read:id=>onRead(id),metrics:()=>({rigDisposals,flaps,toasts}),setRigFactory:fn=>{rigFactory=fn||defaultRig;},
     ready:()=>{for(const fn of events.get('hobunjiPlayerReady')||[])fn();},sendDev:()=>devButton.onclick()};
 }
 async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
@@ -109,5 +109,21 @@ async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
   assert.ok(f.mail.snapshot().queued.includes('hunundi-adoption-world-112'));
   assert.ok(f.mail.snapshot().queued.includes('hunundi-adoption-world-280'));
   assert.equal(f.keys.definitionFor('mail:hunundi-adoption-world-112').label,series.title);
+  // Deliver the pending dev letter and both repeatable story letters using the real courier.
+  for (let i=0;i<3;i++) {
+    f.frame(); await settle();
+    for(let j=0;j<40;j++) f.frame();
+  }
+  const firstAdoption='hunundi-adoption-world-112', secondAdoption='hunundi-adoption-world-280';
+  assert.equal(f.keys.has('mail:'+firstAdoption),true);
+  assert.equal(f.keys.has('mail:'+secondAdoption),true);
+  assert.equal(f.mail.open(firstAdoption),true);
+  assert.equal(f.openedBody(),'','reader receives the genuinely empty authored body');
+  f.read(firstAdoption);
+  f=fixture(); assert.equal(f.mail.registerSeries(series),true);
+  assert.equal(f.mail.open(firstAdoption),true,'received series mail is reconstructed after reload');
+  assert.equal(f.openedBody(),'');
+  assert.equal(f.keys.definitionFor('mail:'+firstAdoption).isUnread(),false);
+  assert.equal(f.keys.definitionFor('mail:'+secondAdoption).isUnread(),true,'reading one adoption letter never marks another read');
   console.log('Mail: durable queue, bounded retry, superseded loads, exactly-once grant, unread state and repeatable dev and story mail passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
