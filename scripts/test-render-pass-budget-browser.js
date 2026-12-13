@@ -155,7 +155,7 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
             season: window.CalendarSystem.currentSeason().name, surface: surface.mode },
           // Record the native submission signature so a repeat budget failure names the responsible pass/layer,
           // rather than merely reporting a larger aggregate render count.
-          passTrace: passes.map(p => ({ pass: p.pass, layers: p.layers, target: p.target, draws: p.draws })) };
+          passTrace: passes.map(p => ({ pass: p.pass, layers: p.layers, target: p.target, draws: p.draws, triangles: p.triangles })) };
       });
     }
     const median = values => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)]; };

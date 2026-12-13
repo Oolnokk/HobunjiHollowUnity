@@ -323,6 +323,67 @@
     return core().portraitMapping(corner(0, 0), corner(1, 0), corner(0, 1));
   }
 
+  // Preserve every authored vertex, UV and triangle. Only the occupied index
+  // prefix is submitted; the unused suffix retains topology for CPU normals.
+  function compactGarmentAlphaIndices(segments, fullIndex, width, height, rgba) {
+    const cells = segments * segments; // Original left-half then right-half traversal.
+    if (!rgba || width <= 0 || height <= 0 || rgba.length !== width * height * 4)
+      return { indices: fullIndex, count: fullIndex.length };
+    const keep = new Uint8Array(cells); // Conservative occupancy of each bilinear-filtered UV cell.
+    let cell = 0, kept = 0;
+    for (const [from, to] of [[0, segments >> 1], [segments >> 1, segments]]) {
+      for (let row = 0; row < segments; row++) {
+        const y0 = Math.max(0, Math.floor(row * height / segments) - 1);
+        const y1 = Math.min(height - 1, Math.ceil((row + 1) * height / segments) + 1);
+        for (let col = from; col < to; col++, cell++) {
+          const x0 = Math.max(0, Math.floor(col * width / segments) - 1);
+          const x1 = Math.min(width - 1, Math.ceil((col + 1) * width / segments) + 1);
+          let occupied = false;
+          for (let y = y0; y <= y1 && !occupied; y++) {
+            for (let x = x0; x <= x1; x++) {
+              if (rgba[(y * width + x) * 4 + 3] !== 0) { occupied = true; break; }
+            }
+          }
+          if (occupied) { keep[cell] = 1; kept++; }
+        }
+      }
+    }
+    // Empty/placeholder canvas: fail open and avoid zero-index GPU draws.
+    if (!kept || kept === cells) return { indices: fullIndex, count: fullIndex.length };
+    const indices = new fullIndex.constructor(fullIndex.length); // Same index type and vertex IDs.
+    let visible = 0, hidden = kept * 6;
+    for (let i = 0; i < cells; i++) {
+      const start = i * 6, dest = keep[i] ? visible : hidden;
+      for (let j = 0; j < 6; j++) indices[dest + j] = fullIndex[start + j];
+      if (keep[i]) visible += 6; else hidden += 6;
+    }
+    return { indices, count: kept * 6 };
+  }
+
+  function updateGarmentAlphaDrawRange(THREE, handle, canvas, texture) {
+    const geometry = handle.geometry, index = geometry.getIndex();
+    if (!index || index.count !== handle.segments * handle.segments * 6) return;
+    // Canonical PNGs use linear filtering, clamped UVs and no mipmaps.
+    // Unreadable or other samplers retain the full grid instead.
+    let rgba = null;
+    const width = canvas?.width || 0, height = canvas?.height || 0;
+    if (texture?.generateMipmaps === false && texture.minFilter === THREE.LinearFilter
+        && texture.magFilter === THREE.LinearFilter && texture.wrapS === THREE.ClampToEdgeWrapping
+        && texture.wrapT === THREE.ClampToEdgeWrapping && texture.flipY !== false) {
+      try { rgba = canvas.getContext('2d')?.getImageData(0, 0, width, height).data || null; }
+      catch (_) { /* Tainted or unsupported canvas: full coverage. */ }
+    }
+    const full = handle.fullGarmentIndex ||= index.array.slice(); // Restore original order for later appearances.
+    const next = compactGarmentAlphaIndices(handle.segments, full, width, height, rgba);
+    // Reuse the GPU index buffer; no geometry or attribute churn in the foot draw.
+    if (index.array.some((value, i) => value !== next.indices[i])) {
+      index.array.set(next.indices);
+      index.needsUpdate = true;
+    }
+    geometry.setDrawRange(0, next.count);
+    handle.alphaDrawTriangles = next.count / 3; // Existing mobile debug owner reports submitted grid size.
+  }
+
   // Static part of the garment for one avatar: rest vertices, weights, 2D bones in avatar-local space.
   function buildGarmentData(THREE, Core, model, plane, garment, character, SEGMENTS = DEFAULT_SEGMENTS, torsoFit = null) {
     const transform = Core.solveAffine(garment.pantsBeltSpline, character.portraitBeltSpline); // The art's beltline laid onto the portrait's.
@@ -938,6 +999,7 @@
       } catch (error) { console.warn('[PantsGarmentRenderer] could not render garment art', error); return false; }
       if (handle.disposed || token !== handle.renderToken) return false;
       const { texture, material } = createMesh(canvas);
+      updateGarmentAlphaDrawRange(THREE, handle, canvas, texture); // Once per appearance, not per stamp or frame.
       if (!handle.mesh) {
         const mesh = new THREE.Mesh(handle.geometry, material);
         mesh.name = MESH_NAME;
@@ -1707,11 +1769,12 @@
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
     resolveCharacter,
     portraitPriorityFor, // Shared policy exposed for diagnostics and regression fixtures.
+    compactGarmentAlphaIndices, // Pure alpha-index regression entry.
     fitBeltToVisibleTorso, // Pure portrait-alpha fitting entry for the in-file mobile diagnostics and regression harness.
     portraitSourceCanvas, // Mobile and headless diagnostics for nested NPC canvas lookup.
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, alphaDrawTriangles: h.alphaDrawTriangles ?? null, fullGridTriangles: 2 * h.segments * h.segments, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation. Transparent garment cells are omitted from color and owner-foot stencil submissions.' }),
   });
 })(window);

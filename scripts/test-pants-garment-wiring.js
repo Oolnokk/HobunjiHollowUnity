@@ -12,6 +12,40 @@ for (const file of ['docs/config/pants-rigs.js', 'docs/js/pants-rig-core.js', 'd
 const Renderer = win.PantsGarmentRenderer;
 assert(Renderer, 'renderer did not install');
 
+// Preserve original triangles and left/right overlap order, including the
+// bilinear neighbor of a faint edge pixel. No triangle disappears from storage.
+{
+  const segments = 64, size = 256; // Real player density; synthetic transparent padding.
+  const full = new Uint16Array(segments * segments * 6);
+  let at = 0;
+  for (const [from, to] of [[0, segments >> 1], [segments >> 1, segments]]) {
+    for (let row = 0; row < segments; row++) for (let col = from; col < to; col++) {
+      const a = row * (segments + 1) + col, b = a + 1, c = a + segments + 1, d = c + 1;
+      full.set([a, c, b, b, c, d], at); at += 6;
+    }
+  }
+  const rgba = new Uint8Array(size * size * 4);
+  for (let y = 72; y < 160; y++) for (let x = 60; x < 180; x++) rgba[(y * size + x) * 4 + 3] = 255;
+  rgba[(4 * size + 251) * 4 + 3] = 1;
+  const compact = Renderer.compactGarmentAlphaIndices(segments, full, size, size, rgba);
+  assert(compact.count < full.length / 2, 'transparent padding must not be resubmitted with every owner-foot stamp');
+  assert.equal(compact.indices.length, full.length);
+  const cells = array => { const result = []; for (let i = 0; i < array.length; i += 6) result.push(Array.from(array.slice(i, i + 6)).join(',')); return result; };
+  const original = cells(full), visible = cells(compact.indices.slice(0, compact.count));
+  const visibleSet = new Set(visible);
+  assert.deepStrictEqual(visible, original.filter(cell => visibleSet.has(cell)));
+  assert.deepStrictEqual(cells(compact.indices).sort(), [...original].sort(), 'every original cell is retained once in storage');
+  const boundaryCell = original.find(cell => cell.startsWith('62,'));
+  assert(visibleSet.has(boundaryCell), 'bilinear neighbor of faint boundary pixel must remain');
+  for (const pixels of [null, new Uint8Array(rgba.length), new Uint8Array(rgba.length).fill(255)]) {
+    const restored = Renderer.compactGarmentAlphaIndices(segments, full, size, size, pixels);
+    assert.equal(restored.count, full.length, 'unreadable, empty, or solid appearance safely restores full draw');
+    assert.strictEqual(restored.indices, full);
+  }
+  console.log('Pants alpha index compaction: PASS');
+}
+
+
 // Real garment mesh creation: pants join the foot replay without changing global X-ray layer ranks.
 {
   const garmentSource = fs.readFileSync('docs/js/pants-garment-renderer.js', 'utf8'); // Executes the production mesh creation and registration path.
