@@ -597,5 +597,48 @@ console.log('head-relative animation anchors and reused samples PASS');
    }
    assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false}),false,'toggle off bypasses correction');
    assert.equal(attach.shoulderRestAttachmentFor(holder),null,'disabled attachment does not expose stale preview markers');
+
+   // Exercise the actual shoulder-rig source-pixel binding, not just the
+   // mock attachment provider above. The injected API is the same contract
+   // used by the shoulder pet's canonical portrait skin sampler.
+   const aimSource=fs.readFileSync('docs/js/procedural-hand-shoulder-aim.js','utf8');
+   const bindStart=aimSource.indexOf('    const restLeft = new THREE.Vector3()');
+   const bindEnd=aimSource.indexOf('    // Shoulder anchors keep',bindStart);
+   assert(bindStart>=0&&bindEnd>bindStart,'live shoulder pixel provider found');
+   const pixelRig={},identityFrame={localToWorld:p=>p,worldToLocal:p=>p};
+   const portrait={userData:{neckRig:{skinnedPlane:identityFrame},sourceCanvas:{width:200,height:200},portraitModelWidth:1,portraitModelHeight:1}};
+   let flipped=false,rawReads=0,rawShift=0,deform=0,pixelCalls=0;
+   const sourceShoulder=(side)=>{rawReads++;return new V3((side==='left'?-.2:.2)+rawShift,.1,0);};
+   const skinAPI={
+     resolveSkinnedPortraitRoot:()=>portrait,getPortraitsFlipped:()=>flipped,
+     resolveSkinnedPixelWorldPosition:(root,pixel,out)=>{
+       assert.equal(root,portrait,'same skinned portrait is sampled');
+       pixelCalls++;
+       return out.set(((flipped?200-pixel.x:pixel.x)/200-.5)+deform,.5-pixel.y/200,deform*.5);
+     },
+   };
+   new Function('THREE','rig','global','avatarRoot','parent','rawShoulderInParent','spineLowered',
+     aimSource.slice(bindStart,bindEnd))(T,pixelRig,{PNGPlaneAvatar:skinAPI},portrait,identityFrame,sourceShoulder,p=>p);
+   const neutralWorld=new V3(),liveWorld=new V3(),boundPixel={};
+   assert(pixelRig.shoulderRestWorldPoints(.7,neutralWorld,liveWorld,boundPixel),'skinned shoulder binding resolves');
+   near(boundPixel.x,116,'interpolated neutral shoulder source X');
+   near(boundPixel.y,80,'interpolated neutral shoulder source Y');
+   const sourceX=boundPixel.x,sourceY=boundPixel.y;
+   for(const displacement of [-.22,.14,.31,-.15,0]){
+     rawShift=displacement*.2;deform=displacement;
+     assert(pixelRig.shoulderRestWorldPoints(.7,neutralWorld,liveWorld,boundPixel),'bound landmark survives deformation');
+     near(boundPixel.x,sourceX,'the source pixel never slides horizontally');
+     near(boundPixel.y,sourceY,'the source pixel never slides vertically');
+     near(neutralWorld.x,.08,'neutral shoulder calibration remains fixed');
+     near(liveWorld.x,.08+displacement,'live shoulder follows skin deformation');
+   }
+   assert.equal(rawReads,2,'one shoulder binding, no raw reprojection during head turn');
+   assert.equal(pixelCalls,6,'one skin point sample per live solve');
+   rawShift=0;flipped=true;deform=0;
+   assert(pixelRig.shoulderRestWorldPoints(.7,neutralWorld,liveWorld,boundPixel),'mirror change rebinds the authored physical shoulder');
+   near(boundPixel.x,84,'mirrored source coordinates are converted exactly once');
+   near(liveWorld.x,.08,'physical shoulder side remains correct in mirrored portrait');
+   assert(pixelRig.shoulderRestWorldPoints(.3,neutralWorld,liveWorld,boundPixel),'authored shoulder percent change rebinds');
+   near(liveWorld.x,-.08,'different percent selects the new shoulder coordinate');
  }
  console.log('shoulder-rested anatomical pivot, character yaw and pitch PASS');
