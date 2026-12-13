@@ -5,7 +5,7 @@
 
   const ID = 'nuhongan'; // Distinct saved/runtime species id so Nuhongan retain their own whole-rig scale.
   const DONOR = 'tletingan'; // Single appearance/anatomy authority for every non-scale Nuhongan system.
-  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.630479, female: 0.669356 }); // Fixed world-space portrait-plane area relative to Mao-ao male 1x; never recalculated at runtime.
+  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.667566, female: 0.708730 }); // Fixed world-space portrait-plane area relative to Mao-ao male 1x; never recalculated at runtime.
   const GENDERS = Object.freeze(['male', 'female']); // Used by all same-gender inheritance passes below.
   const PART_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganPartScaleAxes; // Reads fixed authored axes; this bridge never calculates a donor/body scale ratio.
   const HAND_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganHandScaleAxes || PART_SCALE_AXES; // Hands are authored a little smaller than the feet.
@@ -343,12 +343,12 @@
       ...clone(status),
       speciesId: ID,
       parentSpecies: DONOR,
-      rigHeightMultiplier: 0.6375,
-      rigWidthMultiplier: 0.68,
-      headScaleMultiplier: 0.85,
+      rigHeightMultiplier: 0.675,
+      rigWidthMultiplier: 0.72,
+      headScaleMultiplier: 0.9,
       inheritedMaleRig: !!window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${ID}::male`],
       inheritedFemaleRig: !!window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${ID}::female`],
-      latestChange: 'Nuhongan remain a Slagothim/Tletingan child identity and inherit Tletingan cosmetics, hands, feet, rig anatomy, rear head, arm mask, mouth expressions, metal armor art, naming culture and weapon-pose orbit; adult width, height, leg length, head, hands and feet are now authored 15% smaller than the previous Nuhongan baseline.',
+      latestChange: 'Nuhongan remain a Slagothim/Tletingan child identity and inherit Tletingan cosmetics, hands, feet, rig anatomy, rear head, arm mask, mouth expressions, metal armor art, naming culture and weapon-pose orbit; adult width, height, leg length, head, hands and feet are now authored 10% smaller than the original pre-resize Nuhongan baseline.',
     }),
   });
 })();
