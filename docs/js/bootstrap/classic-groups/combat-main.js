@@ -23,7 +23,7 @@
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261211attackTiming1",
     "js/combat/attack-pose-templates.js?v=20261210quickAimAudit1",
-    "js/combat/combat-combo.js?v=20261213comboDeepRepair2",
+    "js/combat/combat-combo.js?v=20261213comboDeepRepair4",
     "js/combat/combat-quickattacks.js?v=20261213comboDeepRepair2",
     "js/combat/combat-mounted.js?v=20261211attackTiming1",
     "js/combat/combat-counter-shield.js?v=20261211attackTimingAudit3",

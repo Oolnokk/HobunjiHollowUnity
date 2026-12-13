@@ -26,6 +26,7 @@ function run(read,assert) {
   B.fireComboStep(c,def,loadout,victim);tick();tick();tick();
   assert.equal(hits.length,5);assert.equal(payments.length,3);
   assert.equal(hits.slice(-3).filter(x=>x.o.comboFinisher).length,1);
+  assert.equal(hits.slice(-3).filter(x=>x.o.perkHeavy).length,1,'only the actual last physical hit receives the heavy perk');
   assert.equal(hits.slice(-3).reduce((s,x)=>s+x.d,0),25);
   assert.equal(hits.slice(-3).reduce((s,x)=>s+x.o.afflictionBonuses.bleedingHealth,0),2);
   assert.equal(c._banditComboIndex,0);

@@ -4,7 +4,7 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 (function runChecks(load, assert) {
   function fixture(custom=true) {
-    const w={}, pending=[], visuals=[], hits=[], lunges=[], payments=[], xp=[]; // Observable effects of the real combat executor.
+    const w={}, pending=[], visuals=[], hits=[], lunges=[], payments=[], xp=[], sounds=[]; // Observable effects of the real combat executor.
     let time=1000, weapon='hatchet', area='farm', reject=false, hittable=true, heldMode='tool', tool='weapon', downed=false;
     const bleedouts=[]; // Capture admitted special-finisher consumption separately from raw hit damage.
     const target={x:2,y:3,health:500,areaId:area,def:{label:'target'}};
@@ -24,7 +24,7 @@ const assert=require('node:assert/strict');
         triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
         beginCombatLunge(d,t,s,g){lunges.push({d,t,g});return true;},
         damageCreature(t,d,x,y,k,o){if(reject)return false;if(activeOutcome)activeOutcome.contact=true;hits.push({d,k,o});t.health-=d;return true;},
-        awardWeaponMasteryXp(){xp.push(1);},playWeaponHitSfx(){},showToast(){}
+        awardWeaponMasteryXp(){xp.push(1);},playWeaponHitSfx(...args){sounds.push(args);},showToast(){}
       }
     };
     const outcomes=[]; // One committed maneuver records one contact/miss result, never an interior strike's miss.
@@ -46,7 +46,7 @@ const assert=require('node:assert/strict');
       if(!a.cancelled){a.phase='done';a.onComplete(a);}
       return a;
     }
-    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,bleedouts,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;},setHeldMode(v){heldMode=v;},setTool(v){tool=v;},setDowned(v){downed=v;},hideTarget(){target._denHidden=true;},replacePlayer(){w.Combat.deps.player={...player};}};
+    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,bleedouts,sounds,target,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;},setHeldMode(v){heldMode=v;},setTool(v){tool=v;},setDowned(v){downed=v;},hideTarget(){target._denHidden=true;},replacePlayer(){w.Combat.deps.player={...player};}};
   }
   let x=fixture();
   x.abilities.swingCombo.onTap();assert(x.pending.length===1,'first stage begins');
@@ -69,6 +69,13 @@ const assert=require('node:assert/strict');
   x=fixture();x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.abilities.swingCombo.onTap();x.resolve();
   x.setReject(true);x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.resolve();
   assert(x.bleedouts.length===0,'rejected finisher cannot consume Bleeding');
+  // A dodged or missed last impact cannot mint a Death Mark or a finisher Flourish.
+  x=fixture();x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.abilities.swingCombo.onTap();x.resolve();
+  x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.target.invulnUntil=Infinity;x.resolve();
+  assert(x.hits.slice(3).length===2,'invulnerability on the final impact suppresses damage');
+  assert(!x.hits.slice(3).some(h=>h.o.appliesDeathMark||h.o.consumeHealthVulnerability),'interior impacts cannot consume the final power hit');
+  assert(!x.events.slice(3).some(event=>event.comboFinisher),'a missed physical finisher cannot publish a finisher Flourish');
+  assert(x.bleedouts.length===1,'accepted interior special mastery still procs only once');
   x=fixture();x.hideTarget();x.abilities.swingCombo.onTap();x.resolve();x.resolve();
   assert(x.hits.length===0,'hidden den occupants cannot be struck');
   for(const cancel of [f=>f.setWeapon('other'),f=>f.setArea('other'),f=>f.setHeldMode('item'),f=>f.setTool('ranged'),f=>f.setDowned(true),f=>f.replacePlayer()]){

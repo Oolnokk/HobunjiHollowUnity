@@ -1685,7 +1685,8 @@
   // Only authored named NPCs carry mastery maps; existing bandits retain their exact multipliers.
   function namedMasteryScale(def, ability, key) { return def.npcCombatMasteryEffects ? window.NpcCombatProfiles.scale(def,ability,key) : 1; }
   function namedMasteryAfflictions(def,ability,bonus=false) {
-    const base=window.CombatAttackEvents?.scaleAfflictions?.(window.ResourceSystem?.afflictionBonusesForTag(def.attackTag),1) || window.ResourceSystem?.afflictionBonusesForTag(def.attackTag);
+    const tagAfflictions = window.ResourceSystem?.afflictionBonusesForTag?.(def.attackTag); // Resolve the default map once, including in partial runtime adapters.
+    const base = window.CombatAttackEvents?.scaleAfflictions?.(tagAfflictions, 1) || tagAfflictions;
     return def.npcCombatMasteryEffects ? window.NpcCombatProfiles.afflictions(def,ability,base,bonus) : base;
   }
   function payBanditAttack(c, def, tempoActionKind, ability, costScale=1) {
@@ -1763,7 +1764,13 @@
       const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
       const action=beginBanditMeleeStage(c,{
         windupS:step.windupS/shapeStats.speed,strikeS:step.strikeS/shapeStats.speed,recoverS:0,
-        data:{isBandit:true,attacker:c,comboId:loadout.tap1,comboStep,isComboFinisher:isFinalStep&&finalImpact,sfxPitch,voiceCategory:'combo',voiceAbilityId:loadout.tap1,retainAttackTurn:!finalImpact,...(outcome?{attackOutcome:outcome}:{}),...(maneuver?{comboManeuverId:maneuver.id,comboImpact:index+1,comboImpactCount:count}:{})},
+        data: {
+          isBandit: true, attacker: c, comboId: loadout.tap1, comboStep,
+          isComboFinisher: isFinalStep && finalImpact, sfxPitch,
+          voiceCategory: 'combo', voiceAbilityId: loadout.tap1, retainAttackTurn: !finalImpact,
+          ...(outcome ? { attackOutcome: outcome } : {}),
+          ...(maneuver ? { comboManeuverId: maneuver.id, comboImpact: index + 1, comboImpactCount: count } : {}),
+        },
         onStrike:()=>{
           if(customChain&&!valid()){c._banditAction?.cancel?.();finish(true);return;}
           c.telegraphState='strike';
@@ -1776,7 +1783,7 @@
             if(!landed)return false;
             const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1})});
             if(accepted===false)return false;
-            window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch,['small','medium','large'][comboStep],false,target);
+            window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch, ['small', 'medium', 'large'][comboStep], false, target);
             return true;
           };
           let landed=strikeTarget(targetPlayer);

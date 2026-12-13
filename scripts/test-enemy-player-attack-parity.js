@@ -26,7 +26,7 @@ let stagedCall = null;
 const player = { angle: 0, x: 0, y: 0, health: 100, maxHealth: 100, stamina: 100, maxStamina: 100 };
 const runtime = { performance: { now: () => 1000 }, console, Math };
 runtime.window = runtime;
-runtime.ResourceSystem = { spendStamina: () => ({ spent: 10, excess: 0 }), getExhaustionSpeed: () => 1 };
+runtime.ResourceSystem = { spendStamina: () => ({ spent: 10, excess: 0 }), getExhaustionSpeed: () => 1, afflictionBonusesForTag: () => ({}) };
 runtime.CombatProgression = { getEffects: () => ({ afflictions: {}, stats: {} }) };
 runtime.Combat = {
   abilities: { register(id, ability) { registered[id] = ability; } },

@@ -408,7 +408,7 @@
               comboFinisher: isFinisher && finalImpact,
               comboSpecialFinisher: specialProc, // Cross-cutting observers can distinguish an earned special from ordinary Cleave/Long Lunge.
             });
-            const impactSize = specialProc || (isFinisher && vulnerabilityBefore > 0) ? 'huge' : ['small', 'medium', 'large'][comboStep]; // A finisher escalates only when it actually had vulnerability available to consume.
+            const impactSize = specialOnce || (isFinisher && finalImpact && vulnerabilityBefore > 0) ? 'huge' : ['small', 'medium', 'large'][comboStep]; // A finisher escalates only when it actually had vulnerability available to consume.
             deps.playWeaponHitSfx?.(dmgType, c.x, c.y, c.areaId, sfxPitch, impactSize, false, c);
             if (specialOnce) { specialProcs++; window.AudioSystem?.playComboFinisherBonusSfx?.(c.x, c.y, c.areaId, c); } // Only qualified third hits receive the faster, double anime-slash cue.
             hits++;
