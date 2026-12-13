@@ -18,25 +18,28 @@
   function distance(walker, p) { const pos = walker?.root?.position; return pos && p ? Math.hypot(pos.x-p.x,pos.z-p.z) : Infinity; }
   function target(rec) {
     if (!pursuit || rec?.id !== pursuit.walker.rec?.id || !pursuit.policy.eligible(deps.area(), deps.position())) return null;
-    const p = deps.position(), area = deps.area();
+    const p = pursuit.seenPosition, area = deps.area();
     if (pursuit.walker.area !== area) return null;
     const c = Math.floor(p.x), r = Math.floor(p.z);
-    const spot = window.NpcPathfinding?.nearestWalkableTile?.(area,c,r,2) || {c,r};
+    const spot = window.NpcPathfinding?.isNpcTileWalkable?.(area,c,r) !== false ? {c,r} : window.NpcPathfinding?.nearestWalkableTile?.(area,c,r,2);
+    if (!spot) return null;
     return { area, c: spot.c, r: spot.r, run: true, activity: 'pursuing a suspect' };
   }
   async function catchSuspect(record) {
     if (catching) return;
     catching = true; const token = generation;
+    let lock = null; // A captured suspect cannot slip away while the cell is loading.
     try {
       const p = deps.position();
       if (!record.policy.eligible(deps.area(), p) || distance(record.walker,p) > record.policy.captureRadius || !deps.canWitness(record.walker)) return;
       // Capture is only committed after the normal NPC dialogue has opened at close range.
       const opened = await deps.catchDialogue(record.walker, record.policy.dialogue);
       if (!opened || token !== generation) return;
+      lock = window.CharacterActionLocks?.acquire?.({ owner: 'guard-capture', participants: ['player'], timeoutMs: 20000 });
       clear('caught');
       await record.policy.onCapture(record.walker);
     } catch (error) { if (token === generation) { last = String(error?.message || error); window.__farmLog?.('[guard] ' + last, 'warn'); } }
-    finally { if (token === generation) catching = false; }
+    finally { lock?.release?.(); if (token === generation) catching = false; }
   }
   function scan(now, area, walkers, p) {
     if (!deps || catching) return catching;
@@ -45,7 +48,7 @@
       const { walker, policy } = pursuit, d = distance(walker,p);
       if (!policy.eligible(area,p) || walker.area !== area || !walker.root?.parent || d > policy.escapeRadius) { clear('escaped'); return false; }
       const visible = d <= policy.escapeRadius && deps.canWitness(walker);
-      if (visible) pursuit.lastSeen = now;
+      if (visible) { pursuit.lastSeen = now; pursuit.seenPosition.x = p.x; pursuit.seenPosition.z = p.z; }
       if (now-pursuit.lastSeen > 5000) { clear('lost sight'); return false; }
       if (visible && d <= policy.captureRadius && deps.canArrest()) void catchSuspect(pursuit);
       return true;
@@ -55,7 +58,7 @@
       if (!policy.eligible(area,p)) continue;
       for (const walker of walkers) {
         if (!policy.isGuard(walker) || walker.area !== area || distance(walker,p) > policy.detectionRadius || !deps.canWitness(walker)) continue;
-        pursuit = { id, policy, walker, lastSeen: now };
+        pursuit = { id, policy, walker, lastSeen: now, seenPosition: { x: p.x, z: p.z } };
         window.NpcScheduling?.invalidateTargetDecisions?.();
         last = 'detected'; policy.onDetect?.(walker);
         if (distance(walker,p) <= policy.captureRadius) void catchSuspect(pursuit);
