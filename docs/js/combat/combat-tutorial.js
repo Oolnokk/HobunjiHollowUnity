@@ -192,6 +192,11 @@
     if (preview.kind === 'melee' || preview.kind === 'rangedMastery') {
       session.previewHandle = window.CombatProgression.beginPreview(lesson.weapon, preview.ability, preview.rank, preview.index, { demonstration: preview.demonstration === true });
       if (!session.previewHandle) throw new Error('This weapon no longer qualifies for the upgrade preview.');
+      if (preview.kind === 'rangedMastery') {
+        const ammo = JSON.parse(JSON.stringify(session.ammoBaseline)); // Private training weapon; never spend real ammo.
+        ammo.activeAmmo = 'basic';
+        session.ammo.rangedAmmoLoadouts[lesson.weapon] = ammo;
+      }
     } else {
       const ammo = JSON.parse(JSON.stringify(session.ammoBaseline)); // Earlier saved choices form the baseline for each ammunition trial.
       ammo.basicEffects ||= {}; ammo.specialSlots ||= {};
@@ -226,7 +231,7 @@
     if (session.quest.weapon && deps.equipment[session.quest.family] !== session.quest.weapon) return false;
     if (lesson.preview && kind === 'rangedHit') {
       if (lesson.preview.kind === 'rangedMastery') {
-        if (lesson.preview.ability === 'rangedHeadshot' && !details.headshot) return false;
+        if (details.ammoId !== 'basic' || (lesson.preview.ability === 'rangedHeadshot' && !details.headshot)) return false;
       } else if (details.ammoId !== (lesson.preview.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic')) return false;
     }
     if (details.target && details.target !== session.target) return false;
