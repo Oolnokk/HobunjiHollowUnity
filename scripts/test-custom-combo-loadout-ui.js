@@ -5,8 +5,9 @@ const source=fs.readFileSync('docs/js/combat/combat-loadout-ui.js','utf8');
 const window={Combat:{loadout:{}}};
 new Function('window',fs.readFileSync('docs/js/combat/combo-maneuvers.js','utf8'))(window);
 const catalog=window.ComboManeuvers, choices=catalog.defaults.slice(), calls=[], focus=[];
-let reject=false;
-window.TechniqueScrolls={isUnlocked:id=>['comboWhirl','comboDrivingStrike'].includes(id)};
+let reject=false, dev=false, override=false;
+window.Combat.deps={isDevMode:()=>dev};
+window.TechniqueScrolls={isUnlocked:id=>['comboWhirl','comboDrivingStrike'].includes(id),isComboManeuverAvailable:id=>override||window.TechniqueScrolls.isUnlocked(id),isDevComboUnlockActive:()=>override,setDevComboUnlock:on=>{if(!dev&&on)return false;override=on;return true;}};
 window.Combat.loadout.getComboManeuvers=()=>choices.slice();
 window.Combat.loadout.setComboManeuver=(role,id,key)=>{calls.push([role,id,key]);if(reject)return false;choices[catalog.roles.indexOf(role)]=id;return true;};
 function node(tag){return {tag,children:[],attrs:{},style:{},appendChild(child){this.children.push(child);},append(...children){this.children.push(...children);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this[k]=fn;}};}
@@ -44,5 +45,15 @@ select.value='comboTripleStrike';select.change();assert.equal(calls.length,count
 select.value='comboWhirl';select.change();assert.equal(calls.length,count);
 reject=true;select.value='comboDrivingStrike';select.change();assert.equal(select.value,'comboWhirl');assert.equal(choices[1],'comboWhirl');
 controls[0][0].click();assert.equal(calls.length,count+1);
+assert.equal(detail.children.some(x=>x.id==='combatLoadoutDevComboUnlock'),false);
+dev=true;
+const devDetail=node('div');api.renderComboChoices(devDetail,'hatchet');
+const toggle=devDetail.children.find(x=>x.id==='combatLoadoutDevComboUnlock');
+assert.equal(toggle.attrs['aria-pressed'],'false');toggle.click();assert.equal(override,true);assert.equal(focus.at(-1),toggle.id);
+const activeDetail=node('div');api.renderComboChoices(activeDetail,'hatchet');
+const activeSlots=activeDetail.children.filter(x=>x.className==='loadout-slot');
+assert.equal(activeSlots.flatMap(s=>s.children[1].children[1].children).filter(o=>o.disabled).length,0);
+assert.equal(activeSlots[0].children[1].children[1].children[1].textContent.endsWith(' · Dev'),true);
+activeDetail.children.find(x=>x.id===toggle.id).click();assert.equal(override,false);
 assert.match(source,/if \(customCombo\) \{\s*renderComboChoices\(detail, toolKey\)/);
 console.log('custom combo dropdowns, unlocked-only arrow cycling, focus and rejection handling OK');

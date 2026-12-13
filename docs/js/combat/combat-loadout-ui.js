@@ -206,6 +206,7 @@
       weaponProficiency: window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(window.Combat.deps?.currentWeaponKey?.()) || null, // Family rank and next threshold for mobile debugging.
       lastQuickAttack: window.Combat.quickAttackData?.lastResolution || null, // Includes secondary condition and per-target scaling for mobile inspection.
       comboManeuvers: window.Combat.loadout.getComboManeuvers?.() || null,
+      devComboUnlock: window.TechniqueScrolls?.isDevComboUnlockActive?.() === true,
       lastComboManeuver: window.Combat.comboData?.lastManeuver || null,
       lastSpecialFinisher: window.Combat.comboData?.lastSpecialFinisher || null, // Latest resolved third hit, including any qualified special procs.
       weaponPreview: window.CombatLoadoutWeaponPreview?.debugSnapshot?.() || null, // Includes GPU/mesh/VFX status in the existing mobile-copyable debug report.
@@ -710,6 +711,26 @@
     note.className = 'loadout-slot-combo-note';
     note.textContent = 'Choose one maneuver per stage. Manuals unlock maneuvers for every compatible weapon; each weapon remembers its own combo.';
     detail.appendChild(note);
+    const techniques = window.TechniqueScrolls; // Real ownership remains separate from developer availability.
+    const devActive = techniques?.isDevComboUnlockActive?.() === true;
+    if (window.Combat.deps?.isDevMode?.() && techniques?.setDevComboUnlock) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = 'combatLoadoutDevComboUnlock';
+      toggle.className = 'ii-btn';
+      toggle.textContent = 'Dev: Unlock all combo maneuvers · ' + (devActive ? 'On' : 'Off');
+      toggle.setAttribute('aria-pressed', String(devActive));
+      toggle.addEventListener('click', () => {
+        if (techniques.setDevComboUnlock(!techniques.isDevComboUnlockActive())) render(toggle.id);
+      });
+      detail.appendChild(toggle);
+      if (devActive) {
+        const hint = document.createElement('div');
+        hint.className = 'loadout-slot-combo-note';
+        hint.textContent = 'Temporary test access. Manual discoveries still count; unlearned equipped maneuvers revert when disabled.';
+        detail.appendChild(hint);
+      }
+    }
     catalog.roles.forEach((role, index) => {
       const slot = document.createElement('div');
       slot.className = 'loadout-slot';
@@ -725,15 +746,16 @@
       select.setAttribute('data-no-select-stepper', ''); // Prevent the global controller helper from adding duplicate arrows.
       select.setAttribute('aria-label', labels[index]);
       label.htmlFor = select.id;
-      const available = []; // Only learned maneuvers participate in arrow cycling; locked ones remain discoverable in the dropdown.
+      const available = []; // Cycle learned or explicitly dev-enabled maneuvers; locked ones remain visible.
       for (const def of catalog.list(role)) {
-        const learned = def.isDefault || window.TechniqueScrolls?.isUnlocked?.(def.id) === true;
+        const learned = def.isDefault || techniques?.isUnlocked?.(def.id) === true;
+        const usable = learned || techniques?.isComboManeuverAvailable?.(def.id) === true; // Dev-only choices are usable but never displayed as genuinely learned.
         const option = document.createElement('option');
         option.value = def.id;
-        option.disabled = !learned;
-        option.textContent = def.label + (def.impacts.length > 1 ? ' · ' + def.impacts.length + ' hits' : '') + (def.geometry === 'circle' ? ' · AoE' : '') + (!learned ? ' · 🔒' : '');
+        option.disabled = !usable;
+        option.textContent = def.label + (def.impacts.length > 1 ? ' · ' + def.impacts.length + ' hits' : '') + (def.geometry === 'circle' ? ' · AoE' : '') + (!learned ? (usable ? ' · Dev' : ' · 🔒') : '');
         select.appendChild(option);
-        if (learned) available.push(def.id);
+        if (usable) available.push(def.id);
       }
       select.value = choices[index];
       function choose(id, source, focusId) {

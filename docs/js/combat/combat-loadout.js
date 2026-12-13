@@ -57,6 +57,7 @@
   // reading an unconfigured weapon's loadout just returns the defaults
   // above without creating an entry.
   let loadoutsByWeapon = {};
+  const devComboSelections = new Map(); // Temporary per-weapon, per-role overrides; excluded from serialize().
   let mountedLoadoutsByWeapon = {}; // Per-weapon Action 2 tap selection while riding; foot loadouts stay independent.
   const MOUNTED_STORAGE_KEY = '__mountedCombatLoadouts'; // Dedicated key in the existing character combatLoadout save record.
   const MOUNTED_SLOTS = Object.freeze({ tap1: 'mountedStrike', hold1: 'chargedBreaker', hold2: null }); // Locked mounted controls share existing combo/heavy mastery sources.
@@ -152,22 +153,65 @@
     return true;
   }
 
+  function isLearnedCombo(id) {
+    return window.TechniqueScrolls?.isUnlocked?.(id) === true;
+  }
+  function isAvailableCombo(id) {
+    return (window.TechniqueScrolls?.isComboManeuverAvailable?.(id) ?? isLearnedCombo(id)) === true;
+  }
+  function clearDevComboSelections() {
+    devComboSelections.clear();
+  }
   function getComboManeuvers(key = weaponKey()) {
     const catalog = window.ComboManeuvers; // Late-bound for isolated legacy callers.
-    return catalog?.normalize(loadoutsByWeapon[key]?.comboManeuvers, id => window.TechniqueScrolls?.isUnlocked?.(id) === true) || [];
+    if (!catalog) return [];
+    const saved = catalog.normalize(loadoutsByWeapon[key]?.comboManeuvers, isLearnedCombo);
+    if (!window.TechniqueScrolls?.isDevComboUnlockActive?.()) return saved;
+    const temporary = devComboSelections.get(key); // Only replace stages being tested; genuine selections remain underneath.
+    return temporary ? catalog.normalize(saved.map((id,i) => temporary.get(i) ?? id), isAvailableCombo) : saved;
   }
-
-  function setComboManeuver(role, id, key = weaponKey()) {
-    const catalog = window.ComboManeuvers; // Validates both slot role and character-wide ownership.
-    if (!catalog?.canSelect(id, role, candidate => window.TechniqueScrolls?.isUnlocked?.(candidate) === true) || typeof key !== 'string' || !key || key === 'none' || key === MOUNTED_STORAGE_KEY || ['__proto__', 'constructor', 'prototype'].includes(key)) return false;
-    const choices = getComboManeuvers(key); // Copy the current weapon's resolved sequence.
-    choices[catalog.roles.indexOf(role)] = id;
+  function storeLearnedCombo(key, index, id) {
+    const catalog = window.ComboManeuvers;
+    const choices = catalog.normalize(loadoutsByWeapon[key]?.comboManeuvers, isLearnedCombo); // Never copy a temporary choice into durable data.
+    choices[index] = id;
     if (!Object.hasOwn(loadoutsByWeapon, key)) loadoutsByWeapon[key] = {};
     if (choices.every((choice, i) => choice === catalog.defaults[i])) delete loadoutsByWeapon[key].comboManeuvers;
     else loadoutsByWeapon[key].comboManeuvers = choices;
     if (!Object.keys(loadoutsByWeapon[key]).length) delete loadoutsByWeapon[key];
+  }
+  function persistLearnedCombos() {
     if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.combatLoadout = serialize();
     persist();
+  }
+  function promoteDevComboSelection(id) {
+    if (!isLearnedCombo(id) || !window.TechniqueScrolls?.isDevComboUnlockActive?.()) return;
+    let changed = false; // Persist once even when several weapons had the newly learned maneuver equipped.
+    for (const [key, slots] of devComboSelections) {
+      for (const [index, choice] of slots) {
+        if (choice !== id) continue;
+        storeLearnedCombo(key, index, id);
+        slots.delete(index);
+        changed = true;
+      }
+      if (!slots.size) devComboSelections.delete(key);
+    }
+    if (changed) persistLearnedCombos();
+  }
+  function setComboManeuver(role, id, key = weaponKey()) {
+    const catalog = window.ComboManeuvers; // Validate role and real or temporary availability before any mutation.
+    if (!catalog?.canSelect(id, role, isAvailableCombo) || typeof key !== 'string' || !key || key === 'none' || key === MOUNTED_STORAGE_KEY || ['__proto__', 'constructor', 'prototype'].includes(key)) return false;
+    const index = catalog.roles.indexOf(role);
+    if (!catalog.get(id).isDefault && !isLearnedCombo(id)) {
+      if (!window.TechniqueScrolls?.isDevComboUnlockActive?.()) return false;
+      if (!devComboSelections.has(key)) devComboSelections.set(key, new Map());
+      devComboSelections.get(key).set(index, id);
+      return true;
+    }
+    const temporary = devComboSelections.get(key);
+    temporary?.delete(index);
+    if (temporary && !temporary.size) devComboSelections.delete(key);
+    storeLearnedCombo(key, index, id);
+    persistLearnedCombos();
     return true;
   }
 
@@ -176,6 +220,7 @@
   }
 
   function load(saved) {
+    clearDevComboSelections();
     loadoutsByWeapon = {};
     mountedLoadoutsByWeapon = {};
     if (!saved || typeof saved !== 'object') return;
@@ -237,7 +282,7 @@
     get: getLoadout,
     getSlot,
     setSlot,
-    getComboManeuvers, setComboManeuver,
+    getComboManeuvers, setComboManeuver, clearDevComboSelections, promoteDevComboSelection,
     serialize,
     load,
   };

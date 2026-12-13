@@ -24,6 +24,7 @@
 
   let itemDeps = null; // Used for scroll inventory, selected-item actions, UI refreshes, and saves.
   let bountyDeps = null; // Used to detect the exact bounty transition that deserves a scroll reward.
+  let devComboUnlock = false; // Session-only availability override; never serialized or included in manual ownership.
   let unlocked = new Set(); // Used as the authoritative persisted set of learned slottable attacks.
   let rawList = null; // Used by scroll rolls to see locked registry entries after the public list is filtered.
   let rawLoadoutLoad = null; // Used to rewrite legacy/default-polluted loadout records into explicit player choices only.
@@ -54,6 +55,22 @@
     const def = ability(id); // Used to leave non-scroll combat abilities such as combos unaffected.
     if (window.ComboManeuvers?.isManual(id)) return unlocked.has(id); // Separate from ordinary technique categories.
     return !!def && (!isTechnique(def) || unlocked.has(id));
+  }
+  function isDevComboUnlockActive() {
+    if (devComboUnlock && !window.Combat?.deps?.isDevMode?.()) {
+      devComboUnlock = false;
+      window.Combat?.loadout?.clearDevComboSelections?.(); // Leaving developer mode immediately revokes temporary equipment.
+    }
+    return devComboUnlock;
+  }
+  function isComboManeuverAvailable(id) {
+    return isUnlocked(id) || (window.ComboManeuvers?.isManual(id) === true && isDevComboUnlockActive());
+  }
+  function setDevComboUnlock(enabled) {
+    if (enabled === true && !window.Combat?.deps?.isDevMode?.()) return false;
+    devComboUnlock = enabled === true;
+    if (!devComboUnlock) window.Combat?.loadout?.clearDevComboSelections?.();
+    return true;
   }
   function categoryTechniques(category) {
     return rawList ? rawList([category]).filter(isTechnique) : [];
@@ -115,6 +132,7 @@
     } catch (_) {}
   }
   function loadUnlocks(data) {
+    setDevComboUnlock(false); // Never carry temporary availability to another character or a newly loaded save.
     const hasUnlockSave = Array.isArray(data?.combatTechniqueUnlocks); // Used to distinguish post-scroll saves from legacy saves whose loadout may contain implicit defaults.
     const saved = hasUnlockSave ? data.combatTechniqueUnlocks : []; // Used so old saves migrate to the new locked-by-default rules rather than being grandfathered.
     unlocked = new Set(saved.filter(id => typeof id === 'string' && id));
@@ -161,6 +179,7 @@
     const def = maneuver || ability(id);
     if (!def || (!maneuver && !isTechnique(def)) || unlocked.has(id)) return false;
     unlocked.add(id); saveUnlocks();
+    if (maneuver) window.Combat?.loadout?.promoteDevComboSelection?.(id); // A real manual can make its temporary equipped choice permanent.
     lastEvent = { type: 'unlock', id, label: def.label || id, source, at: Date.now() };
     window.__farmLog?.(`[techniques] Learned ${def.label || id} from ${source}.`, 'combat');
     window.dispatchEvent(new CustomEvent('hobunji-technique-unlocks-change', { detail: { abilityId: id, source } }));
@@ -466,11 +485,12 @@
 
   window.TechniqueScrolls = {
     SCROLLS, SOURCE_WEIGHTS, UNLOCK_WEIGHTS, isUnlocked, hasUnlearnedTechniqueForTier, unlockAbility, rollScrollTier, rollTechniqueUnlock, grantScroll, consumeScroll, consumeTechniqueScroll: consumeScroll,
+    isComboManeuverAvailable, isDevComboUnlockActive, setDevComboUnlock,
     manualKeyForAbility, manualForAbility, allManuals, allComboManeuverManuals, ensureManualItemDef, rollManualKey, rollComboManeuverManualKey, consumeManual,
     getUnlockedTechniqueIds: () => [...unlocked].sort(),
     getDebug() {
       const all = allTechniques(); // Used to expose learned/locked state and scroll inventory through existing mobile debug inspection.
-      return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: [...allManuals(), ...allComboManeuverManuals()].map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
+      return { devComboUnlock: isDevComboUnlockActive(), ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: [...allManuals(), ...allComboManeuverManuals()].map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
     },
     devGrantScroll(tier) { return window.Combat?.deps?.isDevMode?.() ? !!grantScroll(tier, 'Dev debug') : false; },
   };
