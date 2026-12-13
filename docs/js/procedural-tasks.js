@@ -39,8 +39,9 @@
   function init(injectedDeps) { deps = injectedDeps; }
 
   function setTaskStatus(taskId, status, progressPatch) {
-    deps.setQuestStatus(taskId, status, progressPatch);
+    const saved = deps.setQuestStatus(taskId, status, progressPatch); // Lets request dialogue distinguish a rejected save from a successful offer.
     invalidateCompassTargets();
+    return saved;
   }
 
   const TASK_DOMAINS = ['farming', 'fishing', 'combat', 'alchemy'];
@@ -426,23 +427,30 @@
     const npcId = npcRec?.id;
     const giver = npcId && REQUEST_GIVERS[npcId];
     if (!giver) return null;
-    let pending = findNpcTask(npcId, 'request', ['offered']);
-    if (!pending) {
-      pending = findNpcTask(npcId, 'request', ['announced']);
-      if (!pending) return null;
-      let patch = {};
-      if (giver.combat) {
-        const experienced = Object.values(deps.getQuestProgress()).some(st => st.progress?.kind === 'bounty' && st.status === 'completed');
+    const pending = findNpcTask(npcId, 'request', ['offered']) || findNpcTask(npcId, 'request', ['announced']); // Preserve the existing request ID even if an old reservation is stale.
+    if (!pending) return null;
+    let patch = {}; // Replaces the bounty reference only when a valid posting is reserved.
+    if (giver.combat) {
+      const progress = deps.getQuestProgress(); // Live quest store used to verify the saved reservation before offering it again.
+      const reserved = progress[pending.bountyTaskId]; // May be missing or already taken from the wanted-poster menu.
+      if (pending.status !== 'offered' || reserved?.status !== 'posted' || reserved.progress?.kind !== 'bounty') {
+        const experienced = Object.values(progress).some(st => st.progress?.kind === 'bounty' && st.status === 'completed');
         const reservation = await window.BountyBoard?.reserveForRequest?.(experienced);
-        if (!reservation) return null; // no huntable zone available right now — leave it announced for a later try
+        if (!reservation) {
+          // A real pending request must not disappear behind Spearhead's lesson menu.
+          // Leave it intact for a later conversation when another camp can be offered.
+          return { task: pending, unavailable: true, askText: 'I had a bounty in mind for you, but I have no one I can send you after just now. Come see me again later.' };
+        }
         patch = { ...reservation, experienced };
-        pending = { ...pending, ...patch };
       }
-      setTaskStatus(pending.id, 'offered', patch);
-    } else if (giver.combat && pending.bountyTaskId == null) {
-      return null; // an 'offered' combat request without a reserved bounty is a stale save — let it quietly drop
     }
-    return { task: pending, askText: giver.ask(pending, playerNickname()) };
+    if (pending.status !== 'offered' || Object.keys(patch).length) {
+      if (setTaskStatus(pending.id, 'offered', patch) === false) {
+        return { task: pending, unavailable: true, askText: 'I cannot put that request in order just now. Come see me again later.' };
+      }
+    }
+    const offered = { ...pending, ...patch, status: 'offered' }; // Dialogue and acceptance both refer to the persisted offer.
+    return { task: offered, askText: giver.ask(offered, playerNickname()) };
   }
 
   function acceptRequest(taskId) {
@@ -451,7 +459,8 @@
     if (!task || st.status !== 'offered') return { ok: false, message: 'That request is no longer available.' };
     const giver = REQUEST_GIVERS[task.npcId];
     if (giver?.combat) {
-      window.BountyBoard?.take(task.bountyTaskId);
+      const result = window.BountyBoard?.take(task.bountyTaskId); // The posting may have been taken elsewhere after the request opened.
+      if (!result?.ok) return { ok: false, message: result?.message || 'That bounty is no longer available. Talk to me again.' };
       setTaskStatus(taskId, 'completed', {});
       return { ok: true, message: 'Bounty accepted.' };
     }

@@ -101,12 +101,15 @@
         // favor roll.
         const _requestOffer = rec?.id ? await window.ProceduralTasks.maybeProposeRequest(rec) : null;
         if (_requestOffer) {
-          lastDecision = 'request-offer';
+          lastDecision = _requestOffer.unavailable ? 'request-unavailable' : 'request-offer';
           window.DialogueContent?.beginSyntheticChoice(rec);
           window.DialogueContent?.renderDlgNode({
             type: 'choice',
             text: _requestOffer.askText,
-            choices: [
+            choices: _requestOffer.unavailable ? [
+              { label: 'Show me your lessons.', actions: [{ type: 'startChat' }] },
+              { label: 'I will come back later.', actions: [] },
+            ] : [
               { label: "I'll help.", actions: [{ type: 'acceptRequest', taskId: _requestOffer.task.id }] },
               { label: 'Not right now.', actions: [{ type: 'declineRequest', taskId: _requestOffer.task.id }] },
             ],
