@@ -719,12 +719,26 @@
   function festivalMaskId(rec) {
     return `festivalmask_${MASKS[[...rec.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % MASKS.length]}`;
   }
+  // The authored Winding Roots settings are also a cold-cache fallback: festival gifts and costumes
+  // are synchronous, so a pending repository pattern index must not produce an unpatterned mask.
+  const FESTIVAL_MASK_PATTERN = Object.freeze({"motifScale":1.11,"motifRotationDeg":0,"tiling":true,"invert":false,"motifThinPx":2,"frameShape":"diamond","frameX":-9.412844473855543,"frameY":7.321108098615682,"frameRotationDeg":43,"frameScale":1.5694130284370735,"meshScale":1.86,"meshRotationDeg":0,"overpassClearanceMultiplier":3,"repoPatternId":"winding_roots","motifUrl":"assets/patterns/motif_winding_roots.png"});
+  function festivalMaskWeaving(rec, cosmeticId, gift) {
+    let seed = 2166136261; // Stable independent framing for this wearer, year and gift/worn copy.
+    for (const letter of `${year()}:${rec.id}:${cosmeticId}:${gift ? 'gift' : 'worn'}:frame`) seed = Math.imul(seed ^ letter.charCodeAt(0), 16777619);
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296); // Local PRNG; never changes gameplay randomness.
+    const cached = window.RepoPatternLibrary?.getCachedById?.('winding_roots'); // Prefer the authored settings if the shared catalog is ready.
+    const base = { ...FESTIVAL_MASK_PATTERN, ...cached, motifUrl:FESTIVAL_MASK_PATTERN.motifUrl }; // Portable snapshot, not a commit-specific absolute URL.
+    const pattern = window.PatternQuickControls?.randomizeFrame?.(base, rnd); // Existing shrink-only scale and full-circle frame rotation.
+    if (!pattern) return null;
+    const role = cosmeticId === 'festivalmask_gar-wolf' ? 'trim' : 'base'; // Gar-wolf's varnished wood is on its swapped trim sprite.
+    return { layers:{ [role]:{ pattern, patternLabel:'Winding Roots', patternLibraryId:'winding_roots' } }, crossDyePatterns:true }; // Painted Dye B on the wood, preserving the authored accent.
+  }
   function maskArticle(rec, gift = false) {
     const cosmeticId = festivalMaskId(rec); // Keep the authored animal choice.
     const dyes = festivalMaskPalette(gift ? {...rec, id: rec.id + ':gift'} : rec, cosmeticId); // Gift and worn copies roll independently.
     const color = key => window.DyeSystem?.toClothingColor?.(window.DyeSystem?.getById?.(dyes[key])) || null; // Canonical clothing descriptors, not raw shader offsets.
     const label = cosmeticId.slice('festivalmask_'.length).replace(/(^|[- ])\w/g, ch => ch.toUpperCase()) + ' Festival Mask';
-    return { cosmeticId, slot:'mask', label, baseLabel:label, colorA:color('MASK'), colorB:color('MASK_B'), colorC:color('MASK_C'), sellPrice:8 };
+    return { cosmeticId, slot:'mask', label, baseLabel:label, colorA:color('MASK'), colorB:color('MASK_B'), colorC:color('MASK_C'), weaving:festivalMaskWeaving(rec, cosmeticId, gift), sellPrice:8 };
   }
   function festivalNpcMask(rec) {
     const traded = claims()[`maskTrade:${rec.id}`]; // Saved event-specific physical mask received from the player.
@@ -795,7 +809,7 @@
       if (descriptors.length) bodyColors.__hobunjiWovenClothing = [...(bodyColors.__hobunjiWovenClothing || []), ...descriptors];
     }
     const appearance = { ...data.appearance, bodyColors };
-    festivalMaskDyeDebug.set(data.id, { year: year(), maskId, ...dyes, woven:!!article.weaving }); // Existing mobile festival diagnostics.
+    festivalMaskDyeDebug.set(data.id, { year: year(), maskId, ...dyes, woven:!!article.weaving, patterns:Object.entries(article.weaving?.layers || {}).map(([role, entry]) => ({ role, id:entry.pattern?.repoPatternId || entry.patternLibraryId, frameScale:entry.pattern?.frameScale, frameRotationDeg:entry.pattern?.frameRotationDeg })) }); // Existing mobile festival diagnostics.
     return { ...data, appearance, appliedDyes, equippedCosmetics: [...(data.equippedCosmetics || []).filter(id => !id.startsWith('festivalmask_') && window.NpcWardrobe.slotForCosmetic(id) !== 'mask'), maskId] };
   }
   function maskEligible(rec) { return !!rec?.id && !rec.dead && !rec.deceased && !String(rec.role || '').includes('deceased'); } // Costume overlay also covers town visitors, not only candy-eligible residents.
@@ -1476,7 +1490,7 @@
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
       maskDyes:festival()?.id === 'hachutukara' && hachutukaraOpen() ? Object.fromEntries([...festivalMaskDyeDebug].filter(([, entry]) => entry.year === year())) : {},
-      latestChange:festival()?.id === 'hachutukara' ? 'Arena paper schedule: signups, 45-minute absence, persisted bouts. Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes, medium-to-dark generated wood, swapped Gar-wolf paint/wood layers and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      latestChange:festival()?.id === 'hachutukara' ? 'Arena paper schedule: signups, 45-minute absence, persisted bouts. Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes, medium-to-dark generated wood, swapped Gar-wolf paint/wood layers, seeded Winding Roots framing and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
@@ -1745,7 +1759,7 @@
     if (!claimed('mask')) {
       const article = maskArticle(rec, true); // A physical, dyed mask remains in Pack until the player transfers it to Gear.
       const grant = window.EquipmentPanel?.grantPackClothing;
-      const awarded = grant ? (article.colorA && article.colorB && grant(article, {deferCommit:true})) : deps.grantMask?.(article.cosmeticId);
+      const awarded = article.colorA && article.colorB && article.weaving && grant?.(article, {deferCommit:true}); // Never consume the annual claim on an ID-only or unpatterned grant.
       if (awarded) { mark('mask'); window.HobunjiQuickSave?.recordFestivalMask?.(article.cosmeticId, awarded.uid); gifts.push('an animal mask'); }
     }
     if (!gifts.length) return false;
