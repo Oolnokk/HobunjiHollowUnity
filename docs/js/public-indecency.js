@@ -52,7 +52,7 @@
     return deps?.canWitness?.(walker) === true;
   }
   function speak(walker, line, now, pose = true) {
-    const event = window.AmbientDialogue?.showSocialResponse?.(walker, { text: line, accepted: false, reason: 'public-indecency' });
+    const event = window.AmbientDialogue?.showSocialResponse?.(walker, { text: line, accepted: false, reason: 'public-indecency', vocabulary: false });
     if (!event) return false;
     const avatar = walker.avatarGroup;
     if (pose && avatar) {
@@ -90,6 +90,7 @@
     if (now < nextReactionAt) return false;
     for (const walker of walkers) {
       const id = walker.rec?.id;
+      if (window.GuardSystem?.getDebug?.()?.guard === id) continue;
       if (now - (reactions.get(id) ?? -Infinity) < REACTION_COOLDOWN || !witnessed(walker, area, p) ||
           window.AmbientDialogue?.hasSpeechFor?.(id)) continue;
       const line = LINES[Math.floor(Math.random() * LINES.length)].replace('<playerName>', deps.playerName?.() || 'neighbor');
