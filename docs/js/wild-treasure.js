@@ -210,8 +210,10 @@
       const catalog = window.DyeSystem.getCatalog();
       const pieces = deps.getStoreClothingPieces();
       const piece = pieces[Math.floor(deps.rnd() * pieces.length)];
-      const dyeA  = catalog[Math.floor(deps.rnd() * catalog.length)];
-      const dyeB  = piece.usesB ? catalog[Math.floor(deps.rnd() * catalog.length)] : null;
+      const paletteA = window.ClothingDyeGroups?.palette(window.ClothingDyeGroups.groupFor(piece, 'A'), catalog) || catalog;
+      const paletteB = window.ClothingDyeGroups?.palette('cloth', catalog) || catalog;
+      const dyeA = paletteA[Math.floor(deps.rnd() * paletteA.length)];
+      const dyeB = piece.usesB ? paletteB[Math.floor(deps.rnd() * paletteB.length)] : null;
       const dyeLbl = piece.usesB && dyeB ? (dyeA.label + ' & ' + dyeB.label) : dyeA.label;
       bundle.clothing = {
         uid: 'citem_chest_' + Date.now() + '_' + Math.floor(deps.rnd() * 1e6),

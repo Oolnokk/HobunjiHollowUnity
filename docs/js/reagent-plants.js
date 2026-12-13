@@ -214,6 +214,7 @@
         const gained = Math.min(amount, max - before); // Full stacks reject a pick; partially full stacks only grant actual capacity.
         deps.inventory[reagentKey] = before + gained;
         placement.harvested = true; // Mark first so another cached action cannot duplicate an item or Foraging XP.
+        window.HobunjiActivityEvents?.emit('wild_plant_picked', { source: 'reagent' });
         deps.awardForagingXp?.();
         deps._zoneScenes.get(mapId)?.scene?.remove(mesh);
         const objs = deps._zoneReagentObjects.get(mapId);
