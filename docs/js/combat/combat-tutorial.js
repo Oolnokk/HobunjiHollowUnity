@@ -189,7 +189,7 @@
   function applyPreview(lesson) {
     const preview = lesson.preview; // Each generated stage describes the same live upgrade option it explains.
     if (!preview) return;
-    if (preview.kind === 'melee') {
+    if (preview.kind === 'melee' || preview.kind === 'rangedMastery') {
       session.previewHandle = window.CombatProgression.beginPreview(lesson.weapon, preview.ability, preview.rank, preview.index, { demonstration: preview.demonstration === true });
       if (!session.previewHandle) throw new Error('This weapon no longer qualifies for the upgrade preview.');
     } else {
@@ -224,7 +224,11 @@
     const lesson = step(); // Events are emitted only at successful combat/defense commit points.
     if (!lesson || lesson.check !== kind || session.hits >= (lesson.count || 1)) return false;
     if (session.quest.weapon && deps.equipment[session.quest.family] !== session.quest.weapon) return false;
-    if (lesson.preview && kind === 'rangedHit' && details.ammoId !== (lesson.preview.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic')) return false;
+    if (lesson.preview && kind === 'rangedHit') {
+      if (lesson.preview.kind === 'rangedMastery') {
+        if (lesson.preview.ability === 'rangedHeadshot' && !details.headshot) return false;
+      } else if (details.ammoId !== (lesson.preview.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic')) return false;
+    }
     if (details.target && details.target !== session.target) return false;
     if (lesson.ability && details.abilityId && lesson.ability !== details.abilityId) return false;
     if (['hit', 'quickBonus', 'rangedHit'].includes(kind) && !details.target) return false;
@@ -238,7 +242,7 @@
   function hit(target, options = {}) {
     if (target !== session?.target) return;
     const before = session.hits; // Wrong attacks inform coaching without awarding progress.
-    if (options.ranged) observe('rangedHit', { target, ammoId: options.ammoId });
+    if (options.ranged) observe('rangedHit', { target, ammoId: options.ammoId, headshot: options.headshot === true });
     else if (options.abilityId) {
       observe('hit', { target, abilityId: options.abilityId });
       if (options.conditionBonusUsed) observe('quickBonus', { target, abilityId: options.abilityId });
@@ -252,7 +256,7 @@
   function coaching(lesson, options) {
     // Names what went wrong so repeated misses teach instead of only restarting the card.
     if (!lesson) return '';
-    if (options.ranged) return lesson.check === 'rangedHit' ? 'Fire the previewed ammunition for this exercise.' : 'This exercise does not use your ranged weapon.';
+    if (options.ranged) return lesson.check === 'rangedHit' ? (lesson.preview?.ability === 'rangedHeadshot' ? 'Aim for Oddclaw’s head.' : 'Fire and hit Oddclaw for this exercise.') : 'This exercise does not use your ranged weapon.';
     if (!lesson.ability) return lesson.check === 'dodge' ? 'No need to attack here. Just dodge.' : '';
     if (options.abilityId && options.abilityId !== lesson.ability) return `That was ${abilityName(options.abilityId)}. This exercise needs ${abilityName(lesson.ability)}.`;
     if (lesson.check === 'quickBonus') return `The ${abilityName(lesson.ability)} landed, but without its bonus. ${lesson.hint || ''}`.trim();
