@@ -29,7 +29,7 @@ assert(integration.includes('window.PlayerJump?.init?.(injectedDeps)'));
   let facingCalls=0, tickCalls=0, lastArgs, consumed=true, transfer=null, rope=false;
   const W={PlayerJump:{tick(){tickCalls++;if(transfer)transfer();return consumed;}},DevRandomRuinSimplePuzzles:{isRidingRope:()=>rope}};
   const run=new Function('player','window','dt','activeCameraMode','SHOULDER_SURF_MODE','updatePlayerLocomotionFacing',
-    gameSource.slice(begin,end)+'\\nreturn false;');
+    gameSource.slice(begin,end)+'\nreturn false;');
   const frame=()=>run(actor,W,.02,'shoulder','shoulder',(...args)=>{facingCalls++;lastArgs=args;});
   for(const phase of ['air','supported']){
     actor._freeJump={phase};frame();
