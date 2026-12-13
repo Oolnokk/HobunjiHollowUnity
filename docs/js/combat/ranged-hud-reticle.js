@@ -8,7 +8,7 @@
   const RETICLE_OPACITY = 0.5;
   // Utility tools share the existing HUD element and camera center. A hollow
   // ring leaves small basin openings visible; the dark rim reads on snow.
-  const UTILITY_RETICLE_URL = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 75 71"><circle cx="37.5" cy="35.5" r="15" fill="none" stroke="#222" stroke-width="6"/><circle cx="37.5" cy="35.5" r="15" fill="none" stroke="white" stroke-width="3"/></svg>'); // Used only for the non-combat sight.
+  const UTILITY_RETICLE_URL = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="75" height="71" viewBox="0 0 75 71"><circle cx="37.5" cy="35.5" r="15" fill="none" stroke="#222" stroke-width="6"/><circle cx="37.5" cy="35.5" r="15" fill="none" stroke="white" stroke-width="3"/></svg>'); // Used only for the non-combat sight.
   const UTILITY_RETICLE_OPACITY = 0.8; // Keeps the small ring readable without obscuring the target.
   const UTILITY_SLOTS = new Set(['shovel', 'hoe', 'axe', 'pick', 'harpoon', 'machete']); // Existing non-combat tool roles, not weapon shape names.
   const RETICLE_WIDTH_PX = 75 * RETICLE_SCALE;
@@ -54,7 +54,11 @@
     // Jug's own predicate validates the actual selected adventuring item.
     if (window.AdventuringJug?.held?.() === true) return true;
     const deps = window.Combat?.deps; // Same live equipment authority as the weapon sights.
-    return deps?.getHeldMode?.() === 'tool' && UTILITY_SLOTS.has(deps?.getActiveTool?.());
+    if (deps?.getHeldMode?.() !== 'tool') return false;
+    const slot = deps.getActiveTool?.(); // Live role, not the weapon's underlying shape.
+    // EquipmentPanel exposes its live equipmentSlots map on Combat.deps at init.
+    // An empty or archived assignment cannot own a tool sight.
+    return UTILITY_SLOTS.has(slot) && !!deps.equipmentSlots?.[slot];
   }
 
   function gameplayReticleSuppressed() {
@@ -100,7 +104,7 @@
       opacity: String(RETICLE_OPACITY),
       filter: FILTER_WHITE,
     });
-    image.addEventListener('error', () => console.error(`Ranged HUD reticle failed to load: ${RETICLE_URL}`));
+    image.addEventListener('error', () => console.error(`HUD reticle failed to load: ${lastUtilityVisible ? 'utility circle' : RETICLE_URL}`));
 
     host.appendChild(image);
     reticleEl = image;
@@ -117,8 +121,11 @@
     if (!image) return false;
 
     const torchAiming = window.AdventuringTools?.isThrowAiming?.() === true; // Only the held windup owns the torch's HUD sight.
-    const visible = (torchAiming || rangedWeaponDrawn()) && !gameplayReticleSuppressed();
-    const utilityVisible = !visible && !torchAiming && utilityToolDrawn() && !gameplayReticleSuppressed(); // Combat aiming always wins.
+    const combatAiming = torchAiming || rangedWeaponDrawn(); // Combat aiming always wins, even if its sight is suppressed.
+    const utilityAiming = !combatAiming && utilityToolDrawn() && !window.FarmworkUI?.isPlanning?.(); // Farm planning retains its own ground-tile selector.
+    const suppressed = (combatAiming || utilityAiming) && gameplayReticleSuppressed(); // Evaluate shared HUD suppression at most once per frame.
+    const visible = combatAiming && !suppressed; // Only combat aim may query hit prediction.
+    const utilityVisible = utilityAiming && !suppressed; // Neutral center cue, not a replacement for farm tile targeting.
     if (utilityVisible !== lastUtilityVisible) {
       image.src = utilityVisible ? UTILITY_RETICLE_URL : RETICLE_URL;
       image.style.opacity = String(utilityVisible ? UTILITY_RETICLE_OPACITY : RETICLE_OPACITY);
@@ -191,7 +198,7 @@
       opacity: lastUtilityVisible ? UTILITY_RETICLE_OPACITY : RETICLE_OPACITY,
       sizePx: [RETICLE_WIDTH_PX, RETICLE_HEIGHT_PX],
       centeredOn: '#canvasWrap',
-      latestChange: 'Non-combat tools and the jug share a hollow center sight; combat prediction stays on weapon and torch-throw sights.',
+      latestChange: 'Hollow utility sight follows equipped tools and jug; empty slots and farm planning hide it; combat prediction remains separate.',
     }),
   };
 
