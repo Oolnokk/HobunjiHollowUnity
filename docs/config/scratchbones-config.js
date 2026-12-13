@@ -1060,9 +1060,9 @@ window.SCRATCHBONES_CONFIG = {
       "shopCatalog": [
         { "id": "appearance::hat::basic_headband",       "label": "Basic Headband",        "price": 35, "category": "hat",      "description": "A simple cloth headband." },
         { "id": "appearance::hat::leather_headband",     "label": "Leather Headband",      "price": 40, "category": "hat",      "description": "A sturdy leather headband.", "material": "leather" },
-        { "id": "appearance::hat::riverlandskasa_low",   "label": "Riverland Kasa (Low)",  "price": 45, "category": "hat",      "description": "Traditional riverland hat, worn low.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::hat::riverlandskasa_tight", "label": "Riverland Kasa (Tight)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, tight fit.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::hat::riverlandskasa_wide",  "label": "Riverland Kasa (Wide)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, wide brim.", "material": "rigid_fiber", "dyeGroup": "cloth" },
+        { "id": "appearance::hat::riverlandskasa_low",   "label": "Riverland Kasa (Low)",  "price": 45, "category": "hat",      "description": "Traditional riverland hat, worn low.", "material": "rigid_fiber", "dyeGroup": "fiber" },
+        { "id": "appearance::hat::riverlandskasa_tight", "label": "Riverland Kasa (Tight)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, tight fit.", "material": "rigid_fiber", "dyeGroup": "fiber" },
+        { "id": "appearance::hat::riverlandskasa_wide",  "label": "Riverland Kasa (Wide)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, wide brim.", "material": "rigid_fiber", "dyeGroup": "fiber" },
         { "id": "appearance::hat::bowlkasa", "label": "Bowl-Kasa", "price": 55, "category": "hat", "description": "A carved wooden bowl-kasa; artwork follows its wearer's species and gender.", "material": "wood" },
         { "id": "pants_basic",      "label": "Basic Pants",       "price": 35, "category": "pants",    "description": "Plain cloth pants that follow the wearer's legs.", "material": "cloth" },
         { "id": "draped_pants", "label": "Draped Pants", "price": 50, "category": "pants", "usesB": true, "description": "Cloth pants with a separately dyed drape.", "material": "cloth" },
@@ -5601,4 +5601,124 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
     const radiusCss = clampToCss(entry?.radiusClamp);
     if (cssVar && radiusCss) rootStyle.setProperty(cssVar, radiusCss);
   }
+})(window);
+
+// Material finishes share the existing dye catalog and collection. One policy
+// serves equipment, crafting, merchant stock, portraits and enemy loot.
+(function configureMaterialDyes(root) {
+  'use strict';
+  const config = root.SCRATCHBONES_CONFIG.game.dyes; // Canonical dye and unlock metadata.
+  const groups = {
+    varnish: { label: 'Varnishes', singular: 'Varnish', starter: 'honey', shades: [
+      ['pale_tan','Pale Tan','#D8BA87'], ['honey','Honey','#BF9050'], ['amber','Amber','#AC7138'],
+      ['warm_brown','Warm Brown','#8B5534'], ['reddish_brown','Reddish Brown','#80432E'],
+      ['dark_brown','Dark Brown','#594032'], ['gray_brown','Gray Brown','#918477'], ['near_black','Near Black','#302724']
+    ] },
+    fiber: { label: 'Fibers', singular: 'Fiber', starter: 'golden', shades: [
+      ['cream','Cream','#E4D8B4'], ['golden','Golden','#CEB16D'], ['khaki','Khaki','#AF9A64'],
+      ['yellow_green','Yellow Green','#8D9B60'], ['ochre','Ochre','#9A8653'], ['olive','Olive','#65764A'],
+      ['ash_gray','Ash Gray','#8A8776'], ['dark_tan','Dark Tan','#665744']
+    ] },
+    leather: { label: 'Leathers', singular: 'Leather', starter: 'tan', shades: [
+      ['pale_beige','Pale Beige','#D6BD99'], ['buff','Buff','#C4A377'], ['tan','Tan','#AC8052'],
+      ['russet','Russet','#985D3D'], ['rich_brown','Rich Brown','#814829'], ['dark_brown','Dark Brown','#533829'],
+      ['gray','Gray','#8C8375'], ['black','Black','#302B27']
+    ] }
+  }; // Natural shades, never named for species.
+  config.materialDropChances = { tree_felled: .18, herb_picked: .08, wild_plant_picked: .08, crop_harvested: .04, creature_killed: .12 }; // Per completed player action.
+  config.materialMysteryPools = Object.entries(groups).map(([group, def]) => ({
+    id: group, group, label: 'Mystery ' + def.singular, hueFamilies: [],
+    description: 'Grants one unowned ' + def.singular.toLowerCase() + ' shade.'
+  })); // Distinct from existing mystery-dye treasure and shop pools.
+  for (const [group, def] of Object.entries(groups)) {
+    config.categories.push({ id: group, label: def.label });
+    for (const [index, [key, name, hex]] of def.shades.entries()) {
+      const id = 'dye:' + group.toUpperCase() + ':' + key;
+      const starter = key === def.starter;
+      config.catalog.push({
+        id, label: name + ' ' + def.singular, group, dyeSlot: group.toUpperCase(), dyeCategory: group,
+        hueFamily: def.label, hueFamilyId: group, color: {}, hex, neutral: false,
+        acquisition: starter ? 'starter' : 'mystery', mysteryPools: starter ? [] : [group], sortOrder: 200 + index
+      });
+      if (starter) config.starterDyeIds.push(id);
+    }
+  }
+  const tintForSlot = { hat: 'HAT', mask: 'MASK', torso: 'TORSO' }; // Material-bearing slots.
+  function cosmeticId(item) {
+    return String(typeof item === 'string' ? item : item?.baseCosmeticId || item?.cosmeticId || item?.id || '').toLowerCase();
+  }
+  function groupFor(item, channel = 'A') {
+    if (!['A','PRIMARY','HAT','MASK','TORSO'].includes(String(channel).toUpperCase())) return 'cloth';
+    const id = cosmeticId(item);
+    if (/^(festivalmask_|hachutu_binding_mask)/.test(id) || /(?:^|::)(?:kenk_)?bowlkasa$/.test(id)) return 'varnish';
+    if (/(?:^|::)(?:kenk_)?riverlandskasa_(?:low|tight|wide)$/.test(id)) return 'fiber';
+    if (/(?:^|::)leather_headband$/.test(id) || /(?:^|::)bandolier1$/.test(id)) return 'leather';
+    return 'cloth';
+  }
+  function palette(group = 'cloth', catalog = config.catalog) { return catalog.filter(dye => (dye.group || 'cloth') === group); }
+  function defaultFor(group) { return palette(group).find(dye => dye.acquisition === 'starter') || null; }
+  function accepts(item, channel, dye) { return !!dye && (dye.group || 'cloth') === groupFor(item, channel); }
+  function hexChannels(hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return null;
+    return [1,3,5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  }
+  function resolve(item, channel, color, seed = '') {
+    const group = groupFor(item, channel); // Legacy shades map to nearest natural finish.
+    const id = typeof color === 'string' ? color : color?.dyeId || color?.id;
+    const old = config.catalog.find(dye => dye.id === id);
+    if (old && accepts(item, channel, old)) return old;
+    if (group === 'cloth' && !old) return null;
+    const options = palette(group);
+    const rgb = hexChannels(color?.hex || old?.hex || (typeof color === 'string' ? color : null));
+    if (rgb) {
+      let nearest = null, distance = Infinity;
+      for (const dye of options) {
+        const candidate = hexChannels(dye.hex);
+        if (!candidate) continue;
+        const score = candidate.reduce((sum, component, i) => sum + (component - rgb[i]) ** 2, 0);
+        if (score < distance) { nearest = dye; distance = score; }
+      }
+      if (nearest) return nearest;
+    }
+    if (seed && options.length) {
+      let hash = 2166136261;
+      for (const letter of String(seed)) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+      return options[(hash >>> 0) % options.length];
+    }
+    return defaultFor(group);
+  }
+  function colorOf(dye) { return dye ? { ...(dye.color || {}), hex: dye.hex, dyeId: dye.id, label: dye.label } : null; }
+  function normalizeItem(item, seed = '') {
+    if (!item || groupFor(item) === 'cloth') return false;
+    const dye = resolve(item, 'A', item.colorA, seed);
+    if (!dye || item.colorA?.dyeId === dye.id) return false;
+    const oldLabel = item.colorA?.label;
+    item.colorA = colorOf(dye);
+    if (item.baseLabel && (!item.label || item.label === item.baseLabel || (oldLabel && item.label.startsWith(oldLabel)))) {
+      item.label = dye.label + (item.colorB?.label ? ' & ' + item.colorB.label : '') + ' ' + item.baseLabel;
+    }
+    return true;
+  }
+  function normalizeRoster(roster) {
+    if (!roster) return roster;
+    let dyes = roster.appliedDyes || {};
+    for (const id of roster.equippedCosmetics || []) {
+      if (groupFor(id) === 'cloth') continue;
+      const slot = roster.cosmeticSlots?.[id] || (/mask/.test(id) ? 'mask' : /bandolier/.test(id) ? 'torso' : 'hat');
+      const key = tintForSlot[slot];
+      if (!key) continue;
+      const color = dyes[key] || roster.appearance?.bodyColors?.[key];
+      const seed = (roster.id || roster.appearance?.randomSeed || roster.name || '') + ':' + id;
+      const dye = resolve(id, 'A', color, seed);
+      if (dye && dyes[key] !== dye.id) {
+        if (dyes === roster.appliedDyes) dyes = { ...dyes };
+        dyes[key] = dye.id;
+      }
+    }
+    return dyes === roster.appliedDyes || !Object.keys(dyes).length ? roster : { ...roster, appliedDyes: dyes };
+  }
+  root.ClothingDyeGroups = Object.freeze({ groupFor, palette, defaultFor, accepts, resolve, colorOf, normalizeItem, normalizeRoster,
+    labelFor: group => groups[group]?.label || 'Dyes',
+    starterIds: () => config.starterDyeIds.filter(id => !id.startsWith('dye:CLOTH:'))
+  });
 })(window);

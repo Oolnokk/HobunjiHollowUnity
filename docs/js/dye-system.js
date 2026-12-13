@@ -19,6 +19,8 @@
   // gearInventory.dyeCollection directly.
   let deps = null; // Used for the live character gear inventory and gear-save path.
   let itemDeps = null; // Used by mystery-dye item registration, held-item actions, inventory refreshes, and world saves.
+  let lastMaterialReward = null; // Most recent reward for mobile diagnostics.
+  let unsubscribeMaterialRewards = null; // One event subscription per initialized world.
   let lastDyeItemEvent = null; // Used by mobile-friendly debug inspection without requiring a browser console.
 
   const MYSTERY_DYE_POOL_ICONS = {
@@ -28,10 +30,13 @@
   function init(injectedDeps) {
     deps = injectedDeps;
     captureItemDeps(injectedDeps);
+    unsubscribeMaterialRewards?.();
+    unsubscribeMaterialRewards = window.HobunjiActivityEvents?.on?.(awardMaterialReward) || null;
   }
 
-  function getCatalog() {
-    return window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || [];
+  function getCatalog(group = null) {
+    const catalog = window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []; // Full catalog unless a caller asks for one family.
+    return group ? catalog.filter(dye => (dye.group || 'cloth') === group) : catalog;
   }
   function getById(dyeId) {
     return getCatalog().find(d => d.id === dyeId) || null;
@@ -49,6 +54,9 @@
     if (!Array.isArray(gearInventory.dyeCollection)) {
       gearInventory.dyeCollection = [...(window.SCRATCHBONES_CONFIG?.game?.dyes?.starterDyeIds || [])];
     }
+    for (const id of window.ClothingDyeGroups?.starterIds?.() || []) {
+      if (!gearInventory.dyeCollection.includes(id)) gearInventory.dyeCollection.push(id);
+    }
   }
   function owns(dyeId) {
     const gearInventory = deps?.getGearInventory?.(); // Used to test ownership against the currently loaded character rather than a stale captured object.
@@ -62,10 +70,10 @@
     deps?.saveGearInventory?.();
     return true;
   }
-  function ownedByHue(articleDyeIds = []) {
+  function ownedByHue(articleDyeIds = [], materialGroup = 'cloth') {
     const localDyeIds = new Set(Array.isArray(articleDyeIds) ? articleDyeIds : []); // Used only to add this article's learned shades to the redye picker.
     const groups = new Map();
-    for (const dye of getCatalog()) {
+    for (const dye of getCatalog(materialGroup)) {
       if (!owns(dye.id) && !localDyeIds.has(dye.id)) continue;
       const groupKey = dye.neutral ? 'neutral' : dye.hueFamilyId;
       const groupLabel = dye.neutral ? 'Neutral' : dye.hueFamily;
@@ -77,7 +85,27 @@
   }
 
   function mysteryPools() {
-    return window.SCRATCHBONES_CONFIG?.game?.dyes?.mysteryPools || [];
+    const config = window.SCRATCHBONES_CONFIG?.game?.dyes; // Keep acquisition pools separate from ordinary shop/treasure selection.
+    return [...(config?.mysteryPools || []), ...(config?.materialMysteryPools || [])];
+  }
+  function awardMaterialReward(event) {
+    const group = { tree_felled: 'varnish', herb_picked: 'fiber', wild_plant_picked: 'fiber', crop_harvested: 'fiber', creature_killed: 'leather' }[event?.type]; // Successful player activities only.
+    if (!group || (group === 'leather' && (!event.creatureKey || event.isBandit || event.isBarbarian || event.isAnimal === false))) return false;
+    const chance = Number(window.SCRATCHBONES_CONFIG?.game?.dyes?.materialDropChances?.[event.type]);
+    const pool = mysteryPools().find(entry => entry.group === group);
+    const key = mysteryItemKeyForPool(pool);
+    const inventory = itemDeps?.inventory;
+    if (!(chance > 0) || !pool || !key || !inventory || !itemDeps?.ITEM_DEFS?.[key]) return false;
+    const held = Math.max(0, Number(inventory[key]) || 0);
+    const cap = Number(window.InventoryStacks?.MAX_TOTAL) || 999;
+    if (held >= cap || (itemDeps?.random || Math.random)() >= Math.min(1, chance)) return false;
+    inventory[key] = held + 1;
+    itemDeps.clampInventoryStack?.(key);
+    lastMaterialReward = { group, itemKey: key, source: event.type, at: Date.now() };
+    itemDeps.refreshItemScroll?.();
+    itemDeps.showToast?.('Found a ' + pool.label + '!', true);
+    // Source actions own persistence; never save mid-harvest.
+    return true;
   }
   function mysteryItemKeyForPool(pool) {
     const id = String(pool?.id || ''); // Used to reproduce the legacy mystery-dye inventory key format expected by treasure and existing saves.
@@ -140,8 +168,8 @@
     if (!pool || !(Number(itemDeps?.inventory?.[key]) > 0)) {
       return { ok: false, message: 'No mystery dye to use.' };
     }
-    const candidates = getCatalog().filter(dye => !dye.neutral
-      && (pool.hueFamilies || []).includes(dye.hueFamily)
+    const candidates = getCatalog(pool.group || 'cloth').filter(dye => !dye.neutral
+      && (pool.group ? dye.acquisition !== 'starter' : (pool.hueFamilies || []).includes(dye.hueFamily))
       && !owns(dye.id)); // Used to ensure the item always grants a genuinely new global shade.
     if (!candidates.length) {
       return { ok: false, message: `You already own every dye ${pool.label || 'this mystery dye'} can grant.` };
@@ -226,6 +254,7 @@
     mysteryItemKeyForPool,
     mysteryItemKeyByPool,
     registerMysteryDyeItems,
+    awardMaterialReward,
     useMysteryDye,
     getDebug() {
       const held = heldMysteryDye(); // Used to make the live mobile-selected dye state inspectable without devtools.
@@ -234,6 +263,7 @@
         heldItemKey: held?.key || null,
         heldPoolId: held?.pool?.id || null,
         lastDyeItemEvent: lastDyeItemEvent ? { ...lastDyeItemEvent } : null,
+        lastMaterialReward: lastMaterialReward ? { ...lastMaterialReward } : null,
         itemKeyByPool: mysteryItemKeyByPool(),
       };
     },

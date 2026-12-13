@@ -333,7 +333,7 @@
   <script src="debug.js?v=20261212merge2693v1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
-  <script src="config/scratchbones-config.js?v=20261211tothalCadence2"></script>
+  <script src="config/scratchbones-config.js?v=20261213materialColors1"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261211hd4123d6"></script>
   <script src="js/gpu-color-fill.js?v=20261211gpu1"></script>
@@ -611,7 +611,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls window.DyeSystem.init(...) during
        its own setup. -->
-  <script src="js/dye-system.js?v=20260807a"></script>
+  <script src="js/dye-system.js?v=20261213materialColors1"></script>
   <!-- Uumkao'ii dew piles + livestock-to-vat assignment (window.DewVats) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
