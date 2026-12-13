@@ -231,7 +231,8 @@
   }
 
   function stepItemCategoryButtons(frame) {
-    if (state.kind !== 'item' || sharedArch()?.currentMode?.() !== 'item') return false;
+    const mode = sharedArch()?.currentMode?.(); // Both portions of the combined tool/item selector share the original opener.
+    if (!((state.kind === 'tool' && (mode === 'tool' || mode === 'item')) || (state.kind === 'item' && mode === 'item'))) return false;
     const previousPressed = state.openerCode !== 'Button0' && frame.pressed?.has?.('Button0'); // A jumps to the preceding owned category while Item Select remains held.
     const nextPressed = state.openerCode !== 'Button3' && frame.pressed?.has?.('Button3'); // Y jumps to the following owned category without swapping weapons.
     if (Boolean(previousPressed) === Boolean(nextPressed)) return false; // Ignore simultaneous A+Y and ordinary frames.
