@@ -198,7 +198,7 @@
       return true;
     };
     combat.loadout.isTechniqueUnlocked = isUnlocked;
-    combat.loadout.getUnlockedTechniqueIds = () => [...unlocked].sort();
+    combat.loadout.getUnlockedTechniqueIds = () => [...unlocked].filter(id=>!id.startsWith('battleTactic:')).sort();
     combat.loadout.__techniqueScrollsPatched = true;
   }
 
@@ -494,7 +494,7 @@
     SCROLLS, SOURCE_WEIGHTS, UNLOCK_WEIGHTS, isUnlocked, hasUnlearnedTechniqueForTier, unlockAbility, rollScrollTier, rollTechniqueUnlock, grantScroll, consumeScroll, consumeTechniqueScroll: consumeScroll,
     manualKeyForAbility, manualForAbility, allManuals, ensureManualItemDef, rollManualKey, consumeManual,
     isBattleTacticUnlocked,consumeBattleTacticItem,
-    getUnlockedTechniqueIds: () => [...unlocked].sort(),
+    getUnlockedTechniqueIds: () => [...unlocked].filter(id=>!id.startsWith('battleTactic:')).sort(),
     getDebug() {
       const all = allTechniques(); // Used to expose learned/locked state and scroll inventory through existing mobile debug inspection.
       return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: allManuals().map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };

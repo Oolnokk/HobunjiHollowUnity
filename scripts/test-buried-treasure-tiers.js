@@ -35,7 +35,7 @@ class Mesh { constructor(geometry, material) { this.geometry = geometry; this.ma
 class Material { constructor({ color }) { this.color = color; } }
 class TextureLoader { load(path) { return { path }; } }
 
-function harness(roll, legacyPlacement = null, disableMetals = false, twoChests = false, invalidFirst = false) {
+function harness(roll, legacyPlacement = null, disableMetals = false, twoChests = false, invalidFirst = false, tactics = false) {
   const mapId = 'buried_tier_test'; // Shared active zone ID used by scatter, lock targeting, and chest removal.
   const TILE = { GRASS: 'grass', TRENCH: 'trench', PATH:'path' }; // Distinguishes a buried chest from one ready to open.
   const tile = { type: invalidFirst ? TILE.PATH : TILE.GRASS, elevTier: 0 }; // First legal treasure tile, where the original chest is opened.
@@ -83,6 +83,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
       },
     },
   };
+  if(tactics){context.window.BattleTactics={UNLOCK_ITEMS:{quickThrow:{key:'battleTacticQuickThrowScroll'}}};itemDefs.battleTacticQuickThrowScroll={label:'Technique: Quick-throw'};}
   context.window.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
   context.window.TownMine = { getTownValue: () => townValue };
   vm.runInNewContext(progressionSource, { window: context.window });
@@ -253,3 +254,12 @@ const parts = progressed.api.grantTreasureBundle(lateBundle, 'gulletFish');
 assert(parts.length > 0 && progressed.claimed.some(([,source]) => source === 'gulletFish'));
 assert.equal(progressed.inventory.harlyaoBound_longsword_static1, 1, 'Gullet can grant the exact ancient chest relic');
 console.log('PASS buried treasure tiers: rarity bounds, specialty loot, zone re-entry persistence, weekly refresh, legacy saves.');
+
+const tacticTreasure=harness(.5,null,false,false,false,true);
+assert.equal(tacticTreasure.placement.loot.battleTacticKey,'battleTacticQuickThrowScroll','buried placement saves its exact scroll');
+const tacticGullet=tacticTreasure.api.rollTreasureBundle(1);
+assert.equal(tacticGullet.battleTacticKey,'battleTacticQuickThrowScroll');
+tacticTreasure.api.grantTreasureBundle(tacticGullet,'gulletFish');
+assert.equal(tacticTreasure.inventory.battleTacticQuickThrowScroll,1);
+assert.equal(tacticTreasure.api.rollTreasureLootAsItems().battleTacticQuickThrowScroll,undefined,'corpse/generic flat loot cannot award the unique scroll');
+tacticTreasure.setLootRandom(.99);assert.equal(tacticTreasure.api.rollTreasureBundle(1).battleTacticKey,undefined);
