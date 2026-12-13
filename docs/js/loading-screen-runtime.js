@@ -39,7 +39,7 @@
     { title: 'Attack Controls', text: 'Tap 1 follows your weapon\'s Combo, while Tap 2 is a selectable Quick Attack.' },
     { title: 'Attack Controls', text: 'Hold 1 accepts Offensive Holds; Hold 2 accepts Defensive or Offensive Holds.' },
     { title: 'Attack Loadouts', text: 'Quick Attack and Held Attack choices are remembered separately for each weapon.' },
-    { title: 'Ranged Mastery', text: 'Ranged weapon Mastery alternates between Basic Ammo choices and Special Ammo slots.' },
+    { title: 'Ranged Mastery', text: 'Ranged weapons have separate Attack and Headshot mastery choices, with Special Ammo slots at ranks two and four.' },
     { title: 'Alchemy', text: 'Every alchemy reagent carries one Humour, one Drive, and one Elemental Magnetism.' },
   ]); // Used only before the Compendium DOM is available; each fallback carries the same feature context as its condensed guidance.
 
