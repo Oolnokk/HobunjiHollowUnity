@@ -1142,6 +1142,8 @@
     if (banubuClouds?.length && window.Combat?.deps?.getCurrentArea?.() === 'map_i_den_banubu') {
       lines.push(`Banubu clouds: ${banubuClouds.map(cloud => `${cloud.name} floorY=${cloud.floorY.toFixed(3)} cloudY=${cloud.y.toFixed(3)}`).join(' | ')}`);
     }
+    const tacticDebug=window.BattleTactics?.debugSnapshot?.(); // Mobile-safe tactic state and last collision outcome.
+    if(tacticDebug)lines.push('Battle tactic: '+JSON.stringify(tacticDebug));
     const knockbackImpactDebug = window.KnockbackCollisionImpact?.debugSnapshot?.(); // Latest forced-movement collision so mobile testing can verify collider type, scaling, and lethal suppression without a console.
     const creditedKnockback = window.KnockbackCollisionImpact?.debugCreditSnapshot?.(); // Last local shove/impact, independent of unrelated world combat.
     if (creditedKnockback) {
@@ -1275,6 +1277,9 @@
       const attackOrbit = window.HobunjiAttackArmReachDebug?.snapshot?.(); // Current authored tool orbit, including the experimental melee setting.
       if (attackOrbit) lines.push('Attack pose orbit: ' + JSON.stringify(attackOrbit));
     } catch (error) { lines.push('Attack pose orbit: unavailable (' + String(error?.message || error) + ')'); }
+    const comboPursuit = window.Combat?.comboData?.lastPursuit; // Explicit capture only; no extra combat-frame work.
+    const comboImpact = window.Combat?.comboData?.lastManeuver;
+    if (comboPursuit || comboImpact) lines.push(`Combo pursuit: ${JSON.stringify({lastCompleted:comboPursuit || null,lastImpact:comboImpact || null})}`);
     const lungeSweepDebug = window.HobunjiCombatCameraAlignment?.debugSnapshot?.(); // Capture on request, not in the combat hot path.
     if (lungeSweepDebug) lines.push('Melee lunge sweep: ' + JSON.stringify({ version: lungeSweepDebug.version, earlyStops: lungeSweepDebug.lungeEarlyStopCount, latestWork: lungeSweepDebug.lastLungeSweepWork, lastStop: lungeSweepDebug.lastLungeSweep, lastLunge: lungeSweepDebug.lastLunge, error: lungeSweepDebug.lastError }));
     const projectilePool = window.__rangedDebug?.projectilePool; // Inspect resource reuse without devtools.

@@ -85,7 +85,7 @@ function testSpecialFinishers() {
   const bleedoutRequests = []; // Captures finisher instant-effect strength for comparison with the Quick Attack baseline.
   const debuffRequests = []; // Captures timed-debuff power, including ordinary stackable debuff severity.
   const lungeStops = []; // Checks that special reach cannot stop movement on an unqualified bystander.
-  const target = id => ({ id, def: { label: id }, x: 10, y: 0, health: 500, areaId: 'test' });
+  const target = id => ({ id, def: { label: id }, x: 10, y: 0, health: 500, bleeding: 20, areaId: 'test' }); // Existing bleeding is independently consumed, never fabricated by the finisher.
   const a = target('a'), b = target('b'), player = { x: 0, y: 0, angle: 0 };
   let weapon = 'hatchet'; // Weapon ownership can change between combo taps.
   const abilities = {};
@@ -97,7 +97,8 @@ function testSpecialFinishers() {
   runtime.__hobunjiPlayerProfile = profile;
   runtime.AttackPoseTemplates = { poseFor: () => null };
   runtime.ResourceSystem = { spendStamina() {}, getExhaustionSpeed: () => 1, getProneAttackMultiplier: () => 1,
-    bleedOut(_target, amount) { bleedoutRequests.push(amount); return { consumed: 0 }; },
+    getAffliction(target, id) { return id === 'bleedingHealth' ? target.bleeding : 0; },
+    bleedOut(target, amount) { const consumed = Math.min(target.bleeding, amount); target.bleeding -= consumed; bleedoutRequests.push(amount); return { consumed }; },
     applyTimedDebuff(_target, id, durationS, options) { debuffRequests.push({ id, durationS, power: options.power, stacks: options.stacks }); return { durationS }; } };
   runtime.AudioSystem = { playComboFinisherBonusSfx() { sfx++; } };
   runtime.EnchantmentSystem = { getMasteryPowerMultiplier: () => 1 };
@@ -142,7 +143,7 @@ function testSpecialFinishers() {
     action.onStrike();
     action.onComplete();
   };
-  const reset = () => { damage = []; a.health = 500; b.health = 500; };
+  const reset = () => { damage = []; a.health = 500; b.health = 500; a.bleeding = 20; b.bleeding = 20; };
   tap('swingCombo', [a], 1000);
   tap('swingCombo', [a], 1000.5);
   tap('swingCombo', [a,b], 1001);
@@ -151,6 +152,8 @@ function testSpecialFinishers() {
   assert.equal(bleedoutRequests[0], 6, 'qualified finisher Bleedout is half the equivalent Quick Attack amount (6 × 2 × half)');
   assert.ok(!('bleedingHealth' in damage[3].afflictions), 'special afflictions do not leak to other targets');
   assert.equal(sfx, 1, 'one special impact produces one distinct confirmation sound');
+  assert.equal(a.bleeding, 14, 'qualified hit consumes exactly its half-strength pre-existing bleeding budget');
+  assert.equal(b.bleeding, 20, 'unqualified bystander keeps all of its existing bleeding');
   const reachOptionIndex = tree[2].findIndex(o => o.stat?.rangeMul === 0.12); // Uses the original Extended Reach effect from the scroll catalog.
   assert.ok(reachOptionIndex >= 2, 'special reach upgrade must be a learned scroll option');
   const reachScroll = progression.itemKey('sharp', 3, tree[2][reachOptionIndex].effectId, 'scroll');
@@ -205,6 +208,12 @@ function testSpecialFinishers() {
   assert.equal(damage.at(-1).special, true, 'the thrusting combo also has a condition-qualified special finisher');
   assert.equal(runtime.Combat.comboData.lastSpecialFinisher.comboId, 'pokeCombo');
   assert.equal(runtime.Combat.comboData.lastSpecialFinisher.specialProcs, 1, 'the in-game mobile diagnostic exposes the earned proc');
+  // A finisher must never consume more bleeding than existed before its admitted hit.
+  reset(); a.bleeding = 2; b.bleeding = 0;
+  const cappedStart = bleedoutRequests.length;
+  tap('swingCombo', [a,b], 1040); tap('swingCombo', [a,b], 1040.5); tap('swingCombo', [a,b], 1041);
+  assert.deepEqual(bleedoutRequests.slice(cappedStart), [2], 'low bleeding is capped, zero bleeding never produces a phantom request');
+  assert.equal(a.bleeding, 0); assert.equal(b.bleeding, 0);
   // A previously purchased blunt Knockdown finisher remains a paid rank,
   // but cannot appear in previews or produce a timed debuff on a real hit.
   weapon = 'warhammer';

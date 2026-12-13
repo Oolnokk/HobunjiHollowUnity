@@ -235,7 +235,7 @@ const wheelScope={
   heldOverflowSelection:null,
   window:{_desktopSelectionArc:{heldSelectionKind:()=>null,isOpen:()=>false},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
   menuOpen:false,farmEditMode:false,isDesktop:true,
-  potionAction3Press:{down:false},desktopHoldKeys:{q:{down:false},e:{down:false},c:{down:false}},
+  potionAction3Press:{down:false},heldRangedCombatInput:null,toolSelectPress:{down:false},desktopHoldKeys:{q:{down:false},e:{down:false},c:{down:false}},
   cutscenePreviewActive:false,dialogueZoomActive:()=>false,mobileAutoTargetEnabled:()=>true,
   cycleAutoTarget:direction=>wheelCycles.push(direction),cameraModeConfig:()=>({}),activeCameraMode:'default',
   desktopControlsConfig:()=>({wheelZoomStep:0.05}),setCameraZoomScale:()=>{wheelZoomCalls++;},s_zoomScale:1,

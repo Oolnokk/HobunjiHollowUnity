@@ -12,7 +12,7 @@
   // loadInputBindings() to bootstrap `inputBindings`), then again right
   // after with the getInputBindings getter added once that const exists.
   let deps = null;
-  const AUTOMATIC_SELECTION_ACTION_IDS = new Set(['toolSelect', 'itemSelect', 'utilityMenu', 'socialWheel']); // Used to keep held wheel/arch openers out of ordinary gameplay dispatch and reserve their sticks for selector navigation.
+  const AUTOMATIC_SELECTION_ACTION_IDS = new Set(['toolSelect', 'utilityMenu', 'socialWheel']); // Used to keep held wheel/arch openers out of ordinary gameplay dispatch and reserve their sticks for selector navigation.
   const CANONICAL_CONTROLLER_DEFAULTS = Object.freeze({
     interact: 'Button0',
     dodge: 'Button1',
@@ -30,7 +30,8 @@
     perceptionMode: 'Button14', // D-pad left: free in gameplay context (menu uiLeft / music scale-prev share it in their own contexts).
     weaponSwitch: 'Button3', // Y / Triangle swaps melee and ranged when no Interact B is offered.
     utilityMenu: 'Button12',
-    toolSelect: 'Button5',
+    toolSelect: 'Button4',
+    combatInput: 'Button5',
     itemPrev: null,
     itemNext: null,
     toolPrev: null,
@@ -62,10 +63,8 @@
     musicScalePrev: 'Button14',
     musicScaleNext: 'Button15',
     socialWheel: 'Button15',
-    itemSelect: 'Button4',
   }); // Canonical controller reset/fresh-player layout; kept in one map so legacy authored values cannot drift away from the shipped controller experience.
   const REQUIRED_CONTROLLER_ACTIONS = Object.freeze([
-    { id: 'itemSelect', label: 'Item Select', desktop: null, controller: CANONICAL_CONTROLLER_DEFAULTS.itemSelect, devices: ['controller'], context: 'selection' },
     { id: 'socialWheel', label: 'Social Actions', desktop: 'Shift+KeyQ', controller: CANONICAL_CONTROLLER_DEFAULTS.socialWheel, context: 'selection' },
     { id: 'toggleMount', label: 'Call/Dismiss Mount', desktop: 'KeyV', controller: CANONICAL_CONTROLLER_DEFAULTS.toggleMount },
     { id: 'lockOn', label: 'Lock On (target nearest enemy)', desktop: 'Mouse1', controller: CANONICAL_CONTROLLER_DEFAULTS.lockOn },
@@ -93,7 +92,7 @@
   ]); // Controller-only schema is owned here so global gameplay config and unrelated camera work never need to author or migrate these rows.
 
   function removeLegacyControllerModeShift(modeShifts) {
-    return (Array.isArray(modeShifts) ? modeShifts : []).filter(shift => shift?.id !== 'controller-left-bumper');
+    return (Array.isArray(modeShifts) ? modeShifts : []).filter(shift => shift?.id !== 'controller-left-bumper' && !(shift?.id==='desktop-q' && shift.bindings?.WheelUp==='itemPrev' && shift.bindings?.WheelDown==='itemNext') && !(shift?.id==='desktop-e' && shift.bindings?.WheelUp==='toolPrev' && shift.bindings?.WheelDown==='toolNext'));
   }
 
   function cloneModeShift(shift) {
@@ -156,8 +155,22 @@
           Object.entries(saved.controller).some(([action, code]) => code === controller.musicModeToggle && actionContext(action) === 'music')) {
         controller.musicModeToggle = null;
       }
+      const desktop = { ...INPUT_DEFAULTS.desktop, ...(saved?.desktop || {}) }; // Migrate the retired item selector without clobbering custom bindings.
+      if (INPUT_DEFAULTS.storageKey === 'scratchbones.inputBindings.v1') {
+        if (!Object.hasOwn(saved?.controller || {}, 'combatInput')) {
+          if (saved?.controller?.toolSelect === 'Button5' && (saved.controller.itemSelect == null || saved.controller.itemSelect === 'Button4')) controller.toolSelect = 'Button4';
+          if (controller.toolSelect === 'Button5' || Object.entries(controller).some(([id,code])=>id!=='combatInput' && id!=='itemSelect' && code==='Button5' && ['gameplay','selection'].includes(actionContext(id)))) controller.combatInput = null;
+        }
+        delete controller.itemSelect;
+        if (!Object.hasOwn(saved?.desktop || {}, 'combatInput')) {
+          if (saved?.desktop?.toolSelect === 'KeyT') desktop.toolSelect = 'KeyE';
+          if (desktop.interact === 'KeyE' && desktop.toolSelect === 'KeyE') desktop.interact = null;
+          if (Object.entries(desktop).some(([id,code])=>id!=='combatInput' && id!=='itemSelect' && code==='KeyQ' && ['gameplay','selection'].includes(actionContext(id)))) desktop.combatInput = null;
+        }
+        delete desktop.itemSelect;
+      }
       return {
-        desktop: { ...INPUT_DEFAULTS.desktop, ...(saved?.desktop || {}) },
+        desktop,
         controller,
         modeShifts: removeLegacyControllerModeShift(Array.isArray(saved?.modeShifts) ? saved.modeShifts : INPUT_DEFAULTS.modeShifts),
       };
@@ -179,11 +192,7 @@
     return true;
   }
 
-  // Held outside the rebindable-action set entirely (see game.js's
-  // desktopHoldKeys) — binding anything else here would look successful in
-  // Settings but silently never fire, since KeyQ never reaches the generic
-  // dispatch on desktop.
-  const RESERVED_DESKTOP_CODES = { KeyQ: 'the held Item Wheel' };
+  const RESERVED_DESKTOP_CODES = {}; // Q is now a normal rebindable combat action.
 
   function actionDefinition(actionId) {
     return deps?.INPUT_DEFAULTS?.actions?.find(action => action.id === actionId)

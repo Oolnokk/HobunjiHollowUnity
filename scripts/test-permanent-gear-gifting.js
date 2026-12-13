@@ -44,7 +44,7 @@ assert.equal(window.NpcGifting.isItemGiftable(held), true, 'another copy of the 
 const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Executes the production manual-hold accessors without booting WebGL.
 const holdSource = gameSource.slice(gameSource.indexOf('      let manualHeldItem = null;'), gameSource.indexOf('      function clampInventoryStack(')); // Bounded production block containing hold state/accessors.
 const toasts = []; // Player-facing refusals from the production hold accessor.
-const context = { window, heldMode: 'item', packClothing: pack, inventory: {}, ITEM_DEFS: {}, refreshActionBar() {}, showToast: message => { toasts.push(message); }, getActiveInventoryItem: () => null }; // The real resolver also requires the drawn item mode, not merely a wheel selection.
+const context = { window, equipmentSelectionEpoch: 0, heldMode: 'item', packClothing: pack, inventory: {}, ITEM_DEFS: {}, refreshActionBar() {}, showToast: message => { toasts.push(message); }, getActiveInventoryItem: () => null }; // The real resolver also requires the drawn item mode, not merely a wheel selection.
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('docs/js/held-gift-policy.js', 'utf8'), context);
 vm.runInContext(holdSource, context);

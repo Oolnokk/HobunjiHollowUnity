@@ -30,6 +30,7 @@
   }
 
   const activeStaged = new Set();
+  let currentStagedStrike = null; // Synchronous strike identity for tactic hit attribution; restored across nested impacts.
   // The game frame publishes a bounded local-attack delta. Ordinary movement,
   // enemy stages, projectile flight and the world retain their simulation dt.
   const MAX_PLAYER_ATTACK_FRAME_S = 0.25; // Bound catch-up after a stalled/backgrounded frame.
@@ -344,7 +345,7 @@
   function explicitProbeDirection(attacker, opts, out) {
     const raw = opts.direction;
     let x, y, z;
-    if ([raw?.x, raw?.y, raw?.z].every(Number.isFinite) && raw.x * raw.x + raw.y * raw.y + raw.z * raw.z > 1e-8) {
+    if (Number.isFinite(raw?.x) && Number.isFinite(raw?.y) && Number.isFinite(raw?.z) && raw.x * raw.x + raw.y * raw.y + raw.z * raw.z > 1e-8) {
       x = raw.x; y = raw.y; z = raw.z;
     } else if (opts.yaw != null || opts.pitch != null) {
       const yaw = Number(opts.yaw ?? attacker?.facing ?? attacker?.angle ?? 0) || 0;
@@ -485,13 +486,14 @@
 
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
-  function meleeHit(attacker, target, opts = {}) {
+  function meleeHit(attacker, target, opts = {}, prepared = null) {
+    if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
-    const solution = (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
+    const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.
-    if (opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
-    const collider = meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
+    if (!prepared && opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
+    const collider = prepared?.collider || meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
     const targetBox = opts.targetBox || combatActorHitbox(target)?.box; // Furniture uses the same exact test as a portrait.
     const rangePx = Math.max(0, Number(opts.rangePx) || 0);
@@ -608,6 +610,66 @@
       bestVerticalOffsetWorld,
     };
     return hit;
+  }
+
+  // One physical strike has one origin/aim/volume, but every target retains its own current Box3 and duel/cover checks.
+  // Only the first candidate and first connected hit update Pixel Probe. Subsequent misses use the existing allocation-free path.
+  let movementProbeScratch = null; // Reuse synchronous movement-query geometry, never retained by a strike.
+  let movementProbeInUse = false; // Nested collision callbacks fall back to an owned probe.
+  function anyMeleeTarget(attacker, opts, candidates, eligible) {
+    if (movementProbeInUse || opts.debug !== false) {
+      let probe = null;
+      for (const target of candidates) if (eligible(target)) {
+        probe ||= createMeleeStrikeProbe(attacker, opts);
+        if (probe(target)) return target;
+      }
+      return null;
+    }
+    movementProbeInUse = true;
+    try {
+      let prepared = null; // Do not build a collider when the entire collection is dead or in another area.
+      for (const target of candidates) {
+        if (!eligible(target)) continue;
+        if (!prepared) {
+          if (!movementProbeScratch) movementProbeScratch = { collider: { origin: new THREE.Vector3(), direction: new THREE.Vector3() }, solution: {} };
+          const scratch = movementProbeScratch;
+          const solution = meleeProbeSolution(attacker, opts);
+          if (solution) {
+            scratch.solution.yaw = solution.yaw;
+            scratch.solution.pitch = solution.pitch;
+            meleeColliderVolume(attacker, opts, solution, scratch.collider);
+            prepared = scratch;
+          } else {
+            const owned = meleeSolutionForOptions(attacker, opts);
+            prepared = { solution: owned, collider: meleeColliderVolume(attacker, opts, owned) };
+          }
+        }
+        if (meleeHit(attacker, target, opts, prepared)) return target;
+      }
+      return null;
+    } finally { movementProbeInUse = false; }
+  }
+
+  function createMeleeStrikeProbe(attacker, opts) {
+    const solution = meleeSolutionForOptions(attacker, opts); // Owned snapshot, not the shared mutable lunge scratch.
+    const prepared = { solution, collider: meleeColliderVolume(attacker, opts, solution) };
+    const fast = { ...opts, debug: false };
+    let sampled = false, recordedHit = false;
+    return target => {
+      if (opts.debug === false) return meleeHit(attacker, target, fast, prepared);
+      if (!sampled) {
+        sampled = true;
+        recordedHit = meleeHit(attacker, target, opts, prepared);
+        return recordedHit;
+      }
+      const hit = meleeHit(attacker, target, fast, prepared);
+      if (hit && !recordedHit) {
+        recordedHit = true;
+        // A useful actual hit replaces the first miss's diagnostic; the fast result remains authoritative.
+        meleeHit(attacker, target, opts, prepared);
+      }
+      return hit;
+    };
   }
 
   // Horizontal travel falls with aim angle, but the falloff is authored per
@@ -900,10 +962,12 @@
       activeStaged.delete(action);
       if (action.timingDebug) { action.timingDebug.cancelled = true; action.timingDebug.completedAtMs = performance.now(); }
       if (action.onCancel) action.onCancel(action);
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Cancelled windups cannot leave a vault dive pending.
     };
     activeStaged.add(action);
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
+    if(action.playerAttackTiming)window.BattleTactics?.attackStarted?.(deps?.player,action,deps?.getPlayerMeleeAimPitch?.());
     // Opt-in hitch history preserves attacks that complete before the next browser frame.
     if (window.GameplayHitchRecorder?.isEnabled?.()) {
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (playerOwned ? deps?.player : null), 'start');
@@ -958,15 +1022,20 @@
     }
     const profiler = window.PerfProfiler; // Existing opt-in mobile profiler; no timing work while disabled.
     const timing = (profiler?.isTimingActive?.() ?? profiler?.isEnabled?.()) ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null; // Include the opt-in hitch recorder and Pixel Probe, not only the overlay.
+    const previousStrike=currentStagedStrike;
+    currentStagedStrike=action;
     try {
       if (!action.data?.silentSfx) deps?.playWeaponSlashSfx?.(action.data?.sfxPitch, action.data?.comboStep, action.data?.attacker || deps?.player); // NPC swings inherit their attacker's 3D audio origin.
       if (action.onStrike) {
         const actor = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Actual owner of the committed melee strike.
         const track = (action.data?.meleeThreat || (action.data?.isBandit && !action.data?.flasker && !action.data?.lichCast && !action.data?.deferredAttackOutcome)) && window.ResourceSystem?.resolveTrackedStrike; // A launch or summon is not an already-resolved melee strike.
-        if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
+        const outcome = action.data?.attackOutcome; // Multi-impact owners publish a single outcome when their whole commitment finishes.
+        if (outcome && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(outcome, () => action.onStrike(action));
+        else if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
         else action.onStrike(action);
       }
     } finally {
+      currentStagedStrike=previousStrike;
       if (timing) {
         const elapsedMs = profiler.end(timing); // Existing opt-in profiler owns the actual timing; no extra clock reads.
         const bucket = action.data?.isBandit ? strikeCpuStats.enemy : strikeCpuStats.player;
@@ -976,6 +1045,7 @@
       }
       // Finish after every target and hit callback. The real prone transition
       // cancels staged actions, so doing it before impact would eat the bonus.
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Resolve once after the complete strike, not once per victim.
       if (action.attackContext?.causedAttackerProne) window.EnchantmentSystem?.finishLivingGustImpact?.(action.attackContext);
     }
   }
@@ -1097,6 +1167,7 @@
     currentPlayerMeleeThreat,
     cancelAllStaged,
     hasPlayerStagedAction, // Non-mutating eligibility check for low-priority bandaging.
+    currentStagedStrike:()=>currentStagedStrike, // Only the synchronous committed strike can claim a Vault hit.
     cancelStagedForAttacker,
     meleeAimSolution,
     targetInsideAttackCone,
@@ -1112,6 +1183,8 @@
     meleeColliderWireframe,
     debugMeleeColliders,
     meleeHit,
+    createMeleeStrikeProbe,
+    anyMeleeTarget,
     meleeLungeProfile,
     setWindupProgressTransform,
     windupPoseProgress,
@@ -1261,9 +1334,9 @@
     desc: "Pink Health buffer: direct damage converts this band into Bleeding Health before real Health is lost."
   };
 
-  RS.addAffliction = function drunkenAwareAddAffliction(entity, id, amount) {
+  RS.addAffliction = function drunkenAwareAddAffliction(entity, id, amount, options) {
     if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) return addDrunk(entity, id, amount);
-    return original.addAffliction(entity, id, amount);
+    return original.addAffliction(entity, id, amount, options);
   };
 
   RS.removeAffliction = function drunkenAwareRemoveAffliction(entity, id, amount) {
@@ -1358,14 +1431,17 @@
     window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Match the ordinary ResourceSystem transaction's credit.
     RS.settleSoulweight(entity, lost, transaction);
 
+    if (opts.rangedHeadshotMastery) RS.applyRangedHeadshotMastery?.(entity, opts, 'before');
     RS.applyAttackAfflictions?.(entity, opts); // The live alcohol adapter uses the same attack-power, alias and attacker-specific perk calculation as ordinary damage.
     if (opts.fixedAfflictionBuildup) {
       for (const [id, value] of Object.entries(opts.fixedAfflictionBuildup)) {
         if (RS.AFFLICTIONS[id] && Number.isFinite(value) && value > 0) RS.addAttackAffliction(entity, id, value, opts); // Preserve authored fixed on-hit effects through Drunken Health's specialized damage path.
       }
     }
+    if (opts.rangedHeadshotMastery) RS.applyRangedHeadshotMastery?.(entity, opts, 'after');
     enforceDrunkenCaps(entity);
     RS.showAttackEffect?.(entity, 'health', lost, opts);
+    if (opts.ranged === true && opts.headshot === true && !opts.environmentalImpact) window.WorldPopupText?.showHeadshotCallout?.(entity, opts.attacker); // This live damage adapter replaces the base transaction; no double callout.
     if (lost > 0) {
       window.dispatchEvent(new CustomEvent("hobunji-resource-change", {
         detail: { entity, delta: -lost, reason: opts.reason || "damage", immediate: true }

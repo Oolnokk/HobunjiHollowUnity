@@ -45,8 +45,11 @@ for (const [key, definition] of reagentEntries) {
   assert.ok(A.nativeRecipeForReagent(key), `${key}'s native trio must be authored`);
   assert.ok(['waterEdge','treeRoots','cliffBase','rockEdge','shrubEdge'].includes(definition.habitat), `${key} must declare a terrain sub-habitat`);
 }
-assert.strictEqual(Object.keys(A.RECIPE_DEFS).length, 50, 'existing reactions, thirteen persistent spouse perfumes, and Fertility must exist');
+assert.strictEqual(Object.keys(A.RECIPE_DEFS).length, 51, 'existing reactions, thirteen persistent spouse perfumes, and Fertility must exist');
 assert.strictEqual(A.RECIPE_BY_TRAITS['senses.afflict.fire']?.id, 'fireFlask', 'Fire Flask must be brewable from the standard three-trait reaction system');
+assert.strictEqual(A.RECIPE_BY_TRAITS['bones.afflict.fire']?.id, 'blastingFlask');
+assert.ok(A.enumerateRecipes(A.STANDARD_RECIPE_INGREDIENTS.blastingFlask).some(outcome=>outcome.recipeId==='blastingFlask'), 'Blasting Flask has a legal standard recipe');
+assert.strictEqual(A.RECIPE_DEFS.blastingFlask.application,'blast');
 assert.strictEqual(A.RECIPE_BY_TRAITS['senses.lighten.fire'], undefined, 'undefined permutations must remain invalid');
 
 function combinations(values, size, start = 0, prefix = [], out = []) {
@@ -179,6 +182,9 @@ require(path.join(root, 'docs/js/alchemy-flasks.js'));
 const flaskKey = A.ensureRecipeItemDef('venomFlask', 0);
 inventory[flaskKey] = 3;
 let heldKey = flaskKey;
+let rangedFlaskGear = {}; // Character-scoped loadout under test.
+let rangedFlaskAllowed = true, rangedFlaskSaves = 0;
+let priorFlaskKey = null, flaskDraws = 0, flaskStrikes = 0; // Observe real temporary-equipment and animation adapters.
 const victim = { health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100 };
 R.initEntity(victim);
 let terrainSlope = 0; // Enables raised-ground preview checks without changing the flat-ground gameplay fixtures.
@@ -187,10 +193,15 @@ let impactCount = 0;
 let shoulderView = false; // Switches the harness between legacy cursor aim and centered shoulder-ray aim.
 const flaskSfxCues = []; // Captures semantic audio placeholders without requiring AudioSystem or media files.
 const projectileCreationCounts = []; // Confirms the thrown sprite captures the outgoing batch color before the bag majority changes.
-window.AlchemyFlasks.init({
+const flaskDeps={
   THREE: window.THREE, TILE:64, inventory, getPlayer:() => player, getCurrentArea:() => 'farm', getActiveScene:() => scene,
   getAimAngle:() => 0, getGroundY:() => 0, getGroundYAtWorld:(x) => x * terrainSlope, getSelectedItemKey:() => heldKey,
   isShoulderView:() => shoulderView,
+  getGearInventory:()=>rangedFlaskGear, saveGearInventory:()=>{rangedFlaskSaves++;}, canThrowRangedFlask:()=>rangedFlaskAllowed,
+  equipQuickFlask:key=>{priorFlaskKey=heldKey;heldKey=key;return 'ranged';},
+  restoreQuickFlask:slot=>{assert.equal(slot,'ranged');heldKey=priorFlaskKey;return true;},
+  canContinueQuickFlask:()=>rangedFlaskAllowed,
+  startThrowWindup:()=>{flaskDraws++;return true;},confirmThrowAnimation:()=>{flaskStrikes++;},
   makeFlaskProjectile:() => { projectileCreationCounts.push(inventory[flaskKey]); return new Mesh(new Geometry(), new Material({ map: 'authored-flask-sprite' })); },
   disposeFlaskProjectile:() => { disposedFlasks++; },
   getPlayerInteractionRay:() => ({ origin:{x:0,y:5,z:-2}, direction:{x:0,y:-0.2,z:1} }),
@@ -198,7 +209,8 @@ window.AlchemyFlasks.init({
   getSplashEntities:() => [player, victim], spawnImpactPresentation:() => { impactCount++; },
   emitSfxCue:cue => flaskSfxCues.push(cue.cueId),
   clampInventoryStack:key => { if (inventory[key] <= 0) delete inventory[key]; }, refreshItemScroll:()=>{}, refreshActionBar:()=>{}, saveMemberWorldData:()=>{},
-});
+};
+window.AlchemyFlasks.init(flaskDeps);
 player.x = 0; player.y = 0;
 assert.ok(window.AlchemyFlasks.beginAim(), 'first action must enter aim');
 const preview = scene.children.find(mesh => mesh.geometry?.innerRadius === 0); // Filled splash plane created by the actual owner.
@@ -266,6 +278,20 @@ window.AlchemyFlasks.update(1.2);
 assert.strictEqual(inventory[flaskKey] || 0, inventoryBeforeNpcThrow, 'NPC flask throws are infinite-use and never consume the player inventory stack');
 assert.ok(R.getAffliction(victim, 'poisonedHealth') > npcPoisonBefore, 'NPC flask projectiles resolve the same splash affliction gameplay');
 assert.strictEqual(window.AlchemyFlasks.diagnostics().lastNpcThrow.recipeId, 'venomFlask', 'NPC throw diagnostics expose the launched loadout type');
+
+// Blast projectiles must route once to the shared world destruction authority.
+let blastCall=null,blastCalls=0; // Capture the actual impact without simulating the terrain renderer here.
+window.Shattercasks={blastFromFlask:(area,x,z,options)=>{blastCalls++;blastCall={area,x,z,...options};return 2;}};
+assert.ok(window.AlchemyFlasks.throwFromEntity(npcSource,'blastingFlask',1,128,0));
+window.AlchemyFlasks.update(1.2);
+assert.strictEqual(blastCalls,1);
+assert.strictEqual(blastCall.responsibleActor,npcSource);
+assert.strictEqual(blastCall.terrainRadius,2);
+assert.strictEqual(blastCall.radius,2);
+assert.ok(blastCall.extraTargets.includes(victim),'blast forwards the normal flask entity query');
+assert.ok(Math.abs(blastCall.damage-18*A.potencyMultiplier(1))<1e-9);
+assert.strictEqual(window.AlchemyFlasks.diagnostics().lastImpact.affected,2);
+delete window.Shattercasks;
 
 // Breeding resolves normal genetics first, then applies one clamped pending
 // class shift and consumes both parent modifiers.
@@ -376,7 +402,8 @@ assert.match(game, /\['shoot', 'ammo_select', 'potion_select'\]/, 'ranged weapon
 assert.match(game, /\['cut', 'slash', 'potion_select'\]/, 'melee weapons must expose Tool Action 3 Potions');
 assert.match(actionArcUi, /id:'medicine'[\s\S]*id:'utility'/, 'potion root must expose Medicine left and Utility right');
 assert.match(actionArcUi, /id:'healing'[\s\S]*id:'medicine'[\s\S]*id:'cures'/, 'Medicine must unfold into Healing and Cures');
-assert.match(actionArcUi, /id:'buffs'[\s\S]*id:'utility'[\s\S]*id:'flasks'/, 'Utility must unfold into Buffs and Flasks');
+assert.match(actionArcUi, /id:'buffs'[\s\S]*id:'utility'/, 'Utility retains Buffs');
+assert.doesNotMatch(actionArcUi, /id:'flasks'/, 'Flasks are no longer a quick-potion branch');
 assert.match(actionArcUi, /recallLastTool\(\)/, 'all Tool Select adapters must share last-tool recall');
 assert.match(actionArcUi, /entryMenuOpen\(\)[\s\S]*toolMenuOpen\(\)/, 'shared arches must expose common keyboard/controller navigation state');
 assert.match(actionArcUi, /_arcBd\.addEventListener\('pointermove'[\s\S]*_arcMove/, 'shared entry arches must support mouse/touch drag navigation');
@@ -423,3 +450,195 @@ wellRested = false;
 assert.equal(A.getWorkSpeedMultiplier(),1.75,'rest expiry restores original magnitude');
 A.restoreActiveEffects([{recipeId:'thickbloodPotion',remainingS:90,magnitude:2,potencyTier:2}]);
 assert.equal(A.getIncomingDamageAfflictionMultiplier(),.15,'existing Thickblood cap remains authoritative');
+
+// Ranged quick-throw draws a real bottle temporarily and restores the weapon at release.
+const F=window.AlchemyFlasks;
+const stronger= A.ensureRecipeItemDef('venomFlask',2);
+inventory[flaskKey]=2; inventory[stronger]=1;
+assert.equal(F.rangedFlaskEntries().length,4);
+assert.equal(F.assignRangedFlask(4,'venomFlask'),false);
+assert.equal(F.assignRangedFlask(0,'potionOfStrength'),false);
+assert.equal(F.assignRangedFlask(0,'venomFlask'),true);
+assert.equal(F.assignRangedFlask(2,'venomFlask'),true);
+assert.equal(F.rangedLoadout().slots[0],null,'moving recipe clears old slot');
+assert.equal(F.selectRangedFlask(2),true);
+assert.equal(F.rangedLoadout().selected,2);
+assert.ok(rangedFlaskSaves>=3);
+const oldHeldKey=heldKey;
+rangedFlaskAllowed=false;
+assert.equal(F.throwSelectedRangedFlask(),false);
+assert.equal(inventory[stronger],1);
+rangedFlaskAllowed=true;
+const drawsBefore=flaskDraws,strikesBefore=flaskStrikes;
+assert.equal(F.throwSelectedRangedFlask(),true);
+assert.equal(F.throwSelectedRangedFlask(),false,'a second tap cannot queue another bottle');
+assert.equal(flaskDraws,drawsBefore+1);assert.equal(flaskStrikes,strikesBefore+1);
+assert.equal(inventory[stronger],1,'windup does not debit inventory');
+assert.equal(heldKey,stronger,'the strongest actual bottle is drawn');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'windup');
+F.update(.27);
+assert.equal(inventory[stronger],1,'pre-strike still does not debit');
+F.update(.02);
+assert.equal(inventory[stronger]||0,0,'strongest stack consumed first');
+assert.equal(inventory[flaskKey],2);
+assert.equal(F.rangedFlaskDebug().lastThrow.itemKey,stronger);
+assert.equal(heldKey,oldHeldKey,'release restores the previous held item');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'released');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,true);
+F.update(1.2);
+assert.equal(F.throwSelectedRangedFlask(),true);
+assert.equal(inventory[flaskKey],2);
+rangedFlaskAllowed=false;F.update(.3);
+assert.equal(inventory[flaskKey],2,'interruption before strike never consumes a flask');
+assert.equal(heldKey,oldHeldKey,'cancellation restores the original slot');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'cancelled');
+rangedFlaskAllowed=true;
+assert.equal(F.throwSelectedRangedFlask(),true);
+F.update(1.2);
+assert.equal(inventory[flaskKey],1,'next throw uses weaker owned potency');
+assert.equal(F.throwSelectedRangedFlask(),true);
+F.update(1.2);
+assert.equal(F.throwSelectedRangedFlask(),false,'depleted loadout slot cannot throw');
+assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase loadout');
+
+ // Shared charge pool: independent of recipe, potency and ordinary/ranged input.
+ F.update(48);
+ assert.equal(F.chargeStatus().charges,6);
+ const chargeProps = {}; // Observe synchronized UI variables without a browser.
+ document.documentElement = {style:{setProperty:(key,value)=>{chargeProps[key]=value;}}};
+ const otherFlask = A.ensureRecipeItemDef('blastingFlask',0); // Exercise actual new recipe alongside venom on the common charge owner.
+ let playerBlastCalls=0; // Verify each committed ranged blast resolves once with the player as its source.
+ window.Shattercasks={blastFromFlask:(_area,_x,_z,options)=>{assert.strictEqual(options.responsibleActor,player);assert.strictEqual(options.terrainRadius,2);playerBlastCalls++;return 1;}};
+ inventory[flaskKey]=12; inventory[otherFlask]=12;
+ assert.equal(F.assignRangedFlask(1,'blastingFlask'),true);
+ assert.equal(F.selectRangedFlask(1),true);
+ heldKey=flaskKey;
+ assert.equal(F.beginAim(),true);
+ assert.equal(F.cancelAim(),true);
+ assert.equal(F.chargeStatus().charges,6,'cancel does not spend the shared pool');
+ for(let i=0;i<6;i++){
+   const ranged=i%2===1;
+   if(ranged) assert.equal(F.throwSelectedRangedFlask(),true);
+   else { assert.equal(F.beginAim(),true); assert.equal(F.confirmThrow(),true); }
+   F.update(.3);
+   assert.equal(F.chargeStatus().charges,5-i,'all recipes draw from one charge pool');
+ }
+ assert.equal(inventory[flaskKey],9);
+ assert.equal(inventory[otherFlask],9);
+ assert.equal(chargeProps['--flask-charge-fraction'],'"0/6"');
+ assert.equal(F.beginAim(),false);
+ const originalCategoryState=A.potionCategoryState; // Detect unwanted inventory scans on exhausted ranged input.
+ let emptyScans=0;
+ A.potionCategoryState=(...args)=>{emptyScans++;return originalCategoryState(...args);};
+ try{assert.equal(F.throwSelectedRangedFlask(),false);assert.equal(emptyScans,0,'empty charge pool rejects before inventory scanning');}finally{A.potionCategoryState=originalCategoryState;}
+ assert.equal(F.heldActions()[0].allowed,false);
+ const timeLeft=F.chargeStatus().rechargeSeconds;
+ F.update(timeLeft/2);
+ assert.equal(F.chargeStatus().charges,0);
+ assert.ok(Number.parseInt(chargeProps['--flask-charge-level'])>0);
+ F.update(timeLeft/2);
+ assert.equal(F.chargeStatus().charges,1);
+ assert.equal(F.heldActions()[0].allowed,true);
+ assert.equal(chargeProps['--flask-charge-fraction'],'"1/6"');
+ F.update(16);
+ assert.equal(F.chargeStatus().charges,3,'elapsed simulation time restores successive charges');
+ F.update(24);
+ assert.equal(playerBlastCalls,3,'three ranged blasting flasks resolve exactly once each');
+ assert.equal(F.chargeStatus().charges,6);
+ assert.equal(chargeProps['--flask-charge-visible'],'0');
+ assert.equal(F.rangedFlaskEntries()[1].flaskCharge,true);
+ assert.equal(F.isThrowingFlask(otherFlask),true);
+ assert.equal(F.isThrowingFlask(A.ensureRecipeItemDef('potionOfStrength',0)),false);
+ assert.equal(F.beginAim(),true);
+ assert.equal(F.confirmThrow(),true);
+ F.update(.3);
+ assert.equal(F.chargeStatus().charges,5);
+ rangedFlaskGear={};
+ assert.equal(F.chargeStatus().charges,6,'a different character gets an independent initial pool');
+ F.update(0);
+ assert.equal(chargeProps['--flask-charge-fraction'],'"6/6"');
+ // A character switch during windup must not spend the new record's charges
+ // or restore the old character's equipment.
+ const beforeSwitch=inventory[otherFlask];
+ assert.equal(F.assignRangedFlask(0,'blastingFlask'),true);
+ assert.equal(F.selectRangedFlask(0),true);
+ assert.equal(F.throwSelectedRangedFlask(),true);
+ rangedFlaskGear={};
+ heldKey=otherFlask; // Same selected key on the new character must not disguise the switch.
+ F.update(.3);
+ assert.equal(F.chargeStatus().charges,6);
+ assert.equal(inventory[otherFlask],beforeSwitch);
+ assert.equal(F.aiming,false);
+ assert.equal(F.isQuickFlaskActive(),false);
+ assert.equal(heldKey,otherFlask,'old equipment restoration cannot overwrite the new record');
+ assert.equal(F.rangedFlaskDebug().lastThrow.reason,'character-changed');
+ delete window.Shattercasks;
+ console.log('shared throwing flask charge, recharge and character-transition tests passed');
+
+// Drive the actual automatic pose adapter, including fractional strike and recovery.
+// Legacy fixture above also exercises independent aim and compatibility fallback.
+const samples=[];let sampledOrigin=null,poseCanContinue=true;
+flaskDeps.confirmThrowAnimation=()=>({durationS:1.04,strikeFrac:.57});
+flaskDeps.sampleThrowAnimation=(progress,atStrike,released)=>{samples.push({progress,atStrike,released});if(atStrike)sampledOrigin={x:1,y:2,z:3};};
+flaskDeps.getHeldWorldPosition=()=>sampledOrigin||{x:0,y:1,z:0};
+flaskDeps.canContinueFlaskThrow=()=>poseCanContinue;
+heldKey=flaskKey;inventory[flaskKey]=2;
+F.update(48);const countBeforeTap=inventory[flaskKey];
+assert(F.primaryAction(),'one ordinary tap commits a complete throw');
+assert.equal(F.diagnostics().tapProgress,0);
+assert.equal(F.primaryAction(),false,'cannot queue another tap during windup');
+F.update(.4);
+assert.equal(inventory[flaskKey],countBeforeTap,'neutral-to-windup spends nothing');
+assert.equal(samples.at(-1).released,false);
+F.update(.2);
+assert.equal(inventory[flaskKey],countBeforeTap-1,'authored strike alone consumes the bottle');
+assert.equal(F.chargeStatus().charges,5);
+assert.equal(samples.filter(s=>s.atStrike).length,1);
+assert.equal(samples.find(s=>s.atStrike).progress,.57);
+assert.equal(F.diagnostics().phase,'recovering');
+assert.equal(samples.at(-1).released,true,'hand returns empty');
+assert.equal(F.primaryAction(),false,'recovery blocks another tap');
+F.update(.44);
+assert.equal(samples.at(-1).progress,1);
+assert.equal(F.aiming,false);
+assert.equal(F.diagnostics().tapProgress,null);
+const recoveryFlask = A.ensureRecipeItemDef('woundingFlask',0); // Owned bottle used by the automatic recovery and selection-epoch tests.
+ inventory[recoveryFlask]=1;heldKey=flaskKey;sampledOrigin=null;
+ assert(F.assignRangedFlask(0,'woundingFlask'));assert(F.selectRangedFlask(0));
+assert(F.throwSelectedRangedFlask());
+F.update(.6);
+assert.equal(inventory[recoveryFlask]||0,0,'last bottle still completes recovery');
+assert.equal(heldKey,recoveryFlask,'ranged handoff is retained until neutral');
+assert.equal(F.diagnostics().phase,'recovering');
+F.update(.44);
+assert.equal(heldKey,flaskKey,'neutral recovery restores previous equipment');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,true);
+assert(F.primaryAction());F.update(.1);poseCanContinue=false;F.update(.5);poseCanContinue=true;
+assert.equal(inventory[flaskKey],1,'interrupted windup never spends the bottle');
+assert.equal(F.aiming,false);
+console.log('automated flask strike sampling, empty-hand recovery, cancellation and equipment handoff tests passed');
+
+// Recovery belongs to the explicit selection epoch, not the remaining bottle or current inventory index.
+let equipmentEpoch=0;
+flaskDeps.getEquipmentSelectionToken=()=>equipmentEpoch;
+const scopedChargeProps={};
+flaskDeps.getFlaskChargeStyles=()=>[{setProperty:(key,value)=>{scopedChargeProps[key]=value;}}];
+F.update(48);
+inventory[recoveryFlask]=1;heldKey=flaskKey;
+assert(F.throwSelectedRangedFlask());
+F.update(.6,0);
+assert.equal(inventory[recoveryFlask],1,'hit-stop cannot advance the player attack pose');
+F.update(.6,.6);
+assert.equal(inventory[recoveryFlask]||0,0,'strike consumes the bottle when the attack clock advances');
+assert.equal(F.diagnostics().phase,'recovering');
+assert.equal(scopedChargeProps['--flask-charge-fraction'],'"5/6"');
+const newSelection='explicit-manual-item';
+heldKey=newSelection;equipmentEpoch++;
+F.update(.44,.44);
+assert.equal(heldKey,newSelection,'recovery cannot overwrite a new manual selection');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,false);
+assert.equal(F.isQuickFlaskActive(),false);
+const openedStyle={};
+F.applyChargeStyle({setProperty:(key,value)=>{openedStyle[key]=value;}});
+assert.equal(openedStyle['--flask-charge-fraction'],'"5/6"','a newly opened arc inherits the current pool');
+console.log('Flask attack clock, scoped recharge styles and explicit selection ownership tests passed');

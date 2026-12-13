@@ -2270,20 +2270,20 @@
     if(!pileHistory.has(mapId))pileHistory.set(mapId,new Map());
     pileHistory.get(mapId).set(id,{col,row,kind,woodKey,oreKey,x,z}); // Persist once after the full blast, not once per pile.
   }
-  function destroyTerrain(mapId,rec,x,z,height=null) {
+  function destroyTerrain(mapId,rec,x,z,height=null,radius=RADIUS) {
     // A blast may remove dozens of adjacent cave-wall tiles: regenerate their fused
     // geometry once after the complete destruction pass, not after every tile.
     const batch=window.CavernOreRocks?.withBatchedCuts;
-    return batch ? batch(()=>destroyTerrainTiles(mapId,rec,x,z,height)) : destroyTerrainTiles(mapId,rec,x,z,height);
+    return batch ? batch(()=>destroyTerrainTiles(mapId,rec,x,z,height,radius)) : destroyTerrainTiles(mapId,rec,x,z,height,radius);
   }
-  function destroyTerrainTiles(mapId,rec,x,z,height=null) {
+  function destroyTerrainTiles(mapId,rec,x,z,height=null,radius=RADIUS) {
     const g=grid(),types=deps()?.TileType || {};
-    if(!g)return 0;
+    if(!g||String(mapId)!==area()||rec?.scene!==scene())return 0; // Never mutate a new area's active grid after a lethal blast or transition.
     let count=0;
     const changedChunks=new Map(); // One zone visual refresh per affected 16x16 chunk rather than rebuilding 81 cells independently.
-    for(let row=Math.floor(z-RADIUS);row<=Math.ceil(z+RADIUS);row++)
-    for(let col=Math.floor(x-RADIUS);col<=Math.ceil(x+RADIUS);col++) {
-      if(Math.hypot(col+.5-x,row+.5-z)>RADIUS)continue;
+    for(let row=Math.floor(z-radius);row<=Math.ceil(z+radius);row++)
+    for(let col=Math.floor(x-radius);col<=Math.ceil(x+radius);col++) {
+      if(Math.hypot(col+.5-x,row+.5-z)>radius)continue;
       const tile=g[row]?.[col];
       if(!tile)continue;
       const kind=tile.rockKind==='diggableRockOre'||tile.caveSeparator||String(tile.type).toLowerCase()==='rock'
@@ -2295,7 +2295,7 @@
       const floor=baseHeight(col,row);
       const top=window.ProjectileTileCover?.coverTop?.(tile,col,row); // Test the terrain feature's vertical extent, not an infinite column.
       const dy=Number.isFinite(height)?Math.max(floor-height,height-(Number.isFinite(top)?Math.max(floor,top):floor+1),0):0;
-      if(Math.hypot(col+.5-x,dy,row+.5-z)>RADIUS)continue;
+      if(Math.hypot(col+.5-x,dy,row+.5-z)>radius)continue;
       const priorType=tile.type;
       const oreKey=kind==='rock'?tile.oreKey||null:null; // Mine/zone ore nodes keep their ore in the rubble instead of vanishing.
       tile.type=types.GRASS||'grass';
@@ -2320,7 +2320,7 @@
       else window.ZoneRegrowth?.refreshZoneGroundVisuals?.(mapId,Math.floor(x),Math.floor(z));
     }
     if(count){
-      if(explosionBatchDepth)pendingRubbleVisuals.add(rec);
+      if(explosionBatchDepth){pendingRubbleVisuals.add(rec);explosionBatchDirty=true;}
       else {syncPileVisuals(rec);persistWorld();}
     } // Rebuild the instance matrices once per full recursive explosion chain.
     return count;
@@ -2404,23 +2404,26 @@
     for(const player of blastPlayers(d))targets.push(player);
     for(const actor of d?.hostileObjects||[])targets.push(actor);
     for(const actor of d?.npcWalkers||[])targets.push(actor);
+    for(const actor of options.extraTargets||[])targets.push(actor); // Ordinary flask query also supplies nearby companions.
     const seen=new Set();
+    const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3; // Compute the same blast center only once.
+    let affected=0; // Number of eligible actors hit, returned to flask impact diagnostics.
     for(const actor of targets) {
-      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
+      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||(options.flaskBlast&&actor._denHidden)||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
       seen.add(actor);
       const ax=Number(actor.x)/t, az=Number(actor.y)/t;
       if(!Number.isFinite(ax)||!Number.isFinite(az))continue;
-      const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3;
       const dist=window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y:height,z},t,d)??Math.hypot(ax-x,az-z);
       if(!Number.isFinite(dist)||dist>radius)continue;
+      affected++;
       const damage=Math.max(minimumDamage,blastDamage*(1-.55*dist/radius));
       const baseEffects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
       const scale=Number(options.afflictionScale)||1; // Initial shard buildup follows blast power, never a periodic tick.
       const effects=scale===1?baseEffects:Object.fromEntries(Object.entries(baseEffects).map(([id,value])=>[id,value*scale]));
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
+      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5),...(options.flaskBlast?{attacker:options.responsibleActor??null,ranged:true}: {})}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
-      else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
+      else if(d?.hostileObjects?.has?.(actor)||(options.flaskBlast&&actor.isCompanion))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       if(Number(options.burningHealth)>0){
         const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
@@ -2433,7 +2436,41 @@
       const footingScale=Math.max(0,Number(options.footingDamageScale)||1); // Flaskmaster boosts combat Footing impacts, never terrain destruction.
       window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale,reason);
     }
+    return affected;
   }
+  function finishExplosionBatch() {
+    explosionBatchDepth--;
+    if(explosionBatchDepth===0) {
+      try {
+        for(const record of pendingRubbleVisuals){syncPileVisuals(record);blastRubbleRebuilds++;}
+      } finally {
+        // Even an out-of-memory visual rebuild must not skip saving destroyed terrain.
+        pendingRubbleVisuals.clear();
+        if(explosionBatchDirty){explosionBatchDirty=false;persistWorld();}
+      }
+    }
+  }
+
+  function blastFromFlask(mapId,x,z,options={}) {
+    // The active grid belongs to the current area only; never cut a departed map's tiles.
+    if(String(mapId)!==area()||![x,z,options.y,options.radius,options.terrainRadius,options.damage].every(Number.isFinite)||options.radius<=0||options.terrainRadius<=0||options.damage<0)return 0;
+    loadPersistence(); // A first impact can precede the ordinary 140ms area poll.
+    const targetScene=scene(); // Never reuse an evicted scene's rubble record.
+    const rec=targetScene?recordFor(String(mapId),targetScene):null;
+    explosionBatchDepth++;
+    try {
+      const cleared=rec?destroyTerrain(String(mapId),rec,x,z,options.y,Math.min(RADIUS,options.terrainRadius)):0;
+      // Clear and register terrain before damage can synchronously respawn the player in another area.
+      if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
+      else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
+      const affected=applyBlast(mapId,x,z,{...options,flaskBlast:true});
+      if(String(mapId)===area()&&scene()===targetScene)triggerBurdenBlastAt(mapId,x,z,options.radius,'',options.responsibleActor,options.y);
+      lastEvent='Blasting Flask: terrain='+cleared+', actors='+affected;
+      window.__farmLog?.('[shattercask] '+lastEvent,'world');
+      return affected;
+    } finally {finishExplosionBatch();}
+  }
+
   function triggerBurdenBlastAt(mapId,x,z,radius,ignoreId='',source=null,height=null) { // Preserve the initial player-owned flask bonus along each physical Shattercask chain.
     const rec=records.get(String(mapId));
     if(!rec?.vases)return 0;
@@ -2586,16 +2623,7 @@
     window.__farmLog?.('[shattercask] '+lastEvent,'world');
     return true;
     } finally {
-      explosionBatchDepth--;
-      if(explosionBatchDepth===0) {
-        try {
-          for(const record of pendingRubbleVisuals){syncPileVisuals(record);blastRubbleRebuilds++;}
-        } finally {
-          // Even an out-of-memory visual rebuild must not skip saving destroyed terrain.
-          pendingRubbleVisuals.clear();
-          if(explosionBatchDirty){explosionBatchDirty=false;persistWorld();}
-        }
-      }
+      finishExplosionBatch();
     }
   }
   function sweepMelee(opts={}) {
@@ -3001,7 +3029,7 @@
     registerHangingBurden,registerBurden:registerHangingBurden,createHangingBurden,createHangingShattercask,releaseBurdenDownward,releaseBurdenWithVelocity,detachHeldBurden,refreshBurdenBounds,discardBurden,registerBurdenFactory,registerBurdenImpactHandler,
     getBurden:(id,mapId=area())=>records.get(String(mapId))?.vases.get(String(id))||null,
     activeBurdenRecords:(mapId=area())=>[...(records.get(String(mapId))?.vases.values()||[])],
-    applyBlast,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
+    applyBlast,blastFromFlask,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,

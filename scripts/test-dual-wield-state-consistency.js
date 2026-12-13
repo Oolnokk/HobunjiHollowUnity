@@ -160,7 +160,10 @@ assert.equal(selectStance('weapon', 'hatchet', {}), lightPose);
 // Run the production sync ordering with a matrix owner that marks its bake.
 assert.match(visualSource, /function syncAssemblyLayers\(/, 'the shared flail/layer duplicate renderer remains installed');
 const syncStart = visualSource.indexOf('  function syncNow(');
-const syncEnd = visualSource.indexOf('\n  }', syncStart) + '\n  }'.length; // Stop at syncNow itself; adjacent wrist helpers are not part of this function.
+const syncEnd = visualSource.indexOf('\n  }', syncStart) + '\n  }'.length;
+const gestureStart = visualSource.indexOf('  function applyQuickThrowGesture('); // Include the real idle-fast-path helper, not a stub.
+const gestureEnd = visualSource.indexOf('\n  }', gestureStart) + '\n  }'.length;
+const syncAndGesture = visualSource.slice(gestureStart, gestureEnd) + '\n(' + visualSource.slice(syncStart, syncEnd).trim() + ')'; // Stop at syncNow itself; adjacent wrist helpers are not part of this function.
 for (const editor of [true, false]) {
   const operations = [];
   class Vector { clone() { return new Vector(); } copy() { return this; } set() { return this; } multiplyScalar() { return this; } }
@@ -183,7 +186,7 @@ for (const editor of [true, false]) {
     setRootToward() {}, applyMainLag() { operations.push('main-pose'); },
     frameScratch: () => ({ offTargetPosition: new Vector(), offTargetQuaternion: new Quaternion() }), // Per-state scratch reused by the every-frame sync.
   };
-  const sync = vm.runInNewContext(`(${visualSource.slice(syncStart, syncEnd).trim()})`, syncScope);
+  const sync = vm.runInNewContext(syncAndGesture, syncScope);
   sync();
   assert.deepEqual(operations, [editor ? 'editor-bake' : 'game-bake', 'idle-pose', 'main-pose', 'root-world', 'root-world']);
   if (!editor) {
@@ -205,7 +208,7 @@ for (const editor of [true, false]) {
   const context = { visual: {}, plane, holder: {} };
   const current = { ...context, mainRoot: root(), offRoot: root() };
   const poses = { main: { id: 'main' }, offhand: { id: 'offhand' } };
-  const sync = vm.runInNewContext(`(${visualSource.slice(syncStart, syncEnd).trim()})`, {
+  const sync = vm.runInNewContext(syncAndGesture, {
     stats: { syncs: 0, solveReuses: 0 }, leanSync: true, holderPassSkipsCopies: false,
     states: new Map([['player', current]]), PLAYER_KEY: 'player', keyFor: () => 'player', teardown() {}, buildState() { throw new Error('the player state already exists'); }, editorOffhandAuthoring: true, currentContext: () => context, currentDualState: () => ({ influence: 1, idleBlend: 1 }), ACTIVE_EPSILON: 0.0001,
     inAttackEditor: () => true, clamp01: value => value, hideOriginalMaterial() {}, syncAssemblyLayers() {}, // The authored offhand pose is independent of sprite-copy synchronization.

@@ -2295,6 +2295,11 @@
         sellPrice: Math.floor(piece.price * 0.4),
         sprite: deps.clothingSpriteForCosmetic(piece.id),
       };
+      const wool=window.ClothingWeavingSystem?.rosterWoolProperties?.(roster,lootItem);
+      if (wool?.weaveMaterial) {
+        Object.assign(lootItem,wool); // The garment's actual material and weight survive looting and re-equipping.
+        lootItem.label=(wool.weaveMaterial==='heavy'?'Heavy Wool ':'Light Wool ')+lootItem.label;
+      }
       applyLootPattern(lootItem, forcedBySlot[slot], slot);
       const maskPattern = slot === 'mask' ? (source?.avatarRef?.profile?.bodyColors?.__hobunjiWovenClothing || []).find(descriptor => descriptor?.slot === 'mask' && descriptor?.weaving) : null;
       if (maskPattern) lootItem.weaving = JSON.parse(JSON.stringify(maskPattern.weaving)); // The worn mask's own generated primary + overpass patterns and ink colors.

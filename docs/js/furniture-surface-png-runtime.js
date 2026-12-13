@@ -22,7 +22,7 @@
     if (!source) return Promise.reject(new Error('Missing surface PNG source'));
     const rotation = ((Math.round(Number(settings.rotationDeg || 0) / 90) * 90) % 360 + 360) % 360;
     const paddingX = limit(settings.paddingX, 0, .45), paddingY = limit(settings.paddingY, 0, .45);
-    const key = JSON.stringify([source, rotation, paddingX, paddingY, !!settings.fillEnabled, settings.fillColor]);
+    const key = JSON.stringify([source, rotation, paddingX, paddingY, !!settings.fillEnabled, settings.fillColor, settings.verdigrisMastery || 0]);
     if (canvasCache.has(key)) return canvasCache.get(key);
     const pending = new Promise((resolve, reject) => {
       const image = new Image();
@@ -53,6 +53,7 @@
               options: window.getPortraitTintingConfig?.(),
             }) || rotated;
           }
+          sourceCanvas=window.ProceduralFurniture?.applyVerdigrisCanvas?.(sourceCanvas,settings.verdigrisMastery)||sourceCanvas;
           if (!paddingX && !paddingY) { resolve(sourceCanvas); return; }
           const padded = document.createElement('canvas');
           padded.width = Math.max(1, Math.ceil(sourceCanvas.width / (1 - 2 * paddingX)));
@@ -68,11 +69,12 @@
   }
 
   function sharedSurfaceTexture(settings, repeatU, repeatV) {
-    const key = JSON.stringify([resolveSource(settings.source),settings.rotationDeg,settings.paddingX,settings.paddingY,!!settings.fillEnabled,settings.fillColor,repeatU,repeatV]);
+    const key = JSON.stringify([resolveSource(settings.source),settings.rotationDeg,settings.paddingX,settings.paddingY,!!settings.fillEnabled,settings.fillColor,settings.verdigrisMastery || 0,repeatU,repeatV]);
     if (!textureCache.has(key)) {
       const task = decodeCanvas(settings).then(canvas => {
         const texture = new THREE.CanvasTexture(canvas);
-        texture.encoding = THREE.sRGBEncoding;
+        if (THREE.SRGBColorSpace !== undefined) texture.colorSpace = THREE.SRGBColorSpace;
+        else texture.encoding = THREE.sRGBEncoding;
         texture.wrapS = repeatU ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
         texture.wrapT = repeatV ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
         texture.needsUpdate = true;
@@ -103,7 +105,8 @@
     const materials = [mesh.material]; // Index 0 retains the original material, texture and shader.
     let applied = 0;
     for (const surface of candidates) {
-      const settings = data.surfaceSettings?.[surface.id]?.texture || surface.texture;
+      const authored = data.surfaceSettings?.[surface.id]?.texture || surface.texture;
+      const settings = {...authored,verdigrisMastery:authored.verdigrisMastery ?? part.materialVerdigrisMastery ?? 0}; // A surface without its own patina inherits the part's authored rank.
       const indices = surface.faceIndices.filter(i => Number.isInteger(i) && i >= 0 && i < count && faceMaterial[i] === 0);
       const b = surface.bounds || {};
       const bounds = [Number(b.minU),Number(b.maxU),Number(b.minV),Number(b.maxV)];

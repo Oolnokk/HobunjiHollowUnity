@@ -297,7 +297,7 @@ window.HobunjiKnockdown = { enter(actor, options) {
 } }; // The attunement suite separately executes the real pose owner.
 const stageSource = read('docs/js/combat/combat-core.js');
 const fireStart = stageSource.indexOf('function fireStagedStrike('), fireEnd = stageSource.indexOf('function finishStagedAction(', fireStart);
-const fireStrike = new Function('window','deps',stageSource.slice(fireStart,fireEnd)+'\nreturn fireStagedStrike;')(window,deps);
+const fireStrike = new Function('window','deps','let currentStagedStrike = null;\n'+stageSource.slice(fireStart,fireEnd)+'\nreturn fireStagedStrike;')(window,deps);
 riding = 'mounted';
 timeMs += 1000;
 Combat.input.fireTap(1);

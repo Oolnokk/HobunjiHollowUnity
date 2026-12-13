@@ -35,7 +35,7 @@
       !c.isCompanion && !c.banditCompanion && !c.isHarlyaoArmyMember && !c.combatTutorialTarget &&
       !c.combatTutorialPreview && !c._festivalDuel && !c._inCutscene && !c.isRuinSkeeri && !c.hiveKey &&
       !c.isDenMother && !c.isHerdMother && !c.isNestMother && !c._deathTransitionStarted && c.health > 0 &&
-      !c.def?.isFlyingSpecies && !c._tzFlight && !c.tzatzulCapturedBy && !c.tzatzulCarrying && !c.onBranch;
+      !c.def?.isFlyingSpecies && !c._tzFlight && !c.tzatzulCapturedBy && !c.tzatzulCarrying && !c._hookCaptured && !c._hookFlight && !c.onBranch;
   }
   function isUncommittedDataWildlife(c) {
     return isOrdinaryAmbientActor(c) && c._wildlifeVisualsReleased === true && c._wildlifeVisualLodHidden === true &&
@@ -92,7 +92,7 @@
   function kindOf(c) { return window.CreatureGenetics?.SPECIES_ALIAS?.[c?.creatureKey] || c?.creatureKey || ''; }
   function profile(c) { return PROFILES[kindOf(c)] || null; }
   function available(c) {
-    return !!c && c.health > 0 && !c.isCompanion && !c._denHidden && !c._animalSleeping &&
+    return !!c && c.health > 0 && !c.isCompanion && !c._denHidden && !c._animalSleeping && !c._hookCaptured && !c._hookFlight &&
       !c.prone && !(c.knockbackT > 0) && !c.combatTutorialTarget && !c.combatTutorialPreview;
   }
   function combatBusy(c) {

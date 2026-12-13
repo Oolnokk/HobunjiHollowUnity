@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 17;
+  const VERSION = 18;
   const PATCH_RETRY_MS = 50; // Used while game.js finishes constructing generated metal weapon definitions.
   const PATCH_RETRY_LIMIT = 160; // Used to stop the bootstrap poll after roughly eight seconds instead of polling forever.
   const THROWN_TYPE = 'thrown';
@@ -29,9 +29,8 @@
     maxEmbedded: 3,
     fadeS: 0.65,
   });
-  const BLOWGUN_RAW_DAMAGE = 2; // Used as the deliberately tiny direct dart hit; mastery afflictions are the blowgun's real damage identity.
   const BLOWGUN_FIRE_SPEED_MULTIPLIER = 2; // Scales only B'shuakauitl firing action time, preserving its authored strike/hold phase ratios and separate load time.
-  const BLOWGUN_AFFLICTION_SCALE = 10; // Independent 18-point Attack Power yields 27 buildup per rank while preserving only 2 Health damage per dart.
+  const BLOWGUN_AFFLICTION_SCALE = 4; // Reciprocal direct-damage divisor and affliction buildup multiplier; shared by all blowgun registrations.
   const BLOWGUN_AFFLICTION_EFFECT_IDS = Object.freeze([
     'bleedingHealth', 'woundedStamina', 'congealedHealth', 'infectedStamina',
     'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth', 'scentMarkedHealth',
@@ -247,16 +246,18 @@
     const base = crossbowDefaults();
     const animation = window.HeldActionAnimations?.blowgunReady; // Uses the complete authored loaded/fire export, including timing and grip mode.
     const projectileStats = projectileStatsForTool(toolDef, STRAIGHT_PROJECTILE_DEFAULTS);
+    const afflictionScale = Math.max(1, finiteOr(toolDef?.rangedAfflictionScale, BLOWGUN_AFFLICTION_SCALE)); // One effective ratio drives both damage and buildup, including authored overrides.
+    const baseDamage = Math.max(0, finiteOr(toolDef?.rangedDamage, base.damage)); // Authored rangedDamage is the unscaled damage, defaulting to the ordinary crossbow.
     return {
       ...base,
       ...projectileStats,
       speedPxS: projectileStats.speedPxS || base.speedPxS,
-      damage: finiteOr(toolDef?.rangedDamage, BLOWGUN_RAW_DAMAGE),
+      damage: baseDamage / afflictionScale,
       label: toolDef?.label || 'Blowgun',
       rangedType: BLOWGUN_TYPE,
       attackPower: finiteOr(toolDef?.rangedAttackPower, 18), // B'shuakauitl is a status weapon, deliberately not a damaging dart.
       afflictionProfile: toolDef?.rangedAfflictionProfile || BLOWGUN_TYPE,
-      basicAfflictionScale: Math.max(1, finiteOr(toolDef?.rangedAfflictionScale, BLOWGUN_AFFLICTION_SCALE)),
+      basicAfflictionScale: afflictionScale,
       basicAmmoEffectIds: authoredEffectIds(toolDef, BLOWGUN_AFFLICTION_EFFECT_IDS),
       inputMode: 'load-fire',
       projectileSprite: toolDef?.rangedProjectileSprite || 'assets/toolsprites/arrow_short.png',
@@ -340,10 +341,10 @@
     if (!rs?.AFFLICTIONS || typeof rs.addAffliction !== 'function') return false;
     if (afflictionBridgeInstalled) return true;
     baseAddAffliction = rs.addAffliction.bind(rs);
-    rs.addAffliction = function rangedScaledAddAffliction(entity, id, amount) {
+    rs.addAffliction = function rangedScaledAddAffliction(entity, id, amount, options) {
       const alias = scaledAfflictionAliases.get(id);
-      if (!alias) return baseAddAffliction(entity, id, amount);
-      return baseAddAffliction(entity, alias.realId, amount * alias.scale);
+      if (!alias) return baseAddAffliction(entity, id, amount, options);
+      return baseAddAffliction(entity, alias.realId, amount * alias.scale, options);
     };
     afflictionBridgeInstalled = true;
     return true;
@@ -702,7 +703,12 @@
       scaledAfflictionAliases: Object.fromEntries([...scaledAfflictionAliases].map(([id, value]) => [id, { ...value }])),
       thrownCharge: thrownCharge ? { ...thrownCharge, heldMs: Math.round(performance.now() - thrownCharge.startedAt) } : null,
       lastRelease,
-      blowgunRawDamage: BLOWGUN_RAW_DAMAGE,
+      blowgunBaseDamage: crossbowDefaults().damage, // Unscaled default used by blowgunConfig.
+      blowgunRawDamage: crossbowDefaults().damage / BLOWGUN_AFFLICTION_SCALE,
+      equippedBlowgunBalance: (() => {
+        const config = window.RangedWeapons?.config?.[window.RangedWeapons?.equippedRangedKey?.()]; // Effective values for the mobile debug report, not a per-frame query.
+        return config?.rangedType === BLOWGUN_TYPE ? { rawDamage: config.damage, attackPower: config.attackPower, afflictionScale: config.basicAfflictionScale, baseDamage: config.damage * config.basicAfflictionScale } : null;
+      })(),
       blowgunAfflictionScale: BLOWGUN_AFFLICTION_SCALE,
       blowgunFireSpeedMultiplier: BLOWGUN_FIRE_SPEED_MULTIPLIER, // Exposes the effective firing-time scale in mobile debug without changing editor-authored pose data.
       blowgunFireTiming: equippedBlowgunTiming(), // Reports actual trigger-to-shot delay plus load/recovery timing when a blowgun is equipped.

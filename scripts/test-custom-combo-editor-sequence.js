@@ -1,0 +1,16 @@
+'use strict';
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const window={};
+new Function('window',fs.readFileSync('docs/js/combat/combo-maneuvers.js','utf8'))(window);
+const editor=fs.readFileSync('docs/tools/attack-animation-editor/index.html','utf8');
+const start=editor.indexOf('function buildComboPreviewPlan('),end=editor.indexOf('\nfunction stopComboSequencePreview(',start);
+const plan=new Function(editor.slice(start,end)+'\nreturn buildComboPreviewPlan;')();
+const c=window.ComboManeuvers;
+const seq=plan(c,'sweep',['comboRapidOpener','comboTripleStrike','comboFinalBarrage']);
+assert.equal(seq.length,8);
+assert.deepEqual(seq.map(x=>x.mirror),[false,true,false,true,false,true,false,true]);
+assert.equal(seq.filter(x=>x.interior).length,5);
+assert.deepEqual(plan(c,'thrust',c.defaults).map(x=>x.id),['poke_short','poke_step','poke_long']);
+assert.equal(plan(c,'sweep',['comboWhirl','comboWhirl','comboCyclone'])[0].id,'swing_forehand');
+console.log('custom combo editor sequence planning OK');

@@ -35,9 +35,9 @@
   "js/procedural-feet-outline-parity.js?v=20261127screenMaskParity1",
   "js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2",
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
-  "js/sprite-recolor.js?v=20261204h9b4821f",
+  "js/sprite-recolor.js?v=20261213hookSweep1",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
-  "js/clothing-weaving-system.js?v=20261213materialColors2",
+  "js/clothing-weaving-system.js?v=20261213classCombo3",
   "js/npc-wardrobe.js?v=20261213materialColors2",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261213nuhonganSize90v3"
+  "js/held-action-animations.js?v=20261213tacticsSphereMerge1"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

@@ -509,7 +509,7 @@ context.HobunjiKnockdown = { enter: new Function('window', 'player', 'beginProne
   '\nreturn enterTimedKnockdown;'
 )(context, player, () => false, recordedGustThrow, classifyGustDirection) };
 const fireGustStrike = new Function('window', 'deps',
-  extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
+  'let currentStagedStrike = null;\n' + extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
 )(context, context.Combat.deps);
 Object.assign(player, { lunging: true, lungeT: .2, lungeHopCurrent: .1, lungeFlightWorldY: 0, lungeHitTest: {}, midairLungeWindowUntilMs: 2000, _lungeHitConfirmEligibleUntilMs: 2000 });
 const priorGustFacing = player.angle; // Restore facing after the directional regression so later tests retain their original setup.
@@ -1345,8 +1345,12 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const banditHypeSource=fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
   const stagedDuelHypeSource=fs.readFileSync('docs/js/combat/npc-duel-staging.js','utf8');
   const resourceHypeSource=fs.readFileSync('docs/js/combat/resource-system.js','utf8');
-  assert.equal((banditHypeSource.match(/c\._banditAction = beginBanditMeleeStage\(c, \{/g)||[]).length,3,
-    'real NPC combo, quick and heavy stages use the shared Hyped executor');
+  for(const ability of ['fireBanditComboStep','fireBanditQuickAttack','fireBanditFlurry','fireBanditChargedBreaker']){
+    const start=banditHypeSource.indexOf('  function '+ability+'(');
+    const next=banditHypeSource.indexOf('\n  function ',start+1);
+    assert(start>=0&&/beginBanditMeleeStage\(c,\s*\{/.test(banditHypeSource.slice(start,next)),
+      'real NPC '+ability+' uses the shared Hyped executor');
+  }
   assert(banditHypeSource.includes('npcDamagePayload?.(c, target, amount, knockbackPxS, opts)'),
     'real NPC damage-to-player and damage-to-NPC owner applies the scaled second payload');
   assert(banditHypeSource.includes('firstLunge.distancePx * ratio') && banditHypeSource.includes('beginBanditLunge(c, firstLunge.distancePx * ratio'),

@@ -184,7 +184,7 @@
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
     window.EffectBuffBar?.registerProvider?.('rangedImpact', () => actorDebuffEntries(deps?.player));
-    deps.debugLog?.('Ranged update: dungeon projectile targets activate when the live shot reaches them.');
+    deps.debugLog?.('Ranged update: shared Attack/Headshot mastery, accepted-hit statuses and HEADSHOT!!! callouts; blowgun retains both affliction pools.');
   }
 
   function actorDebuffEntries(actor) {
@@ -327,10 +327,26 @@
   function playerAmmoPayload(itemKey) {
     const loadout = ammoLoadout(itemKey);
     const ammoId = activeAmmoId(itemKey);
+    const progression = window.CombatProgression;
+    // Snapshot once per volley, not per projectile frame or target. The
+    // headshot package is only consumed after the swept hit classifies a head.
+    const attackMastery = progression?.getRangedEffects?.(itemKey, 'rangedAttack');
+    const headshotMastery = progression?.getRangedEffects?.(itemKey, 'rangedHeadshot');
+    const hasAttackMastery = !!attackMastery;
+    const scale = Number(defFor(itemKey)?.basicAfflictionScale) || 1; // Retain the blowgun's authored affliction-heavy identity.
+    const afflictionBonusesFor = effects => Object.fromEntries(Object.entries(effects || {}).map(([id, amount]) => [id, amount * scale]));
+    const attackAfflictions = afflictionBonusesFor(attackMastery?.afflictions);
+    const masteryPayload = {
+      masteryDamageMultiplier: Math.max(0, 1 + (attackMastery?.stats?.damageMul || 0)), // Scalar used only on impact.
+      headshotMastery: headshotMastery && { ...headshotMastery, quickBonusAfflictions: afflictionBonusesFor(headshotMastery.quickBonusAfflictions) },
+    };
     if (ammoId !== 'basic') {
       const special = SPECIAL_AMMO_TYPES[ammoId];
-      return { ammoId, specialAmmoId: ammoId, afflictionBonuses: {}, knockbackMul: special.knockbackMul || 1, footingDamageMultiplier: special.footingDamageMultiplier || 0, trailColors: special.trailColors };
+      return { ...masteryPayload, ammoId, specialAmmoId: ammoId, afflictionBonuses: attackAfflictions, knockbackMul: (special.knockbackMul || 1) * Math.max(0, 1 + (attackMastery?.stats?.knockbackMul || 0)), footingDamageMultiplier: special.footingDamageMultiplier || 0, trailColors: special.trailColors };
     }
+    // Older saved free ammo choices remain effective until the new Attack
+    // track is first selected; they never stack with that track.
+    if (hasAttackMastery) return { ...masteryPayload, ammoId: 'basic', afflictionBonuses: attackAfflictions, knockbackMul: Math.max(0, 1 + (attackMastery?.stats?.knockbackMul || 0)), footingDamageMultiplier: 0 };
     const afflictionBonuses = {};
     let knockbackMul = 1;
     const mastery = rangedMastery(itemKey);
@@ -342,7 +358,7 @@
       if (effect?.afflictionId && (!effect.onlyRangedType || defFor(itemKey)?.rangedType === effect.onlyRangedType)) afflictionBonuses[effect.afflictionId] = (afflictionBonuses[effect.afflictionId] || 0) + 0.15 * masteryPower; // Invalid old loadouts cannot leak blowgun-only scent onto other weapon types.
       knockbackMul += (effect?.knockbackMul || 0) * masteryPower;
     }
-    return { ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
+    return { ...masteryPayload, ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
   }
 
   function consumeSpecialAmmo(payload) {
@@ -1280,11 +1296,13 @@
       spinRad: 0,
       spinRateRad: mesh.userData.spinningWeapon ? fishingMaceSpinRateRad() : 0,
       afflictionBonuses, trailAfflictionIds: trailColors.map(entry => entry.id),
+      masteryDamageMultiplier: ammoPayload?.masteryDamageMultiplier ?? 1, headshotMastery: ammoPayload?.headshotMastery || null, // Release-time scalar and conditional package shared by the volley.
       ammoId: ammoPayload?.ammoId || 'enemy',
       specialAmmoId: ammoPayload?.specialAmmoId || null,
       knockbackMul: Number(ammoPayload?.knockbackMul) || 1,
       footingDamageMultiplier: Number(ammoPayload?.footingDamageMultiplier) || 0,
       damageScale: Number.isFinite(Number(shotOptions?.damageScale)) ? Math.max(0, Math.min(1, Number(shotOptions.damageScale))) : 1,
+      forceHeadshot: team==='player' && shotOptions?.forceHeadshot===true, // Quick-throw classifies only a physically accepted projectile impact as a headshot.
       stagedTarget: shotOptions?.stagedTarget || null, // NPC-vs-NPC staged duel: only this actor (and the player) can be struck.
       trailPoints: [{ x: spawnX / deps.TILE, y: worldY, z: spawnY / deps.TILE }],
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
@@ -1604,6 +1622,55 @@
   // of the portrait. Classify the incoming ray across that actor volume,
   // rather than demanding a tiny frame's sweep already reached the skull.
   // This never selects a different actor or advances the real projectile.
+  // Quick-throw is a single native projectile, not a direct hit or a ranged-slot swap.
+  function launchQuickThrow(itemKey, offhand, preferredTarget=null) {
+    const def=defFor(itemKey), owner=deps?.player;
+    if(!owner||owner.health<=0||def?.rangedType!=='thrown'||!offhand||playerAction)return false;
+    const origin=offhand.getWorldPosition(new THREE.Vector3());
+    if(![origin.x,origin.y,origin.z].every(Number.isFinite))return false;
+    const range=def.rangeTiles, area=deps.getCurrentArea();
+    const aim=deps.getPlayerAimAngle();
+    if(!Number.isFinite(range)||range<=0||!Number.isFinite(aim))return false;
+    const pointFor=target=>{
+      if(!target||target.health<=0||target.areaId!==area||target._denHidden||target._downed||target.isCompanion||target.banditCompanion)return null;
+      // Cheap planar rejection before sampling the skinned head. The extra two tiles allow for large portraits.
+      if(Number.isFinite(target.x)&&Number.isFinite(target.y)&&Math.hypot(target.x/deps.TILE-origin.x,target.y/deps.TILE-origin.z)>range+2)return null;
+      const point=headshotZone(target)?.center||actorHitbox(target)?.center;
+      if(!point||point.distanceTo(origin)>range||point.distanceToSquared(origin)<AIM_EPSILON)return null;
+      return point;
+    };
+    let target=preferredTarget,point=pointFor(target);
+    if(!point||!hasLineOfSight(owner,target,true)){
+      target=null;point=null;
+      let best=Infinity;
+      for(const candidate of deps.hostileObjects){
+        const at=pointFor(candidate);
+        if(!at)continue;
+        const dx=at.x-origin.x,dz=at.z-origin.z;
+        const error=Math.abs(Math.atan2(Math.sin(Math.atan2(dz,dx)-aim),Math.cos(Math.atan2(dz,dx)-aim)));
+        if(error>Math.PI/2)continue;
+        const score=error+at.distanceTo(origin)/range*.25; // Prefer the aimed-at actor, with distance as a bounded tie-breaker.
+        if(score>=best||!hasLineOfSight(owner,candidate,true))continue;
+        best=score;target=candidate;point=at;
+      }
+    }
+    if(!target||!point)return false;
+    const direction=point.clone().sub(origin).normalize();
+    const geometry=offhand.geometry?.parameters||{};
+    const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height}; // Use authored offhand plane dimensions without inheriting its mirrored idle rotation.
+    const payload=playerAmmoPayload(itemKey);
+    const volley=spawnVolley(itemKey,owner.x,owner.y,Math.atan2(direction.z,direction.x),'player',owner,payload,Math.asin(THREE.MathUtils.clamp(direction.y,-1,1)),{
+      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,
+    });
+    if(!volley.some(Boolean))return false;
+    consumeSpecialAmmo(payload);
+    playRangedActionSfx(itemKey,'fire');
+    const enchantment=volley.find(p=>p?.rangedEnchantment)?.rangedEnchantment;
+    if(enchantment)window.EnchantmentSystem?.finishLivingGustImpact?.(enchantment);
+    lastEvent='player:'+itemKey+':quick-throw';
+    return true;
+  }
+
   function headshotForImpact(actor, start, end, radius) {
     const zone = headshotZone(actor);
     const body = zone && actorHitbox(actor);
@@ -1633,12 +1700,17 @@
   }
 
   function impactPower(p, actor, start, end, radius) {
-    const headshot = p.itemKey !== 'torch' && headshotForImpact(actor, start, end, radius);
+    const headshot = p.itemKey !== 'torch' && (p.forceHeadshot===true || headshotForImpact(actor, start, end, radius));
     const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
-    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius };
-    return { headshot, multiplier, afflictionBonuses: headshot || (p.rangedEnchantment?.modifiers?.affliction ?? 1) !== 1
-      ? Object.fromEntries(Object.entries(p.afflictionBonuses || {}).map(([id, value]) => [id, value * multiplier * (p.rangedEnchantment?.modifiers?.affliction ?? 1)]))
-      : p.afflictionBonuses };
+    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius, conditionalMastery: headshot && !!p.headshotMastery };
+    const bonus = headshot && p.team === 'player' ? p.headshotMastery : null; // No body-shot or NPC headshot inherits the player's conditional build.
+    const afflictions = p.afflictionBonuses || {};
+    const enchantmentPower = p.rangedEnchantment?.modifiers?.affliction ?? 1;
+    const resolved = headshot || enchantmentPower !== 1
+      ? Object.fromEntries(Object.entries(afflictions).map(([id, value]) => [id, value * multiplier * enchantmentPower]))
+      : afflictions;
+    if (bonus) for (const [id, value] of Object.entries(bonus.quickBonusAfflictions || {})) resolved[id] = (resolved[id] || 0) + value * multiplier * enchantmentPower;
+    return { headshot, multiplier, afflictionBonuses: resolved, headshotMastery: bonus };
   }
 
   function actorDebugHitbox(label, actor) {
@@ -2007,7 +2079,7 @@
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage * (p.masteryDamageMultiplier ?? 1) * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.damageMul || 0)), p.prevX, p.prevY, knockbackPxS * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.knockbackMul || 0)), { tag: 'sharp', ranged: true, headshot: power.headshot, rangedHeadshotMastery: power.headshotMastery, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
       const es = window.EnchantmentSystem;
@@ -2809,7 +2881,7 @@
 
   window.RangedWeapons = {
     actorDebuffEntries,
-    init, applyConfig, traceLiquidSegment, throwAdventuringTorch, startPlayerAction, cancelPlayerAction, playerActionLabel,
+    init, applyConfig, traceLiquidSegment, throwAdventuringTorch, launchQuickThrow, startPlayerAction, cancelPlayerAction, playerActionLabel,
     triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold, playerAttackSpeed,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.
@@ -2843,7 +2915,7 @@
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
     focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,

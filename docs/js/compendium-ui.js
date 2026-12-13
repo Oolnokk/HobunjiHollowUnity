@@ -284,8 +284,8 @@
         },
         {
           title: 'Ranged Loadouts', icon: '🏹', kicker: 'Ammo ranks',
-          text: 'Ranged weapon Mastery uses the same five-rank idea but builds an ammo loadout: odd ranks choose Basic Ammo effects, while even ranks choose Special Ammo slots.',
-          notes: ['Basic Ammo effects are free once chosen and repeated effects can stack.', 'Special Ammo uses the ranged weapon’s shared Special Ammo charges when fired.'],
+          text: 'Ranged weapons have separate five-rank Attack and Headshot mastery tracks using the same lessons as melee abilities. Special ammunition slots still unlock at ranks two and four.',
+          notes: ['Attack effects apply to every shot; Headshot effects are additional and only trigger on headshots.', 'Special Ammo uses the ranged weapon’s shared Special Ammo charges when fired.'],
           keywords: ['crossbow scatterbow basic special ammo rank charges'],
         },
       ],

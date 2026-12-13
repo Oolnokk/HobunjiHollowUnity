@@ -23,7 +23,7 @@
     jumpBtn: 'jump',
     btnWeaponSwitch: 'weaponSwitch',
     toolBtn: 'toolSelect',
-    itemBtn: 'itemSelect',
+    btnCombatInput: 'combatInput',
     btnCallMount: 'toggleMount',
     btnPerceptionMode: 'perceptionMode',
     btnUtilityMenu: 'utilityMenu',
@@ -33,8 +33,8 @@
     dodgeBtn: 'DODGE',
     jumpBtn: 'JUMP',
     btnWeaponSwitch: 'SWAP',
-    toolBtn: 'TOOLS',
-    itemBtn: 'ITEMS',
+    toolBtn: 'EQUIP',
+    btnCombatInput: '', // The tactic HUD owns the centered icon/fraction.
     btnCallMount: 'MOUNT',
     btnPerceptionMode: 'SENSE',
     btnUtilityMenu: 'UTILITY',
@@ -261,7 +261,7 @@
   }
 
   function meaningForButton(button) {
-    if (!button || isAttackButton(button)) return '';
+    if (!button || button.id==='btnCombatInput' || isAttackButton(button)) return '';
     if(button.id==='toolBtn'&&window.Shattercasks?.toolArchAction?.()==='pickup')return window.Shattercasks?.heldBurdenInfo?.()?'STOW':'PICK UP';
     const fixed = FIXED_MEANING_BY_BUTTON_ID[button.id];
     if (fixed) return fixed;

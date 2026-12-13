@@ -29,8 +29,9 @@ let cancelledScroll = 0; // Checks that a previous scrolling sentinel cannot rac
 const stacks = ['seedB', 'cropA', 'cropB', 'fishA', 'seedA'].map(key => ({key})); // Grouped wheel with Seeds split across the cyclic seam.
 
 const context = vm.createContext({
-  definitions, _arcOpen:'item', _iScroll:0, _iScrollT:17, _iScrollDir:1, _lastItemCategoryJump:null, ITEM_VIS:5,
+  definitions, _arcOpen:'item', _toolItemSession:false, _iScroll:0, _iScrollT:17, _iScrollDir:1, _lastItemCategoryJump:null, ITEM_VIS:5,
   clearInterval() { cancelledScroll++; }, _buildItemSlots() { builds++; },
+  _openItemArc() { context._arcOpen = 'item'; context._toolItemSession = false; builds++; },
   deps: {
     getInventoryStackItems:()=>stacks,
     getActiveItemIndex:()=>index,
@@ -67,6 +68,19 @@ assert.equal(jumpCategory(1), false, 'invalid active index must not change inven
 index = 0;
 stacks.splice(0, stacks.length, {key:'cropA'}, {key:'cropB'});
 assert.equal(jumpCategory(1), false, 'single-category inventory leaves the item unchanged');
+context._arcOpen = 'tool'; index = 1;
+assert.equal(jumpCategory(-1), true, 'first category press from tools enters remembered item group');
+assert.equal(index, 1, 'first press recalls the exact stack, not the first item of its category');
+assert.equal(context._arcOpen, 'item');
+assert.equal(context._toolItemSession, true);
+assert.equal(context._lastItemCategoryJump.to, 'cropB');
+assert.equal(context._lastItemCategoryJump.direction, 'recall');
+context._arcOpen = 'tool'; index = 99;
+assert.equal(jumpCategory(1), true, 'stale item index falls back to first owned stack');
+assert.equal(index, 0);
+context._arcOpen = 'tool'; stacks.length = 0;
+assert.equal(jumpCategory(1), false, 'empty inventory leaves the tool selector open');
+assert.equal(context._arcOpen, 'tool');
 
 const buttonsSource = between(controllerSource, '  function stepItemCategoryButtons(', '  function updateArch(frame, pad, now) {'); // Real held-controller press-edge owner.
 const controllerCalls = []; // Records only navigations that should reach the item-category API.
@@ -89,7 +103,10 @@ controllerMode = 'entries:potion-contextual-flasks';
 assert.equal(stepButton(pressed('Button0')), false, 'A/Y cannot hijack Potion Select');
 controllerMode = 'item';
 controllerState.kind = 'tool';
-assert.equal(stepButton(pressed('Button3')), false, 'A/Y cannot hijack Tool Select');
+assert.equal(stepButton(pressed('Button3')), true, 'A/Y continue category navigation under the original tool opener');
+controllerMode = 'tool';
+assert.equal(stepButton(pressed('Button0')), true, 'A/Y enter the remembered item group from tools');
+controllerMode = 'item';
 controllerState.kind = 'item';
 controllerState.openerCode = 'Button0';
 assert.equal(stepButton(pressed('Button0')), false, 'a remapped A opener cannot also navigate');
@@ -191,7 +208,11 @@ assert.equal(fakeMouseEvent('contextmenu',2).prevented,true,
   'right-clicking the wheel does not display a browser context menu');
 mouseContext._arcOpen = 'entries:potion-root';
 assert.equal(fakeMouseEvent('pointerdown',0).stopped,false, 'Potion Select cannot be hijacked by item-category mouse controls');
-assert.deepEqual(backgroundJumps,[-1,1], 'no unexpected group jump occurred outside Item Select');
+assert.deepEqual(backgroundJumps,[-1,1], 'no unexpected group jump occurred outside the selector');
+mouseContext._arcOpen = 'tool';
+assert.equal(fakeMouseEvent('pointerdown',0).stopped,true, 'left click enters item browsing from tools');
+assert.equal(fakeMouseEvent('pointerdown',2).stopped,true, 'right click enters item browsing from tools');
+assert.deepEqual(backgroundJumps,[-1,1,-1,1]);
 
 
 // Closing an item wheel through cancellation or another selector must stop its
@@ -200,7 +221,7 @@ const clearSource = between(actionSource, '  function _clearArc(keepBackdrop = f
 let intervalStops = 0; // Counts released scroll timers during a canceled selector.
 let overlayRemovals = 0; // Detects a lingering category prompt or pointer backdrop after cancellation.
 const clearContext = vm.createContext({
-  _iScrollT:12,_iScrollDir:1,_itemCategoryControls:{remove(){overlayRemovals++;}},
+  _iScrollT:12,_iScrollDir:1,_toolItemSession:true,_itemCategoryControls:{remove(){overlayRemovals++;}},
   _arcBd:{remove(){overlayRemovals++;}},_arcEls:[],_fadingEls:[],_arcSlots:[{data:{}}],_arcActive:0,_arcOpen:'item',
   _itemBtn:{style:{visibility:'hidden'}},deps:{toolBtn:{style:{visibility:'hidden'}}},
   clearInterval(){intervalStops++;},
@@ -211,6 +232,7 @@ assert.equal(intervalStops,1,'closing an item arch always cancels a live edge-sc
 assert.equal(clearContext._iScrollDir,0,'closing resets the scroll direction');
 assert.equal(overlayRemovals,2,'category prompts and pointer backdrop are removed together');
 assert.equal(clearContext._arcOpen,null,'selector mode resets after close');
+assert.equal(clearContext._toolItemSession,false,'new hold starts in tools rather than remembering the prior item page');
 assert.equal(clearContext._itemCategoryControls,null,'closed selector does not retain category prompt references');
 
 console.log('item category jump, controller shortcuts, and mobile/desktop prompt and mouse-event capture and close-cleanup tests passed');

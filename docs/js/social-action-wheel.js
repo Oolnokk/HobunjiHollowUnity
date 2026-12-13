@@ -17,7 +17,7 @@
     mobileOuterAnglesDeg: Object.freeze({
       btnWeaponSwitch: 170,
       toolBtn: 160,
-      itemBtn: 150,
+      btnCombatInput: 150,
       btnCallMount: 140,
       btnUtilityMenu: 130,
       btnSocialActions: 120,

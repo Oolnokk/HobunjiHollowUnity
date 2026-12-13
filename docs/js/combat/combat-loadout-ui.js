@@ -48,11 +48,12 @@
   // The overview grid shows all four at once with their live key/button
   // glyph; selecting a tile opens its detail (swap + mastery) underneath.
   const SLOTS = [
-    { id: 'tap1', input: 'action1', press: 'tap', name: 'Combo', desc: 'Your equipped weapon’s own 3-hit combo. Set by the weapon, not chosen here.', readOnly: true, note: 'Auto-selected by your equipped weapon’s swing style.' },
+    { id: 'tap1', input: 'action1', press: 'tap', name: 'Combo', desc: 'Three combo stages. The weapon determines the animation form; learned maneuvers customize each stage.', readOnly: true, note: 'The standard maneuvers are always available. Learn additional maneuvers from combo manuals.' },
     { id: 'hold1', input: 'action1', press: 'hold', name: 'Offensive Hold', desc: 'Hold past a beat, then release for a heavy offensive attack.' },
     { id: 'tap2', input: 'action2', press: 'tap', name: 'Quick Attack', desc: 'A conditional technique: weak normally, strong when its condition is met.' },
     { id: 'hold2', input: 'action2', press: 'hold', name: 'Defensive / Offensive Hold', desc: 'Hold past a beat for a defensive stance or a heavy offensive release.' },
   ];
+  const TACTIC_SLOT = { id: 'battleTactic', input: 'combatInput', press: 'tap', name: 'Battle Tactic', desc: 'A character-wide tactic used on foot with a melee weapon drawn.' }; // Fifth tile, separate from weapon mastery slots.
   const MOUNTED_SLOTS = [
     { id: 'tap1', input: 'action1', press: 'tap', name: 'Mounted Strike', desc: 'One straightforward hit. Uses the opening Combo mastery, never starts a 3-hit chain.', readOnly: true, note: 'Locked · inherits your equipped weapon’s Combo mastery.' },
     { id: 'hold1', input: 'action1', press: 'hold', name: 'Mounted Charge', desc: 'Build mount speed as stamina is spent during Charged Breaker windup, then strike using that momentum without a player lunge.', readOnly: true, note: 'Locked · uses Charged Breaker heavy mastery and mount velocity at impact.' },
@@ -117,6 +118,10 @@
   function inputGlyph(actionId) {
     const prompt = window.ActionPromptUI;
     const device = prompt?.getLastInputDevice?.() || 'desktop';
+    if (actionId === 'combatInput') {
+      if (device === 'touch') return 'Combat';
+      return prompt?.actionPromptGlyph ? (prompt.actionPromptGlyph(actionId, '', device) || 'Unbound') : (device === 'controller' ? 'RB' : 'Q');
+    }
     if (device === 'touch') return actionId === 'action1' ? 'A1' : 'A2';
     let text = '';
     try { text = prompt?.actionPromptGlyph?.(actionId, '', device) || ''; } catch (_) { text = ''; }
@@ -136,7 +141,7 @@
     press.className = 'loadout-press';
     press.textContent = slot.press === 'hold' ? 'HOLD' : 'TAP';
     chip.append(glyph, press);
-    chip.title = (slot.input === 'action1' ? 'Action 1' : 'Action 2') + ' · ' + (slot.press === 'hold' ? 'hold' : 'tap');
+    chip.title = (slot.input === 'combatInput' ? 'Combat Input' : slot.input === 'action1' ? 'Action 1' : 'Action 2') + ' · ' + (slot.press === 'hold' ? 'hold' : 'tap');
     return chip;
   }
 
@@ -195,6 +200,7 @@
       loadoutSubtab: activeSubtab,
       loadoutPage: activePage,
       selectedSlot,
+      battleTactic: window.BattleTactics?.debugSnapshot?.() || null, // Mobile diagnostics use the runtime tactic state.
       instrumentPatterns:window.InstrumentPatternLoadout?.debugState?.() || null, // Included in the existing mobile-copyable diagnostics.
       mountedLoadout: window.Combat.loadout.get?.('mounted') || null,
       mountedCombat: window.Combat.mountedCombat?.debug || null,
@@ -205,6 +211,10 @@
       weaponShapeStats: window.WeaponShapeStats?.snapshot?.() || null,
       weaponProficiency: window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(window.Combat.deps?.currentWeaponKey?.()) || null, // Family rank and next threshold for mobile debugging.
       lastQuickAttack: window.Combat.quickAttackData?.lastResolution || null, // Includes secondary condition and per-target scaling for mobile inspection.
+      comboManeuvers: window.Combat.loadout.getComboManeuvers?.() || null,
+      devComboUnlock: window.TechniqueScrolls?.isDevComboUnlockActive?.() === true,
+      lastComboManeuver: window.Combat.comboData?.lastManeuver || null,
+      rangedMasteries: (() => { const key = window.RangedWeapons?.equippedRangedKey?.(); return key ? { key, attack: window.CombatProgression?.getRangedEffects?.(key, 'rangedAttack') || null, headshot: window.CombatProgression?.getRangedEffects?.(key, 'rangedHeadshot') || null } : null; })(), // Existing mobile-copyable debug snapshot.
       lastSpecialFinisher: window.Combat.comboData?.lastSpecialFinisher || null, // Latest resolved third hit, including any qualified special procs.
       weaponPreview: window.CombatLoadoutWeaponPreview?.debugSnapshot?.() || null, // Includes GPU/mesh/VFX status in the existing mobile-copyable debug report.
     };
@@ -248,21 +258,42 @@
     note.style.marginBottom = '8px';
     note.textContent = `${weaponLabel} — Mastery ${view.mastery}/5 · Special Ammo ${view.specialAmmo}/${view.specialAmmoMax}`;
     pane.appendChild(note);
+    if (!window.CombatProgression?.getUnlockedLevel?.(itemKey, 'rangedAttack') && Object.values(view.loadout.basicEffects || {}).some(Boolean)) {
+      const legacy = document.createElement('div'); // Explain former basic-ammo effects in older builds.
+      legacy.className = 'loadout-slot-combo-note';
+      legacy.textContent = 'Saved basic-ammo effects remain active until you choose your first Attack Mastery.';
+      pane.appendChild(legacy);
+    }
 
-    for (const rank of [1, 2, 3, 4, 5]) {
-      const isBasic = rank % 2 === 1;
+    for (const [abilityId, titleText, description] of [
+      ['rangedAttack', 'Attack Mastery', 'Applies to every landed shot, including headshots and special ammunition.'],
+      ['rangedHeadshot', 'Headshot Mastery', 'Additional conditional effects only on successful headshots.'],
+    ]) {
+      const section = document.createElement('div');
+      section.className = 'loadout-slot';
+      const heading = document.createElement('div');
+      heading.className = 'settings-name';
+      heading.textContent = titleText;
+      const detail = document.createElement('div');
+      detail.className = 'settings-desc';
+      detail.textContent = description;
+      section.append(heading, detail);
+      renderLevelPicker(section, itemKey, abilityId);
+      pane.appendChild(section);
+    }
+    for (const rank of [2, 4]) {
       const card = document.createElement('div');
       card.className = 'loadout-slot ranged-rank-card' + (view.mastery < rank ? ' ranged-rank-locked' : '');
       const label = document.createElement('div');
       label.className = 'settings-label';
       const name = document.createElement('div');
       name.className = 'settings-name';
-      name.textContent = `Rank ${rank}: ${isBasic ? `Basic Ammo Effect ${(rank + 1) / 2}` : `Special Ammo Slot ${rank / 2}`}`;
+      name.textContent = `Rank ${rank}: Special Ammo Slot ${rank / 2}`;
       const desc = document.createElement('div');
       desc.className = 'settings-desc';
       desc.textContent = view.mastery < rank
         ? `Unlocks at ${weaponLabel} Mastery ${rank}.`
-        : isBasic ? 'Free choice; repeated effects stack.' : 'Free unlocked ammo choice; one shared charge is spent per volley.';
+        : 'Free unlocked ammo choice; one shared charge is spent per volley.';
       label.append(name, desc);
       card.appendChild(label);
 
@@ -270,26 +301,13 @@
       select.className = 'settings-select ranged-loadout-select';
       select.id = 'combatRangedLoadout_' + rank;
       select.disabled = view.mastery < rank;
-      if (isBasic) {
-        const empty = document.createElement('option');
-        empty.value = ''; empty.textContent = 'Choose an effect';
-        select.appendChild(empty);
-        for (const effect of ranged.BASIC_AMMO_EFFECTS) {
-          const option = document.createElement('option');
-          option.value = effect.id; option.textContent = effect.label; option.title = effect.desc;
-          if (view.loadout.basicEffects[rank] === effect.id) option.selected = true;
-          select.appendChild(option);
-        }
-        select.addEventListener('change', () => { if (select.value) ranged.setBasicEffect(itemKey, rank, select.value); render(select.id); });
-      } else {
-        for (const ammo of Object.values(ranged.SPECIAL_AMMO_TYPES).filter(entry => view.unlockedSpecialAmmo.includes(entry.id))) {
-          const option = document.createElement('option');
-          option.value = ammo.id; option.textContent = `${ammo.icon} ${ammo.label}`; option.title = ammo.desc;
-          if (view.loadout.specialSlots[rank] === ammo.id) option.selected = true;
-          select.appendChild(option);
-        }
-        select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
+      for (const ammo of Object.values(ranged.SPECIAL_AMMO_TYPES).filter(entry => view.unlockedSpecialAmmo.includes(entry.id))) {
+        const option = document.createElement('option');
+        option.value = ammo.id; option.textContent = `${ammo.icon} ${ammo.label}`; option.title = ammo.desc;
+        if (view.loadout.specialSlots[rank] === ammo.id) option.selected = true;
+        select.appendChild(option);
       }
+      select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
       card.appendChild(select);
       pane.appendChild(card);
     }
@@ -299,7 +317,7 @@
 
   function renderLevelPicker(container, toolKey, abilityId) {
     const weaponType = window.Combat.deps?.weaponDamageTypeForTool?.(toolKey) || 'sharp';
-    const tree = window.CombatProgression.getTree(abilityId, weaponType);
+    const tree = window.CombatProgression.getTreeForTool?.(toolKey, abilityId) || window.CombatProgression.getTree(abilityId, weaponType);
     if (!tree) return; // abilities with no defined tree (shouldn't happen) render nothing
     const motes = window.Combat.deps?.getMotesOfProwess?.() ?? 0;
 
@@ -483,7 +501,7 @@
         name.textContent = `${option.label} · ${cost}◆`;
         const desc = document.createElement('div');
         desc.className = 'loadout-option-desc';
-        desc.textContent = option.desc + (learned ? '' : ` Find a ${weaponType} Mastery ${expandedFor.level} Tablet or Scroll to unlock.`);
+        desc.textContent = option.desc + (learned ? '' : ` Find a ${(window.CombatProgression.lessonTypesForOption?.(toolKey, abilityId, expandedFor.level, idx) || [weaponType]).join(' or ')} Mastery ${expandedFor.level} Tablet or Scroll to unlock.`);
         btn.appendChild(name);
         btn.appendChild(desc);
         btn.addEventListener('click', () => {
@@ -695,6 +713,106 @@
     }
   }
 
+  function isCustomizableCombo(slot, abilityId, mode, toolKey) {
+    return mode === 'foot' && slot.id === 'tap1' && toolKey !== 'none'
+      && (abilityId === 'swingCombo' || abilityId === 'pokeCombo') && !!window.ComboManeuvers && !!window.Combat.loadout.setComboManeuver;
+  }
+
+  function renderComboChoices(detail, toolKey) {
+    const catalog = window.ComboManeuvers, loadout = window.Combat.loadout; // Canonical role validation and persistence remain in the loadout.
+    const choices = loadout.getComboManeuvers(toolKey); // Resolve the currently equipped stages once for rendering.
+    const labels = ['Opener', 'Follow-up', 'Finisher']; // Existing role order is shared with the catalog.
+    const note = document.createElement('div');
+    note.className = 'loadout-slot-combo-note';
+    note.textContent = 'Choose one maneuver per stage. Manuals unlock maneuvers for every compatible weapon; each weapon remembers its own combo.';
+    detail.appendChild(note);
+    const techniques = window.TechniqueScrolls; // Real ownership remains separate from developer availability.
+    const devActive = techniques?.isDevComboUnlockActive?.() === true;
+    if (window.Combat.deps?.isDevMode?.() && techniques?.setDevComboUnlock) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = 'combatLoadoutDevComboUnlock';
+      toggle.className = 'ii-btn';
+      toggle.textContent = 'Dev: Unlock all combo maneuvers · ' + (devActive ? 'On' : 'Off');
+      toggle.setAttribute('aria-pressed', String(devActive));
+      toggle.addEventListener('click', () => {
+        if (techniques.setDevComboUnlock(!techniques.isDevComboUnlockActive())) render(toggle.id);
+      });
+      detail.appendChild(toggle);
+      if (devActive) {
+        const hint = document.createElement('div');
+        hint.className = 'loadout-slot-combo-note';
+        hint.textContent = 'Temporary test access. Manual discoveries still count; unlearned equipped maneuvers revert when disabled.';
+        detail.appendChild(hint);
+      }
+    }
+    catalog.roles.forEach((role, index) => {
+      const slot = document.createElement('div');
+      slot.className = 'loadout-slot';
+      const label = document.createElement('label');
+      label.className = 'settings-name';
+      label.textContent = labels[index];
+      const select = document.createElement('select');
+      select.id = 'combatLoadoutCombo_' + role;
+      select.className = 'settings-select';
+      select.style.flex = '1 1 0';
+      select.style.minWidth = '0';
+      select.setAttribute('data-ctrl-skip', ''); // Controller focus belongs to the two explicit arrows.
+      select.setAttribute('data-no-select-stepper', ''); // Prevent the global controller helper from adding duplicate arrows.
+      select.setAttribute('aria-label', labels[index]);
+      label.htmlFor = select.id;
+      const available = []; // Cycle learned or explicitly dev-enabled maneuvers; locked ones remain visible.
+      for (const def of catalog.list(role)) {
+        const learned = def.isDefault || techniques?.isUnlocked?.(def.id) === true;
+        const usable = learned || techniques?.isComboManeuverAvailable?.(def.id) === true; // Dev-only choices are usable but never displayed as genuinely learned.
+        const option = document.createElement('option');
+        option.value = def.id;
+        option.disabled = !usable;
+        option.textContent = def.label + (def.impacts.length > 1 ? ' · ' + def.impacts.length + ' hits' : '') + (def.geometry === 'circle' ? ' · AoE' : '') + (!learned ? (usable ? ' · Dev' : ' · 🔒') : '');
+        select.appendChild(option);
+        if (usable) available.push(def.id);
+      }
+      select.value = choices[index];
+      function choose(id, source, focusId) {
+        const before = loadout.getComboManeuvers(toolKey)[index]; // Read the latest saved selection, including repeated controller presses.
+        if (id === before || !available.includes(id)) { select.value = before; return; }
+        const changed = loadout.setComboManeuver(role, id, toolKey);
+        lastLoadoutControlChange = {slotId:'tap1',role,source,before,after:changed?id:before,changed:!!changed,weaponKey:toolKey,mode:'foot',at:Date.now()};
+        if (changed) render(focusId); // Preserve the pressed control, scroll position and persistent weapon preview.
+        else select.value = before; // Canonical validation may reject a stale UI selection.
+      }
+      select.addEventListener('change', () => choose(select.value, 'combo-select', select.id));
+      const controls = document.createElement('div');
+      controls.style.display = 'flex';
+      controls.style.alignItems = 'center';
+      controls.style.gap = '4px';
+      const makeArrow = (direction, suffix, symbol) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ii-btn';
+        button.id = select.id + suffix;
+        button.textContent = symbol;
+        button.style.flex = '0 0 auto';
+        button.setAttribute('aria-label', (direction < 0 ? 'Previous ' : 'Next ') + labels[index] + ' maneuver');
+        button.disabled = available.length < 2;
+        button.addEventListener('click', () => {
+          if (available.length < 2) return;
+          const current = available.indexOf(loadout.getComboManeuvers(toolKey)[index]);
+          const next = current < 0 ? (direction < 0 ? available.length - 1 : 0) : (current + direction + available.length) % available.length;
+          choose(available[next], direction < 0 ? 'combo-prev' : 'combo-next', button.id);
+        });
+        return button;
+      };
+      controls.append(makeArrow(-1, '_prev', '◀'), select, makeArrow(1, '_next', '▶'));
+      const tradeoff = document.createElement('div'); // The selected maneuver's tactical role remains visible on mobile and controller.
+      tradeoff.className = 'settings-desc';
+      const def = catalog.get(choices[index]);
+      tradeoff.textContent = def ? 'Benefit: ' + def.benefit + ' Drawback: ' + def.drawback : '';
+      slot.append(label, controls, tradeoff);
+      detail.appendChild(slot);
+    });
+  }
+
   function renderAbilitiesPage(page, toolKey, weaponLabel, mode) {
     const mastery = window.Combat.deps?.toolMasteryLevel?.(toolKey) ?? 0;
     const motes = window.Combat.deps?.getMotesOfProwess?.() ?? 0;
@@ -729,28 +847,41 @@
     header.append(summary, contextPicker);
     page.appendChild(header);
 
-    const slots = mode === 'mounted' ? MOUNTED_SLOTS : SLOTS;
+    const slots = mode === 'mounted' ? MOUNTED_SLOTS : [...SLOTS, TACTIC_SLOT]; // Mounted abilities retain their original four tiles.
     if (selectedSlot && !slots.some(slot => slot.id === selectedSlot)) selectedSlot = null;
     const grid = document.createElement('div'); // 2×2: rows are Action 1 / Action 2, columns are Tap / Hold.
     grid.className = 'loadout-grid';
     for (const slot of slots) {
-      const abilityId = window.Combat.loadout.getSlot(slot.id, mode);
+      const tactic = slot === TACTIC_SLOT; // Character-wide selection never enters the weapon loadout API.
+      const abilityId = tactic ? window.BattleTactics?.selected?.() : window.Combat.loadout.getSlot(slot.id, mode);
+      const label = tactic ? (window.BattleTactics?.TACTICS?.[abilityId]?.label || 'None') : abilityLabel(abilityId);
+      const customCombo = isCustomizableCombo(slot, abilityId, mode, toolKey);
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.id = 'combatLoadoutTile_' + slot.id;
-      tile.className = 'loadout-tile' + (selectedSlot === slot.id ? ' selected' : '') + (slot.readOnly ? ' readonly' : '') + (abilityId ? '' : ' empty');
+      tile.className = 'loadout-tile' + (selectedSlot === slot.id ? ' selected' : '') + (slot.readOnly && !customCombo ? ' readonly' : '') + (abilityId ? '' : ' empty');
+      if (tactic) tile.style.gridColumn = '1 / -1'; // Full-width fifth tile within the existing two-column grid.
       tile.setAttribute('aria-pressed', String(selectedSlot === slot.id));
       const body = document.createElement('span');
       body.className = 'loadout-tile-body';
       const category = document.createElement('span');
       category.className = 'loadout-tile-cat';
-      category.textContent = slot.name + (slot.readOnly ? ' · 🔒' : '');
+      category.textContent = slot.name + (slot.readOnly && !customCombo ? ' · 🔒' : '');
       const name = document.createElement('span');
       name.className = 'loadout-tile-name';
-      name.textContent = abilityLabel(abilityId);
-      body.append(category, name, masteryPips(toolKey, masteryAbilityFor(slot, abilityId, mode)));
+      const comboIds = customCombo ? window.Combat.loadout.getComboManeuvers(toolKey) : []; // Use resolved selections for the tile's compact summary.
+      const customized = comboIds.some((id,i) => id !== window.ComboManeuvers.defaults[i]);
+      name.textContent = customCombo ? (customized ? 'Custom combo' : 'Standard combo') : label;
+      if (customCombo) name.title = comboIds.map(id => window.ComboManeuvers.get(id)?.label).filter(Boolean).join(' → ');
+      body.append(category, name);
+      if (tactic) {
+        const note = document.createElement('span'); // Shows whether the equipped weapon can activate the selected tactic.
+        note.className = 'loadout-slot-combo-note';
+        note.textContent = abilityId && !window.BattleTactics?.eligibility?.(abilityId, toolKey) ? 'Incompatible equipped weapon' : 'Character-wide · On foot';
+        body.appendChild(note);
+      } else body.appendChild(masteryPips(toolKey, masteryAbilityFor(slot, abilityId, mode)));
       tile.append(inputChip(slot), body);
-      tile.setAttribute('aria-label', `${tile.querySelector('.loadout-input').title}: ${slot.name}, ${abilityLabel(abilityId)}`);
+      tile.setAttribute('aria-label', `${tile.querySelector('.loadout-input').title}: ${slot.name}, ${name.textContent}`);
       tile.addEventListener('click', () => {
         selectedSlot = selectedSlot === slot.id ? null : slot.id;
         expandedFor = null;
@@ -778,7 +909,8 @@
   }
 
   function renderSlotDetail(page, slot, toolKey, mode) {
-    const abilityId = window.Combat.loadout.getSlot(slot.id, mode);
+    const tactic = slot === TACTIC_SLOT; // Tactics use the same detail shell, but no weapon mastery.
+    const abilityId = tactic ? window.BattleTactics?.selected?.() : window.Combat.loadout.getSlot(slot.id, mode);
     const detail = document.createElement('div');
     detail.className = 'loadout-detail';
     const head = document.createElement('div');
@@ -787,24 +919,32 @@
     titles.className = 'loadout-detail-titles';
     const slotName = document.createElement('div');
     slotName.className = 'loadout-tile-cat';
-    slotName.textContent = `${slot.input === 'action1' ? 'Action 1' : 'Action 2'} ${slot.press === 'hold' ? 'Hold' : 'Tap'} · ${slot.name}`;
+    slotName.textContent = `${slot.input === 'combatInput' ? 'Combat Input' : slot.input === 'action1' ? 'Action 1' : 'Action 2'} ${slot.press === 'hold' ? 'Hold' : 'Tap'} · ${slot.name}`;
     const abilityName = document.createElement('div');
     abilityName.className = 'loadout-detail-name';
-    abilityName.textContent = abilityLabel(abilityId);
+    abilityName.textContent = tactic ? (window.BattleTactics?.TACTICS?.[abilityId]?.label || 'None') : abilityLabel(abilityId);
     titles.append(slotName, abilityName);
     head.append(inputChip(slot), titles);
     detail.appendChild(head);
 
     const desc = document.createElement('div');
     desc.className = 'settings-desc';
-    desc.textContent = [slot.desc, abilityBlurb(abilityId)].filter(Boolean).join(' ');
+    desc.textContent = [slot.desc, tactic ? window.BattleTactics?.TACTICS?.[abilityId]?.description : abilityBlurb(abilityId)].filter(Boolean).join(' ');
     detail.appendChild(desc);
+    if (tactic) {
+      renderTacticChoices(detail, abilityId, toolKey);
+      page.appendChild(detail);
+      return;
+    }
 
     const swapTitle = document.createElement('div');
     swapTitle.className = 'loadout-detail-section';
-    swapTitle.textContent = slot.readOnly ? 'Technique' : 'Swap technique';
+    const customCombo = isCustomizableCombo(slot, abilityId, mode, toolKey);
+    swapTitle.textContent = customCombo ? 'Customize combo' : slot.readOnly ? 'Technique' : 'Swap technique';
     detail.appendChild(swapTitle);
-    if (slot.readOnly) {
+    if (customCombo) {
+      renderComboChoices(detail, toolKey);
+    } else if (slot.readOnly) {
       const note = document.createElement('div');
       note.className = 'loadout-slot-combo-note';
       note.textContent = slot.note;
@@ -851,11 +991,37 @@
       detail.appendChild(specialTitle);
       const specialNote = document.createElement('div');
       specialNote.className = 'loadout-slot-combo-note';
-      specialNote.textContent = 'Hit the same enemy with the first two combo swings, then connect with the third. Otherwise Cleave / Long Lunge stays normal.';
+      specialNote.textContent = 'Hit the same enemy with the opener and follow-up, then connect with the finisher. Otherwise the finisher stays normal.';
       detail.appendChild(specialNote);
       renderLevelPicker(detail, toolKey, abilityId + 'Finisher');
     }
     page.appendChild(detail);
+  }
+
+  function renderTacticChoices(detail, selectedId, toolKey) {
+    const tactics=window.BattleTactics; // Runtime owns learned techniques and weapon compatibility.
+    const title=document.createElement('div');
+    title.className='loadout-detail-section';title.textContent='Swap battle tactic';detail.appendChild(title);
+    const entries=[[null,{label:'None'}],...Object.entries(tactics?.TACTICS||{}).filter(([id,definition])=>definition.implemented&&tactics.isUnlocked(id))]; // Do not reveal undiscovered tactics or unlock sources.
+    const picker=document.createElement('div');picker.style.display='flex';picker.style.alignItems='center';picker.style.gap='4px';
+    const select=document.createElement('select');select.id='combatLoadoutBattleTactic';select.className='settings-select';select.style.flex='1 1 auto';select.style.minWidth='0';
+    select.setAttribute('aria-label','Battle tactic');select.setAttribute('data-ctrl-skip','');select.setAttribute('data-no-select-stepper','');
+    for(const [id,definition] of entries){
+      const option=document.createElement('option');option.value=id||'';option.textContent=definition.label+(id&&!tactics.eligibility(id,toolKey)?' · Incompatible weapon':'');select.appendChild(option);
+    }
+    select.value=selectedId||'';select.disabled=entries.length<2;
+    const choose=(id,source,focusId)=>{
+      if(!tactics||!entries.some(([known])=>known===id)||id===tactics.selected()||!tactics.assign(id))return;
+      lastLoadoutControlChange={slotId:TACTIC_SLOT.id,source,before:selectedId,after:tactics.selected(),changed:true,weaponKey:toolKey,mode:'foot',at:Date.now()};render(focusId);
+    };
+    select.addEventListener('change',()=>choose(select.value||null,'select',select.id));
+    const arrow=(delta,suffix,label,symbol)=>{
+      const button=document.createElement('button');button.type='button';button.className='ii-btn';button.id=select.id+suffix;button.textContent=symbol;button.setAttribute('aria-label',label);button.disabled=select.disabled;
+      button.addEventListener('click',()=>{const current=Math.max(0,entries.findIndex(([id])=>id===tactics.selected()));choose(entries[(current+delta+entries.length)%entries.length][0],'cycle',button.id);});
+      return button;
+    };
+    picker.append(arrow(-1,'-prev','Previous battle tactic','◀'),select,arrow(1,'-next','Next battle tactic','▶'));detail.appendChild(picker);
+    if(entries.length===1){const hint=document.createElement('div');hint.className='loadout-slot-combo-note';hint.textContent='No battle tactics learned yet.';detail.appendChild(hint);}
   }
 
   function renderEnchantmentPage(pane, toolKey) {
@@ -961,7 +1127,7 @@
   if (window.CompendiumUI?.install) { window.CompendiumUI.install(); return; }
   if (document.querySelector('script[data-hobunji-compendium]')) return;
   const script = document.createElement('script'); // Used to load the isolated player-facing Compendium module once.
-  script.src = 'js/compendium-ui.js?v=20261206vaultAudit4';
+  script.src = 'js/compendium-ui.js?v=20261213rangedMasteryAudit1';
   script.async = false;
   script.dataset.hobunjiCompendium = 'true';
   script.onload = () => window.CompendiumUI?.install?.();

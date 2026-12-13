@@ -378,7 +378,7 @@ window.SCRATCHBONES_CONFIG = {
         "inputAimDeadzone": 0.08
       },
       "actions": [
-        { "id": "interact", "label": "Interact / Tool Arch", "desktop": "KeyE", "controller": "Button0" },
+        { "id": "interact", "label": "Interact", "desktop": null, "controller": "Button0" },
         { "id": "interactA", "label": "Interact A", "desktop": "KeyE", "controller": "Button2", "context": "world" },
         { "id": "interactB", "label": "Interact B", "desktop": "KeyR", "controller": "Button3", "context": "world" },
         { "id": "enterTravel", "label": "Enter / Travel", "desktop": "Space", "controller": "Button0", "context": "world" },
@@ -397,7 +397,8 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "perceptionMode", "label": "Perception Mode", "desktop": "KeyB", "controller": "Button14" },
         { "id": "weaponSwitch", "label": "Swap Melee / Ranged", "desktop": "KeyR", "controller": "Button3" },
         { "id": "utilityMenu", "label": "Utility Menu", "desktop": "KeyC", "controller": null },
-        { "id": "toolSelect", "label": "Tool Select", "desktop": "KeyT", "controller": "Button10" },
+        { "id": "toolSelect", "label": "Tool / Item Select", "desktop": "KeyE", "controller": "Button4" },
+        { "id": "combatInput", "label": "Battle Tactic / Flask", "desktop": "KeyQ", "controller": "Button5" },
         { "id": "itemPrev", "label": "Previous Item", "desktop": "Comma", "controller": null },
         { "id": "itemNext", "label": "Next Item", "desktop": "Period", "controller": null },
         { "id": "toolPrev", "label": "Previous Tool", "desktop": "BracketLeft", "controller": null },
@@ -409,9 +410,7 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "tool6", "label": "Tool 6: Harpoon", "desktop": "Digit6", "controller": null }
       ],
       "modeShifts": [
-        { "id": "desktop-q", "label": "Desktop Held Q", "device": "desktop", "button": "KeyQ", "bindings": { "WheelUp": "itemPrev", "WheelDown": "itemNext" } },
-        { "id": "desktop-e", "label": "Desktop Held E", "device": "desktop", "button": "KeyE", "bindings": { "WheelUp": "toolPrev", "WheelDown": "toolNext" } },
-        { "id": "controller-left-bumper", "label": "Controller Held LB", "device": "controller", "button": "Button4", "bindings": { "RightStickLeft": "toolPrev", "RightStickRight": "toolNext", "RightStickUp": "itemPrev", "RightStickDown": "itemNext" } }
+
       ]
     },
     "combat": {
@@ -457,6 +456,7 @@ window.SCRATCHBONES_CONFIG = {
         // not a larger attack layered on top of the hit that caused the knockback.
         "fallback": { "footing": 6 },
         "stone": { "health": 4, "footing": 10, "shatteredStamina": 5, "bruisedHealth": 4 },
+        "body": { "health": 4, "footing": 7, "bruisedHealth": 4 }, // Living-body impact per untraveled tile; same shared resolver as terrain.
         "wood": { "footing": 7, "bleedingHealth": 4, "woundedStamina": 4 },
         "bladed": { "health": 10, "bleedingHealth": 11, "woundedStamina": 7 },
         "fire": { "burningHealth": 9 },

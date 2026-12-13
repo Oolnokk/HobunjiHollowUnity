@@ -32,7 +32,7 @@ const win = {
 const gameContext = vm.createContext({
   window: win, WHEEL_SLOTS: ['shovel'], equipmentSlots, toolActions,
   TOOL_ITEM_DEFS: { shovel: { label: 'Shovel' }, torch: { label: 'Torch' }, plainssword: { label: 'Sword' } },
-  activeTool: equipment.activeTool, heldMode: equipment.heldMode, activeAction: equipment.activeAction,
+  equipmentSelectionEpoch: 0, activeTool: equipment.activeTool, heldMode: equipment.heldMode, activeAction: equipment.activeAction,
   lastHeldFarmTool: equipment.lastHeldFarmTool, pendingAction: null,
   combatSwingAnim: null, combatSwingPose: null, combatSwingCone: null, toolSwingT: 0,
   toolBtnIcon: {}, toolBtnLabel: {}, toolMeshMap: {},

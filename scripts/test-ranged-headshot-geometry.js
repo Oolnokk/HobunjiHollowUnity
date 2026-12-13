@@ -86,4 +86,133 @@ cover=null;
 hit({...projectile,team:'bandit',owner:{health:100}});
 assert.equal(damage[2].n,20,'enemy projectiles use the same headshot multiplier');
 assert.equal(effects.length,2,'enemy attacks do not use player enchantments');
-console.log('Ranged head geometry, moving animal skin, impact scaling and cover precedence passed.');
+// A headshot inherits ordinary mastery and its own conditional package.
+target.health = 100;
+const mastered = { ...projectile, masteryDamageMultiplier: 1.2,
+  headshotMastery: { stats: { damageMul: .25, knockbackMul: .5 }, quickBonusAfflictions: { bleedingHealth: .4, woundedStamina: .2 }, quickBonusDebuffs: [{id:'exposed',durationS:12,power:1}] } };
+hit(mastered);
+assert.equal(damage.at(-1).n,30);
+assert.equal(damage.at(-1).k,15);
+assert.equal(damage.at(-1).opts.afflictionBonuses.bleedingHealth,1.1);
+assert.equal(damage.at(-1).opts.afflictionBonuses.woundedStamina,.4);
+assert.equal(damage.at(-1).opts.rangedHeadshotMastery,mastered.headshotMastery);
+hit({...mastered,prevWorldY:1,worldY:1});
+assert.equal(damage.at(-1).n,12);
+assert.equal(damage.at(-1).opts.afflictionBonuses,projectile.afflictionBonuses);
+assert.equal(damage.at(-1).opts.rangedHeadshotMastery,null);
+assert.equal(mastered.afflictionBonuses.bleedingHealth,.15);
+
+ // Quick-throw uses the same snapshotted ranged mastery payload as a normal
+ // shot, but classifies its first physically accepted actor contact as a headshot.
+target.health = 100;
+const quickThrow = { ...mastered, itemKey:'dagger', forceHeadshot:true, prevWorldY:1, worldY:1 };
+const beforeQuickDamage = damage.length, beforeQuickEffects = effects.length, beforeQuickAmmo = ammo.length;
+cover = {t:.2};
+assert.equal(hit(quickThrow).kind,'cover');
+assert.equal(damage.length,beforeQuickDamage,'blocked Quick-throw cannot proc mastery');
+assert.equal(effects.length,beforeQuickEffects,'blocked Quick-throw cannot proc ranged enchantments');
+assert.equal(ammo.length,beforeQuickAmmo,'blocked Quick-throw cannot apply ammo effects');
+cover = null;
+assert.equal(hit(quickThrow).kind,'actor');
+assert.equal(damage.at(-1).n,30,'Quick-throw combines Attack and Headshot damage once');
+assert.equal(damage.at(-1).k,15);
+assert.equal(damage.at(-1).opts.headshot,true);
+assert.equal(damage.at(-1).opts.rangedHeadshotMastery,mastered.headshotMastery);
+assert.equal(damage.at(-1).opts.afflictionBonuses.bleedingHealth,1.1);
+assert.equal(effects.at(-1)[4],true,'the same accepted Quick-throw impact activates headshot enchantments');
+assert.equal(ammo.at(-1).m,2);
+assert.equal(mastered.afflictionBonuses.bleedingHealth,.15,'shared volley payload stays immutable');
+
+console.log('Ranged head geometry, moving animal skin, impact scaling, mastery isolation and cover precedence passed.');
+
+
+ // Verify the real mastery owner and both accepted resource transactions.
+const vm = require('node:vm');
+{
+  let spent = 0, rank = 5;
+  const listeners = {};
+  const profile = {};
+  const w = { Combat: { deps: { toolMasteryLevel: () => rank,
+    weaponDamageTypeForTool: key => key.startsWith('kylie') ? 'blunt' : 'sharp',
+    spendMotesOfProwess: cost => { spent += cost; return true; } } },
+    EnchantmentSystem: { rangedKey: key => key + '::ranged', getMasteryPowerMultiplier: key => key.endsWith('::ranged') ? .5 : 1 },
+    __hobunjiPlayerProfile: profile };
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js', 'utf8'), {
+    window: w, document: { addEventListener: (name, cb) => listeners[name] = cb }, localStorage: { getItem: () => null }
+  });
+  const api = w.CombatProgression;
+  assert.equal(api.getRangedEffects('crossbow', 'rangedAttack'), null, 'empty tracks allocate no shot package');
+  rank = 1;
+  assert.equal(api.choose('crossbow', 'rangedAttack', 2, 0), false);
+  assert.equal(spent, 0);
+  rank = 5;
+  for (const key of ['crossbow','kylie_copper','bshuakauitl_copper']) for (const id of ['rangedAttack','rangedHeadshot']) for (let level = 1; level <= 5; level++) {
+    const row = api.getTreeForTool(key,id)[level-1];
+    const idx = row.findIndex((_,i) => api.isOptionUnlocked(key,id,level,i));
+    assert(idx >= 0, key + ' has a default choice at every rank');
+    assert(api.choose(key,id,level,idx));
+  }
+  assert.equal(spent,90);
+  const blowgun = api.getTreeForTool('bshuakauitl_copper','rangedAttack')[0];
+  assert(blowgun.some(x => x.afflictions?.bruisedHealth));
+  assert(blowgun.some(x => x.afflictions?.bleedingHealth));
+  assert(blowgun.some(x => x.afflictions?.scentMarkedHealth));
+  assert(api.getTreeForTool('kylie_copper','rangedAttack')[0].every(x => !x.afflictions?.bleedingHealth));
+  assert.equal(api.getUnlockedLevel('crossbow','swingCombo'),0,'melee and ranged selections remain independent');
+  assert.equal(api.getRangedEffects('crossbow','rangedAttack').afflictions.bleedingHealth,
+    Array.from({length:5},(_,i)=>api.getChosenOption('crossbow','rangedAttack',i+1).afflictions?.bleedingHealth||0).reduce((a,b)=>a+b,0)*.5);
+  assert.equal(Object.keys(api.getRangedEffects('crossbow','rangedHeadshot').afflictions).length,0);
+  assert(api.getRangedEffects('crossbow','rangedHeadshot').quickBonusAfflictions.bleedingHealth > 0);
+  assert.equal(typeof profile.abilityProgression.crossbow.rangedAttack[1],'string');
+  const saved = JSON.parse(JSON.stringify(profile));
+  listeners.hobunjiPlayerReady({detail:saved});
+  assert.equal(api.getChosenOption('crossbow','rangedAttack',1).effectId,saved.abilityProgression.crossbow.rangedAttack[1]);
+  const preview = api.beginPreview('crossbow','rangedAttack',1,1);
+  assert(preview);
+  assert(api.getRangedEffects('crossbow','rangedAttack').afflictions.woundedStamina > 0);
+  api.endPreview(preview);
+  assert.equal(spent,90,'previews never purchase mastery');
+}
+{
+  const c = { console, performance:{now:()=>1000}, CustomEvent:class{}, dispatchEvent(){}, GameRandom:{random:()=>1} };
+  c.window=c;
+  vm.createContext(c);
+  vm.runInContext(fs.readFileSync('docs/js/combat/resource-system.js','utf8'),c);
+  const R=c.ResourceSystem;
+  const shooter={x:0,y:0}, calls=[];
+  c.Combat={deps:{player:shooter}};
+  c.WorldPopupText={showHeadshotCallout:(target,attacker)=>calls.push({target,attacker})};
+  const actor=()=>{const e={health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100,afflictions:{}};R.initEntity(e);return e;};
+  const mastery={quickBonusInstantEffects:[{id:'bleedout',amount:6,power:1}],quickBonusDebuffs:[{id:'exposed',durationS:12,power:1}]};
+  const options={attacker:shooter,ranged:true,headshot:true,rangedHeadshotMastery:mastery,attackPower:10,afflictionBonuses:{bleedingHealth:1}};
+  const checkAccepted=()=>{
+    const before=calls.length;
+    let e=actor();
+    R.applyDamage(e,10,options);
+    assert.equal(e.health,90,'Bleedout may not consume the current shot’s new buildup');
+    assert.equal(R.getAffliction(e,'bleedingHealth'),10);
+    assert.equal(R.getTimedDebuff(e,'exposed').stacks,16);
+    assert.equal(calls.length,before+1,'one accepted headshot produces one callout');
+    e=actor();R.addAffliction(e,'bleedingHealth',8);R.applyDamage(e,10,options);
+    assert.equal(e.health,82,'existing Bleeding is realized before fresh buildup');
+    assert.equal(R.getAffliction(e,'bleedingHealth'),10);
+    e=actor();R.addEnhancedResource(e,'mirroredHealth',40);R.applyDamage(e,10,options);
+    assert.equal(e.health,100,'shield absorbs raw damage');
+    assert.equal(R.getTimedDebuff(e,'exposed').stacks,16,'shielded but accepted headshots still grant mastery');
+    assert.equal(calls.length,before+3);
+    e=actor();R.applyDamage(e,10,{...options,headshot:false});
+    assert.equal(R.getTimedDebuff(e,'exposed'),null);
+    assert.equal(calls.length,before+3,'body shots never proc the headshot package');
+    R.applyDamage(e,0,options);
+    assert.equal(calls.length,before+3,'zero-damage rejected contact does not spawn a callout');
+    c.RomanceFamily={isProtectedFamilyChild:()=>true};R.applyDamage(e,10,options);delete c.RomanceFamily;
+    assert.equal(calls.length,before+3,'protected target never accepts the hit');
+  };
+  checkAccepted();
+  const core=fs.readFileSync('docs/js/combat/combat-core.js','utf8');
+  const start=core.indexOf('// Alcohol / drunken-affliction integration'),end=core.indexOf('  RS.spendStamina = function drunkenAwareSpendStamina',start);
+  assert(start>=0&&end>start);
+  vm.runInContext(core.slice(start,end)+'\n})();',c);
+  checkAccepted(); // The live Drunken Health adapter must preserve the same semantics.
+}
+console.log('Ranged mastery purchase, save identity, preview, accepted resource transactions and callout isolation passed.');

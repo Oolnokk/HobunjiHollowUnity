@@ -171,7 +171,7 @@ assert.match(animalPlaybackSource, /extraWetBase/, 'generic combat one-shots rou
 assert.match(source, /__combatVocalWet = window\.EnvironmentalReverb\?\.connectWetNode/, 'custom charge playback also sends into the current environmental reverb space');
 assert.match(animalPlaybackSource, /function stop\(fadeOutS = 0\)/, 'shared processed voice handles must support click-safe fade stops');
 assert.match(banditSource, /voiceCategory: 'combo'/, 'NPC combo attacks must carry semantic vocal metadata');
-assert.match(banditSource, /isComboFinisher: isFinalStep/, 'NPC combo finishers must carry their actual final-step flag so short skeleton grunts never replace their finishers');
+assert.match(banditSource, /isComboFinisher:\s*isFinalStep\s*&&\s*finalImpact/, 'NPC combo finishers must carry the final-step and final-impact flags so interior strikes do not get finisher vocalizations');
 assert.match(banditSource, /voiceCategory: 'quickAttack'/, 'NPC quick attacks must carry semantic vocal metadata');
 assert.match(banditSource, /voiceCategory: 'offensiveHold'/, 'NPC charged attacks must carry semantic vocal metadata');
 assert.match(source, /chargeRatePlan\(audibleBuffer\.duration/, 'charge duration math uses the silence-trimmed audible buffer');

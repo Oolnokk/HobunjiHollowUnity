@@ -187,7 +187,7 @@
   // AFTER startHold already passed this check but before it releases).
   function blockedByActionLock() {
     return !!(window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools') || window.PlayerDowned?.isDowned?.() || window.Mounts?.rideState === 'climbLeap'
-      || window.FeyHypedAttacks?.isReplaying?.(window.Combat?.deps?.player)); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
+      || window.FeyHypedAttacks?.isReplaying?.(window.Combat?.deps?.player) || window.BattleTactics?.ownsAttackWindup?.()); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
   }
 
   function blockedByStagger() {
@@ -202,6 +202,7 @@
   }
 
   function runAfterAttackAlignment(callback, slotIndex, slotId) {
+    if(window.BattleTactics?.hookOwnsAttacks?.())return null;
     if (queuedAttacks.size) dropStaleQueuedAttacks(); // Expired or invalid reservations must not swallow the next deliberate input.
     if (queuedAttacks.size) {
       // Even if the gate just cleared between frames, the reserved input runs first.
@@ -286,12 +287,13 @@
     if (window.GameplayInputRouter?.isAttackBlocked?.()) return; // Shared context ownership outranks every tap-slot attack, including delayed legacy attacks.
     window.BandageSystem?.cancel?.('attack');
     if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone) return;
+    if(window.BattleTactics?.hookOwnsAttacks?.()){if(slotIndex===1)window.BattleTactics.startHookThrow();return;}
     const slotId = 'tap' + slotIndex;
     const abilityId = window.Combat.loadout.getSlot(slotId); // Stable identity checked when the queued tap commits.
     const ability = abilityForId(abilityId);
     if (!ability?.onTap && window.Combat.loadout?.isMounted?.()) return; // An empty mounted slot cannot reserve the shared offensive buffer.
     runAfterAttackAlignment(() => {
-      if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || window.GameplayInputRouter?.isAttackBlocked?.() || window.Combat.loadout.getSlot(slotId) !== abilityId) return;
+      if (window.BattleTactics?.hookOwnsAttacks?.() || blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || window.GameplayInputRouter?.isAttackBlocked?.() || window.Combat.loadout.getSlot(slotId) !== abilityId) return;
       if (ability?.onTap) ability.onTap({ slotIndex, slotId });
       else if (!window.Combat.loadout?.isMounted?.()) legacyTapFallback(slotIndex); // An empty mounted slot never triggers an ordinary cut/slash as a fallback.
     }, slotIndex, slotId);
@@ -300,6 +302,7 @@
   function startHold(slotIndex) {
     const s = slots[slotIndex];
     if (!s || blockedByActionLock() || blockedByStagger() || window.GameplayInputRouter?.isAttackBlocked?.()) return;
+    if(window.BattleTactics?.hookOwnsAttacks?.()){if(slotIndex===1)window.BattleTactics.startHookThrow();return;}
     const slotId = 'hold' + slotIndex;
     const abilityId = window.Combat.loadout.getSlot(slotId); // Captures the held technique without relying on repeated lookup object identity.
     const ability = abilityForId(abilityId);
@@ -308,7 +311,7 @@
     s.releaseQueued = false;
     const start = () => {
       s.alignmentRequest = null;
-      if (blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || (!s.down && !s.releaseQueued) || !ability?.onHoldStart || window.GameplayInputRouter?.isAttackBlocked?.() || window.Combat.loadout.getSlot(slotId) !== abilityId) {
+      if (window.BattleTactics?.hookOwnsAttacks?.() || blockedByActionLock() || blockedByStagger() || window.Combat.deps?.player?.prone || (!s.down && !s.releaseQueued) || !ability?.onHoldStart || window.GameplayInputRouter?.isAttackBlocked?.() || window.Combat.loadout.getSlot(slotId) !== abilityId) {
         s.holdAbility = null;
         s.releaseQueued = false;
         return;
@@ -515,6 +518,7 @@
     abortAllPresses,
     fireTap,
     getState,
+    hasPendingAttack: () => queuedAttacks.size>0||slots[1].down||slots[2].down||!!slots[1].alignmentRequest||!!slots[2].alignmentRequest||slots[1].holdStarted||slots[2].holdStarted, // Shared reservation check, no snapshot allocation.
     queueSnapshot: () => [...queuedAttacks.keys()],
     autoTargetAvailable: MOBILE_AUTO_TARGET_AVAILABLE,
     isAutoTargetEnabled,

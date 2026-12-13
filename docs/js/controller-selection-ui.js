@@ -22,7 +22,7 @@
     utilityMenu: Object.freeze({ kind: 'utilities', open: 'openUtilities', step: 'scrollEntries' }),
     socialWheel: Object.freeze({ kind: 'social' }),
   }); // Maps bindable opener actions to the existing selector APIs they own while held.
-  const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS)); // Used each frame to find the first configured selector opener currently held.
+  const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS).filter(id=>id!=='itemSelect')); // Used each frame to find the first configured selector opener currently held.
 
   const state = {
     inputSource: null, // Original physical controller opener; router owns its terminal edge.
@@ -231,7 +231,8 @@
   }
 
   function stepItemCategoryButtons(frame) {
-    if (state.kind !== 'item' || sharedArch()?.currentMode?.() !== 'item') return false;
+    const mode = sharedArch()?.currentMode?.(); // Both portions of the combined tool/item selector share the original opener.
+    if (!((state.kind === 'tool' && (mode === 'tool' || mode === 'item')) || (state.kind === 'item' && mode === 'item'))) return false;
     const previousPressed = state.openerCode !== 'Button0' && frame.pressed?.has?.('Button0'); // A jumps to the preceding owned category while Item Select remains held.
     const nextPressed = state.openerCode !== 'Button3' && frame.pressed?.has?.('Button3'); // Y jumps to the following owned category without swapping weapons.
     if (Boolean(previousPressed) === Boolean(nextPressed)) return false; // Ignore simultaneous A+Y and ordinary frames.

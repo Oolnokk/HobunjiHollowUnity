@@ -708,6 +708,7 @@
   // same object reference.
   window.Combat.applyQuickAttackConfig = function (cfg) {
     if (!cfg) return;
+    window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (cfg.techniques) {
       for (const id of Object.keys(TECHNIQUES)) {
         const override = cfg.techniques[id];

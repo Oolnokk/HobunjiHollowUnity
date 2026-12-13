@@ -30,10 +30,14 @@
     const { family, weapon, rank, def } = equipped(quest, deps); // Snapshot the exact weapon for every generated trial.
     const options = []; // Flattened live upgrade options become generated practice stages.
     if (family === 'ranged') {
-      const catalog = rank % 2 ? window.RangedWeapons?.BASIC_AMMO_EFFECTS : Object.values(window.RangedWeapons?.SPECIAL_AMMO_TYPES || {}); // Use the actual ammo catalog shown in Loadout.
-      for (const option of catalog || []) options.push({ id: `ammo_${option.id}`, label: option.label, desc: option.desc, abilityName: rank % 2 ? 'Basic ammunition' : 'Special ammunition', check: 'rangedHit', count: 1, hostile: rank % 2 === 0,
-        instruction: 'Use Weapon Action 1 to load and fire, and hit Oddclaw. The preview ammunition is already selected.',
-        preview: { kind: rank % 2 ? 'basicAmmo' : 'specialAmmo', rank, optionId: option.id } });
+      for (const [ability, abilityName] of [['rangedAttack', 'Attack'], ['rangedHeadshot', 'Headshot']]) {
+        const row = window.CombatProgression?.getTreeForTool(weapon, ability)?.[rank - 1] || [];
+        for (const [index, option] of row.entries()) if (window.CombatProgression.isOptionUnlocked(weapon, ability, rank, index)) options.push({
+          id: `${ability}_${option.effectId}`, label: option.label, desc: option.desc, abilityName, check: 'rangedHit', count: 1, hostile: false,
+          instruction: ability === 'rangedHeadshot' ? 'Load, fire and land a headshot on Oddclaw.' : 'Load, fire and hit Oddclaw.',
+          preview: { kind: 'rangedMastery', ability, rank, index },
+        });
+      }
     } else {
       const seen = new Set(); // The same technique in two held slots only needs one set of trials.
       for (const slot of ['tap1', 'tap2', 'hold1', 'hold2']) {
@@ -48,7 +52,7 @@
       }
     }
     if (!options.length) throw new Error('The equipped weapon’s upgrade choices are not ready.');
-    const context = { weapon, weaponName: def.label || weapon, rank, options, scope: family === 'ranged' ? 'its ammunition' : 'your equipped techniques' }; // Reusable context placeholders keep the lesson template compact.
+    const context = { weapon, weaponName: def.label || weapon, rank, options, scope: family === 'ranged' ? 'its attacks and headshots' : 'your equipped techniques' }; // Reusable context placeholders keep the lesson template compact.
     const steps = window.DialogueTemplates.expand([intro, trials, { id: 'mastery_finish', title: 'Compare your choices', check: 'read', weapon: '{{context:weapon}}', text: 'You have tried the Mastery {{context:rank}} choices for your {{context:weaponName}}. Your permanent upgrades are unchanged. Open this weapon’s Loadout when you are ready to choose; normal prerequisites and costs still apply.' }], context); // One serial flow, independent of the NPC's permanent dialogue tree.
     for (const lesson of steps) lesson.equipSlot = family;
     return { ...quest, steps, weapon, family, context, signature: JSON.stringify([weapon, rank, options.map(option => [option.id, option.slot])]) };

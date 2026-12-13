@@ -578,6 +578,13 @@
           "conditions": {}
         },
         {
+          "id": "comboManeuverManual",
+          "kind": "generator",
+          "generatorKey": "comboManeuverManual",
+          "chance": 0.15,
+          "conditions": {}
+        },
+        {
           "id": "clothing",
           "kind": "generator",
           "generatorKey": "treasureDyedClothing",

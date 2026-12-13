@@ -274,23 +274,33 @@
   // Priority lists are highest-first: locked perks are skipped until affordable.
   const ENEMY_COMBAT_CLASSES = Object.freeze({
     bruiser: {
-      quick: ['exhaustCutter', 'exhaustCutter', 'mercySpike'], chargeChance: 0.65, counterChance: 0.10,
+      quick: ["exhaustCutter","crushingCorner","balanceBreaker","bloodiedResolve"], chargeChance: 0.65, counterChance: 0.10,
+      comboPools: [["comboStandardOpener","comboBroadStrike","comboBroadStrike"],["comboWhirl","comboDoubleStrike","comboWhirl"],["comboGroundbreaker","comboCrushingStrike","comboCyclone"]], wool: 'heavy', clothingCoverage: 0.87,
+      masteryStats: ["damageMul","knockbackMul"], masteryAfflictions: ["bruisedHealth","congealedHealth","shatteredStamina","woundedStamina","bleedingHealth"],
       priority: ['empowerOffensiveDebuffs', 'empowerDamageEffects', 'empowerHeavyAttacks', 'empowerQuickAttacks', 'increaseFootingDamage', 'increaseAoe', 'increaseFootingResistance', 'empowerRawDamage', 'increaseHealth', 'increaseStamina'],
     },
     assassin: {
-      quick: ['backstabFlick', 'backstabFlick', 'mercySpike'], chargeChance: 0.15, counterChance: 0.45,
+      quick: ["backstabFlick","backstabFlick","backstabFlick","mercySpike","opportunistJab"], chargeChance: 0.15, counterChance: 0.25, flurryShare: 0.85, flurryChance: 0.65,
+      comboPools: [["comboRapidOpener","comboRapidOpener","comboAdvancingStrike"],["comboTripleStrike","comboDoubleStrike","comboDrivingStrike"],["comboFinalBarrage","comboFinalBarrage","comboStandardFinisher"]], wool: 'light', clothingCoverage: 0.25,
+      masteryStats: ["lungeMul","staminaCostMul","rangeMul"], masteryAfflictions: ["bleedingHealth","poisonedHealth","infectedStamina","windedStamina","shatteredStamina"],
       priority: ['empowerDamageEffects', 'empowerOffensiveDebuffs', 'empowerQuickAttacks', 'increaseLungeDistance', 'reduceStaminaUse', 'increaseFootingDamage', 'empowerRawDamage', 'increaseStamina', 'increaseHealth'],
     },
     guardian: {
-      quick: ['exhaustCutter', 'mercySpike'], chargeChance: 0.3, counterChance: 0.85,
+      quick: ["retaliator","groundingStrike","balanceBreaker","exhaustCutter"], chargeChance: 0.3, counterChance: 0.85,
+      comboPools: [["comboBroadStrike","comboStandardOpener"],["comboWhirl","comboStandardFollowUp","comboDrivingStrike"],["comboGroundbreaker","comboCyclone","comboGroundbreaker"]], wool: 'heavy', clothingCoverage: 0.92,
+      masteryStats: ["staminaCostMul","knockbackMul","rangeMul"], masteryAfflictions: ["windedStamina","shatteredStamina","woundedStamina","infectedStamina","bruisedHealth"],
       priority: ['empowerOffensiveDebuffs', 'empowerDamageEffects', 'empowerDefensiveAttacks', 'empowerHeavyAttacks', 'increaseFootingResistance', 'reduceStaminaUse', 'increaseFootingDamage', 'increaseHealth', 'increaseStamina', 'empowerRawDamage'],
     },
     duelist: {
-      quick: ['mercySpike', 'mercySpike', 'exhaustCutter', 'backstabFlick'], chargeChance: 0.35, counterChance: 0.65,
+      quick: ["mercySpike","opportunistJab","crossStrike","reelingStrike","backstabFlick","retaliator"], chargeChance: 0.35, counterChance: 0.50, flurryShare: 0.45, flurryChance: 0.42,
+      comboPools: [["comboStandardOpener","comboRapidOpener","comboAdvancingStrike"],["comboDoubleStrike","comboStandardFollowUp","comboDrivingStrike"],["comboCrushingStrike","comboFinalBarrage","comboStandardFinisher"]], wool: 'light', clothingCoverage: 0.55,
+      masteryStats: ["rangeMul","staminaCostMul","damageMul"], masteryAfflictions: ["bleedingHealth","woundedStamina","windedStamina","bruisedHealth"],
       priority: ['empowerDamageEffects', 'empowerOffensiveDebuffs', 'empowerQuickAttacks', 'empowerDefensiveAttacks', 'reduceStaminaUse', 'increaseLungeDistance', 'increaseFootingResistance', 'increaseStamina', 'empowerRawDamage', 'increaseHealth'],
     },
     vanguard: {
-      quick: ['exhaustCutter', 'mercySpike', 'exhaustCutter'], chargeChance: 0.5, counterChance: 0.20,
+      quick: ["exhaustCutter","momentumBreaker","groundingStrike","crushingCorner","balanceBreaker"], chargeChance: 0.5, counterChance: 0.20,
+      comboPools: [["comboAdvancingStrike","comboBroadStrike","comboBroadStrike"],["comboDrivingStrike","comboWhirl","comboWhirl"],["comboCyclone","comboCyclone","comboGroundbreaker"]], wool: 'heavy', clothingCoverage: 0.83,
+      masteryStats: ["lungeMul","knockbackMul","damageMul"], masteryAfflictions: ["bruisedHealth","woundedStamina","shatteredStamina","congealedHealth"],
       priority: ['empowerOffensiveDebuffs', 'empowerDamageEffects', 'empowerHeavyAttacks', 'increaseAoe', 'increaseLungeDistance', 'increaseFootingDamage', 'increaseHealth', 'empowerRawDamage', 'increaseStamina'],
     },
   }); // Shared class templates used only during enemy generation.
@@ -329,9 +339,20 @@
     return pool[Math.min(pool.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * pool.length)))];
   }
 
+  function enemyComboManeuvers(combatClass, random = Math.random) {
+    const catalog = window.ComboManeuvers, template = ENEMY_COMBAT_CLASSES[combatClass]; // Selection occurs once during generation, never in combat AI.
+    if (!catalog || !template) return null;
+    return catalog.roles.map((role, index) => {
+      const pool = template.comboPools[index].filter(id => catalog.get(id)?.role === role);
+      return pool[Math.min(pool.length-1,Math.max(0,Math.floor((Number(random())||0)*pool.length)))] || catalog.defaults[index];
+    });
+  }
+
   function enemyHeldAttack(combatClass, random = Math.random) {
     const template = ENEMY_COMBAT_CLASSES[combatClass] || ENEMY_COMBAT_CLASSES.duelist; // A single unlocked held slot is filled by the class's weighted choice.
-    return random() < template.counterChance ? 'counterShield' : 'chargedBreaker';
+    const roll=random(); // Single spawn-time roll; the offensive remainder is split by the class.
+    if (roll < template.counterChance) return 'counterShield';
+    return roll < template.counterChance+(1-template.counterChance)*(template.flurryShare||0) ? 'acceleratingFlurry' : 'chargedBreaker';
   }
 
   function buildEnemyCombatProfile(combatClass, level, loadout = {}, attackTag = '', rangedWeaponKey = null) {
@@ -350,9 +371,9 @@
     const hasHeavyCombo = Array.isArray(combo) ? combo.some(step => step.heavy === true) : ['swingCombo', 'pokeCombo'].includes(loadout.tap1);
     const usable = perk => {
       if (perk.id === 'increaseLootQuality') return false;
-      if (perk.id === 'empowerQuickAttacks') return ['exhaustCutter', 'backstabFlick', 'mercySpike'].includes(loadout.tap2);
+      if (perk.id === 'empowerQuickAttacks') return Object.values(ENEMY_COMBAT_CLASSES).some(template => template.quick.includes(loadout.tap2)) || !!window.Combat?.quickAttackData?.TECHNIQUES?.[loadout.tap2];
       if (perk.id === 'empowerDefensiveAttacks') return loadout.hold2 === 'counterShield';
-      if (perk.id === 'empowerHeavyAttacks') return loadout.hold1 === 'chargedBreaker' || hasHeavyCombo;
+      if (perk.id === 'empowerHeavyAttacks') return ['chargedBreaker','acceleratingFlurry'].includes(loadout.hold1) || hasHeavyCombo;
       const family = {empowerDamageEffects:'damage', empowerControlEffects:'control', empowerOffensiveDebuffs:'offensiveDebuff', empowerDefensiveDebuffs:'defensiveDebuff'}[perk.id];
       return !family || attackFamilies.has(family);
     };
@@ -378,6 +399,7 @@
         lunge: 1 + getRank('increaseLungeDistance') * 0.12,
         aoe: 1 + getRank('increaseAoe') * 0.10,
         chargeChance: template.chargeChance,
+        flurryChance: template.flurryChance ?? template.chargeChance,
         comboDamage: combatDamageMultiplier({}, getRank),
         quickDamage: combatDamageMultiplier({category:'quickAttack'}, getRank),
         heavyDamage: combatDamageMultiplier({heavy:true}, getRank),
@@ -559,7 +581,7 @@
     pointsEarned, pointsSpent, pointsAvailable,
     increase, decrease, resetTree,
     combatDamageMultiplier, footingDamageMultiplier,
-    ENEMY_COMBAT_CLASSES, enemyCombatLevel, enemyCombatRandom, rollEnemyCombatClass, enemyQuickAttack, enemyHeldAttack, buildEnemyCombatProfile, scaleEnemyCombatHit,
+    ENEMY_COMBAT_CLASSES, enemyCombatLevel, enemyCombatRandom, rollEnemyCombatClass, enemyQuickAttack, enemyComboManeuvers, enemyHeldAttack, buildEnemyCombatProfile, scaleEnemyCombatHit,
     render,
   };
 })();

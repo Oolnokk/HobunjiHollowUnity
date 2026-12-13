@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261213nuhonganSize90v4';
+import { EnemyPreview } from './preview.js?v=20261213comboTactics1';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {
@@ -1317,6 +1317,9 @@ function showRecord(record) {
     fact('Health / Stamina', def.maxHealth + ' / ' + def.maxStamina),
     ...(def.combatClass ? [
       fact('Combat class / level', def.combatClass + ' / ' + def.combatLevel),
+      ...(def.banditAbilityLoadout?.comboManeuvers ? [fact('Combo maneuvers', def.banditAbilityLoadout.comboManeuvers.map(id=>window.ComboManeuvers?.get(id)?.label||id).join(' → '),true)] : []),
+      ...(record.roster.classWoolMaterial ? [fact('Clothing material / weight', (record.roster.classWoolMaterial==='heavy'?'Heavy Wool':'Light Wool')+' / '+(window.ClothingWeavingSystem?.totalOutfitWeight?.(window.ClothingWeavingSystem.outfitItemsFromRoster(record.roster))??'unknown'),true)] : []),
+      ...(def.combatClassMasteryChoices ? [fact('Class mastery choices', Object.entries(def.combatClassMasteryChoices).map(([ability,choices])=>ability+': '+choices.join(', ')).join(' · '),true)] : []),
       fact('Combat perks (' + def.combatPerkPointsSpent + ' points)', Object.entries(def.combatPerks || {}).map(([id, rank]) => (window.PerkSystem?.TREES.combat.find(p => p.id === id)?.name || id) + ' ' + rank).join(' · '), true),
     ] : []),
     fact('Weapon', def.weaponKey),

@@ -25,7 +25,7 @@ function makeZoneLayout() {
   return { cols, rows, tiles, toTownExit: { col: 20, row: 0 }, tradeExit: { col: 20, row: 59, side: 'south' }, buildings: [], dens: [], localeInstances: [] };
 }
 
-function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], marketStations = [] } = {}) {
+function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], marketStations = [], tactics = false } = {}) {
   const toasts = [];
   const townZone = { buildings: townBuildings, npcStations: marketStations }; // Active authoring layout queried by caravan pathfinding.
   const window = {
@@ -69,6 +69,7 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
     fish_winter: { label: 'Winter Fish', sellPrice: 30 }, fish_any: { label: 'Any Fish', sellPrice: 10 },
     yellowDew: { label: 'Yellow Dew', sellPrice: 9, tags: ['Dry Season'] }, greenDew: { label: 'Green Dew', sellPrice: 9, tags: ['Wet Season'] },
   };
+  if(tactics){window.BattleTactics={UNLOCK_ITEMS:{vault:{key:'battleTacticVaultScroll'}}};ITEM_DEFS.battleTacticVaultScroll={label:'Monastic Technique: Vault',sellPrice:120};}
   const metals = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'];
   metals.forEach((m, i) => { ITEM_DEFS[`bar_${m}`] = { label: `Bar ${i + 1}`, sellPrice: 4 + (i + 1) * 3 }; });
   const inventory = { gold: 10000 };
@@ -458,3 +459,14 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   assert.equal(member.roster.appearance.gender, 'male', 'roster never switches a trader to female');
   console.log('slagothim traders: ok');
 })().catch(error => { console.error(error); process.exit(1); });
+
+{
+  const {T}=makeHarness({tactics:true});
+  let seed=7,seen=0;const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  for(let n=0;n<1000;n++){
+    const offers=T.__test.rollStock(rng,2).filter(e=>String(e.key).startsWith('battleTactic'));
+    assert.ok(offers.length<=1);
+    if(offers.length){seen++;assert.equal(offers[0].key,'battleTacticVaultScroll');assert.equal(offers[0].qty,1);assert.equal(offers[0].rare,true);}
+  }
+  assert.ok(seen>30&&seen<140,'Vault has rare, nonzero caravan stock');
+}

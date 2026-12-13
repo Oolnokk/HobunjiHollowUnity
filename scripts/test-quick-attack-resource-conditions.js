@@ -180,7 +180,7 @@ const coreSource=fs.readFileSync('docs/js/combat/combat-core.js','utf8');
 const coreStart=coreSource.indexOf('  function fireStagedStrike('),coreEnd=coreSource.indexOf('  function finishStagedAction(',coreStart);
 assert(coreStart>=0&&coreEnd>coreStart);
 context.deps={player:attackerNew};
-vm.runInContext(coreSource.slice(coreStart,coreEnd)+'\nwindow.testFireStagedStrike=fireStagedStrike;',context);
+vm.runInContext('let currentStagedStrike = null;\n'+coreSource.slice(coreStart,coreEnd)+'\nwindow.testFireStagedStrike=fireStagedStrike;',context);
 for(const data of [{isBandit:true,attacker:targetNew,flasker:true},{isBandit:true,attacker:targetNew,lichCast:true}]){
   context.testFireStagedStrike({data,onStrike(){}});
   assert(!evaluate().opportunistJab,'release-only staged action must not manufacture a melee miss');
