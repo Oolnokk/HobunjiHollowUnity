@@ -1365,7 +1365,7 @@
     c._banditSwingHoldS = Math.max(0, Number(c._banditSwingHoldS) || 0) / payment.tempo; // Existing SharedAttackPose holder follows its own doubled-speed attack clock.
     c._banditSwingReturnS = Math.max(0, Number(c._banditSwingReturnS) || 0) / payment.tempo;
     const firstLunge = c._banditLunging && (Number(c._banditLungeDistancePx) || 0) > 0
-      ? { distancePx: c._banditLungeDistancePx, hitTest: c._banditLungeHitTest } : null; // Captured once because the live lunge's hit-stop clears its cone metadata.
+      ? { distancePx: Math.min(c._banditLungeDistancePx, c._banditLungeHitTest?.authoredLungePx ?? Infinity), hitTest: c._banditLungeHitTest } : null; // Captured once because the live lunge's hit-stop clears its cone metadata.
     if (c._banditLunging) {
       c._banditLungeDur /= payment.tempo; // The same swept lunge travels its authored distance within the accelerated first windup.
       c._banditLungeT /= payment.tempo;
@@ -1562,7 +1562,7 @@
     // at -- so a close target simply skips the lunge (distancePx <= 0)
     // instead of overshooting it.
     if (targetPlayer && hitTest) {
-      const currentDist = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y);
+      const currentDist = hitTest.comboPursuit ? (window.Combat?.comboData?.projectedKnockbackRange?.(c,targetPlayer,durationS) ?? Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)) : Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y);
       const haltDist = hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN;
       distancePx = Math.min(distancePx, Math.max(0, currentDist - haltDist));
       if (distancePx <= 0 && lungeProfile.hopUnits <= 0.01) return;
@@ -1603,6 +1603,7 @@
   const BANDIT_LUNGE_HALT_MARGIN = 0.68;
   function isPlayerInBanditLungeCone(c, hitTest, targetPlayer) {
     if (!hitTest || targetPlayer.health <= 0) return false;
+    if (hitTest.comboPursuit && (Number(targetPlayer.invulnUntil) > performance.now() || ((targetPlayer.knockbackT > 0 || targetPlayer.proneThrowT > 0) && (window.Combat?.comboData?.projectedKnockbackRange?.(c,targetPlayer,c._banditLungeT) ?? 0) > hitTest.rangePx))) return false;
     return window.Combat?.meleeHit?.(c, targetPlayer, {
       rangePx: hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN,
       halfConeRad: hitTest.halfConeRad,
@@ -1709,7 +1710,9 @@
   function banditComboPursuitPx(c, target, loadout) {
     const receipt = c._banditComboPursuit; // No target scan; only a live, same-opponent combo can use the bonus.
     return c._banditComboIndex > 0 && receipt && receipt.loadout === loadout
-      && (!target || receipt.target === target) && receipt.target?.health > 0
+      && (!target || receipt.target === target) && receipt.target?.health > 0 && !receipt.target._downed && !receipt.target._denHidden && !receipt.target._deathTransitionStarted && !receipt.target._inCutscene
+      && receipt.area === c.areaId && (!receipt.target.areaId || receipt.target.areaId === c.areaId) && receipt.weapon === c.def?.weaponKey
+      && receipt.opener === loadout?.comboManeuvers?.[0] && receipt.follow === loadout?.comboManeuvers?.[1] && receipt.finisher === loadout?.comboManeuvers?.[2]
       && receipt.until > (window.SimClock?.now?.() ?? performance.now()) ? receipt.px : 0;
   }
   function fireBanditComboStep(c,def,loadout,targetPlayer,opts=null) {
@@ -1751,7 +1754,7 @@
       const shouldRetreat=isFinalStep||!comboStepHit;
       c.attackCooldownT=shouldRetreat?def.attackCooldownS:BANDIT_COMBO_CHAIN_GAP_S/shapeStats.speed;
       if(shouldRetreat){c.retreatT=banditRetreatDurationS((c._banditComboLandCount||0)/steps.length);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;}
-      else if (opponentHit&&targetPlayer.health>0&&!targetPlayer._downed) c._banditComboPursuit={target:targetPlayer,loadout,px:(c._banditComboOpenerPx||0)+slotKnockbackPx,until:(window.SimClock?.now?.()??performance.now())+(comboData.COMBO_RESET_S??1.8)*1000};
+      else if (opponentHit&&targetPlayer.health>0&&!targetPlayer._downed) c._banditComboPursuit={target:targetPlayer,loadout,area,weapon:weaponKey,opener:loadout?.comboManeuvers?.[0],follow:loadout?.comboManeuvers?.[1],finisher:loadout?.comboManeuvers?.[2],px:(c._banditComboOpenerPx||0)+slotKnockbackPx,until:(window.SimClock?.now?.()??performance.now())+(comboData.COMBO_RESET_S??1.8)*1000};
     }
     function runImpact(index){
       if(customChain&&!valid()){finish(true);return false;}
@@ -1772,7 +1775,8 @@
       c._banditSwingPower=pose?1:(step.power||1);c._banditSwingPoseScale=1;c._banditSwingWindupCurve=null;
       c._banditSwingHoldS=(step.holdS||0)/shapeStats.speed;c._banditSwingReturnS=(step.returnS||0)/shapeStats.speed;
       const authoredLungePx=deps.TILE*(step.lungeMul??1)*(comboData.LUNGE_SCALE||1.5)*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,loadout.tap1,'lungeMul');
-      const lungeBudgetPx=authoredLungePx+nextImpactPursuitPx;
+      const earnedPursuitPx=nextImpactPursuitPx;
+      const lungeBudgetPx=authoredLungePx+earnedPursuitPx;
       nextImpactPursuitPx=0;
       if(comboStep===0)c._banditComboOpenerPx+=authoredLungePx;
       let impactKnockbackPx=0; // Only the committed opponent funds pursuit.
@@ -1782,7 +1786,7 @@
         const gapPx=Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)-rangePx*BANDIT_LUNGE_HALT_MARGIN;
         if(gapPx>0)beginBanditLunge(c,Math.min(lungeBudgetPx,gapPx),lungeDurationS,null,null);
         window.NpcDuelStaging.maybeStageDodge(targetPlayer,c,step.windupS/shapeStats.speed);
-      }else beginBanditLunge(c,lungeBudgetPx,lungeDurationS,{rangePx,halfConeRad},targetPlayer);
+      }else beginBanditLunge(c,lungeBudgetPx,lungeDurationS,{rangePx,halfConeRad,authoredLungePx,...(earnedPursuitPx>0?{comboPursuit:true}:{})},targetPlayer);
       const afflictions=staged?null:namedMasteryAfflictions(def,loadout.tap1),budget=impact?.effect??1;
       const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
       const action=beginBanditMeleeStage(c,{

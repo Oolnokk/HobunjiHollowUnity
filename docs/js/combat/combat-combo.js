@@ -143,6 +143,32 @@
     return Math.max(intended, Number.isFinite(immediate) ? immediate : 0);
   }
 
+  function pursuitTargetLive(target, area, roster) {
+    return !!target && target.health > 0 && !target._downed && !target._deathTransitionStarted && !target._denHidden && !target._inCutscene
+      && (!area || target.areaId === area)
+      && (!roster || (typeof roster.has === 'function' ? roster.has(target) : typeof roster.includes !== 'function' || roster.includes(target)));
+  }
+  function livePursuitDistance(contacts, area, roster) {
+    let distance = -1; // Distinguish no surviving contact from a valid zero-knockback contact.
+    if (contacts) for (const [target, px] of contacts) if (pursuitTargetLive(target, area, roster)) distance = Math.max(distance, px);
+    return distance;
+  }
+  // A pursuit lunge may begin while the previous impact is still moving the victim.
+  // Use the real remaining horizontal impulse, not its original full displacement.
+  function projectedKnockbackRange(attacker, target, horizonS = Infinity) {
+    const dx = target.x - attacker.x, dy = target.y - attacker.y;
+    const current = Math.hypot(dx, dy);
+    const prone = target.prone && target.proneThrowT > 0;
+    const remaining = prone ? target.proneThrowT : target.knockbackT;
+    if (!(remaining > 0)) return current;
+    const dt = Math.min(remaining, Math.max(0, horizonS));
+    const vx = Number(prone ? target.proneThrowVX : target.knockbackVX) || 0;
+    const vy = Number(prone ? target.proneThrowVY : target.knockbackVY) || 0;
+    // Only delay a stop for a victim moving away, never for one approaching the attacker.
+    if (!(dx * vx + dy * vy > 0)) return current;
+    return Math.max(current, Math.hypot(dx + vx * dt, dy + vy * dt));
+  }
+
   const STANDARD_IMPACTS = Object.freeze([Object.freeze({damage:1,lunge:1,effect:1,knockback:1})]); // Reuse the baseline budget instead of allocating it on every ordinary tap.
   function registerCombo(id, label, steps, templateId) {
     COMBO_TEMPLATE_IDS[id] = templateId;
@@ -153,7 +179,7 @@
     let lastPlayer = null; // Identity of the actor owning the entire three-slot chain.
     let lastArea = null; // Setup hits never survive an area transition.
     let impactParity = 0; // Custom chains mirror by physical impact, not by tap number.
-    let pursuitPx = 0; // One-use distance earned by a connected setup slot.
+    let pursuitContacts = null; // One-use per-target displacement receipts from the previous paid slot.
     let openerLungePx = 0; // Authored opener distance, excluding any pursuit.
     let lastWeaponKey = null; // Switching weapons invalidates the previous weapon's combo and its landed setup hits.
     let firstHits = new Set(); // Exact creatures struck by step one; geometry alone does not count if they dodge.
@@ -178,7 +204,7 @@
       if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey || choiceSignature !== lastChoiceSignature || area !== lastArea || committedPlayer !== lastPlayer) {
         impactParity = 0;
         comboIndex = 0;
-        pursuitPx = 0; openerLungePx = 0;
+        pursuitContacts = null; openerLungePx = 0;
         firstHits.clear();
         secondHits.clear();
       }
@@ -191,10 +217,11 @@
       // strike-time consumers receive the identity/pitch of this attack,
       // rather than the next attack in the sequence.
       const comboStep = comboIndex % steps.length;
-      let nextImpactPursuitPx = comboStep === 0 ? 0 : pursuitPx; // Consume on commitment even if the attack misses.
-      pursuitPx = 0;
+      const previousDistance = comboStep === 0 ? -1 : livePursuitDistance(pursuitContacts, area, deps.hostileObjects);
+      let nextImpactPursuitPx = previousDistance < 0 ? 0 : openerLungePx + previousDistance; // Recheck live recipients on input; consume even on a miss.
+      pursuitContacts = null;
       if (comboStep === 0) openerLungePx = 0;
-      let slotKnockbackPx = 0; // Largest impulse, not a sum across victims.
+      let slotPursuitContacts = null; // Allocate only on a successful contact; keep separate victim budgets.
       const baseStep = steps[comboStep]; // The original slot retains its authoritative balance and weapon style.
       const maneuver = catalog?.get(selections[comboStep]);
       const customized = !!maneuver && !maneuver.isDefault;
@@ -242,7 +269,7 @@
       // cooldown" rule.
       function cancelSlot() {
         if (attackOutcome) window.ResourceSystem?.finishAttackOutcome?.(attackOutcome, !attackOutcome.contact);
-        busyAction = null; comboIndex = 0; impactParity = 0; pursuitPx = 0; openerLungePx = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99;
+        busyAction = null; comboIndex = 0; impactParity = 0; pursuitContacts = null; openerLungePx = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99;
       }
       function validSlot() {
         return deps.player === committedPlayer && window.Combat.deps?.player === committedPlayer
@@ -302,7 +329,15 @@
       nextImpactPursuitPx = 0;
       const lungePx = authoredLungePx + earnedPursuitPx;
       if (comboStep === 0) openerLungePx += authoredLungePx;
-      let impactKnockbackPx = 0; // This physical strike/echo funds the next one.
+      let impactContacts = null; // This impact alone funds an interior follow-up or echo.
+      let impactKnockbackPx = 0; // Copyable diagnostics; actual credits use live recipients.
+      function recordPursuitContact(target, distancePx) {
+        if (!pursuitTargetLive(target, area)) return;
+        const px = Math.max(0, Number.isFinite(distancePx) ? distancePx : 0);
+        impactKnockbackPx = Math.max(impactKnockbackPx, px);
+        if (!isFinisher) { slotPursuitContacts ||= new Map(); slotPursuitContacts.set(target, Math.max(slotPursuitContacts.get(target) || 0, px)); }
+        impactContacts ||= new Map(); impactContacts.set(target, Math.max(impactContacts.get(target) || 0, px));
+      }
       let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || baseAfflictions, attackContext.modifiers?.affliction || 1)
         || baseAfflictions;
 
@@ -330,7 +365,7 @@
       // early the moment a hostile is inside this step's own hit cone
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(circular ? { horizontalOnly: true } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(circular ? { horizontalOnly: true } : {}), ...(earnedPursuitPx > 0 ? { comboPursuit: true } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       // The pose reaches its authored Strike endpoint only after BOTH the
       // windup and strike interpolation intervals. Firing gameplay impact at
@@ -366,7 +401,8 @@
         playerAttackTiming: true,
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
         deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
-        onFeyHypedEchoHit: (target, distancePx = 0) => { if (!slotHits.has(target)) { (echoOnlyHits ||= new Set()).add(target); slotHits.add(target); } if (target.health > 0) impactKnockbackPx = Math.max(impactKnockbackPx, distancePx); }, // No extra mastery, mark or special effect is awarded here.
+        onFeyHypedEchoHit: (target, distancePx = 0) => { if (!slotHits.has(target)) { (echoOnlyHits ||= new Set()).add(target); slotHits.add(target); } recordPursuitContact(target, distancePx); }, // No extra mastery, mark or special effect is awarded here.
+        getFeyHypedPursuitPx: () => Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)), // A paid echo can chase its own primary shove, never re-spend the previous slot's credit.
         windupS: impactAtS,
         strikeS: 0,
         recoverS: 0,
@@ -437,7 +473,7 @@
               specialComboFinisher: specialProc, // Distinguishes the qualified bonus from the ordinary heavy third hit.
             });
             if (applied === false) continue; // Rejected contacts do not qualify later slots or grant mastery.
-            impactKnockbackPx = Math.max(impactKnockbackPx, landedKnockbackDistance(c, previousKnockback, hitX, hitY));
+            recordPursuitContact(c, landedKnockbackDistance(c, previousKnockback, hitX, hitY));
             const acceptedHealthDamage = Math.max(0, healthBefore - (Number(c.health) || 0)); // Exclude subsequent Bleedout from damage-derived enchantment healing.
             if (bleedoutBudget > 0 && c.health > 0) window.ResourceSystem?.bleedOut?.(c, bleedoutBudget, { source: 'Combo: Special Finisher' }); // Only admitted hits consume pre-existing Bleeding.
             if (specialOnce && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
@@ -479,14 +515,12 @@
         onComplete: () => {
           if (customChain && !validSlot()) { cancelSlot(); return; }
           busyAction = null;
-          slotKnockbackPx = Math.max(slotKnockbackPx, impactKnockbackPx);
-          if (!finalImpact) { nextImpactPursuitPx = impactKnockbackPx; runImpact(impactIndex + 1); return; } // Interior hits earn only displacement, never another full opener bonus.
-          if (!isFinisher) {
-            let liveContact = false;
-            for (const target of slotHits) if (target.health > 0 && !target._downed && (!area || target.areaId === area)) { liveContact = true; break; }
-            pursuitPx = liveContact ? openerLungePx + slotKnockbackPx : 0;
-          } else { pursuitPx = 0; openerLungePx = 0; }
-          window.Combat.comboData.lastPursuit = { comboId:id, comboStep:comboStep+1, earnedPx:pursuitPx, knockbackPx:slotKnockbackPx, openerPx:openerLungePx, at:now() }; // Mobile diagnostics.
+          if (!finalImpact) { nextImpactPursuitPx = Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)); runImpact(impactIndex + 1); return; }
+          const slotKnockbackPx = isFinisher ? impactKnockbackPx : livePursuitDistance(slotPursuitContacts, area, deps.hostileObjects);
+          pursuitContacts = !isFinisher && slotKnockbackPx >= 0 ? slotPursuitContacts : null;
+          const earnedPx = pursuitContacts ? openerLungePx + slotKnockbackPx : 0;
+          if (isFinisher) openerLungePx = 0;
+          window.Combat.comboData.lastPursuit = { comboId:id, comboStep:comboStep+1, earnedPx, knockbackPx:Math.max(0,slotKnockbackPx), openerPx:openerLungePx, at:now() }; // Mobile diagnostics.
           finishSlotFeedback(); // For a paid single-impact combo, includes an admitted echo before final diagnostics.
           if (attackOutcome) window.ResourceSystem?.finishAttackOutcome?.(attackOutcome);
           lastTapAt = now(); // Full combo window begins after the last paid impact/echo.
@@ -498,7 +532,7 @@
           ...(attackOutcome ? {attackOutcome} : {}), // Shared ResourceSystem outcome is owned by this slot, not by the individual staged action.
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
-            lungePx: customized && !lungeAccepted ? 0 : lungePx,
+            lungePx: !lungeAccepted ? 0 : lungePx,
             source: step.name,
           }),
         },
@@ -527,7 +561,7 @@
   // stores, not the raw step-array constant names, so a lookup by loadout
   // value works directly.
   window.Combat.comboStepPose = comboStepPose;
-  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, landedKnockbackDistance };
+  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, landedKnockbackDistance, projectedKnockbackRange };
 
   // Applies docs/config/combat/attack-values.json's `combo` section (called
   // by combat-config-loader.js once it's fetched, after this module has

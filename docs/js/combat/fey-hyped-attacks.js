@@ -320,9 +320,10 @@
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
       afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, ratio) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
-    const lunge = Math.max(0, numeric(context.lungePx) * ratio); // The second body's forward effect scales with Hyped strength, too.
+    const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
+    const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
     if (lunge > 0) deps.beginCombatLunge?.(lunge, duration, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}),
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}), ...(echoPursuitPx > 0 ? {comboPursuit:true} : {}),
     });
 
     nativeStaged.call(combat, {
@@ -379,6 +380,7 @@
       if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
+      attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;
       attack.onEchoHit = opts.onFeyHypedEchoHit; // Optional combo contact receipt, never exposed through public hit event metadata.
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
       return nativeStaged.call(this, {
