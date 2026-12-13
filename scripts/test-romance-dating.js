@@ -615,8 +615,10 @@ fam.maybeAnnounce();
 assert.equal(dream.announced,false,'no letter before the pregnancy-equivalent date');
 assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0);
 clock.rawDay = dream.announceRawDay;
-fam.maybeAnnounce();
-assert.equal(dream.announced,true,'letter is scheduled on the pregnancy-equivalent date');
+const timersBeforeAnnouncement = timeouts.length; // A non-sleep time passage must queue mail without opening a dream.
+fam.onTimePassage({detail:completion({kind:'wait',actualHours:8,to:{day:clock.rawDay,time01:0.1},participants:[participant({kind:'wait',bed:null,seat:SEAT})]})});
+assert.equal(timeouts.length,timersBeforeAnnouncement,'announcement is independent of the dream UI');
+assert.equal(dream.announced,true,'letter is scheduled on the pregnancy-equivalent date even if a Wait crossed midnight');
 assert.equal(dream.born,false,'letter does not open the child creator or deliver the child');
 assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'failed enqueue is saved for retry');
 fam.maybeAnnounce();
