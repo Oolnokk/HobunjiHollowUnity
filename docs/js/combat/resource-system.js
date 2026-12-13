@@ -1831,6 +1831,7 @@
 
     enforceCaps(entity);
     showAttackEffect(entity, 'health', lost, opts);
+    if (opts.ranged === true && opts.headshot === true && !opts.environmentalImpact) window.WorldPopupText?.showHeadshotCallout?.(entity, opts.attacker); // Accepted direct hit, once even if Health was absorbed or converted.
     if (lost > 0) window.dispatchEvent(new CustomEvent('hobunji-resource-change', { detail: { entity, delta: -lost, reason: opts.reason || 'damage', immediate: true, actionPunishment: opts.actionPunishment === true } }));
     return lost;
   }
