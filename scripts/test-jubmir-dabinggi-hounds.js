@@ -353,6 +353,12 @@ assert(THREE?.Group && THREE?.Matrix4, 'vendored Three is mandatory for sack tra
           assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(portrait.localToWorld(new THREE.Vector3(.03,.58+expectedY-.04,.01+.08-.09)))<1e-6,'lowered contact follows lurch');
           for(const axis of ['x','y','z']) assert(Math.abs(bag.getWorldScale(new THREE.Vector3())[axis]-.9*1.015)<1e-6,'lowered sack keeps width-led sizing');
         }
+        // The spline builder can replace a missing/invalid posterior with a valid rest bone.
+        rig.splineNodes = [{ position: { y: -.30 } }];
+        rig.spinePosteriorY = null;
+        api.sync();
+        assert(Math.abs(sampledY - (-.30 + anchor.position.y / anchor.size * 1.015 / 2.45)) < 1e-6, 'resolved spline root is authoritative when the authored hip is unavailable');
+        delete rig.splineNodes;
         delete rig.spinePosteriorY; delete rig.spineBase;
         window.HobunjiCharacterSpine=priorSpine;
         lean.rotation.x=0;

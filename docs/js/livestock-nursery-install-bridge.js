@@ -19,7 +19,7 @@
     { globalKey: 'StableAnimalTownFamiliarity', src: 'js/stable-animal-town-familiarity.js?v=20261204bonding1' },
     { globalKey: 'StableAnimalTrainingRefinements', src: 'js/stable-animal-training-refinements.js?v=20261207companionMastery1' },
     { globalKey: 'StableAnimalXpEvents', src: 'js/stable-animal-xp-events.js?v=20261212h89239d9' },
-    { globalKey: 'JubmirDabinggiHounds', src: 'js/jubmir-dabinggi-hounds.js?v=20261213longoranLowerBack1' },
+    { globalKey: 'JubmirDabinggiHounds', src: 'js/jubmir-dabinggi-hounds.js?v=20261213longoranBackAudit2' },
     { globalKey: 'BARN_INCUBATOR_CONFIG', src: 'config/barn-incubator-config.js?v=20261012h24b6e66' },
     { globalKey: 'BarnIncubator', src: 'js/barn-incubator.js?v=20261207barnrot2' },
     { globalKey: 'FarmMenuLayout', src: 'js/farm-menu-layout.js?v=20261212h260104c' },

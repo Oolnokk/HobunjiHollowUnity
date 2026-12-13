@@ -378,8 +378,10 @@
     const profile = rig?.appliedSpineProfile; // One solved spine curve, not one mount per bone or front/rear card.
     let planeY = 0; // Default carrier contact stays at the portrait center.
     if (portraitRelative && ud.speciesId === 'longoran') {
-      const hipY = rig?.spinePosteriorY; // Plane-local authored posterior, not the floor-space leg coordinate.
       const neckY = rig?.spineBase?.y; // Upper limit for the lower-back contact.
+      // The spline's first bone is fixed at the resolved rest hip, including the spine solver's fallback for missing/implausible authored posterior values.
+      const rootBone = Array.isArray(rig?.splineNodes) ? rig.splineNodes[0] : rig?.splineNodes?.front?.[0];
+      const hipY = Number.isFinite(rootBone?.position?.y) ? rootBone.position.y : rig?.spinePosteriorY;
       if (Number.isFinite(hipY) && Number.isFinite(neckY) && neckY > hipY) {
         // The sack's height is width-scaled, whereas the carrier's Y axis is stretched.
         // Place the sack's bottom near the hip, not the portrait midpoint (which rises with the stretched torso).
@@ -396,7 +398,7 @@
     const old = entry.mount;
     if (entry.bag.parent === parent && old?.parent === parent && old.height === height && old.width === width && old.rigX === rigX && old.rigY === rigY && old.compensated === !!rigidScale && old.liveY === liveY &&
         old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY &&
-        old.cx === cx && old.cy === cy && old.cz === cz) return;
+        old.cx === cx && old.cy === cy && old.cz === cz && old.planeY === planeY) return;
     posterior ||= new THREE.Vector3();
     if (portraitRelative) posterior.set(cx, cy, cz); // Root-local visible plane center includes the authored portrait placement offset.
     else {
