@@ -4,17 +4,17 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const game=fs.readFileSync('docs/game.js','utf8'); // Test actual game.js closure-private performDodge source.
-const marker='function performDodge() {';
+const marker='function performDodge(backwardWhenIdle = false) {';
 const start=game.indexOf(marker),end=game.indexOf('\n      }\n',start);
 assert(start>0&&end>start,'real game dodge function can be isolated');
 const dodgeSource=game.slice(start,end+9);
-function runDodge(stamina,spend,other={}){
+function runDodge(stamina,spend,other={},backwardWhenIdle=false){
   const player={stamina,inputStrength:1,inputX:1,inputY:0,angle:0,
     dodging:false,dodgeCooldownT:0,prone:false,exhaustion:{active:false},...other};
   const context={player,Math,performance:{now:()=>100},DODGE_STAMINA_COST:18,
     DODGE_DUR_S:.38,DODGE_COOLDOWN_S:.75,DODGE_IFRAME_MS:380,
     window:{ResourceSystem:spend?{spendStamina:(actor,amount,reason)=>spend(actor,amount,reason)}:null}};
-  vm.runInNewContext(dodgeSource+';performDodge()',context);
+  vm.runInNewContext(dodgeSource+';performDodge('+backwardWhenIdle+')',context);
   return player;
 }
 const full=runDodge(18,(p,cost,reason)=>{
@@ -30,6 +30,12 @@ const enhanced=runDodge(0,(p,cost)=>({spent:0,excess:0,enhancedPaid:cost}));
 assert(enhanced._grappleEscapeDodgePaid,'enhanced Stamina covering the whole cost counts as genuinely paid');
 assert(!runDodge(0,null)._grappleEscapeDodgePaid,'resource-system fallback also respects zero Stamina');
 assert(runDodge(18,null)._grappleEscapeDodgePaid,'resource-system fallback permits fully funded rolls');
+const backward=runDodge(18,null,{inputStrength:0,angle:0},true);
+assert.equal(backward.dodgeDirX,-1,'stationary Flask Holster rolls backward');
+assert.ok(Math.abs(backward.dodgeDirY)<1e-8);
+assert.equal(runDodge(18,null,{inputStrength:0,angle:0}).dodgeDirX,1,'ordinary idle dodge remains forward');
+const moving=runDodge(18,null,{inputStrength:1,inputX:0,inputY:1},true);
+assert.equal(moving.dodgeDirX,0);assert.equal(moving.dodgeDirY,1,'Holster follows active movement');
 const context={console,Combat:{deps:{player:empty},animalAttacks:{register(){}}}};context.window=context;
 vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-attach.js','utf8'),context);
 const escape=context.Combat.attach.hostDodgeEscapes;
