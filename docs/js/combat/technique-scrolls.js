@@ -52,6 +52,7 @@
   }
   function isUnlocked(id) {
     const def = ability(id); // Used to leave non-scroll combat abilities such as combos unaffected.
+    if (window.ComboManeuvers?.isManual(id)) return unlocked.has(id); // Separate from ordinary technique categories.
     return !!def && (!isTechnique(def) || unlocked.has(id));
   }
   function categoryTechniques(category) {
@@ -68,6 +69,8 @@
   }
   function manualForAbility(abilityId) {
     const def = ability(abilityId); // Used to derive the manual label from the live combat ability registry.
+    const maneuver = window.ComboManeuvers?.isManual(abilityId) ? window.ComboManeuvers.get(abilityId) : null; // Combo manuals do not register dispatched attacks.
+    if (maneuver) return {key: manualKeyForAbility(abilityId), abilityId, icon:'📕', label:maneuver.label + ' Combo Manual', desc:'Read to permanently unlock this maneuver for every compatible melee weapon.'};
     if (!def || !isTechnique(def)) return null;
     return {
       key: manualKeyForAbility(abilityId), abilityId,
@@ -76,6 +79,11 @@
     };
   }
   function allManuals() { return allTechniques().map(def => manualForAbility(def.id)).filter(Boolean); }
+  function allComboManeuverManuals() { return (window.ComboManeuvers?.list() || []).filter(def => !def.isDefault).map(def => manualForAbility(def.id)); }
+  function rollComboManeuverManualKey({source, random = Math.random} = {}) {
+    const id = window.ComboManeuvers?.rollDiscovery(source, random, candidate => unlocked.has(candidate)); // Explicit source gate excludes shops and ordinary scrolls.
+    return id ? manualKeyForAbility(id) : null;
+  }
 
   function hasUnlearnedTechniqueForTier(scrollTier) {
     const weights = UNLOCK_WEIGHTS[Number(scrollTier)]; // Match the actual randomized scroll's eligible categories without rolling.
@@ -122,6 +130,10 @@
           const id = savedId; // Previously learned Jab owners retain the restored technique.
           if (typeof id === 'string' && isUnlocked(id)) kept[slot] = id;
         });
+        if (Array.isArray(slots?.comboManeuvers) && window.ComboManeuvers) {
+          const choices = window.ComboManeuvers.normalize(slots.comboManeuvers, id => unlocked.has(id)); // Keep learned, role-correct choices during migration.
+          if (choices.some((id, i) => id !== window.ComboManeuvers.defaults[i])) kept.comboManeuvers = choices;
+        }
         if (Object.keys(kept).length) clean[weapon] = kept;
       });
       const savedMounted = source[mountedKey]; // Keep unlocked mounted Quick Attacks during migration from older character saves.
@@ -145,8 +157,9 @@
     queueDecorate();
   }
   function unlockAbility(id, source = 'Technique Scroll') {
-    const def = ability(id); // Used to reject stale/non-slottable ids before they reach save data.
-    if (!def || !isTechnique(def) || unlocked.has(id)) return false;
+    const maneuver = window.ComboManeuvers?.isManual(id) ? window.ComboManeuvers.get(id) : null; // Share permanent character unlock storage.
+    const def = maneuver || ability(id);
+    if (!def || (!maneuver && !isTechnique(def)) || unlocked.has(id)) return false;
     unlocked.add(id); saveUnlocks();
     lastEvent = { type: 'unlock', id, label: def.label || id, source, at: Date.now() };
     window.__farmLog?.(`[techniques] Learned ${def.label || id} from ${source}.`, 'combat');
@@ -211,7 +224,7 @@
       deps.ITEM_DEFS[scroll.key] = { ...old, icon: old.icon || scroll.icon, label: old.label || scroll.label, cat: 'scroll', sellPrice: Math.max(Number(old.sellPrice) || 0, [0, 90, 180, 300][tier]), tags: [...new Set([...(old.tags || []), 'Technique Scroll', 'Combat', 'Consumable'])], desc: old.desc || scroll.desc, techniqueScrollTier: tier };
       if (!deps.inventoryItems.some(entry => entry.key === scroll.key)) deps.inventoryItems.push({ key: scroll.key, icon: scroll.icon, label: scroll.label.toUpperCase(), max: 99 });
     });
-    allManuals().forEach(manual => {
+    [...allManuals(), ...allComboManeuverManuals()].forEach(manual => {
       const old = deps.ITEM_DEFS[manual.key] || {}; // Used to preserve authored art/economy overrides for this specific manual.
       deps.ITEM_DEFS[manual.key] = { ...old, icon: old.icon || manual.icon, label: old.label || manual.label, cat: 'scroll', sellPrice: Math.max(Number(old.sellPrice) || 0, 160), tags: [...new Set([...(old.tags || []), 'Combat Manual', 'Combat', 'Consumable'])], desc: old.desc || manual.desc, combatManualAbilityId: manual.abilityId };
       if (!deps.inventoryItems.some(entry => entry.key === manual.key)) deps.inventoryItems.push({ key: manual.key, icon: manual.icon, label: manual.label.toUpperCase(), max: 99 });
@@ -460,7 +473,7 @@
 
   window.TechniqueScrolls = {
     SCROLLS, SOURCE_WEIGHTS, UNLOCK_WEIGHTS, isUnlocked, hasUnlearnedTechniqueForTier, unlockAbility, rollScrollTier, rollTechniqueUnlock, grantScroll, consumeScroll, consumeTechniqueScroll: consumeScroll,
-    manualKeyForAbility, manualForAbility, allManuals, ensureManualItemDef, rollManualKey, consumeManual,
+    manualKeyForAbility, manualForAbility, allManuals, allComboManeuverManuals, ensureManualItemDef, rollManualKey, rollComboManeuverManualKey, consumeManual,
     getUnlockedTechniqueIds: () => [...unlocked].sort(),
     getDebug() {
       const all = allTechniques(); // Used to expose learned/locked state and scroll inventory through existing mobile debug inspection.

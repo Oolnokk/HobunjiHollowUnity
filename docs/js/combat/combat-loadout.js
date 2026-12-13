@@ -152,6 +152,25 @@
     return true;
   }
 
+  function getComboManeuvers(key = weaponKey()) {
+    const catalog = window.ComboManeuvers; // Late-bound for isolated legacy callers.
+    return catalog?.normalize(loadoutsByWeapon[key]?.comboManeuvers, id => window.TechniqueScrolls?.isUnlocked?.(id) === true) || [];
+  }
+
+  function setComboManeuver(role, id, key = weaponKey()) {
+    const catalog = window.ComboManeuvers; // Validates both slot role and character-wide ownership.
+    if (!catalog?.canSelect(id, role, candidate => window.TechniqueScrolls?.isUnlocked?.(candidate) === true) || typeof key !== 'string' || !key || key === 'none' || key === MOUNTED_STORAGE_KEY || ['__proto__', 'constructor', 'prototype'].includes(key)) return false;
+    const choices = getComboManeuvers(key); // Copy the current weapon's resolved sequence.
+    choices[catalog.roles.indexOf(role)] = id;
+    if (!Object.hasOwn(loadoutsByWeapon, key)) loadoutsByWeapon[key] = {};
+    if (choices.every((choice, i) => choice === catalog.defaults[i])) delete loadoutsByWeapon[key].comboManeuvers;
+    else loadoutsByWeapon[key].comboManeuvers = choices;
+    if (!Object.keys(loadoutsByWeapon[key]).length) delete loadoutsByWeapon[key];
+    if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.combatLoadout = serialize();
+    persist();
+    return true;
+  }
+
   function serialize() {
     return JSON.parse(JSON.stringify({ ...loadoutsByWeapon, [MOUNTED_STORAGE_KEY]: mountedLoadoutsByWeapon })); // One atomic character record preserves both contexts.
   }
@@ -171,6 +190,11 @@
       const clean = {};
       for (const slotId of ['tap2', 'hold1', 'hold2']) {
         if (typeof slots[slotId] === 'string' && slots[slotId]) clean[slotId] = slots[slotId];
+      }
+      if (key === MOUNTED_STORAGE_KEY || ['__proto__', 'constructor', 'prototype'].includes(key)) continue;
+      if (Array.isArray(slots.comboManeuvers) && window.ComboManeuvers) {
+        const choices = window.ComboManeuvers.normalize(slots.comboManeuvers, () => true); // Ownership is validated after unlock hydration.
+        if (choices.some((id, i) => id !== window.ComboManeuvers.defaults[i])) clean.comboManeuvers = choices;
       }
       if (Object.keys(clean).length) loadoutsByWeapon[key] = clean;
     }
@@ -213,6 +237,7 @@
     get: getLoadout,
     getSlot,
     setSlot,
+    getComboManeuvers, setComboManeuver,
     serialize,
     load,
   };
