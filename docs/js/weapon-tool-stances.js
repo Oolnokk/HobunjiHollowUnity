@@ -31,7 +31,7 @@
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
 
-  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261127dualPommel1';
+  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261212shoulderRest9';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   // The pose schema, the legacy rest poses and the stance-baking policy (power,
   // spacing, Neutral handedness) are window.SharedAttackPose's, shared with
@@ -57,7 +57,7 @@
     torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Upright artwork, regardless of player yaw.
     topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
     longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89 }),
+    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 70 }),
     lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
     dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
     dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
@@ -105,6 +105,11 @@
       }
       Object.assign(idleStances[key], normalized);
       idleStances[key].worldUpright = typeof authored?.worldUpright === 'boolean' ? authored.worldUpright : !!baseline?.worldUpright; // Preserve authored world-space rotation metadata lost by numeric pose normalization.
+      if (key === 'heavyWeapon') {
+        idleStances[key].shoulderRested = (authored?.shoulderRested ?? baseline?.shoulderRested) === true;
+        idleStances[key].shoulderLeadDeg = SAP.shoulderLeadDeg(authored?.shoulderLeadDeg ?? baseline?.shoulderLeadDeg);
+        idleStances[key].shoulderPivotPercent = SAP.shoulderPivotPercent(authored?.shoulderPivotPercent ?? baseline?.shoulderPivotPercent);
+      }
       if (key === 'torchHold') {
         const scale = Number(authored?.scale ?? baseline?.scale ?? 1); // Used by the holder matrix hook to match the current authored neutral size.
         idleStances[key].scale = Number.isFinite(scale) && scale > 0 ? scale : 1;
@@ -616,6 +621,8 @@
 
       let result;
       try {
+        const shoulderNeutralFrame=stanceApplied&&targetPose===idleStances.heavyWeapon&&targetPose.shoulderRested
+          ? SAP.captureShoulderRestNeutralFrame?.(this):null; // Capture authored position before ground fitting.
         if (clearanceContext) {
           const beforePosition=this.position.clone(),beforeQuaternion=this.quaternion.clone();
           let adjusted=clearance.constrainWeapon(this,mesh,clearanceContext);
@@ -630,6 +637,12 @@
             savedPosition ||= beforePosition; savedQuaternion ||= beforeQuaternion;
           }
         } else clearance?.clear?.(); // Unequip, unsupported assemblies or A/B disable restore the original geometry.
+        // Only Heavy Neutral may use the one-sided head/haft pitch limit.
+        if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
+          const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
+          const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
+          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey,null,shoulderNeutralFrame);
+        }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
       } finally {
@@ -696,6 +709,7 @@
       toolWorkStyle: state.def?.modular ? window.ToolActivityStages?.workStyleFor?.(state.activeSlot) || state.def.animStyle : null, // Reports the live head/shaft work style without opening a console.
       sourceAnimStyle: state.def?.animStyle || null,
       stanceApplied,
+      shoulderRest: SAP.shoulderRestSnapshot?.(), // Live head/haft pitch and correction angles.
       worldUprightApplied, // Existing mobile debug inspector can distinguish corrected torch art from an absent sprite plane.
       hook: holderHookInstalled ? 'toolHolder.updateMatrixWorld' : 'missing',
       holderMotionBasis: 'explicit-authored-tool-action', // Movement rotation is never treated as tool work.

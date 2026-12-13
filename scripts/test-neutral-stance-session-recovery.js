@@ -221,7 +221,10 @@ async function testAttackEditorStillPresetRecovery() {
   assert.ok(start >= 0 && end > start, 'editor idle preset fetch loader exists');
   const config = JSON.parse(fs.readFileSync('docs/config/combat/weapon-idle-stances.json', 'utf8')); // A changed authored stance used to verify live preview refresh.
   config.stances.heavyWeapon.y = 0.93;
-  const fallback = { ...config.stances.heavyWeapon, y: 0.27 }; // Original in-page placeholder pose.
+  config.stances.heavyWeapon.shoulderRested = true;
+  config.stances.heavyWeapon.shoulderLeadDeg = 12;
+  config.stances.heavyWeapon.shoulderPivotPercent = 80;
+  const fallback = { ...config.stances.heavyWeapon, y: 0.27, shoulderRested: false, shoulderLeadDeg: 5, shoulderPivotPercent: 70 }; // Original in-page placeholder pose.
   const presets = [
     { id: 'heavy_weapon_idle', neutral: { ...fallback }, windup: { ...fallback }, strike: { ...fallback } },
     { id: 'light_weapon_idle', neutral: { ...config.stances.lightWeapon }, windup: { ...config.stances.lightWeapon }, strike: { ...config.stances.lightWeapon } },
@@ -231,8 +234,11 @@ async function testAttackEditorStillPresetRecovery() {
   let requests = 0; // Verifies a failed fetch is followed by another fetch.
   let panelSyncs = 0; // Verifies the live action's three pose panels are refreshed.
   const logs = []; // Tracks mobile-visible diagnostic messages.
+  let shoulderSyncs = 0; // Counts synchronization of the new shoulder controls after recovery.
+  const poseWindow = {}; // Holds the production shoulder normalizers used by the preset comparison.
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js', 'utf8'), { window: poseWindow });
   vm.runInNewContext(html.slice(start, end), {
-    TOOL_PRESETS: presets, anim, AbortController: undefined,
+    TOOL_PRESETS: presets, anim, AbortController: undefined, SharedAttackPose: poseWindow.SharedAttackPose,
     fetch: async () => {
       requests += 1;
       if (requests === 1) throw new Error('temporary error');
@@ -241,6 +247,7 @@ async function testAttackEditorStillPresetRecovery() {
     setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
     currentAction: () => ({ templateId: 'heavy_weapon_idle' }),
     syncPosePanelFromState() { panelSyncs += 1; },
+    syncShoulderRestedUi() { shoulderSyncs += 1; },
     refreshJsonView() {}, refreshPreviewDebug() {}, logDebug: msg => logs.push(msg),
     Number, Math, console,
   });
@@ -250,6 +257,12 @@ async function testAttackEditorStillPresetRecovery() {
   assert.equal(requests, 2, 'still-action presets must recover without navigating away');
   assert.equal(anim.poses.neutral.y, 0.93, 'active fallback still stance must update when committed config recovers');
   assert.equal(panelSyncs, 3, 'all three visible phases must resynchronize');
+  assert.equal(shoulderSyncs, 1, 'shoulder controls must resynchronize after preset recovery');
+  for (const phase of ['neutral', 'windup', 'strike']) {
+    assert.equal(anim.poses[phase].shoulderRested, true, 'recovered pose retains shoulder-rest mode');
+    assert.equal(anim.poses[phase].shoulderLeadDeg, 12, 'recovered pose retains authored lead');
+    assert.equal(anim.poses[phase].shoulderPivotPercent, 80, 'recovered pose retains authored pivot');
+  }
   assert.ok(logs.some(line => line.includes('retrying in 1s')), 'the editor reports recovery attempts in its on-screen log');
 }
 
