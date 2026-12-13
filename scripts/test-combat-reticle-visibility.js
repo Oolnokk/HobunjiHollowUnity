@@ -54,11 +54,7 @@ assert.match(
   /const visible = !!root && meleeWeaponDrawn\(\) && !gameplayReticleSuppressed\(\);/,
   'melee reticle visibility must honor the shared suppression predicate',
 );
-assert.match(
-  ranged,
-  /const visible = \(torchAiming \|\| rangedWeaponDrawn\(\)\) && !gameplayReticleSuppressed\(\);/,
-  'ranged reticle visibility must honor the shared suppression predicate',
-);
+// Ranged and utility visibility share suppression; executed through the real module below.
 assert.match(index, /ranged-hud-reticle\.js\?v=[A-Za-z0-9_-]+/, 'ranged reticle change must be cache-invalidated');
 assert.match(index, /melee-hud-reticle\.js\?v=[A-Za-z0-9_-]+/, 'melee reticle change must be cache-invalidated');
 assert.doesNotMatch(
@@ -154,4 +150,80 @@ assert.doesNotMatch(
   api.dispose();
   assert.equal(api.diagnostics().connected, false, 'disposing the HUD disconnects its image');
 }
-console.log('Combat reticle visibility checks passed.');
+// The same HUD node switches to a neutral utility ring without invoking combat prediction.
+{
+  let slot = 'adventuring', mode = 'tool', jug = true, torchAim = false, suppressed = false, planning = false;
+  let current = null, hitChecks = 0, created = 0, writes = 0, suppressionChecks = 0;
+  const equipmentSlots = {shovel:'shovel1', hoe:'hoe1', axe:'axe1', pick:'pick1', harpoon:'harpoon1', machete:'machete1'}; // Live gear map used by the EquipmentPanel bridge.
+  const host = { appendChild(node) { current = node; node.isConnected = true; } };
+  const world = {
+    Combat: { deps: { getActiveTool: () => slot, getHeldMode: () => mode, equipmentSlots } },
+    FarmworkUI: { isPlanning: () => planning },
+    AdventuringJug: { held: () => jug && slot === 'adventuring' && mode === 'tool' },
+    AdventuringTools: { isThrowAiming: () => torchAim },
+    RangedWeapons: { equippedRangedKey: () => 'crossbow', wouldHitHostile: () => { hitChecks++; return true; } },
+    AuthoredCutsceneRuntime: { isActive: () => { suppressionChecks++; return suppressed; } },
+    RuntimeFrameScheduler: { register() {}, unregister() {} },
+  };
+  const document = { readyState: 'complete', getElementById: id => id === 'canvasWrap' ? host : id === 'rangedHudReticle' ? current : null,
+    createElement: () => {
+      created++;
+      const style = new Proxy({}, {set(obj,key,value){writes++;obj[key]=value;return true;}}); // Count even redundant writes in the utility hot path.
+      return new Proxy({style,setAttribute(){},addEventListener(){},remove(){this.isConnected=false;}}, {set(obj,key,value){if(key==='src')writes++;obj[key]=value;return true;}});
+    } };
+  vm.runInNewContext(ranged, {window:world, document});
+  const api = world.RangedHudReticle;
+  const circle = current.src;
+  assert.match(decodeURIComponent(circle), /<circle[^>]*fill="none"/, 'jug has a hollow circle');
+  assert.equal(current.style.display, 'block');
+  assert.equal(current.style.left, '50%');
+  assert.equal(current.style.top, '50%');
+  assert.equal(current.style.filter, 'none');
+  assert.equal(api.diagnostics().utilityVisible, true);
+  assert.equal(api.diagnostics().jugHeld, true);
+  assert.equal(hitChecks, 0, 'utility aim never queries combat hits');
+  const beforeWrites = writes, beforeSuppression = suppressionChecks;
+  for (let frame=0; frame<60; frame++) api.refresh();
+  assert.equal(writes, beforeWrites, 'steady jug aim performs zero DOM/source writes');
+  assert.equal(suppressionChecks - beforeSuppression, 60, 'suppression runs once per visible frame');
+  for (const tool of ['shovel', 'hoe', 'axe', 'pick', 'harpoon', 'machete']) {
+    slot = tool; api.refresh();
+    assert.equal(current.src, circle, tool + ' shares the utility circle');
+    assert.equal(current.style.display, 'block');
+  }
+  assert.equal(created, 1, 'tool changes reuse one HUD node');
+  slot = 'shovel'; equipmentSlots.shovel = null; api.refresh();
+  assert.equal(current.style.display, 'none', 'empty selected slot is not a held tool');
+  equipmentSlots.shovel = 'shovel2'; api.refresh();
+  assert.equal(current.style.display, 'block', 'equipping the selected slot restores the sight');
+  planning = true; api.refresh();
+  assert.equal(current.style.display, 'none', 'farm planning owns its own tile targeting');
+  planning = false; api.refresh();
+  assert.equal(current.style.display, 'block', 'normal tool sight returns after planning');
+  slot = 'weapon'; api.refresh();
+  assert.equal(current.style.display, 'none', 'melee owns its own sight');
+  slot = 'ranged'; api.refresh();
+  assert.equal(current.src, 'assets/hud/hud_reticle.png');
+  assert.notEqual(current.style.filter, 'none');
+  assert.ok(hitChecks > 0, 'ranged hit prediction preserved');
+  slot = 'adventuring'; jug = false; torchAim = true; api.refresh();
+  assert.equal(current.src, 'assets/hud/hud_reticle.png', 'torch throw retains combat art');
+  torchAim = false; api.refresh();
+  assert.equal(current.style.display, 'none', 'idle torch preserves original behavior');
+  jug = true; api.refresh();
+  assert.equal(current.src, circle);
+  current.remove(); api.refresh();
+  assert.equal(current.src, circle, 'recreated node restores the utility circle');
+  assert.equal(current.style.filter, 'none');
+  suppressed = true; api.refresh();
+  assert.equal(current.style.display, 'none');
+  suppressed = false; api.refresh();
+  assert.equal(current.style.display, 'block');
+  mode = 'item'; api.refresh();
+  assert.equal(current.style.display, 'none', 'held inventory item does not display tool sight');
+  mode = 'none'; api.refresh();
+  assert.equal(current.style.display, 'none', 'holstering hides sight');
+  api.dispose();
+  assert.equal(api.diagnostics().connected, false);
+}
+console.log('Combat and utility reticle visibility checks passed.');

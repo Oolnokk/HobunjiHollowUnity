@@ -228,6 +228,17 @@
         toolPlane.updateMatrix?.();
       }
 
+      // Enemy idle uses the same one-sided pitch limit as the player; the normal
+      // attack timeline remains authoritative while a stroke is in progress.
+      const shoulderPose = prepared.stanceClass === 'heavy' ? stanceSourceFor(entity) : null;
+      if (shoulderPose?.shoulderRested && neutralWeight === 1 && !entity._banditToolTimeline?.live &&
+          !entity._banditAction && !entity._banditPreparedCharge && !entity._banditToolTail &&
+          !entity._banditFlaskActionActive && !entity.prone && window.THREE) {
+        const holder = entity._banditToolHolder, avatar = entity.avatarRef?.group;
+        const mesh = holder?.children?.[0];
+        if (holder?.visible && window.SharedAttackPose.applyShoulderRest?.(window.THREE,holder,mesh,avatar,avatar,shoulderPose,0,entity.def?.weaponKey)) holder.updateMatrixWorld?.(true);
+      }
+
       const debug = entity._enemyWeaponStanceDebug || (entity._enemyWeaponStanceDebug = {}); // Mobile/headless-readable state; one object per entity, updated in place.
       debug.applied = true;
       debug.stanceClass = prepared.stanceClass;
