@@ -279,7 +279,7 @@
        window.HudUpdate.refreshItemScroll, so must load after it and before
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
-  <script src="js/action-arc-ui.js?v=20261213patinaFlaskAudit4"></script>
+  <script src="js/action-arc-ui.js?v=20261213patinaFlaskAudit5"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -343,7 +343,7 @@
   <script src="js/metal-armor-system.js?v=20261213hf1607bf"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261213patinaFlaskAudit4">
+  <link rel="stylesheet" href="style.css?v=20261213patinaFlaskAudit5">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -441,7 +441,7 @@
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261213patinaFlaskAudit4"></script>
+  <script src="js/procedural-furniture.js?v=20261213patinaFlaskAudit5"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
   <script src="js/game-feel.js?v=20261211attackTimingAudit4"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261130lockOnSet1"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
@@ -454,9 +454,9 @@
   <script src="js/table-chair-placement.js?v=20261102chairreview3"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
   <script src="js/furniture-table-system.js?v=20261210h15fbfb7"></script>
-  <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit4"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
+  <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261213patinaFlaskAudit4"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261213patinaFlaskAudit5"></script>
   <!-- Preserve authored sign decals when house fixtures render at town load. -->
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
@@ -604,7 +604,7 @@
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
   <script src="js/persistent-ground-fire.js?v=20261129caveTorchSource1"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261202worldCollision2"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
-  <script src="js/alchemy-flasks.js?v=20261213patinaFlaskAudit4"></script>
+  <script src="js/alchemy-flasks.js?v=20261213patinaFlaskAudit5"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
        redye panel, General Store clothing stock, and treasure loot all
        draw from it. Self-contained aside from deps injected via init(), so

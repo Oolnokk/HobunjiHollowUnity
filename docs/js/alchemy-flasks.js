@@ -239,7 +239,8 @@
     parent.appendChild(panel);
   }
   function throwSelectedRangedFlask() {
-    if (aimState || quickFlask || deps?.canThrowRangedFlask?.() !== true) return false;
+    syncChargeOwner();
+    if (flaskCharges <= 0 || aimState || quickFlask || deps?.canThrowRangedFlask?.() !== true) return false; // Reject exhausted input before scanning owned recipes or changing equipment.
     const {slots, selected} = rangedLoadout();
     const entry = ownedRangedFlasks().get(slots[selected]);
     const player = deps.getPlayer?.();
@@ -808,12 +809,13 @@
   }
 
   function heldActions() {
+    syncChargeOwner();
     if (!heldPayload() && !aimState) return [];
     if (aimState) return [
       { icon: '🎯', label: aimState.phase === 'aim' ? 'Throw' : 'Releasing…', action: 'alchemy_flask_primary', style: 'primary', allowed: aimState.phase === 'aim' },
       { icon: '✕', label: 'Cancel', action: 'alchemy_flask_cancel', style: 'secondary', allowed: aimState.phase === 'aim' },
     ];
-    return [{ icon: '🎯', label: chargeStatus().charges > 0 ? 'Aim / Throw' : 'Flask recharging', action: 'alchemy_flask_primary', style: 'primary', allowed: chargeStatus().charges > 0 }];
+    return [{ icon: '🎯', label: flaskCharges > 0 ? 'Aim / Throw' : 'Flask recharging', action: 'alchemy_flask_primary', style: 'primary', allowed: flaskCharges > 0 }];
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(); }

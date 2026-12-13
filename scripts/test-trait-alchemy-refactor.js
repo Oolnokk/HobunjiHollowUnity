@@ -507,7 +507,10 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  assert.equal(inventory[otherFlask],9);
  assert.equal(chargeProps['--flask-charge-fraction'],'"0/6"');
  assert.equal(F.beginAim(),false);
- assert.equal(F.throwSelectedRangedFlask(),false);
+ const originalCategoryState=A.potionCategoryState; // Detect unwanted inventory scans on exhausted ranged input.
+ let emptyScans=0;
+ A.potionCategoryState=(...args)=>{emptyScans++;return originalCategoryState(...args);};
+ try{assert.equal(F.throwSelectedRangedFlask(),false);assert.equal(emptyScans,0,'empty charge pool rejects before inventory scanning');}finally{A.potionCategoryState=originalCategoryState;}
  assert.equal(F.heldActions()[0].allowed,false);
  const timeLeft=F.chargeStatus().rechargeSeconds;
  F.update(timeLeft/2);

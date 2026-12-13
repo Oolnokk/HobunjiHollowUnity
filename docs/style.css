@@ -4487,6 +4487,8 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
 
 /* All throwing-flask tiles read the same simulation-owned charge status.
    Preserve the arch's separate category-colour ::before decoration. */
+/* Pack quantities and equipment badges remain readable above the water fill. */
+.inv-item-box:has(.iib-icon[data-item-sprite-request^="throwing_flask.png|"]) :is(.iib-count,.iib-equip-badge) { z-index:4; }
 .arc-slot > .flask-charge-overlay { display:none; }
 .arc-slot.flask-charge-tile > .flask-charge-overlay {
   display:block; position:absolute; inset:0; border-radius:50%; overflow:hidden;
