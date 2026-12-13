@@ -184,7 +184,7 @@
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
     window.EffectBuffBar?.registerProvider?.('rangedImpact', () => actorDebuffEntries(deps?.player));
-    deps.debugLog?.('Ranged update: separate Attack and Headshot mastery tracks use shared melee lessons; special ammo remains separate.');
+    deps.debugLog?.('Ranged update: shared Attack/Headshot mastery, accepted-hit statuses and HEADSHOT!!! callouts; blowgun retains both affliction pools.');
   }
 
   function actorDebuffEntries(actor) {
@@ -330,15 +330,14 @@
     const progression = window.CombatProgression;
     // Snapshot once per volley, not per projectile frame or target. The
     // headshot package is only consumed after the swept hit classifies a head.
-    const attackMastery = progression?.getEffects?.(itemKey, 'rangedAttack', { includePerks: false });
-    const headshotMastery = progression?.getEffects?.(itemKey, 'rangedHeadshot', { includePerks: false });
-    const hasAttackMastery = !!progression?.getUnlockedLevel?.(itemKey, 'rangedAttack') ||
-      Object.keys(attackMastery?.afflictions || {}).length > 0 || Object.keys(attackMastery?.stats || {}).length > 0;
+    const attackMastery = progression?.getRangedEffects?.(itemKey, 'rangedAttack');
+    const headshotMastery = progression?.getRangedEffects?.(itemKey, 'rangedHeadshot');
+    const hasAttackMastery = !!attackMastery;
     const scale = Number(defFor(itemKey)?.basicAfflictionScale) || 1; // Retain the blowgun's authored affliction-heavy identity.
     const afflictionBonusesFor = effects => Object.fromEntries(Object.entries(effects || {}).map(([id, amount]) => [id, amount * scale]));
     const attackAfflictions = afflictionBonusesFor(attackMastery?.afflictions);
     const masteryPayload = {
-      attackMastery,
+      masteryDamageMultiplier: Math.max(0, 1 + (attackMastery?.stats?.damageMul || 0)), // Scalar used only on impact.
       headshotMastery: headshotMastery && { ...headshotMastery, quickBonusAfflictions: afflictionBonusesFor(headshotMastery.quickBonusAfflictions) },
     };
     if (ammoId !== 'basic') {
@@ -1297,7 +1296,7 @@
       spinRad: 0,
       spinRateRad: mesh.userData.spinningWeapon ? fishingMaceSpinRateRad() : 0,
       afflictionBonuses, trailAfflictionIds: trailColors.map(entry => entry.id),
-      attackMastery: ammoPayload?.attackMastery || null, headshotMastery: ammoPayload?.headshotMastery || null, // Immutable release-time effect snapshots shared by the volley.
+      masteryDamageMultiplier: ammoPayload?.masteryDamageMultiplier ?? 1, headshotMastery: ammoPayload?.headshotMastery || null, // Release-time scalar and conditional package shared by the volley.
       ammoId: ammoPayload?.ammoId || 'enemy',
       specialAmmoId: ammoPayload?.specialAmmoId || null,
       knockbackMul: Number(ammoPayload?.knockbackMul) || 1,
@@ -1653,8 +1652,8 @@
   function impactPower(p, actor, start, end, radius) {
     const headshot = p.itemKey !== 'torch' && headshotForImpact(actor, start, end, radius);
     const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
-    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius };
-    const bonus = headshot ? p.headshotMastery : null; // No body-shot or NPC headshot inherits the player's conditional build.
+    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius, conditionalMastery: headshot && !!p.headshotMastery };
+    const bonus = headshot && p.team === 'player' ? p.headshotMastery : null; // No body-shot or NPC headshot inherits the player's conditional build.
     const afflictions = p.afflictionBonuses || {};
     const enchantmentPower = p.rangedEnchantment?.modifiers?.affliction ?? 1;
     const resolved = headshot || enchantmentPower !== 1
@@ -1998,7 +1997,7 @@
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const falloff = projectileFalloffMultiplier(p);
-    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1) * Math.max(0, 1 + (p.attackMastery?.stats?.damageMul || 0));
+    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
     const damage = p.team === 'player' && p.def.rangedType === 'thrown'
       ? Math.max(0, scaledDamage)
       : Math.max(1, scaledDamage);
@@ -2030,26 +2029,12 @@
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      const applyPlayerHit = () => playerDamageCreature(c, damage * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.damageMul || 0)), p.prevX, p.prevY, knockbackPxS * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.knockbackMul || 0)), { tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage * (p.masteryDamageMultiplier ?? 1) * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.damageMul || 0)), p.prevX, p.prevY, knockbackPxS * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.knockbackMul || 0)), { tag: 'sharp', ranged: true, headshot: power.headshot, rangedHeadshotMastery: power.headshotMastery, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
       const es = window.EnchantmentSystem;
       if (p.itemKey !== 'torch' && es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
       else if (p.itemKey !== 'torch') es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
-      if (actualDamage > 0 && c.health > 0 && power.headshotMastery) {
-        const rs = window.ResourceSystem; // Reuse the melee status and Bleedout authority; never proc on rejected hits.
-        const pronePower = rs?.getProneAttackMultiplier?.(c) ?? 1;
-        for (const effect of power.headshotMastery.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
-          rs?.bleedOut?.(c, Math.max(0, effect.amount * (effect.power ?? 1) * power.multiplier * pronePower), { source: 'Ranged: Headshot' });
-        }
-        if (c.health > 0) for (const debuff of power.headshotMastery.quickBonusDebuffs || []) {
-          rs?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-            stacks: window.Combat?.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16,
-            power: (debuff.power ?? 1) * pronePower,
-            fromX: p.prevX, fromY: p.prevY, source: 'Ranged: Headshot',
-          });
-        }
-      }
       applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
