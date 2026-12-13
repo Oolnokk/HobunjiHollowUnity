@@ -14,7 +14,7 @@ async function run() {
   let composites = 0; // Counts all canvas composition work, including concurrent requests.
   const window = {
     __hobunjiPlayerProfile: { worldId: 'world', characterId: 'player' },
-    SCRATCHBONES_CONFIG: { game: { livestock: { itemKinds: { egg: 'grehlr' } } } },
+    SCRATCHBONES_CONFIG: { game: { livestock: { itemKinds: { egg: 'grehlr', dabinggiHoundEgg: 'dabinggi-hound' } } } },
     CreatureGeneticsRender: { composeFrame() {} },
     AnimalChatheadFrame: {
       frameForKind: () => ({ frame: { x: .2, y: .1, width: .3, height: .4 } }),
