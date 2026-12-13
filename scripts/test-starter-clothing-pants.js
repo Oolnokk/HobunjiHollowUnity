@@ -15,7 +15,7 @@ for (const speciesId of ['mao-ao', 'tletingan', 'harlyao', 'nuhongan']) {
     assert.equal(result.garmentId, 'pants_basic');
     assert.equal(result.appearance.primaryHex, '#FFF0CC');
     assert.equal(result.fallback, true);
-    assert.equal(result.appearance.cut, 'underwear'); // The cream default is thigh-only underwear (still nude for PublicIndecency).
+    assert.equal(result.appearance.fit, 'thigh'); // Cream underwear rides the thigh, cuffs at the knee (still nude for PublicIndecency).
     assert.equal(cosmetics.length, 1);
   }
 }
@@ -27,7 +27,7 @@ const explicit = renderer.resolvePresentation({ speciesId: 'kenkari', gender: 'm
 assert.equal(explicit.garmentId, 'draped_pants');
 assert.equal(explicit.fallback, false);
 assert.equal(explicit.appearance.primaryHex, '#336699');
-assert.equal(explicit.appearance.cut, null); // Real garments explicitly clear an earlier underwear cut (setAppearance merges).
+assert.equal(explicit.appearance.fit, null); // Real garments use the full leg; syncPresentation re-attaches when fit changes.
 const woven = { cosmeticId: 'unique-woven-id', baseCosmeticId: 'draped_pants', colorA: { hex: '#abcdef' }, colorB: { hex: '#987654' }, weaving: { patternId: 'test' } }; // Physical woven items resolve their base, not their unique instance ID.
 const physical = renderer.resolvePresentation({ speciesId: 'mao-ao', gender: 'female', item: woven });
 assert.equal(physical.garmentId, 'draped_pants');

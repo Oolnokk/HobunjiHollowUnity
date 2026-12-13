@@ -23,11 +23,7 @@
   const NPC_DEFAULT_PANTS_DYE = 'dye:CLOTH:brown'; // Same dye-reference format as the NPC overwear dye (appliedDyes.CLOTH).
   const PANTLESS_SPECIES = new Set(['omgurku', 'nohuknuk']); // Anatomies without ordinary humanoid pants geometry.
   const NO_DEFAULT_PANTS = new Set([...PANTLESS_SPECIES, 'kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Species that retain bare legs unless explicitly dressed.
-  const DEFAULT_PANTS_APPEARANCE = Object.freeze({ primaryHex: '#FFF0CC', secondaryHex: '#FFF0CC', patternHex: '#ffffff', weaving: null, cut: 'underwear' }); // Cream underwear: visual-only, never an inventory article, and still nude for PublicIndecency.
-  // Underwear hem, in each leg's own 2D thigh bone: fraction hip->knee where the hem crosses the bone. Kept above the art's
-  // thigh/calf weight blend (pants_basic: pure thigh to v~0.53, calf by v~0.60), so the whole visible garment rides the thigh.
-  const UNDERWEAR_HEM_T = 0.55;
-  const UNDERWEAR_HEM_INK = 0.022; // Hem ink thickness as a fraction of art width (matches pants_basic's ~11px cuff outline at 500px).
+  const DEFAULT_PANTS_APPEARANCE = Object.freeze({ primaryHex: '#FFF0CC', secondaryHex: '#FFF0CC', patternHex: '#ffffff', weaving: null, fit: 'thigh' }); // Cream underwear: visual-only, never an inventory article, and still nude for PublicIndecency.
   const DEFAULT_GARMENT_ID = 'pants_basic';
   const FALLBACK_CHARACTER_KEY = '__default'; // Species/gender without their own authored record share this fit.
   const DOUBLE_SIDE = 2;
@@ -840,54 +836,6 @@
     return canvas;
   }
 
-  // Shorten a pants texture into thigh-only underwear: below a hem perpendicular to each 2D thigh bone becomes transparent, and
-  // the hem gets an ink band in the texture itself (authored-ink style, not a generated outline pass). Fully transparent grid
-  // cells are then dropped by updateGarmentAlphaDrawRange, so the mesh shrinks with the art. Copies: the source may be a cached
-  // weaving canvas. Runs only at appearance changes.
-  function cutUnderwearCanvas(source, garment) {
-    const bones = global.HobunjiPantsRig?.normalizeLegBones?.(garment?.legBones) || garment?.legBones;
-    const w = source?.width || 0, h = source?.height || 0;
-    if (!bones?.left?.hip || !bones?.right?.hip || !(w > 0 && h > 0)) return source;
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const context = canvas.getContext('2d');
-    context.drawImage(source, 0, 0);
-    const midX = (bones.left.hip.x + bones.right.hip.x) / 2 * w; // Each leg is cut only on its own half (the crotch gap sits above the hem).
-    const ink = Math.max(1, UNDERWEAR_HEM_INK * w);
-    const hems = [];
-    for (const side of LEG_SIDES) {
-      const hip = bones[side].hip, knee = bones[side].knee;
-      const dx = (knee.x - hip.x) * w, dy = (knee.y - hip.y) * h, len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len, uy = dy / len; // Down the thigh.
-      const px = hip.x * w + dx * UNDERWEAR_HEM_T, py = hip.y * h + dy * UNDERWEAR_HEM_T; // Hem crosses the bone here.
-      const far = 2 * Math.hypot(w, h), nx = -uy, ny = ux; // Hem direction (perpendicular to the bone).
-      const a = { x: px - nx * far, y: py - ny * far }, b = { x: px + nx * far, y: py + ny * far };
-      hems.push({ side, a, b, ux, uy, far });
-    }
-    const clipHalf = side => { context.beginPath(); side === 'left' ? context.rect(0, 0, midX, h) : context.rect(midX, 0, w - midX, h); context.clip(); };
-    context.save();
-    context.globalCompositeOperation = 'destination-out'; // Erase everything past each hem, within that leg's half.
-    for (const hem of hems) {
-      context.save(); clipHalf(hem.side);
-      context.beginPath();
-      context.moveTo(hem.a.x, hem.a.y); context.lineTo(hem.b.x, hem.b.y);
-      context.lineTo(hem.b.x + hem.ux * hem.far, hem.b.y + hem.uy * hem.far); context.lineTo(hem.a.x + hem.ux * hem.far, hem.a.y + hem.uy * hem.far);
-      context.closePath(); context.fill();
-      context.restore();
-    }
-    context.globalCompositeOperation = 'source-atop'; // Ink lands only on remaining cloth: half of a 2*ink band, i.e. one ink width at the hem.
-    context.strokeStyle = '#000000';
-    context.lineWidth = 2 * ink;
-    context.lineCap = 'butt';
-    for (const hem of hems) {
-      context.save(); clipHalf(hem.side);
-      context.beginPath(); context.moveTo(hem.a.x, hem.a.y); context.lineTo(hem.b.x, hem.b.y); context.stroke();
-      context.restore();
-    }
-    context.restore();
-    return canvas;
-  }
-
   /**
    * Attach a pants garment to an avatar.
    * @param THREE            three.js namespace
@@ -998,6 +946,33 @@
     }
     installGpuSkin(THREE, handle, gpuSkin);
 
+    // Thigh-only fit (the default cream underwear): the art's whole leg, thigh and shin, rides the 3D thigh alone. Every joint
+    // this garment reads (rest stance, live aim) passes through thighOnlyLeg, which replaces the real leg with a virtual one on
+    // the thigh line: hip' = hip, knee' and ankle' further along hip->knee, scaled so that the art's leg opening (which crosses
+    // its own shin bone at `along`) lands exactly on the real knee. Fitting, cuff rings and skinning then run unchanged.
+    handle.thighOnly = appearance?.fit === 'thigh';
+    if (handle.thighOnly) {
+      const bones = Core.normalizeLegBones(garment.legBones);
+      handle.thighOnlySpan = {};
+      for (const side of LEG_SIDES) {
+        const ring = handle.rings?.[side], bone = bones[side], bx = bone.ankle.x - bone.knee.x, by = bone.ankle.y - bone.knee.y;
+        const along = ring ? Math.max(0, Math.min(1, ((ring.crossing.x - bone.knee.x) * bx + (ring.crossing.y - bone.knee.y) * by) / Math.max(1e-9, bx * bx + by * by))) : 0; // Same measure alignToRest uses.
+        const knee = 1 / (1 + along); // Equal virtual thigh/shin, like the art: knee' + along * (ankle' - knee') = real knee.
+        handle.thighOnlySpan[side] = { knee, ankle: 2 * knee };
+      }
+      const joint = () => ({ x: 0, y: 0, z: 0 });
+      handle.thighOnlyScratch = { left: { hip: joint(), knee: joint(), ankle: joint() }, right: { hip: joint(), knee: joint(), ankle: joint() } };
+    }
+    const thighOnlyLeg = (leg, side) => { // Allocation-free; returns the input leg untouched for ordinary pants.
+      if (!handle.thighOnly) return leg;
+      const out = handle.thighOnlyScratch[side], span = handle.thighOnlySpan[side], hip = leg.hip, knee = leg.knee;
+      out.hip.x = hip.x; out.hip.y = hip.y; out.hip.z = hip.z;
+      out.knee.x = hip.x + (knee.x - hip.x) * span.knee; out.knee.y = hip.y + (knee.y - hip.y) * span.knee; out.knee.z = hip.z + (knee.z - hip.z) * span.knee;
+      out.ankle.x = hip.x + (knee.x - hip.x) * span.ankle; out.ankle.y = hip.y + (knee.y - hip.y) * span.ankle; out.ankle.z = hip.z + (knee.z - hip.z) * span.ankle;
+      return out;
+    };
+    const calfFrameName = () => handle.thighOnly ? 'thigh' : 'calf'; // Thigh-only: the virtual shin twists with the thigh.
+
     const depthBiasLimits=new Map(); // Paired close-contact animations may limit the feet-behind-pants cosmetic push.
     let appliedFootDepthBias=0; // Report the current drawing-only foot offset in mobile diagnostics.
     const applyFootDepthBias=()=>{
@@ -1053,7 +1028,6 @@
       try {
         canvas = await renderGarmentCanvas(garmentId, garment, handle.appearance);
         if(transformCanvas&&!handle.disposed&&token===handle.renderToken)canvas=await transformCanvas(canvas); // Optional owner-specific postprocess, only at appearance changes.
-        if (handle.appearance.cut === 'underwear') canvas = cutUnderwearCanvas(canvas, garment); // Default cream underwear: thigh-only.
       } catch (error) { console.warn('[PantsGarmentRenderer] could not render garment art', error); return false; }
       if (handle.disposed || token !== handle.renderToken) return false;
       const { texture, material } = createMesh(canvas);
@@ -1144,7 +1118,7 @@
       if (stance) { handle.lastStance = []; for (const side of ['left', 'right']) for (const joint of ['hip', 'ankle']) handle.lastStance.push(stance.bones[side][joint].x, stance.bones[side][joint].y, stance.bones[side][joint].z); } // Raw stance the rebind check compares against.
       for (const side of ['left', 'right']) {
         for (const name of ['thigh', 'calf']) handle.restFrames[side][name] = (stance ? stance.frame : handle.scratch.frames[side][name]).slice();
-        Core.amplifyLegRoll(measured[side], handle.legRollGain, handle.restRaw[side]);
+        Core.amplifyLegRoll(thighOnlyLeg(measured[side], side), handle.legRollGain, handle.restRaw[side]); // Thigh-only garments bind to the virtual thigh leg.
         for (const joint of ['hip', 'knee', 'ankle']) {
           const raw = handle.restRaw[side][joint], flat = handle.rest[side][joint];
           flat.x = raw.x; flat.y = raw.y; flat.z = handle.bones2D[side][joint].z; // Flat, at the portrait plane's depth.
@@ -1206,14 +1180,14 @@
       const aim = handle.scratch.aim;
       const gain = effectiveRollGain(); // Both legs use the same stance-derived roll gain.
       for (const side of LEG_SIDES) {
-        Core.amplifyLegRoll(measured[side], gain, aim[side]);
+        Core.amplifyLegRoll(thighOnlyLeg(measured[side], side), gain, aim[side]); // Same virtual leg as the rest bind.
         for (const joint of ['hip', 'knee', 'ankle']) aim[side][joint].z += handle.bones2D[side][joint].z - handle.restRaw[side][joint].z;
       }
       return aim;
     };
     // One fit: the art sits on the portrait exactly as authored (belt affine) and is bound to the 3D legs at their rest stance, so
     // at rest the pants are the art as placed and only the legs' motion since rest rotates them (about the art's own joints).
-    const boneTransform = (side, from, to, aim) => Core.alignBoneBind(handle.bones2D[side][from], handle.rest[side][from], handle.rest[side][to], aim[side][from], aim[side][to], { rotationScale: handle.rotationScale[side], twist: Core.boneTwistAngle(handle.restFrames[side][from === 'hip' ? 'thigh' : 'calf'], handle.scratch.frames[side][from === 'hip' ? 'thigh' : 'calf']) }); // Rolling the bone about its own axis rolls what is bound to it (the ankle ring keeps its orientation relative to the calf).
+    const boneTransform = (side, from, to, aim) => Core.alignBoneBind(handle.bones2D[side][from], handle.rest[side][from], handle.rest[side][to], aim[side][from], aim[side][to], { rotationScale: handle.rotationScale[side], twist: Core.boneTwistAngle(handle.restFrames[side][from === 'hip' ? 'thigh' : calfFrameName()], handle.scratch.frames[side][from === 'hip' ? 'thigh' : calfFrameName()]) }); // Rolling the bone about its own axis rolls what is bound to it (the ankle ring keeps its orientation relative to the calf).
 
     // Debug rendering of the belt and ankle splines on the deformed garment (lines + a dot per control point; the ankle ring
     // centres, the vertices locked to the 3D bones, are drawn larger).
@@ -1636,7 +1610,7 @@
       handle.openingWidthScale = fitCuffs ? legHandle.getFootWidthScaleX?.() ?? openingWidthRatioForFeet() : openingWidthRatioForFeet();
       handle.fitAnatomyRevision = legHandle.anatomyRevision?.() ?? null;
       let footTargets = null;
-      if (fitCuffs && legHandle.getFootWidthX) {
+      if (fitCuffs && !handle.thighOnly && legHandle.getFootWidthX) { // Knee cuffs keep the authored width; only ankle cuffs fit the feet.
         // Neutral leg-root X expressed in garment-model units; no animated foot world AABB.
         const frame = legHandle.getRestStance ? restScratch.frame : null; // Already captured by the same neutral bind; avoid a second matrix traversal.
         const unit = frame ? Math.hypot(frame[0], frame[3], frame[6]) : 1;
@@ -1651,7 +1625,7 @@
         }
         if (!footTargets.left && !footTargets.right) footTargets = null;
       }
-      const cuffTarget = footTargets || handle.openingWidthScale;
+      const cuffTarget = handle.thighOnly ? 1 : footTargets || handle.openingWidthScale;
       const wantsCuffFit = typeof cuffTarget === 'object' || Math.abs(cuffTarget - 1) > 1e-8;
       if (wantsCuffFit && !Core.stretchLegOpeningSpans(handle.basePositions, SEGMENTS, handle.rings, handle.splineSpec, cuffTarget, handle.localPoseLimit)) handle.invalidCuffSamples++;
       const sampledWidth = samples => {
@@ -1741,7 +1715,7 @@
   function syncPresentation(THREE, legs, presentation, options = {}) {
     if (!legs) return null;
     const prior = legs.pants; // Current garment is the only owner of its geometry and async render token.
-    if (!presentation || prior?.disposed || prior?.garmentId !== presentation.garmentId) {
+    if (!presentation || prior?.disposed || prior?.garmentId !== presentation.garmentId || !!prior?.thighOnly !== (presentation.appearance?.fit === 'thigh')) { // The thigh-only fit is bound at attach, so underwear <-> real pants re-attaches.
       prior?.dispose();
       legs.pants = null;
       if (!presentation) return null;
@@ -1790,7 +1764,7 @@
     const wornItem = item?.archived !== true ? item : null; // Archived clothing is not a physical wearer.
     const garmentId = wornItem ? (wornItem.baseCosmeticId || wornItem.cosmeticId) : garmentForCosmetics(cosmetics); // Woven instances resolve through their authored base; archived articles are not worn.
     if (garmentId && canWearPants(speciesId, gender, garmentId)) {
-      return { garmentId, appearance: { ...(wornItem ? appearanceFromItem(wornItem) : appearanceFromBodyColors(bodyColors)), cut: null }, fallback: false }; // Explicit cut:null: setAppearance merges, so a real garment must clear an earlier underwear cut.
+      return { garmentId, appearance: { ...(wornItem ? appearanceFromItem(wornItem) : appearanceFromBodyColors(bodyColors)), fit: null }, fallback: false }; // fit is an attach-time rig choice; syncPresentation re-attaches when it differs.
     }
     if (noPants || !allowsDefaultPants(speciesId, gender)) return null;
     return { garmentId: DEFAULT_GARMENT_ID, appearance: DEFAULT_PANTS_APPEARANCE, fallback: true };
