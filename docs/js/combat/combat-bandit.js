@@ -361,7 +361,7 @@
     return { placementRatio: .5 + gap, posteriorFraction: gap + height / 2, gaitReach, gap };
   }
 
-  async function buildBanditAvatar(roster) {
+  async function buildBanditAvatar(roster, bakeOnly = false) {
     if (!window.NpcAvatarPreview || !window.PNGPlaneAvatar) throw new Error('Humanoid portrait modules are unavailable.');
     characterBuildStatus.stage = 'cosmetics';
     await window.NpcAvatarPreview.ensurePortraitCosmetics({ assetBase: './assets/', configBase: './config/' });
@@ -439,6 +439,14 @@
       await redraw(combatFrownCanvas, { breathingComposer: COMBAT_FROWN_COMPOSER, seatId: 'bandit-combat-frown' });
       await redraw(backCanvas, { portraitView: 'behind' });
     }
+    // Retain only CPU-side canvases/profile for prewarming. No scene nodes,
+    // textures, hand-driver registrations, legs or light hooks exist yet.
+    const baked = { profile, resolvedRosterDyes, MODEL_W, PORTRAIT_SIZE, avatarCfg, frontCanvas, neutralFrontCanvas, combatFrownCanvas, backCanvas, ruinRearTorsoCanvas, themedPantsOverlay, headCanvas, originalHeadRigFront, originalHeadRigBack, transparentLichSkull };
+    return bakeOnly ? baked : finishBanditAvatar(roster, baked);
+  }
+
+  async function finishBanditAvatar(roster, baked) {
+    const { profile, resolvedRosterDyes, MODEL_W, PORTRAIT_SIZE, avatarCfg, frontCanvas, neutralFrontCanvas, combatFrownCanvas, backCanvas, ruinRearTorsoCanvas, themedPantsOverlay, headCanvas, originalHeadRigFront, originalHeadRigBack, transparentLichSkull } = baked;
     characterBuildStatus.stage = 'portrait-model';
     const rootLegLayout=roster.rootledoot?rootledootLegLayout(frontCanvas.rootledootOpaqueHeightFraction,window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['kenkari::male']):null; // Shared live/Workshop anatomy, computed only at build time.
     const portrait = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(
@@ -3472,7 +3480,7 @@
   let characterBuildStatus = { stage: 'idle', speciesId: null, gender: null, error: null }; // Last serialized humanoid portrait stage persists in the mobile spawn report.
   let characterBuildTail = Promise.resolve(); // Serializes portrait builds shared by bandits and Porakaneki camps during zone-entry bursts.
   let characterBuildPending = 0, characterBuildActive = 0; // Scalar diagnostics included in the mobile memory checkpoint.
-  async function buildQueuedBanditAvatar(roster, zoneId) {
+  async function buildQueuedBanditAvatar(roster, zoneId, build = () => buildBanditAvatar(roster)) {
     const previous = characterBuildTail; // Every caller waits for the prior portrait's temporary canvases to settle.
     let unlock; // Resolves the tail in finally, including cancellations and renderer errors.
     characterBuildTail = new Promise(resolve => { unlock = resolve; });
@@ -3484,7 +3492,7 @@
       characterBuildActive++;
       characterBuildStatus = { stage: 'starting', speciesId: roster?.appearance?.speciesId ?? null, gender: roster?.appearance?.gender ?? null, error: null };
       try {
-        const avatar = await buildBanditAvatar(roster); // Shared factory used by bandits and skeletons.
+        const avatar = await build(); // Shared serialized builder; preparation and activation never overlap another humanoid build.
         characterBuildStatus.stage = 'complete';
         return avatar;
       } catch (error) {
@@ -3592,7 +3600,20 @@
       earlyScale.x = multiplied.x; earlyScale.y = multiplied.y; earlyScale.head = multiplied.head;
       roster.patternBodyScale = { x: Number(earlyScale.x) > 0 ? Number(earlyScale.x) : 1, y: Number(earlyScale.y) > 0 ? Number(earlyScale.y) : 1, head: Number(earlyScale.head) > 0 ? Number(earlyScale.head) : 1 };
     }
-    const avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId);
+    let avatarRef;
+    if (opts.prepareCampSpawn) {
+      const baked = await buildQueuedBanditAvatar(roster, opts.zoneId, () => buildBanditAvatar(roster, true)); // Releases the global queue before waiting for ignition.
+      if (!baked) return null;
+      const placement = await opts.prepareCampSpawn({ canvasBytes: [...new Set([baked.frontCanvas, baked.backCanvas, baked.neutralFrontCanvas, baked.combatFrownCanvas, baked.headCanvas, baked.ruinRearTorsoCanvas, baked.originalHeadRigFront, baked.originalHeadRigBack].filter(Boolean))].reduce((bytes, canvas) => bytes + canvas.width * canvas.height * 4, 0) });
+      if (!placement || (opts.zoneId && opts.zoneId !== deps.getCurrentArea())) return null;
+      x = placement.x;
+      y = placement.y;
+      opts = { ...opts, extra: { ...opts.extra, ...placement.extra } };
+      avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId, () => finishBanditAvatar(roster, baked));
+      if (avatarRef && placement.valid && !placement.valid()) { avatarRef.dispose(); return null; } // Shelter or scene change during rig construction.
+    } else {
+      avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId);
+    }
     let characterScale = opts.avatarRigScale || (!avatarRef?.riderMount && window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance));
     const rigOverride = !avatarRef?.riderMount ? loadoutRules?.rigScaleFor?.(loadoutKind) : null; // Workshop-authored body proportions (x/y/head/offsetY, any subset) win over the troop/species values, in game too.
     if (rigOverride) characterScale = { ...(characterScale || window.HobunjiCharacterRigScale?.scaleFor?.(roster.appearance.speciesId, roster.appearance.gender, roster.appearance) || {}), ...rigOverride };
@@ -3647,18 +3668,6 @@
     if(opts.extra?.ruinSkeletonHealthMultiplier)def.maxHealth=Math.round(def.maxHealth*opts.extra.ruinSkeletonHealthMultiplier); // Before perks and resource initialization.
     if(opts.extra?.ruinWallCoffin)def.weaponShapeKey=deps.TOOL_ITEM_DEFS?.[def.weaponKey]?.shapeKey||def.weaponShapeKey;
     applyEnemyCombatBuild(def, rank, tier, mineEnemy, opts, authoredRule); // After authored weapon and projectile definitions exist; before resources initialize.
-    // Camp reserves finish expensive portrait work before ignition, but do not attach
-    // to a scene or register a live entity until their normal spawn owner releases them.
-    if (opts.prepareCampSpawn) {
-      const placement = await opts.prepareCampSpawn();
-      if (!placement || (opts.zoneId && opts.zoneId !== deps.getCurrentArea())) {
-        avatarRef.dispose();
-        return null;
-      }
-      x = placement.x;
-      y = placement.y;
-      opts = { ...opts, extra: { ...opts.extra, ...placement.extra } };
-    }
     const targetScene = opts.scene || deps.getActiveScene();
     const targetGrid = opts.grid || deps.getActiveGrid();
     const gridCols = opts.cols || deps.getActiveCols();
@@ -3824,7 +3833,8 @@
     loadCampLocaleDefs: loadBanditCampLocaleDefs,
     async prepareAppearanceSources(){await Promise.all([window.NpcAvatarPreview?.ensurePortraitCosmetics?.({assetBase:'./assets/',configBase:'./config/'}),window.ProceduralMaskPatterns?.ready]);},
     makeEntity: makeBanditEntity,
-    supportsPreparedCampSpawn: true, // Camp adapter may defer publication after the existing serialized portrait builder.
+    supportsPreparedCampSpawn: true, // Camp adapter may pre-bake canvases without constructing any live rig.
+    hasPendingCharacterBuild: () => characterBuildPending > 0, // Scalar queue-pressure check; no diagnostic snapshot allocation.
     applyRiderMount, // Shared by the ranged visual so thrown/held ranged weapons follow a mounted compound rider too.
     rollFlaskLoadout: rollBanditFlaskLoadout,
     availableFlaskRecipeIds: availableBanditFlaskRecipeIds,
