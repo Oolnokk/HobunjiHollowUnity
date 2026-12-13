@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 8;
+  const VERSION = 9;
   const CONFIG_URL = 'config/combat/combat-vocalizations.json';
   const LOCAL_OVERRIDE_KEY = 'hobunji_combat_vocalizations_override_v1';
   const SCHEDULER_ID = 'combat-vocalizations-breath';
@@ -336,15 +336,22 @@
     return !!entity && SKELETON_VOICE_SPECIES.has(voiceIdentity(entity).speciesId);
   }
 
+  function isRootledootVoice(entity) {
+    return entity?.rootledoot === true || entity?.rootledootBig === true || entity?.enemyClass === 'rootledoot'
+      || entity?.rosterRecord?.rootledoot === true || entity?.rec?.rootledoot === true || entity?.npcRecord?.rootledoot === true;
+  }
+
   function voiceModulation(entity = player()) {
     const { speciesId, gender } = voiceIdentity(entity);
     const root = config.utteranceModulation || {};
     const fallback = root.default?.[gender] || root.default?.male || {};
     const authored = root.species?.[speciesId]?.[gender] || {};
+    const rootledoot = isRootledootVoice(entity); // Rootledoots borrow Mao-ao anatomy, not its voice pitch.
     return {
+      ...(rootledoot ? { rootledoot: true } : {}),
       speciesId,
       gender,
-      pitchSemitones: Number(authored.pitchSemitones ?? fallback.pitchSemitones ?? 0) || 0,
+      pitchSemitones: rootledoot ? 27 : (Number(authored.pitchSemitones ?? fallback.pitchSemitones ?? 0) || 0),
       tempo: clamp(authored.tempo ?? fallback.tempo ?? 1, 0.35, 3),
       gain: SKELETON_VOICE_SPECIES.has(speciesId) ? 1 : clamp(authored.gain ?? fallback.gain ?? 1, 0, 3), // Skeletons are otherwise muted by their previous generic-human-voice profile.
     };
@@ -399,7 +406,9 @@
     return {
       modulation: { ...mod, ageStage, agePitchSemitones },
       tempo: clamp(mod.tempo, 0.35, 3),
-      pitchSemitones: clamp(mod.pitchSemitones + agePitchSemitones + randomSemitones, -24, 24),
+      pitchSemitones: mod.rootledoot
+        ? clamp(mod.pitchSemitones + randomSemitones, 25.5, 28.5) // Even the lowest variant exceeds the ordinary humanoid +24 cap.
+        : clamp(mod.pitchSemitones + agePitchSemitones + randomSemitones, -24, 24),
     };
   }
 
@@ -506,6 +515,7 @@
         snd = renderer(url, {
           tempo: plan.tempo,
           pitchSemitones: plan.pitchSemitones,
+          pitchMaxSemitones: plan.modulation.rootledoot ? 30 : undefined, // Opt into the wider DSP ceiling only for Rootledoots.
           volume,
           trimSilence: true,
           tailPadS: 0,
@@ -1105,7 +1115,7 @@ function beginCharge(options = {}) {
       plan.stretchedTempo = clamp(plan.stretchedTempo * special.tempoMultiplier, 1 / 9, maxMappedTempo);
       plan.catchUpTempo = clamp(plan.catchUpTempo * special.tempoMultiplier, 1 / 9, 4);
     }
-    const renderOpts = { pitchSemitones: voice.pitchSemitones, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo,
+    const renderOpts = { pitchSemitones: voice.pitchSemitones, pitchMaxSemitones: voice.modulation.rootledoot ? 30 : undefined, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo,
       ...(token.shortSkeletonCombo ? { minimumStretch: 1 / 256 } : {}) }; // Keep the existing 4x waveform ceiling on finishers and all other voices.
     const [fullRendered, catchUpRendered] = await Promise.all([
       renderIndependent(audibleBuffer, ctx, { ...renderOpts, tempo: plan.stretchedTempo }),
@@ -1222,7 +1232,7 @@ function beginCharge(options = {}) {
         const voice = voicePlaybackPlan(pitchOffsetSemitones, entity);
         const plan = chargeRatePlan(audible.duration, durationS, voice.tempo, maxMappedTempo);
         const tempo = special ? clamp(plan.stretchedTempo * special.tempoMultiplier, 1 / 9, maxMappedTempo) : plan.stretchedTempo; // Match beginCharge exactly so cached pitch-preserving audio is reusable.
-        return playback.renderDecodedIndependentBuffer(audible, ctx, { pitchSemitones: voice.pitchSemitones, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo, tempo,
+        return playback.renderDecodedIndependentBuffer(audible, ctx, { pitchSemitones: voice.pitchSemitones, pitchMaxSemitones: voice.modulation.rootledoot ? 30 : undefined, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo, tempo,
           ...(maxMappedTempo === SHORT_SKELETON_COMBO_MAX_TEMPO ? { minimumStretch: 1 / 256 } : {}) }); // Prewarm the exact short-combo render without changing the finisher's DSP.
       }).catch(() => {});
     }
@@ -1493,7 +1503,7 @@ function beginCharge(options = {}) {
 
   window.CombatVocalizations = {
     version: VERSION,
-    latestChange: 'Action-triggered affliction penalties now use pain utterances with per-actor repeat limits and priority over the punished action grunt. Ordinary skeleton combo hits now use one pitch-preserving, time-compressed shriek across the living NPC attack vocal window (windup plus strike), with a bounded delayed-start recovery on slower devices; finishers retain their original windup and release. Skeleton shrieks now play on enemy combat alert and offensive actions only, not damage, dodge, or breathing. Release grunts overlap without interrupting one another, including between consecutive attacks and across windups; voice priority, fades, and actor cleanup remain in force. NPC combat voices use elevation-aware distance attenuation, dry-path treble rolloff and far-field reverb while player voices remain close; breathing retries during async pitch-renderer loading and Web Audio unlock before playing, keeping species/gender shifting consistent from cold startup; mobile diagnostics expose fallback status. Release spans windup through the end of the Strike hold (one utterance per Flurry strike); Combat independently owns attack eligibility and the shared input buffer. Dodge uses pain intensity 1 at 75% duration; all combat vocals retain species/gender modulation.',
+    latestChange: 'Rootledoot utterances exceed all humanoid baby pitches with bounded variation and independent tempo.',
     configPromise,
     reloadConfig: loadConfig,
     forgetEntity,

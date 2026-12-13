@@ -33,6 +33,12 @@ const decoded = {length:samples.length,numberOfChannels:1,sampleRate:48000,durat
   const padded = await api.renderDecodedIndependentBuffer(decoded,context,{tempo:.25,pitchSemitones:0,tailPadS:.01}); // Output-envelope options must remain part of the key.
   assert.equal(padded.durationS,4.01);
   const tiny = {length:32,numberOfChannels:1,sampleRate:48000,duration:32/48000,getChannelData:()=>samples.subarray(0,32)}; // Fast variants exercise eviction without a timing-heavy test.
+  const ordinaryPitch = await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:27}); // Default callers still stop at the humanoid ceiling.
+  const rootPitch = await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:27,pitchMaxSemitones:30}); // Rootledoot's opt-in must survive actual decoded playback.
+  assert.equal(ordinaryPitch.pitchSemitones,24);
+  assert.equal(rootPitch.pitchSemitones,27);
+  assert(rootPitch.playbackRate > ordinaryPitch.playbackRate);
+  assert.equal(await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:27,pitchMaxSemitones:30}),rootPitch,'extended pitch variants remain cacheable');
   for(let i=0;i<35;i++) await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:i/10});
   assert(api.debugSnapshot().chargeRendering.cachedVariants<=32,'cache remains bounded');
   assert(api.debugSnapshot().chargeRendering.yields>0);

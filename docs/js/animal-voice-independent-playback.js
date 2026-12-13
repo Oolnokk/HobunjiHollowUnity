@@ -93,6 +93,9 @@
   function clampTempo(value) { return clampTempoFor(value, MAX_TEMPO); }
   function clampPitchFor(value, maxShiftSemitones = MAX_SHIFT_SEMITONES) { return clamp(finite(value, 0), -maxShiftSemitones, maxShiftSemitones); }
   function clampPitch(value) { return clampPitchFor(value, MAX_SHIFT_SEMITONES); }
+  function genericPitchLimit(opts) {
+    return clamp(finite(opts.pitchMaxSemitones, GENERIC_MAX_SHIFT_SEMITONES), GENERIC_MAX_SHIFT_SEMITONES, 30); // Explicit extended humanoid voice range; animals and ordinary callers retain their limits.
+  }
   function absoluteUrl(url) {
     try { return new URL(url, document.baseURI).href; }
     catch (_) { return String(url || ''); }
@@ -552,7 +555,7 @@
   function renderDecodedIndependentBuffer(decoded, context, opts = {}) {
     if (!decoded || !context?.createBuffer) return Promise.reject(new Error('Pitch-preserving render requires a decoded AudioBuffer and AudioContext'));
     const tempo = clampTempoFor(opts.tempo ?? 1, Math.max(GENERIC_MAX_TEMPO, Number(opts.maxTempo) || 0)); // Callers mapping a clip onto a short authored span may allow more compression.
-    const pitchSemitones = clampPitchFor(opts.pitchSemitones ?? 0, GENERIC_MAX_SHIFT_SEMITONES);
+    const pitchSemitones = clampPitchFor(opts.pitchSemitones ?? 0, genericPitchLimit(opts));
     const pitchRatio = Math.pow(2, pitchSemitones / 12);
     const trimSettings = opts.trimSilence && typeof opts.trimSilence === 'object' ? opts.trimSilence : {}; // Normalize only options that affect rendered samples.
     const key = [decodedRenderId(decoded), decodedRenderId(context), tempo, pitchSemitones,
@@ -844,7 +847,7 @@
       trimSilence: opts.trimSilence !== false,
       tailPadS: opts.tailPadS == null ? 0 : opts.tailPadS,
       extraWetBase: opts.extraWetBase == null ? 0 : opts.extraWetBase,
-    }, GENERIC_MAX_TEMPO, GENERIC_MAX_SHIFT_SEMITONES);
+    }, GENERIC_MAX_TEMPO, genericPitchLimit(opts));
   }
 
   function normalizedAllowed(c, opts) {
