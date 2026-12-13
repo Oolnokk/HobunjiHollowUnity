@@ -328,9 +328,15 @@
     if (!entry) return { ok: false, message: 'Building not found.' };
     let collected = 0; // No result disappears when the personal stack limit is reached.
     for (const result of entry.ready) {
-      const amount = Math.min(result.count, Math.max(0, window.InventoryStacks.MAX_TOTAL - (Number(deps.inventory[result.key]) || 0))); // Per-item bag capacity.
-      deps.inventory[result.key] = (Number(deps.inventory[result.key]) || 0) + amount;
-      if (catalog[entry.key]?.family !== 'seedMaker') window.CookingSystem?.recordItemQuality?.(result.key, result.stars, amount); // Seeds have no cooked-food quality bucket.
+      let amount; // Actual transferred quantity determines how much remains in the production buffer.
+      if (catalog[entry.key]?.family !== 'seedMaker' && window.CookingSystem?.addQualityStock) {
+        amount = window.CookingSystem.addQualityStock(result.key, result.stars, result.count);
+      } else {
+        // Seeds are ungraded; the fallback also supports isolated farm tooling without the cooking runtime.
+        amount = Math.min(result.count, Math.max(0, window.InventoryStacks.MAX_TOTAL - (Number(deps.inventory[result.key]) || 0)));
+        if (amount > 0) deps.inventory[result.key] = (Number(deps.inventory[result.key]) || 0) + amount;
+        if (catalog[entry.key]?.family !== 'seedMaker') window.CookingSystem?.recordItemQuality?.(result.key, result.stars, amount);
+      }
       result.count -= amount; collected += amount;
     }
     entry.ready = entry.ready.filter(result => result.count > 0);

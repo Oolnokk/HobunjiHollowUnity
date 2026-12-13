@@ -32,7 +32,7 @@ const processingContext = {
     GameRandom: { random: () => 0.99 },
     ItemProcessing: { ensureProcessedItemDef() {} },
     InventoryStacks: { MAX_TOTAL: 999 },
-    CookingSystem: { recordItemQuality: (item, stars, count) => recorded.push({ item, stars, count }) },
+    CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) recorded.push({ item, stars, count: amount }); return amount; } },
   },
 };
 const addProcessedOutputs = vm.runInNewContext('(' +
@@ -64,7 +64,7 @@ const processorWindow = {
   FarmEditor: { saveFarmLayout: () => allowLayout },
   RomanceFamily: { rollWorkQuality: () => 2, isFamilyWorkUnavailable: id => id === 'carried' },
   DewVats: { assignedWorkerForVat: () => vatWorker },
-  CookingSystem: { recordItemQuality: (...args) => processorQuality.push(args) },
+  CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (processorInventory[item] || 0)); processorInventory[item] = (processorInventory[item] || 0) + amount; if (amount) processorQuality.push([item, stars, amount]); return amount; } },
   PerkSystem: { rank: () => 5 },
   LootRolling: { starRatingText: n => n+'★' },
   HudUpdate: { refreshItemScroll() {} }

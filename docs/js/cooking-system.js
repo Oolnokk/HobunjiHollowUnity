@@ -196,12 +196,29 @@
     bucket[safeStars] = (Number(bucket[safeStars]) || 0) + Math.floor(amount);
   }
 
+  // Compute capacity without touching quality records; shared by production previews and mutations.
+  function admissibleStock(key, amount) {
+    if (!deps?.ITEM_DEFS?.[key] || !Number.isSafeInteger(amount) || amount <= 0) return 0;
+    const capacity = window.InventoryStacks.MAX_TOTAL - (Number(deps.inventory[key]) || 0); // Space in the existing Pack stack.
+    return Math.min(amount, Math.max(0, Math.floor(capacity)));
+  }
+
+  function addQualityStock(key, stars, amount = 1) {
+    const admitted = admissibleStock(key, amount); // Only real inventory additions receive quality records.
+    if (!admitted) return 0;
+    reconcileQuality(key); // Repair legacy stock before adding new units, not after; otherwise a high-quality new unit can be mistaken for an old default unit.
+    deps.inventory[key] = (Number(deps.inventory[key]) || 0) + admitted;
+    recordItemQuality(key, stars, admitted);
+    return admitted;
+  }
+
   function availableQualityEntries(key) {
     const bucket = reconcileQuality(key); // Used so pre-system items immediately appear in the picker.
     return [5, 4, 3, 2, 1].filter(stars => (bucket[stars] || 0) > 0).map(stars => ({ stars, count: bucket[stars] }));
   }
 
   function consumeQuality(key, stars, amount = 1) {
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !Number.isInteger(stars) || stars < 1 || stars > 5) return false;
     const bucket = reconcileQuality(key); // Used to make consumption safe for migrated inventories.
     if ((bucket[stars] || 0) < amount) return false;
     bucket[stars] -= amount;
@@ -239,21 +256,26 @@
   // Auto-fill-best behavior). Returns the consumed { stars, amount } groups
   // (a stack can span multiple tiers) or null if not enough stock exists.
   function consumeQualityGroups(key, amount = 1, policy = 'lowest') {
-    const requested = Math.max(1, Math.floor(Number(amount) || 1));
+    if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+    const requested = amount; // Validated whole units, shared by policy-based withdrawals.
     if ((deps.inventory[key] || 0) < requested) return null;
     const order = policy === 'highest' ? [5, 4, 3, 2, 1] : lowestQualityOrder(key);
     let remaining = requested;
     const groups = [];
+    const bucket = reconcileQuality(key); // One reconciliation per multi-tier withdrawal, not twice per tier.
     for (const stars of order) {
       if (remaining <= 0) break;
-      const have = Math.max(0, Number(reconcileQuality(key)[stars]) || 0);
+      const have = Math.max(0, Number(bucket[stars]) || 0);
       if (!have) continue;
       const take = Math.min(have, remaining);
-      if (!consumeQuality(key, stars, take)) continue;
       groups.push({ stars, amount: take });
       remaining -= take;
     }
-    return remaining > 0 ? null : groups;
+    if (remaining > 0) return null;
+    for (const group of groups) bucket[group.stars] -= group.amount;
+    deps.inventory[key] -= requested;
+    deps.clampInventoryStack(key);
+    return groups;
   }
 
   function consumeQualityByPolicy(key, amount = 1, policy = 'lowest') {
@@ -619,8 +641,7 @@
         festivalIngredientQuality:contestIngredients, // Source quality, slot effects and rarity snapshots all survive cooked-food saves.
         festivalContestScore:window.FestivalPotluckContest?.scoreIngredients?.(contestIngredients,deps.ITEM_DEFS), // Judge the same frozen ingredient factors later shown in the festival inspector.
       });
-      deps.inventory[key] = before + admitted;
-      recordItemQuality(key, stars, admitted); // Both servings share the same completed dish quality/effects because the perk increases batch yield, not recipe resolution.
+      addQualityStock(key, stars, admitted); // Both servings share the same completed dish quality/effects; stock and quality now use one mutation authority.
       window.SkillSystem?.award?.('cooking', window.SkillSystem?.XP_GAINS?.cook || 8, recipe.name);
       window.HobunjiActivityEvents?.emit('meal_cooked', { itemKey: key, recipe: recipe.name });
       if (selectedRecipe()?.id === recipe.id && !activeFavoriteId &&
@@ -1022,7 +1043,7 @@
   window.CookingSystem = {
     init, restore, serialize, repairPreservedInventory, update, openAtHearth, close, isOpen, eat, recordItemQuality, consumeBestQuality,
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
-    setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice,
+    setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
     registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,

@@ -3143,9 +3143,7 @@
         const bonusUnit = bonusChance > 0 && (window.GameRandom?.random?.() ?? Math.random()) < bonusChance ? 1 : 0;
         outputs.forEach(output => {
           window.ItemProcessing.ensureProcessedItemDef(output);
-          const previousCount = inventory[output.key] || 0; // Used to keep quality buckets aligned when an output stack is full.
-          inventory[output.key] = Math.min(window.InventoryStacks.MAX_TOTAL, previousCount + (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)));
-          window.CookingSystem?.recordItemQuality?.(output.key, outputStars, inventory[output.key] - previousCount);
+          window.CookingSystem.addQualityStock(output.key, outputStars, (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)));
         });
         return outputStars;
       }

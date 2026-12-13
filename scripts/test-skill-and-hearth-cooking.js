@@ -470,6 +470,28 @@ console.log('skill and hearth cooking tests passed');
     inventory.redberries = 1;
     assert.equal(owner.consumeFood('redberries', 0).ok, false);
     assert.equal(inventory.redberries, 1);
+    // Old untracked stock must retain default stars when new graded stock arrives.
+    inventory.redberries = 4;
+    const oldCount = owner.availableQualityEntries('redberries').reduce((sum, entry) => sum + entry.count, 0);
+    foodWindow.InventoryStacks = { MAX_TOTAL: 6 };
+    assert.equal(oldCount, 4);
+    assert.equal(owner.addQualityStock('redberries', 5, 4), 2);
+    assert.equal(inventory.redberries, 6);
+    assert.equal(owner.availableQualityEntries('redberries').find(entry => entry.stars === 5).count, 2);
+    assert.equal(owner.addQualityStock('redberries', 1, 1), 0);
+    for (const invalid of [-1, 0, 1.5, NaN, Infinity]) {
+      assert.equal(owner.addQualityStock('redberries', 1, invalid), 0);
+      assert.equal(owner.consumeQuality('redberries', 5, invalid), false);
+      assert.equal(owner.consumeQualityByPolicy('redberries', invalid), null);
+    }
+    assert.equal(inventory.redberries, 6);
+    assert.equal(owner.consumeQualityByPolicy('redberries', 7), null);
+    assert.equal(inventory.redberries, 6);
+    const taken = owner.consumeQualityByPolicy('redberries', 3, 'highest');
+    assert.equal(taken.groups[0].stars, 5);
+    assert.equal(taken.groups[0].amount, 2);
+    assert.equal(inventory.redberries, 3);
+    assert.equal(owner.availableQualityEntries('redberries').reduce((sum, entry) => sum + entry.count, 0), 3);
     const active = owner.getFoodEffectStacks('fortitude');
     assert.ok(active >= 10);
     absoluteHour = 24.25;

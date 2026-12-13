@@ -27,7 +27,7 @@ const win = {
   AuthoredFurniture: { load: async () => null },
   InventoryStacks: { MAX_TOTAL: 99 },
   ItemProcessing: { getProcessingOutputs: (_method, key) => key === 'fruit' ? [{ key: 'juice', label: 'Juice' }] : null, ensureProcessedItemDef() {} },
-  CookingSystem: { recordItemQuality: (...args) => quality.push(args) },
+  CookingSystem: { recordItemQuality: (...args) => quality.push(args), addQualityStock(item, stars, count) { const amount = Math.min(count, 99 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) quality.push([item, stars, amount]); return amount; } },
   CalendarSystem: { getHour: () => hour },
   NpcPathfinding: { isNpcTileWalkable: () => true },
   RomanceFamily: { familyChores: () => config, usefulnessInfo: id => id === 'worker' ? { level: 2 } : null, rollWorkQuality: () => 2, awardWork: (id, job) => xp.push([id,job]), isFamilyWorkUnavailable: () => carried },
