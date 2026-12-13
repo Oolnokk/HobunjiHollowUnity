@@ -274,15 +274,27 @@ console.log('head-relative animation anchors and reused samples PASS');
  {
    const rad=n=>n*Math.PI/180;
    const near=(a,b,message)=>assert(Math.abs(a-b)<2e-7,message+' ('+a+' vs '+b+')');
-   assert.equal(attach.shoulderPivotPercent(undefined),100,'legacy Heavy stance rests on right shoulder');
+   assert.equal(attach.shoulderPivotPercent(undefined),70,'default Heavy pivot is 70 percent');
+   assert.equal(attach.shoulderPivotPercent(NaN),70,'invalid pivot falls back to authored default');
+   assert.equal(attach.shoulderPivotPercent(100),100,'explicit shoulder endpoint stays valid');
    assert.equal(attach.shoulderPivotPercent(-5),0,'pivot clamps to left endpoint');
    assert.equal(attach.shoulderPivotPercent(125),100,'pivot clamps to right endpoint');
    for(const side of [-1,1])for(let bearing=-85;bearing<=85;bearing+=5){
      const b=rad(bearing),lead=rad(5);
      const angle=attach.shoulderYawCorrection(Math.sin(b),Math.cos(b),0,1,lead,side);
-     near(b+angle,side*(Math.PI/2+lead),'world yaw reaches the same outward boundary without switching sides');
+     near(b+angle,(Math.sign(b)||side)*(Math.PI/2+lead),'yaw reaches the nearest boundary in either direction');
+     assert(Math.abs(angle)<=Math.PI/2+lead+1e-7,'never takes the long arc across the head');
    }
-   assert.equal(attach.shoulderYawCorrection(0,-1,0,1,rad(5),1),0,'clear haft is not pulled toward head');
+   for(const bearing of [-180,-120,-95,95,120,180]){
+     const b=rad(bearing);near(attach.shoulderYawCorrection(Math.sin(b),Math.cos(b),0,1,rad(5),1),0,'clear haft is not pulled toward head');
+   }
+   // Head yaw sweeps across both sides of a fixed neutral shaft. Neither
+   // shoulder-side hint may suppress the opposite correction.
+   for(const hint of [-1,1])for(const base of [-170,-35,0,35,170])for(const offset of [-80,-40,-10,10,40,80]){
+     const a=rad(base),h=rad(base+offset);
+     const correction=attach.shoulderYawCorrection(Math.sin(a),Math.cos(a),Math.sin(h),Math.cos(h),rad(5),hint);
+     near(correction,Math.sign(-offset)*rad(95-Math.abs(offset)),'both head-turn directions yield independently');
+   }
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
    V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
@@ -311,7 +323,7 @@ console.log('head-relative animation anchors and reused samples PASS');
    const holder={parent:root,position:new V3(1,2,3),quaternion:new Q4(),scale:new V3(1.4,1.4,1.4)};
    const plane={quaternion:q(-90),rotation:{z:0},position:new V3(),scale:new V3(1,1,1),geometry:{boundingBox:{min:new V3(-.2,-.5,0),max:new V3(.2,.5,0)}}};
    const mesh={userData:{toolPlane:plane},position:new V3(.07,.03,.04),scale:new V3(1,1,1),quaternion:new Q4()};
-   const pose={shoulderRested:true,shoulderLeadDeg:5,shoulderPivotPercent:75};
+   const pose={shoulderRested:true,shoulderLeadDeg:5,shoulderPivotPercent:70};
    const restQ=q(-23,104,89); // Actual authored Heavy Neutral rotation.
    const reset=()=>{holder.position.set(1,2,3);holder.quaternion.copy(parentRotation.clone().invert()).multiply(bodyRotation).multiply(restQ);};
    const worldShaft=()=>new V3(0,1,0).applyQuaternion(plane.quaternion).multiply(mesh.scale).applyQuaternion(mesh.quaternion).multiply(holder.scale)
@@ -328,8 +340,8 @@ console.log('head-relative animation anchors and reused samples PASS');
    const closest=(p,a,b)=>{const d=b.clone().sub(a);return a.clone().add(d.multiplyScalar(Math.max(0,Math.min(1,p.clone().sub(a).dot(d)/d.lengthSq()))));};
    const neutralEnds=()=>[-.5,.5].map(y=>root.localToWorld(new V3(0,y,0).applyQuaternion(plane.quaternion).add(mesh.position).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position)));
    reset();const endpoints=neutralEnds();
-   assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,75,null,scratch),'neutral haft projection resolves');
-   const projected=closest(pivotWorld(.75),...endpoints);
+   assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,70,null,scratch),'neutral haft projection resolves');
+   const projected=closest(pivotWorld(.70),...endpoints);
    assert(root.localToWorld(scratch.pivot.clone()).sub(projected).length()<1e-9,'origin equals nearest finite neutral haft point in world units');
    const a=new V3(0,0,0),b=new V3(0,0,2),out=new V3(),work=new V3();
    for(const [point,z] of [[new V3(2,1,1),1],[new V3(3,0,-5),0],[new V3(3,0,5),2]]){
@@ -352,16 +364,16 @@ console.log('head-relative animation anchors and reused samples PASS');
    near(axisStart.z,-.1+mesh.position.z,'measured shaft lower bound');
    near(axisEnd.z,.3+mesh.position.z,'measured shaft upper bound');
    mathContext.window.HobunjiHandToolGrips=oldGrips;
-   let corrections=0,pitches=0,unchanged=0;
+   let corrections=0,pitches=0,unchanged=0,positiveYaw=0,negativeYaw=0;
    const bodyUp=new V3(0,1,0).applyQuaternion(bodyRotation),bodyBackPitch=new V3(-1,0,0).applyQuaternion(bodyRotation);
    const shaft=new V3(0,Math.cos(rad(20)),-Math.sin(rad(20))),normal=new V3(0,Math.sin(rad(30)),Math.cos(rad(30)));
    near(attach.shoulderPitchCorrection(shaft,normal,rad(5)),rad(15),'exact sagittal clearance plus lead');
    near(attach.shoulderPitchCorrection(shaft,new V3(0,-.5,Math.sqrt(.75)),rad(5)),0,'head tilting away leaves pose alone');
    near(attach.shoulderPitchCorrection(new V3(1,0,0),normal,rad(5)),0,'shaft parallel to pitch axis cannot be corrected');
-   for(const yaw of [-90,-60,-30,0,30,60,90])for(const pitch of [-45,-20,0,20,45]){
+   for(const yaw of [-180,-150,-120,-90,-60,-30,0,30,60,90,120,150,180])for(const pitch of [-45,-20,0,20,45]){
      reset();neck.quaternion.copy(q(-pitch,yaw));
      const beforeQ=worldOrientation(),beforeP=worldHolder(),beforeS=worldShaft(),sign=beforeS.dot(bodyUp)<0?-1:1;
-     const normal=worldNormal(),pivot=closest(pivotWorld(.75),...neutralEnds()),distance=beforeP.clone().sub(pivot).length(),oldReads=reads;
+     const normal=worldNormal(),pivot=closest(pivotWorld(.70),...neutralEnds()),distance=beforeP.clone().sub(pivot).length(),oldReads=reads;
      const applied=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
      const debug=attach.shoulderRestSnapshot(),after=worldShaft();
      const yawQ=new Q4().setFromAxisAngle(bodyUp,rad(debug.yawDeg));
@@ -377,6 +389,8 @@ console.log('head-relative animation anchors and reused samples PASS');
      }
      corrections++;
      if(debug.pitchDeg>1e-6)pitches++;
+     if(debug.yawDeg>1e-6)positiveYaw++;
+     if(debug.yawDeg< -1e-6)negativeYaw++;
      assert.equal(reads,oldReads+2,'exactly two existing shoulder queries per correction');
      const expected=beforeP.clone().sub(pivot).applyQuaternion(yawQ).applyQuaternion(pitchQ).add(pivot);
      assert(worldHolder().sub(expected).length()<1e-7,'character yaw and pitch share the exact projected haft origin');
@@ -388,8 +402,9 @@ console.log('head-relative animation anchors and reused samples PASS');
      assert(after.dot(normal)*sign<=afterYaw.dot(normal)*sign+1e-7,'pitch never worsens head clearance');
    }
    assert(corrections>0&&pitches>0&&unchanged>0,'actual Heavy pose tests yaw, pitch and unchanged poses');
+   assert(positiveYaw>0&&negativeYaw>0,'full-circle head sweep exercises both yaw directions');
    reset();const projectedAgain=attach.createShoulderHaftScratch(T);
-   neck.quaternion.copy(q(-45,90));assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,75,null,projectedAgain),'pivot resolves with rotated head');
+   neck.quaternion.copy(q(-45,90));assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,70,null,projectedAgain),'pivot resolves with rotated head');
    assert(root.localToWorld(projectedAgain.pivot.clone()).sub(projected).length()<1e-9,'head rotation never moves neutral haft origin');
    // A missing anatomical rig must not silently fall back to the old grip pivot.
    reset();neck.quaternion.copy(q(-45,90));delete avatar.userData.proceduralHandRig;
