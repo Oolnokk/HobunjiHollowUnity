@@ -511,9 +511,24 @@ windowStub.Combat.update(.016);
 assert.equal(player.lungeDistancePx,0,'vertical-only cookie sweep stops on the elevated target');
 assert(Math.abs(player.lungeFlightWorldY-.75)<.01,'clamp follows first 3D cookie entry: '+player.lungeFlightWorldY);
 assert.equal(player.lungeVerticalTravelUnits,0,'contact freezes further vertical displacement');
+// A final low-FPS frame can pass the target before the staged strike fires.
+player.x=0;
+player.y=0;
+player.lunging=false;
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI});
+player.lungeFlightWorldY=2;
+player.lunging=false;
+player.lungeT=0;
+player._cookieFinalSweep=true;
+windowStub.Combat.update(.016);
+assert(Math.abs(player.lungeFlightWorldY-.75)<.01,'final-frame sweep clamps before strike');
+assert.equal(player._cookieFinalSweep,false,'completion receipt consumed once');
+assert.equal(player.lunging,false,'clamping the final frame never restarts movement');
 windowStub.Combat.meleeColliderVolume=originalVolume;
 delete windowStub.Combat.oblateIntersectsBox;
 targetBox=savedPursuitBox;
+player.lungeLandingPending=false;
+player._cookieAirborne=false;
 
 // Charged/elevated lunges freeze only horizontal travel and retain their arc.
 perspectivePointY = 0.55; // Forward aim is airborne under the new pitch-only rule.
