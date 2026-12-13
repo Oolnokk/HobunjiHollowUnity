@@ -216,8 +216,11 @@
   // Interact prompt offered through the shared hold action (corpse_hold_loot).
   function getHoldButton(col, row) {
     if (!deps || !downed.size || !reviverCanAct()) return null;
-    const actor = findAimedDownedCompanion(col, row);
+    const press = window.GameplayInputRouter?.getWorldContextPress?.('corpse_hold_loot'); // A live rescue owns the displayed pet as well as the timer.
+    const holdTargetId = typeof press?.holdTargetId === 'string' && press.holdTargetId.startsWith('companion-revive:') ? press.holdTargetId : null;
+    const actor = findAimedDownedCompanion(col, row, holdTargetId);
     if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: `companion-revive:${actor.stableId}`, promptRoot: actor.avatarRef?.group || null };
+    if (holdTargetId !== null) return null; // An invalid captured target cannot display another rescue or recall until release.
     if (findAimedRootTotem(col, row)) return { icon: '🌳', label: 'Hold to Call Companion', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: null };
     return null;
   }
