@@ -373,7 +373,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261213familyAudit3"></script>
+  <script src="js/held-action-animations.js?v=20261213materialAudit4"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -3262,7 +3262,7 @@
   <!-- Dating / marriage / children + the hold-Action-1 NPC command wheel.
        romance-family.js must load before romance-system.js (whose init()
        wires the family module in); game.js calls both init()s. -->
-  <script src="config/romance-config.js?v=20261213familyAudit3"></script>
+  <script src="config/romance-config.js?v=20261127infantHead65"></script>
   <script src="js/character-age-rig-config.js?v=20261127infantHead65"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
   <script src="config/family-baby-carry-pose.js?v=20261123babyMidpoint7"></script>
   <script src="js/family-baby-limbs.js?v=20261202rigAnimal1"></script> <!-- Kicking hands/feet cloned from the hidden baby walker onto the carried proxy. -->
@@ -3270,7 +3270,8 @@
   <script src="js/family-baby-ambient-voice.js?v=20261122decoupledVoice1"></script> <!-- Voice adapter; physical baby carry code unchanged. -->
   <script src="js/family-baby-follow.js?v=20261202rigNpcLean1"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
   <script src="js/family-baby-care.js?v=20261127hceefd7a"></script>
-  <script src="js/romance-family.js?v=20261213familyAudit3"></script>
+  <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
+  <script src="js/romance-family.js?v=20261213familyAudit4"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/npc-following.js?v=20261127h0f1f7dc"></script>
   <!-- Shared spouse kiss motion/height solver. Loads before RomanceSystem.init but after the player render/leg APIs. -->
