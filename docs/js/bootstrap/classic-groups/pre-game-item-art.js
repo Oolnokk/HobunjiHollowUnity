@@ -2,7 +2,7 @@
   'use strict';
   // HUD action icons and item sprites, in their original parser order.
   const scriptUrls = [
-    "js/tool-icon-render.js?v=20261204h8bcb5f5",
+    "js/tool-icon-render.js?v=20261213flaskHolster1",
     "js/sprite-recolor.js?v=20261213hookSweep1",
     "js/object-sprite-catalog.js?v=20261206loneWildlife1"
   ]; // Cache versions are owned by this feature area, rather than the shared index page.
