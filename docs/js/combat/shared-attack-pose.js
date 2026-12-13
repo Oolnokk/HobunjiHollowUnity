@@ -733,7 +733,7 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // Reused per-holder scratch, no geometry or collision work.
-  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, yawSlackDeg:0, headYawDeg:0, offsetYawDeg:0, offsetYawLimited:false, offsetYawFeasible:true, neckPivotDistance:0, offsetYawConfidence:1, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
+  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, authoredYawDeg:0, authoredYawMinDeg:null, authoredYawMaxDeg:null, yawSlackDeg:0, headYawDeg:0, offsetYawDeg:0, offsetYawLimited:false, offsetYawFeasible:true, neckPivotDistance:0, offsetYawConfidence:1, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
   function shoulderLeadDeg(value) {
     const n=Number(value ?? 5);
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
@@ -1038,6 +1038,8 @@
     shoulderRestStats.leadDeg=lead*180/Math.PI;
     shoulderRestStats.pivotPercent=percent;
     shoulderRestStats.yawNeutralDeg=0; // Authored stance receives no baseline yaw correction.
+    shoulderRestStats.authoredYawDeg=referenceYaw*180/Math.PI;
+    shoulderRestStats.authoredYawMinDeg=shoulderRestStats.authoredYawMaxDeg=null;
     shoulderRestStats.yawSlackDeg=yawSlack*180/Math.PI;
     shoulderRestStats.headYawDeg=Math.atan2(s.normal.x,s.normal.z)*180/Math.PI;
     shoulderRestStats.clearanceDeg=authoredClearance*180/Math.PI;
@@ -1091,6 +1093,8 @@
       shoulderRestStats.offsetYawLimited=Math.abs(offsetYaw)>1e-7;
       shoulderRestStats.offsetYawFeasible=limit.feasible;
       shoulderRestStats.offsetYawConfidence=limit.confidence;
+      shoulderRestStats.authoredYawMinDeg=limit.distance>=1e-6?limit.authoredLo*180/Math.PI:null;
+      shoulderRestStats.authoredYawMaxDeg=limit.distance>=1e-6?limit.authoredHi*180/Math.PI:null;
     }
     if(Math.abs(yaw)<=1e-7&&pitch<=1e-7&&Math.abs(offsetYaw)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     // Both axes pass through the identical neutral material point. Convert
