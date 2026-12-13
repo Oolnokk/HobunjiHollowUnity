@@ -337,6 +337,7 @@
     return breakAt(burden.mapId,scene,p.x,p.y,p.z,cause,attacker);
   }
   const lungeColliderScratch={origin:{x:0,y:0,z:0},direction:{x:0,y:0,z:0}}; // Reused by the per-frame crate/lunge probe without Three.js allocations.
+  const cookiePileBounds={min:{x:0,y:0,z:0},max:{x:0,y:0,z:0}}; // One scratch box for the synchronous circular melee probe.
   const pileProbePosition=new THREE.Vector3(); // Reused for world positions in crate cone checks and impacts.
   const lungeProbeOptions={lungeContact:true}; // Shared read-only collision options for lunge detection.
   // One predicate for the lunge-stop probe and the real melee strike: probing never consumes loot.
@@ -350,8 +351,10 @@
     if(!p)return false;
     if(collider.shape==='oblate-spheroid') {
       // Retain the crate's existing approximate extent, but use the cookie boundary.
-      const bounds={min:{x:p.x-.40,y:p.y+.03,z:p.z-.40},max:{x:p.x+.40,y:p.y+.67,z:p.z+.40}};
-      return window.Combat.oblateIntersectsBox(collider,bounds);
+      const {min,max}=cookiePileBounds;
+      min.x=p.x-.40; min.y=p.y+.03; min.z=p.z-.40;
+      max.x=p.x+.40; max.y=p.y+.67; max.z=p.z+.40;
+      return window.Combat.oblateIntersectsBox(collider,cookiePileBounds);
     }
     const dx=p.x-collider.origin.x,dz=p.z-collider.origin.z;
     const radial=Math.hypot(dx,dz);
