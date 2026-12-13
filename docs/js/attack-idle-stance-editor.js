@@ -35,7 +35,7 @@
       torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Same as committed torch idle pose.
       topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
       longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-      heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true }),
+      heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 70 }),
       lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
       dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
       dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
@@ -65,7 +65,7 @@
     if (source.shoulderRested != null || fallback.shoulderRested != null) {
       out.shoulderRested = (source.shoulderRested ?? fallback.shoulderRested) === true;
       out.shoulderLeadDeg = window.SharedAttackPose?.shoulderLeadDeg?.(source.shoulderLeadDeg ?? fallback.shoulderLeadDeg) ?? 5;
-      out.shoulderPivotPercent = window.SharedAttackPose?.shoulderPivotPercent?.(source.shoulderPivotPercent ?? fallback.shoulderPivotPercent) ?? 100;
+      out.shoulderPivotPercent = window.SharedAttackPose?.shoulderPivotPercent?.(source.shoulderPivotPercent ?? fallback.shoulderPivotPercent) ?? 70;
     }
     for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'elbows']) {
       const value = source[key] ?? fallback[key]; // Existing attack-pose metadata is not represented by the seven stance sliders.
@@ -637,7 +637,7 @@
         if (selectedKey === 'heavyWeapon') syncFieldsFromPose();
       },
       setShoulderPivot(value) {
-        workingConfig.stances.heavyWeapon.shoulderPivotPercent=window.SharedAttackPose?.shoulderPivotPercent?.(value) ?? 100;
+        workingConfig.stances.heavyWeapon.shoulderPivotPercent=window.SharedAttackPose?.shoulderPivotPercent?.(value) ?? 70;
       },
       setShoulderLead(value) {
         workingConfig.stances.heavyWeapon.shoulderLeadDeg=window.SharedAttackPose?.shoulderLeadDeg?.(value) ?? 5;
