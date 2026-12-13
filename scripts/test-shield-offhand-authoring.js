@@ -1,0 +1,106 @@
+'use strict';
+// Real grip data and role policy, in both editor and runtime contexts.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const root={location:{pathname:'/index.html'},RuntimeFrameScheduler:{register(){}},Combat:{deps:{}},
+  WeaponToolStances:{getRuntimeState:()=>({activeSlot:'weapon',itemKey:'kylie',combatNeutralInjected:false}),stanceEngaged:()=>true}};
+let weaponSnapshot={activeSlot:'weapon',itemKey:'kylie',combatNeutralInjected:false};
+root.WeaponToolStances.getRuntimeState=()=>weaponSnapshot;
+const controls={};const scope={window:root,location:root.location,document:{getElementById:id=>controls[id]||null},performance:{now:()=>0}};
+for(const path of ['docs/js/hand-tool-grips.js','docs/js/shield-equipment.js'])vm.runInNewContext(fs.readFileSync(path,'utf8'),scope);
+const G=root.HobunjiHandToolGrips,S=root.HobunjiShieldEquipment;
+assert.equal(G.offhandAttachmentForTool('roundshield_nativeCopper').z,.045);
+assert.equal(G.offhandAttachmentForTool('dagger_tinBronze').independentGuard,true);
+const authoredGuard=G.offhandAttachmentForTool('dagger').guard; // Author's six neutral channels; independent of provisional elbows.
+for(const [axis,value] of Object.entries({x:.18,y:.05,z:.005,pitch:0,yaw:130,roll:36}))assert.equal(authoredGuard[axis],value);
+assert.equal(authoredGuard.elbow.y,-.14);
+assert.equal(G.offhandAttachmentForTool('hatchet'),null);
+assert.equal(G.offhandAttachmentForTool('__proto__'),null);
+assert.equal(G.currentSecondaryGripAnimationState().dualWieldInfluence,1);
+const originalMain=JSON.stringify(G.authoredPrimaryGripForTool('dagger','melee'));
+const defs={dagger:{slots:['weapon','shield'],shieldProfile:S.DAGGER},roundshield:{slots:['shield'],shieldProfile:S.ROUND_SHIELD}};
+Object.assign(root.Combat.deps,{equipmentSlots:{weapon:'kylie',shield:'dagger'},getWeaponDefinition:key=>defs[key],getActiveTool:()=> 'weapon',getHeldMode:()=> 'tool'});
+assert.equal(G.currentSecondaryGripAnimationState().source,'parrying-guard');
+assert.equal(G.currentSecondaryGripAnimationState().dualWieldInfluence,0);
+assert.equal(G.currentSecondaryGripAnimationState().offhandIdleBlend,1);
+G.mutate(d=>{d.offhandAttachments.dagger.guard.x=.31;d.offhandAttachments.dagger.scale=99;d.offhandAttachments.roundshield.y=NaN;});
+assert.equal(G.offhandAttachmentForTool('dagger').scale,3);
+assert.equal(G.offhandAttachmentForTool('roundshield').y,0);
+assert.equal(G.currentSecondaryGripAnimationState().offhandIdlePose.x,.31);
+assert.equal(JSON.stringify(G.authoredPrimaryGripForTool('dagger','melee')),originalMain);
+const exported=G.clone();G.replace(exported);assert.equal(G.offhandAttachmentForTool('dagger').guard.x,.31);
+G.mutate(d=>{d.offhandAttachments.dagger.independentGuard=false;});
+assert.equal(G.currentSecondaryGripAnimationState().dualWieldInfluence,1);
+root.Combat.deps.equipmentSlots.shield='roundshield';
+assert.equal(G.currentSecondaryGripAnimationState().source,'shield-hand-idle');
+root.Combat.deps.equipmentSlots.shield=null;
+assert.equal(G.currentSecondaryGripAnimationState().dualWieldInfluence,1);
+root.location.pathname='/tools/attack-animation-editor/index.html';
+root.HobunjiAttackEditorToolContext={toolKey:'kylie'};
+controls.handGripContextSelect={value:'melee'};
+S.setPreview('roundshield');
+assert.equal(S.presentation().preview,true);
+assert.equal(S.presentation().key,'roundshield');
+assert.equal(G.currentSecondaryGripAnimationState().source,'shield-hand-idle');
+S.setPreview('dagger');G.mutate(d=>{d.offhandAttachments.dagger.independentGuard=true;});
+assert.equal(G.currentSecondaryGripAnimationState().source,'parrying-guard');
+assert.equal(G.currentSecondaryGripAnimationState().offhandIdlePose.x,.31);
+controls.handGripContextSelect.value='ranged';assert.equal(S.presentation(),null);
+controls.handGripContextSelect.value='melee';root.HobunjiAttackEditorToolContext.toolKey='hatchet';assert.equal(S.presentation(),null);
+root.HobunjiAttackEditorToolContext.toolKey='kylie';S.setPreview('');assert.equal(S.presentation(),null);
+assert.equal(root.Combat.deps.equipmentSlots.shield,null,'preview never mutates player equipment');
+// Counter Shield uses independent phase-specific poses and shoulder-relative elbows, including held windup.
+const timing={windupFrac:.5,strikeFrac:.8,holdFrac:.9};
+for(const key of ['dagger','roundshield']){
+  const entry=G.offhandAttachmentForTool(key);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',0,timing),entry.guard);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',.5,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',.8,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',.85,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',1,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',.8,timing),entry.counterStrike);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',.85,timing),entry.counterStrike);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',1,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShieldReassert',0,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',0,timing),entry.counterWindup);
+  assert.ok(Math.abs(G.sampleOffhandStance(entry,'counterShield',.25,timing).elbow.y-(entry.guard.elbow.y+entry.counterWindup.elbow.y)/2)<1e-10);
+}
+G.mutate(d=>{d.offhandAttachments.roundshield.counterWindup.elbow.z=.27;d.offhandAttachments.dagger.counterStrike.elbow.x=999;});
+assert.equal(G.offhandAttachmentForTool('dagger').counterStrike.elbow.x,1.5);
+assert.equal(G.offhandAttachmentForTool('roundshield').counterWindup.elbow.z,.27);
+G.replace(G.clone());assert.equal(G.offhandAttachmentForTool('roundshield').counterWindup.elbow.z,.27);
+S.setPreview('roundshield');controls.actionSelect={value:'counter_shield'};controls.scrub={value:'.5'};controls.windupFrac={value:'.5'};controls.strikeFrac={value:'.8'};controls.holdFrac={value:'.9'};
+assert.equal(G.currentOffhandStance().elbow.z,.27);
+assert.equal(G.currentSecondaryGripAnimationState().offhandIdlePose.elbow.z,.27);
+controls.scrub.value='.8';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterWindup);
+controls.actionSelect.value='counter_shield_riposte';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterStrike);
+assert.equal(G.offhandStanceKeyForAction('counter_shield','strike'),'counterWindup');
+assert.equal(G.offhandStanceKeyForAction('counter_shield_riposte','neutral'),'counterWindup');
+assert.equal(G.offhandStanceKeyForAction('counter_shield_riposte','strike'),'counterStrike');
+controls.actionSelect.value='something_else';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').guard);
+// Async compatible weapon swaps must never overwrite a selected Counter Shield timeline.
+let idlePreviewCalls=0;root.AttackIdleStanceEditor={previewDualWieldMain:()=>idlePreviewCalls++};
+for(const action of ['counter_shield','counter_shield_riposte']){
+  controls.actionSelect.value=action;
+  S.setPreview('');G.editorToolChanged();
+  assert.equal(idlePreviewCalls,0);
+  S.setPreview('roundshield');G.editorToolChanged();
+  assert.equal(idlePreviewCalls,0);
+}
+controls.actionSelect.value='something_else';G.editorToolChanged();assert.equal(idlePreviewCalls,0);
+S.setPreview('');G.editorToolChanged();assert.equal(idlePreviewCalls,1);
+S.setPreview('roundshield');
+controls.actionSelect.value='counter_shield_riposte';
+root.HobunjiAttackEditorToolContext.previewProgress=.8;
+controls.scrub.value='.799';
+assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterStrike);
+delete root.HobunjiAttackEditorToolContext.previewProgress;
+delete root.HobunjiAttackEditorToolContext;root.location.pathname='/index.html';root.Combat.deps.equipmentSlots.shield='roundshield';
+weaponSnapshot={...weaponSnapshot,combatNeutralInjected:true,combatOffhandStance:'counterShield',combatProgress:.5,combatWindupFrac:.5,combatStrikeFrac:.8,combatHoldFrac:.9};
+assert.equal(G.currentOffhandStance().elbow.z,.27);
+assert.equal(G.currentSecondaryGripAnimationState().offhandIdlePose.elbow.z,.27);
+weaponSnapshot.combatOffhandStance=null;assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').guard);
+root.Combat.counterShieldPlayerPresentation={isRaised:key=>key==='roundshield'};
+assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterWindup);
+delete root.Combat.counterShieldPlayerPresentation;
+root.Combat.deps.equipmentSlots.shield=null;assert.equal(G.currentOffhandStance(),null);
+console.log('offhand calibration, elbow and guard authoring: passed');

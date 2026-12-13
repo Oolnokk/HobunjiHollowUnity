@@ -75,7 +75,7 @@
 
   function abilitiesForSlot(slotId) {
     const categories = window.Combat.loadout.SLOT_CATEGORIES[slotId]; // Used to keep controller cycling on exactly the same category-filtered list as the existing dropdown.
-    return Array.isArray(categories) ? window.Combat.abilities.listForCategories(categories) : [];
+    return Array.isArray(categories) ? window.Combat.abilities.listForCategories(categories).filter(ability => window.Combat.loadout.acceptsRole?.(slotId, ability.id, displayedMode || 'auto') !== false) : [];
   }
 
   function focusedLoadoutControlId(pane) {
@@ -202,6 +202,7 @@
       focusedControlId: window.ControllerUI?.focusedElement?.()?.id || document.activeElement?.id || null,
       controller: window.ControllerUI?.debugState?.() || null,
       lastLoadoutControlChange,
+      shield: window.HobunjiShieldEquipment?.debugSnapshot?.() || null, // Included in the existing mobile-copyable report.
       weaponShapeStats: window.WeaponShapeStats?.snapshot?.() || null,
       weaponProficiency: window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(window.Combat.deps?.currentWeaponKey?.()) || null, // Family rank and next threshold for mobile debugging.
       lastQuickAttack: window.Combat.quickAttackData?.lastResolution || null, // Includes secondary condition and per-target scaling for mobile inspection.
@@ -744,13 +745,14 @@
       body.className = 'loadout-tile-body';
       const category = document.createElement('span');
       category.className = 'loadout-tile-cat';
-      category.textContent = slot.name + (slot.readOnly ? ' · 🔒' : '');
+      const shieldKey = window.Combat.loadout.shieldOwner?.(slot.id, mode); // Held 2 mastery belongs to the offhand item.
+      category.textContent = (shieldKey ? 'Shield — Held 2' : slot.name) + (slot.readOnly ? ' · 🔒' : '');
       const name = document.createElement('span');
       name.className = 'loadout-tile-name';
       name.textContent = abilityLabel(abilityId);
-      body.append(category, name, masteryPips(toolKey, masteryAbilityFor(slot, abilityId, mode)));
+      body.append(category, name, masteryPips(shieldKey || toolKey, masteryAbilityFor(slot, abilityId, mode)));
       tile.append(inputChip(slot), body);
-      tile.setAttribute('aria-label', `${tile.querySelector('.loadout-input').title}: ${slot.name}, ${abilityLabel(abilityId)}`);
+      tile.setAttribute('aria-label', `${tile.querySelector('.loadout-input').title}: ${shieldKey ? 'Shield — Held 2' : slot.name}, ${abilityLabel(abilityId)}`);
       tile.addEventListener('click', () => {
         selectedSlot = selectedSlot === slot.id ? null : slot.id;
         expandedFor = null;
@@ -779,6 +781,7 @@
 
   function renderSlotDetail(page, slot, toolKey, mode) {
     const abilityId = window.Combat.loadout.getSlot(slot.id, mode);
+    const shieldKey = window.Combat.loadout.shieldOwner?.(slot.id, mode); // Actual item for the mastery picker.
     const detail = document.createElement('div');
     detail.className = 'loadout-detail';
     const head = document.createElement('div');
@@ -787,7 +790,7 @@
     titles.className = 'loadout-detail-titles';
     const slotName = document.createElement('div');
     slotName.className = 'loadout-tile-cat';
-    slotName.textContent = `${slot.input === 'action1' ? 'Action 1' : 'Action 2'} ${slot.press === 'hold' ? 'Hold' : 'Tap'} · ${slot.name}`;
+    slotName.textContent = `${slot.input === 'action1' ? 'Action 1' : 'Action 2'} ${slot.press === 'hold' ? 'Hold' : 'Tap'} · ${shieldKey ? 'Shield — Held 2' : slot.name}`;
     const abilityName = document.createElement('div');
     abilityName.className = 'loadout-detail-name';
     abilityName.textContent = abilityLabel(abilityId);
@@ -797,7 +800,8 @@
 
     const desc = document.createElement('div');
     desc.className = 'settings-desc';
-    desc.textContent = [slot.desc, abilityBlurb(abilityId)].filter(Boolean).join(' ');
+    const roleDesc = shieldKey ? (window.Combat.deps?.getWeaponDefinition?.(shieldKey)?.label || shieldKey) + ' · Mastery ' + (window.Combat.deps?.toolMasteryLevel?.(shieldKey) ?? 0) + '/5 · Overrides the main weapon’s Held 2.' : slot.desc;
+    desc.textContent = [roleDesc, abilityBlurb(abilityId)].filter(Boolean).join(' ');
     detail.appendChild(desc);
 
     const swapTitle = document.createElement('div');
@@ -842,7 +846,7 @@
       masteryTitle.className = 'loadout-detail-section';
       masteryTitle.textContent = `Mastery · ${abilityLabel(masteryId)}`;
       detail.appendChild(masteryTitle);
-      renderLevelPicker(detail, toolKey, masteryId);
+      renderLevelPicker(detail, shieldKey || toolKey, masteryId);
     }
     if (slot.readOnly && (abilityId === 'swingCombo' || abilityId === 'pokeCombo')) {
       const specialTitle = document.createElement('div'); // Special finisher is an additional mastery track on the SAME automatic combo, not a selectable attack slot.

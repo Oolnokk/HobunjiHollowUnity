@@ -115,7 +115,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/color-fill.js?v=20261211hd4123d6"></script>
 <script src="../../js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
 <script src="../../js/weapon-layer-effects.js?v=20261211he3d9514"></script>
-<script src="../../js/weapon-sprite-assemblies.js?v=20261205he61184a"></script>
+<script src="../../js/weapon-sprite-assemblies.js?v=20261213shieldRebase1"></script>
 <!-- Three.js r128 ESM — matches the version used by the main game (docs/index.html) -->
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.128.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.128.0/examples/jsm/"}}</script>
 </head>
@@ -356,7 +356,9 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261213nuhonganSize90v3"></script>
+<script src="../../js/shield-equipment.js?v=20261213offhandEditor1"></script>
+<script src="../../js/shield-visuals.js?v=20261213offhandElbow1"></script>
+<script src="../../js/held-action-animations.js?v=20261213counterShieldParity1"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -1261,7 +1263,7 @@ function disposeToolPlaneMesh(g) {
 }
 function buildToolPlaneMesh(toolKey) {
   return new Promise(resolve => {
-    const def = TOOL_SPRITE_DEFS[toolKey];
+    const def = TOOL_SPRITE_DEFS[toolKey] || (toolKey==='roundshield'?{label:'Round Shield',sprite:'../../assets/toolsprites/roundshield.png',animStyle:'sweep'}:null); // Offhand-only sprite, not added to main weapon selector.
     if (!def) { resolve(null); return; }
     toolTexLoader.load(def.sprite, tex => {
       tex.magFilter = tex.minFilter = THREE.NearestFilter;
@@ -2495,7 +2497,8 @@ const ACTION_DEFS = [
   }))),
   { id: 'charged_breaker', group: 'Quick / held attacks', label: 'Charged Breaker', statsPath: ['chargedBreaker'], templateId: 'hatchet_swing', practical: true, usePower: true },
   { id: 'flurry', group: 'Quick / held attacks', label: 'Accelerating Flurry', statsPath: ['flurry'], templateId: 'hatchet_swing', practical: true },
-  { id: 'counter_shield', group: 'Quick / held attacks', label: 'Counter Shield', statsPath: ['counterShield'], heldAnimationKey: 'counterShield', practical: true, toolKey: 'hatchet' },
+  { id: 'counter_shield', group: 'Quick / held attacks', label: 'Counter Shield — Raise / Hold', statsPath: ['counterShield'], heldAnimationKey: 'counterShield', practical: true, toolKey: 'dagger' },
+  { id: 'counter_shield_riposte', group: 'Quick / held attacks', label: 'Counter Shield — Riposte', statsPath: ['counterShield'], templateId: 'pickshovel_swing', practical: true, toolKey: 'dagger' },
   { id: 'weapon_throw', group: 'Quick / held attacks', label: 'Thrown Weapon — Spin Throw', heldAnimationKey: 'weaponThrowSpin', practical: true },
   { id: 'weapon_throw_spear', group: 'Quick / held attacks', label: 'Fishing Spear — Offset Spin Throw', heldAnimationKey: 'weaponThrowSpearSpin', practical: true, toolKey: 'fishingspear' },
   { id: 'flask_throw', group: 'Quick / held attacks', label: 'Flask — Hatchet Spin Throw', heldAnimationKey: 'throwFlask', practical: true, toolKey: 'throwingflask' },
@@ -2568,6 +2571,17 @@ function cloneAnimationTemplate(source = {}) {
   };
 }
 function templateForAction(action) {
+  if(action.id==='counter_shield_riposte'){
+    // Gameplay dispatches an ordinary procedural thrust, not the raised-block animation.
+    const stances=window.AttackIdleStanceEditor?.getConfig?.()?.stances;
+    const neutral=stances?.lightWeapon||TOOL_PRESETS.find(p=>p.id==='light_weapon_idle')?.neutral;
+    if(neutral){
+      const sequence=SharedAttackPose.bakeStanceSequence('thrust',null,1,1,neutral);
+      return cloneAnimationTemplate({style:'thrust',sequence:'attack',neutral:sequence.neutral,windup:sequence.windup,strike:sequence.strike,
+        windupFrac:.0525/.82375,strikeFrac:.2125/.82375,holdFrac:.70375/.82375,durationS:.82375,
+        toolKey:window.HobunjiHandToolGrips?.isDualWieldWeapon?.($('toolSpriteSelect').value)?undefined:'dagger'});
+    }
+  }
   if (action.quickTechniqueId) {
     const templates = window.AttackPoseTemplates;
     const poses = templates?.poseFor(action.quickTemplateId);
@@ -2582,9 +2596,20 @@ function templateForAction(action) {
     const template = cloneAnimationTemplate({
       ...held,
       sequence: held.sequence || 'attack',
-      toolKey: action.toolKey,
+      toolKey: action.id === 'counter_shield' && window.HobunjiHandToolGrips?.isDualWieldWeapon?.($('toolSpriteSelect').value)
+        ? undefined : action.toolKey, // Keep a compatible user-selected main weapon; otherwise fall back to the dagger.
       still: held.still === true,
     });
+    if(action.id==='counter_shield'){
+      // The held runtime replaces the source Neutral with the normal weapon stance.
+      const neutral=window.AttackIdleStanceEditor?.getConfig?.()?.stances?.lightWeapon||TOOL_PRESETS.find(p=>p.id==='light_weapon_idle')?.neutral;
+      if(neutral){
+        const baked=SharedAttackPose.bakeStanceSequence('sweep',held.poses,1,1,neutral,{meleeSpacing:false});
+        template.neutral={...template.neutral,...baked.neutral,bodySink:SharedAttackPose.idleBodySinkPct()};
+        template.windup={...template.windup,...baked.windup};
+        template.strike={...template.strike,...baked.windup}; // Held action freezes at Windup; Strike is the same displayed guard.
+      }
+    }
     if (action.id === 'torch_idle') {
       const liveNeutral = window.AttackIdleStanceEditor?.getConfig?.()?.stances?.torchHold; // The authored Local Override owns this rest pose, not the immutable built-in template.
       if (liveNeutral) template.neutral = { ...template.neutral, ...liveNeutral }; // Keep distinct torch Windup/Strike keyframes untouched.
@@ -2682,6 +2707,8 @@ function applyRuntimeTimingForAction(action, entry) {
   } else if (action.id === 'flurry') {
     const data = attackValuesConfig?.flurry || {};
     timing = runtimeSwingTiming(data.WINDUP_S, data.STRIKE_S, 0, data.HOLD_S);
+  } else if(action.id==='counter_shield_riposte'){
+    timing=runtimeSwingTiming(entry?.COUNTER_WINDUP_S??.0525,entry?.COUNTER_STRIKE_S??.16,0,entry?.COUNTER_HOLD_S??.49125);
   } else if (action.id === 'crossbow_load' || action.id === 'scatterbow_load') {
     timing = {
       durationS: Number(entry?.reloadDurationS) || anim.durationS,
@@ -2707,6 +2734,10 @@ function applyRuntimeTimingForAction(action, entry) {
 
 function applySelectedAction({ play = true } = {}) {
   const action = currentAction();
+  if(action.id==='counter_shield'||action.id==='counter_shield_riposte'){
+    window.AttackIdleStanceEditor?.stopEditing?.(); // Ordinary offhand-gizmo ownership must end before applying either Counter Shield Action.
+    window.AttackIdleStanceEditor?.setDualPairPreview?.(false);
+  }
   const entry = actionStatsEntry(action);
   const source = prepareTemplateForAction(action, entry);
   if (source) {
@@ -2945,6 +2976,7 @@ function selectEditPhase(phase, { focus = true } = {}) {
     refreshGizmoTarget();
     transformControls.setMode(gizmoMode);
   }
+  window.dispatchEvent(new CustomEvent('hobunji-attack-editor-phase-changed',{detail:{phase}})); // Update offhand authoring fields on phase changes only.
 }
 document.querySelectorAll('[data-edit-phase]').forEach(btn => {
   btn.addEventListener('click', () => selectEditPhase(btn.dataset.editPhase));
@@ -2991,6 +3023,12 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   get freeOffhandAnchor() { return toolBase; }, // The invisible 1H offhand is body-relative, never head-relative.
   get bodyRoot() { return rig; }, // Dual Wield mirrors the offhand anchor in this already-body-yawed frame without changing bodyYaw itself.
   get toolPlaneMesh() { return toolPlaneMesh; },
+  async buildOffhandVisual(key) {
+    const visual=await buildToolPlaneMesh(key);
+    if(visual)visual.scale.x=1; // Independent offhand never inherits the main weapon mirror flag.
+    return visual;
+  },
+  disposeOffhandVisual: disposeToolPlaneMesh,
   // Offhand idle authoring: where the visible offhand copy's origin sits relative to the saved (hidden source) pose,
   // in the pose's own un-rotated units. Rotation sliders use it to turn the weapon you see in place.
   offhandPivotPoseOffset() {
@@ -3016,6 +3054,12 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   get transformControls() { return transformControls; },
   setOffhandAuthoringBase(active) { offhandAuthoringBase = !!active; toolBase.position.x = toolBaseSideX(); toolBase.updateMatrixWorld?.(true); refreshGizmoTarget(); },
   get toolKey() { return currentToolKey; },
+  get editPhase() { return editPhase; }, // Offhand stance authoring follows the existing selected phase.
+  get previewProgress() { return previewT; }, // Exact pose clock shared with offhand sampling.
+  focusOffhandEditPhase() {
+    if(!playing&&Math.abs(previewT-phasePreviewT(editPhase))<1e-9)return;
+    selectEditPhase(editPhase); // Stop playback and show the exact frame being authored.
+  },
   previewTorchIdlePose(pose) {
     if (currentActionId !== 'torch_idle' || !pose) return false;
     anim.poses.neutral = { ...anim.poses.neutral, ...pose }; // The exported torch has distinct Windup/Strike: sidebar edits only the live Neutral.
@@ -3291,6 +3335,10 @@ async function restoreCoreHistoryState(snapshot) {
     await setToolSprite(snapshot.toolSprite);
   }
   if (snapshot.toolMirrored != null) setMirroredPreview(snapshot.toolMirrored === true);
+  const offhandSelect=$('handOffhandPreview'); // Restore preview context as part of existing undo/redo.
+  if(offhandSelect&&snapshot.offhandPreview!=null){
+    offhandSelect.value=snapshot.offhandPreview;offhandSelect.dispatchEvent(new Event('change',{bubbles:true}));
+  }
 
   const speciesChanged = snapshot.avatarSpecies && $('avatarSpecies').value !== snapshot.avatarSpecies;
   const genderChanged = snapshot.avatarGender && $('avatarGender').value !== snapshot.avatarGender;
@@ -3335,6 +3383,7 @@ window.HobunjiAttackEditorState = Object.freeze({
       editPhase,
       toolSprite: $('toolSpriteSelect').value,
       toolMirrored,
+      offhandPreview: window.HobunjiShieldEquipment?.getPreview?.() || '',
       avatarSpecies: $('avatarSpecies').value,
       avatarGender: $('avatarGender').value,
       neckStrength: Number($('neckStrength').value),

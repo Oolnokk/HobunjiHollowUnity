@@ -584,7 +584,7 @@
     } else {
       for (const copy of replicas) if (states.has(copy)) drop(copy); // No invisible per-frame pendulums after leaving dual wield.
     }
-    const ready = active && readySource && replicas.length === 2
+    const ready = active && readySource && replicas.length > 0
       && replicas.every(copy => !!(states.get(copy)?.chain && states.get(copy)?.headRoot));
     if (source?.chain && source?.headRoot) {
       if (ready && !source.dualWieldHidden) {

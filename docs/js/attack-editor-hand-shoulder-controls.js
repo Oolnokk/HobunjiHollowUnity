@@ -325,6 +325,10 @@
     }]));
   }
   function currentElbow(side) {
+    if(side==='left'){
+      const stance=global.HobunjiHandToolGrips?.currentOffhandStance?.();
+      if(stance?.elbow)return stance.elbow;
+    }
     const progress = progressFromTimeline();
     const timing = currentTiming();
     const sequence = document.getElementById('playbackSequence')?.value || 'attack';

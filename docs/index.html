@@ -373,7 +373,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261213nuhonganSize90v3"></script>
+  <script src="js/held-action-animations.js?v=20261213counterShieldParity1"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -542,10 +542,10 @@
   <script src="js/combat/shared-attack-pose.js?v=20261213h217769d"></script>
   <script src="config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script> <!-- Authoritative multi-sprite weapon recipes shared with Tool Hub. -->
   <script src="js/weapon-layer-effects.js?v=20261211he3d9514"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
-  <script src="js/weapon-sprite-assemblies.js?v=20261205he61184a"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
+  <script src="js/weapon-sprite-assemblies.js?v=20261213shieldRebase1"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-main"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261213offhandElbow1" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
   <script src="js/nearby-volume-collision.js?v=20261207clearance2"></script>
@@ -870,7 +870,7 @@
   <script src="js/metal-rarity.js?v=20261202rarity1"></script>
   <script src="js/tool-reinforcement.js?v=20261202bridge1"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
-  <script src="js/smithy-item-preview.js?v=20261213heea0997"></script>
+  <script src="js/smithy-item-preview.js?v=20261213counterShieldParity1"></script>
   <script src="js/metal-craft-shop.js?v=20261213hcc70498"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
@@ -1006,7 +1006,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261213guardCustodyMerge1"></script>
+  <script src="js/equipment-panel.js?v=20261213shieldRebase1"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -3298,7 +3298,9 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261213guardCustodyAudit3"></script>
+  <script src="js/shield-equipment.js?v=20261213offhandEditor1"></script>
+  <script src="js/shield-visuals.js?v=20261213offhandElbow1"></script> <!-- Shield role policy must precede the forged item catalog. -->
+  <script src="game.js?v=20261213shieldRebase1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

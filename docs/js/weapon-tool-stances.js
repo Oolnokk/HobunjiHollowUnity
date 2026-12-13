@@ -239,6 +239,7 @@
       return null;
     }
     const idleClass = weaponIdleClass(itemKey, def);
+    if (window.HobunjiShieldEquipment?.independentGuard?.(window.HobunjiShieldEquipment?.active?.())) dualWield = false;
     if (dualWield !== false && window.HobunjiHandToolGrips?.isDualWieldWeapon?.(shape || itemKey)) return idleStances.dualWieldMain; // Dual Wield rests in its explicitly authored light-style main-hand stance.
     if (idleClass === 'heavy') return idleStances.heavyWeapon;
     if (idleClass === 'light') return idleStances.lightWeapon;
@@ -254,6 +255,7 @@
 
   function dualWieldIdleRequested(rawOpts = {}) {
     const raw = rawOpts?.pose?.neutral?.dualWield;
+    if (window.HobunjiShieldEquipment?.independentGuard?.(window.HobunjiShieldEquipment?.active?.())) return false;
     const state = activeState(); // Neutral metadata is used only by a weapon that actually supports a pair.
     return window.HobunjiHandToolGrips?.isDualWieldWeapon?.(shapeFor(state.itemKey, state.def) || state.itemKey) === true
       && (raw == null || raw === true || raw?.enabled === true);
@@ -334,6 +336,7 @@
       elapsedS: 0,
       lastNow: performance.now(),
       held: !!held,
+      offhandStance: opts?.offhandStance || null, // Counter Shield labels its own visual; unrelated attacks never borrow guard phases.
       windupSlowdown: Math.max(0, Number(opts?.windupSlowdown) || 0),
       poseScale: 1, // Used after a partial held release so stance/shoulder compensation follows the same Neutral→Windup fraction as the weapon pose.
       progress: 0,
@@ -681,6 +684,8 @@
     runtimeState.combatWindupFrac = visual?.wf ?? null;
     runtimeState.combatStrikeFrac = visual?.sf ?? null;
     runtimeState.combatHoldFrac = visual?.hf ?? null;
+    runtimeState.combatOffhandStance=visual?.offhandStance||null;
+    runtimeState.combatWindupSlowdown=visual?.windupSlowdown??0;
     runtimeState.combatPoseScale = visual?.poseScale ?? 1; // Used by hand/shoulder consumers to mirror partial held releases.
     const idlePose = (activeSlot === 'weapon' || (activeSlot === 'adventuring' && itemKey === 'torch')) ? targetPoseFor(activeSlot, itemKey, def) : null; // Live weapon or torch neutral, never the torch swing pose.
     runtimeState.idlePose = !visual && activeSlot === 'adventuring' && itemKey === 'torch' ? idlePose : null; // Procedural right elbow and palm targeting read this without another snapshot allocation.
@@ -722,6 +727,8 @@
       combatWindupFrac: visual?.wf ?? null,
       combatStrikeFrac: visual?.sf ?? null,
       combatHoldFrac: visual?.hf ?? null,
+      combatOffhandStance:visual?.offhandStance||null,
+      combatWindupSlowdown:visual?.windupSlowdown??0,
       combatPoseScale: visual?.poseScale ?? 1,
       flailLengthScale: getRuntimeState().flailLengthScale, // Existing debugSnapshot stays in parity with the allocation-free runtime view.
       idlePose: getRuntimeState().idlePose, // Keep diagnostics in exact parity with the borrowed runtime view, including no-torch null.

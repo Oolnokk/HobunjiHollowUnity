@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261213nuhonganSize90v4';
+import { EnemyPreview } from './preview.js?v=20261213counterShieldParity1';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

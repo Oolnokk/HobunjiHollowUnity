@@ -177,7 +177,8 @@
       if (!mounted && slot === 'tap1') return id;
       const key = combat.deps?.currentWeaponKey?.() || 'none'; // Used to inspect exact weapon's explicit persisted slot choices.
       const saved = serialize();
-      const slots = mounted ? saved?.[combat.loadout.MOUNTED_STORAGE_KEY]?.[key] : saved?.[key];
+      const shieldKey = !mounted && combat.loadout.shieldOwner?.(slot, mode); // Check the actual role's explicit slot, not the main-hand record.
+      const slots = mounted ? saved?.[combat.loadout.MOUNTED_STORAGE_KEY]?.[key] : shieldKey ? saved?.[combat.loadout.SHIELD_STORAGE_KEY]?.[shieldKey] : saved?.[key];
       if (!Object.prototype.hasOwnProperty.call(slots || {}, slot)) return null;
       return isUnlocked(id) ? id : null;
     };
@@ -186,7 +187,7 @@
       const mounted = mode === 'mounted' || (mode === 'auto' && combat.loadout.isMounted?.()); // Keeps the current action routing distinct from an inspected loadout.
       if (mounted && slot !== 'tap2') return false;
       if (slot !== 'tap1' && id && !isUnlocked(id)) return false;
-      if (mounted) return setSlot(slot, id, mode); // Mounted tap2 writes only its own slot and does not seed default on-foot abilities.
+      if (mounted || combat.loadout.shieldOwner?.(slot, mode)) return setSlot(slot, id, mode); // Dedicated records never seed defaults into the main weapon.
       const key = combat.deps?.currentWeaponKey?.() || 'none'; // Used to preserve only choices that existed before this one explicit slot change.
       const beforeAll = rawLoadoutSerialize(); // Used as the clean explicit record before original setSlot potentially seeds legacy defaults.
       const before = { ...(beforeAll?.[key] || {}) };

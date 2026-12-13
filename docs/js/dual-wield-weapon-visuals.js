@@ -584,8 +584,10 @@
       teardown(key);
       return null;
     }
+    const shield = key === PLAYER_KEY ? global.HobunjiShieldEquipment?.presentation?.() : null; // Preview and player suppress the cloned offhand, never NPCs.
+    context.shieldKey = shield?.key || null; // Rebuild only when the role or equipped item changes.
     const existing = states.get(key);
-    if (existing && (existing.visual !== context.visual || existing.plane !== context.plane)) teardown(key);
+    if (existing && (existing.visual !== context.visual || existing.plane !== context.plane || existing.shieldKey !== context.shieldKey)) teardown(key);
     const dual = key === PLAYER_KEY ? currentDualState() : actorDualState(record);
     const found = states.get(key);
     // Invisible offhand tool: a pose that is neither 2H nor Dual Wield can still hold an INVISIBLE copy of the weapon in the free hand, placed by the
@@ -606,7 +608,7 @@
     current.mainRoot.visible = active;
     current.offRoot.visible = active || invisible;
     if (current.offMesh) {
-      current.offMesh.visible = !invisible; // The offhand tool exists for hand placement only; nothing is drawn.
+      current.offMesh.visible = !invisible && !shield; // Keep the animated grip matrix, never the cloned weapon's visible art. // The offhand tool exists for hand placement only; nothing is drawn.
       current.offMesh.position.z = invisible ? 0 : HALF_Z_SEPARATION; // No bread-slice separation for a tool that is never seen.
     }
 
@@ -620,7 +622,7 @@
     const scratch = frameScratch(current);
     // Authoring the offhand stance: the gizmo/Neutral sliders move the offhand weapon directly (it stays
     // on the holder), and the main-hand copy is placed from its saved stance instead.
-    const authoringOffhand = editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON;
+    const authoringOffhand = !shield && editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON; // Ordinary dual-wield gizmo must never suppress independent shield stance transforms.
     current.mirrorOffhand=active&&!authoringOffhand&&!!current.bodyRoot; // All visible pairs share the same rigid reflection.
     current.offRoot.matrixAutoUpdate=true;
     const idleTransform = !current.mirrorOffhand && current.idleBlend > ACTIVE_EPSILON && !authoringOffhand ? idleOffhandLocalTransform(current) : null;
@@ -663,7 +665,7 @@
       if(active||(invisible&&!current.freeOffhandAnchor))clearance?.constrainDualCopies?.(current); // Editor free-hand target does not inherit the main weapon's clearance fit.
     }
     if(current.mirrorOffhand)mirrorSolvedWeapon(current);
-    current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
+    current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, shield ? null : current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
     return current;
   }
 

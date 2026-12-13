@@ -2128,13 +2128,14 @@
         bshuakauitl:  { label: "B'shuakauitl", icon: '🗡️', baseSprite: "assets/toolsprites/b'shuakauitl.png",       slots: ['weapon'], animStyle: 'sweep',  dmgType: 'sharp', weaponIdleClass: 'light' },
         daggerSword:  { label: 'Dagger-Sword',  icon: '🗡️', baseSprite: 'assets/toolsprites/dagger-sword_sweep.png', slots: ['weapon'], animStyle: 'sweep',  comboStyle: 'sweep', dmgType: 'sharp', weaponIdleClass: 'light' },
         plainsSword:  { label: 'Plains-Sword',  icon: '🗡️', baseSprite: 'assets/toolsprites/plains-sword.png',       slots: ['weapon'], animStyle: 'sweep',  dmgType: 'sharp', weaponIdleClass: 'heavy' },
-        dagger:       { label: 'Dagger',        icon: '🗡️', baseSprite: 'assets/toolsprites/dagger.png',             slots: ['weapon'], animStyle: 'thrust', dmgType: 'sharp', weaponIdleClass: 'light' },
+        dagger:       { label: 'Dagger',        icon: '🗡️', baseSprite: 'assets/toolsprites/dagger.png',             slots: ['weapon', 'shield'], shieldProfile: window.HobunjiShieldEquipment.DAGGER, animStyle: 'thrust', dmgType: 'sharp', weaponIdleClass: 'light' },
         kylie:        { label: 'Kylie',         icon: '🪃', baseSprite: 'assets/toolsprites/kylie.png',              slots: ['weapon'], animStyle: 'sweep',  dmgType: 'blunt', weaponIdleClass: 'light' },
         warCleaver:   { label: 'War-Cleaver',   icon: '🗡️', baseSprite: 'assets/toolsprites/war-cleaver.png',        slots: ['weapon'], animStyle: 'sweep',  dmgType: 'sharp', weaponIdleClass: 'light' },
         hachutuTorchFlail: { label: 'Hachutu Torch-Flail', icon: '🔥', baseSprite: 'assets/toolsprites/hachutu_torch-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', requiresDiscovery: true }, // Smithable once the player has acquired one (owning any item of this shape unlocks it, see weapon-trust-visits.js): crafted keys hachutuTorchFlail_<metal>; its chain/brazier/fire assembly resolves through the shape key (weapon-sprite-assemblies.js).
         hachutuTorchStaff: { label: 'Hachutu Torch-Staff', icon: '🔥', baseSprite: 'assets/toolsprites/hachutu_torch-staff.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'sharp', weaponIdleClass: 'light', requiresDiscovery: true }, // Smithable once the player has acquired one (owning any item of this shape unlocks it, see weapon-trust-visits.js): crafted keys hachutuTorchStaff_<metal>; B'shuakauitl melee stance/attacks (weapon-shape-stats.js), two-tip fire from the shape's assembly.
       };
-      const HELD_SHAPE_DEFS = { ...TOOL_SHAPE_DEFS, ...MELEE_WEAPON_SHAPE_DEFS }; // Shared smithing/equipment catalog used by the existing generated-item pipeline.
+      const SHIELD_SHAPE_DEFS = { roundshield: { label: 'Round Shield', icon: '🛡️', baseSprite: 'assets/toolsprites/roundshield.png', slots: ['shield'], animStyle: 'sweep', dmgType: 'blunt', shieldProfile: window.HobunjiShieldEquipment.ROUND_SHIELD } }; // Forgeable shield uses the existing metal/item catalog without entering melee weapon loot.
+      const HELD_SHAPE_DEFS = { ...TOOL_SHAPE_DEFS, ...MELEE_WEAPON_SHAPE_DEFS, ...SHIELD_SHAPE_DEFS }; // Shared smithing/equipment catalog used by the existing generated-item pipeline.
       // Full catalog; WeaponTrustVisits filters discovery/friendship gates.
       // Legacy tool shapes are unlocked from the start — "you unlock all the current
       // ones by default" — this is just the set Sloomi/Kzubug's crafting
@@ -2163,6 +2164,7 @@
             dmgType: shape.dmgType,
             spinning: shape.spinning,
             weaponIdleClass: shape.weaponIdleClass,
+            shieldProfile: shape.shieldProfile, // Inherit role stats and animation through every forged metal variant.
             spriteLayers: shape.spriteLayers, // Future ordinary multi-PNG shapes inherit the reusable visual layers.
             weaponAssembly: shape.weaponAssembly, // Future flail shapes inherit their authored chain/head layout.
             shapeKey, metalKey,
@@ -2497,6 +2499,7 @@
         pick:    null,
         harpoon: null,
         weapon:  null,
+        shield:  null, // Persistent offhand assignment, not a primary activeTool.
         ranged:  null,
         whistle: null,
         instrument: null, // Saved gear assignment used by Play instrument.
@@ -6067,6 +6070,7 @@
             amount *= window.SkillSystem?.attackMultiplier?.() || 1;
             amount *= window.AlchemySystem?.getOutgoingDamageMultiplier?.() || 1;
             amount *= window.PerkSystem?.combatDamageMultiplier?.(dmgOpts) || 1; // Empower Raw Damage / Quick / Defensive / Heavy Attacks.
+            if (!dmgOpts?.ranged && !dmgOpts?.environmental && !dmgOpts?.noStagger && !dmgOpts?.fromCompanion && !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && (dmgOpts?.attacker === player || (!dmgOpts?.attacker && sourceNearPlayer))) amount *= window.HobunjiShieldEquipment.outgoingMultiplier();
           }
           amount = banditTryGuard(c, amount, actorAttacker || player);
           if (!actorAttacker && !c.combatTutorialTarget) window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatHit || 1, 'landed hit');
@@ -6200,6 +6204,7 @@
           if (enemyPerkHit) { amount = enemyPerkHit.amount; dmgOpts = enemyPerkHit.options; }
           amount *= window.ResourceSystem?.timedDebuffModifier?.(attacker, 'outgoingDamage') ?? 1;
           amount *= window.SkillSystem?.damageTakenMultiplier?.() || 1;
+          if (!dmgOpts?.environmental && !dmgOpts?.noStagger) amount *= window.HobunjiShieldEquipment.incomingMultiplier();
         }
         if (!environmentalImpact) amount *= window.ResourceSystem?.getProneAttackMultiplier?.(player) ?? 1; // Same prone vulnerability for the player; collision damage remains unchanged.
         const resourceDamage = environmentalImpact ? { health: amount, footing: 0 } : hitResourceDamage(amount, dmgOpts);
@@ -19094,6 +19099,7 @@
         const shape = HELD_SHAPE_DEFS[def.shapeKey];
         const tags = [def.modular || MELEE_WEAPON_SHAPE_DEFS[def.shapeKey] ? 'Weapon' : 'Tool', shape?.label || def.shapeKey];
         if (def.slots?.includes('weapon') && tags[0] !== 'Weapon') tags.push('Weapon');
+        if (def.shieldProfile) tags.push('Shield');
         ITEM_DEFS[key] = {
           icon: def.icon,
           label: def.label,
@@ -33286,6 +33292,7 @@
         // combat-loadout.js).
         currentWeaponKey,
         currentWeaponLabel,
+        equipmentSlots, // Shield role resolves the live equipped item without scanning gear.
         // Tool mastery ("trusty axe/shovel/pick/spear") gates which of a
         // tool's own equipped abilities' 5 upgrade levels can be chosen;
         // Motes of Prowess pay for actually making that choice — both see
@@ -36504,13 +36511,14 @@
         // then falls through to the starter-gear defaults just below.
         const savedEquipmentSlots = playerData.equipmentSlots && typeof playerData.equipmentSlots === 'object'
           ? playerData.equipmentSlots : null; // Distinguishes a deliberately empty saved slot from a missing legacy slot.
+        equipmentSlots.shield = null; // Older profiles and explicit empty assignments cannot inherit a prior character's shield.
         if (savedEquipmentSlots) {
           for (const [slot, itemId] of Object.entries(savedEquipmentSlots)) {
             if (!itemId || !(slot in equipmentSlots)) continue;
             const stillOwned = slot === 'whistle'
               ? gearInventory.whistles.some(w => w.id === itemId)
               : !!gearInventory.tools[itemId] && gearInventory.archivedTools?.[itemId] !== true;
-            if (stillOwned) equipmentSlots[slot] = itemId;
+            if (stillOwned && (slot !== 'shield' || window.HobunjiShieldEquipment.profileFor(TOOL_ITEM_DEFS[itemId]))) equipmentSlots[slot] = itemId;
           }
         }
         const needsLegacyAssignment = slot => !savedEquipmentSlots

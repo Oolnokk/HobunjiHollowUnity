@@ -336,7 +336,7 @@
   // Assign a tool item to a slot (tool must be in gear inventory)
   function equipItem(itemKey, slot) {
     const toolDef = deps.TOOL_ITEM_DEFS[itemKey];
-    if (!toolDef || !toolDef.slots.includes(slot)) { deps.showToast('Cannot assign that item to that slot.', false); return; }
+    if (!toolDef || !toolDef.slots.includes(slot) || (slot === 'shield' && !window.HobunjiShieldEquipment?.profileFor(toolDef))) { deps.showToast('Cannot assign that item to that slot.', false); return; }
     const gearInventory = deps.getGearInventory();
     if (!gearInventory?.tools?.[itemKey]) { deps.showToast((deps.TOOL_ITEM_DEFS[itemKey]?.label || itemKey) + ' is not in your gear. Transfer it first.', false); return; }
     if (isToolArchived(itemKey, gearInventory)) { deps.showToast('Take this tool out of Gear storage before assigning it.', false); return; }
@@ -1613,7 +1613,7 @@
 
     const toolRow = document.createElement('div');
     toolRow.className = 'inv-equip-row';
-    const TOOL_SLOTS = ['hoe', 'shovel', 'axe', 'pick', 'harpoon', 'weapon', 'ranged', 'instrument']; // Instrument uses the permanent gear collection and saved slot assignments.
+    const TOOL_SLOTS = ['hoe', 'shovel', 'axe', 'pick', 'harpoon', 'weapon', 'shield', 'ranged', 'instrument']; // Instrument uses the permanent gear collection and saved slot assignments.
     for (const slot of TOOL_SLOTS) {
       const itemKey = deps.equipmentSlots[slot];
       const def = itemKey && !isToolArchived(itemKey, gearInventory) ? deps.TOOL_ITEM_DEFS[itemKey] : null;
@@ -1639,7 +1639,7 @@
       // one-click assign buttons in the item-info panel — you don't
       // need to separately pick an item then a slot for it, the way
       // clicking an Owned Tools item (selectGearTool) still also works.
-      cell.addEventListener('click', () => { if (slot !== 'instrument') deps.setActiveTool(slot); buildEquipmentSlots(); selectEquipSlot(slot); });
+      cell.addEventListener('click', () => { if (slot !== 'instrument' && slot !== 'shield') deps.setActiveTool(slot); buildEquipmentSlots(); selectEquipSlot(slot); });
       toolRow.appendChild(cell);
     }
     sec.appendChild(toolRow);

@@ -3454,6 +3454,106 @@
   const WEAPON_HEIGHT_PRESET='weapon-height-inactive-20261126-v1'; // Reset existing weapon settings once; later explicit edits remain authorable.
   const KYLIE_SCALE_PRESET = 'kylie-scale-20261128-v1'; // One-time Kylie-only migration for saved grip drafts.
   function defaultHeightMultiplier(key){return key==='kylie'?DEFAULT_DATA.tools.kylie.heightMultiplier:isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
+  // Shared item-shape calibration; distinct from main-hand grips and attack keyframes.
+  const OFFHAND_DEFAULTS = {
+    roundshield: {x:0,y:0,z:.045,pitch:90,yaw:0,roll:0,scale:1,independentGuard:true,
+      guard:{x:0,y:-.12,z:.05,pitch:-90,yaw:-90,roll:0,elbow:{x:0,y:-.14,z:.03}},
+      counterWindup:{x:.05,y:.19,z:.23,pitch:-70,yaw:-50,roll:10,elbow:{x:.04,y:-.13,z:.09}},
+      counterStrike:{x:.03,y:.20,z:.27,pitch:-65,yaw:-45,roll:10,elbow:{x:.04,y:-.12,z:.11}}},
+    dagger: {x:0,y:0,z:0,pitch:0,yaw:0,roll:0,scale:1,independentGuard:true,
+      guard:{x:.18,y:.05,z:.005,pitch:0,yaw:130,roll:36,elbow:{x:.04,y:-.14,z:.05}},
+      counterWindup:{x:.06,y:.19,z:.30,pitch:-30,yaw:50,roll:65,elbow:{x:.03,y:-.12,z:.10}},
+      counterStrike:{x:.04,y:.17,z:.32,pitch:-20,yaw:40,roll:75,elbow:{x:.03,y:-.12,z:.12}}},
+  }; // Dagger neutral pose from the author's Grip JSON; elbows and counter phases remain provisional.
+  const OFFHAND_CHANNELS = ['x','y','z','pitch','yaw','roll']; // Shared validation and editor controls.
+  function offhandNumber(v, fallback, min, max) {
+    return typeof v==='number'&&Number.isFinite(v)?Math.max(min,Math.min(max,v)):fallback;
+  }
+  function normalizeOffhandAttachments(raw) {
+    const result={};
+    for (const [key,base] of Object.entries(OFFHAND_DEFAULTS)) {
+      const input=raw?.[key]||{}, entry={};
+      for (const c of OFFHAND_CHANNELS) {
+        const limit=['x','y','z'].includes(c)?1.5:180;
+        entry[c]=offhandNumber(input[c],base[c],-limit,limit);
+      }
+      entry.scale=offhandNumber(input.scale,base.scale,.1,3);
+      if (base.guard) {
+        entry.independentGuard=key==='roundshield'||(typeof input.independentGuard==='boolean'?input.independentGuard:base.independentGuard);
+        for(const stance of ['guard','counterWindup','counterStrike']){
+          const pose=entry[stance]={}; // Each pose owns its independent shoulder-relative elbow.
+          for(const c of OFFHAND_CHANNELS){
+            const limit=['x','y','z'].includes(c)?1.5:180;
+            pose[c]=offhandNumber(input[stance]?.[c],base[stance][c],-limit,limit);
+          }
+          pose.elbow={};
+          for(const axis of ['x','y','z'])pose.elbow[axis]=offhandNumber(input[stance]?.elbow?.[axis],base[stance].elbow[axis],-1.5,1.5);
+        }
+      }
+      result[key]=entry;
+    }
+    return result;
+  }
+  function offhandAttachmentForTool(value) {
+    const key=toolKeyFor(value);
+    return Object.prototype.hasOwnProperty.call(data.offhandAttachments,key)?data.offhandAttachments[key]:null;
+  }
+  // Sample the same phase clock as the actual raised hold/riposte. Never mirror the
+  // anatomical left-hand guard when the right-hand attack changes direction.
+  function sampleOffhandStance(entry, kind, progress, timing={}) {
+    if(!entry)return null;
+    if(!kind)return entry.independentGuard?entry.guard:null;
+    const t=clamp01(progress),wf=clamp01(timing.windupFrac??.5);
+    const sf=Math.max(wf,clamp01(timing.strikeFrac??1)),hf=Math.max(sf,clamp01(timing.holdFrac??1));
+    const riposte=kind==='counterRiposte';
+    const from=riposte||kind==='counterShieldReassert'?entry.counterWindup:entry.guard;
+    const wind=entry.counterWindup, strike=riposte?entry.counterStrike:wind; // A held block never advances to a riposte.
+    if(!riposte&&t>=wf)return wind;
+    let a,b,k;
+    if(t<=wf){a=from;b=wind;k=clamp01(global.Combat?.windupPoseProgress?.(t/Math.max(1e-6,wf),timing.windupSlowdown??0)??t/Math.max(1e-6,wf));}
+    else if(t<=sf){a=wind;b=strike;k=clamp01((t-wf)/Math.max(1e-6,sf-wf));}
+    else if(t<=hf){return strike;}
+    else{a=strike;b=wind;k=clamp01((t-hf)/Math.max(1e-6,1-hf));} // Return to the raised guard until Counter Shield is lowered.
+    if(k<=0||a===b)return a;if(k>=1)return b;
+    const out={elbow:{}};
+    for(const c of OFFHAND_CHANNELS){
+      const delta=b[c]-a[c];
+      out[c]=a[c]+(c==='pitch'||c==='yaw'||c==='roll'?((delta+540)%360)-180:delta)*k;
+    }
+    for(const axis of ['x','y','z'])out.elbow[axis]=a.elbow[axis]+(b.elbow[axis]-a.elbow[axis])*k;
+    return out;
+  }
+  function counterOffhandKindForAction(action) {
+    return action==='counter_shield'?'counterShield':action==='counter_shield_riposte'?'counterRiposte':null;
+  }
+  function offhandStanceKeyForAction(action,phase) {
+    const kind=counterOffhandKindForAction(action);
+    if(kind==='counterRiposte')return phase==='strike'?'counterStrike':'counterWindup';
+    if(kind==='counterShield')return phase==='neutral'?'guard':'counterWindup';
+    return 'guard';
+  }
+  let offhandSampleCache=null; // Reuse the same pose across hand and elbow reads at an identical timeline sample.
+  function currentOffhandStance(shield=global.HobunjiShieldEquipment?.presentation?.(),runtimeSnapshot=undefined) {
+    if(!shield)return null;
+    const entry=offhandAttachmentForTool(shield.key);
+    if(!entry)return null;
+    let kind,progress,wf,sf,hf,slow;
+    if(inAttackEditor()){
+      kind=counterOffhandKindForAction(document.getElementById('actionSelect')?.value);
+      if(!kind)return sampleOffhandStance(entry,null,0);
+      progress=global.HobunjiAttackEditorToolContext?.previewProgress??(Number(document.getElementById('scrub')?.value)||0); // Exact animation time, not a rounded HTML range value.
+      wf=Number(document.getElementById('windupFrac')?.value??.5);sf=Number(document.getElementById('strikeFrac')?.value??1);hf=Number(document.getElementById('holdFrac')?.value??1);
+    }else{
+      const snapshot=runtimeSnapshot===undefined?global.WeaponToolStances?.getRuntimeState?.():runtimeSnapshot;
+      kind=snapshot?.combatOffhandStance;
+      if(!kind)return global.Combat?.counterShieldPlayerPresentation?.isRaised?.(shield.key)?entry.counterWindup:sampleOffhandStance(entry,null,0); // No guard drop in the brief gap before the next hold visual.
+      progress=snapshot.combatProgress;wf=snapshot.combatWindupFrac;sf=snapshot.combatStrikeFrac;hf=snapshot.combatHoldFrac;slow=snapshot.combatWindupSlowdown;
+    }
+    const cached=offhandSampleCache;
+    if(cached?.entry===entry&&cached.kind===kind&&cached.progress===progress&&cached.wf===wf&&cached.sf===sf&&cached.hf===hf&&cached.slow===slow)return cached.pose;
+    const pose=sampleOffhandStance(entry,kind,progress,{windupFrac:wf,strikeFrac:sf,holdFrac:hf,windupSlowdown:slow});
+    offhandSampleCache={entry,kind,progress,wf,sf,hf,slow,pose};return pose;
+  }
   function normalizeData(raw) {
     const next = clone(raw || DEFAULT_DATA);
     const previousPrimaryRotationPreset = next.primaryRotationPreset; // Missing/older marker means saved grip rotations need the new authoritative weapon table once.
@@ -3466,6 +3566,7 @@
     const resetFluteGrip = next.fluteGripPreset !== FLUTE_GRIP_PRESET; // Previously saved flute grips adopt these exported coordinates only once.
     const resetAuthoredHandRotations = next.authoredHandRotationsPreset !== AUTHORED_HAND_ROTATIONS_PRESET; // Prior drafts get the corrected hand rotations once, without migrating tool placement.
     next.schema = SCHEMA;
+    next.offhandAttachments = normalizeOffhandAttachments(next.offhandAttachments);
     next.secondaryGripPreset = SECONDARY_GRIP_PRESET;
     next.twoHandSpanPreset = TWO_HAND_SPAN_PRESET;
     next.manualMeleeSpanPreset = MANUAL_MELEE_SPAN_PRESET;
@@ -4087,8 +4188,7 @@
     return animationGripAt(progress, timing, poseSet, sequence, editorCurrentToolKey());
   }
 
-  function runtimeAnimationGripState() {
-    const snapshot = global.WeaponToolStances?.getRuntimeState?.() || global.WeaponToolStances?.debugSnapshot?.() || null;
+  function runtimeAnimationGripState(snapshot = global.WeaponToolStances?.getRuntimeState?.() || global.WeaponToolStances?.debugSnapshot?.() || null) {
     const active = snapshot?.activeSlot !== 'ranged' && snapshot?.combatNeutralInjected === true && Number.isFinite(Number(snapshot?.combatProgress));
     if (!active) {
       const currentTool = toolKeyFor(snapshot?.itemKey || snapshot?.shape || '');
@@ -4124,11 +4224,22 @@
     }, opts.pose || {}, opts.sequence || 'attack', snapshot?.itemKey || snapshot?.shape || '');
   }
 
-  function currentSecondaryGripAnimationState() { return inAttackEditor() ? editorAnimationGripState() : runtimeAnimationGripState(); }
+  function currentSecondaryGripAnimationState() {
+    const editor=inAttackEditor();
+    const snapshot=editor?null:(global.WeaponToolStances?.getRuntimeState?.()||global.WeaponToolStances?.debugSnapshot?.()||null); // Reuse the existing runtime sample rather than query weapon state again for the offhand.
+    const state=editor?editorAnimationGripState():runtimeAnimationGripState(snapshot);
+    const shield = global.HobunjiShieldEquipment?.presentation?.(); // Shared preview/local-player role; NPCs retain actor-owned grip state.
+    if (!shield) return state;
+    const stance=currentOffhandStance(shield,snapshot);
+    if(stance)return {...state,influence:0,dualWieldInfluence:0,dualWieldIdleBlend:0,offhandIdleBlend:1,offhandIdlePose:stance,source:shield.profile.animation==='hand'?'shield-hand-idle':'parrying-guard'};
+    if (state.dualWieldInfluence <= 0.0001) return { ...state, offhandIdleBlend:1 };
+    return state; // Preserve authored dual-wield motion for parrying weapons.
+  }
   // The invisible offhand tool for the hand driver: weight + the pose the free hand should hold (null = the dual-wield offhand stance). Melee only.
   function offhandIdleStateForTool(value, context = currentGripContext(), identity = null) {
-    if (usesLegacyOffhandIdle(identity?.speciesId) || normalizeGripContext(context) === 'ranged' || weaponHandModeForTool(value) === 'single') return null;
+    if (normalizeGripContext(context) === 'ranged' || weaponHandModeForTool(value) === 'single') return null;
     const state = identity?.animationGripState !== undefined ? identity.animationGripState : currentSecondaryGripAnimationState();
+    if (usesLegacyOffhandIdle(identity?.speciesId) && state?.source !== 'parrying-guard' && state?.source !== 'shield-hand-idle') return null; // Independent equipment still needs its own guard on legacy-offhand species.
     const blend = clamp01(state?.offhandIdleBlend);
     return blend > 0.0001 ? { blend, pose: state.offhandIdlePose || null } : null;
   }
@@ -4407,8 +4518,13 @@
   function editorToolChanged() {
     editorHandPreview = null;
     syncEditorSpanUi();
+    refreshOffhandEditor?.();
     patchEditorJsonView();
-    if (isDualWieldWeapon(editorCurrentToolKey()) && editorSecondaryPoses.neutral.dualWield && editorGripContext() === 'melee') global.AttackIdleStanceEditor?.previewDualWieldMain?.();
+    // Counter Shield owns the Action timeline even after its asynchronous sprite load.
+    // The ordinary idle-pair preview writes Neutral and seeks t=0; never run it here.
+    if (!counterOffhandKindForAction(document.getElementById('actionSelect')?.value)
+      && !global.HobunjiShieldEquipment?.getPreview?.()
+      && isDualWieldWeapon(editorCurrentToolKey()) && editorSecondaryPoses.neutral.dualWield && editorGripContext() === 'melee') global.AttackIdleStanceEditor?.previewDualWieldMain?.();
   }
   function editorGripContext() { return normalizeGripContext(document.getElementById('handGripContextSelect')?.value || 'melee'); }
 
@@ -4491,6 +4607,93 @@
   function customGripAxisForTool(value) { return normalizeCustomGripAxis(ensureTool(value)?.customGripAxis); } // Public read-only copy for editor gizmos, previews and diagnostics.
 
   let editorUi = null;
+  let refreshOffhandEditor = null; // Event-driven refresh, never part of the per-frame grip UI loop.
+  function installOffhandEditor(host) {
+    const policy=global.HobunjiShieldEquipment;
+    if(!policy)return;
+    const panel=document.createElement('div');
+    panel.id='handOffhandAttachmentPanel';
+    panel.innerHTML=`
+      <div class="hr"></div><div class="poseGroupHead">Independent offhand item</div>
+      <div class="field"><label for="handOffhandPreview">Preview offhand equipment</label>
+        <select id="handOffhandPreview"><option value="">None / ordinary weapon grip</option><option value="roundshield">Round Shield</option><option value="dagger">Dagger (parrying)</option></select></div>
+      <div class="help" id="handOffhandStatus"></div>
+      <div id="handOffhandFields"><div class="help">Left-hand-relative position, rotation and scale. Shield values are absolute; dagger values correct its normal grip.</div></div>
+      <div id="handShieldAlign"><div class="help">Align one positive shield-mount axis with the actual wrist → elbow direction. One-shot rotation only (X/Z lie in the sprite plane; Y is its normal).</div>
+        <div class="row"><button type="button" id="handShieldAlignX">Align X</button><button type="button" id="handShieldAlignY">Align Y</button><button type="button" id="handShieldAlignZ">Align Z</button></div></div>
+      <div id="handParryGuardFields"><div class="hr"></div><div class="poseGroupHead" id="handOffhandStanceTitle">Offhand guard stance</div>
+        <label class="fieldRow" id="handParryToggleRow"><input id="handParryIndependentGuard" type="checkbox"> Use independent guard instead of paired-weapon motion</label>
+        <div class="help">Counter Shield — Raise / Hold: Neutral edits the normal guard, Windup and Strike edit the raised guard. Counter Shield — Riposte: Neutral and Windup edit the raised guard, Strike edits the counter pose. Elbows are shoulder-relative.</div><div id="handParryPoseFields"></div><div id="handOffhandElbowFields"></div></div>
+      <div class="row"><button id="handOffhandReset" type="button" class="warn">Reset selected offhand</button></div>`;
+    host.appendChild(panel);
+    const get=id=>panel.querySelector('#'+id);
+    const select=get('handOffhandPreview'),status=get('handOffhandStatus'),fields=get('handOffhandFields');
+    const guardFields=get('handParryGuardFields'),independent=get('handParryIndependentGuard'),guardPose=get('handParryPoseFields'),reset=get('handOffhandReset');
+    const pairs={},guardPairs={},elbowPairs={}; // Slider/number pairs use the existing editor field factory.
+    const alignment=get('handShieldAlign'),elbowFields=get('handOffhandElbowFields'),stanceTitle=get('handOffhandStanceTitle'),toggleRow=get('handParryToggleRow');
+    function stanceKey(){
+      return offhandStanceKeyForAction(document.getElementById('actionSelect')?.value,global.HobunjiAttackEditorToolContext?.editPhase);
+    }
+    function updateStance(channel,value,elbow=false){
+      const key=select.value,stance=stanceKey();
+      if(!key)return;
+      if(counterOffhandKindForAction(document.getElementById('actionSelect')?.value))global.HobunjiAttackEditorToolContext?.focusOffhandEditPhase?.(); // Editing a keyframe freezes its exact pose instead of an unrelated scrub time.
+      mutate(next=>{
+        const base=OFFHAND_DEFAULTS[key][stance],pose=next.offhandAttachments[key][stance];
+        if(elbow)pose.elbow[channel]=offhandNumber(value,base.elbow[channel],-1.5,1.5);
+        else{const lim=['x','y','z'].includes(channel)?1.5:180;pose[channel]=offhandNumber(value,base[channel],-lim,lim);}
+      });
+    }
+    const channels=[['x','X position',-1.5,1.5,.005],['y','Y position',-1.5,1.5,.005],['z','Z position',-1.5,1.5,.005],['pitch','X rotation°',-180,180,1],['yaw','Y rotation°',-180,180,1],['roll','Z rotation°',-180,180,1]];
+    for(const [key,label,min,max,step] of [...channels,['scale','Scale multiplier',.1,3,.01]]) {
+      pairs[key]=editorFieldPair(fields,'handOffhand_'+key,label,0,min,max,step,value=>{
+        if(select.value)mutate(next=>{next.offhandAttachments[select.value][key]=offhandNumber(value,OFFHAND_DEFAULTS[select.value][key],min,max);});
+      });
+    }
+    for(const [key,label,min,max,step] of channels) {
+      guardPairs[key]=editorFieldPair(guardPose,'handParryGuard_'+key,label,0,min,max,step,value=>updateStance(key,value));
+    }
+    for(const axis of ['x','y','z']){
+      elbowPairs[axis]=editorFieldPair(elbowFields,'handOffhandElbow_'+axis,'Elbow '+axis.toUpperCase(),0,-1.5,1.5,.005,value=>updateStance(axis,value,true));
+      get('handShieldAlign'+axis.toUpperCase()).addEventListener('click',()=>{
+        if(select.value!=='roundshield')return;
+        global.ProceduralHandFrameDriver?.syncNow?.();
+        const result=global.HobunjiShieldVisuals?.forearmAlignedRotation?.(axis);
+        if(!result){status.textContent='Alignment unavailable: equip the shield, wait for the avatar to load, and make sure the left elbow guide has a valid wrist → elbow direction.';return;}
+        mutate(next=>Object.assign(next.offhandAttachments.roundshield,result));
+        status.textContent='Aligned shield '+axis.toUpperCase()+' axis once; further edits are manual.';
+      });
+    }
+    function refresh() {
+      const entry=offhandAttachmentForTool(select.value);
+      fields.style.display=entry?'':'none';guardFields.style.display=entry?.guard?'':'none';reset.disabled=!entry;
+      if(entry)for(const [key,pair] of Object.entries(pairs))pair.set(entry[key]);
+      alignment.style.display=select.value==='roundshield'?'':'none';
+      if(entry?.guard){
+        const stance=stanceKey(),pose=entry[stance],enabled=entry.independentGuard||stance!=='guard';
+        toggleRow.style.display=select.value==='dagger'&&stance==='guard'?'':'none';
+        independent.checked=entry.independentGuard;guardPose.style.display=elbowFields.style.display=enabled?'':'none';
+        stanceTitle.textContent=stance==='guard'?'Normal offhand guard (Neutral)':stance==='counterWindup'?'Counter Shield — raised guard':'Counter Shield — riposte (Strike)';
+        for(const [key,pair] of Object.entries(guardPairs))pair.set(pose[key]);
+        for(const [axis,pair] of Object.entries(elbowPairs))pair.set(pose.elbow[axis]);
+      }
+      status.textContent=!entry?'Ordinary grip behavior.':policy.presentation()?'Preview equipped. Save grip draft / Copy grip JSON includes these values.':'Preview stowed: select a compatible dual-wield melee weapon and the Melee grip set.';
+    }
+    refreshOffhandEditor=refresh;
+    select.addEventListener('change',()=>{
+      policy.setPreview(select.value);refresh();
+      global.HobunjiDualWieldWeaponVisuals?.syncNow?.();global.ProceduralHandFrameDriver?.syncNow?.();
+    });
+    independent.addEventListener('change',()=>mutate(next=>{next.offhandAttachments.dagger.independentGuard=independent.checked;}));
+    reset.addEventListener('click',()=>{if(select.value)mutate(next=>{next.offhandAttachments[select.value]=clone(OFFHAND_DEFAULTS[select.value]);});});
+    listeners.add(refresh);
+    document.getElementById('toolSpriteSelect')?.addEventListener('change',refresh);
+    document.getElementById('handGripContextSelect')?.addEventListener('change',refresh);
+    global.addEventListener?.('hobunji-attack-editor-tool-context-ready',refresh);
+    global.addEventListener?.('hobunji-attack-editor-phase-changed',refresh);
+    document.getElementById('actionSelect')?.addEventListener('change',refresh);
+    refresh();
+  }
 
   function syncEditorSpanUi() {
     if (!editorUi) return;
@@ -4685,7 +4888,7 @@
         setEditorIdlePreview(false);
         editorSecondaryPoses[phase].dualWield = dual.checked;
         if (dual.checked) {
-          if (phase === 'neutral' && isDualWieldWeapon(editorCurrentToolKey())) global.AttackIdleStanceEditor?.previewDualWieldMain?.();
+          if (phase === 'neutral' && !counterOffhandKindForAction(document.getElementById('actionSelect')?.value) && !global.HobunjiShieldEquipment?.getPreview?.() && isDualWieldWeapon(editorCurrentToolKey())) global.AttackIdleStanceEditor?.previewDualWieldMain?.();
         }
         patchEditorJsonView();
         syncEditorSpanUi();
@@ -4720,6 +4923,7 @@
     spanEnabled.addEventListener('change', () => mutate(() => { currentSpan().enabled = spanEnabled.checked; }));
     editorUi = { scalePanel, scalePair, heightPair, lengthAuthor, panel, axisEnabled, axisFields, axisStatus, axisPairs, mainEnabled, mainStartPair, mainEndPair, spanEnabled, startPair, endPair, pose, status: panel.querySelector('#handSecondarySpanStatus') };
 
+    installOffhandEditor(host);
     document.getElementById('toolSpriteSelect')?.addEventListener('change', () => setTimeout(syncEditorSpanUi, 0));
     document.getElementById('handGripContextSelect')?.addEventListener('change', () => {
       syncEditorSpanUi();
@@ -4808,7 +5012,7 @@
     heldItemPlacementForTool, itemPointToHolder, holderPointToItem, applyHeldItemPlacement, DEFAULT_HEIGHT_MULTIPLIER, normalizeGripContext, currentGripContext,
     authoredPrimaryGripForTool, customGripAxisForTool, gripPointOnAxis, sampleFreeRightHand, primaryGripForTool, offhandPrimaryGripForTool, dualWieldOffhandGripOffsetForTool, spinPivotOffsetForTool, primaryGripSpanForTool, secondaryGripSpanForTool, secondaryGripForTool, dualWieldStateForTool, offhandIdleStateForTool, usesLegacyOffhandIdle,
     currentSecondaryGripAnimationState, currentDualWieldAnimationState, animationGripAt, gripModeForTool, setGripMode, replace, mutate, saveLocal, loadLocal, clearLocal, applyPrimaryGripVisuals, debugForTool,
-    editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
+    offhandAttachmentForTool, currentOffhandStance, sampleOffhandStance, offhandStanceKeyForAction, editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
     getDebug() {
       const snapshot = global.WeaponToolStances?.debugSnapshot?.() || null;
       const value = inAttackEditor() ? editorCurrentToolKey() : (snapshot?.itemKey || snapshot?.shape || '');

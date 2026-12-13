@@ -687,6 +687,7 @@
     function installVisual(side, visual) {
       const rec = sockets[side];
       if (rec.visual) {
+        global.HobunjiShieldVisuals?.releaseForParent?.(rec.visual);
         rec.calibration.remove(rec.visual);
         disposeObjectResources(rec.visual);
       }
@@ -941,6 +942,8 @@
         return Number.isFinite(reach) && reach > 0 ? reach : modelHeight * 0.29;
       },
       placeHandWorld,
+      handVisual: side => sockets[side]?.visual || null, // Actual rendered hand for shield attachment.
+      handSocket: side => sockets[side]?.socket || null, // Animated uncalibrated grip for parrying weapons.
       placeCalibrationPreviewWorld,
       setSideIdle,
       setSideVisible,
@@ -967,6 +970,8 @@
         overwearOcclusion?.dispose();
         unsubscribe?.();
         activeRigs.delete(api);
+        global.HobunjiShieldVisuals?.releaseForParent?.(sockets.left.visual);
+        global.HobunjiShieldVisuals?.releaseForParent?.(sockets.left.socket);
         parent.remove(root);
         disposeObjectResources(root);
       },
