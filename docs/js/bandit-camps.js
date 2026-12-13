@@ -611,6 +611,7 @@
     if (_banditCampBannerAccum < BANDIT_CAMP_BANNER_CHECK_INTERVAL_S) return;
     _banditCampBannerAccum = 0;
     processPendingCampCollapses(); // Existing half-second local tick, including town/interiors; no ordinary-camp scan.
+    updatePreparedCamp(); // Reuse the existing half-second cadence; no additional frame loop.
     if (!deps.isZoneArea(deps.getCurrentArea())) return;
     const live = new Set();
     for (const rec of (_banditCampInstances.get(deps.getCurrentArea()) || [])) {
@@ -1070,11 +1071,113 @@
     });
   }
 
+  // Only one nearby camp retains prepared reserve avatars. They never enter the
+  // scene, hostile registry, gang IDs or reserve claims until the normal spawn.
+  const PREPARE_RADIUS_TILES = 48, RELEASE_RADIUS_TILES = 64; // Distance hysteresis bounds retained portraits.
+  const PREPARE_RANKS = ['grunt', 'lieutenant', 'flasker', 'captain']; // Ordinary support first, captain included.
+  let preparedCamp = null, preparingSlot = null; // One background build at a time across all camps.
+  const prepareStats = { ready: 0, reused: 0, coldEscapes: 0, cancelled: 0, failed: 0, lastBuildMs: 0 }; // Mobile diagnostic counters.
+
+  function clearPreparedCamp(rec = preparedCamp) {
+    if (!rec) return;
+    for (const slot of rec.preparedReserve || []) {
+      slot.release(null); // Cancellation also releases a build that has not reached the gate yet.
+      prepareStats.cancelled++;
+    }
+    rec.preparedReserve = [];
+    if (preparedCamp === rec) preparedCamp = null;
+  }
+
+  function prepareReserveSlot(rec, rank) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; }); // Resolved exactly once by spawn or eviction.
+    const slot = { rank, release, ready: false, started: window.performance?.now?.() ?? Date.now() };
+    (rec.preparedReserve ||= []).push(slot);
+    preparingSlot = slot;
+    slot.promise = spawnConfiguredBandit(rec, rank, rec.homeX, rec.homeY, {
+      zoneId: rec.zoneId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
+      captainIdentity: rank === 'captain' ? rec : null,
+      prepareCampSpawn: async () => {
+        slot.ready = true;
+        prepareStats.ready++;
+        prepareStats.lastBuildMs = Math.round((window.performance?.now?.() ?? Date.now()) - slot.started);
+        if (preparingSlot === slot) preparingSlot = null;
+        const point = await gate;
+        return point && rec.zoneId === deps.getCurrentArea() &&
+          (_banditCampInstances.get(rec.zoneId) || []).includes(rec) &&
+          !window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) &&
+          !window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId) ? point : null;
+      },
+    }).catch(error => {
+      prepareStats.failed++;
+      deps.debugLog?.('Bandit reserve preparation failed: ' + error.message, 'warn');
+      return null;
+    }).finally(() => {
+      if (preparingSlot === slot) preparingSlot = null;
+      const index = rec.preparedReserve?.indexOf(slot) ?? -1;
+      if (index >= 0) rec.preparedReserve.splice(index, 1);
+    });
+    return slot;
+  }
+
+  function updatePreparedCamp() {
+    if (!deps || !campsEnabled || !window.BanditCombat?.supportsPreparedCampSpawn) {
+      clearPreparedCamp();
+      return;
+    }
+    const zone = deps.getCurrentArea();
+    const distance = rec => Math.hypot(rec.homeX - deps.player.x, rec.homeY - deps.player.y) / deps.TILE;
+    const eligible = rec => !rec.hideoutMapId && rec.reserveByRank && rec.activeRanksById &&
+      PREPARE_RANKS.some(rank => (rec.reserveByRank[rank] || 0) > 0);
+    if (!deps.isZoneArea(zone) || window.TothalBlizzard?.isShelteringFor?.(zone) ||
+        window.HarlyaoNightMarch?.suppressesExterior?.(zone)) {
+      clearPreparedCamp();
+      return;
+    }
+    const recs = _banditCampInstances.get(zone) || [];
+    if (preparedCamp && (preparedCamp.zoneId !== zone || !recs.includes(preparedCamp) ||
+        !eligible(preparedCamp) || distance(preparedCamp) > RELEASE_RADIUS_TILES)) clearPreparedCamp();
+    let closest = null, closestDistance = PREPARE_RADIUS_TILES;
+    for (const rec of recs) {
+      if (!eligible(rec)) continue;
+      const d = distance(rec);
+      if (d <= closestDistance) { closest = rec; closestDistance = d; }
+    }
+    if (closest && (!preparedCamp || (closest !== preparedCamp && closestDistance + 8 < distance(preparedCamp)))) {
+      clearPreparedCamp();
+      preparedCamp = closest;
+    }
+    const rec = preparedCamp;
+    if (!rec || preparingSlot || rec.initialGuardsPending || rec.initialGuardSpawnInFlight ||
+        rec.fireEscapeQueue?.length || rec.fireEscapeInFlight) return;
+    // Do not compete with existing live character builds; fill one idle queue slot.
+    if (window.BanditCombat.characterBuildSnapshot?.().pending > 0) return;
+    const rank = PREPARE_RANKS.find(r => (rec.reserveByRank[r] || 0) >
+      (rec.preparedReserve || []).filter(slot => slot.rank === r).length);
+    if (rank) prepareReserveSlot(rec, rank);
+  }
+
+  function takePreparedReserve(rec, rank, point, extra) {
+    const slots = rec.preparedReserve;
+    const index = slots?.findIndex(slot => slot.rank === rank) ?? -1;
+    if (index < 0) return null;
+    const [slot] = slots.splice(index, 1); // A reserve slot is consumed only by the existing rank claim.
+    prepareStats.reused++;
+    slot.release({ x: point.x, y: point.y, extra });
+    return slot.promise;
+  }
+
+  function preparedReserveSnapshot() {
+    return { ...prepareStats, camp: preparedCamp?.instance?.id || null,
+      preparing: preparingSlot?.rank || null,
+      prepared: (preparedCamp?.preparedReserve || []).map(slot => ({ rank: slot.rank, ready: slot.ready })) };
+  }
+
   function rollGruntVariant(rec, rank) {
     const variant = rec.cfg?.gruntVariants?.slagothimBeastmaster;
     if (rank !== 'grunt' || !variant) return null;
     const maxPerCamp = Math.max(0, Number(variant.maxPerCamp ?? 1));
-    if ((rec.beastmastersSpawned || 0) >= maxPerCamp) return null;
+    if ((rec.beastmastersSpawned || 0) + (rec.preparedBeastmasters || 0) >= maxPerCamp) return null;
     const chance = deps.clamp(Number(variant.chancePerGrunt) || 0, 0, 1);
     return deps.rnd() < chance ? variant : null;
   }
@@ -1137,14 +1240,21 @@
     const variant = rollGruntVariant(rec, rank);
     const variantSpecies = variant?.speciesWeights || (variant?.speciesId ? { [variant.speciesId]: 1 } : null); // Beastmaster subspecies use the same 5% Longoran / 1:5 Nuhongan:Tletingan split.
     const entityCfg = variantSpecies ? { ...rec.cfg, speciesWeights: variantSpecies } : rec.cfg;
-    const c = await window.BanditCombat.makeEntity(entityCfg, rank, rec.tier, x, y, {
-      ...options,
-      defOverride: variant ? { ...(options.defOverride || {}), label: variant.label || 'Slagothim Beastmaster' } : options.defOverride,
-      extra: {
-        ...(options.extra || {}),
-        banditVariant: variant ? 'slagothimBeastmaster' : null,
-      },
-    });
+    const reservedVariant = !!(variant && options.prepareCampSpawn); // Respect per-camp cap before a prepared beastmaster is live.
+    if (reservedVariant) rec.preparedBeastmasters = (rec.preparedBeastmasters || 0) + 1;
+    let c;
+    try {
+      c = await window.BanditCombat.makeEntity(entityCfg, rank, rec.tier, x, y, {
+        ...options,
+        defOverride: variant ? { ...(options.defOverride || {}), label: variant.label || 'Slagothim Beastmaster' } : options.defOverride,
+        extra: {
+          ...(options.extra || {}),
+          banditVariant: variant ? 'slagothimBeastmaster' : null,
+        },
+      });
+    } finally {
+      if (reservedVariant) rec.preparedBeastmasters--;
+    }
     if (!c || !variant) return c;
     rec.beastmastersSpawned = (rec.beastmastersSpawned || 0) + 1;
     await spawnBeastmasterCompanion(rec, c, variant);
@@ -1163,18 +1273,19 @@
     claims[rank] = (claims[rank] || 0) + 1;
     let c = null;
     try {
-      c = await spawnConfiguredBandit(rec, rank, point.x, point.y, {
-        zoneId: rec.zoneId,
-        extra: {
-          homeX: rec.homeX,
-          homeY: rec.homeY,
-          banditCampInstanceId: rec.instance.id,
-          banditCampZoneId: rec.zoneId, banditCampRank: rank, // Exact encounter identity for the death event.
-          ...(point.tentExit ? { _banditTentExit: point.tentExit } : {}), // Only ordinary inside-tent reinforcements get an exit permit.
-          state: 'idle',
-        },
-        nameOverride, captainIdentity: rank === 'captain' ? rec : null,
-      });
+      const extra = {
+        homeX: rec.homeX,
+        homeY: rec.homeY,
+        banditCampInstanceId: rec.instance.id,
+        banditCampZoneId: rec.zoneId, banditCampRank: rank, // Exact encounter identity for the death event.
+        ...(point.tentExit ? { _banditTentExit: point.tentExit } : {}), // Only ordinary inside-tent reinforcements get an exit permit.
+        state: 'idle',
+      };
+      const prepared = takePreparedReserve(rec, rank, point, extra);
+      if (escape && !prepared) prepareStats.coldEscapes++;
+      c = await (prepared || spawnConfiguredBandit(rec, rank, point.x, point.y, {
+        zoneId: rec.zoneId, extra, nameOverride, captainIdentity: rank === 'captain' ? rec : null,
+      }));
     } finally {
       claims[rank]--;
       if (!c) rec.reserveByRank[rank]++; // Failed or thrown builds give the slot back.
@@ -1706,6 +1817,7 @@
       window.BanditCaptainArmaments?.discard?.(actor);
     }
     for (const rec of clearedRecs) {
+      clearPreparedCamp(rec);
       _perceivedThreats.delete('camp:' + rec.instance.id);
       _banditCampBannerInside.delete(rec.instance.id);
       if (_activeAmbush?.campRec === rec) _activeAmbush = null;
@@ -1754,6 +1866,7 @@
     window.CaveSiteSystem?.invalidateHideoutPopulation?.(zoneId); // Zone-cache eviction removes rigs, not saved cave casualties.
     const view = _banditZoneViews.get(zoneId); // Eviction must free the same layout's footprint before a restored camp stamps again.
     for(const rec of _banditCampInstances.get(zoneId)||[]){
+      clearPreparedCamp(rec);
       if(view&&!rec.hideoutMapId)window.WildernessObjectFootprints?.releaseTemporaryLocale?.(view,rec.instance);
       for(const obj of rec.props||[])if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
     }
@@ -1994,6 +2107,8 @@
       entry.mesh.add(buildBanditFireEffect(3.4));
     }
     rememberRetirement(rec);
+    const ready = (rec?.preparedReserve || []).filter(slot => slot.ready).length;
+    window.__farmLog?.('[bandits] tent ignition: ' + ready + ' prepared reserve(s); ' + (rec?.preparedReserve?.length || 0) + ' total pending/ready.', 'wildlife');
     queueTentEscape(rec, obj);
     deps.showToast('🔥 The bandit tent is ablaze.', true);
     window.__farmLog?.('[bandits] tent ' + obj.id + ' ignited; it will burn down in ' + burnS + 's.', 'wildlife');
@@ -2250,7 +2365,7 @@
   window.BanditCamps = {
     init, captureRetirements, memberSaveCommitted,
     allowsTentExitStep, advanceTentExit, // Shared native creature movement, not a separate teleport or AI scheduler.
-    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint },
+    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint, updatePreparedCamp, clearPreparedCamp },
     tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,
       shelteredZones: [...tothalShelteredCampZones],
       residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.
@@ -2279,6 +2394,8 @@
     get campInstances() { return _banditCampInstances; },
     get perceivedThreats() { return _perceivedThreats; },
     get campsEnabled() { return campsEnabled; },
-    set campsEnabled(v) { campsEnabled = !!v; },
+    set campsEnabled(v) { campsEnabled = !!v; if (!campsEnabled) clearPreparedCamp(); },
+    preparedReserveSnapshot, // Available to the existing mobile state/debug tooling.
   };
+  window.DevCompanion?.registerStateProvider?.('banditReserves', preparedReserveSnapshot);
 })();
