@@ -92,7 +92,7 @@
   ]); // Controller-only schema is owned here so global gameplay config and unrelated camera work never need to author or migrate these rows.
 
   function removeLegacyControllerModeShift(modeShifts) {
-    return (Array.isArray(modeShifts) ? modeShifts : []).filter(shift => !['controller-left-bumper','desktop-q','desktop-e'].includes(shift?.id));
+    return (Array.isArray(modeShifts) ? modeShifts : []).filter(shift => shift?.id !== 'controller-left-bumper' && !(shift?.id==='desktop-q' && shift.bindings?.WheelUp==='itemPrev' && shift.bindings?.WheelDown==='itemNext') && !(shift?.id==='desktop-e' && shift.bindings?.WheelUp==='toolPrev' && shift.bindings?.WheelDown==='toolNext'));
   }
 
   function cloneModeShift(shift) {
