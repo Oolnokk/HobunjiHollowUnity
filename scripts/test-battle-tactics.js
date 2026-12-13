@@ -113,3 +113,39 @@ assert.equal(impactPower({itemKey:'dagger',forceHeadshot:true},null,null,null,0)
 assert.equal(impactPower({itemKey:'dagger'},null,null,null,0).multiplier,1);
 assert.equal(impactPower({itemKey:'torch',forceHeadshot:true},null,null,null,0).multiplier,1);
 console.log('Quick-throw eligibility, failed launch, bounded recovery, swap persistence and native headshot power tests passed');
+
+// Execute the real launch routine with native-projectile spies; classification alone is not sufficient.
+class ShotVec {
+  constructor(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;}
+  clone(){return new ShotVec(this.x,this.y,this.z);}
+  sub(v){this.x-=v.x;this.y-=v.y;this.z-=v.z;return this;}
+  distanceToSquared(v){return (this.x-v.x)**2+(this.y-v.y)**2+(this.z-v.z)**2;}
+  distanceTo(v){return Math.sqrt(this.distanceToSquared(v));}
+  normalize(){const len=Math.hypot(this.x,this.y,this.z)||1;this.x/=len;this.y/=len;this.z/=len;return this;}
+}
+const sourceStart=rangedSource.indexOf('  function launchQuickThrow(');
+const sourceStop=rangedSource.indexOf('  function headshotForImpact(',sourceStart);
+assert(sourceStart>=0&&sourceStop>sourceStart);
+const archer={x:0,y:0,health:100}, makeTarget=(x,z,blocked=false)=>({x:x*64,y:z*64,health:100,areaId:'farm',center:new ShotVec(x,1,z),blocked});
+const hidden=makeTarget(2,0,true), aligned=makeTarget(3,.2), side=makeTarget(1,2), distant=makeTarget(100,0);
+let samples=0,charges=0,spawnOK=true;const launches=[];
+const shotDeps={TILE:64,player:archer,getCurrentArea:()=> 'farm',getPlayerAimAngle:()=>0,hostileObjects:[hidden,side,distant,aligned]};
+const offhand={geometry:{parameters:{width:.5,height:.6}},material:{map:'heldTexture'},getWorldPosition:v=>Object.assign(v,{x:0,y:1,z:0})};
+const shotAPI=new Function('window','THREE','deps','defFor','headshotZone','actorHitbox','hasLineOfSight','playerAmmoPayload','spawnVolley','consumeSpecialAmmo','playRangedActionSfx',
+  'let playerAction=null,lastEvent=null;const AIM_EPSILON=1e-6;\n'+rangedSource.slice(sourceStart,sourceStop)+'\nreturn launchQuickThrow;')(
+  {},{Vector3:ShotVec,MathUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))}},shotDeps,k=>k==='dagger'?{rangedType:'thrown',rangeTiles:6}:null,
+  target=>{samples++;return {center:target.center};},()=>null,(_owner,target)=>!target.blocked,()=>({ammoId:'basic'}),
+  (...args)=>{launches.push(args);return spawnOK?[{}]:[];},()=>{charges++;},()=>{});
+assert.equal(shotAPI('dagger',offhand,hidden),true,'blocked lock falls back to visible candidate');
+assert.equal(launches.length,1);assert.equal(launches[0][0],'dagger');
+assert.equal(launches[0][4],'player');assert.equal(launches[0][5],archer);
+assert.equal(launches[0][8].forceHeadshot,true);assert.equal(launches[0][8].textureSource,'heldTexture');
+assert.ok(Math.abs(launches[0][3]-Math.atan2(.2,3))<1e-6,'automatic shot favors aimed-at visible enemy');
+assert.equal(charges,1);assert.equal(samples,4,'distant target does not sample skinned head');
+assert.equal(shotAPI('dagger',offhand,side),true,'valid explicit lock overrides aim ranking');
+assert.ok(Math.abs(launches[1][3]-Math.atan2(2,1))<1e-6);
+spawnOK=false;assert.equal(shotAPI('dagger',offhand,side),false);assert.equal(charges,2,'failed spawn cannot debit ammo');
+shotDeps.hostileObjects=[hidden,distant];assert.equal(shotAPI('dagger',offhand,null),false);
+assert.equal(launches.length,3,'no target means no projectile');
+assert.equal(shotAPI('ordinary',offhand,aligned),false);
+console.log('Quick-throw native projectile launch, cover fallback, target ranking, ammo and range tests passed');

@@ -1616,6 +1616,8 @@
     if(!Number.isFinite(range)||range<=0||!Number.isFinite(aim))return false;
     const pointFor=target=>{
       if(!target||target.health<=0||target.areaId!==area||target._denHidden||target._downed||target.isCompanion||target.banditCompanion)return null;
+      // Cheap planar rejection before sampling the skinned head. The extra two tiles allow for large portraits.
+      if(Number.isFinite(target.x)&&Number.isFinite(target.y)&&Math.hypot(target.x/deps.TILE-origin.x,target.y/deps.TILE-origin.z)>range+2)return null;
       const point=headshotZone(target)?.center||actorHitbox(target)?.center;
       if(!point||point.distanceTo(origin)>range||point.distanceToSquared(origin)<AIM_EPSILON)return null;
       return point;
@@ -1638,7 +1640,7 @@
     if(!target||!point)return false;
     const direction=point.clone().sub(origin).normalize();
     const geometry=offhand.geometry?.parameters||{};
-    const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height};
+    const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height}; // Use authored offhand plane dimensions without inheriting its mirrored idle rotation.
     const payload=playerAmmoPayload(itemKey);
     const volley=spawnVolley(itemKey,owner.x,owner.y,Math.atan2(direction.z,direction.x),'player',owner,payload,Math.asin(THREE.MathUtils.clamp(direction.y,-1,1)),{
       sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,
