@@ -514,7 +514,7 @@
             rangePx: Math.max(0, Number(hitTest.rangePx) || 0) * LUNGE_CANCEL_RANGE_MULTIPLIER,
           };
         }
-        lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
+        lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0, ...(hitTest?.halfConeRad >= Math.PI && Number.isFinite(player.lungeFlightWorldY) ? { flightY: player.lungeFlightWorldY } : {}) };
         if ((pitch > 0.03 || player.lungeHopUnits > 0.01) && player.lungeDistancePx > 0) {
           activePlayerAerial = {
             player, area: liveDeps.getCurrentArea?.(), x: Number(player.x) || 0, y: Number(player.y) || 0,
@@ -668,8 +668,9 @@
     return collider; // Re-root toward the same frozen endpoint at every sample.
   }
 
-  function hostileInsideLungeAt(sweep, sampleX, sampleY) {
+  function hostileInsideLungeAt(sweep, sampleX, sampleY, alpha = 1) {
     const collider = lungeColliderAt(sweep, sampleX, sampleY);
+    if (collider.shape === 'oblate-spheroid' && Number.isFinite(sweep.flightDelta)) collider.origin.y -= sweep.flightDelta * (1 - alpha); // Interpolate the actual 3D flight center, not the reticle pitch.
     sweep.work.samples++;
     if (sweep.sampleAttacker) { sweep.sampleAttacker.x = sampleX; sweep.sampleAttacker.y = sampleY; }
     for (const candidate of sweep.candidates) {
@@ -743,6 +744,7 @@
     }
     const current = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
     const hitTest = player.lungeHitTest;
+    if (hitTest?.halfConeRad >= Math.PI && Number.isFinite(player.lungeFlightWorldY)) current.flightY = player.lungeFlightWorldY;
     if (!hitTest) {
       lungeSweepAnchor = current;
       return false;
@@ -750,7 +752,8 @@
     const start = lungeSweepAnchor || current;
     const segmentX = current.x - start.x;
     const segmentY = current.y - start.y;
-    const segmentLength = Math.hypot(segmentX, segmentY);
+    const flightDelta = Number.isFinite(current.flightY) && Number.isFinite(start.flightY) ? current.flightY - start.flightY : 0; // Only cookies sweep real vertical flight; ordinary attacks retain their existing path.
+    const segmentLength = Math.hypot(segmentX, segmentY, flightDelta * (Number(liveDeps?.TILE) || 64));
     if (!(segmentLength > EPSILON)) {
       lungeSweepAnchor = current;
       return false;
@@ -762,6 +765,7 @@
     const sweep = createLungeSweep(liveDeps, player, hitTest);
     lastLungeSweepWork = sweep?.work || null;
     if (!sweep) { lungeSweepAnchor = current; return false; }
+    sweep.flightDelta = flightDelta;
     sweep.work.segmentLengthPx = segmentLength; // Distinguish a recent miss from a previous successful clamp in the mobile report.
     if (!sweep.candidates.length) { lungeSweepAnchor = current; return false; }
     const maxStepPx = Math.max(1, (Number(liveDeps?.TILE) || 64) * 0.25);
@@ -771,7 +775,7 @@
       const alpha = step / steps;
       const sampleX = start.x + segmentX * alpha;
       const sampleY = start.y + segmentY * alpha;
-      if (!hostileInsideLungeAt(sweep, sampleX, sampleY)) {
+      if (!hostileInsideLungeAt(sweep, sampleX, sampleY, alpha)) {
         previousAlpha = alpha;
         continue;
       }
@@ -782,11 +786,12 @@
         const mid = (low + high) * 0.5;
         const midX = start.x + segmentX * mid;
         const midY = start.y + segmentY * mid;
-        if (hostileInsideLungeAt(sweep, midX, midY)) high = mid;
+        if (hostileInsideLungeAt(sweep, midX, midY, mid)) high = mid;
         else low = mid;
       }
       player.x = start.x + segmentX * high;
       player.y = start.y + segmentY * high;
+      if (Number.isFinite(current.flightY) && Number.isFinite(start.flightY)) player.lungeFlightWorldY = start.flightY + flightDelta * high;
       noteHostileLungeStop(player, sweep.contactTarget); // Last successful bisection sample is the final contact.
       stopLungeAtCurrentPosition(liveDeps, player);
       sweep.work.stopped = true;
