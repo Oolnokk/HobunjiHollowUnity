@@ -63,21 +63,22 @@ const files = [
   'js/combat/attack-pose-templates.js?v=20261210quickAimAudit1',
   'js/combat/melee-pose-spacing.js?v=20261028a',
   'js/combat/resource-system.js?v=20261211quickConditionAudit2',
-  'js/perk-system.js?v=20261213classCombo1', // Preview builds must use the same combat class allocation as the game.
+  'js/perk-system.js?v=20261213classFlurry1', // Preview builds must use the same combat class allocation as the game.
   'js/trinket-system.js?v=20261211trinketMathAudit2', // Enemy Workshop spawns use the same equipment definitions and additive stat provider as gameplay.
   'js/combat/weapon-shape-stats.js?v=20261202hd045e53',
   'js/combat/combo-maneuvers.js?v=20261213classCombo1',
   'js/combat/combat-combo.js?v=20261213comboSecondAudit1',
   'js/combat/combat-progression.js?v=20261213classCombo1',
-  'js/combat/npc-combat-profiles.js?v=20261213classCombo1',
+  'js/combat/npc-combat-profiles.js?v=20261213classFlurry1',
   'js/combat/combat-quickattacks.js?v=20261213comboCycle1',
   'js/combat/combat-charged-breaker.js?v=20261211attackTiming1',
+  'js/combat/combat-flurry.js?v=20261211attackTimingAudit3',
   'js/combat/combat-counter-shield.js?v=20261211attackTimingAudit3',
   'js/combat/ranged-weapons.js?v=20261212targetDebuffsAudit3',
   'js/alchemy-system.js?v=20261207quickAudit6',
-  'js/combat/enemy-loadout-rules.js?v=20261213materialColors2',
+  'js/combat/enemy-loadout-rules.js?v=20261213classFlurry1',
   'js/creature-presentation-disposal.js?v=20261203step2Disposal1',
-  'js/combat/combat-bandit.js?v=20261213classCombo3',
+  'js/combat/combat-bandit.js?v=20261213classFlurry1',
   'js/weapon-tool-stances.js?v=20261213he8e7292',
   'js/combat/enemy-weapon-stances.js?v=20261213h1bec7cc',
   'js/combat/combat-minion.js?v=20261205h6894f77',
@@ -425,6 +426,7 @@ export class EnemyPreview {
       d.attackValues.chargedBreaker,
     );
     window.Combat.applyCounterShieldConfig?.(d.attackValues.counterShield);
+    window.Combat.applyFlurryConfig?.(d.attackValues.flurry);
     window.RangedWeapons.applyConfig?.(d.attackValues.rangedWeapons);
     window.HobunjiRangedWeaponArchetypes?.patchGeneratedDefinitions();
     window.BanditCombat.applyBanditConfig(d.attackValues.bandit);
@@ -807,18 +809,13 @@ export class EnemyPreview {
     if (!actor) return [];
     if (actor.maskboundTroop === 'headtaker') return [{ id: 'skyfallHeadGrip', label: 'Skyfall Head Grip · leap / two tugs / final pull / throw' }];
     const list = Object.entries(actor.def.banditAbilityLoadout || {})
-      .filter(([, v]) => v)
+      .filter(([slot,v])=>slot!=='comboManeuvers'&&typeof v==='string'&&v)
       .flatMap(([slot, id]) => {
         const steps = window.Combat.comboData?.[id];
         return steps?.length
           ? steps.map((step, i) => ({
               id: id + ':' + i,
-              label:
-                slot +
-                ' · ' +
-                id +
-                ' · ' +
-                (step.name || 'step ' + (i + 1)),
+              label: slot+' · '+(window.ComboManeuvers?.get(actor.def.banditAbilityLoadout.comboManeuvers?.[i])?.label||step.name||'step '+(i+1)),
             }))
           : [{ id, label: slot + ' · ' + id }];
       });
@@ -1007,9 +1004,12 @@ export class EnemyPreview {
       steps = [castStep];
       anim = 'thrust';
     }
+    let customPreviewPose=null;
     if (steps?.length) {
-      const step = steps[stepIndex % steps.length];
-      pose =
+      const standard=steps[stepIndex%steps.length],maneuver=window.ComboManeuvers?.get(c.def.banditAbilityLoadout?.comboManeuvers?.[stepIndex]);
+      const step=maneuver&&!maneuver.isDefault&&id===c.def.banditAbilityLoadout?.tap1?window.ComboManeuvers.impactStep(standard,maneuver,0):standard;
+      if(step!==standard)customPreviewPose=window.ComboManeuvers.poseFor(maneuver.id,step.anim);
+      pose = customPreviewPose ||
         window.Combat.comboStepPose?.(
           id === 'primary' || id === 'summon' || id === 'blizzard' || id === 'plasmCharge' ? 'pokeCombo' : id === 'melee' ? 'swingCombo' : id,
           step,
@@ -1040,6 +1040,9 @@ export class EnemyPreview {
       windup = cb.holdSecondsForPoseCharge?.(0.85) || 1;
       strike = cb.STRIKE_S / shapeSpeed;
       windup /= shapeSpeed;
+    }
+    if(id==='acceleratingFlurry'){
+      const f=window.Combat.flurryData;pose=window.Combat.poses.SWEEP_POSE;anim='sweep';windup=f.WINDUP_S/shapeSpeed;strike=f.STRIKE_S/shapeSpeed;
     }
     if (id === 'counterShield') {
       pose = window.HeldActionAnimations.counterShield.poses;

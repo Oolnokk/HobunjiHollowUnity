@@ -7,14 +7,14 @@ function run(read,assert) {
   const step={damageMul:1,knockbackMul:1,rangeMul:1,halfConeDeg:30,lungeMul:1,windupS:.2,strikeS:.1,holdS:.1,returnS:.1,anim:'sweep',dirSign:1};
   window.Combat={comboData:{swingCombo:[step,step,{...step,heavy:true}],RANGE_SCALE:1,LUNGE_SCALE:1,NPC_COST_MUL:.5},deps:{player},
     beginStagedAction(opts){const action={...opts,phase:'windup',cancel(){this.cancelled=true;this.phase='done';this.onCancel?.(this);}};pending.push(action);return action;},
-    isStaggered:()=>false,meleeHit:()=>connected,meleeAimSolution:()=>({pitch:0})};
+    isStaggered:()=>false,meleeHit:()=>connected,meleeAimSolution:()=>({pitch:0}),abilities:{register(){}}};
   window.ResourceSystem={spendStamina(actor,amount){payments.push(amount);},afflictionBonusesForTag:()=>({bleedingHealth:2}),
     createAttackOutcome:actor=>({actor,contact:false}),finishAttackOutcome(outcome,cancel){outcomes.push({contact:outcome.contact,cancel});}};
   window.AudioSystem={playWeaponHitSfx(){}};
-  for(const path of ['combo-maneuvers.js','combat-bandit.js'])new Function('window','performance',read('docs/js/combat/'+path))(window,{now:()=>1000});
+  for(const path of ['combo-maneuvers.js','combat-flurry.js','combat-bandit.js'])new Function('window','performance',read('docs/js/combat/'+path))(window,{now:()=>1000});
   const B=window.BanditCombat,loadout={tap1:'swingCombo',comboManeuvers:['comboRapidOpener','comboWhirl','comboFinalBarrage']};
   const def={banditAbilityLoadout:loadout,weaponKey:'hatchet',attackDamage:20,attackRangePx:100,attackStaminaCost:10,attackCooldownS:1,attackTag:'sharp',weaponShapeStats:{power:1,speed:1,range:1}};
-  const c={def,health:100,x:0,y:0,areaId:'test',state:'chase',_banditComboIndex:0};
+  const c={def,health:100,stamina:100,banditRank:'lieutenant',x:0,y:0,areaId:'test',state:'chase',_banditComboIndex:0};
   B.init({player,TILE:64,HOSTILE_BITE_KNOCKBACK_PX_S:100,TOOL_ITEM_DEFS:{hatchet:{animStyle:'sweep'}},JUMP_BACK_DUR_S:.4,clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),damagePlayer(d,x,y,k,o){if(rejected)return false;hits.push({d,k,o});if(c._banditAction?.data?.attackOutcome)c._banditAction.data.attackOutcome.contact=true;return true;}});
   function tick(){const stage=pending.shift();assert.ok(stage);stage.onStrike(stage);if(!stage.cancelled){stage.phase='done';stage.onComplete(stage);}return stage;}
   assert.equal(B.fireComboStep(c,def,loadout,victim),true);
@@ -31,6 +31,16 @@ function run(read,assert) {
   assert.equal(c._banditComboIndex,0);
   B.fireComboStep(c,def,loadout,victim);tick();c.prone=true;tick();assert.equal(pending.length,0);assert.equal(c._banditComboIndex,0);
   c.prone=false;rejected=true;B.fireComboStep(c,def,loadout,victim);tick();tick();assert.equal(c._banditComboIndex,0);
+  rejected=false;const before=hits.length,paidBefore=payments.length;
+  assert.equal(B.fireFlurry(c,def,victim),true);assert.equal(payments.length,paidBefore,'no payment for preparation');
+  tick();tick();tick();tick();
+  assert.equal(payments.length-paidBefore,3);assert.equal(hits.length-before,3);
+  const f=window.Combat.flurryData;
+  assert.deepEqual(payments.slice(-3),[f.COST_BASE,f.COST_BASE+f.COST_PER_STRIKE,f.COST_BASE+2*f.COST_PER_STRIKE]);
+  assert(hits.slice(-3).every(x=>x.o.heavy&&x.o.enchantmentSlot==='hold1'));
+  assert(hits.at(-1).d>hits.at(-2).d&&hits.at(-2).d>hits.at(-3).d);
+  assert.equal(c._banditAction,null);assert.ok(c._banditHold1CdT>0);
+  c.stamina=0;assert.equal(B.fireFlurry(c,def,victim),false);
 }
 run(path=>fs.readFileSync(path,'utf8'),assert);
 console.log('NPC class combo execution: payment, sequence, finisher, split effects, cancellation and rejection OK');

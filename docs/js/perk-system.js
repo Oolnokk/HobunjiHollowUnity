@@ -280,7 +280,7 @@
       priority: ['empowerOffensiveDebuffs', 'empowerDamageEffects', 'empowerHeavyAttacks', 'empowerQuickAttacks', 'increaseFootingDamage', 'increaseAoe', 'increaseFootingResistance', 'empowerRawDamage', 'increaseHealth', 'increaseStamina'],
     },
     assassin: {
-      quick: ["backstabFlick","backstabFlick","backstabFlick","mercySpike","opportunistJab"], chargeChance: 0.15, counterChance: 0.45,
+      quick: ["backstabFlick","backstabFlick","backstabFlick","mercySpike","opportunistJab"], chargeChance: 0.15, counterChance: 0.25, flurryShare: 0.85, flurryChance: 0.65,
       comboPools: [["comboRapidOpener","comboRapidOpener","comboAdvancingStrike"],["comboTripleStrike","comboDoubleStrike","comboDrivingStrike"],["comboFinalBarrage","comboFinalBarrage","comboStandardFinisher"]], wool: 'light', clothingCoverage: 0.25,
       masteryStats: ["lungeMul","staminaCostMul","rangeMul"], masteryAfflictions: ["bleedingHealth","poisonedHealth","infectedStamina","windedStamina","shatteredStamina"],
       priority: ['empowerDamageEffects', 'empowerOffensiveDebuffs', 'empowerQuickAttacks', 'increaseLungeDistance', 'reduceStaminaUse', 'increaseFootingDamage', 'empowerRawDamage', 'increaseStamina', 'increaseHealth'],
@@ -292,7 +292,7 @@
       priority: ['empowerOffensiveDebuffs', 'empowerDamageEffects', 'empowerDefensiveAttacks', 'empowerHeavyAttacks', 'increaseFootingResistance', 'reduceStaminaUse', 'increaseFootingDamage', 'increaseHealth', 'increaseStamina', 'empowerRawDamage'],
     },
     duelist: {
-      quick: ["mercySpike","opportunistJab","crossStrike","reelingStrike","backstabFlick","retaliator"], chargeChance: 0.35, counterChance: 0.65,
+      quick: ["mercySpike","opportunistJab","crossStrike","reelingStrike","backstabFlick","retaliator"], chargeChance: 0.35, counterChance: 0.50, flurryShare: 0.45, flurryChance: 0.42,
       comboPools: [["comboStandardOpener","comboRapidOpener","comboAdvancingStrike"],["comboDoubleStrike","comboStandardFollowUp","comboDrivingStrike"],["comboCrushingStrike","comboFinalBarrage","comboStandardFinisher"]], wool: 'light', clothingCoverage: 0.55,
       masteryStats: ["rangeMul","staminaCostMul","damageMul"], masteryAfflictions: ["bleedingHealth","woundedStamina","windedStamina","bruisedHealth"],
       priority: ['empowerDamageEffects', 'empowerOffensiveDebuffs', 'empowerQuickAttacks', 'empowerDefensiveAttacks', 'reduceStaminaUse', 'increaseLungeDistance', 'increaseFootingResistance', 'increaseStamina', 'empowerRawDamage', 'increaseHealth'],
@@ -350,7 +350,9 @@
 
   function enemyHeldAttack(combatClass, random = Math.random) {
     const template = ENEMY_COMBAT_CLASSES[combatClass] || ENEMY_COMBAT_CLASSES.duelist; // A single unlocked held slot is filled by the class's weighted choice.
-    return random() < template.counterChance ? 'counterShield' : 'chargedBreaker';
+    const roll=random(); // Single spawn-time roll; the offensive remainder is split by the class.
+    if (roll < template.counterChance) return 'counterShield';
+    return roll < template.counterChance+(1-template.counterChance)*(template.flurryShare||0) ? 'acceleratingFlurry' : 'chargedBreaker';
   }
 
   function buildEnemyCombatProfile(combatClass, level, loadout = {}, attackTag = '', rangedWeaponKey = null) {
@@ -371,7 +373,7 @@
       if (perk.id === 'increaseLootQuality') return false;
       if (perk.id === 'empowerQuickAttacks') return Object.values(ENEMY_COMBAT_CLASSES).some(template => template.quick.includes(loadout.tap2)) || !!window.Combat?.quickAttackData?.TECHNIQUES?.[loadout.tap2];
       if (perk.id === 'empowerDefensiveAttacks') return loadout.hold2 === 'counterShield';
-      if (perk.id === 'empowerHeavyAttacks') return loadout.hold1 === 'chargedBreaker' || hasHeavyCombo;
+      if (perk.id === 'empowerHeavyAttacks') return ['chargedBreaker','acceleratingFlurry'].includes(loadout.hold1) || hasHeavyCombo;
       const family = {empowerDamageEffects:'damage', empowerControlEffects:'control', empowerOffensiveDebuffs:'offensiveDebuff', empowerDefensiveDebuffs:'defensiveDebuff'}[perk.id];
       return !family || attackFamilies.has(family);
     };
@@ -397,6 +399,7 @@
         lunge: 1 + getRank('increaseLungeDistance') * 0.12,
         aoe: 1 + getRank('increaseAoe') * 0.10,
         chargeChance: template.chargeChance,
+        flurryChance: template.flurryChance ?? template.chargeChance,
         comboDamage: combatDamageMultiplier({}, getRank),
         quickDamage: combatDamageMultiplier({category:'quickAttack'}, getRank),
         heavyDamage: combatDamageMultiplier({heavy:true}, getRank),

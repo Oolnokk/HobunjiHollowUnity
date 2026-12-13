@@ -38,6 +38,7 @@ check(P.enemyCombatLevel('grunt',7)>P.enemyCombatLevel('grunt',0),'Danger increa
 check(P.enemyCombatLevel('captain',3)>P.enemyCombatLevel('grunt',3),'Rank increases level');
 check(P.enemyQuickAttack('assassin',()=>0)==='backstabFlick','Assassin pool');
 check(P.enemyHeldAttack('guardian',()=>0.5)==='counterShield','Guardian counter pool');
+check(P.enemyHeldAttack('assassin',()=>0.5)==='acceleratingFlurry','Assassin rapid heavy pool');
 check(P.enemyHeldAttack('bruiser',()=>0.5)==='chargedBreaker','Bruiser charge pool');
 B.init({rnd:()=>0.45});
 function baseDef(){return {maxHealth:70,maxStamina:46,attackDamage:17,attackStaminaCost:10,attackTag:'sharp',banditAbilityLoadout:{tap1:'swingCombo',tap2:'mercySpike',hold1:'chargedBreaker',hold2:null}};}

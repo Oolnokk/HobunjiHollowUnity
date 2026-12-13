@@ -1201,12 +1201,15 @@
     // Keep the rank's held-ability count, but a one-hold fighter can specialize
     // in a counter rather than a charge. Fixed Workshop and caller slots win.
     const fixedSlots = opts.defOverride?.banditAbilityLoadout || {}; // Caller-authored abilities must never be overwritten.
-    if (loadout.hold1 === 'chargedBreaker' && !loadout.hold2
-        && !authoredRule?.attacks?.hold1 && !authoredRule?.attacks?.hold2
-        && !Object.hasOwn(fixedSlots, 'hold1') && !Object.hasOwn(fixedSlots, 'hold2')
-        && perks.enemyHeldAttack(combatClass, random) === 'counterShield') {
-      loadout.hold1 = null;
-      loadout.hold2 = 'counterShield';
+    if (loadout.hold1 === 'chargedBreaker'
+        && !authoredRule?.attacks?.hold1 && !Object.hasOwn(fixedSlots,'hold1')) {
+      if (!loadout.hold2 && !authoredRule?.attacks?.hold2 && !Object.hasOwn(fixedSlots,'hold2')) {
+        const held=perks.enemyHeldAttack(combatClass,random);
+        if(held==='counterShield'){loadout.hold1=null;loadout.hold2=held;}
+        else if(held==='acceleratingFlurry'&&supportsClassManeuvers(rank,opts))loadout.hold1=held;
+      } else if(supportsClassManeuvers(rank,opts) && random() < (perks.ENEMY_COMBAT_CLASSES[combatClass]?.flurryShare||0)) {
+        loadout.hold1='acceleratingFlurry'; // Two held slots retain their defensive action.
+      }
     }
     if (supportsClassManeuvers(rank,opts) && !authoredRule?.attacks?.tap1 && !Object.hasOwn(fixedSlots,'tap1') && !Object.hasOwn(fixedSlots,'comboManeuvers')) {
       const choices=perks.enemyComboManeuvers?.(combatClass,random);
@@ -1862,6 +1865,80 @@
     return true;
   }
 
+  // Finite NPC adaptation of the actual held Flurry, not a second per-frame combat AI.
+  function banditFlurryCost(def,index=0) {
+    const f=window.Combat?.flurryData;
+    if(!f)return Infinity;
+    return (f.COST_BASE+index*f.COST_PER_STRIKE)/Math.max(.01,def.weaponShapeStats?.efficiency||1)
+      *(def.combatPerkModifiers?.staminaCost??1)*namedMasteryScale(def,'acceleratingFlurry','staminaCostMul');
+  }
+  function fireBanditFlurry(c,def,target) {
+    const f=window.Combat?.flurryData;
+    if(!f||c.stamina<banditFlurryCost(def))return false;
+    const area=c.areaId,weapon=def.weaponKey,loadout=def.banditAbilityLoadout,shape=def.weaponShapeStats||{power:1,speed:1,range:1};
+    const base=banditAttackBaseline(def),limit=c.banditRank==='grunt'?2:3; // Prevent indefinite held-AI pressure, and preserve an opening after the burst.
+    let hits=0,ended=false,index=0,lungeGrowth=1;
+    function valid(){return c.health>0&&!c.prone&&!c._downed&&!window.Combat?.isStaggered?.(c)&&c.def===def&&def.weaponKey===weapon&&def.banditAbilityLoadout===loadout&&c.areaId===area&&target.health>0&&!target._downed&&!target._inCutscene&&!target.tzatzulCapturedBy&&(!target.areaId||!area||target.areaId===area)&&(!c._chunkCombatTarget||c._chunkCombatTarget===target);}
+    function finish(cancelled=false){
+      if(ended)return;ended=true;
+      finishBanditAction(c);releaseBanditAttackTurn(c,target);
+      if(cancelled)cancelBanditLunge(c);
+      c._banditComboIndex=0;c._banditComboLandCount=0;c._banditHold1CdT=BANDIT_HOLD1_COOLDOWN_S/(shape.speed||1);
+      c.attackCooldownT=def.attackCooldownS;c.retreatT=banditRetreatDurationS(index?Math.min(1,hits/index):0);
+    }
+    function strike(){
+      if(!valid()){finish(true);return;}
+      const cost=banditFlurryCost(def,index);
+      if(index>=limit||c.stamina<cost){finish();return;}
+      const tempo=window.ResourceSystem?.attackTempoMultiplier?.(c,'offensiveHeldFlurry')??1;
+      window.ResourceSystem?.spendStamina(c,cost,'Accelerating Flurry',{actionKind:'combatNpcMelee',abilityId:'npcMelee',tempoActionKind:'offensiveHeldFlurry'});
+      const speed=Math.max(.01,(shape.speed||1)*tempo),windup=f.WINDUP_S/speed,strikeS=f.STRIKE_S/speed;
+      const delay=Math.max(f.NEXT_STRIKE_MIN_S,f.NEXT_STRIKE_BASE_S-(index+1)*f.NEXT_STRIKE_DECAY_PER_STRIKE)/speed;
+      const duration=Math.min(windup+strikeS,delay),windupS=Math.min(duration,windup);
+      const rangePx=base.rangePx*namedMasteryScale(def,'acceleratingFlurry','rangeMul');
+      const halfConeRad=Math.min(Math.PI,(f.HALF_CONE_DEG_BASE+Math.min(f.HALF_CONE_DEG_MAX_GROWTH,index*f.HALF_CONE_DEG_GROWTH_PER_STRIKE))*Math.PI/180*(shape.range||1)*(def.combatPerkModifiers?.aoe??1));
+      const damage=base.damage*(f.DAMAGE_MUL_BASE+index*f.DAMAGE_MUL_PER_STRIKE)*namedMasteryScale(def,'acceleratingFlurry','damageMul');
+      const knockbackPxS=base.knockbackPxS*(f.KNOCKBACK_MUL_BASE+index*f.KNOCKBACK_MUL_PER_STRIKE)*(shape.power||1)*namedMasteryScale(def,'acceleratingFlurry','knockbackMul');
+      const dirSign=index%2?-1:1;
+      c.facing=Math.atan2(target.y-c.y,target.x-c.x);
+      c._banditAimPitch=window.Combat?.meleeAimSolution?.(c,target,c.facing,0)?.pitch||0;
+      c.telegraphState='windup';c._banditToolTail=null;
+      c._banditSwingAnim='sweep';c._banditSwingPose=window.AttackPoseTemplates?.poseFor?.('hatchet_swing')||window.Combat?.poses?.SWEEP_POSE||null;
+      c._banditSwingDirSign=dirSign;c._banditSwingPower=1;c._banditSwingPoseScale=1;c._banditSwingWindupCurve=null;
+      c._banditSwingHoldS=0;c._banditSwingReturnS=0; // Cadence owns recovery, not the decorative hold.
+      if(c._banditLunging)cancelBanditLunge(c);
+      const lungePx=deps.TILE*f.LUNGE_TILE_MUL*lungeGrowth*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul');
+      beginBanditLunge(c,lungePx,duration,{rangePx,halfConeRad},target);
+      if(c._banditLunging)lungeGrowth*=f.LUNGE_DISTANCE_GROWTH;
+      index++;
+      const action=beginBanditMeleeStage(c,{
+        windupS,strikeS:Math.max(0,duration-windupS),recoverS:Math.max(0,delay-duration),
+        data:{isBandit:true,attacker:c,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry',retainAttackTurn:true,flurryHitIndex:index},
+        onStrike:()=>{
+          if(!valid()){c._banditAction?.cancel?.();finish(true);return;}
+          c.telegraphState='strike';
+          const angle=c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180;
+          spawnBanditTrailArc(c,rangePx,halfConeRad,angle);
+          if(window.Combat?.meleeHit?.(c,target,{rangePx,halfConeRad,yaw:angle,pitch:c._banditAimPitch||0})){
+            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag:def.attackTag,heavy:true,enchantmentSlot: 'hold1',afflictionBonuses:namedMasteryAfflictions(def,'acceleratingFlurry'),isFlurry:true});
+            if(accepted!==false){hits++;window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,undefined,index<=2?'small':'medium',false,target);}
+          }
+        },
+        onComplete:()=>strike(),onCancel:()=>finish(true),
+      },target);
+      if(!action||action.cancelled){finish(true);return;}
+      c._banditAction=action;
+    }
+    // A readable preparation delay comes before the first paid physical hit.
+    c.telegraphState='windup';c._banditToolTail=null;
+    const natural=banditNaturalSwing(def);c._banditSwingAnim=natural.anim;c._banditSwingPose=natural.pose;
+    const prep=window.Combat.beginStagedAction({windupS:Math.max(.01,f.FIRST_STRIKE_DELAY_S/(shape.speed||1)),strikeS:0,recoverS:0,
+      data:{isBandit:true,attacker:c,silentSfx:true,retainAttackTurn:true,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry'},
+      onStrike:()=>{},onComplete:()=>strike(),onCancel:()=>finish(true)});
+    if(!prep||prep.cancelled){finish(true);return false;}
+    c._banditAction=prep;return true;
+  }
+
   function fireBanditChargedBreaker(c, def, targetPlayer, prepared = null) {
     const cb = window.Combat?.chargedBreakerData;
     if (!cb) return false;
@@ -2080,6 +2157,10 @@
     // Charged Breaker (hold1) only ever fires as a fresh opener
     // (comboIndex 0) -- only worth constraining the gate for it when
     // that's actually possible this cycle.
+    if ((c._banditComboIndex||0)===0&&loadout.hold1==='acceleratingFlurry') {
+      const f=window.Combat?.flurryData;
+      if(f)reach=Math.min(reach,banditAbilitySafeReachPx(base.rangePx*namedMasteryScale(def,'acceleratingFlurry','rangeMul'),deps.TILE*f.LUNGE_TILE_MUL*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul'),f.WINDUP_S,f.STRIKE_S));
+    }
     if ((c._banditComboIndex || 0) === 0 && loadout.hold1 === 'chargedBreaker') {
       const cb = window.Combat?.chargedBreakerData;
       if (cb) {
@@ -2980,6 +3061,10 @@
     if (openingFresh && canStartSpecial && loadout.hold1 === 'chargedBreaker' && (c._banditHold1CdT || 0) <= 0 && deps.rnd() < (def.combatPerkModifiers?.chargeChance ?? BANDIT_HOLD1_CHANCE)) {
       fired = fireBanditChargedBreaker(c, def, targetPlayer);
       if (fired) attackChoice = 'charged-breaker';
+    }
+    if(openingFresh&&!fired&&loadout.hold1==='acceleratingFlurry'&&(c._banditHold1CdT||0)<=0&&c.stamina>=banditFlurryCost(def)&&deps.rnd()<(def.combatPerkModifiers?.flurryChance??BANDIT_HOLD1_CHANCE)){
+      fired=fireBanditFlurry(c,def,targetPlayer);
+      if(fired)attackChoice='acceleratingFlurry';
     }
     if (!fired && canStartSpecial) {
       const cond = banditQuickAttackConditions(c, targetPlayer, window.Combat?.quickAttackData?.TECHNIQUES?.[loadout.tap2]?.condKey || null);
@@ -3901,6 +3986,7 @@
     finishAction: finishBanditAction, // Ends a staged action; a completed melee swing hands its hold/return to c._banditToolTail.
     engagementReachPx: banditEngagementReachPx,
     fireComboStep: fireBanditComboStep, // Actual production executor for deterministic attack tests.
+    fireFlurry: fireBanditFlurry,
     applyEnemyCombatBuild, // Shared spawn and regression-test entry point.
     refreshEnemyCombatBuild, // Reconcile actual equipment after the existing cultural/modular wrappers.
     RANK_LABEL: BANDIT_RANK_LABEL,
