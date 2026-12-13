@@ -115,6 +115,42 @@ millis += 900;
 combat.update(0);
 assert.equal(runtime.window.__melee3DDebug.retainedColliderCount, 0, 'normal update prunes stale actor references without reading the overlay');
 
+// Full-circle melee uses a solid flattened spheroid, not a pitched disk.
+const cookieOpts = { yaw: 1.2, pitch: 1.1, rangePx: 128, halfConeRad: Math.PI };
+const cookie = combat.meleeColliderVolume(attacker, cookieOpts);
+assert.equal(cookie.shape, 'oblate-spheroid');
+assert.equal(cookie.horizontalRangeWorld, 2);
+assert.equal(cookie.halfHeightWorld, 1);
+assert.equal(cookie.verticalRiseWorld, 0);
+const cookieHits = [
+  [makeBox(-1.6, -1.5, .45, .55, -.05, .05), true], // Behind.
+  [makeBox(-.05, .05, 1.35, 1.4, -.05, .05), true], // Above.
+  [makeBox(-.05, .05, -.4, -.35, -.05, .05), true], // Below.
+  [makeBox(-.05, .05, 1.6, 1.7, -.05, .05), false], // Above top.
+  [makeBox(1.8, 1.9, 1.3, 1.4, -.05, .05), false], // Rounded corner.
+  [makeBox(2, 2.1, .5, .5, 0, 0), true], // Tangent.
+  [makeBox(2.001, 2.1, .5, .5, 0, 0), false],
+];
+for (const [box, expected] of cookieHits) {
+  assert.equal(combat.oblateIntersectsBox(cookie, box), expected);
+  assert.equal(combat.meleeHit(attacker, target, {...cookieOpts,targetBox:box}), expected);
+  assert.equal(combat.meleeHit(attacker, target, {...cookieOpts,yaw:0,pitch:-1,targetBox:box,debug:false}), expected);
+  assert.equal(combat.createMeleeStrikeProbe(attacker,{...cookieOpts,targetBox:box})(target),expected);
+}
+assert.equal(combat.meleeHit(attacker,target,{...cookieOpts,targetBox:cookieHits[0][0],acceptPoint:()=>false}),false,'cover still rejects cookie contact');
+for (const [a,b] of combat.meleeColliderWireframe(cookie)) for (const p of [a,b])
+  assert(Math.abs(((p.x-cookie.origin.x)/2)**2+((p.z-cookie.origin.z)/2)**2+((p.y-cookie.origin.y)/1)**2-1)<1e-9,'debug wireframe is on the cookie surface');
+attacker.lungeFlightWorldY=3;
+combat.deps.getActorWorldY=()=>0;
+const airborneCookie=combat.meleeColliderVolume(attacker,cookieOpts);
+assert.equal(airborneCookie.origin.y,3.5,'flight height is authoritative even before mesh synchronization');
+assert.equal(combat.meleeHit(attacker,target,{...cookieOpts,targetBox:makeBox(-.05,.05,4.3,4.4,-.05,.05)}),true);
+assert.equal(combat.meleeHit(attacker,target,{...cookieOpts,targetBox:cookieHits[0][0]}),false);
+delete attacker.lungeFlightWorldY;
+delete combat.deps.getActorWorldY;
+const coneAgain=combat.meleeColliderVolume(attacker,attack);
+assert.equal(coneAgain.shape,'pie-prism','non-circular attacks retain their original geometry');
+
 // Exercise the actual spatial helper with a wide scene: the second lookup within
 // the same frame should touch the handful of local actors, not every hostile.
 const spaceStart = banditSource.indexOf('  const banditSpacingBuckets = new Map();');
