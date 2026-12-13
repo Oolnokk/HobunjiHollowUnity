@@ -92,3 +92,62 @@ for (const entry of Trees.ASSETS) {
 }
 assert.deepStrictEqual(Trees.trunkBaseFor(Trees.entryFor('shadewood',0),{}),[-1.6041261,1.0251553,.7912789]);
 assert.deepStrictEqual(Trees.trunkBaseFor(Trees.entryFor('shadewood',2),{}),[.5206275,-.1524325,-1.8178425]);
+
+
+// Inspect the actual GLB JSON headers: a filename alone does not prove that
+// the asset includes the branch. No Three renderer or binary geometry load
+// is necessary for this contract test.
+const fs = require('fs');
+const path = require('path');
+function glbTemplate(filename) {
+  const bytes = fs.readFileSync(path.join(__dirname, '../docs', Trees.BASE_PATH, filename));
+  assert.equal(bytes.toString('ascii', 0, 4), 'glTF');
+  const json = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  const scene = json.scenes[json.scene || 0];
+  const node = json.nodes[scene.nodes[0]];
+  const template = {
+    userData: node.extras || {},
+    traverse(fn) {
+      function walk(i) {
+        const n = json.nodes[i];
+        fn({ isMesh: n.mesh !== undefined, name: n.name, userData: n.extras || {} });
+        for (const child of n.children || []) walk(child);
+      }
+      walk(scene.nodes[0]);
+    },
+  };
+  return template;
+}
+
+for (const entry of Trees.entriesFor('shadewood')) {
+  const near = glbTemplate(entry.branchedFilename);
+  const far = glbTemplate(entry.branchedLodFilename);
+  const chosen = Trees.selectClimbBranchTemplates(entry, near, far);
+  assert.ok(chosen.local, 'shipped branched family must have a validated visual');
+  const source = chosen.near || chosen.far;
+  const raw = source.userData.climbBranchLocal;
+  assert.ok(raw, 'selected visible branch must provide authored endpoints');
+  const anchor = Trees.trunkBaseFor(entry, source);
+  for (const end of ['a', 'b']) {
+    for (const [i, axis] of ['x', 'y', 'z'].entries()) {
+      assert.equal(chosen.local[end][axis], raw[end][axis] - anchor[i]);
+    }
+  }
+  assert.equal(chosen.local.radius, raw.radius);
+  assert.ok(!chosen.far || chosen.far === far);
+  const missing = { userData: { climbBranchLocal: raw }, traverse() {} };
+  assert.equal(Trees.selectClimbBranchTemplates(entry, missing, null).local, null,
+    'root extras without a visible branch mesh must not register a ghost perch');
+  assert.strictEqual(Trees.selectClimbBranchTemplates(entry, missing, far).far, far,
+    'valid far asset must remain visible even at close range');
+  const make = (local, visible = true) => ({
+    userData: { trunkBaseLocal: [0, 0, 0] },
+    traverse(fn) { fn({ isMesh: true, visible, name: 'climbBranch', userData: { climbBranchLocal: local } }); },
+  });
+  const good = make(raw), matching = make(raw), shifted = make({ ...raw, b: { ...raw.b, x: raw.b.x + 1 } });
+  assert.strictEqual(Trees.selectClimbBranchTemplates(entry, good, matching).far, matching);
+  assert.equal(Trees.selectClimbBranchTemplates(entry, good, shifted).far, null,
+    'changing LOD must never change the walkable segment');
+  assert.equal(Trees.selectClimbBranchTemplates(entry, make(raw, false), null).local, null);
+}
+console.log('PASS baked climb-branch visual and LOD parity');
