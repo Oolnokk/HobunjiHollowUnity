@@ -639,7 +639,7 @@
         if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
           const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
           const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose);
+          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey);
         }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
