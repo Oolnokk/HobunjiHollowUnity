@@ -123,8 +123,14 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
     const panel=meshOf('v50 ruin wall panel',quad(.89,1.64));panel.userData.interiorRuinRole='wall';
     story.add(panel);masonry.add(story);
     assert.equal(R.resolve(panel,masonry).nameExcluded,false,'a story group name is not a floor');
+    const tracked=[];window.HobunjiLiveLoadingStatus={track:(promise,label)=>{tracked.push({promise,label});return promise;}};
     S.decorateRuin(masonry,7);
+    delete window.HobunjiLiveLoadingStatus;
     assert.equal(engravings(panel).length,1,'V50 wall panels inside a story group are engraved');
+    assert.equal(tracked.length,1,'the ruin entry loader is told about the carving work');
+    assert.equal(tracked[0].label,'ruin engravings');
+    await tracked[0].promise;
+    assert.notEqual(engravings(panel)[0].userData.furniturePattern.status,'loading','the tracked promise settles only once the atlas is finished (ready or failed)');
     const realFloor=group('ruin-v50-masonry-floor-2');const floorPanel=meshOf('v50 ruin wall panel',quad(.89,1.64));realFloor.add(floorPanel);masonry.add(realFloor);
     assert.equal(R.resolve(floorPanel,masonry).nameExcluded,true,'an unflagged "floor" ancestor still excludes');
   }

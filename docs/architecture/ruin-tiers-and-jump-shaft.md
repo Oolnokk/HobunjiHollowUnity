@@ -133,6 +133,24 @@ generated dungeons with a magenta scene background (see "Inspecting a ruin" belo
 
 Test: `scripts/test-ruin-shaft-visual-holes.js`.
 
+## Entry loader and wall engravings
+
+`DevRandomRuin.generate` raises the area loader (`LoadingScreenRuntime.show({reason:'npc-area-placement'})`) before it
+builds anything, so the world is paused (`worldPaused()` in game.js) and covered for the whole build. It also holds a
+`HobunjiLiveLoadingStatus` task ("ruin generation") until entry. `FurniturePatternSurfaces.decorateRuin` tracks each
+engraving overlay's `patternSettled` promise as "ruin engravings" (capped at 90 s), so the loader's settle gate lifts only
+once the walls are carved. Kanthic rooms rely on those glyphs to show where you are.
+
+**Multiplayer:** the pause is single-player only. With two or more players (`TimeConsensus.shouldGate()`),
+`worldPaused()` does not stop the shared world and the loader skips its arrival warm-up, so the world keeps simulating
+behind one player's ruin loader. In multiplayer that player stands in the area they are leaving while the ruin is
+built, and other players, enemies and hazards still act on them. Anything that assumes "the loader is up, so nothing
+can hurt the player" needs its own guard there, e.g. making the entering player untargetable while their loader
+covers. Engraving atlases are local to each client, so each player waits only for their own.
+
+Per-story containers (`ruin-v50-masonry-floor-N`, `ruin-layer-floor-N`) carry `userData.ruinStoryGroup`, so
+`RuinPatternSurfaceRules`' "floor" name exclusion does not strip the engravings from every wall panel inside them.
+
 ## Inspecting a ruin (developer mode)
 
 `js/dev-inspect-tools.js` (`window.DevInspectTools`; Settings → "Inspect: fly camera / enemies"): **F8** flies the

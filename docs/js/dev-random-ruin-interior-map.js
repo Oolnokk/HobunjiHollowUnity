@@ -374,6 +374,29 @@
   // Resolve only after the transition midpoint has actually applied the scene
   // switch. Reroll callers can then safely start another generation without a
   // stale midpoint callback acting on a later `ruin` instance.
+  // Ruin entry loader. The area-preparation reason makes LoadingScreenRuntime pause the world
+  // (game.js worldPaused), so neither the place being left nor the ruin simulates while the
+  // ruin is generated and its engravings are carved; the settle hide then waits for those atlases
+  // (FurniturePatternSurfaces.decorateRuin tracks them in HobunjiLiveLoadingStatus).
+  // Multiplayer: worldPaused() ignores loaders once TimeConsensus.shouldGate() (2+ players), so the shared world keeps
+  // running behind this screen; see docs/architecture/ruin-tiers-and-jump-shaft.md before relying on the pause.
+  function coverRuinEntry(){
+    const loader=window.LoadingScreenRuntime;
+    const finishTask=window.HobunjiLiveLoadingStatus?.begin?.('ruin generation')||null; // Any settle-gated hide (another caller's included) waits for the build.
+    if(!loader?.show)return {loader:null,generation:null,finishTask};
+    const holding=loader.coversWorld?.()&&loader.areaPreparationGeneration?.()&&/^(?:npc-area-placement|map-change|world-map-transition)$/.test(loader.getDebug?.().reason||''); // An area loader still in its show phase; one already lifting would expose the world mid-build.
+    if(!holding)
+      void Promise.resolve(loader.show({reason:'npc-area-placement'})).catch(error=>console.warn('[Random Test Ruin] entry loader',error)); // Area-preparation reason: worldPaused() holds while it covers.
+    return {loader,generation:loader.getDebug?.().generation??null,finishTask};
+  }
+  function releaseRuinEntry(entry,reason){
+    if(!entry||entry.released)return;
+    entry.released=true;
+    entry.finishTask?.(); // Engraving atlases were already tracked by decorateRuin, so the gate never sees a gap.
+    if(!entry.loader||entry.generation===null||entry.loader.getDebug?.().generation!==entry.generation)return; // Superseded by a newer loader.
+    void Promise.resolve(entry.loader.hide(reason)).catch(()=>{});
+  }
+
   function runSceneTransition(callback) {
     return new Promise((resolve, reject) => {
       let fired = false;
@@ -1238,6 +1261,7 @@
     const button=document.getElementById('devRandomTestRuinBtn'); if(button){button.disabled=true;button.textContent='Generating…';}
     const soloLaunch=document.getElementById('devRandomRuinSingleRoomBtn');if(soloLaunch)soloLaunch.disabled=true; // Prevent duplicate touch launches while the same generator is in flight.
     generationStartedMs=performance.now();generationMark('starting');
+    const entryLoader=coverRuinEntry(); // Opaque, world-paused loader from the first build step until the carved walls are ready.
     try {
       if (deps.getCurrentArea?.() !== MAP_ID) returnAnchor=opts.returnAnchor||{area:deps.getCurrentArea?.(),x:deps.player.x,y:deps.player.y};
       clearRuntime(false);
@@ -1401,6 +1425,7 @@
         generationMark('entering-ruin');
         await enterRuin(opts.canEnter); updateBadge();
         generationMark('entered');
+        releaseRuinEntry(entryLoader,'npc-area-ready'); // Settle gate: waits for arrival preparation and tracked engraving atlases.
         const retryCount=attempt;
         if(singleRoomTrial)deps.showToast?.(soloChoice.kind==='nativePushBlock'
           ?'Walk into a flat side to push the block. Interact pushes it one space. No loot.'
@@ -1414,13 +1439,14 @@
       throw new Error('No solvable ruin found in '+maxAttempts+' attempts'+(last?.failures?.length?': '+last.failures[0]:'')+'.');
     } catch(error) {
       generationMark('failed-'+String(error?.message||error).slice(0,80));
+      releaseRuinEntry(entryLoader,'ruin-generation-failed'); // Not a settle reason: no arrival happened, so lift without waiting for one.
       console.error('[Random Test Ruin interior]',error);
       if(singleRoomTrial&&deps.getCurrentArea?.()===MAP_ID)await leaveRuin();
       else clearRuntime(true);
       deps.showToast?.('Random Test Ruin failed: '+error.message,false);
       return false;
     }
-    finally { if(button){button.disabled=false;button.textContent='Generate';} if(soloLaunch)soloLaunch.disabled=false; }
+    finally { releaseRuinEntry(entryLoader,'ruin-generation-failed'); if(button){button.disabled=false;button.textContent='Generate';} if(soloLaunch)soloLaunch.disabled=false; } // Idempotent: never leaves the loader or its task open.
   }
 
   // Fixed story ruin: intentionally bypass V50 generation and all puzzle/boss composers.

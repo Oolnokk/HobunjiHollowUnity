@@ -75,3 +75,11 @@ change works — it documents the three.js CDN workaround and the debug hooks
 (`window.__hobunjiFurnitureDebug`, `window.DevSpawner`, `window.PerfProfiler`,
 `window.WildernessChunks`, `window.HobunjiCacheAudit`, etc.) needed to drive
 and inspect the game from Playwright without a real browser session.
+
+## Multiplayer is coming — don't assume a single local player
+
+Co-op is planned. `js/time-consensus.js` (`TimeConsensus.shouldGate()`, true with 2+ players) already switches off the
+local-only shortcuts: `worldPaused()` in game.js stops pausing for menus *and* for area loaders, and the loader's
+arrival warm-up is skipped. When a feature leans on "the world is paused" or "a loading screen covers everything"
+(ruin entry does: see docs/architecture/ruin-tiers-and-jump-shaft.md), say what happens with two players and guard it,
+rather than assuming nothing else can act on the player meanwhile.
