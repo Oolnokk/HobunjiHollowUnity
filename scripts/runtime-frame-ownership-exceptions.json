@@ -195,7 +195,7 @@
     "function": "queueDecorate",
     "reason": "A `decoratePending` guard makes this a single non-recursive RAF that defers re-decorating the loadout pane to the next paint.",
     "migrationStage": "not-planned",
-    "line": 384
+    "line": 477
   },
   {
     "file": "docs/js/compendium-ui.js",

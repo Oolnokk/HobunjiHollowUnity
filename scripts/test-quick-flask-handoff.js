@@ -8,17 +8,18 @@ const flask = fs.readFileSync(path.join(__dirname, '../docs/js/alchemy-flasks.js
 // Use the actual native equipment handoff and the entire production flask owner, with rendering adapters only mocked.
 const native = game.slice(game.indexOf('function quickHeldDrinkInterrupted('), game.indexOf('// Claim actions immediately;'));
 const windupStart = game.indexOf('startThrowWindup: itemKey => {');
-const windup = game.slice(windupStart, game.indexOf('        confirmThrowAnimation:', windupStart));
+const windup = game.slice(windupStart, game.indexOf('        refreshItemScroll:', windupStart)); // Include the production neutral-to-strike-to-recovery adapters.
 const run = new Function('assert', `
   const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
   let heldMode = 'tool', activeTool = 'ranged', activeItemIndex = 0, currentArea = 'farm';
   let _quickHeldDrink = null, _heldDrinkPhase = null, _heldThrowAimT = 0, _heldThrowAnimProgress = 0;
+  let equipmentSelectionEpoch=0, _heldItemPlane=null, _heldThrowReleased=false, _heldThrowTapAnimation=null; // Real adapter state, including explicit equipment ownership.
   let sceneTransDir = 0, cutscenePreviewActive = false, menuOpen = false, dialogueOpen = false, paused = false;
   let heldChargeInputId = null, actionHeldDown = false;
   const PLAYER_ACTION_LOCK_ID = 'player';
   let interactionLocked = false, bandageCancels = 0; // Simulates a competing pose owner.
-  const holderSamples = []; // Actual windup adapter must sample exact item twice before any frame.
+  const holderSamples = []; // Native adapter displays the neutral bottle and samples the exact strike before launch.
   let restored = [], launched = [], outcomes = [], scans = 0;
   const toolHolder = { visible: true }, heldItemHolder = { visible: false };
   const events = [], listeners = {};
@@ -41,6 +42,7 @@ const run = new Function('assert', `
   const scene = new Group();
   const window = {
     HudUpdate: { refreshItemScroll() {} },
+    HeldActionAnimations: {throwFlask:{durationS:.5,strikeFrac:.56}},
     CharacterActionLocks: { isLocked: () => interactionLocked },
     AlchemySystem: {
       POTION_ITEMS: { flask3: { recipeId:'venom', potencyTier:3 }, flask0: { recipeId:'venom', potencyTier:0 }, potion:{ recipeId:'drink' } },
@@ -51,7 +53,7 @@ const run = new Function('assert', `
   function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0).map(key => ({key})); }
   function getActiveInventoryItem() { return getInventoryStackItems()[activeItemIndex] || null; }
   function interruptBandagingForAction() { bandageCancels++; }
-  function updateHeldItemHolder(dt, item) { holderSamples.push({key:item.key, aim:_heldThrowAimT}); }
+  function updateHeldItemHolder(dt, item) { const shown=item||getActiveInventoryItem(); if(shown){_heldItemPlane ||= {visible:true};holderSamples.push({key:shown.key, aim:_heldThrowAimT, progress:_heldThrowAnimProgress});} }
   function cancelChargeAction() {}
   function cancelWeaponSwingHold() {}
   function cancelPlayerToolAnimationForInteraction() {}
@@ -65,10 +67,9 @@ const run = new Function('assert', `
     THREE: { Group, Mesh, RingGeometry:Geometry, SphereGeometry:Geometry, MeshBasicMaterial:Material },
     TILE:64, inventory, getPlayer:() => player, getCurrentArea:() => currentArea, getActiveScene:() => scene,
     getSelectedItemKey:() => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
+    getEquipmentSelectionToken:()=>equipmentSelectionEpoch,
     equipQuickFlask, restoreQuickFlask, canContinueQuickFlask,
     ${windup}
-    confirmThrowAnimation:() => { _heldThrowAimT = 2; },
-    cancelThrowWindup:() => { _heldThrowAimT = 0; },
     makeFlaskProjectile:key => { launched.push({key,count:inventory[key]}); return new Mesh(new Geometry(), new Material({})); },
     getHeldWorldPosition:() => ({x:0,y:1,z:0}),
     clampInventoryStack:key => { if (inventory[key] <= 0) delete inventory[key]; },
@@ -84,7 +85,7 @@ const run = new Function('assert', `
   assert.equal(F.diagnostics().aiming, false);
   assert.equal(F.selectQuickFlask('flask0', finish), false);
   assert.equal(F.beginAim(), true);
-  assert.deepEqual(holderSamples, [{key:'flask3',aim:0}, {key:'flask3',aim:1}], 'Fast aim starts with the exact new sprite and authored windup even without a render');
+  assert.deepEqual(holderSamples, [{key:'flask3',aim:0,progress:0}], 'Aiming displays the exact bottle in neutral before the automated throw');
   assert.equal(bandageCancels, 1);
   assert.equal(F.confirmThrow(), true);
   F.update(.27);
@@ -94,7 +95,11 @@ const run = new Function('assert', `
   assert.equal(inventory.flask3, undefined, 'Exactly the last selected potency is debited');
   assert.equal(inventory.flask0, 3);
   assert.deepEqual(launched, [{key:'flask3',count:1}]);
-  assert.equal(F.diagnostics().projectileCount, 1, 'Projectile is in flight when equipment returns');
+  assert.equal(F.diagnostics().projectileCount, 1, 'Exactly one projectile launched at the authored strike');
+  assert.equal(heldMode, 'item', 'Empty-hand recovery owns the throw until the animation completes');
+  assert.equal(F.diagnostics().phase,'recovering');
+  assert.equal(holderSamples.at(-1).progress,.56, 'Native adapter sampled the exact strike before debit');
+  F.update(0,.22); // Pose recovery uses the attack clock, not a second projectile update.
   assert.equal(heldMode, 'tool');
   assert.equal(activeTool, 'ranged');
   assert.equal(_heldThrowAimT, 0);
@@ -122,7 +127,7 @@ const run = new Function('assert', `
   assert.equal(heldMode, 'tool');
   player.dodging = false;
   assert.equal(F.selectQuickFlask('flask0', finish), true);
-  activeItemIndex = getInventoryStackItems().findIndex(entry => entry.key === 'other');
+  equipmentSelectionEpoch++; activeItemIndex = getInventoryStackItems().findIndex(entry => entry.key === 'other');
   F.update(0);
   assert.equal(heldMode, 'item', 'Manual item replacement must not be overwritten by stale restoration');
   assert.equal(getActiveInventoryItem().key, 'other');
@@ -150,7 +155,7 @@ const run = new Function('assert', `
   const priorRestores = restored.length;
   assert.equal(F.beginAim(), true);
   assert.equal(F.confirmThrow(), true);
-  F.update(.27); F.update(.02);
+  F.update(.27); F.update(.02); F.update(0,.22);
   assert.equal(inventory.flask0, 2);
   assert.equal(heldMode, 'item');
   assert.equal(restored.length, priorRestores);

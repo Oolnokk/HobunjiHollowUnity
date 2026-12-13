@@ -79,18 +79,24 @@ const masteryAPI = vm.runInNewContext(masteryRegistration + '\n({ itemKey, regis
   window: { ObjectSpriteCatalog: { applyAll() {} } },
 });
 masteryAPI.registerItems(registeredItems);
-const techniqueRegistration = between(techniqueSource, '  function registerItems(deps) {', '  function captureItemDeps(deps) {');
+const tacticRegistration = between(techniqueSource, '  function registerBattleTacticItems(deps){', '  function heldBattleTacticItem(){');
+const techniqueRegistration = tacticRegistration + between(techniqueSource, '  function registerItems(deps) {', '  function captureItemDeps(deps) {');
 const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems', {
   SCROLLS: { 1: { key: 'techniqueScrollTier1', icon: '📜', label: 'Tier 1 Technique Scroll', desc: 'Learn a technique.' } },
   allManuals: () => [{ key: 'combatManualQuick', icon: '📜', label: 'Quick Attack Manual', abilityId: 'quickAttack', desc: 'Learn an attack.' }],
   allComboManeuverManuals: () => [{ key: 'combatManualComboWhirl', icon: '📕', label: 'Whirl Combo Manual', abilityId: 'comboWhirl', desc: 'Learn a combo maneuver.' }],
   window: {
     CombatProgression: masteryAPI,
+    BattleTactics: { UNLOCK_ITEMS:{beastTrap:{key:'battleTacticBeastTrap',label:'Beast Trap',cat:'material',icon:'trap'},vault:{key:'battleTacticVaultScroll',label:'Vault Scroll',cat:'scroll',icon:'scroll'}}, TACTICS:{beastTrap:{label:'Beast Trap'},vault:{label:'Vault'}} }, // Verify registration and sorting of both item forms.
     ObjectSpriteCatalog: { applyAll() {} },
     HobunjiInventoryActionMetadataBridge: { refresh() {} },
   },
 });
 techniqueAPI(registeredItems);
+assert.equal(itemDefs.battleTacticBeastTrap.battleTacticUnlock,'beastTrap');
+assert.equal(itemDefs.battleTacticVaultScroll.battleTacticUnlock,'vault');
+assert(matches('material','battleTacticBeastTrap'));
+assert(matches('plans','battleTacticVaultScroll'));
 const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick', 'combatManualComboWhirl'); // Captures all generated ranks/types plus both secondary literature classes.
 const retiredKeys = literatureKeys.filter(key => key.startsWith('mastery') && !itemDefs[key].masteryUnlock); // Legacy literature stays in the Pack but does not teach a lesson.
 assert.equal(literatureKeys.length, 33, '23 active literature items plus ten retired blunt tablets/scrolls');

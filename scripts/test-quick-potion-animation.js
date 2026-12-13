@@ -9,7 +9,7 @@ const stances = fs.readFileSync(path.join(__dirname, '../docs/js/weapon-tool-sta
 // Execute the production queue, strike, recovery and bridge functions with minimal visual dependencies.
 const native = game.slice(game.indexOf('function beginHeldDrinkAnimation('), game.indexOf('function getPlayerDrinkSourceTransform('));
 const holderStart = game.indexOf('function updateHeldItemHolder(');
-const holder = game.slice(holderStart, game.indexOf('        const throwAnimation =', holderStart)) +
+const holder = game.slice(holderStart, game.indexOf('        const isKurraya =', holderStart)) +
   '        _heldItemPlane = {}; _heldItemKey = item.key; heldItemHolder.visible = true; }';
 const consumption = bridge.slice(bridge.indexOf('function commitDrinkByKey('), bridge.indexOf('function commitHeldConsumable('));
 const stanceFns = stances.slice(stances.indexOf('function idleBodyYawSnapshot('), stances.indexOf('  function init(injectedDeps)'));

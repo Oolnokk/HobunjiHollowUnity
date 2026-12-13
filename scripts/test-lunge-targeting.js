@@ -125,7 +125,7 @@ delete globalThis.Combat.deps;
 
 // Pursuit-only filtering retains exact hit tests, excluding victims moving beyond reach.
 globalThis.Combat.comboData={knockbackWillLeaveRange:(attacker,target,range,horizon)=>target.departing===true};
-hostiles=[{id:'departing',health:5,areaId:'mapA',hit:true,departing:true}];reset();
+hostiles=[{id:'departing',health:5,areaId:'mapA',hit:true,departing:true,knockbackT:.2}];reset();
 assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),false);
 assert.equal(probes.length,0,'departing target does not prematurely stop pursuit');
 assert.equal(LT.hasTargetInCone(cone),true,'unrelated attacks keep their previous behavior');
@@ -133,6 +133,13 @@ hostiles=[{id:'invulnerable',health:5,areaId:'mapA',hit:true,invulnUntil:Infinit
 assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),true);
 assert.deepEqual(probes.map(p=>p.id),['stationary']);
 delete globalThis.Combat.comboData;
+// Hook ownership excludes a captive from both ordinary and pursuit stop probes.
+const captive={id:'captive',health:5,areaId:'mapA',hit:true};
+const free={id:'free',health:5,areaId:'mapA',hit:true};
+globalThis.BattleTactics={hasHook:()=>true,hookOwnsMovement:c=>c===captive};
+hostiles=[captive,free];reset();assert.equal(LT.hasTargetInCone(cone),true);assert.deepEqual(probes.map(p=>p.id),['free']);
+hostiles=[captive];reset();assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),false);assert.equal(probes.length,0);
+delete globalThis.BattleTactics;
 
 // uninitialised use is safe
 delete require.cache[require.resolve('../docs/js/lunge-targeting.js')];

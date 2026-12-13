@@ -142,7 +142,7 @@ assert.match(archetypeSource, /payThrownChargeStamina\(charge, poseCharge, 'Thro
   'release must settle any final unprocessed pose delta exactly once');
 assert.match(archetypeSource, /actionKind: 'offensiveHeldCharge', abilityId: 'thrownWeapon'/,
   'thrown charge spending must use the same offensive-held-charge resource transaction category as Charged Breaker');
-assert.match(loaderSource, /ranged-weapon-archetypes\.js\?v=[A-Za-z0-9_-]+', \(\) => Number\(window\.HobunjiRangedWeaponArchetypes\?\.version\) >= 17/,
+assert.match(loaderSource, /ranged-weapon-archetypes\.js\?v=[A-Za-z0-9_-]+', \(\) => Number\(window\.HobunjiRangedWeaponArchetypes\?\.version\) >= 18/,
   'the loader must request the new archetype implementation version');
 assert.match(indexSource, /ranged-weapons\.js\?v=[A-Za-z0-9_-]+/);
 assert.match(indexSource, /combat-config-loader\.js\?v=[A-Za-z0-9_-]+/);

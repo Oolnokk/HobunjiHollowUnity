@@ -31,7 +31,7 @@ const window = {
   NpcWardrobe: { offerClothing: () => { wardrobeWrites++; return { accepted: true }; } },
 };
 const context = vm.createContext({
-  window, heldMode: 'item', packClothing: [packGarment], inventory, ITEM_DEFS: definitions,
+  window, equipmentSelectionEpoch: 0, heldMode: 'item', packClothing: [packGarment], inventory, ITEM_DEFS: definitions,
   getActiveInventoryItem: () => selected,
   refreshActionBar() {},
   showToast: msg => { toasts.push(msg); },
