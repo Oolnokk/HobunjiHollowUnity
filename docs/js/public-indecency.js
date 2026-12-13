@@ -10,7 +10,7 @@
     'A headband would do! Please, anything at all!',
     'Have some decency! Go and find something to wear.'
   ]);
-  let deps, sentence = null, pending = null, entering = false, generation = 0, last = null;
+  let deps, sentence = null, pending = null, entering = false, generation = 0, last = null, nextReactionAt = 0; // Global speech spacing uses the existing ambient scan cadence.
   const reactions = new Map(); // NPC -> last utterance; bounded by the authored roster.
   let poses = new WeakMap(); // Only reacting avatars have an active free-hand pose.
   function init(injected) {
@@ -30,7 +30,7 @@
   function restore(data) {
     generation++; pending = null; entering = false; reactions.clear(); poses = new WeakMap();
     sentence = typeof data?.releaseHour === 'number' && Number.isFinite(data.releaseHour) ? { releaseHour: data.releaseHour } : null;
-    last = null;
+    last = null; nextReactionAt = 0;
   }
   function trace(event, details = {}) {
     last = { event, ...details };
@@ -123,13 +123,13 @@
     if (sentence) {
       if (!active()) {
         sentence = null; pending = null; deps.save?.(); deps.toast?.('Your sentence is complete. You are free to leave.', true);
-        trace('released');
+        trace('released'); return false;
       } else {
         if (!inside(area, p) && !entering && deps.canPlace?.()) void place(); // Restore custody after a teleport or an interrupted travel.
         return false;
       }
     }
-    if (!p || !publicArea(area) || !isUnclothed(deps.gear?.())) { pending = null; return false; }
+    if (!p || inside(area, p) || !publicArea(area) || !isUnclothed(deps.gear?.())) { pending = null; return false; }
     if (entering || !deps.canArrest?.()) return false;
     if (pending) {
       if (!witnessed(pending.walker, area, p)) pending = null;
@@ -143,12 +143,13 @@
       pending = { walker, at: now + 1800 };
       return true;
     }
+    if (now < nextReactionAt) return false;
     for (const walker of walkers) {
       const id = walker.rec?.id;
       if (now - (reactions.get(id) ?? -Infinity) < REACTION_COOLDOWN || !witnessed(walker, area, p) ||
           window.AmbientDialogue?.hasSpeechFor?.(id)) continue;
       const line = LINES[Math.floor(Math.random() * LINES.length)].replace('<playerName>', deps.playerName?.() || 'neighbor');
-      if (speak(walker, line, now)) { reactions.set(id, now); trace('reaction', { npc: id, line }); return true; }
+      if (speak(walker, line, now)) { reactions.set(id, now); nextReactionAt = now + 2500; trace('reaction', { npc: id, line }); return true; }
     }
     return false;
   }
