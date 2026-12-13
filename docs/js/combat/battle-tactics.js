@@ -4,7 +4,7 @@
   const TACTICS = Object.freeze({
     vault: Object.freeze({label:'Vault',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',description:'Immobilize a grounded enemy and turn prevented knockback into bladed collision damage.',implemented:true}),
-    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · lunge and capture a weaker enemy. Tap again to release.',implemented:false}),
+    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · catch a weaker enemy, then Action 1 throws them.',implemented:false}),
     quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const UNLOCK_ITEMS = Object.freeze({
@@ -103,7 +103,8 @@
     s.remaining-=dt;
     if(s.remaining<=1e-6)clearQuickThrow('quick-throw-retrieved');
   }
-  function isUnlocked(id){return TACTICS[id]?.implemented===true&&window.TechniqueScrolls?.isBattleTacticUnlocked?.(id)===true;}
+  function available(id){return TACTICS[id]?.implemented===true||(id==='hook'&&deps?.isDevMode?.()===true);}
+  function isUnlocked(id){return id==='hook'?available(id):available(id)&&window.TechniqueScrolls?.isBattleTacticUnlocked?.(id)===true;}
   function selected() { const id=deps?.getGearInventory?.()?.battleTactic; return isUnlocked(id)?id:null; }
   function assign(id) {
     const gear=deps?.getGearInventory?.();
@@ -116,7 +117,7 @@
     const row=document.createElement('section');row.className='loadout-slot';
     const title=document.createElement('h3');title.textContent='Battle Tactic';row.appendChild(title);
     const picker=document.createElement('select');picker.setAttribute('aria-label','Battle tactic');
-    for(const id of [null,...Object.keys(TACTICS).filter(id=>TACTICS[id].implemented)]) {
+    for(const id of [null,...Object.keys(TACTICS).filter(available)]) {
       const option=document.createElement('option');option.value=id||'';
       option.textContent=id?TACTICS[id].label+(isUnlocked(id)?'':' — Locked: '+UNLOCK_ITEMS[id].source):'None';
       option.disabled=!!id&&!isUnlocked(id);picker.appendChild(option);
@@ -143,7 +144,6 @@
   }
   function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
   function attackStarted(actor,action,pitch) {
-    hookStrikeStarted(actor,action);
     const s=validVault(actor);
     if(!s||s.attack||s.landingY!==null)return;
     s.attack=action;if(!s.transferred)s.downward=Number(pitch)<-0.12; // Deliberate downward aim; a near-horizontal swing is not a dive.
@@ -167,7 +167,6 @@
     return {y,downward:s.downward};
   }
   function noteHit(actor,target,opts,amount,knockback) {
-    hookStrikeHit(actor,target,opts,amount,knockback);
     const s=validVault(actor);
     if(!s||!s.downward||!s.attack||s.strikeDone||s.hit||!target||opts?.ranged||opts?.environmentalImpact)return;
     s.hit=target; // First accepted victim owns the collision; a cleave cannot multiply one fall.
@@ -225,25 +224,33 @@
     const size = deps?.creatureSize?.(c);
     return size === 'small' || size === 'medium';
   }
-  function hookOwnsMovement(c) { return !!c && hook?.target === c; }
+  let hookFlight=null; // At most one detached live actor in flight; capture cannot start again until it lands.
+  function hookOwnsMovement(c) { return !!c && (hook?.target===c||hookFlight?.target===c); }
+  function hookOwnsAttacks(){return !!hook?.target;}
+  function finishHookFlight(reason,hit=null){
+    const s=hookFlight;if(!s)return false;hookFlight=null; // Release movement before collision damage can reenter death cleanup.
+    deps.finishHookFlight?.(s,reason,hit);
+    lastEvent={kind:'hook-throw-end',reason,target:s.target.id||null,traveled:s.traveled,remaining:Math.max(0,s.distance-s.traveled),other:hit?.actor?.id||null};return true;
+  }
   function releaseHook(reason = 'released', target = null) {
     const session = hook;
-    if (!session || (target && session.target !== target)) return false;
+    if (!session || (target && session.target !== target)) return target&&hookFlight?.target===target?finishHookFlight(reason):false;
     hook = null; // Release authority before damage/death callbacks can reenter.
     if (session.target) deps.releaseHookTarget?.(session.target, session.lastSafe, reason);
     lastEvent = {kind:'hook-release',reason,target:session.target?.id||null};
     return true;
   }
   function startHook(actor) {
-    if (hook) return releaseHook('manual');
+    if (hook||hookFlight)return false; // Q cannot drop the captive or launch another while one is airborne.
     const key = deps.currentWeaponKey();
     const tile = deps.TILE || 64;
     if (!deps.startHookLunge?.(tile, HOOK_LUNGE_S)) return false;
-    hook = {actor,key,area:deps.getCurrentArea(),target:null,remaining:HOOK_LUNGE_S+.2,lastSafe:null,action:null,collateral:false,objectHit:false,previous:null};
+    hook = {actor,key,area:deps.getCurrentArea(),target:null,remaining:HOOK_LUNGE_S+.2,lastSafe:null,throwAction:null,releasePending:false};
     lastEvent = {kind:'hook-lunge'};
     return true;
   }
   function tickHook(dt,area) {
+    tickHookFlight(dt,area);
     const session = hook;
     if (!session) return;
     if (session.area !== area || session.actor.health <= 0 || session.actor.prone || session.actor.dodging
@@ -262,52 +269,62 @@
       releaseHook('miss');return;
     }
     session.target = target;
+    deps.cancelHookAttackInputs?.(); // Disarm any press or alignment buffered before capture.
     session.lastSafe = {x:target.x,y:target.y}; // Release uses the most recent valid ground footprint.
     lastEvent = {kind:'hook-caught',target:target.id||target.name||null};
   }
-  function hookStrikeStarted(actor,action) {
-    if (hook?.actor !== actor || !hook.target || !action?.data?.meleeThreat) return;
-    hook.action=action;hook.collateral=false;hook.objectHit=false; // Retain the last actual head position across the first swing frame.
-  }
-  function hookStrikeHit(actor,target,opts,amount,knockback) {
-    const session=hook;
-    if (!session?.target || session.actor!==actor || !session.action || session.collateral
-      || session.target===target || opts?.ranged || opts?.environmentalImpact || opts?.hookCollateral) return;
-    session.collateral=true; // A sweeping hit may cleave several enemies, but one caught actor receives one strike.
-    const victim=session.target;
-    deps.damageHookTarget?.(victim,amount,knockback,opts);
-    lastEvent={kind:'hook-enemy-impact',target:victim.id||null,other:target?.id||null};
+  function startHookThrow(){
+    const s=hook;
+    if(!s?.target||s.throwAction||s.releasePending||deps.canActivate?.()!==true)return false;
+    // The staged action owns the animation/strike clock; release is sampled after the final weapon transforms.
+    const action=deps.startHookThrowAction?.(s.key,stats=>{
+      if(hook===s){s.throwStats=stats;s.releasePending=true;}
+    },()=>{if(hook===s&&!s.releasePending)s.throwAction=null;});
+    if(!action||action.cancelled)return false;
+    s.throwAction=action;lastEvent={kind:'hook-throw-windup'};return true;
   }
   function hookVisualTick() {
-    const session=hook;
-    if (!session?.target) return;
-    const target=session.target;
-    if(session.area!==deps.getCurrentArea()||deps.hookEquipmentActive?.()!==true||deps.currentWeaponKey()!==session.key||session.actor.health<=0||target.health<=0){releaseHook('interrupted');return;}
-    const anchor=deps.getHookHead?.(session.key);
-    if (!anchor || ![anchor.x,anchor.y,anchor.z].every(Number.isFinite)) {
-      releaseHook('head-lost');return;
-    }
-    const tile=deps.TILE||64;
-    const x=anchor.x*tile,y=anchor.z*tile;
-    const previous=session.previous;
-    // Sweep the actual animated head, not the entire weapon or the player's position.
-    // Collision is active only during a committed attack, never walking or idling.
-    if (previous && session.action?.strikeFired && !session.action.cancelled && !session.objectHit) {
-      const hit=deps.hookObstacle?.(target,previous,anchor);
-      if(hit) {
-        session.objectHit=true;
-        const applyDirect=!session.collateral; // At most one regular damage application to the captive per swing.
-        session.collateral=true;
-        deps.resolveHookObstacle?.(target,hit,session.action,applyDirect);
-        if(hook!==session)return;
-        lastEvent={kind:'hook-object-impact',target:target.id||null,obstacle:hit.descriptor?.label||null};
-      }
-    }
+    const s=hook;
+    if(!s?.target)return;
+    const target=s.target;
+    if(s.area!==deps.getCurrentArea()||deps.hookEquipmentActive?.()!==true||deps.currentWeaponKey()!==s.key||s.actor.health<=0||target.health<=0){releaseHook('interrupted');return;}
+    const anchor=deps.getHookHead?.(s.key);
+    if(!anchor||![anchor.x,anchor.y,anchor.z].every(Number.isFinite)){releaseHook('head-lost');return;}
+    const tile=deps.TILE||64,x=anchor.x*tile,y=anchor.z*tile;
     target.x=x;target.y=y;
-    if((!session.lastSafe||Math.hypot(x-session.lastSafe.x,y-session.lastSafe.y)>.08*tile)&&deps.safeHookGround?.(target,x,y))session.lastSafe={x,y};
-    session.previous={x:anchor.x,y:anchor.y,z:anchor.z}; // Only one carried enemy has an active sweep.
-    if(deps.presentHookTarget?.(target,anchor)!==true)releaseHook('pose-lost');
-    if(session.action?.phase==='done'||session.action?.cancelled)session.action=null;
+    if((!s.lastSafe||Math.hypot(x-s.lastSafe.x,y-s.lastSafe.y)>.08*tile)&&deps.safeHookGround?.(target,x,y))s.lastSafe={x,y};
+    if(deps.presentHookTarget?.(target,anchor)!==true){releaseHook('pose-lost');return;}
+    if(!s.releasePending)return;
+    const stats=s.throwStats,aim=stats?.aim;
+    const len=Math.hypot(aim?.x||0,aim?.z||0);
+    const distance=Number(stats?.distance);
+    if(!(len>1e-5)||!(distance>0)||!Number.isFinite(distance)){releaseHook('invalid-throw');return;}
+    const flight={target,area:s.area,stats,distance,traveled:0,elapsed:0,duration:Math.max(.32,Math.min(1.3,distance/tile/7)),dirX:aim.x/len,dirY:aim.z/len,
+      start:{x:anchor.x,y:anchor.y,z:anchor.z},point:{x:anchor.x,y:anchor.y,z:anchor.z},lastSafe:s.lastSafe};
+    hook=null;hookFlight=flight; // Presentation/AI ownership transfers atomically at the strike.
+    if(deps.beginHookFlight?.(flight)!==true){finishHookFlight('pose-lost');return;}
+    lastEvent={kind:'hook-thrown',distance,target:target.id||null};
+  }
+  function tickHookFlight(dt,area){
+    const s=hookFlight;if(!s)return;
+    if(s.area!==area||s.target.health<=0||s.target._deathTransitionStarted){finishHookFlight('interrupted');return;}
+    if(!Number.isFinite(dt)||dt<=0)return;
+    const tile=deps.TILE||64,old=s.elapsed;s.elapsed=Math.min(s.duration,old+dt);
+    const t=s.elapsed/s.duration,range=s.distance/tile;
+    const next={x:s.start.x+s.dirX*range*t,z:s.start.z+s.dirY*range*t,
+      y:s.start.y+Math.sin(Math.PI*t)*Math.min(.85,range*.15)+(Number(s.stats.aim.y)||0)*range*t*.35};
+    // At the end of travel, descend to the destination's real terrain height.
+    const floor=deps.getGroundY?.(next.x*tile,next.z*tile);
+    if(Number.isFinite(floor))next.y=next.y*(1-t*t*t)+ (floor+(s.stats.radius||.2))*t*t*t;
+    const hit=deps.sweepHookFlight?.(s,s.point,next);
+    const fraction=hit?Math.max(0,Math.min(1,Number(hit.t)||0)):1;
+    const point={x:s.point.x+(next.x-s.point.x)*fraction,y:s.point.y+(next.y-s.point.y)*fraction,z:s.point.z+(next.z-s.point.z)*fraction};
+    s.traveled+=Math.hypot(point.x-s.point.x,point.z-s.point.z)*tile;
+    s.point=point;s.target.x=point.x*tile;s.target.y=point.z*tile;
+    if(deps.safeHookGround?.(s.target,s.target.x,s.target.y))s.lastSafe={x:s.target.x,y:s.target.y};
+    if(deps.presentHookFlight?.(s,Math.max(0,(s.elapsed-old)*fraction))!==true){finishHookFlight('pose-lost');return;}
+    if(hit){finishHookFlight('collision',hit);return;}
+    if(t>=1)finishHookFlight('landed');
   }
   function makeTrapVisual(x,y,z){
     const scene=deps.getActiveScene?.(),asset=window.AuthoredFurniture?.peek?.('beastTrap');
@@ -374,11 +391,11 @@
   }
   function activateSelected(){
     const id=selected(),actor=deps?.getPlayer?.();
-    if(!actor||!TACTICS[id]?.implemented||!eligibility(id)||deps.canActivate?.()!==true){deps?.showToast?.('Battle tactic unavailable');return false;}
+    if(!actor||!available(id)||!eligibility(id)||deps.canActivate?.()!==true){deps?.showToast?.('Battle tactic unavailable');return false;}
     const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):false;
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

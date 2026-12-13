@@ -2893,7 +2893,7 @@
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
     focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,

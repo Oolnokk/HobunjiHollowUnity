@@ -33923,25 +33923,85 @@
           }
         }
       }
-      function hookObstacle(c,previous,anchor){
-        const dx=anchor.x-previous.x,dz=anchor.z-previous.z,dy=anchor.y-previous.y;
-        const distance=Math.hypot(dx,dy,dz);
-        if(distance<.01)return null;
-        const radius=Math.max(.08,Math.min(.30,(c.visualModelWidth||c.def?.modelWidth||.5)*.18)); // Compact carried-body collider, bounded regardless of portrait width.
-        const start=new THREE.Vector3(previous.x,previous.y,previous.z),end=new THREE.Vector3(anchor.x,anchor.y,anchor.z);
-        const hit=window.NearbyVolumeCollision?.segmentHit?.(start,end,radius);
-        let point=hit?start.clone().lerp(end,hit.t):null;
-        if(!point){
-          const steps=Math.min(12,Math.max(1,Math.ceil(distance/.12)));
-          if(!canOccupyAt(previous.x*TILE,previous.z*TILE,radius*TILE,previous.y,'projectile'))return null;
-          for(let i=1;i<=steps;i++){
-            const t=i/steps,x=previous.x+dx*t,y=previous.y+dy*t,z=previous.z+dz*t;
-            if(!canOccupyAt(x*TILE,z*TILE,radius*TILE,y,'projectile')){point=new THREE.Vector3(x,y,z);break;}
-          }
+      function startHookThrowAction(key,onRelease,onCancel){
+        const C=window.Combat,base=weaponAbility('cut',key);
+        if(!C?.beginStagedAction||!base)return null;
+        const combo=C.loadout?.getSlot?.('tap1')||'swingCombo';
+        const effects=window.CombatProgression?.getEffects?.(key,combo)||{stats:{},afflictions:{}};
+        const pose=window.RangedWeaponArchetypes?.animations?.thrown?.()||C.comboStepPose?.('swingCombo',C.comboData?.swingCombo?.[0]);
+        if(!pose)return null;
+        const ctx=window.CombatAttackEvents?.prepare?.({attacker:player,weaponKey:key,abilityId:combo,
+          damage:base.damage*(1+(effects.stats.damageMul||0)),knockbackPxS:base.knockbackPxS*(1+(effects.stats.knockbackMul||0)),
+          afflictionBonuses:effects.afflictions,lungePx:0})||{};
+        const raw=Math.max(0,(ctx.damage??base.damage)*(ctx.modifiers?.damage??1)*(window.SkillSystem?.attackMultiplier?.()||1)*(window.AlchemySystem?.getOutgoingDamageMultiplier?.()||1)*(window.PerkSystem?.combatDamageMultiplier?.({abilityId:combo})||1)*(window.ResourceSystem?.timedDebuffModifier?.(player,'outgoingDamage')??1));
+        const kb=Math.max(0,(ctx.knockbackPxS??base.knockbackPxS)*(ctx.modifiers?.knockback??1));
+        const distance=Math.min(TILE*24,TILE+kb*KNOCKBACK_DUR_S+raw*TILE/10); // Provisional conversion: one extra tile per 10 raw damage, bounded for collision work.
+        const speed=C.playerAttackSpeed?.(1,1)||1,duration=.72/Math.max(.1,speed);
+        window.ResourceSystem?.spendStamina?.(player,8*(1+(effects.stats.staminaCostMul||0)),'Hook throw',{actionKind:'combatCombo',abilityId:combo});
+        triggerWeaponSwingVisual(duration,{anim:'swing',pose,windupFrac:.42,strikeFrac:.68,power:1});
+        return C.beginStagedAction({playerAttackTiming:true,windupS:duration*.68,strikeS:0,recoverS:duration*.32,data:{attacker:player,hookThrow:true},
+          onStrike:()=>onRelease({distance,aim:currentPlayerMeleeAimDirection(),afflictionMultiplier:ctx.modifiers?.affliction??1,afflictionBonuses:ctx.afflictionBonuses||effects.afflictions}),
+          onCancel});
+      }
+      function beginHookFlight(s){
+        const c=s.target;
+        window.ImpactRagdollPlayback?.clearCreatureHookPose?.(c);
+        c._hookCaptured=false;
+        c.prone=true;c._temporaryKnockdownProne=Number(c.footing)>0; // Real flat prone rig, not a flattened standing portrait.
+        c.vx=c.vy=c.knockbackT=c.proneThrowT=0;
+        s.stats.radius=Math.max(.16,Math.min(.42,(c.halfHeight||.45)*.7)); // Wide swept body radius, based on the victim.
+        if(c._hookPresentation?.group)c._hookPresentation.group.quaternion.copy(c._hookPresentation.quaternion);
+        return window.ImpactRagdollPlayback?.triggerTumble?.(c,'right',s.duration)===true;
+      }
+      function presentHookFlight(s,dt){
+        const c=s.target,group=c.avatarRef?.group;
+        if(!group?.parent||group!==c._hookPresentation?.group)return false;
+        window.ImpactRagdollPlayback?.updateCreature?.(c,dt);
+        group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);return true;
+      }
+      function sweepHookFlight(s,from,to){
+        const start=new THREE.Vector3(from.x,from.y,from.z),end=new THREE.Vector3(to.x,to.y,to.z),radius=s.stats.radius;
+        const volume=window.NearbyVolumeCollision?.segmentHit?.(start,end,radius);
+        let best=volume&&Number.isFinite(volume.t)?{t:volume.t}:null;
+        // Reuse projectile occupancy and authored stopping-tile descriptor. Bounded substeps only during one active throw.
+        const steps=Math.max(1,Math.ceil(start.distanceTo(end)/.10));
+        for(let n=1;n<=steps;n++){
+          const t=n/steps;if(best&&t>=best.t)break;
+          const x=from.x+(to.x-from.x)*t,y=from.y+(to.y-from.y)*t,z=from.z+(to.z-from.z)*t;
+          if(!canOccupyAt(x*TILE,z*TILE,radius*TILE,y,'projectile')){best={t:Math.max(0,(n-1)/steps),blockedAt:{x,z}};break;}
         }
-        if(!point)return null;
-        const dirLength=Math.hypot(dx,dz)||1,dirX=dx/dirLength,dirY=dz/dirLength;
-        return {descriptor:knockbackCollisionDescriptorAt(point.x*TILE,point.z*TILE,radius*TILE,dirX,dirY),dirX,dirY};
+        const R=window.RangedWeapons;
+        function checkActor(c){
+          if(!c||c===s.target||c===player||!(c.health>0)||c._deathTransitionStarted||c._downed||c._denHidden||c.stableRole==='shoulderPet'||c.areaId!==s.area)return;
+          const pad=(Number(c.halfHeight)||.6)+radius+1;
+          if(c.x/TILE<Math.min(from.x,to.x)-pad||c.x/TILE>Math.max(from.x,to.x)+pad||c.y/TILE<Math.min(from.z,to.z)-pad||c.y/TILE>Math.max(from.z,to.z)+pad)return;
+          const hit=R?.segmentHitboxInterval?.(start,end,R.actorHitbox(c),radius);
+          if(hit&&(!best||hit.enter<best.t))best={t:hit.enter,actor:c,descriptor:{kind:'body',label:'Thrown enemy'}};
+        }
+        for(const c of hostileObjects)checkActor(c);
+        for(const c of companionObjects)checkActor(c);
+        if(best&&!best.descriptor){
+          const p=best.blockedAt||{x:from.x+(to.x-from.x)*best.t,z:from.z+(to.z-from.z)*best.t};
+          best.descriptor=knockbackCollisionDescriptorAt(p.x*TILE,p.z*TILE,radius*TILE,s.dirX,s.dirY);
+        }
+        return best;
+      }
+      function finishHookFlight(s,reason,hit){
+        const c=s.target;
+        releaseHookTarget(c,s.lastSafe,reason); // Restore the original equipment/shadow ownership even on despawn or death.
+        if(reason==='despawn'||reason==='target-death'||reason==='interrupted'||!(c.health>0)||c.areaId!==currentArea)return;
+        const deficit=Math.max(0,(s.distance-s.traveled)/TILE),api=window.KnockbackCollisionImpact;
+        if(hit&&deficit>0){
+          const meta={mode:'hook-throw',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses};
+          const descriptor=hit.descriptor;
+          api?.resolveStrength?.(c,descriptor,deficit,TILE,knockbackImpactHooks(c,descriptor,s.dirX,s.dirY),meta);
+          if(hit.actor?.health>0)api?.resolveStrength?.(hit.actor,descriptor,deficit,TILE,knockbackImpactHooks(hit.actor,descriptor,-s.dirX,-s.dirY),{...meta,clearState:false});
+        }
+        // A clear full-distance throw has no horizontal deficit; use only the real height loss at landing.
+        if(c.health>0&&!hit&&reason==='landed'){
+          const drop=Math.max(0,s.start.y-activeSurfaceYAtWorld(c.x/TILE,c.y/TILE)-s.stats.radius);
+          if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses});
+        }
       }
 
       window.BattleTactics?.init({
@@ -33953,18 +34013,11 @@
         launchQuickThrow:key=>window.RangedWeapons?.launchQuickThrow?.(key,window.HobunjiDualWieldWeaponVisuals?.runtimeOffhandCopy?.(),findAutoTarget())===true,
         refreshQuickThrowVisual:()=>window.HobunjiDualWieldWeaponVisuals?.syncNow?.(), // Update immediately at release/recovery; normal pre-render sync retains ownership.
         hookEquipmentActive:()=>heldMode==='tool'&&activeTool==='weapon'&&toolHolder.visible,
-        findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,hookObstacle,
+        findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,
+        isDevMode:()=>window.Combat?.deps?.isDevMode?.()===true,
+        cancelHookAttackInputs:()=>window.Combat?.input?.abortAllPresses?.(),
+        startHookThrowAction,beginHookFlight,presentHookFlight,sweepHookFlight,finishHookFlight,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
-        damageHookTarget:(c,amount,knockback,opts)=>{
-          if(Number.isFinite(amount)&&amount>0)damageCreature(c,amount,player.x,player.y,knockback,{...opts,attacker:player,hookCollateral:true,noStagger:true,ignoreDodge:true});
-        },
-        resolveHookObstacle:(c,hit,action,applyDirect)=>{
-          const abil=weaponAbility('cut');
-          const damage=Number(action.attackContext?.damage??abil?.damage)||0;
-          const knockback=Number(action.attackContext?.knockbackPxS??abil?.knockbackPxS)||0;
-          if(applyDirect)damageCreature(c,damage,player.x,player.y,0,{attacker:player,hookCollateral:true,noStagger:true,ignoreDodge:true,tag:currentWeaponDamageType()});
-          if(c.health>0)window.KnockbackCollisionImpact?.resolveStrength?.(c,hit.descriptor,knockback*KNOCKBACK_DUR_S/TILE,TILE,knockbackImpactHooks(c,hit.descriptor,hit.dirX,hit.dirY),{mode:'hook',popupCredit:true});
-        },
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
         getVaultHeight:key=>{
           const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
