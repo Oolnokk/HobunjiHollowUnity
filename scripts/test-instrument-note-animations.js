@@ -721,10 +721,13 @@ const importedAnim={name:'',style:'thrust',sequence:'attack',durationS:0.32,wind
 const importGripCalls=[]; // Verifies imported two-hand state reaches the shared hand-grip adapter.
 const importModeCalls=[]; // Verifies imported palm mode reaches the shared grip-mode selector.
 const importInputs=new Map(); // Minimal browser UI values needed by loadAnimObject.
-const importField=id=>{ if (!importInputs.has(id)) importInputs.set(id,{value:'',textContent:''}); return importInputs.get(id); };
+const importField=id=>{ if (!importInputs.has(id)) importInputs.set(id,{value:'',textContent:'',style:{}}); return importInputs.get(id); };
+const shoulderUiStart=editor.indexOf('function syncShoulderRestedUi()'); // Production shoulder controls are part of the animation import path.
+const shoulderUiEnd=editor.indexOf("$('shoulderRested').addEventListener",shoulderUiStart);
+assert(shoulderUiStart>=0 && shoulderUiEnd>shoulderUiStart,'must find shoulder UI synchronization');
 const poseWindow={};
 vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js','utf8'),{window:poseWindow});
-const loader=vm.runInNewContext(editor.slice(loaderStart,loaderEnd)+'\nloadAnimObject',{
+const loader=vm.runInNewContext(editor.slice(shoulderUiStart,shoulderUiEnd)+'\n'+editor.slice(loaderStart,loaderEnd)+'\nloadAnimObject',{
   anim:importedAnim, currentAction:()=>({label:'Kurraya — Play Note',toolKey:'kurraya'}),
   prepareTemplateForAction:()=>({style:'thrust',sequence:'attack'}),actionStatsEntry:()=>null,logDebug:()=>{},
   syncToolEndFlipUi:()=>{},clampFracs:()=>{},neutralPoseFor:()=>({x:0,y:0,z:0,pitch:0,yaw:0,bodyYaw:0,roll:0,scale:1}),
@@ -741,6 +744,8 @@ const loader=vm.runInNewContext(editor.slice(loaderStart,loaderEnd)+'\nloadAnimO
   editPhase:'neutral',currentActionId:'kurraya_play_note',
 });
 loader(JSON.parse(JSON.stringify(kurrayaPlayNote)));
+assert.equal(importField('shoulderRestedRow').style.display,'none','instrument imports must keep heavy shoulder-rest controls hidden');
+assert.equal(importField('shoulderLeadRow').style.display,'none','instrument imports must not expose shoulder lead');
 assert.equal(importedAnim.poses.neutral.rightHand.y,0.07,'import must not drop the free-hand Neutral Y');
 assert.equal(importedAnim.poses.windup.rightHand.roll,52,'import must not drop the free-hand Windup rotation');
 assert.equal(importedAnim.poses.strike.rightHand.y,0.1,'import must not drop the free-hand Strike Y');

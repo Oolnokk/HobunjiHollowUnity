@@ -263,9 +263,9 @@
       scanState = Object.keys(shoulderAvatar).length ? 'ready' : 'no-shoulders';
     }
 
-    function shoulderInParent(side) {
-      const profileShoulder = profileShoulderInParent(side); // Attachment-rig coordinates already share the floor-relative hand-parent space.
-      if (profileShoulder) return spineLowered(shoulderParent.copy(profileShoulder));
+    function rawShoulderInParent(side) {
+      const profileShoulder = profileShoulderInParent(side); // Authored, before spine/head deformation.
+      if (profileShoulder) return shoulderParent.copy(profileShoulder);
       const source = shoulderAvatar[side];
       if (!source) return null;
       shoulderWorld.copy(source);
@@ -274,8 +274,90 @@
       shoulderParent.copy(shoulderWorld);
       parent.updateWorldMatrix?.(true, false);
       parent.worldToLocal(shoulderParent);
-      return spineLowered(shoulderParent);
+      return shoulderParent;
     }
+
+    function shoulderInParent(side) {
+      const point = rawShoulderInParent(side);
+      return point ? spineLowered(point) : null;
+    }
+
+    // Weapon rest follows the same source-pixel skinning contract as a shoulder pet.
+    // Do not feed a spine-deformed hand target back into source-pixel selection.
+    const restLeft = new THREE.Vector3(), restLocal = new THREE.Vector3();
+    const restSurface = new THREE.Vector3(), restFlat = new THREE.Vector3();
+    let restSampler=null; // Reuse the shoulder-pet's cached exact triangle sampler when available.
+    const readRestShoulder=(side,out)=>{
+      if(!avatarRoot.userData?.instanceHandShoulders?.[side]){
+        const bound=rig.resolvePortraitBoundShoulder?.(side,out);
+        if(bound)return bound;
+      }
+      const raw=rawShoulderInParent(side);
+      return raw?out.copy(raw):null;
+    };
+    rig.shoulderRestWorldPoints = (percent, neutralWorld, liveWorld, pixel) => {
+      const api = global.PNGPlaneAvatar;
+      const portrait = api?.resolveSkinnedPortraitRoot?.(avatarRoot);
+      const plane = portrait?.userData?.neckRig?.skinnedPlane;
+      const data = portrait?.userData, canvas = data?.sourceCanvas;
+      const width = Number(data?.portraitModelWidth)||0, height = Number(data?.portraitModelHeight)||0;
+      const pxW = Number(canvas?.naturalWidth || canvas?.width)||0, pxH = Number(canvas?.naturalHeight || canvas?.height)||0;
+      const flipped=api?.getPortraitsFlipped?.()===true;
+      // Bind the source coordinate once per anatomical setup, not per pose.
+      // A moving / stretching spine must never select another source pixel.
+      if(pixel.owner!==rig||pixel.percent!==percent||pixel.plane!==plane||pixel.flipped!==flipped||
+         pixel.width!==width||pixel.height!==height||pixel.pxW!==pxW||pixel.pxH!==pxH){
+        if(!readRestShoulder('left',restLeft)||!readRestShoulder('right',restLocal))return false;
+        restLocal.multiplyScalar(percent).add(restLeft.multiplyScalar(1-percent));
+        pixel.raw ||= new THREE.Vector3(); // Undeformed shoulder coordinate in the hand-parent frame.
+        pixel.raw.copy(restLocal);
+        pixel.owner=rig;pixel.percent=percent;pixel.plane=plane;pixel.flipped=flipped;
+        pixel.width=width;pixel.height=height;pixel.pxW=pxW;pixel.pxH=pxH;
+        pixel.x=pixel.y=null;pixel.depth=0;pixel.lastLocal=null;
+        pixel.bindCount=(pixel.bindCount||0)+1;
+        if(plane&&width>0&&height>0&&pxW>0&&pxH>0){
+          parent.localToWorld(restSurface.copy(restLocal));
+          plane.worldToLocal(restSurface);
+          const x=(restSurface.x/width+.5)*pxW,y=(.5-restSurface.y/height)*pxH;
+          if(x>=0&&x<=pxW&&y>=0&&y<=pxH){
+            // The raw hand anchors are physical coordinates. Convert once
+            // to source-image coordinates for the shared UV-aware sampler.
+            pixel.x=flipped?pxW-x:x;pixel.y=y;pixel.depth=restSurface.z;
+          }
+        }
+      }
+      parent.localToWorld(neutralWorld.copy(pixel.raw)); // Undeformed reference for initial haft projection.
+      if(plane&&pixel.x!==null){
+        restSampler ||= global.ShoulderPetAttachmentRuntime?.createPerchSampler?.(THREE);
+        const sampled=restSampler?restSampler(portrait,pixel,liveWorld):
+          api?.resolveSkinnedPixelWorldPosition?.(portrait,pixel,liveWorld);
+        if(sampled&&Number.isFinite(liveWorld.x)&&Number.isFinite(liveWorld.y)&&Number.isFinite(liveWorld.z)){
+          // Depth is a fixed material offset from the skinned surface.
+          if(pixel.depth){
+            plane.localToWorld(restSurface.set(0,0,pixel.depth));
+            plane.localToWorld(restFlat.set(0,0,0));
+            liveWorld.add(restSurface.sub(restFlat));
+          }
+          pixel.lastLocal ||= new THREE.Vector3(); // Last valid point in the moving body's frame.
+          parent.worldToLocal(pixel.lastLocal.copy(liveWorld));
+          pixel.source='skinned-shoulder-pixel';
+          return true;
+        }
+        // A transient unavailable skin must not switch the weapon between
+        // two different coordinates. Retain the previous body-local sample.
+        if(pixel.lastLocal){
+          parent.localToWorld(liveWorld.copy(pixel.lastLocal));
+          pixel.source='held-last-skin-sample';
+          return true;
+        }
+        pixel.source='waiting-for-skin';return false;
+      }
+      // A genuinely rigid/legacy avatar has only its anatomical spine.
+      liveWorld.copy(spineLowered(restLocal.copy(pixel.raw)));
+      parent.localToWorld(liveWorld);
+      pixel.source='anatomical-fallback';
+      return true;
+    };
 
     // Shoulder anchors keep their 2D portrait coordinates; a hunched spine (js/character-spine.js, bound on the avatar root) carries them along
     // the same curve the portrait skin follows: the point is taken into the avatar's frame, displaced (down, forward and sideways, off the local

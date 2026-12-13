@@ -421,7 +421,7 @@
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
     new URL('js/hand-tool-grips.js?v=20261201hab553fc', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
-    new URL('js/dual-wield-weapon-visuals.js?v=20261129hb41ae69', docsBase).href,
+    new URL('js/dual-wield-weapon-visuals.js?v=20261213hec25d6f', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261005h2e47f31', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261127h15a9a05', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
@@ -431,15 +431,15 @@
     new URL('js/procedural-hand-attachments.js?v=20261212overwearHandAudit2', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261212maoaoExtremities1', docsBase).href,
-    new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261213guardCustody1', docsBase).href,
+    new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261213guardCustodyMerge1', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261212overwearHandAudit2', docsBase).href,
   ];
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time
     // scripts. Repair the shared NpcAvatarPreview dependency before any hand/editor
     // adapters run so a missed/cached helper request cannot strand the preview.
-    handScripts.push(new URL('js/attack-editor-npc-preview-guard.js?v=20261129bowlKasaSync1', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-npc-preview-guard.js?v=20261213materialColors2', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-configurator.js?v=20260919handreview1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-inverse-configurator.js?v=20260919handreview1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-mirror-toggle.js?v=20260817a', docsBase).href);

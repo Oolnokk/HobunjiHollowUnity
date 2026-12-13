@@ -433,7 +433,7 @@
   // handful of practical neutrals (see scratchbones-config.js's dyes.catalog
   // acquisition field; everything else is mystery-pool-gated).
   function starterClothDyes() {
-    return (window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(d => d.acquisition === 'starter');
+    return (window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(d => d.acquisition === 'starter' && (d.group || 'cloth') === 'cloth');
   }
 
   // Resolves the clothing dye actually chosen for tint slot 'A' or 'B' —
@@ -669,7 +669,7 @@
       // same free "Dusty" hue + neutral set offered at character creation —
       // see starterClothDyes() — so freely redyeing clothing in-game never
       // has fewer options than the picker already shown here.
-      dyeCollection: starterClothDyes().map(d => d.id),
+      dyeCollection: [...starterClothDyes().map(d => d.id), ...(window.ClothingDyeGroups?.starterIds?.() || [])],
       // Mirrors game.js's own makeDefaultGear() — see combat-progression.js
       // for how toolMastery drives per-tool ability upgrades, and
       // toolPlating/toolReinforcement for Sloomi/Kzubug's cosmetic plating
@@ -706,6 +706,8 @@
   }
 
   function makeClothingItem(catalogItem, colorA, colorB) {
+    const materialGroup = window.ClothingDyeGroups?.groupFor(catalogItem) || 'cloth';
+    if (materialGroup !== 'cloth') colorA = window.ClothingDyeGroups.colorOf(window.ClothingDyeGroups.defaultFor(materialGroup)) || colorA; // Starter material finish does not borrow the shirt dye.
     const usesB = catalogItem.usesB === true || CLOTHING_USES_B.has(catalogItem.id);
     const dyeLabel = usesB && colorB ? (colorA.label + ' & ' + colorB.label) : colorA.label;
     return {
@@ -1023,6 +1025,16 @@
         HAT: clothDyeColor(clothDyeA), HOOD: clothDyeColor(clothDyeA), MASK: clothDyeColor(clothDyeA),
         PAULDRON: clothDyeColor(clothDyeA), TORSO: clothDyeColor(clothDyeA), CLOTH: clothDyeColor(clothDyeA),
       };
+    }
+    if (clothDyeA && !Object.hasOwn(_state, 'previewGearInventory') && window.ClothingDyeGroups) {
+      for (const id of starterEquippedCosmetics()) {
+        const group = window.ClothingDyeGroups.groupFor(id);
+        if (group !== 'cloth') {
+          const key = /mask/.test(id) ? 'MASK' : /bandolier/.test(id) ? 'TORSO' : 'HAT';
+          const dye = window.ClothingDyeGroups.defaultFor(group);
+          if (dye) profile.bodyColors = { ...(profile.bodyColors || {}), [key]: clothDyeColor(dye) };
+        }
+      }
     }
     if (clothDyeB) {
       profile.bodyColors = {
@@ -2399,6 +2411,16 @@
     // NPC records carry clothing dyes as tint-slot → dye id (the same tint
     // namespace buildPreviewProfile previews them in).
     const clothDyes = dyeA ? { HAT: dyeA.id, HOOD: dyeA.id, MASK: dyeA.id, PAULDRON: dyeA.id, TORSO: dyeA.id, CLOTH: dyeA.id, HOOD_B: dyeB.id, MASK_B: dyeB.id, CLOTH_B: dyeB.id } : {};
+    if (dyeA && window.ClothingDyeGroups) {
+      for (const id of starterEquippedCosmetics()) {
+        const group = window.ClothingDyeGroups.groupFor(id);
+        if (group !== 'cloth') {
+          const key = /mask/.test(id) ? 'MASK' : /bandolier/.test(id) ? 'TORSO' : 'HAT';
+          const dye = window.ClothingDyeGroups.defaultFor(group);
+          if (dye) clothDyes[key] = dye.id;
+        }
+      }
+    }
     const pantsDye = selectedClothDye('PANTS'); // NPC/dream-child sessions persist the same selected pants dyes.
     if (pantsDye && window.PantsGarmentRenderer?.garmentForCosmetics(starterEquippedCosmetics())) {
       clothDyes.PANTS = pantsDye.id;

@@ -795,7 +795,7 @@
     let active = item?.furHood ? 'C' : 'A'; // Natural hides expose only dyed custom-pattern ink, never their inherited base coat.
     let pendingA = item.colorA?.dyeId || null;
     let pendingB = item.colorB?.dyeId || null;
-    let pendingC = item.colorC?.dyeId || (item?.furHood ? ownedGlobalDyes()[0]?.id : pendingA);
+    let pendingC = item.colorC?.dyeId || ((item?.furHood || (window.ClothingDyeGroups?.groupFor(item) || 'cloth') !== 'cloth') ? ownedGlobalDyes().find(dye => (dye.group || 'cloth') === 'cloth')?.id : pendingA); // Material A is never reused as a default ordinary accent.
     const getPending = () => active === 'A' ? pendingA : active === 'B' ? pendingB : pendingC;
     const setPending = id => { if (active === 'A') pendingA = id; else if (active === 'B') pendingB = id; else pendingC = id; };
     const worn = () => gear?.clothing?.[item.slot]?.uid === item.uid;
@@ -847,7 +847,7 @@
 
     function renderGroups() {
       groupsEl.innerHTML = '';
-      const groups = window.DyeSystem?.ownedByHue?.(item?.furHood ? ownedGlobalDyes().map(dye => dye.id) : (item.articleDyeIds || [])) || [];
+      const groups = window.DyeSystem?.ownedByHue?.(item?.furHood ? ownedGlobalDyes().map(dye => dye.id) : (item.articleDyeIds || []), window.ClothingDyeGroups?.groupFor(item, active) || 'cloth') || [];
       for (const group of groups) {
         const section = document.createElement('div');
         section.className = 'dye-hue-group';
@@ -892,7 +892,8 @@
       const dyeA = window.DyeSystem?.getById?.(pendingA);
       const dyeB = hasSecondary ? window.DyeSystem?.getById?.(pendingB) : null;
       const dyeC = showPatternDye ? window.DyeSystem?.getById?.(pendingC) : null;
-      if ((!item?.furHood && !dyeA) || (showPatternDye && !dyeC) || (hasSecondary && !dyeB)) { equipmentDeps?.showToast?.('Pick every visible dye slot first.', false); return; }
+      const policy = window.ClothingDyeGroups; // The UI filter is not a substitute for validating the saved channels.
+      if ((!item?.furHood && (!dyeA || (policy && !policy.accepts(item, 'A', dyeA)))) || (showPatternDye && (!dyeC || (policy && !policy.accepts(item, 'C', dyeC)))) || (hasSecondary && (!dyeB || (policy && !policy.accepts(item, 'B', dyeB))))) { equipmentDeps?.showToast?.('Pick every visible dye slot first.', false); return; }
       if (!item?.furHood) item.colorA = window.DyeSystem.toClothingColor(dyeA);
       if (dyeB) item.colorB = window.DyeSystem.toClothingColor(dyeB);
       if (showPatternDye) item.colorC = window.DyeSystem.toClothingColor(dyeC);
@@ -1020,7 +1021,8 @@
       equipmentDeps?.showToast?.('Obtain a cloth garment before using it as a loom template.', false);
       return false;
     }
-    const dyes = ownedGlobalDyes();
+    const allDyes = ownedGlobalDyes(); // Global collection now includes material finishes.
+    const dyes = allDyes.filter(dye => (dye.group || 'cloth') === 'cloth'); // Trim and pattern ink remain ordinary dye.
     if (!dyes.length) {
       if (!reweaveUid && window.FurHoodLeatherworking?.openLoom) return window.FurHoodLeatherworking.openLoom(equipmentDeps, { advanced }); // Natural hides need no dyes or prior dye unlocks.
       equipmentDeps?.showToast?.('No unlocked dyes are available.', false);
@@ -1201,7 +1203,7 @@
     const selectedMaterial = () => isReweave ? reweaveMaterial : (MATERIALS[state.materialId] || MATERIALS.light);
     const patternRoles = () => patternRolesForLayers(state.layers); // Gives front/back sprites sharing one cloth role a single loom pattern control.
     const hasSecondary = () => !!festivalMaskMaterial(selectedBlueprint()) || (!reweaveItem?.furTrimColorName && layersUseSecondaryDye(state.layers)); // Shows Trim only when this garment actually has a palette-B cloth layer.
-    const dyeById = id => window.DyeSystem?.getById?.(id) || dyes.find(dye => dye.id === id) || dyes[0];
+    const dyeById = id => id ? (window.DyeSystem?.getById?.(id) || allDyes.find(dye => dye.id === id) || null) : null;
     const selectedPrimaryHex = () => isReweave && !hybridCap && !reweaveItem?.furTrimColorName ? clothingColorHex(reweaveItem.colorA) : dyeById(state.dyeA)?.hex;
     const selectedSecondaryHex = () => {
       const trimUsesB = state.trimEnabled && normalizeTrimDyeSlot(state.trimDyeSlot) === 'B'; // Lets a normally single-color garment preview a newly-added B-colored trim during reweave.
@@ -1439,6 +1441,15 @@
     async function refreshPreview() {
       const revision = ++state.previewRevision; // Every awaited stage below validates this before committing UI.
       const bp = selectedBlueprint();
+      const primaryGroup = window.ClothingDyeGroups?.groupFor(bp, 'A') || 'cloth'; // Per-article primary palette.
+      const primaryDyes = allDyes.filter(dye => (dye.group || 'cloth') === primaryGroup);
+      const primarySelect = overlay.querySelector('[data-field="dyeA"]');
+      if (!primaryDyes.some(dye => dye.id === state.dyeA)) state.dyeA = primaryDyes[0]?.id || '';
+      if (primarySelect.dataset.materialDyeGroup !== primaryGroup) {
+        primarySelect.innerHTML = dyeOptionHtml(primaryDyes, state.dyeA);
+        primarySelect.dataset.materialDyeGroup = primaryGroup;
+        overlay.querySelector('[data-primary-field] label').textContent = primaryGroup === 'cloth' ? 'Dye A — primary' : window.ClothingDyeGroups.labelFor(primaryGroup) + ' — primary';
+      }
       const blueprintId = bp.baseCosmeticId; // Used to reject a render for a template that is no longer selected.
       const material = selectedMaterial();
       const weaving = weavingFromState(); // One immutable snapshot drives stats, controls, and pixels for this refresh.
@@ -1551,7 +1562,7 @@
     const cost = baseCost * (weavingHasOverpass(weaving) ? 2 : 1);
     const inventory = equipmentDeps?.inventory;
     const missing = maskRecipe && missingMaskMaterial(maskRecipe,inventory); // Validate every material before any inventory mutation.
-    if (!inventory || Number(inventory[material.itemKey]) < cost || missing) {
+    if (!inventory || (Number(inventory[material.itemKey]) || 0) < cost || missing) {
       equipmentDeps?.showToast?.(missing ? `Need ${missing.count} ${missing.label}.` : `Need ${cost} ${material.label}.`, false);
       return false;
     }
@@ -1564,7 +1575,8 @@
     const dyeA = dyeById(state.dyeA);
     const dyeB = needsDyeB ? dyeById(state.dyeB) : null;
     const dyeC = needsDyeC ? dyeById(state.dyeC) : null;
-    if (!dyeA || (needsDyeB && !dyeB) || (needsDyeC && !dyeC)) {
+    const policy = window.ClothingDyeGroups; // Validate all channels before consuming ingredients.
+    if (!dyeA || (needsDyeB && !dyeB) || (needsDyeC && !dyeC) || (policy && (!policy.accepts(bp, 'A', dyeA) || (needsDyeB && !policy.accepts(bp, 'B', dyeB)) || (needsDyeC && !policy.accepts(bp, 'C', dyeC))))) {
       equipmentDeps?.showToast?.('Choose all required dyes.', false);
       return false;
     }
@@ -1634,16 +1646,16 @@
     const crossPatternDyes = hasPattern && weavingUsesCrossDyePatterns(weaving); // Saved mode removes the need for a separate pattern ink.
     const needsDyeC = festivalMaskAccent(item) || (hasPattern && !crossPatternDyes) || (hasTrim && trimDyeSlot === 'C'); // Preserve the independently authored Grehlr accent.
     const needsDyeB = crossPatternDyes || (hasTrim && trimDyeSlot === 'B'); // Reweaving can introduce B for base motifs even on a base-only article.
-    if (needsDyeC && !patternDye) {
+    if (needsDyeC && (!patternDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'C', patternDye)))) {
       equipmentDeps?.showToast?.('Choose dye C first.', false);
       return false;
     }
-    if (needsDyeB && !secondaryDye) {
+    if (needsDyeB && (!secondaryDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'B', secondaryDye)))) {
       equipmentDeps?.showToast?.('Choose dye B first.', false);
       return false;
     }
 
-    if ((isReweavableClothComponent(item) || item?.furTrimColorName) && !primaryDye) { equipmentDeps?.showToast?.('Choose a cap dye first.', false); return false; }
+    if ((isReweavableClothComponent(item) || item?.furTrimColorName) && (!primaryDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'A', primaryDye)))) { equipmentDeps?.showToast?.('Choose a cap dye first.', false); return false; }
     inventory[material.itemKey] -= cost;
     equipmentDeps?.clampInventoryStack?.(material.itemKey);
     if (isReweavableClothComponent(item) || item?.furTrimColorName) {

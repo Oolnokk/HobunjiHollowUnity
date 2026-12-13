@@ -108,5 +108,5 @@ for (const turn of [0, .1, .4, 1]) for (const scale of [0, .2, 1]) for (const st
 assert.equal(weightAt(.2, 0, 2).turn, .4);
 assert.equal(weightAt(0, 0, 4).turn, 0, 'strength never expands the radius');
 assert.match(attackEditor, /id="neckStrength"[^>]*max="4"[^>]*value="1"/);
-assert.match(attackEditor, /neckJoint\.rotation\.y = handCalibrationPresentationActive \? 0 : -rig\.rotation\.y;/);
+assert.match(attackEditor, /const yaw = handCalibrationPresentationActive \? 0 : -rig\.rotation\.y;[\s\S]{0,400}else neckJoint\.rotation\.y = yaw;/, 'neck strength never scales the body counter-turn (rotation tests add their yaw on top)');
 assert.match(attackEditor, /neckPreviewRadiusCustomized \|\| neckPreviewWeightStrength !== 1/);
