@@ -789,7 +789,11 @@
         return button;
       };
       controls.append(makeArrow(-1, '_prev', '◀'), select, makeArrow(1, '_next', '▶'));
-      slot.append(label, controls);
+      const tradeoff = document.createElement('div'); // The selected maneuver's tactical role remains visible on mobile and controller.
+      tradeoff.className = 'settings-desc';
+      const def = catalog.get(choices[index]);
+      tradeoff.textContent = def ? 'Benefit: ' + def.benefit + ' Drawback: ' + def.drawback : '';
+      slot.append(label, controls, tradeoff);
       detail.appendChild(slot);
     });
   }

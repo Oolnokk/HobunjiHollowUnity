@@ -21,6 +21,7 @@ assert.equal(api.isCustomizableCombo({id:'tap1'},'swingCombo','foot','none'),fal
 const detail=node('div');api.renderComboChoices(detail,'hatchet');
 const slots=detail.children.filter(x=>x.className==='loadout-slot');
 assert.equal(slots.length,3);
+assert.equal(slots.every(s=>s.children[2].textContent.includes('Benefit:')&&s.children[2].textContent.includes('Drawback:')),true);
 const controls=slots.map(s=>s.children[1].children);
 const selects=controls.map(c=>c[1]);
 assert.deepEqual(selects.map(s=>s.children.length),[4,5,5]);

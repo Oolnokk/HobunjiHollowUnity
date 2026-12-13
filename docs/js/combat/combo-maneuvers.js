@@ -9,20 +9,33 @@
     const impacts=Object.freeze((options.impacts||[hit()]).map(h=>Object.freeze({...h}))); // Per-impact budgets relative to the existing slot.
     definitions.set(id,Object.freeze({id,label,role,isDefault:defaults.includes(id),geometry:'cone',coneScale:1,rangeScale:1,cadenceScale:1,staminaScale:1,footingScale:1,...options,impacts,forms:Object.freeze(['sweep','thrust'])}));
   }
-  add(defaults[0],'Standard Opener',roles[0]);
-  add('comboAdvancingStrike','Advancing Strike',roles[0],{coneScale:.8,rangeScale:1.1,impacts:[hit(.95,1.3)],staminaScale:1.1});
-  add('comboBroadStrike','Broad Strike',roles[0],{coneScale:1.7,rangeScale:.85,impacts:[hit(.9,.7)]});
-  add('comboRapidOpener','Rapid Opener',roles[0],{coneScale:.8,cadenceScale:.65,staminaScale:1.15,impacts:[hit(.5,.35,.5,.45),hit(.5,.5,.5,.65)]});
-  add(defaults[1],'Standard Follow-up',roles[1]);
-  add('comboDoubleStrike','Double Strike',roles[1],{cadenceScale:.6,staminaScale:1.15,impacts:[hit(.5,.35,.5,.45),hit(.5,.5,.5,.7)]});
-  add('comboTripleStrike','Triple Strike',roles[1],{coneScale:.8,cadenceScale:.48,staminaScale:1.3,impacts:[hit(.3,.35,.3,.35),hit(.3,.5,.3,.45),hit(.4,.65,.4,.7)]});
-  add('comboWhirl','Whirl',roles[1],{geometry:'circle',rangeScale:.85,cadenceScale:1.2,staminaScale:1.25,impacts:[hit(.85,.25,1,.8)]});
-  add('comboDrivingStrike','Driving Strike',roles[1],{coneScale:1.1,rangeScale:1.1,impacts:[hit(1,1.4,1,.8)],staminaScale:1.15});
-  add(defaults[2],'Standard Finisher',roles[2]);
-  add('comboGroundbreaker','Groundbreaker',roles[2],{geometry:'circle',rangeScale:.8,cadenceScale:1.2,staminaScale:1.3,footingScale:1.35,impacts:[hit(.9,.2,1,.85)]});
-  add('comboCyclone','Cyclone',roles[2],{geometry:'circle',rangeScale:1.1,cadenceScale:1.35,staminaScale:1.45,impacts:[hit(.85,.25,1,1.1)]});
-  add('comboFinalBarrage','Final Barrage',roles[2],{cadenceScale:.55,staminaScale:1.35,impacts:[hit(.25,.35,.25,.2),hit(.25,.5,.25,.3),hit(.5,.65,.5,.75)]});
-  add('comboCrushingStrike','Crushing Strike',roles[2],{coneScale:.75,cadenceScale:1.25,staminaScale:1.25,impacts:[hit(1.2,.8,1,1.2)]});
+  // Multipliers are relative to the standard attack in the same stage and weapon form.
+  // Multi-impact damage is a total budget, not a per-hit bonus; fixed effect budgets stay at one.
+  add(defaults[0],'Standard Opener',roles[0],{benefit:'Reliable, inexpensive opening hit.',drawback:'No specialized reach, speed or area advantage.'});
+  add('comboAdvancingStrike','Advancing Strike',roles[0],{coneScale:.75,rangeScale:1.1,impacts:[hit(.8,1.5,1,.85)],staminaScale:1.1,
+    benefit:'50% longer lunge and 10% greater reach.',drawback:'20% less damage, narrower aim and 10% more Stamina.'});
+  add('comboBroadStrike','Broad Strike',roles[0],{coneScale:1.85,rangeScale:.75,impacts:[hit(.85,.6,1,.8)],
+    benefit:'85% wider attack angle for catching nearby enemies.',drawback:'25% less reach, 40% shorter lunge and 15% less damage.'});
+  add('comboRapidOpener','Rapid Opener',roles[0],{coneScale:.85,cadenceScale:.46,staminaScale:1.15,impacts:[hit(.4,.35,.5,.35),hit(.45,.55,.5,.55)],
+    benefit:'First hit arrives 54% sooner; two chances to connect and finish opening the combo quickly.',drawback:'15% less total damage, shorter total lunge and 15% more Stamina.'});
+  add(defaults[1],'Standard Follow-up',roles[1],{benefit:'Reliable damage and Stamina economy.',drawback:'No specialized pursuit, area or extra-hit advantage.'});
+  add('comboDoubleStrike','Double Strike',roles[1],{coneScale:.85,rangeScale:.95,cadenceScale:.72,staminaScale:1.3,impacts:[hit(.55,.35,.5,.35),hit(.6,.6,.5,.55)],
+    benefit:'Two strikes deal 15% more total damage if both connect; first hit arrives sooner.',drawback:'30% more Stamina, narrower aim and 44% longer time to deliver both hits.'});
+  add('comboTripleStrike','Triple Strike',roles[1],{coneScale:.85,cadenceScale:.58,staminaScale:1.35,impacts:[hit(.25,.35,.3,.25),hit(.3,.5,.3,.3),hit(.35,.75,.4,.4)],
+    benefit:'Three opportunities to reconnect, with progressively longer lunges and 60% more total potential travel.',drawback:'10% less total damage, 35% more Stamina and 74% longer time to deliver all hits.'});
+  add('comboWhirl','Whirl',roles[1],{geometry:'circle',rangeScale:.8,cadenceScale:1.25,staminaScale:1.25,impacts:[hit(.7,.2,1,.7)],
+    benefit:'Full-circle attack catches enemies surrounding you.',drawback:'30% less damage, shorter reach and lunge, slower strike and 25% more Stamina.'});
+  add('comboDrivingStrike','Driving Strike',roles[1],{coneScale:.8,rangeScale:1.2,cadenceScale:1.15,impacts:[hit(.9,1.65,1,.6)],staminaScale:1.2,
+    benefit:'65% longer lunge, 20% greater reach and reduced knockback to stay close for the finisher.',drawback:'Narrower aim, 10% less damage, slower strike and 20% more Stamina.'});
+  add(defaults[2],'Standard Finisher',roles[2],{benefit:'Reliable single-hit Death Mark and balanced recovery, damage and cost.',drawback:'No specialized area, Footing or burst-damage advantage.'});
+  add('comboGroundbreaker','Groundbreaker',roles[2],{geometry:'circle',rangeScale:.75,cadenceScale:1.3,staminaScale:1.3,footingScale:1.85,impacts:[hit(.75,.15,1,.4)],
+    benefit:'Close circular impact with about 39% more damage-derived Footing pressure and little knockback.',drawback:'25% less Health damage and reach, minimal lunge, slower strike and 30% more Stamina.'});
+  add('comboCyclone','Cyclone',roles[2],{geometry:'circle',rangeScale:1.05,cadenceScale:1.45,staminaScale:1.5,impacts:[hit(.7,.2,1,1.25)],
+    benefit:'Wide full-circle finisher with 25% more knockback to clear a crowd.',drawback:'30% less damage, 50% more Stamina, little forward travel and 45% slower timing.'});
+  add('comboFinalBarrage','Final Barrage',roles[2],{coneScale:.9,cadenceScale:.65,staminaScale:1.45,impacts:[hit(.25,.25,.25,.15),hit(.35,.4,.25,.2),hit(.65,.6,.5,.55)],
+    benefit:'Three escalating strikes deal 25% more total damage if all connect, with progressive lunges.',drawback:'45% more Stamina, nearly twice the time to deliver all hits, less total knockback; only the final hit grants a Death Mark.'});
+  add('comboCrushingStrike','Crushing Strike',roles[2],{coneScale:.65,rangeScale:.9,cadenceScale:1.35,staminaScale:1.3,impacts:[hit(1.35,.75,1,1.15)],
+    benefit:'35% more damage and 15% more knockback in a single powerful impact.',drawback:'35% narrower aim, shorter reach and lunge, 35% slower timing and 30% more Stamina.'});
   // Reuse the existing weapon-neutral quick-attack keyframes, preserving their authored grip and reach envelope.
   const poseDonors = Object.freeze({
     comboAdvancingStrike:'mercySpike', comboBroadStrike:'backstabFlick',
