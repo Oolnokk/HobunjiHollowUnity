@@ -26300,6 +26300,7 @@
           && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions');
       }
 
+      let quickFlaskPreviousItemKey = null; // Restores the remembered item across the temporary flask draw.
       // A flask keeps the normal item-mode aim/throw controls, but remembers the exact drawn combat slot.
       function equipQuickFlask(itemKey) {
         if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')
@@ -26308,6 +26309,7 @@
         const index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
         if (index < 0) return null;
         const priorSlot = activeTool; // Restored directly after launch, never by toggling the weapon button.
+        quickFlaskPreviousItemKey = getActiveInventoryItem()?.key || null;
         interruptBandagingForAction('alchemy_flask_primary');
         cancelQuickEquipmentActions();
         window.Spyglass?.stow?.('quick flask selected');
@@ -26325,6 +26327,9 @@
         _heldThrowAimT = 0;
         _heldThrowAnimProgress = 0;
         heldItemHolder.visible = false;
+        const rememberedIndex = getInventoryStackItems().findIndex(entry => entry.key === quickFlaskPreviousItemKey); // Re-resolve after the flask debit may shift the list.
+        quickFlaskPreviousItemKey = null;
+        if (rememberedIndex >= 0) activeItemIndex = rememberedIndex;
         setActiveTool(priorSlot, { silent: true }); // Normal equip path restores HUD, mesh and exact melee/ranged slot.
         return true;
       }
