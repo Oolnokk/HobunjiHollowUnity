@@ -1358,12 +1358,14 @@
     window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Match the ordinary ResourceSystem transaction's credit.
     RS.settleSoulweight(entity, lost, transaction);
 
+    if (opts.rangedHeadshotMastery) RS.applyRangedHeadshotMastery?.(entity, opts, 'before');
     RS.applyAttackAfflictions?.(entity, opts); // The live alcohol adapter uses the same attack-power, alias and attacker-specific perk calculation as ordinary damage.
     if (opts.fixedAfflictionBuildup) {
       for (const [id, value] of Object.entries(opts.fixedAfflictionBuildup)) {
         if (RS.AFFLICTIONS[id] && Number.isFinite(value) && value > 0) RS.addAttackAffliction(entity, id, value, opts); // Preserve authored fixed on-hit effects through Drunken Health's specialized damage path.
       }
     }
+    if (opts.rangedHeadshotMastery) RS.applyRangedHeadshotMastery?.(entity, opts, 'after');
     enforceDrunkenCaps(entity);
     RS.showAttackEffect?.(entity, 'health', lost, opts);
     if (opts.ranged === true && opts.headshot === true && !opts.environmentalImpact) window.WorldPopupText?.showHeadshotCallout?.(entity, opts.attacker); // This live damage adapter replaces the base transaction; no double callout.
