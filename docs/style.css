@@ -1171,13 +1171,13 @@
     }
     #mpMetalCraftShop .foundry-section > h3,
     #mpMetalCraftShop .foundry-section > p { margin: 0; }
-    #mpMetalCraftShop .foundry-section label {
+    #mpMetalCraftShop .foundry-section label:not(.smithy-metal-select) {
       display: grid;
       grid-template-columns: minmax(50px, auto) minmax(0, 1fr);
       align-items: center;
       gap: 8px;
     }
-    #mpMetalCraftShop .foundry-section select {
+    #mpMetalCraftShop :is(.foundry-section, .smithy-tab-panel) select {
       min-width: 0;
       width: 100%;
       padding: 7px 9px;
@@ -4362,6 +4362,40 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
   min-width: 0; max-width: 100%; flex-wrap: wrap;
 }
 #smithyShopControls .pattern-quick-controls input { min-width: 0; max-width: 100%; }
+/* Smith pages: tab bar, picture pickers, compact recipe/detail cards (js/smithy-menu-ui.js). */
+#smithyShopControls .smithy-tabs { position: sticky; top: 0; z-index: 2; padding: 4px 0; background: var(--glass-2, #181b1e); margin-bottom: 6px; }
+#smithyShopControls .smithy-tab { font-size: clamp(10px, 1.6vmin, 13px); min-height: 40px; }
+#smithyShopControls .smithy-tab-panel { display: grid; gap: 8px; min-width: 0; }
+#smithyShopControls .smithy-picker-label,
+#smithyShopControls .smithy-subsection-title { font-weight: 650; font-size: 12px; color: var(--text); margin: 2px 0 4px; }
+#smithyShopControls .smithy-pick-grid {
+  display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+}
+#smithyShopControls .smithy-pick {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;
+  padding: 5px 3px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(255,255,255,0.045); color: var(--muted); cursor: pointer;
+}
+#smithyShopControls .smithy-pick.selected { color: var(--accent); border-color: rgba(249,226,138,0.6); background: rgba(249,226,138,0.1); }
+#smithyShopControls .smithy-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#smithyShopControls .smithy-pick-art { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 52px; }
+#smithyShopControls .smithy-pick-art img { max-width: 100%; max-height: 52px; object-fit: contain; }
+#smithyShopControls .smithy-pick-art img[hidden] { display: none; }
+#smithyShopControls .smithy-pick-art img:not([hidden]) ~ .smithy-pick-icon,
+#smithyShopControls .smithy-pick-icon:has(~ img:not([hidden])) { display: none; }
+#smithyShopControls .smithy-pick-icon { font-size: 26px; }
+#smithyShopControls .smithy-pick-name { font-size: 11px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+#smithyShopControls .smithy-pick-note { font-size: 10px; opacity: .8; }
+#smithyShopControls .smithy-fields { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+#smithyShopControls .smithy-metal-select { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex: 1 1 180px; }
+#smithyShopControls .smithy-metal-select select { flex: 1 1 auto; min-width: 0; min-height: 34px; }
+#smithyShopControls .smithy-field-label { font-size: 12px; white-space: nowrap; }
+#smithyShopControls .smithy-swatch { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(0,0,0,.5); box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+#smithyShopControls .smithy-subsection { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+#smithyShopControls .smithy-current { font-size: 12px; color: var(--accent); margin-bottom: 4px; }
+#smithyShopControls .smithy-hint { font-size: 11px; color: var(--muted); margin: 2px 0; }
+#smithyShopControls .smithy-pattern-placement { margin-top: 6px; padding: 6px; border: 1px dashed var(--border); border-radius: 8px; }
+#smithyShopControls .smithy-detail .mc-reinforce-btn { margin-top: 4px; }
 @container (max-width: 330px) {
   #smithyShopControls .shop-row > .shop-buy-btn { flex: 1 1 100%; }
   #smithyShopControls .mc-tool-controls > * { flex: 1 1 100%; width: 100%; }

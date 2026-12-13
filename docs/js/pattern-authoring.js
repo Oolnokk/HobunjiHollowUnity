@@ -1085,7 +1085,7 @@
     details.className = 'pattern-quick-controls';
     details.style.cssText = 'margin:7px 0;padding:7px;border:1px solid #627d78;border-radius:8px;color:inherit;';
     const summary = document.createElement('summary'); // A normal focusable disclosure for compact/mobile menus.
-    summary.textContent = 'Advanced: ' + (options.title || 'Pattern placement');
+    summary.textContent = options.summary || ('Advanced: ' + (options.title || 'Pattern placement')); // Callers may name the disclosure in their own words.
     summary.style.cssText = 'cursor:pointer;font-weight:650;margin-bottom:6px;';
     details.appendChild(summary);
     let reroll = createFrameReroller(); // Independent per pattern role; reset when this assignment is cleared.

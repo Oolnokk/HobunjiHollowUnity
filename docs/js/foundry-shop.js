@@ -45,18 +45,8 @@
     node.textContent = text; node.className = className;
     return node;
   }
-  function select(label, values, labels, value, changed) {
-    const wrapper = element('label', label + ' '); // Native inputs support mobile and existing controller menu navigation.
-    const input = document.createElement('select'); // Filtered unlocked catalog.
-    input.setAttribute('aria-label', label);
-    for (const key of values) {
-      const option = element('option', labels(key)); // Option labels come from the same authoring manifest.
-      option.value = key; input.appendChild(option);
-    }
-    input.value = value;
-    input.onchange = () => { global.SmithyItemPreview?.saved('foundry-builder'); changed(input.value); deps.rerender(); };
-    wrapper.appendChild(input);
-    return wrapper;
+  function pick(changed) { // Every picker change shows the builder in the shared preview and rebuilds the menu.
+    return value => { global.SmithyItemPreview?.saved('foundry-builder'); changed(value); deps.rerender(); };
   }
   function render(list) {
     if (!deps || !global.TownMine || !global.ModularWeapons) return;
@@ -65,8 +55,8 @@
     const section = element('section', '', 'foundry-section'); // Live investment/builder panel inside the smith menu.
     section.style.cssText = 'padding:12px;border:1px solid #479c89;border-radius:8px;margin-bottom:12px;display:grid;grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%;box-sizing:border-box;gap:10px';
     list.appendChild(section);
-    section.appendChild(element('h3', status.built ? '⚒️ Foundry — Custom Weapons' : 'Town Improvement — Foundry'));
     if (!status.built) {
+      section.appendChild(element('h3', 'Town Improvement — Foundry'));
       section.appendChild(element('p', "Read Kzubug's foundry proposal in the pile of letters on Father Hunundi's desk."));
       return;
     }
@@ -82,10 +72,16 @@
     const allowedHeads = available.heads.filter(head => !global.ModularWeapons.isDisallowed(selection.shaft, head)); // Shared pair restrictions apply to the menu and purchase validation.
     if (!allowedHeads.includes(selection.head)) selection.head = allowedHeads[0] || '';
     if (!deps.VERDIGRIS_METAL_KEYS.includes(selection.metal)) selection.metal = deps.VERDIGRIS_METAL_KEYS[0];
-    section.appendChild(select('Shaft', available.shafts, key => config.shafts[key].label, selection.shaft, value => { selection.shaft = value; }));
+    const ui = global.SmithyMenuUI; // Shared picture pickers: parts are chosen by their artwork, not a remembered name.
+    section.appendChild(element('p', 'Combine an unlocked haft with an unlocked head.', 'foundry-intro'));
+    section.appendChild(ui.pictureGrid({ label: '1 · Shaft', items: available.shafts.map(key => ({ key, label: config.shafts[key].label, sprite: config.shafts[key].sprite })),
+      value: selection.shaft, onPick: pick(value => { selection.shaft = value; }) }));
     if (!allowedHeads.length) { section.appendChild(element('p', 'No unlocked heads are allowed on this shaft. Choose another shaft.')); return; }
-    section.appendChild(select('Head', allowedHeads, key => `${config.heads[key].label} (${global.ModularWeapons.weaponDamageType(selection.shaft,key)})`, selection.head, value => { selection.head = value; }));
-    section.appendChild(select('Metal', deps.VERDIGRIS_METAL_KEYS, key => deps.METAL_DEFS[key].label, selection.metal, value => { selection.metal = value; }));
+    section.appendChild(ui.pictureGrid({ label: '2 · Head', items: allowedHeads.map(key => ({ key, label: config.heads[key].label, sprite: config.heads[key].sprite,
+      note: global.ModularWeapons.weaponDamageType(selection.shaft, key) })), value: selection.head, onPick: pick(value => { selection.head = value; }) }));
+    section.appendChild(ui.metalSelect({ label: 'Metal', keys: deps.VERDIGRIS_METAL_KEYS, metals: deps.METAL_DEFS, value: selection.metal,
+      optionLabel: key => deps.METAL_DEFS[key].label + (deps.getGearInventory()?.tools?.[global.ModularWeapons.itemKey(selection.shaft, selection.head, key)] ? ' ✓ owned' : ''),
+      onChange: pick(value => { selection.metal = value; }) }));
     const item = global.ModularWeapons.itemKey(selection.shaft, selection.head, selection.metal); // Preview and purchase refer to the same saved key.
     const definition = deps.TOOL_ITEM_DEFS[item]; // Registered combined head/haft abilities, including canonical equipment slots and mastery policies.
     const cost = config.craftCost; // Authored new-weapon cost.
@@ -125,6 +121,7 @@
     if (definition.weaponAssembly?.flail)
       weaponDetails.appendChild(element('p', 'Flexible rope/chain: attached to the haft and head with live swinging physics. ' + (sharedPreview ? 'The shop preview shows the head in its suspended rest pose.' : 'The still image previews the haft; the head is rendered separately while equipped.')));
     section.appendChild(weaponDetails);
+    if (!global.SmithyMenuUI.devMode()) return; // Assembly diagnostics are a developer tool; players never see the JSON dump.
     const debug = element('details', '', 'foundry-weapon-diagnostics'); // Console-free mobile diagnostics, opened only on demand.
     debug.appendChild(element('summary', 'Weapon assembly diagnostics'));
     debug.appendChild(element('pre', JSON.stringify({ ...global.ModularWeapons.diagnostics(item), slots: definition.slots, handMode, flail: definition.weaponAssembly?.flail || null, settings: global.ModularWeapons.settings(selection.shaft, selection.head), forgeButton: { present: true, disabled: button.disabled, owned, shortages } }, null, 2)));

@@ -815,20 +815,6 @@
     return true;
   }
 
-  function treatmentOptionsHtml(item) {
-    const baseMetal = metalDef(item.metalKey);
-    const cosmeticOptions = Object.keys(deps?.METAL_DEFS || METAL_VISUAL_FALLBACKS)
-      .filter(key => metalDef(key).tier == null && (Number(deps?.inventory?.[deps?.metalBarItemKey?.(key)]) || 0) > 0)
-      .map(key => `<option value="cosmetic:${key}">Cosmetic: ${deps.esc?.(metalDef(key).label) || metalDef(key).label}</option>`);
-    return [
-      '<option value="clear">— live verdigris (clear treatment) —</option>',
-      `<option value="resistant">Verdigris-resistant coat (${deps.esc?.(baseMetal.label) || baseMetal.label})</option>`,
-      ...cosmeticOptions,
-      ...(window.PatternLibrary?.listAvailable?.() || []).map(entry => `<option value="library-pattern:${deps.esc(entry.id)}">Pattern: ${deps.esc(entry.label || entry.id)}</option>`),
-      '<option value="pattern">Author a verdigris-removal pattern…</option>',
-    ].join('');
-  }
-
   function treasureEligibleMetalKey() {
     const metalKeys = (deps?.VERDIGRIS_METAL_KEYS || Object.keys(DENSITY_G_CM3)).filter(key => DENSITY_G_CM3[key]);
     const townValue = window.TownMine?.getTownValue?.(); // Uses the same town-value eligibility gate as wilderness treasure and fishing chests.
@@ -870,103 +856,157 @@
       note: blueprintId === HELM_BLUEPRINT_ID ? note + ' · metal faceguard' : note };
   }
 
-  function renderSmithySection(list) {
-    if (!list || !deps) return false;
+  // Smith counter "Armor" tab: one compact recipe card per known blueprint
+  // (choose wool and metal from dropdowns) instead of a row per wool×metal.
+  const craftSelection = {}; // blueprintId → { metal, wool }; survives shop rerenders.
+  function renderSmithyCraftSection(list) {
+    const ui = window.SmithyMenuUI;
+    if (!list || !deps || !ui) return false;
     const blueprints = Object.values(ARMOR_BLUEPRINTS);
     if (!blueprints.length) return false;
-
-    const section = document.createElement('div');
-    section.className = 'shop-section-label';
-    section.textContent = '🛡 Metal Clothing';
-    list.appendChild(section);
-
-    for (const blueprint of blueprints) {
-      const recipeHdr = document.createElement('div');
-      recipeHdr.className = 'shop-section-label mc-metal-armor-recipe-label';
-      const unlocked = learnBlueprints().includes(blueprint.id); // UI and craft() share the permanent acquisition gate.
-      recipeHdr.textContent = blueprint.label + (unlocked ? '' : ' — acquire as loot to unlock');
-      list.appendChild(recipeHdr);
+    const known = learnBlueprints(); // UI and craft() share the permanent acquisition gate.
+    const locked = blueprints.filter(blueprint => !known.includes(blueprint.id));
+    const metals = deps.VERDIGRIS_METAL_KEYS || [];
+    for (const blueprint of blueprints.filter(entry => known.includes(entry.id))) {
       const barCost = Number(blueprint.craftBarCost) || DEFAULT_CRAFT_BAR_COST;
       const laborGold = Number(blueprint.craftLaborGold) || DEFAULT_CRAFT_LABOR_GOLD;
-
-      for (const woolId of (blueprint.woolOptions || [null])) {
+      const picked = craftSelection[blueprint.id] ||= {};
+      if (!metals.includes(picked.metal)) picked.metal = metals[0];
+      const woolIds = blueprint.woolOptions || [null];
+      if (!woolIds.includes(picked.wool)) picked.wool = woolIds[0];
+      const metalKey = picked.metal, woolId = picked.wool;
+      if (!metalKey) continue;
+      const metal = metalDef(metalKey);
       const wool = woolId ? HELM_WOOL_VARIANTS[woolId] : null; // Each alloy offers both independently weighted wool-cap recipes.
-      for (const metalKey of (deps.VERDIGRIS_METAL_KEYS || [])) {
-        const metal = metalDef(metalKey);
-        const barKey = deps.metalBarItemKey(metalKey);
-        const ownedBars = inventoryCount(barKey);
-        const affordable = ownedBars >= barCost && inventoryCount('gold') >= laborGold && (!wool || inventoryCount(wool.key) >= blueprint.woolCost); // Mirrors craft()'s own checks so the button never offers an impossible recipe.
-        const alreadyOwned = !blueprint.allowDuplicates && !!ownedForBlueprintMetal(blueprint.id, metalKey);
-        const weight = weightForBlueprintMetal(blueprint.id, metalKey, woolId || 'light');
-        const row = document.createElement('div');
-        row.className = 'shop-row mc-metal-armor-craft-row';
-        row.innerHTML = `
-          <div class="sh-icon">${blueprint.icon || '🛡'}</div>
-          <div class="sh-info">
-            <div class="sh-name">${deps.esc(metal.label)} ${deps.esc(blueprint.label)}${wool ? " — " + wool.label : ""}</div>
-            <div class="sh-desc">Approx. mass ~${weight.massKg.toFixed(2)} kg · ${weight.weightUnits.toFixed(2)} outfit-weight units · bars owned: ${ownedBars}${alreadyOwned ? ' — already smithed' : ''}</div>
-            <div class="sh-price">${barCost} bars${wool ? " + " + blueprint.woolCost + " " + wool.label + " (" + inventoryCount(wool.key) + " owned)" : ""} + ${laborGold}g</div>
-          </div>
-          <button class="shop-buy-btn" data-metal-armor-blueprint="${blueprint.id}" data-metal-armor-metal="${metalKey}" ${!unlocked || alreadyOwned || !affordable ? 'disabled' : ''}>${!unlocked ? 'Locked' : alreadyOwned ? 'Owned' : 'Smith'}</button>
-        `;
-        row.querySelector('[data-metal-armor-blueprint]')?.addEventListener('click', () => craft(blueprint.id, metalKey, woolId || 'light'));
-        window.SmithyItemPreview?.register(row, 'armor-forge:' + blueprint.id + ':' + metalKey + ':' + (woolId || ''), () => {
-          const preview = armorPreview({ baseCosmeticId: blueprint.id, slot: blueprint.slot, metalKey, temperXp: 0 }, undefined,
-            metal.label + ' ' + blueprint.label + (wool ? ' — ' + wool.label : ''));
-          preview.note = blueprint.id === HELM_BLUEPRINT_ID ? 'Newly forged · metal faceguard' : 'Newly forged';
-          return preview;
-        });
-        list.appendChild(row);
+      const barKey = deps.metalBarItemKey(metalKey);
+      const ownedBars = inventoryCount(barKey);
+      const affordable = ownedBars >= barCost && inventoryCount('gold') >= laborGold && (!wool || inventoryCount(wool.key) >= blueprint.woolCost); // Mirrors craft()'s own checks so the button never offers an impossible recipe.
+      const alreadyOwned = !blueprint.allowDuplicates && !!ownedForBlueprintMetal(blueprint.id, metalKey);
+      const weight = weightForBlueprintMetal(blueprint.id, metalKey, woolId || 'light');
+      const card = ui.el('div', 'shop-row smithy-card mc-metal-armor-craft-row');
+      const info = ui.el('div', 'sh-info');
+      info.appendChild(ui.el('div', 'sh-name', `${blueprint.icon || '🛡'} ${blueprint.label}`));
+      const fields = ui.el('div', 'smithy-fields');
+      fields.appendChild(ui.metalSelect({ label: 'Metal', keys: metals, metals: deps.METAL_DEFS, value: metalKey,
+        optionLabel: key => metalDef(key).label + (!blueprint.allowDuplicates && ownedForBlueprintMetal(blueprint.id, key) ? ' ✓ owned' : ''),
+        onChange: value => { picked.metal = value; window.SmithyItemPreview?.saved('armor-forge:' + blueprint.id); deps.rerenderSmith?.(); } }));
+      if (blueprint.woolOptions) {
+        const label = ui.el('label', 'smithy-metal-select');
+        label.appendChild(ui.el('span', 'smithy-field-label', 'Lining'));
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', 'Lining');
+        for (const id of woolIds) {
+          const option = ui.el('option', '', `${HELM_WOOL_VARIANTS[id].label} (${inventoryCount(HELM_WOOL_VARIANTS[id].key)} owned)`);
+          option.value = id; select.appendChild(option);
+        }
+        select.value = woolId;
+        select.onchange = () => { picked.wool = select.value; window.SmithyItemPreview?.saved('armor-forge:' + blueprint.id); deps.rerenderSmith?.(); };
+        label.appendChild(select);
+        fields.appendChild(label);
       }
-      }
+      info.appendChild(fields);
+      info.appendChild(ui.el('div', 'sh-desc', `~${weight.massKg.toFixed(2)} kg · ${metal.label} bars: ${ownedBars}/${barCost}`));
+      info.appendChild(ui.el('div', 'sh-price', `${barCost} bars${wool ? ' + ' + blueprint.woolCost + ' ' + wool.label : ''} + ${laborGold}g`));
+      card.appendChild(info);
+      const button = ui.el('button', 'shop-buy-btn', alreadyOwned ? 'Owned' : 'Smith');
+      button.type = 'button';
+      button.dataset && (button.dataset.metalArmorBlueprint = blueprint.id);
+      button.disabled = alreadyOwned || !affordable;
+      button.onclick = () => craft(blueprint.id, metalKey, woolId || 'light');
+      card.appendChild(button);
+      window.SmithyItemPreview?.register(card, 'armor-forge:' + blueprint.id, () => {
+        const preview = armorPreview({ baseCosmeticId: blueprint.id, slot: blueprint.slot, metalKey, temperXp: 0 }, undefined,
+          metal.label + ' ' + blueprint.label + (wool ? ' — ' + wool.label : ''));
+        preview.note = blueprint.id === HELM_BLUEPRINT_ID ? 'Newly forged · metal faceguard' : 'Newly forged';
+        return preview;
+      });
+      list.appendChild(card);
     }
+    if (locked.length) list.appendChild(ui.el('p', 'smithy-hint', `Not yet learned: ${locked.map(entry => entry.label).join(', ')} — find one as loot to learn its pattern.`));
+    else if (!known.length) list.appendChild(ui.el('p', 'smithy-hint', 'No metal clothing patterns learned yet.'));
+    return true;
+  }
 
-    const owned = ownedMetalArmor();
-    if (!owned.length) return true;
-    const treatmentHdr = document.createElement('div');
-    treatmentHdr.className = 'shop-section-label';
-    treatmentHdr.textContent = '🛡 Metal Clothing — Temper & Cosmetic Treatments';
-    list.appendChild(treatmentHdr);
+  function currentTreatmentValue(item) {
+    const active = treatment(item);
+    if (!active) return 'clear';
+    if (active.mode === 'resistant') return 'resistant';
+    if (active.mode === 'cosmetic') return 'cosmetic:' + active.metalKey;
+    if (active.mode === 'pattern') return active.patternLibraryId ? 'library-pattern:' + active.patternLibraryId : 'keep';
+    return 'keep';
+  }
 
-    for (const item of owned) {
+  // Owned metal clothing for the smith's "My Gear" tab: picture, label, and a
+  // detail panel with Temper status and the finish chooser.
+  function smithyGearItems() {
+    if (!deps) return [];
+    return ownedMetalArmor().map(item => {
       normalizeItem(item);
       const blueprint = blueprintForItem(item);
-      const metal = metalDef(item.metalKey);
-      const weight = weightForItem(item);
-      const level = temperLevel(item);
-      const row = document.createElement('div');
-      row.className = 'shop-row mc-metal-armor-treatment-row';
-      const controls = level >= 5
-        ? `<div class="mc-tool-controls">
-             <select class="mc-metal-armor-treatment-select">${treatmentOptionsHtml(item)}</select>
-             <button class="shop-buy-btn mc-metal-armor-treatment-btn">Apply</button>
-           </div>`
-        : '<div class="sh-price">Cosmetic smith treatments unlock at Temper 5.</div>';
-      row.innerHTML = `
-        <div class="sh-icon">${blueprint?.icon || '🛡'}</div>
-        <div class="sh-info">
-          <div class="sh-name">${deps.esc(metal.label)} ${deps.esc(blueprint?.label || item.baseLabel || 'Metal Armor')}</div>
-          <div class="sh-desc">Temper ${level}/5 · ${deps.esc(treatmentText(item))} · ~${weight.massKg.toFixed(2)} kg / ${weight.weightUnits.toFixed(2)} weight units</div>
-          ${controls}
-        </div>
-      `;
+      const label = metalDef(item.metalKey).label + ' ' + (blueprint?.label || item.baseLabel || 'Metal Armor');
       const previewKey = 'armor:' + (item.uid || item.cosmeticId); // Duplicate armor recipes still have distinct saved articles.
-      window.SmithyItemPreview?.register(row, previewKey, choice => armorPreview(item, choice, metal.label + ' ' + (blueprint?.label || item.baseLabel || 'Metal Armor')));
-      row.querySelector('.mc-metal-armor-treatment-select')?.addEventListener('change', event => window.SmithyItemPreview?.choose(previewKey, event.target.value));
-      row.querySelector('.mc-metal-armor-treatment-btn')?.addEventListener('click', () => {
-        const choice = row.querySelector('.mc-metal-armor-treatment-select')?.value;
-        window.SmithyItemPreview?.choose(previewKey, choice);
-        if (choice === 'pattern') openVerdigrisPatternEditor(item);
-        else if (choice?.startsWith('library-pattern:')) {
-          const patternId = choice.slice('library-pattern:'.length); // Selected owned library motif; no authoring panel is needed.
-          const pattern = window.PatternLibrary?.getById?.(patternId);
-          if (pattern) applyVerdigrisPattern(item, pattern, patternId);
-          else deps.showToast?.('That pattern is unavailable.', false);
-        } else applyTreatment(item, choice);
+      return { key: previewKey, label, icon: blueprint?.icon || '🛡', visual: choice => armorPreview(item, choice, label),
+        renderDetail: host => renderSmithyGearDetail(host, item, previewKey, label) };
+    });
+  }
+
+  function renderSmithyGearDetail(host, item, previewKey, label) {
+    const ui = window.SmithyMenuUI;
+    const level = temperLevel(item);
+    const weight = weightForItem(item);
+    const active = treatment(item);
+    const card = ui.el('div', 'shop-row smithy-card smithy-detail mc-metal-armor-treatment-row');
+    const info = ui.el('div', 'sh-info');
+    info.appendChild(ui.el('div', 'sh-name', label));
+    info.appendChild(ui.el('div', 'sh-desc', `Temper ${level}/5 · ~${weight.massKg.toFixed(2)} kg`));
+    const finish = ui.el('div', 'smithy-subsection');
+    finish.appendChild(ui.el('div', 'smithy-subsection-title', 'Finish'));
+    finish.appendChild(ui.el('div', 'smithy-current', 'Now: ' + treatmentText(item)));
+    if (active?.mode === 'painted') {
+      finish.appendChild(ui.el('div', 'sh-desc', 'Guardian plating is painted on and cannot be reworked here.'));
+    } else if (level < 5) {
+      finish.appendChild(ui.el('div', 'sh-desc', `Finishes unlock at Temper 5 (now ${level}). Wear it while you work to temper it.`));
+    } else {
+      const current = currentTreatmentValue(item);
+      const cosmetic = Object.keys(deps?.METAL_DEFS || METAL_VISUAL_FALLBACKS)
+        .filter(key => metalDef(key).tier == null && ((Number(deps?.inventory?.[deps?.metalBarItemKey?.(key)]) || 0) > 0 || current === 'cosmetic:' + key))
+        .map(key => ({ value: 'cosmetic:' + key, label: 'Plate in ' + metalDef(key).label }));
+      const library = (window.PatternLibrary?.listAvailable?.() || []).map(entry => ({ value: 'library-pattern:' + entry.id, label: entry.label || entry.id }));
+      if (current.startsWith('library-pattern:') && !library.some(option => option.value === current)) library.unshift({ value: current, label: 'Current pattern' });
+      const chooser = ui.finishChooser({
+        ariaLabel: 'Armor finish',
+        current,
+        groups: [
+          { label: 'Plain', options: [{ value: 'clear', label: 'Live verdigris (no treatment)' }, { value: 'resistant', label: 'Resistant coat — stays clean' }] },
+          { label: 'Plating (uses that metal\'s bars)', options: cosmetic },
+          { label: 'Verdigris patterns', options: [...(current === 'keep' ? [{ value: 'keep', label: 'Current pattern (adjusted)' }] : []), ...library, { value: 'pattern', label: 'Draw / edit a pattern…' }] },
+        ],
+        describe: value => value === 'pattern' ? { label: 'Open pattern editor…' }
+          : value === current || value === 'keep' ? { label: 'Current finish', disabled: true }
+          : value === 'clear' ? { label: 'Remove treatment (bar refunded)' }
+          : { label: `Apply — ${TREATMENT_BAR_COST} bar + ${TREATMENT_LABOR_GOLD}g` },
+        onPreview: value => window.SmithyItemPreview?.choose(previewKey, value),
+        onApply: choice => {
+          window.SmithyItemPreview?.choose(previewKey, choice);
+          if (choice === 'pattern') openVerdigrisPatternEditor(item);
+          else if (choice?.startsWith('library-pattern:')) {
+            const patternId = choice.slice('library-pattern:'.length); // Selected owned library motif; no authoring panel is needed.
+            const pattern = window.PatternLibrary?.getById?.(patternId);
+            if (pattern) applyVerdigrisPattern(item, pattern, patternId);
+            else deps.showToast?.('That pattern is unavailable.', false);
+          } else applyTreatment(item, choice);
+        },
       });
-      if (treatment(item)?.mode === 'pattern') {
-        window.PatternQuickControls?.mount(row.querySelector('.sh-info') || row, {
+      finish.appendChild(chooser.element);
+      if (active?.mode === 'pattern') {
+        const placement = ui.el('div', 'smithy-pattern-placement');
+        placement.appendChild(ui.el('div', 'smithy-subsection-title', 'Pattern placement'));
+        placement.appendChild(ui.el('div', 'smithy-hint', 'Changes here apply instantly and are free — no Apply needed.'));
+        finish.appendChild(placement);
+        window.PatternQuickControls?.mount(placement, {
           title: 'Armor pattern placement',
+          summary: 'Fine-tune scale, position and rotation',
+          randomLabel: 'Randomize framing',
           getPattern: () => {
             const active = treatment(item);
             return active?.mode === 'pattern' ? (active.pattern || window.PatternLibrary?.getById?.(active.patternLibraryId) || null) : null;
@@ -979,9 +1019,12 @@
           },
         });
       }
-      list.appendChild(row);
     }
-    return true;
+    info.appendChild(finish);
+    card.appendChild(info);
+    window.SmithyItemPreview?.register(card, previewKey, choice => armorPreview(item, choice, label));
+    host.appendChild(card);
+    return card;
   }
 
   function debugSnapshot() {
@@ -1093,7 +1136,8 @@
     treasureEligibleMetalKey,
     prepareFestivalHelmPrize,
     learnBlueprints,
-    renderSmithySection,
+    renderSmithyCraftSection,
+    smithyGearItems,
     debugSnapshot,
     diagnosticsText,
     __test: Object.freeze({

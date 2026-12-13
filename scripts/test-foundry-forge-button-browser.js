@@ -91,6 +91,7 @@ function markup(size) {
           };
         }, { itemKey, longName });
         await page.addScriptTag({ path: path.join(root, 'docs/js/metal-reinforcement.js') }); // Match real gameplay load order and use real tier-aware bar costs.
+        await page.addScriptTag({ path: path.join(root, 'docs/js/smithy-menu-ui.js') });
         await page.addScriptTag({ path: path.join(root, 'docs/js/foundry-shop.js') });
         await page.addScriptTag({ path: path.join(root, 'docs/js/smithy-item-preview.js') });
         await page.addScriptTag({ path: path.join(root, 'docs/js/pattern-authoring.js') });

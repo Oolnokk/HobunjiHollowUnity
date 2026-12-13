@@ -181,7 +181,7 @@ assert(weaving.includes('MetalArmorSystem?.isMetalArmor?.(itemOrBlueprint)'), 'l
 assert.match(weaving, /const explicit = Number\(item\?\.weightUnits\);[\s\S]*if \(Number\.isFinite\(explicit\)/, 'explicit smith weight is honored before cloth-only fallback');
 
 const smith = read('docs/js/metal-craft-shop.js');
-assert(smith.includes('MetalArmorSystem?.renderSmithySection?.(list)'), 'smithy renders the new metal-clothing section');
+assert(smith.includes('MetalArmorSystem?.renderSmithyCraftSection?.('), 'smithy renders the metal-clothing section');
 assert(smith.includes('MetalArmorSystem?.init?.'), 'smithy injects existing inventory/save/avatar adapters into the generic metal-armor module');
 
 const game = read('docs/game.js');
