@@ -1857,11 +1857,12 @@
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       color: var(--text); font-size: 12px;
       opacity: 0; pointer-events: none;
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Hidden = not painted (backdrop blur); see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
       white-space: nowrap; max-width: calc(100vw - 40px);
       overflow: hidden; text-overflow: ellipsis;
     }
-    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); visibility: visible; transition: opacity 0.2s, transform 0.2s, visibility 0s; }
     #toast.nudge { transform: translateX(-50%) translateY(0); }
     #toast.ok   { border-color: rgba(127,232,154,0.4); }
     #toast.fail { border-color: rgba(255,128,96,0.4); }
@@ -2035,11 +2036,12 @@
       width: min(240px, 60vw);
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Hidden = not painted; see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
     #nestTakeHud.visible,
     #tentActionHud.visible,
-    #corpseLootHud.visible { opacity: 1; }
+    #corpseLootHud.visible { opacity: 1; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     #nestTakeHud .nest-take-label,
     #tentActionHud .nest-take-label,
     #corpseLootHud .nest-take-label {
@@ -2152,11 +2154,14 @@
       text-align: center;
       opacity: 0; pointer-events: none;
       transform: translateY(6px);
-      transition: opacity 0.22s, transform 0.22s;
+      visibility: hidden; /* Hidden = not painted (backdrop blur); see #menuBackdrop. */
+      transition: opacity 0.22s, transform 0.22s, visibility 0s linear 0.22s;
     }
     #gameTextBox.visible {
       opacity: 1; pointer-events: auto;
       transform: translateY(0);
+      visibility: visible;
+      transition: opacity 0.22s, transform 0.22s, visibility 0s;
     }
 
     /* ── NPC Dialogue Window: grid x:0 y:12 w:32 h:6 (32×18) ──
@@ -2174,12 +2179,15 @@
       pointer-events: none;
       opacity: 0;
       transform: translateY(10px);
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Closed = not painted; see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
     }
     #npcDialogue.open {
       opacity: 1;
       pointer-events: auto;
       transform: translateY(0);
+      visibility: visible;
+      transition: opacity 0.2s, transform 0.2s, visibility 0s;
     }
 
     /* Inner panel: flex row (left content | right response panel) */
@@ -2366,9 +2374,13 @@
       background: rgba(0,0,0,0.62);
       backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
       opacity: 0; pointer-events: none;
-      transition: opacity 0.22s;
+      /* Closed = not painted. An opacity-0 layer with a backdrop blur is still
+         painted and composited every frame; visibility flips only after the
+         fade-out finishes, and back at once when opening. */
+      visibility: hidden;
+      transition: opacity 0.22s, visibility 0s linear 0.22s;
     }
-    #menuBackdrop.open { opacity: 1; pointer-events: all; }
+    #menuBackdrop.open { opacity: 1; pointer-events: all; visibility: visible; transition: opacity 0.22s, visibility 0s; }
 
     /* Panel */
     #menuPanel {
@@ -2387,9 +2399,10 @@
       overflow: hidden;
       opacity: 0; pointer-events: none;
       transform: scale(0.97) translateY(6px);
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Closed = not painted (~6,600 elements); see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
     }
-    #menuPanel.open { opacity: 1; pointer-events: all; transform: scale(1) translateY(0); }
+    #menuPanel.open { opacity: 1; pointer-events: all; transform: scale(1) translateY(0); visibility: visible; transition: opacity 0.2s, transform 0.2s, visibility 0s; }
 
     /* Header */
     .mp-header {
@@ -2877,9 +2890,10 @@
       display: flex; align-items: center; justify-content: center;
       background: rgba(0,0,0,0.55);
       opacity: 0; pointer-events: none;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Closed = not painted; see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
-    .dye-panel.open { opacity: 1; pointer-events: auto; }
+    .dye-panel.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     .dye-panel-inner {
       width: min(560px, 92vw); max-height: 84vh;
       display: flex; flex-direction: column; gap: 10px;
@@ -2934,9 +2948,10 @@
       display: flex; flex-direction: column;
       background: #0b0f16;
       opacity: 0; pointer-events: none;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Closed = not painted (full-screen); see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
-    .house-layout-modal.open { opacity: 1; pointer-events: auto; }
+    .house-layout-modal.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     .house-layout-header {
       flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
       padding: 10px 14px; background: var(--glass-2); border-bottom: 1px solid var(--border-bright);

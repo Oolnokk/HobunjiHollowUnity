@@ -256,6 +256,12 @@
     loadLivestock,
     saveLivestock: (worldId, list) => writeField(worldId, 'livestock', list),
     setLivestockFrameCache: (list) => { livestockFrameCache = list || null; },
+    // Tothal year and world calendar (day, time, weather), moved from game.js's
+    // _loadTothalYear/_saveTothalYear/_loadWorldCalendar/_saveWorldCalendar.
+    loadTothalYear(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'lastTothalYear') ?? null; } catch { return null; } },
+    saveTothalYear: (worldId, year) => writeField(worldId, 'lastTothalYear', year),
+    loadCalendar(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'calendar') ?? null; } catch { return null; } },
+    saveCalendar: (worldId, calendar) => writeField(worldId, 'calendar', calendar),
     loadBreedingPairs,
     saveBreedingPairs: (worldId, list) => writeField(worldId, 'breedingPairs', list),
     loadIncubators: worldId => readWorldField(worldId, 'incubators'), // Incubation travels with the canonical world and every recovery snapshot.

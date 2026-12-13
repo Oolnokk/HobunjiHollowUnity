@@ -1,5 +1,138 @@
 # Performance investigation log
 
+## 13 Dec 2026: second player trace (build fbf1417): 10 → 17 fps; one more descendant `:has()`; in-place text writes
+
+**Result of the earlier fixes.** Same machine and save, 13 s trace. Overall 15.4 fps (200 commits). The steady 2–12 s window ran 16.9 fps, against 10–12 before. Per frame in that window:
+- 59 ms of main-thread tasks, of which 46.6 ms is script;
+- `UpdateLayoutTree` 2.6 ms;
+- `Commit` 1.1 ms.
+
+**Remaining restyles.** 39 restyles of about 800 elements, 12–28 ms each, arrived every 0.5 s: the FPS counter's text write again. Headless reproduction: restyles stay at about 9 elements until the inventory has been opened once, and then reach 800. Chrome only marks elements for `:has()` invalidation after a rule has been evaluated against them. Deleting rules one at a time found `#menuPanel:has(#mpInventory.active)` in `inventory-ui.js` (four sizing rules), which took 800 → 7.
+
+**Changes.**
+- `inventory-ui.js` mirrors `#mpInventory.active` onto `#menuPanel.inv-pane-active` with a class-only observer; the sizing rules use the class. Verified: the inventory gets `top: 20px` and `height: 320px` with `container-type: inline-size`, and switching to Settings returns `top: 40px` and `height: 280px`.
+- The FPS counter, the profiler overlay and the wilderness chunk status/overlay text now change their existing text node's `data` instead of assigning `textContent`. Assigning `textContent` replaces the node, a child-list change that makes Chrome re-check `:has()` rules on the ancestors; a character-data change does not. With the bad rule still present, in-place writes restyled 3 elements against 799. The remaining `:has()` rules in the codebase are therefore less likely to resurface through these writers.
+- Headless after both changes, inventory opened and closed, FPS counter on: the largest restyle in 8 s was 12 elements.
+
+**Transient, not steady.** `controller-ui-nav.js` `reconcileStack` (about 415 ms) and `zone-prop-render-batches.js` `ownerKindOf` (about 294 ms) appear only in the first 2 s (menu closing, a zone collect).
+
+**Steady costs per frame (2–12 s):**
+- `renderWorldPasses` 28.6 ms, including the opaque main draw (`withPortraitDrawOrder`) 17.6 ms, `suspendScopes` 3.9 ms, the screen outline mask 2.8 ms and `walkScene` 2.8 ms;
+- the player portrait recomposite 2.4 ms;
+- `refreshActionBar` 1.9 ms, including about 1.15 ms of `getStackItems`;
+- the weapon/hand rigs about 1.5 ms each.
+
+## 12 Dec 2026: per-frame Health-regeneration listeners; what else is left in the player trace
+
+**The vitals wrapper chain is thin.** In the player trace the six wrappers around `ResourceSystem.tick` (temple, combat recovery, corroded, footing, prone, drunken) add almost nothing of their own. About 1 ms per frame of the 1.3 ms inside `tick` is `dispatchEvent('hobunji-resource-change')`. It fires on every tick in which Health moves, so on every frame of passive regeneration.
+
+**Its listeners did work every frame:**
+- `inventory-character-effects.js` scheduled a full gear-effects snapshot and row rewrite for each event, even with the menu closed. It now does that only while the Gear inventory is visible (`#mpInventory.active.inv-mode-gear` inside an open `#menuPanel`). Opening that view still refreshes through `decorate()`, clicks and the 1 s interval. Headless with the 3 MB save: 0 panel mutations during 5.5 s of regeneration with the menu closed.
+- `game.js`'s Health popup accumulator cleared and re-armed a `setTimeout` per event. It moved to `js/health-change-popups.js` (`HealthChangePopups.init({ getPlayer, getPlayerMesh })`), which keeps one timer per character and re-checks the last change time when it fires. The popup is unchanged: summed, shown 240 ms after the last change, silent under 0.5. `scripts/test-health-change-popups.js` covers 60 frames of regeneration producing one popup from at most a handful of timers. Headless: one "+5.9 healing" popup after a 55 → 60 regeneration.
+
+**Not changed, for the record:**
+- **Controller listener:** `controller-ui-nav.js`'s body `transitionend` listener shows about 2 ms per frame of self time in the trace. That is an artifact: one `transitionend` dispatch hosted the profiler's own 1.8 s startup (`CpuProfiler::StartProfiling`). The other 69 dispatches took about 0.1 ms.
+- **Player portrait:** it recomposites about 6 times a second (`WorldPortraitLife.tickPlayer`, `intervalS` 0.16), about 2 ms per frame in the trace at 10 fps. With a beard under a woven hood, each recomposite reruns `negotiateBeardHood` (two 200×200 `getImageData` reads, a mask pass and `putImageData`). `_BEARD_HOOD_RESULT_CACHE` deliberately bypasses breathing hoods. The cost is time-based, so its share per frame falls as the frame rate rises.
+- **Item wheel list:** `InventoryWheelList.getStackItems` validates its cache on each of its 2 reads per frame by walking the whole inventory and catalog, about 143 µs per read with this save headless.
+- **Pre-render visibility:** `suspendScopes` costs about 3.6 ms per frame (zone-prop batches 1.6 ms, wilderness distance cull 1.2 ms, instanced-mesh view cull 0.35 ms) and is already tuned. The main opaque draw is about 9 ms of three.js `project`/`renderObject` time.
+
+## 12 Dec 2026: a player trace; descendant `:has()` rules turned overlay text writes into 113 ms full restyles
+
+**Source.** A 13 s Chrome Performance trace from a player's machine: a strong GPU, the 3 MB save above, Needlegrain Hollow. It ran at 10 fps (132 compositor commits), with the main thread busy 840 ms of every second.
+
+**Finding 1: full restyles.** 32 of the 132 frames had an `UpdateLayoutTree` of 4,513–4,519 elements, about 113 ms each. That is 3.7 s of the 13 s, and these frames are the visible hitches. The other 100 frames restyled 3–4 elements in under 1 ms.
+
+**Cause.** Matching CPU samples before each restyle gave a clean split: a `textContent` write came before all 32 large restyles and none of the small ones. The writes came from the FPS counter (`updatePerformanceUI` setting `#fpsCounter` text every 500 ms; the player had only the FPS counter on, not the Performance Profiler) and from the wilderness chunk status text (`refreshDebugText`, which refreshes even while its overlay is hidden). A text write on one small box should restyle only that box.
+
+**Bisect.** Headless, with the same save, one fixed `<pre>` whose text changes each frame:
+- unchanged page: 1,531 elements restyled per write (smaller DOM than the player's);
+- every `:has()` rule deleted: 1.
+
+Deleting rule groups one at a time placed most of it in `farm-menu-layout.js`. Three rules there use `:has(#livestockNurserySection.ctrl-nav-subtab-selected)`, a descendant `:has()` on the farm pane and its sections; deleting them took 1,531 to 40. The mail pulse's `body:has(#invKeyList .mail-unread)` took 40 to about 6. The remaining `body:has(#vitalsBar.is-active)` and `body:has(#actionPrompt.open)` rules cost about 1 element each and were left.
+
+**Changes.**
+- `farm-menu-layout.js` mirrors the Nursery's selected state onto `#mpFarm` as `farm-nursery-workspace-open`. A class-only MutationObserver filtered to `#livestockNurserySection` sets it, as does `applyLayout`, which runs when the nursery is rebuilt. The workspace CSS keys off that class. Verified: selecting the nursery hides the farm header, and deselecting restores it.
+- `key-item-system.js` `renderPackKeys` sets `body.mail-unread-present` from the rendered unread chips, and `mail-delivery.js`'s pulse CSS keys off it. Verified: a granted unread probe letter turns the class on (the `#menuBtn` animation is `mail-unread-pulse`), and reading it turns it off.
+- Result: a text write restyles 9 elements instead of 1,531. With the FPS counter and the Performance Profiler overlay both on for 6 s, the largest restyle was 9 elements.
+
+**Finding 2: a per-frame 3 MB read.** `stableAnimalXpFog` (`stable-animal-xp-events.js`) called `localStorage.getItem('hobunjiSaveMeta')` twice per frame to detect newly discovered locales. That cost 5.6–5.8 ms per frame in the trace. It now uses `HobunjiStorageQuota.getSaveMetaLocaleRevision()`: discovered-locale keys are cached per locale revision and recomputed only when it advances. The old string comparison remains for unguarded storage. The profiler overlay's "Save blob" line likewise rereads the save only when `getSaveMetaRevision()` changes.
+
+**Still on the frame in that trace.** The world render passes take about 18 ms. The `updatePlayerVitals` wrapper chain (temple, recovery, corroded, footing, prone, drunken) costs about 2 ms plus about 1.5 ms per wrapper inclusive. `suspendScopes` costs about 3.5 ms and `hidden-static-matrix-skip` `walkScene` about 2.6 ms. The vitals bar's DOM writes are guarded by equality checks and are not a restyle source.
+
+## 12 Dec 2026: CPU-only frame with a large save; closed menus are no longer painted
+
+**Method: stub the GPU work to see the CPU frame.** In the sandbox, SwiftShader holds the frame rate at about 3 fps, so every time-throttled system looks like per-frame work. Examples: the item-wheel list (500 ms cache), the camera shoulder clearance (`SHOULDER_RADIAL_REFRESH_MS`), portrait "life" redraws (`intervalS`) and NPC pathfinding (time budget plus failure backoff). Replacing `WorldRenderPipeline.renderFrame` and `renderer.render` with no-ops for 20 s lets the game loop run at full CPU speed, so throttles behave as on a real machine. The remaining main-thread cost is then real per-frame CPU (headless, 2.1 GHz Xeon).
+
+**With a long-played 3 MB save, farmhouse interior, rendering stubbed:** the loop ran 36 fps (27.6 ms per frame average, p95 50 ms), main thread busy 865 ms per second. A Chrome trace (`devtools.timeline`, normalized per compositor `Commit`) splits it into:
+- about 7–9 ms of `FunctionCall` (the game's own rAF/timer script);
+- about 5–6 ms of compositor `Commit`;
+- about 1 ms of 2D canvas resource production.
+
+Style recalculation and layout are negligible: 25k DOM nodes, about 0.1 ms per frame, no per-frame layout. Pathfinding over 20 s did 15 searches (3,818 nodes) with only the player and a hound in the area, so it is not a per-frame cost.
+
+**Change: closed panels get `visibility: hidden`.** `#menuPanel` (about 6,600 elements, `backdrop-filter: blur(8px)`), `#menuBackdrop` (full-screen blur) and `.dye-panel` were closed only with `opacity: 0`. They stayed painted and composited every frame. Each now gets `visibility: hidden` when closed. A delayed visibility transition keeps the fade-out, and opening is immediate. Measured in the same session with rendering stubbed, settled and alternated in reverse order: 421 and 426 commits per 8 s with the change against 378 and 380 without it, about 12% more frames. The headless check confirms the menu opens with the inventory and returns to `visibility: hidden` after the close fade. Other overlays in `gameplay-ui-theme.css` share the opacity-0 plus backdrop-blur pattern and are candidates for the same treatment.
+
+## 12 Dec 2026: a 3 MB player save; hourly calendar flush trimmed
+
+**Save shape.** A long-played save (one character, one world) is 3 MB in `hobunjiSaveMeta`:
+- 1.36 MB is 3,111 pack clothing items (`members[*].packClothing`, real items with unique uids, mostly bandit-loot wraps, bandoliers and pants).
+- 467 KB is 620 animal hides, each carrying its full genotype.
+- One woven hood holds 103 KB of `weaving` data.
+- 137 KB is NPC relationship memories (one child NPC has 522 entries).
+
+Loading it headless: put `hobunjiSaveMeta` and `hobunji_farm_layout_v3:<worldId>` into localStorage with an init script before the first navigation. The folder-save `characters/`, `worlds/` and `farm-layouts/` files map onto those keys as `{version, characters, worlds}` and `layout`.
+
+**What the size costs.** Every save path parses, mutates, stringifies and writes the whole blob: 83 sites in 38 files. With this save each JSON pass is 10–30 ms and each write about 30 ms in the sandbox. A 60 s log showed 3 full writes and about 15 full parse/stringify passes. They cluster at the 90 s recovery autosave (about 6 full passes: flush, capture, fingerprint, size, record, durable copy) and at the hourly calendar flush. So the size causes periodic stutters, not a lower steady frame rate.
+
+**Change.** `onClockHour` calls `_saveWorldCalendarHourly`, which skips the full rewrite when the clock reached storage less than 60 s earlier. Either path counts: the calendar save, or `saveMemberWorldData(true)` from the autosave flush. Crash loss stays at most about 90 s of in-game time. Verified headless with the save: an hour 2 s after an autosave is skipped, one 64 s later writes, the next immediately after is skipped.
+
+The Tothal year and calendar load/save moved into `js/world-meta-store.js` (`loadTothalYear`, `saveTothalYear`, `loadCalendar`, `saveCalendar`), on its existing `readWorldField` and `writeField`. The save loaded at day 300, Tothal year 11, with the saved time.
+
+**Not done.** A shared in-memory meta with coalesced writes would remove most of the full passes. It touches all 38 writers and the recovery/integrity guards, so it needs its own change.
+
+## 12 Dec 2026: Jigsaw-baked plateau tiers share materials and join the mesa batches (−81 draws per frame in the Cloud Forest)
+
+**What was wrong.** Of the Southern Cloud Forest's 644 plateau tiers, the cross-mesh cliff UV solve claims about 520 (tagged `terrainJigsawIgnore`). The mesa batcher (`zone-plateau-mesa.js`) merges those into per-cell batches. The other 121–129 tiers are left to the render-time Jigsaw scan (`terrain-render-chunks.js`). The scan gave each tier a private clone of both slot materials, each with a private texture copy (242 unique materials and maps). It also baked them after the batching job had already skipped them as unfinished. Every such tier stayed a separate draw in every pass that draws ground: main, outline, held-ground replays.
+
+**Change.**
+- Tiers carry `userData.terrainJigsawShareMaterial`. The bake then reuses one clone per source material and wall slot, the path farm tiles already use. Shared clones are not in `ownedJigsawClones`, so rebuild and parity releases leave them alone.
+- `batchKeyFor` accepts `terrainJigsawBaked` meshes as final. The scan never re-bakes them, and the batch copy keeps the flag.
+- The batch job bakes any tier that the scan would still bake (`TerrainJigsawUV.isAutoBakeCandidate`, same baker) before capturing its state. Usually the scan has already done it.
+- A/B switch: `ZonePlateauMesa.setBakedTierBatchingEnabled(false)`, applied at the next `rebuildZoneMesaMeshes`.
+
+**Measured** (headless, exact `_renderObjectDirect` counts, same session, rebuild per state, off/on/off/on):
+
+| | mesa-named draws per frame | solo tiers | mesa batches |
+|---|---|---|---|
+| off | 204, 203 | 124 | 136 |
+| on | 122, 122 | 20 | 150 |
+
+The whole frame at the dense camp view went from about 1,202 draws to 1,121–1,172, about 7%. At the device's ~46 µs of CPU per draw that is roughly 3.7 ms per frame. GPU textures held by the renderer fell to 121, where the baked tiers alone used to hold 242 private maps. The texture and geometry counts stay flat across three rebuilds.
+
+**Parity.** An isolated render of only the mesa meshes was made from a fixed overhead camera into a 2048² target. Its pixels are identical (0 differing) between off and on, and between repeated renders of each. Old and new code cannot be pixel-compared across reloads, because **the Cloud Forest layout is regenerated on every load** (the river moves). That is a measurement trap for any cross-reload visual A/B there. Material sharing is the norm for the other 520 tiers already. The per-material flips that remain (held-object depth replays) are pass-local and restored.
+
+## 12 Dec 2026: what the Cloud Forest frame is built from; Base cost A/B construction categories
+
+**Draw attribution** (headless WebGPU over SwiftShader Vulkan, `renderer._renderObjectDirect` wrapped for one frame, after all batching; counts are exact, timings are not). Cloud Forest: main pass 1,219 draws, screen outline mask 248, everything else under 10. Main-pass draws by top-level owner: wilderness vegetation chunks 352 (15 chunks, 1,355 meshes), mesa tiers 121 + mesa render batches 67, unnamed groups 142 (berry bushes at 3 meshes each, forage reagent billboards, tents), puzzle cave cliff doors 74 (6 doors, 8 to 35 meshes each), year-round landmarks 61, foliage-furniture stumps 56 and fallen logs 24, root totem visuals 36, zone path ground 29, zone prop batches 29, house pieces 27, bonfires 26, rain 15. Stumps, logs and bonfires are drawn again in the outline pass (56, 24, 22). Characters are under 20 draws. Town for comparison: main 284 (87 procedural trees ≈ 81 draws, house-piece batches 74, NPC rigs 28, grass 25, rain 15, sky 13, path bricks 12, player 10), outline mask 119 (house pieces 68, trees 40).
+
+**Per-frame JS, excluding GPU-process waits** (CDP profile, `?renderer=webgpu&gpuRecolor=0`): empty room ≈6 ms, town ≈49 ms on a 2.1 GHz Xeon. At this frame rate (about 1 fps in town) every wall-clock throttle fires each frame (e.g. `cloud-forest-fog.js` `namedInScene`, 1 s TTL), so the town figure is an upper bound. No per-frame material rebuilds or large buffer uploads: about 1.3 MB written per two frames in 555 small writes (pants vertices, crop instances). Most main-thread time in `writeBuffer`, `submit`, `getCurrentTexture` and `createCommandEncoder` is backpressure from the software GPU process, not work.
+
+**Measurement trap:** one Base cost A/B round in the sandbox showed `buildingsHidden` at 14 fps against a 1.2 fps baseline. Hiding the same 29 objects directly made no difference (902 vs 888 ms per frame). The A/A noise in that run was 149 ms. Never read frame times from headless SwiftShader, only counts.
+
+**Base cost A/B (`js/base-cost-ab.js`) now measures construction categories on the device:** `playerHidden`, `enemiesHidden` and `animalsHidden` (roots from `CharacterVisuals.forEachCharacter`); `plantsHidden` (`wildernessChunk`, `denseForestWall`, procedural trees, `berryKey`, `reagentKey`); `cliffsHidden` (mesa tiers and their batches); `buildingsHidden` (tagged static house groups other than `npc_farm_plots`, tents, cliff cave doors); `propsHidden` (authored furniture, foliage furniture, landmarks, root totems). They are hidden by a render scope at order 50, before farm-tile, zone-prop and dense-forest batching (all skip hidden sources), so merged copies, outline passes and replays lose them too. Only categories present in the area are offered. Every row now reports the frame's draws and triangles, and each variant reports how many draws it removed. Verified headless: every node's visibility is identical before and after a category run, the same as an unchanged control run.
+
+## 12 Dec 2026: Empty Test Room and a per-group draw census (headless, software GL; nothing optimized)
+
+**New dev map.** Settings → Dev Tools → "Teleport to Empty Test Room" enters `map_i_dev_empty_room` (`config/maps/map_i_dev_empty_room.json`): a 10x10 interior with no furniture, NPCs, vegetation, sky or weather. Press the button again to return. Use it (plus Debug → Base cost A/B) to see whether a device reaches 30 fps at all; if it does not, the limit is fixed per-frame cost, not world content.
+
+**WorldRenderPipeline.captureFrame(), 640x360, same session.** Town: 402 draws / 539,664 triangles in 8 native renders (main 269 draws / 388k, screenOutlineMask 116 draws / 150k, pngDepth 12, five fullscreen composite/painterly passes of 2 triangles). Empty room: 87 draws / 68,582 triangles in the same 8 native renders (main 72, outline mask 5, pngDepth 5). The fullscreen painterly/composite passes are a fixed 5 renders in every map.
+
+**Per-entity cost (subtree census).** NPC walker: 10-11 draws, ~9,700 triangles, 36-37 distinct materials each. Player rig: 10 draws, ~16,000 triangles, 37 materials. Dabinggi hound: 2 draws, 240 triangles. So a humanoid costs about five times an animal in draws and forty times in triangles, and none of its materials are shared with another NPC.
+
+**World census traps.** A scene walk between frames reports 2,110 draws in town, because `farm-tile-render-batches.js` hides the batched sources only during the render (`suspendForRender`). 1,074 of those are house-piece wall faces (2 triangles each, 23 materials, tagged `hobunjiStaticBatchable`) and 414 are NPC farm plot pieces (~55 triangles each, 88 materials): real per-frame draws are the captured 269. `renderer.info.render.calls` reads 1 per render on the WebGPU-over-WebGL2 backend, so use the pipeline capture.
+
+**Not found:** the constant sub-30 fps cause. Headless software GL cannot show GPU or driver cost. The WebGPU headless run spent 94% of the main thread in `gpu-color-fill.js` `drawImage` (GPU canvas readback for creature coat recolors, via pixel-work-yield); likely a sandbox artifact, but device captures also show pixel-work-yield callbacks up to 90 ms, so it is a hitch suspect.
+
 ## Issue 2509 — repeatable Southern Cloud Forest render baseline
 
 Source parent: `e4e8421ba9d45cd77a907cb759f35594a5055d3a`. Record the **tested commit** separately for every build. The Dec 6 trace on `a49fc382` is historical. A preliminary player-device capture is recorded below. Controlled pairs, target-device overhead, and a device noise floor remain pending.

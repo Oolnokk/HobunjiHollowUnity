@@ -15,13 +15,13 @@
     "js/character-visuals.js?v=20261210windGustCombined1", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261210sw04a1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261210marchPerf1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/world-render-pipeline.js?v=20261212h06a1651", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261209movementReconcile1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
-    "js/base-cost-ab.js?v=20261208hitchFrame1", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
+    "js/base-cost-ab.js?v=20261212hbc04fa7", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261208hitchDeep2",
     "js/crop-billboard-batches.js?v=20261211h23958a1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
-    "js/zone-prop-render-batches.js?v=20261210h8980826",
+    "js/zone-prop-render-batches.js?v=20261212h4348f77",
     "js/wilderness-distance-cull.js?v=20261209smoothstride02c2c", // Loaded before game.js; scope begins after static prop batching.
     "js/slush-distance-limit.js?v=20261209movementReconcile1", // Render scope: far Cloud Forest slush chunks are hidden for the world render (world-render-pipeline.js).
     "js/zone-tree-fade.js?v=20261120h87c4a16",

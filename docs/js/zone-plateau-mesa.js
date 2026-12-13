@@ -276,6 +276,7 @@
     mesh.userData.cameraObstacle = true;
     mesh.userData.hobunjiGroundSurface = true; // Raised top and cliff skin are the genuine underlying terrain.
     mesh.userData.hobunjiGroundXray = true; // Stable x-ray identity survives Jigsaw material replacement and render batch metadata copies.
+    mesh.userData.terrainJigsawShareMaterial = true; // A tier the cross-mesh cliff solve does not claim is Jigsaw-baked; one shared clone per source material keeps it batchable (terrain-render-chunks.js).
     mesh.userData.terrainTileDebug = (c, r) => { const tile = zGrid?.[r]?.[c]; return tile ? { type: tile.type, elevTier: tile.elevTier || 0, skipFloor: !!tile.skipFloor, mesaGroundOwned: !!tile.mesaGroundOwned, incline: !!tile.incline, mesaCliffFace: !!tile.mesaCliffFace } : null; }; // Pixel Probe identifies missing floor ownership without DevTools.
 
     console.log(`%c[zone:${mapId}] plateau mesa built for group ${groupId}: ${W}x${D} tiles, top=${(BASE+elevOffset).toFixed(2)}, margin=${MARGIN_TILES} tile(s), stone faces=${stoneIdx.length / 6}`, 'color:#22c55e;font-weight:bold');
@@ -511,9 +512,10 @@
   // replay could ever drop them: they were submitted whole in every pass.
   // They are now cut into the same BATCH_TILES cells as the merged batches,
   // with the source hidden behind them exactly like a batched source.
+  let bakedTierBatchingEnabled = true; // Debug A/B switch: ZonePlateauMesa.setBakedTierBatchingEnabled(false), applied at the next (re)build.
   let largeMesaSplitEnabled = true; // Debug A/B switch: ZonePlateauMesa.setLargeMesaSplitEnabled(false), applied at the next (re)build.
   const _mesaBatchesByMap = new Map(); // mapId -> render-only batch meshes, disposed when that zone's mesas are rebuilt.
-  const batchStats = { passes: 0, sourceMeshes: 0, batchedMeshes: 0, batches: 0, emptyHidden: 0, skipped: 0, splitMeshes: 0, splitParts: 0 }; // Read by snapshot() for headless/mobile verification.
+  const batchStats = { passes: 0, sourceMeshes: 0, batchedMeshes: 0, batches: 0, emptyHidden: 0, skipped: 0, splitMeshes: 0, splitParts: 0, earlyJigsawBakes: 0 }; // Read by snapshot() for headless/mobile verification.
 
   const pendingMesaBatches = new Map(); // One cancellable render-only build per zone.
   const MESA_BATCH_SLICE_MS = 6; // Cooperative CPU budget; individual bounds calculations remain atomic.
@@ -604,8 +606,9 @@
     // tagged terrainJigsawIgnore on a later render, giving it its own UVs and
     // material — such a mesh isn't final yet (and a batch of several would
     // be re-baked as one combined island layout). Only meshes whose UVs are
-    // already owned by the cross-mesh plateau solve are batched.
-    if (mesh.userData?.terrainJigsawIgnore !== true) return null;
+    // already owned by the cross-mesh plateau solve, or already baked, are
+    // batched (batchMesaMeshes bakes the remaining tiers first).
+    if (mesh.userData?.terrainJigsawIgnore !== true && (mesh.userData?.terrainJigsawBaked !== true || !bakedTierBatchingEnabled)) return null; // Baked meshes are final too: the scan never re-bakes them, and the batch copy keeps the flag.
     if (typeof mesh.onBeforeRender === 'function' && mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return null;
     if (g.attributes.position.isInterleavedBufferAttribute || g.morphAttributes && Object.keys(g.morphAttributes).length) return null;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -814,9 +817,19 @@
     const buckets = new Map(); // batchKey|bx,bz -> source meshes
     const large = []; // Sources too big to merge; split into per-cell render meshes below.
     for (const mesh of meshes) {
-      const g = mesh?.geometry;
-      if (!mesh?.isMesh || !g || mesh.parent !== zScene || mesh.userData?.cliffGenerated) continue; // Mini-cliff inverted silhouettes must retain their own mesh and raycast/occlusion tags.
+      if (!mesh?.isMesh || !mesh.geometry || mesh.parent !== zScene || mesh.userData?.cliffGenerated) continue; // Mini-cliff inverted silhouettes must retain their own mesh and raycast/occlusion tags.
       batchStats.sourceMeshes++;
+      if (bakedTierBatchingEnabled && mesh.visible && window.TerrainJigsawUV?.isAutoBakeCandidate?.(mesh)) {
+        // A tier the cross-mesh cliff solve left alone would be Jigsaw-baked by
+        // the render-time scan on a later frame, after this job had already
+        // skipped it as unfinished: ~120 single draws in the Southern Cloud
+        // Forest. Same baker and post-bake repair as the scan, done here so the
+        // final mesh (with its shared material) joins a batch.
+        if (window.TerrainJigsawUV.bakeMesh(mesh)) batchStats.earlyJigsawBakes++;
+        yield;
+        if (mesh.parent !== zScene) continue;
+      }
+      const g = mesh.geometry; // The bake replaces the geometry.
       mesh.updateMatrixWorld(true);
       sourceStates.set(mesh,{geometry:g,material:mesh.material,key:batchKeyFor(mesh,true),matrix:mesh.matrixWorld.clone(),
         attributes:Object.entries(g.attributes).map(([name,attribute])=>[name,attribute,attribute.version]),index:g.index,indexVersion:g.index?.version});
@@ -940,7 +953,7 @@
     if (!zi || !zoneData?.mesas?.length) return;
     const oldMeshes = deps._zoneMesaMeshGroups.get(mapId);
     disposeMesaBatches(mapId);
-    if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); window.TerrainRenderChunks?.releaseBakedMaterials?.(mesh); } // Each baked mesa owns a jigsaw material clone and map; dropping the mesh alone leaked both.
+    if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); window.TerrainRenderChunks?.releaseBakedMaterials?.(mesh); } // A baked mesa may own a jigsaw material clone and map (dropping the mesh alone leaked both); shared clones (terrainJigsawShareMaterial) are left alone by the release.
     const activity=window.GameplayHitchRecorder?.beginActivity?.('terrain: physical mesa and cliff rebuild');
     const perf=window.PerfProfiler?.begin('terrain: physical mesa and cliff rebuild');
     try { deps._zoneMesaMeshGroups.set(mapId, buildZoneMesaMeshes(zi.scene, mapId, zoneData.mesas, zi.grid)); }
@@ -1041,6 +1054,7 @@
     refreshCliffPuzzleRewards,
     mesaBatchSnapshot,
     setLargeMesaSplitEnabled: value => { largeMesaSplitEnabled = value !== false; return largeMesaSplitEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.
+    setBakedTierBatchingEnabled: value => { bakedTierBatchingEnabled = value !== false; return bakedTierBatchingEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.
     hasTerrain: area => terrainSamplers.has(area), // Distinguishes empty space from an area with no geometry index.
     surfaceYAt, footprintTop, makeTerrainHeightSampler, // Shared physical airborne collision query and isolated geometry verification.
     releaseZone: mapId => { terrainSamplers.delete(mapId); disposeMesaBatches(mapId); }, // Called when a zone scene is torn down or evicted so _mesaBatchesByMap stops pinning it.

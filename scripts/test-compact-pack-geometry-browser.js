@@ -27,6 +27,12 @@ const start = source.indexOf('style.textContent = ' + String.fromCharCode(96)); 
 const end = source.indexOf(String.fromCharCode(96) + ';', start + 21);
 assert(start >= 0 && end > start);
 const injected = source.slice(start + 'style.textContent = '.length + 1, end).replaceAll('${DEBUG_BUTTON_ID}', 'inventoryUiDebugButton');
+// The inventory sizing rules key on #menuPanel.inv-pane-active, which inventory-ui.js mirrors from #mpInventory.active
+// (it replaced a CSS :has() rule). Run that real sync code too, not just the stylesheet.
+const syncStart = source.indexOf('  let inventoryPaneClassObserver = null;');
+const syncEnd = source.indexOf('  function init(', syncStart);
+assert(syncStart >= 0 && syncEnd > syncStart);
+const paneClassSync = source.slice(syncStart, syncEnd) + '\ninstallInventoryPaneClassSync();';
 const panelStart = html.indexOf('<div id="menuPanel"');
 const paneEnd = html.indexOf('</div><!-- /mpInventory -->', panelStart);
 assert(panelStart >= 0 && paneEnd > panelStart);
@@ -62,6 +68,8 @@ const close = (a,b,message) => assert(Math.abs(a-b) <= 1.1, message + ': ' + a +
         document.querySelector('#invKeySection').classList.add('ctrl-nav-subtab-hidden');
         document.querySelector('#invGrid').innerHTML=items;
       }, {...size,items});
+      await page.addScriptTag({content: paneClassSync});
+      assert(await page.evaluate(() => document.querySelector('#menuPanel').classList.contains('inv-pane-active')), 'real sync marks the open inventory pane');
       await page.waitForFunction(() => getComputedStyle(document.querySelector('#menuPanel')).transform === 'matrix(1, 0, 0, 1, 0, 0)');
       await page.addScriptTag({content: game.slice(bindStart,bindEnd) + '\nwindow.bindPackCategoryTabs = bindPackCategoryTabs;'});
       await page.evaluate(() => window.bindPackCategoryTabs(document.getElementById('mpInventory'), () => {}));
