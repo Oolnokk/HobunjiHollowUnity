@@ -11434,6 +11434,8 @@
         player._lungeSerial = (Number(player._lungeSerial) || 0) + 1; // Identifies the movement lunge whose eventual strike is allowed to open the next aerial window.
         player._lungeHitConfirmEligibleUntilMs = nowMs + durationS * 1000 + 300; // Small post-duration cushion covers staged strike callbacks that resolve on the lunge's final frame.
         player._lungeHitConfirmedSerial = 0;
+        player._cookieFinalSweep = false; // One-frame handoff to Combat.update, never a cancelled attack.
+        player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
@@ -11468,11 +11470,12 @@
         player.lungeAimPitch = lungeProfile.pitch;
         player.lungeDirectFlightStrength = lungeProfile.directFlightStrength || 0;
         player.lungeVerticalTravelUnits = lungeProfile.verticalTravelUnits || 0;
-        player.lungeFlightStartWorldY = vaultFlight?.y ?? playerMesh.position.y;
+        player.lungeFlightStartWorldY = vaultFlight?.y ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
         player.lungeFallSpeedUnits = 0;
         player.lungeLandingPending = false;
         player.lungeHitTest = hitTest;
+        if (hitTest?.halfConeRad >= Math.PI && (Math.abs(player.lungeVerticalTravelUnits) > .01 || vaultFlight)) player._cookieAirborne = true;
         return true;
       }
 
@@ -20882,6 +20885,7 @@
       }
 
       function updateMovement(dt) {
+        player._cookieFinalSweep = false; // A skipped Combat.update cannot leak the previous frame's completion receipt.
         if (player.tzatzulCapturedBy) {
           // TzatzulFlightRuntime owns the original player's position and elevation
           // during a successful beak-first capture. Joystick/controller movement
@@ -21060,7 +21064,7 @@
               player.lungeStartX = player.x;
               player.lungeStartY = player.y;
               player.lungeDistancePx = 0;
-              player.lungeFlightStartWorldY = Number(player.lungeFlightWorldY) || playerMesh.position.y;
+              player.lungeFlightStartWorldY = Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : playerMesh.position.y;
               player.lungeVerticalTravelUnits = 0;
               player.lungeHopUnits = 0;
               player.lungeHopCurrent = 0;
@@ -21133,7 +21137,8 @@
             player.lunging = false;
             player.lungeHopCurrent = 0;
             const airborne = Number.isFinite(player.lungeFlightWorldY)
-              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || window.BattleTactics?.hasTransferredVault?.(player));
+              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || window.BattleTactics?.hasTransferredVault?.(player));
+            player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI; // Final movement still needs its cookie sweep before the staged strike.
             player.lungeLandingPending = airborne;
             if (!airborne) {
               player.lungeFlightWorldY = null;
@@ -27640,7 +27645,7 @@
         const groundedTargetY = standY + (!stoodOnRaisedSupport && tile.water > 0.05 ? tile.water * WATER_UNIT * 0.6 : 0)
           + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
-        if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging) {
+        if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging && !player._cookieFinalSweep) {
           // Once the strike's straight flight ends, gravity owns only the
           // remaining world-Y separation. A confirmed enemy hit creates a
           // one-second slow-fall window in which one aerial follow-up lunge
