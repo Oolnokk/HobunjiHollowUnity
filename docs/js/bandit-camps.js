@@ -29,6 +29,7 @@
   }
 
   function init(injectedDeps) {
+    clearPreparedCamp(); // Never retain prepared avatars across dependency/world reinitialization.
     deps = injectedDeps;
     Promise.all([window.AuthoredFurniture?.load?.('crateStack'),window.AuthoredFurniture?.load?.('looseCrate')]).then(() => {
       for (const zoneId of _banditCampInstances.keys()) ensureBanditCampMeshes(zoneId);
@@ -1074,6 +1075,7 @@
   // Only one nearby camp retains prepared reserve avatars. They never enter the
   // scene, hostile registry, gang IDs or reserve claims until the normal spawn.
   const PREPARE_RADIUS_TILES = 48, RELEASE_RADIUS_TILES = 64; // Distance hysteresis bounds retained portraits.
+  const MAX_PREPARED_RESERVES = 10; // Covers the normal maximum gang; corrupt/legacy inflated reserves cannot exhaust memory.
   const PREPARE_RANKS = ['grunt', 'lieutenant', 'flasker', 'captain']; // Ordinary support first, captain included.
   let preparedCamp = null, preparingSlot = null; // One background build at a time across all camps.
   const prepareStats = { ready: 0, reused: 0, coldEscapes: 0, cancelled: 0, failed: 0, lastBuildMs: 0 }; // Mobile diagnostic counters.
@@ -1081,6 +1083,7 @@
   function clearPreparedCamp(rec = preparedCamp) {
     if (!rec) return;
     for (const slot of rec.preparedReserve || []) {
+      slot.cancelled = true;
       slot.release(null); // Cancellation also releases a build that has not reached the gate yet.
       prepareStats.cancelled++;
     }
@@ -1097,10 +1100,13 @@
     slot.promise = spawnConfiguredBandit(rec, rank, rec.homeX, rec.homeY, {
       zoneId: rec.zoneId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
       captainIdentity: rank === 'captain' ? rec : null,
+      extra: { banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank }, // Name and loadout adapters see the same camp identity before release.
       prepareCampSpawn: async () => {
-        slot.ready = true;
-        prepareStats.ready++;
-        prepareStats.lastBuildMs = Math.round((window.performance?.now?.() ?? Date.now()) - slot.started);
+        if (!slot.cancelled) {
+          slot.ready = true;
+          prepareStats.ready++;
+          prepareStats.lastBuildMs = Math.round((window.performance?.now?.() ?? Date.now()) - slot.started);
+        }
         if (preparingSlot === slot) preparingSlot = null;
         const point = await gate;
         return point && rec.zoneId === deps.getCurrentArea() &&
@@ -1108,8 +1114,15 @@
           !window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) &&
           !window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId) ? point : null;
       },
+    }).then(actor => {
+      if (!actor && !slot.cancelled && !slot.ready) {
+        prepareStats.failed++;
+        rec.nextReservePrepAt = (window.performance?.now?.() ?? Date.now()) + 2000; // Bound repeated failed portrait requests.
+      }
+      return actor;
     }).catch(error => {
       prepareStats.failed++;
+      rec.nextReservePrepAt = (window.performance?.now?.() ?? Date.now()) + 2000;
       deps.debugLog?.('Bandit reserve preparation failed: ' + error.message, 'warn');
       return null;
     }).finally(() => {
@@ -1149,7 +1162,9 @@
     }
     const rec = preparedCamp;
     if (!rec || preparingSlot || rec.initialGuardsPending || rec.initialGuardSpawnInFlight ||
-        rec.fireEscapeQueue?.length || rec.fireEscapeInFlight) return;
+        rec.fireEscapeQueue?.length || rec.fireEscapeInFlight ||
+        (rec.preparedReserve?.length || 0) >= MAX_PREPARED_RESERVES ||
+        (window.performance?.now?.() ?? Date.now()) < (rec.nextReservePrepAt || 0)) return;
     // Do not compete with existing live character builds; fill one idle queue slot.
     if (window.BanditCombat.characterBuildSnapshot?.().pending > 0) return;
     const rank = PREPARE_RANKS.find(r => (rec.reserveByRank[r] || 0) >
