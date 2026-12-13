@@ -575,6 +575,7 @@
 
   function colliderIntersectsBox(collider, box) {
     if (!collider || !finiteBox(box)) return false;
+    if (collider.shape === 'oblate-spheroid') return window.Combat.oblateIntersectsBox(collider, box); // Exactly the same geometry as the real strike.
     const direct = rayBoxInterval({ origin: collider.origin, direction: collider.direction }, box);
     if (direct && direct.enter <= collider.rangeWorld) return true;
 
@@ -628,7 +629,7 @@
       base, yaw, pitch, candidates, work,
       tile: Number(liveDeps?.TILE) || 64,
       rangePx: Math.max(0, Number(hitTest?.rangePx) || 0),
-      committedTarget: hitTest?.horizontalOnly ? null : activeLungeTarget(), // A circular stop stays flat at every sweep sample.
+      committedTarget: hitTest?.horizontalOnly || base.shape === 'oblate-spheroid' ? null : activeLungeTarget(), // A cookie's shape does not rotate toward the frozen reticle.
       willLeave, remainingS: player.lungeT, sampleAttacker: willLeave ? { x: 0, y: 0 } : null, // Recheck only geometrically intersecting moving targets at the actual clamp position.
       collider: { ...base, origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 0 } },
     }; // Owned by this one synchronous sweep, never reused across movement frames.
@@ -660,8 +661,10 @@
     }
     collider.yaw = resolvedYaw;
     collider.pitch = resolvedPitch;
-    collider.horizontalRangeWorld = (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch);
-    collider.verticalRiseWorld = (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch);
+    if (base.shape !== 'oblate-spheroid') {
+      collider.horizontalRangeWorld = (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch);
+      collider.verticalRiseWorld = (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch);
+    }
     return collider; // Re-root toward the same frozen endpoint at every sample.
   }
 
