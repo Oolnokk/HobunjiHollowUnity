@@ -1789,6 +1789,25 @@
     return (recentCombatImpacts.get(entity) || []).map(hit => ({ actorId: hit.actor.id ?? hit.actor.name ?? null, at: hit.at, source: hit.source }));
   }
 
+  // Only an accepted direct hit reaches this helper. Bleedout consumes
+  // existing buildup before this projectile's own afflictions are applied.
+  function applyRangedHeadshotMastery(entity, opts, phase) {
+    const mastery = opts.ranged === true && opts.headshot === true && !opts.environmentalImpact && opts.rangedHeadshotMastery;
+    if (!mastery || !(entity.health > 0)) return;
+    const pronePower = getProneAttackMultiplier(entity);
+    if (phase === 'before') {
+      for (const effect of mastery.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
+        bleedOut(entity, Math.max(0, (Number(effect.amount) || 0) * (effect.power ?? 1) * 2 * pronePower), { source: 'Ranged: Headshot' });
+      }
+    } else {
+      for (const debuff of mastery.quickBonusDebuffs || []) applyTimedDebuff(entity, debuff.id, debuff.durationS, {
+        stacks: window.Combat?.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16,
+        power: (debuff.power ?? 1) * pronePower,
+        fromX: opts.attacker?.x, fromY: opts.attacker?.y, source: 'Ranged: Headshot',
+      });
+    }
+  }
+
   function applyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
@@ -1817,7 +1836,9 @@
     // currently-active bleed/poison buildup that may have come from an older hit.
     if (before > 0 && entity.health <= 0) entity._lethalDamageCause = String(opts.tag || opts.damageType || opts.reason || 'impact').toLowerCase();
 
+    if (opts.rangedHeadshotMastery) applyRangedHeadshotMastery(entity, opts, 'before');
     applyAttackAfflictions(entity, opts);
+    if (opts.rangedHeadshotMastery) applyRangedHeadshotMastery(entity, opts, 'after');
     window.AnimalAttackMastery?.applyAccepted(entity, opts, amount); // Only accepted resource hits can grant mastery statuses.
     if (opts.fixedAfflictionBuildup) {
       // On-hit flat buildup belongs inside the authoritative damage transaction: invulnerability,
@@ -2186,7 +2207,7 @@
     combatLifeVersion: actor => lifeVersions.get(actor) || 0, // Shared life token for pending combat opportunities.
     createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
     recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, isLastReceivedDirectImpact, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
-    applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.
+    applyAttackAfflictions, addAttackAffliction, showAttackEffect, applyRangedHeadshotMastery, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.
     attackPowerForAttack, // Shared by the Drunken Health adapter and mobile combat diagnostics.
     tick,
