@@ -173,15 +173,7 @@
       basketDays: 1 * DAYS_PER_MONTH,
       toddlingDays: 5 * DAYS_PER_MONTH, // Toddling Footing eases 99 → 0 over this span after leaving the basket.
       independentAfterDays: 6 * DAYS_PER_MONTH, // Basket month + five toddler months, then village-child phase.
-      // Biological compatibility is lore, not the portrait/rig donor hierarchy.
-      biologicalSpeciesGroups: [
-        ['engh-sho', 'mao-ao'], // Yubashi.
-        ['tletingan', 'nuhongan', 'longoran'], // Slagothim.
-        ['mashtzarr', 'mammakhbuur', 'mammakh'], // Oliphanti (legacy Mammakh ID included).
-        ['kenkari', 'rakakoan'],
-      ],
-      eggLayingSpecies: ['kenkari', 'rakakoan'],
-      adoptionLetter: { id: 'hunundi-adoption', title: 'Letter from Father Hunundi', from: 'Father Hunundi Hodu', body: '' }, // Authored body intentionally blank.
+      eggLayingSpecies: ['kenkari'],
       // Child proportions per growth phase, fed to PNGPlaneAvatar.childScaleFor
       // as the record's childBodyScale / childHeadScale: `body` scales the whole
       // avatar, `head` is the head's final size vs an adult (heads shrink less).
