@@ -206,6 +206,9 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
   mode='weapon';hud.tick(4,area);assert.equal(fraction.textContent,'3/3');assert.equal(fill.hidden,true);
   assert.equal(hud.activateSelected(),true);owner={battleTactic:'beastTrap'};hud.tick(0,area);
   assert.equal(hud.trapChargeStatus().charges,3);assert.equal(hud.trapChargeStatus().active,0);
+  owner.battleTactic='flaskHolster';hud.tick(0,area);assert.equal(icon.textContent,'🧪');assert.equal(fraction.textContent,'6/6');
+  hudWindow.AlchemyFlasks.chargeStatus=()=>({charges:3,maxCharges:6,rechargeProgress:.5});
+  hud.tick(0,area);assert.equal(fraction.textContent,'3/6');assert.equal(level,'50%');
   owner.battleTactic='vault';hud.tick(0,area);assert.equal(icon.textContent,'⬆️');assert.equal(fraction.hidden,true);
 }
 
