@@ -21,7 +21,7 @@ class Element {
   }
 
   get classList() {
-    return { contains: name => this.className.split(/\s+/).includes(name) };
+    return { contains: name => this.className.split(/\s+/).includes(name), add: name => { if(!this.classList.contains(name)) this.className=(this.className+' '+name).trim(); } };
   }
 
   set innerHTML(value) {
@@ -42,6 +42,16 @@ class Element {
 
   append(...children) {
     children.forEach(child => this.appendChild(child));
+  }
+
+  replaceChildren(...children) {
+    for(const child of this.children.slice())child.remove();
+    this.append(...children);
+  }
+
+  get nextElementSibling(){
+    const siblings=this.parentElement?.children||[];
+    return siblings[siblings.indexOf(this)+1]||null;
   }
 
   remove() {
@@ -211,3 +221,40 @@ console.log('Trinket Gear layout regression tests passed');
 assert.match(inventoryUiSource,/if \(flaskLoadout\) used\.add\(flaskLoadout\)/,'flask loadout is not a third workspace grid row');
 assert.match(inventoryUiSource,/if \(flaskLoadout\) loadout\.appendChild\(flaskLoadout\)/,'flask loadout belongs in the left Gear summary');
 assert.match(compactSource,/summary\.replaceChildren\(slotPair, \.\.\.\(flaskLoadout\?\[flaskLoadout\]:\[\]\), toolStats, outfitStats\)/,'compact summary preserves flask loadout below equipment slots');
+
+ // Exercise the actual two-stage Gear reparenting rather than only matching source text.
+ {
+   const gear=new Element('div');
+   for(const label of ['Tool Slots','Owned Tools','Clothing','Owned Clothing']){
+     const header=new Element('div');header.className='inv-equip-label';header.textContent=label;
+     const row=new Element('div');row.className='inv-equip-row';
+     gear.append(header,row);
+   }
+   const flasks=new Element('section');flasks.className='gear-flask-loadout';
+   const controls=Array.from({length:4},()=>new Element('select')); // Four stable input nodes must survive both passes.
+   flasks.append(...controls);
+   const trinkets=new Element('div');trinkets.className='gear-owned-trinkets';
+   gear.append(flasks,trinkets);
+   const document={createElement:tag=>new Element(tag),getElementById:id=>id==='invEquipSection'?gear:null};
+   const inventoryStart=inventoryUiSource.indexOf('  function buildGearLayout()');
+   const inventoryEnd=inventoryUiSource.indexOf('  function renderToolStats(',inventoryStart);
+   const compactStart=compactSource.indexOf('  function ensureGearWorkspace()');
+   const compactEnd=compactSource.indexOf('  function releaseInventoryFontFloor(',compactStart);
+   const build=vm.runInNewContext(inventoryUiSource.slice(inventoryStart,inventoryEnd)+'\nbuildGearLayout',{document,renderToolStats(){}});
+   const compact=vm.runInNewContext(compactSource.slice(compactStart,compactEnd)+'\nensureGearWorkspace',{document});
+   build();
+   const summary=gear.children[0],owned=gear.children[1];
+   assert.equal(gear.children.length,2,'only summary and owned rails are outer grid children');
+   assert.equal(flasks.parentElement,summary);
+   assert.equal(trinkets.parentElement,owned);
+   const workspace=compact();
+   assert.equal(workspace.summary,summary);
+   assert.equal(summary.children[0].className,'gear-slot-pair');
+   assert.equal(summary.children[1],flasks,'Flask Loadout sits below the two equipment slot groups inside the left rail');
+   assert.deepEqual(flasks.children,controls);
+   build();compact();
+   assert.equal(gear.children.length,2,'repeated decoration cannot append an orphan third row');
+   assert.equal(summary.children[1],flasks);
+   assert.equal(flasks.children.length,4);
+   console.log('Flask Loadout real two-stage Gear layout and idempotency passed');
+ }
