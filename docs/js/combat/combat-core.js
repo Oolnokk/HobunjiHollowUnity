@@ -419,8 +419,39 @@
     collider.horizontalRangeWorld = rangeWorld * Math.cos(pitch);
     collider.verticalRiseWorld = rangeWorld * Math.sin(pitch);
     collider.halfConeRad = Math.max(0, Number(opts.halfConeRad) || 0);
-    collider.halfHeightWorld = heightWorld / 2;
+    collider.shape = collider.halfConeRad >= Math.PI ? 'oblate-spheroid' : 'pie-prism'; // All full-circle melee volumes use the same world-upright cookie.
+    if (collider.shape === 'oblate-spheroid') {
+      // A lunge can resolve before the portrait mesh catches up with simulation.
+      if (Number.isFinite(attacker?.x) && Number.isFinite(attacker?.y)) {
+        collider.origin.x = attacker.x / (deps?.TILE || 64);
+        collider.origin.z = attacker.y / (deps?.TILE || 64);
+      }
+      if (attacker === deps?.player && Number.isFinite(attacker.lungeFlightWorldY)) {
+        const renderedY = deps.getActorWorldY?.(attacker); // Preserve the portrait-center offset above the live mesh.
+        if (Number.isFinite(renderedY)) collider.origin.y += attacker.lungeFlightWorldY - renderedY;
+      }
+      collider.horizontalRangeWorld = rangeWorld;
+      collider.verticalRiseWorld = 0;
+      collider.halfHeightWorld = rangeWorld * 0.5; // Vertical radius is half the horizontal radius; scales with reach.
+    } else collider.halfHeightWorld = heightWorld / 2;
     return collider;
+  }
+
+  // An axis-aligned ellipsoid intersects a Box3 iff its closest point is
+  // inside the ellipsoid after scaling each axis by its respective radius.
+  function oblateContainsOffset(collider, dx, dy, dz) {
+    const r = collider.horizontalRangeWorld, h = collider.halfHeightWorld;
+    if (!(r > 0) || !(h > 0)) return dx === 0 && dy === 0 && dz === 0;
+    const scaledY = dy * (r === h * 2 ? 2 : r / h); // Authored 1:2 aspect ratio needs no division; preserve other ratios for tools.
+    return dx * dx + dz * dz + scaledY * scaledY <= r * r * (1 + 1e-12);
+  }
+
+  function oblateIntersectsBox(collider, box) {
+    const o = collider.origin, min = box.min, max = box.max;
+    return oblateContainsOffset(collider,
+      Math.max(0, min.x - o.x, o.x - max.x),
+      Math.max(0, min.y - o.y, o.y - max.y),
+      Math.max(0, min.z - o.z, o.z - max.z));
   }
 
   function rememberMeleeColliderDebug(collider) {
@@ -458,6 +489,22 @@
   function meleeColliderWireframe(collider, samples = 18) {
     const count = Math.max(4, Math.floor(Number(samples) || 18));
     const segments = [];
+    if (collider.shape === 'oblate-spheroid') {
+      const o = collider.origin, r = collider.horizontalRangeWorld, h = collider.halfHeightWorld;
+      // Equator and two vertical meridians expose the same rounded boundary as the hit test.
+      for (let plane = 0; plane < 3; plane++) {
+        let previous = null;
+        for (let i = 0; i <= count; i++) {
+          const a = i / count * Math.PI * 2, x = Math.cos(a), y = Math.sin(a);
+          const point = new THREE.Vector3(o.x + (plane === 2 ? 0 : r * x),
+            o.y + (plane === 0 ? 0 : h * y),
+            o.z + (plane === 0 ? r * y : plane === 2 ? r * x : 0));
+          if (previous) segments.push([previous, point]);
+          previous = point;
+        }
+      }
+      return segments;
+    }
     const nearBottom = meleeColliderPoint(collider, 0, 0, -1);
     const nearTop = meleeColliderPoint(collider, 0, 0, 1);
     segments.push([nearBottom, nearTop]);
@@ -498,6 +545,33 @@
     const targetBox = opts.targetBox || combatActorHitbox(target)?.box; // Furniture uses the same exact test as a portrait.
     const rangePx = Math.max(0, Number(opts.rangePx) || 0);
     const halfConeRad = collider.halfConeRad;
+    if (targetBox && collider.shape === 'oblate-spheroid') {
+      let hit = oblateIntersectsBox(collider, targetBox);
+      // Cover-aware callers still require an admitted point. The closest point
+      // is exact for geometry; if blocked, try the existing 27 box samples.
+      if (hit && opts.acceptPoint) {
+        if (!meleeProbePoint) meleeProbePoint = new THREE.Vector3();
+        const point = meleeProbePoint, o = collider.origin, min = targetBox.min, max = targetBox.max;
+        point.set(Math.max(min.x, Math.min(max.x, o.x)), Math.max(min.y, Math.min(max.y, o.y)), Math.max(min.z, Math.min(max.z, o.z))); // Plain targetable bounds and Three.js Box3 share this exact closest point.
+        hit = opts.acceptPoint(o, point);
+        for (let i = 0; !hit && i < 27; i++) {
+          const ix = Math.floor(i / 9), iy = Math.floor(i % 9 / 3), iz = i % 3;
+          point.set(ix === 0 ? min.x : ix === 1 ? (min.x + max.x) / 2 : max.x,
+            iy === 0 ? min.y : iy === 1 ? (min.y + max.y) / 2 : max.y,
+            iz === 0 ? min.z : iz === 1 ? (min.z + max.z) / 2 : max.z);
+          hit = oblateContainsOffset(collider, point.x - o.x, point.y - o.y, point.z - o.z) && opts.acceptPoint(o, point);
+        }
+      }
+      if (opts.debug !== false) lastMelee3DResult = {
+        at: Date.now(), hit, shape: collider.shape,
+        attacker: attacker?.id || attacker?.name || (attacker === deps?.player ? 'player' : 'actor'),
+        target: target?.id || target?.name || target?.def?.id || 'target',
+        yawDeg: THREE.MathUtils.radToDeg(solution.yaw), pitchDeg: THREE.MathUtils.radToDeg(solution.pitch),
+        halfConeDeg: 360 / 2, rangeWorld: collider.rangeWorld,
+        horizontalRangeWorld: collider.horizontalRangeWorld, halfHeightWorld: collider.halfHeightWorld,
+      };
+      return !!hit;
+    }
     if (!targetBox) {
       // Preserve the old 2D sector behavior for an actor whose portrait has
       // not mounted yet; never turn a missing render object into an automatic hit.
@@ -508,7 +582,7 @@
       const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - solution.yaw), Math.cos(pointYaw - solution.yaw)));
       const hit = distancePx <= rangePx && yawDelta <= halfConeRad;
       if (opts.debug !== false) lastMelee3DResult = { // Per-frame probes (debug:false) must not replace the last real swing's readout.
-        at: Date.now(), hit, fallback2D: true, shape: 'pie-prism',
+        at: Date.now(), hit, fallback2D: true, shape: collider.shape,
         attacker: attacker?.id || attacker?.name || (attacker === deps?.player ? 'player' : 'actor'),
         target: target?.id || target?.name || target?.def?.id || 'target',
         yawDeg: THREE.MathUtils.radToDeg(solution.yaw),
@@ -890,7 +964,7 @@
     else mesh.material.color = tint; // Minimal Three.js test doubles can represent colors as numbers.
 
     writeMeleeTrailRibbon(mesh.geometry.attributes.position, {
-      samples: 16, origin: solution.origin, direction: solution.direction,
+      samples: 16, origin: collider.origin, direction: collider.shape === 'oblate-spheroid' ? { x: Math.cos(collider.yaw), y: 0, z: Math.sin(collider.yaw) } : solution.direction, // Circular trail stays on the upright cookie's equator.
       rangeTiles: Math.max(0, Number(opts.rangePx) || 0) / (deps?.TILE || 64),
       halfConeRad: opts.halfConeRad,
       halfHeightWorld: collider.halfHeightWorld, // NPC swipe follows its own portrait-height collider.
@@ -1180,6 +1254,7 @@
     noteAttackFinished,
     postAttackTurnMultiplier,
     meleeColliderVolume,
+    oblateIntersectsBox,
     meleeColliderWireframe,
     debugMeleeColliders,
     meleeHit,
@@ -1211,7 +1286,7 @@
     get retainedColliderCount() { return activeMeleeColliderDebug.size; }, // Passive diagnostic; does not prune the map while measuring cleanup.
     get activeTrails() { return activeMeleeTrails.map(trail => ({ actor: trail.actor, age: trail.age, pitchDeg: trail.pitchDeg })); },
     snapshot: () => ({
-      latestChange: 'Swing ribbons reuse their geometry while moving. Out-of-reach melee targets skip the detailed hitbox grid.',
+      latestChange: 'Circular melee uses a solid flattened sphere and an exact closest-box test, including aerial flight. Other attacks retain their pitched prism.',
       lastResult: lastMelee3DResult,
       activeTrailCount: activeMeleeTrails.length,
       pooledTrailCount: pooledMeleeTrailMeshes.length, // Mobile-visible saved draws and GPU buffers.
@@ -1222,7 +1297,7 @@
       strikeCpuMs: { player: { ...strikeCpuStats.player }, enemy: { ...strikeCpuStats.enemy } }, // Cheap mobile copy; does not enumerate the entire profiler subsystem map.
       activeColliders: debugMeleeColliders().map(collider => ({
         actor: collider.actor?.id || collider.actor?.name || (collider.actor === deps?.player ? 'player' : 'actor'),
-        shape: 'pie-prism',
+        shape: collider.shape,
         pitchDeg: THREE.MathUtils.radToDeg(collider.pitch),
         rangeWorld: collider.rangeWorld,
         heightWorld: collider.halfHeightWorld * 2,
