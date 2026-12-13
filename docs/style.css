@@ -2619,11 +2619,11 @@
     .loadout-glyph {
       --loadout-input-color: #B8C5C0;
       display: block; min-width: 30px; padding: 2px 4px; border-radius: 6px; text-align: center;
-      font-size: 10px; font-weight: bold; color: #11161d; background: var(--loadout-input-color);
-      white-space: nowrap;
+      font-size: 10px; color: var(--loadout-input-color); background: rgba(0,0,0,0.45);
+      border: 1px solid var(--loadout-input-color); text-shadow: none; white-space: nowrap;
     }
-    .loadout-press { font-size: 8px; letter-spacing: .06em; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-bright); color: var(--muted); }
-    .loadout-input-hold .loadout-press { color: #11161d; background: var(--muted); border-color: var(--muted); }
+    .loadout-press { font-size: 8px; letter-spacing: .06em; padding: 1px 4px; border-radius: 4px; border: 1px dashed var(--border-bright); color: var(--muted); text-shadow: none; }
+    .loadout-input-hold .loadout-press { color: var(--text); border-style: solid; border-color: var(--text); background: rgba(255,255,255,0.08); }
     .loadout-tile-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
     .loadout-tile-cat { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .loadout-tile-name { font-size: 12px; color: var(--accent); overflow-wrap: anywhere; line-height: 1.15; }
