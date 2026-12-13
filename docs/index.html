@@ -3005,11 +3005,12 @@
       <button id="btnWeaponSwitch" class="abt" aria-label="Swap melee and ranged weapons">
         <span class="abt-icon" id="btnWeaponSwitchIcon">🗡️</span>
       </button>
-      <button class="ts-btn" id="toolBtn" aria-label="Select tool, or dequip if a tool is already out" aria-expanded="false">
+      <button class="ts-btn" id="toolBtn" aria-label="Select tool or item" aria-expanded="false">
         <span class="ts-icon" id="toolBtnIcon">⛏️</span>
         <span class="ts-lbl" id="toolBtnLabel">Shovel</span>
       </button>
-      <button id="itemBtn" aria-label="Select item, or dequip if an item is already out">🌾</button>
+      <span id="itemBtn" hidden aria-hidden="true">🌾</span><!-- Legacy HUD item-sprite sink, no independent opener. -->
+      <button id="btnCombatInput" aria-label="Battle tactic or ranged flask">⚔️</button>
       <!-- Call/dismiss mount. Mirrors the V key / D-pad down 'toggleMount'
            action; .active reflects mountRideState !== 'none' (see
            updateMountRide). -->
