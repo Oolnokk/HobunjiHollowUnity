@@ -616,12 +616,12 @@
   // Only the first candidate and first connected hit update Pixel Probe. Subsequent misses use the existing allocation-free path.
   let movementProbeScratch = null; // Reuse synchronous movement-query geometry, never retained by a strike.
   let movementProbeInUse = false; // Nested collision callbacks fall back to an owned probe.
-  function anyMeleeTarget(attacker, opts, candidates, eligible, acceptHit = null) {
+  function anyMeleeTarget(attacker, opts, candidates, eligible) {
     if (movementProbeInUse || opts.debug !== false) {
       let probe = null;
       for (const target of candidates) if (eligible(target)) {
         probe ||= createMeleeStrikeProbe(attacker, opts);
-        if (probe(target) && (!acceptHit || acceptHit(target))) return target;
+        if (probe(target)) return target;
       }
       return null;
     }
@@ -644,7 +644,7 @@
             prepared = { solution: owned, collider: meleeColliderVolume(attacker, opts, owned) };
           }
         }
-        if (meleeHit(attacker, target, opts, prepared) && (!acceptHit || acceptHit(target))) return target;
+        if (meleeHit(attacker, target, opts, prepared)) return target;
       }
       return null;
     } finally { movementProbeInUse = false; }

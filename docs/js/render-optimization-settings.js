@@ -286,8 +286,8 @@
       available: () => typeof window.GridTileAccessors?.setDenStateMemoEnabled === 'function',
       read: () => window.GridTileAccessors.denStateMemoEnabled?.(), write: on => window.GridTileAccessors.setDenStateMemoEnabled(on) },
 
-    { group: 'Game loop', id: 'hostileSpatialIndex', name: 'Adaptive hostile spatial index', on: true, benchmarkDefaultOn: true,
-      desc: 'Use the shared nearby-actor index when enough narrow targeting queries make its movement bookkeeping worthwhile. Off restores ordinary roster scans.',
+    { group: 'Game loop', id: 'hostileSpatialIndex', name: 'Adaptive hostile spatial index (experimental)', on: false,
+      desc: 'Opt in to shared nearby-actor indexing only under sustained selective targeting demand. For performance A/B, reload the page between enabled and disabled runs: position observers can change actor object shapes even after retirement.',
       available: () => typeof window.HostileSpatialIndex?.setEnabled === 'function',
       read: () => window.HostileSpatialIndex.isEnabled(), write: on => window.HostileSpatialIndex.setEnabled(on) },
     { group: 'Game loop', id: 'forceHostileSpatialIndex', name: 'Force hostile index for performance A/B', on: false,

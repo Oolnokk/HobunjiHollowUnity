@@ -96,12 +96,12 @@ delete globalThis.Combat.deps;
 
 // Production's shared strike probe constructs one collider per contact query and retains roster order.
 let builds=0, tested=[];
-globalThis.Combat.anyMeleeTarget=(attacker,opts,candidates,eligible,acceptHit)=>{
+globalThis.Combat.anyMeleeTarget=(attacker,opts,candidates,eligible)=>{
   assert.equal(attacker,player);
   assert.equal(opts.rangePx,cone.rangePx);
   assert.equal(opts.debug,false);
   let built=false;
-  for(const target of candidates){if(!eligible(target))continue;if(!built){builds++;built=true;}tested.push(target.id);if(target.hit&&(!acceptHit||acceptHit(target)))return target;}
+  for(const target of candidates){if(!eligible(target))continue;if(!built){builds++;built=true;}tested.push(target.id);if(target.hit)return target;}
   return null;
 };
 hostiles=[{id:'hidden',health:5,areaId:'mapA',_denHidden:true},{id:'miss',health:5,areaId:'mapA'},{id:'first',health:5,areaId:'mapA',hit:true},{id:'later',health:5,areaId:'mapA',hit:true}];
@@ -124,12 +124,10 @@ assert.equal(probes[0].opts.pitch,0);assert.equal(probes[0].opts.direction,undef
 delete globalThis.Combat.deps;
 
 // Pursuit-only filtering retains exact hit tests, excluding victims moving beyond reach.
-let projections=[];
-globalThis.Combat.comboData={knockbackWillLeaveRange:(attacker,target,range,horizon)=>{projections.push(target.id);return target.departing===true;}};
-hostiles=[{id:'remote',health:5,areaId:'mapA',hit:false,departing:true,knockbackT:.2},{id:'departing',health:5,areaId:'mapA',hit:true,departing:true,knockbackT:.2}];reset();
+globalThis.Combat.comboData={knockbackWillLeaveRange:(attacker,target,range,horizon)=>target.departing===true};
+hostiles=[{id:'departing',health:5,areaId:'mapA',hit:true,departing:true,knockbackT:.2}];reset();
 assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),false);
-assert.deepEqual(projections,['departing'],'only exact collider contacts need knockback prediction');
-assert.deepEqual(probes.map(p=>p.id),['remote','departing'],'departing target is tested but cannot prematurely stop pursuit');
+assert.equal(probes.length,0,'departing target does not prematurely stop pursuit');
 assert.equal(LT.hasTargetInCone(cone),true,'unrelated attacks keep their previous behavior');
 hostiles=[{id:'invulnerable',health:5,areaId:'mapA',hit:true,invulnUntil:Infinity},{id:'stationary',health:5,areaId:'mapA',hit:true}];reset();
 assert.equal(LT.hasTargetInCone({...cone,comboPursuit:true}),true);

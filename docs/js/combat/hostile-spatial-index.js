@@ -7,16 +7,18 @@
 })(typeof window!=='undefined'?window:globalThis,function createHostileSpatialIndex() {
   'use strict';
   const START_SIZE=48, STOP_SIZE=24; // Hysteresis: small rosters are cheaper to scan and do not need coordinate observers.
-  const HOT_QUERIES=8, HOT_FRAMES=4, COOL_QUERIES=4, COOL_FRAMES=12, RETRY_FRAMES=120; // Demand gate: maintenance is not worthwhile for one ordinary query/frame.
+  const HOT_FRAMES=4, COOL_FRAMES=12, RETRY_FRAMES=120; // Sustained demand/retirement hysteresis.
+  const hotQueries=size=>size<96?32:16; // Conservative synthetic crossover with additional actor position reads.
+  const minSavedScans=size=>size<96?28:14; // Keep the grid only while it saves this many roster-equivalent visits per frame.
   const compareOrder=(a,b)=>a.order-b.order; // Shared comparator for native Set insertion-order parity.
-  let current=null,enabled=true,forced=false; // Persisted settings may be applied before the game constructs its roster.
+  let current=null,enabled=false,forced=false; // Persisted settings may be applied before the game constructs its roster.
   class SpatialRoster extends Set {
     constructor(cellSize, adaptive) {
       super();
       if (!(cellSize>0) || !Number.isFinite(cellSize)) throw new RangeError('Invalid spatial cell size');
       this.cellSize=cellSize; // Gameplay pixels, shared by all center-based consumers.
       this.enabled=enabled; this.forced=forced; this.adaptive=adaptive; this.active=false;
-      this.frameQueries=0; this.frameHits=0; this.hotFrames=0; this.coolFrames=0; this.retryFrames=0; // Constant-size workload history; no recurring actor scan.
+      this.frameQueries=0; this.frameSavedVisits=0; this.hotFrames=0; this.coolFrames=0; this.retryFrames=0; // Constant-size workload history; no recurring actor scan.
       this.rows=new Map(); // X cell -> Y cell -> actor records; no string keys or per-movement allocations inside a cell.
       this.records=new Map(); // Membership/registration order; the native Set remains authoritative.
       this.unknown=new Set(); // Unobservable, invalid or nonnumeric positions always fail open.
@@ -24,9 +26,10 @@
       this.stats={queries:0,indexedQueries:0,linearQueries:0,candidatesReturned:0,linearEquivalent:0,cellMoves:0,activations:0,deactivations:0};
     }
     add(actor) {
+      if (!this.active) return super.add(actor); // Native Set fast path while the experiment is disabled or idle.
       if (this.has(actor)) return this;
       super.add(actor);
-      if (this.active) this.track(actor);
+      this.track(actor);
       return this;
     }
     delete(actor) {
@@ -55,20 +58,20 @@
       return this.forced;
     }
     resetDemand() {
-      this.frameQueries=0;this.frameHits=0;this.hotFrames=0;this.coolFrames=0;this.retryFrames=0;
+      this.frameQueries=0;this.frameSavedVisits=0;this.hotFrames=0;this.coolFrames=0;this.retryFrames=0;
     }
     advanceFrame() {
       if (!this.enabled || !this.adaptive || this.forced) return;
       if (this.retryFrames>0) this.retryFrames--;
       if (this.active) {
-        this.coolFrames=this.frameHits<COOL_QUERIES?this.coolFrames+1:0;
+        this.coolFrames=this.frameSavedVisits<this.size*minSavedScans(this.size)?this.coolFrames+1:0;
         if (this.coolFrames>=COOL_FRAMES) {
           this.deactivate();this.resetDemand();this.retryFrames=RETRY_FRAMES;
         }
       } else {
-        this.hotFrames=this.frameQueries>=HOT_QUERIES&&this.size>=START_SIZE&&!this.retryFrames?Math.min(HOT_FRAMES,this.hotFrames+1):0;
+        this.hotFrames=this.frameQueries>=hotQueries(this.size)&&this.size>=START_SIZE&&!this.retryFrames?Math.min(HOT_FRAMES,this.hotFrames+1):0;
       }
-      this.frameQueries=0;this.frameHits=0;
+      this.frameQueries=0;this.frameSavedVisits=0;
     }
     activate() {
       if (this.active || !this.enabled) return;
@@ -206,14 +209,14 @@
       for (const record of this.unknown) candidates.push(record);
       if(candidates.length>1)candidates.sort(compareOrder); // Same native Set insertion order, including exact tie-breaking.
       this.stats.indexedQueries++;
-      if(this.adaptive&&!this.forced)this.frameHits++;
+      if(this.adaptive&&!this.forced)this.frameSavedVisits+=this.size-candidates.length;
       this.stats.candidatesReturned+=candidates.length;
       // Convert the owned snapshot in place; no second array or per-query map callback.
       for(let i=0;i<candidates.length;i++)candidates[i]=candidates[i].actor;
       return candidates;
     }
     snapshot() {
-      return {enabled:this.enabled,forced:this.forced,adaptive:this.adaptive,active:this.active,hotFrames:this.hotFrames,coolFrames:this.coolFrames,retryFrames:this.retryFrames,actors:this.size,tracked:this.records.size-this.unknown.size,unknown:this.unknown.size,columns:this.rows.size,cellSize:this.cellSize,...this.stats};
+      return {enabled:this.enabled,forced:this.forced,adaptive:this.adaptive,active:this.active,hotFrames:this.hotFrames,coolFrames:this.coolFrames,retryFrames:this.retryFrames,activationQueries:hotQueries(this.size),minSavedScans:minSavedScans(this.size),actors:this.size,tracked:this.records.size-this.unknown.size,unknown:this.unknown.size,columns:this.rows.size,cellSize:this.cellSize,...this.stats};
     }
   }
   return Object.freeze({

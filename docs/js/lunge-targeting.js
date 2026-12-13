@@ -44,12 +44,11 @@
     const hookActive = root.BattleTactics?.hasHook?.() === true; // No per-actor Hook call while no captive exists.
     const eligible = c => !!c && c.health > 0 && c.areaId === area && !c._denHidden
       && (!hookActive || !root.BattleTactics.hookOwnsMovement(c))
-      && (!hitTest.comboPursuit || (!c._downed && !c._deathTransitionStarted && !c._inCutscene && !(Number(c.invulnUntil) > strikeNow)));
-    // A victim outside the exact collider cannot stop the lunge; project knockback only after a real contact.
-    const acceptHit = willLeave ? c => !(c.knockbackT>0||c.proneThrowT>0)||!willLeave(player,c,hitTest.rangePx,player.lungeT) : null;
+      && (!hitTest.comboPursuit || (!c._downed && !c._deathTransitionStarted && !c._inCutscene && !(Number(c.invulnUntil) > strikeNow)
+        && (!(c.knockbackT>0||c.proneThrowT>0)||!willLeave?.(player, c, hitTest.rangePx, player.lungeT)))); // Do not stop early on a victim whose still-active shove carries it outside the strike.
     let hostile = null; // Exact first intersecting target, shared by movement and contact notification.
-    if (root.Combat?.anyMeleeTarget) hostile = root.Combat.anyMeleeTarget(player, opts, deps.getHostiles(), eligible, acceptHit);
-    else for (const c of deps.getHostiles()) if (eligible(c) && root.Combat?.meleeHit?.(player, c, opts) && (!acceptHit||acceptHit(c))) { hostile = c; break; }
+    if (root.Combat?.anyMeleeTarget) hostile = root.Combat.anyMeleeTarget(player, opts, deps.getHostiles(), eligible);
+    else for (const c of deps.getHostiles()) if (eligible(c) && root.Combat?.meleeHit?.(player, c, opts)) { hostile = c; break; }
     const hostileHit = !!hostile;
     if (hostileHit && player.lunging === true) root.HobunjiCombatCameraAlignment?.noteHostileLungeStop?.(player, hostile);
     const burdenHit = root.Targetables?.firstInCone?.(player, opts, root.Targetables.CAPS.LUNGE_STOP, area);

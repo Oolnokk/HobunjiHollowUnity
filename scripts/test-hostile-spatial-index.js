@@ -3,6 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const index=require('../docs/js/combat/hostile-spatial-index.js');
+assert.equal(index.isEnabled(),false,'experimental index must be opt-in before any actor is modified');
+index.setEnabled(true);
 const roster=index.createRoster(64,{adaptive:false});
 const actors=Array.from({length:256},(_,id)=>({id,x:(id%16)*128-800,y:Math.floor(id/16)*128-800,areaId:id%2?'a':'b'}));
 for(const a of actors)roster.add(a);
@@ -51,7 +53,7 @@ const adaptive=index.createRoster(64);
 for(const a of actors)adaptive.add(a);
 for(let f=0;f<20;f++){adaptive.querySquare(0,0,32);adaptive.advanceFrame();}
 assert.equal(adaptive.snapshot().active,false);
-for(let f=0;f<6;f++){for(let q=0;q<10;q++)adaptive.querySquare(q*16,0,32);adaptive.advanceFrame();}
+for(let f=0;f<6;f++){for(let q=0;q<20;q++)adaptive.querySquare(q*16,0,32);adaptive.advanceFrame();}
 assert.equal(adaptive.snapshot().active,true);
 const beforeReapply=adaptive.snapshot();
 index.setForced(false);
@@ -71,6 +73,25 @@ index.setForced(false);assert.equal(adaptive.snapshot().active,false);
 index.setEnabled(false);assert.equal(adaptive.querySquare(0,0,32),adaptive);
 index.setEnabled(true);
 adaptive.clear();
+// Near the minimum roster size, sustained ordinary demand is deliberately insufficient.
+const small=index.createRoster(64);
+for(let i=0;i<48;i++)small.add({id:i,x:i*256,y:0});
+for(let f=0;f<6;f++){for(let q=0;q<16;q++)small.querySquare(0,0,16);small.advanceFrame();}
+assert.equal(small.snapshot().active,false);
+for(let f=0;f<6;f++){for(let q=0;q<32;q++)small.querySquare(0,0,16);small.advanceFrame();}
+assert.equal(small.snapshot().active,true);
+// Low selective demand must not keep tracking alive indefinitely.
+for(let f=0;f<12;f++){for(let q=0;q<14;q++)small.querySquare(0,0,16);small.advanceFrame();}
+assert.equal(small.snapshot().active,false);
+assert(small.snapshot().retryFrames>0);
+small.clear();
+const dense=index.createRoster(64);
+for(let i=0;i<128;i++)dense.add({id:i,x:0,y:0});
+for(let f=0;f<18;f++){for(let q=0;q<32;q++)dense.querySquare(0,0,16);dense.advanceFrame();}
+assert.equal(dense.snapshot().active,false,'dense fallbacks must retire the grid despite high query counts');
+assert(dense.snapshot().retryFrames>0);
+dense.clear();
+index.setEnabled(false);
 const game=fs.readFileSync(path.join(__dirname,'../docs/game.js'),'utf8');
 const hud=fs.readFileSync(path.join(__dirname,'../docs/js/combat/quick-attack-bonus-indicator.js'),'utf8');
 const html=fs.readFileSync(path.join(__dirname,'../docs/index.html'),'utf8');
