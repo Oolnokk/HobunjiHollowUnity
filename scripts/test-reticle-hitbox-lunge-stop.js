@@ -406,6 +406,38 @@ assert(player.x > 57 && player.x < 58.5,
 assert(Math.abs(nativeUpdateSawX - player.x) < 1e-9,
   'staged Combat.update observes the clamped stop point before strike callbacks run');
 
+// The combo executor awards the extra travel, but this independent swept
+// stop must not cancel it on a victim still moving outside the strike.
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+target.knockbackT = .2;
+let pursuitChecks = 0;
+windowStub.Combat.comboData = {
+  knockbackWillLeaveRange(attacker, victim, range, remaining) {
+    assert.equal(attacker, player);
+    assert.equal(victim, target);
+    assert.equal(range, 32);
+    assert.equal(remaining, .4);
+    pursuitChecks++;
+    return true;
+  }
+};
+deps.beginCombatLunge(384, .4, 0, { rangePx: 64, halfConeRad: .2, comboPursuit: true });
+player.x = 64;
+windowStub.Combat.update(.016);
+assert.equal(player.lunging, true, 'outgoing knockback cannot prematurely cancel earned pursuit');
+assert.equal(player.x, 64, 'the swept stop cannot rewind earned travel');
+assert.equal(pursuitChecks, 1, 'project knockback once per candidate, not per sweep sample');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLungeSweepWork.candidates, 0);
+target.knockbackT = 0;
+player.x = 80;
+windowStub.Combat.update(.016);
+assert.equal(player.lunging, false, 'pursuit still stops once the victim is reachable and no longer departing');
+assert.equal(player.x, 64, 'the next sweep stops at its first reachable point');
+delete target.knockbackT;
+delete windowStub.Combat.comboData;
+
 // Charged/elevated lunges freeze only horizontal travel and retain their arc.
 perspectivePointY = 0.55; // Forward aim is airborne under the new pitch-only rule.
 player.x = 0;
