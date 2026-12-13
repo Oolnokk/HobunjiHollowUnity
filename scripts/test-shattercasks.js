@@ -761,6 +761,40 @@ async function arenaScenario() {
   const flameMesh=flame.group.userData.meshById.values().next().value; // Registered ceiling/ground variant also writes solid depth.
   assert.equal(flameMesh.material.transparent,false);
   assert.equal(flameMesh.material.alphaTest,.1);
+  // Exercise the real lazy emitter path with the actual found-flask recipe.
+  const originalEmitters=JSON.stringify(asset.particleEmitters); // Shared furniture data must never be recolored in place.
+  const createdEmitters=[]; // Capture the exact authored records passed to the shared particle renderer.
+  game.AuthoredFurniture.createEmitterVisual=(group,record,cap)=>{
+    const fx={points:{visible:true},update(){},dispose(){}};
+    createdEmitters.push({group,record,cap,fx});
+    return fx;
+  };
+  const regular=game.Shattercasks.activeBurdenRecords().find(v=>v.kind==='shattercask');
+  game.Combat.update(.1);
+  game.Combat.update(.1);
+  assert.equal(flame.emitters,null,'flame bubbles wait for the standard alchemy palette rather than caching the wrong colors');
+  assert.equal(regular.emitters.length,2,'normal bubbles are unaffected by alchemy availability');
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/alchemy-system.js'),'utf8'),game,{filename:'alchemy-system.js'});
+  game.Combat.update(.1);
+  const flameStreams=createdEmitters.filter(entry=>entry.group===flame.group); // Each mouth retains its own emitter.
+  const foundPalette=game.AlchemySystem.throwingFlaskColors(game.AlchemySystem.standardRecipeFor('fireFlask'));
+  const expectedColors=[foundPalette.primaryColor,foundPalette.afflictColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+  assert.equal(flameStreams.length,2);
+  assert.notEqual(expectedColors[0],expectedColors[1]);
+  for(let i=0;i<2;i++){
+    assert.equal(flameStreams[i].cap,24);
+    assert.equal(flameStreams[i].record.colorA,expectedColors[i]);
+    assert.equal(flameStreams[i].record.colorB,expectedColors[i]);
+    assert.equal(JSON.stringify(flameStreams[i].record),JSON.stringify({...asset.particleEmitters[i],colorA:expectedColors[i],colorB:expectedColors[i]}),'only the opening colors change');
+  }
+  assert.deepEqual(Array.from(flame.flameBubbleColors),expectedColors);
+  assert.equal(JSON.stringify(asset.particleEmitters),originalEmitters);
+  const regularStreams=createdEmitters.filter(entry=>entry.group===regular.group);
+  assert.equal(regularStreams.length,2);
+  assert(regularStreams.every((entry,i)=>entry.record===asset.particleEmitters[i]),'normal charges retain original authored emitters');
+  game.Combat.update(.1);
+  assert.equal(createdEmitters.filter(entry=>entry.group===flame.group).length,2,'existing visible bubbles are not rebuilt each frame');
+  assert(!code.includes('flame_shattercask_indicator'),'no floating cone mesh in the procedural spawn path');
   assert(game.Shattercasks.pickUp(flame));
   assert(game.Shattercasks.stowOnBack());
   const reverseLegacy=game.Shattercasks.registerHangingBurden({id:'legacy-reverse-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
