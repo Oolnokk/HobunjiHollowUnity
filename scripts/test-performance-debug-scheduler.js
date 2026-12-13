@@ -607,6 +607,17 @@ console.log('performance debug scheduler migration passed');
   assert.equal(report.timeline.recoveryEnded,'complete');
   assert.equal(recorder.history()[0].timeline.frameGaps.gaps.find(g=>g.startMs===1220).scriptOverlapMs,40);
   assert.equal(reads,1,'repeated export does not re-decode entries');
+  // Compact summary: small enough to paste, and it reads the same exported shape.
+  const full=recorder.history(),summary=recorder.summary();
+  assert.equal(typeof summary,'string');
+  assert.ok(summary.length<JSON.stringify(full).length,'summary is smaller than the export');
+  assert.match(summary,/1 reports \(1 lunges/);
+  assert.match(summary,/of measured wall time is BETWEEN frames/);
+  assert.match(summary,/Most frame time is spent OUTSIDE game scripts/,'80 ms gaps vs 20 ms frames reads as between-frame time');
+  assert.match(summary,/producer: pixel: animal recolor readback/);
+  assert.match(summary,/lunge 1: input→commit/);
+  assert.equal(recorder.summary(JSON.parse(JSON.stringify(full))),summary,'a saved export summarizes identically');
+  assert.match(recorder.summary([]),/No hitch or lunge reports/);
   recorder.setMode('off');
   console.log('PASS SW-02 per-gap browser coverage, late recovery evidence, lazy decode and union math');
 }
