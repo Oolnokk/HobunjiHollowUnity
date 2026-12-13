@@ -279,7 +279,7 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
 // Execute the production scoped-depth owner without constructing WebGL garments.
 {
  const source=fs.readFileSync('docs/js/pants-garment-renderer.js','utf8'); // Exercise the actual garment callback, independent of WebGL.
- const start=source.indexOf('    const depthBiasLimits=new Map();'),end=source.indexOf('    const createMesh =',start);
+ const start=source.indexOf('    const depthBiasLimits=new Map();'),end=source.indexOf('    // Scratch matrices are per garment',start);
  assert(start>=0 && end>start,'found scoped-depth owner in production source');
  let revision=0; // Simulates replacing placeholder feet with final GLBs after attaching the pants.
  const pushes=[]; // Records the actual draw-only offsets sent to the leg animator.

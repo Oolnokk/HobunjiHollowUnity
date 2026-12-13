@@ -644,7 +644,7 @@
     const x = e[12] * scale - restX * sx, y = e[13] * scale - restY * sy, z = e[14] + push;
     if (!(push > 0) || !Number.isFinite(sx + sy + x + y + z)) return false;
     out.set(sx, 0, 0, x, 0, sy, 0, y, 0, 0, 0, z, 0, 0, 0, 1).premultiply(inverseView);
-    return true;
+    return push; // Actual world-space clearance for the existing mobile diagnostic.
   }
 
   let gpuSkinGlobal = true; // A/B switch for diagnostics (PantsGarmentRenderer.setGpuSkinning).
@@ -1062,11 +1062,12 @@
     const cuffView = new THREE.Matrix4(), cuffInverse = new THREE.Matrix4(), cuffFootView = new THREE.Matrix4();
     handle.cuffFeet = [null, null]; // Refreshed with the neutral fit after GLB/anatomy changes.
     handle.cuffRest = [new THREE.Vector2(), new THREE.Vector2()]; // Authored rest seam centre, after waist/cuff fitting.
-    handle.cuffDebug = { mode: 'camera-facing', activeLeft: false, activeRight: false };
+    handle.cuffDebug = { mode: 'camera-facing', activeLeft: false, activeRight: false, leftPush: 0, rightPush: 0, footOffset: 0 };
     function prepareCameraCuffs(mesh, camera) {
       const uniforms = handle.maskUniforms, active = uniforms.uPantsCuffActive.value;
       active.set(0, 0);
       handle.cuffDebug.activeLeft = handle.cuffDebug.activeRight = false;
+      handle.cuffDebug.leftPush = handle.cuffDebug.rightPush = 0;
       if (!fitCuffs || !handle.gpuSkinActive || handle.disposed || handle.appearance.cut === 'underwear'
           || !(handle.cuffDepthLimit > 0) || !camera?.matrixWorldInverse) return;
       cuffView.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
@@ -1077,10 +1078,11 @@
         const shoe = handle.cuffFeet[i], rest = handle.cuffRest[i];
         if (!shoe?.parent || !shoe.userData?.groundSupportBox || !handle.rings[LEG_SIDES[i]]) continue;
         cuffFootView.multiplyMatrices(camera.matrixWorldInverse, shoe.matrixWorld);
-        if (!buildCameraCuffMatrix(uniforms.uPantsCuffMatrix.value[i], cuffInverse, cuffView, cuffFootView,
-            shoe.userData.groundSupportBox, rest.x, rest.y, camera.isPerspectiveCamera === true, near, handle.cuffDepthLimit)) continue;
-        if (i === 0) { active.x = 1; handle.cuffDebug.activeLeft = true; }
-        else { active.y = 1; handle.cuffDebug.activeRight = true; }
+        const push = buildCameraCuffMatrix(uniforms.uPantsCuffMatrix.value[i], cuffInverse, cuffView, cuffFootView,
+            shoe.userData.groundSupportBox, rest.x, rest.y, camera.isPerspectiveCamera === true, near, handle.cuffDepthLimit);
+        if (!push) continue;
+        if (i === 0) { active.x = 1; handle.cuffDebug.activeLeft = true; handle.cuffDebug.leftPush = push; }
+        else { active.y = 1; handle.cuffDebug.activeRight = true; handle.cuffDebug.rightPush = push; }
       }
     }
     const createMesh = canvas => {
