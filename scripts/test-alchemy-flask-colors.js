@@ -216,6 +216,10 @@ console.log('ok: 49 standard recipes, stack majorities, world save/loading, stor
   A.applyRecipeToEntity('venomFlask', 1, victim, { splash: true, responsibleActor: enemy, skipEmpower: true });
   A.applyRecipeToEntity('venomFlask', 1, victim, { responsibleActor: owner, killCreditAttacker: owner });
   assert.equal(popups.length, 0, 'NPC throws and non-splash applications do not publish outgoing combat text');
+  // A locally owned throw must also display when the non-weapon resource path is used.
+  A.applyRecipeToEntity('venomFlask', 1, victim, { splash: true, responsibleActor: owner, skipEmpower: true });
+  assert.deepEqual(popups, [[victim, 'poisonedHealth', accepted, true, 'flask']]);
+  popups.length = 0;
   accepted = 0;
   A.applyRecipeToEntity('venomFlask', 1, victim, { splash: true, responsibleActor: owner, killCreditAttacker: owner });
   assert.equal(popups.length, 0, 'capped or resisted buildup produces no number');
