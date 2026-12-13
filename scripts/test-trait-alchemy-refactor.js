@@ -668,3 +668,34 @@ console.log('Flask attack clock, scoped recharge styles and explicit selection o
  assert.equal(F.diagnostics().lastImpact.x,64);
  assert.equal(F.diagnostics().lastImpact.y,128);
  console.log('Flask Holster loadout, charge debit, failed dodge and frozen ground target tests passed');
+
+ // Both equipped recipes are reachable; out-of-stock slots and exhausted charges cannot spend a dodge.
+ assert(F.assignRangedFlask(1,'blastingFlask'));
+ const originalRandom=Math.random; // Fixed input proves both ends of the uniform choice range without flaky sampling.
+ try{
+   Math.random=()=>0;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   assert.equal(F.diagnostics().lastHolsterThrow.recipeId,'venomFlask');
+   Math.random=()=>.999999;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   assert.equal(F.diagnostics().lastHolsterThrow.recipeId,'blastingFlask');
+   inventory[otherFlask]=0;inventory[flaskKey]=4;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   assert.equal(F.diagnostics().lastHolsterThrow.recipeId,'venomFlask','unstocked equipped flask is skipped');
+ }finally{Math.random=originalRandom;}
+ const oldFlights=F.diagnostics().projectileCount; // Three live flights from the previous character must never land on a new one in the same map.
+ assert.equal(oldFlights,3);
+ let descentSamples=0; // Real projectile update supplies the same downward path to collision and rendering.
+ const previousCover=window.ThrowCoverTrajectory;
+ window.ThrowCoverTrajectory={sweepFlight(origin,target,from,to,options){
+   const mid=options.flightPosition(origin,target,.5,0);
+   assert(mid.y<origin.y&&mid.y>target.y,'holster flight travels strictly down');
+   assert.equal(mid.x,target.x);assert.equal(mid.z,target.z);descentSamples++;return null;
+ }};
+ try{F.update(.1);assert.equal(descentSamples,3);}finally{window.ThrowCoverTrajectory=previousCover;}
+ rangedFlaskGear={};
+ assert.equal(F.chargeStatus().charges,6);
+ assert.equal(F.diagnostics().projectileCount,0,'old same-area projectiles retire on owner change');
+ assert.equal(F.diagnostics().trailCount,0);
+ assert.equal(F.diagnostics().lastHolsterThrow,null);
+ console.log('Holster multi-slot selection, stock filtering, downward trajectory and character lifetime passed');
