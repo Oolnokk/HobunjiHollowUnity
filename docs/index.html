@@ -220,7 +220,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261213hffb85ef"></script>
+  <script src="js/format-utils.js?v=20261213longoranBackAudit2"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -235,7 +235,7 @@
        window.InputBindings.loadInputBindings() during its own setup. -->
   <script src="js/input-bindings.js?v=20261213combatTactics1"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
-  <script src="js/world-action-input-claims.js?v=20261210hf3805f5"></script>
+  <script src="js/world-action-input-claims.js?v=20261213combatRevive1"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
   <script src="js/interaction-targeting.js?v=20261204worldInputAudit1"></script>
   <script src="js/activity-events.js?v=20261213materialAudit5"></script>
@@ -264,8 +264,8 @@
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
   <script src="js/den-nest-system.js?v=20261210skeeriNestAudit1"></script>
-  <script src="js/corpse-hold-loot.js?v=20261210hiveAudit2"></script>
-  <script src="js/companion-downed.js?v=20261024downed1"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
+  <script src="js/corpse-hold-loot.js?v=20261213combatRevive2"></script>
+  <script src="js/companion-downed.js?v=20261213combatRevive3"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261212secondWind1"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
   <script src="js/player-crawl.js?v=20261124babyFollowRebase1"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD
@@ -703,7 +703,7 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261210trinketPackAudit3"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261213cookieAudit3"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261213tacticUnlock1"></script>
+  <script src="js/slagothim-traders.js?v=20261213traderPants1"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
@@ -766,7 +766,7 @@
   <script src="js/climb-system.js?v=20261213branchLifecycle4"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
-  <script src="js/companion-follow-navigation.js?v=20261213cavePetSpawn2"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
+  <script src="js/companion-follow-navigation.js?v=20261213cavePetSpawn3"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
        Pure data/math with no dependencies, so load order doesn't matter.
        See docs/architecture/vertical-grid.md. -->
@@ -3299,7 +3299,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261213cavePetSpawn2"></script>
+  <script src="game.js?v=20261213cavePetSpawn3"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

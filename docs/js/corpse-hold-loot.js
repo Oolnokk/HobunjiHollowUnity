@@ -9,6 +9,7 @@
   'use strict';
 
   const HOLD_ACTION = 'corpse_hold_loot';
+  const REVIVE_KIND = 'companion_revive'; // Distinct timer policy for a physically captured pet rescue.
   const HIVE_ACTION = 'hive_harvest'; // Separate routed world action; same timer/HUD as corpse holds.
   let deps = null; // { getActiveAction, getActionHeldDown, getAimedHoldCorpse, showToast }
   let holdT = 0; // Seconds held on the current target.
@@ -18,8 +19,8 @@
   let hudVisible = false; // Tracked so idle frames make no DOM writes.
   let lastHudWidth = null; // Avoid identical style writes between displayed percentage steps.
   let activeKind = null; // The action whose continuous hold currently owns the progress timer.
-  let hivePress = null; // Immutable router press identity: release/repress between ticks cannot carry progress.
-  let blockedHivePress = null; // An interrupt before the first simulation tick still cancels that exact gesture.
+  let routedPress = null; // Immutable router press identity: release/repress between ticks cannot carry progress.
+  let blockedRoutedPress = null; // An interrupt before the first simulation tick still cancels that exact gesture.
   let lastResult = null; // Diagnostics.
 
   function init(injectedDeps) { deps = injectedDeps; }
@@ -56,23 +57,28 @@
     if (!deps) return;
     const router = window.GameplayInputRouter;
     const action = deps.getActiveAction();
-    const press = router?.getWorldContextPress?.(HIVE_ACTION) || null;
-    const kind = press || action === HIVE_ACTION ? HIVE_ACTION : HOLD_ACTION; // The router, not HUD selection, owns a live hive press.
-    const held = kind === HIVE_ACTION ? !!press : !!deps.getActionHeldDown();
-    if (activeKind !== kind || hivePress !== press) {
+    const hive = router?.getWorldContextPress?.(HIVE_ACTION) || null;
+    const corpse = router?.getWorldContextPress?.(HOLD_ACTION) || null;
+    const revive = corpse && typeof corpse.holdTargetId === 'string' && corpse.holdTargetId.startsWith('companion-revive:') ? corpse : null; // Only a real Interact A/B press can claim combat revival.
+    const press = hive || revive;
+    const kind = hive ? HIVE_ACTION : revive ? REVIVE_KIND : action === HIVE_ACTION ? HIVE_ACTION : HOLD_ACTION;
+    const held = kind === HIVE_ACTION || kind === REVIVE_KIND ? !!press : !!deps.getActionHeldDown();
+    if (activeKind !== kind || routedPress !== press) {
       if (activeKind) router?.canContinueHold?.(activeKind, false);
-      reset(); interrupted = false; activeKind = kind; hivePress = press;
+      reset(); interrupted = false; activeKind = kind; routedPress = press;
     }
     const holdAllowed = router?.canContinueHold?.(kind, held) ?? held;
-    if (!held) { interrupted = false; blockedHivePress = null; }
-    if (held && (!holdAllowed || (press && blockedHivePress === press))) interrupted = true;
+    if (!held) { interrupted = false; blockedRoutedPress = null; }
+    if (held && (!holdAllowed || (press && blockedRoutedPress === press))) interrupted = true;
     const target = holdAllowed && !interrupted
-      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : action === HOLD_ACTION ? deps.getAimedHoldCorpse() : null) : null;
+      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : kind === REVIVE_KIND ? deps.getAimedHoldRevive?.(press.holdTargetId) : action === HOLD_ACTION ? deps.getAimedHoldCorpse() : null) : null;
     // The press captures its target before the first update. Invalid aim at any point, including the very first tick, cancels until release.
-    if (kind === HIVE_ACTION && held && (!press.holdTargetId || target?.id !== press.holdTargetId)) {
+    if ((kind === HIVE_ACTION || kind === REVIVE_KIND) && held && (!press.holdTargetId || target?.id !== press.holdTargetId)) {
       interrupted = true; reset(); return;
     }
-    if (!target) { if (holdId !== null || hudVisible) reset(); return; }
+    if (!target || (kind === HOLD_ACTION && target.type === 'companion_revive')) { // A generic attack/loot hold may not acquire a newly displayed pet.
+      if (holdId !== null || hudVisible) reset(); return;
+    }
     if (holdId !== target.id) {
       holdId = target.id; holdT = 0; hideHud();
       target.onHoldStart?.(); // Optional one-shot hook: provoking a nighttime hive happens on the first attempt, before the hold completes.
@@ -88,8 +94,10 @@
   }
 
   function interrupt() {
-    const press = window.GameplayInputRouter?.getWorldContextPress?.(HIVE_ACTION);
-    if (press) blockedHivePress = press;
+    const router = window.GameplayInputRouter;
+    const corpse = router?.getWorldContextPress?.(HOLD_ACTION);
+    const press = router?.getWorldContextPress?.(HIVE_ACTION) || (typeof corpse?.holdTargetId === 'string' && corpse.holdTargetId.startsWith('companion-revive:') ? corpse : null);
+    if (press) blockedRoutedPress = press;
     if (holdId !== null || press) interrupted = true;
     reset();
   }
@@ -100,6 +108,6 @@
     init,
     update,
     interrupt,
-    debugSnapshot: () => ({ holdT, holdId, activeKind, hiveTargetId: hivePress?.holdTargetId || null, interrupted, hudVisible, lastResult }),
+    debugSnapshot: () => ({ holdT, holdId, activeKind, hiveTargetId: activeKind === HIVE_ACTION ? routedPress?.holdTargetId || null : null, reviveTargetId: activeKind === REVIVE_KIND ? routedPress?.holdTargetId || null : null, interrupted, hudVisible, lastResult }),
   });
 })();

@@ -13,6 +13,7 @@ const between = (start, end) => {
 };
 const promptSource = between('function computeActionButtonsImpl(', '      // Fallback anchor for interactibles');
 const holdSource = between('getAimedHoldCorpse: () => {', '        showToast,\n      });');
+const reviveSource = between('getAimedHoldRevive: holdTargetId => {', '        getAimedHoldCorpse: () => {');
 const win = {};
 for (const path of ['docs/js/companion-downed.js', 'docs/js/corpse-hold-loot.js']) {
   new Function('window', 'performance', read(path))(win, { now: () => 1000 });
@@ -31,30 +32,54 @@ let allowHold = true;
 let corpsePresent = true;
 let playerDown = false;
 let held = false;
+let combat = false;
+let nearbyNpcWalker = null;
+let playerLocked = false;
+const companions = [companion];
 win.PlayerDowned = { isDowned: () => playerDown };
-win.GameplayInputRouter = { canOfferWorldAction: button => allowHold || (button.action || button) !== 'corpse_hold_loot' };
+new Function('window', read('docs/js/world-action-input-claims.js'))(win);
+const router = win.GameplayInputRouter;
+router.configure({ isInCombat: () => combat });
 win.DenNestSystem = { currentAimedNest: () => null };
 win.GridTileAccessors = { getActiveGrid: () => [] };
 win.HudUpdate = { contextualActionLabel: action => action };
-win.CompanionDowned.init({ player, TILE, companionObjects: [companion], getCurrentArea: () => area });
+win.CompanionDowned.init({ player, TILE, companionObjects: companions, getCurrentArea: () => area });
 const context = () => ({
   window: win, currentArea: area, heldMode: 'tool', activeTool: 'sword',
   sitInteraction: null, furniturePlacementModeArmed: () => false,
   getReticleTile: () => reticle, ruinEntranceAt: () => null, farmEditMode: false,
-  nearbyNpcWalker: null, _pendingSpotTransition: null,
+  nearbyNpcWalker, _pendingSpotTransition: null,
+  player, menuOpen: false, dialogueOpen: false, paused: false, sceneTransDir: 0,
+  ridingRopeControl: () => null, areaLoadingGeneration: () => playerLocked, PLAYER_ACTION_LOCK_ID: 'player',
+  isPlayerInCombat: () => combat, npcDialogueButton: () => ({ action: 'npc_talk', label: 'Talk' }),
+  isSmithyNpcInBronzeworks: () => false, isGeneralStoreNpcOnDuty: () => false, isCarpenterNpcOnDuty: () => false,
   _isBuildingArea: () => true, _isCavernBuildingArea: () => area !== 'map_i_dev_random_ruin',
   getCorpseObjectAt: () => corpsePresent ? corpse : null,
   getCorpseObjectForAction: () => corpsePresent ? corpse : null,
   _lastOfferedCorpseId: null, _buildingInteractables: new Map(),
-  eligibleWorldButtons: buttons => buttons.filter(b => win.GameplayInputRouter.canOfferWorldAction(b)),
+  eligibleWorldButtons: buttons => buttons.filter(b => (allowHold || b.action !== 'corpse_hold_loot') && win.GameplayInputRouter.canOfferWorldAction(b)),
   toolActions: { sword: ['slash'] }, actionLabels: { slash: ['x'] },
   attackActionIconHTML: () => 'x', canUseAction: () => true, campfireActionButtons: () => null,
 });
 const invoke = (body, env) => new Function(...Object.keys(env), body)(...Object.values(env));
 const buttons = () => invoke(promptSource + '\nreturn computeActionButtonsImpl({ reticle });', { ...context(), reticle });
 const target = () => invoke('return ({' + holdSource + '}).getAimedHoldCorpse();', context());
-win.CorpseHoldLoot.init({ getActiveAction: () => 'corpse_hold_loot',
-  getActionHeldDown: () => held, getAimedHoldCorpse: target });
+const reviveTarget = id => invoke('return ({' + reviveSource + '}).getAimedHoldRevive(id);', { ...context(), id });
+let visibleAction = 'corpse_hold_loot';
+let targetOverride = undefined;
+win.CorpseHoldLoot.init({ getActiveAction: () => visibleAction, getActionHeldDown: () => held,
+  getAimedHoldCorpse: target, getAimedHoldRevive: id => targetOverride === undefined ? reviveTarget(id) : targetOverride });
+// Exercise the actual game.js physical hold dispatcher, not only the router's internal claim API.
+const prepareSource = between('function prepareWorldInput(', '      let heldWorldInputSource = null');
+const prepare = id => invoke(prepareSource + '\nreturn prepareWorldInput(id);', {
+  ...context(), id, currentArea: area, computeActionButtons: () => router.assignWorldInputs(buttons(), b => b.action === 'corpse_hold_loot'),
+  worldInputForButton: b => b.worldInput,
+});
+const routeSource = between('function routePreparedWorldInput(', '      function dispatchWorldInputClaim(');
+const route = invoke('let heldWorldInputSource = null, heldChargeInputId = null, actionHeldDown = false;\n' + routeSource + '\nreturn routePreparedWorldInput;', {
+  window: win, campfireActionPresses: new Set(), heldItemActionPresses: new Set(),
+  executeActionButton: button => { visibleAction = button.action; },
+});
 
 for (const map of ['map_i_cavern_test', 'map_i_dev_random_ruin']) {
   area = map;
@@ -79,12 +104,14 @@ for (const map of ['map_i_cavern_test', 'map_i_dev_random_ruin']) {
   assert.equal(buttons()[0], corpseButton, 'out-of-reach companion does not claim the slot');
   companion.x = 1040;
   held = true;
+  assert(route('interactA', buttons()[0], 'controller:X'));
   win.CorpseHoldLoot.update(3.9);
   assert(companion._downed, 'not revived before the base four-second hold');
   win.CorpseHoldLoot.update(0.2);
   assert(!companion._downed && companion.health === 20, 'shared hold revives in place at half Health');
   assert.equal(companion.x, 1040);
   assert.equal(corpseLoots, 0, 'reviving never loots the neighboring corpse');
+  router.routePhysical(null, 'release', { source: 'controller:X' });
   held = false;
   win.CorpseHoldLoot.update(0);
   assert.equal(buttons()[0], corpseButton, 'normal corpse prompt returns immediately');
@@ -93,4 +120,88 @@ for (const map of ['map_i_cavern_test', 'map_i_dev_random_ruin']) {
 corpsePresent = false;
 area = 'map_i_cavern_test';
 assert.equal(buttons()[0].action, 'slash', 'normal cavern combat fallback is preserved');
+// Reproduce combat/arch oscillation using the real router rather than the legacy test stub.
+combat = true;
+companion.areaId = area;
+companion.health = 0;
+assert(win.CompanionDowned.tryDown(companion));
+const reviveButton = buttons()[0];
+assert.match(reviveButton.label, /Revive Moro/, 'direct revive remains offered in combat');
+assert.equal(reviveButton.holdTargetId, 'companion-revive:wolf');
+assert(!router.canOfferWorldAction(corpseButton), 'ordinary corpse looting stays blocked');
+assert(!router.canOfferWorldAction({ action: 'corpse_hold_loot', holdTargetId: 'companion-totem:1,1' }), 'totem recall stays blocked');
+held = true;
+const start = (source = 'controller:X') => assert(route('interactA', reviveButton, source));
+const release = (source = 'controller:X', phase = 'release') => { router.routePhysical(null, phase, { source }); held = false; win.CorpseHoldLoot.update(0); };
+nearbyNpcWalker = { rec: { id: 'testNpc' } }; // A noncombat-only provider must not displace the revive prompt.
+router.setClaims('npc-command-wheel', [{ actionId: 'interactA', label: 'Talk / Commands', onPress: () => { throw Error('NPC stole pet input'); } }]);
+assert.equal(prepare('interactA').holdTargetId, reviveButton.holdTargetId, 'real press-time arbitration agrees with the revive prompt even over NPC claims');
+router.clearClaims('npc-command-wheel');
+start();
+for (let i = 0; i < 7; i++) {
+  combat = i % 2 === 0;
+  visibleAction = combat ? 'slash' : 'corpse_hold_loot';
+  assert.match(buttons()[0].label, /Revive Moro/, 'combat toggling does not hide the eligible revive even near an NPC');
+  win.CorpseHoldLoot.update(0.5);
+}
+assert(companion._downed && win.CorpseHoldLoot.debugSnapshot().holdT === 3.5, 'HUD switching never resets captured revive');
+win.CorpseHoldLoot.update(0.5);
+assert(!companion._downed && companion.health === 20, 'revive completes in combat');
+release();
+nearbyNpcWalker = null;
+companion.health = 0;
+assert(win.CompanionDowned.tryDown(companion));
+held = true; start();
+win.CorpseHoldLoot.update(1);
+win.CorpseHoldLoot.interrupt();
+win.CorpseHoldLoot.update(5);
+assert(companion._downed, 'actual damage still cancels a revive until release');
+release();
+held = true; start();
+targetOverride = corpse;
+win.CorpseHoldLoot.update(1);
+targetOverride = undefined;
+win.CorpseHoldLoot.update(5);
+assert(companion._downed && corpseLoots === 0, 'invalid target cancels rather than reviving or looting a different target');
+release();
+held = true; start();
+win.CorpseHoldLoot.update(3);
+router.routePhysical(null, 'release', { source: 'controller:X' }); start();
+win.CorpseHoldLoot.update(1);
+assert(companion._downed && win.CorpseHoldLoot.debugSnapshot().holdT === 1, 'release/repress between ticks starts fresh');
+win.CorpseHoldLoot.update(3);
+assert(!companion._downed);
+release();
+// A keyboard hold stays pinned to the original pet if a closer pet is downed.
+companion.health = 0;
+assert(win.CompanionDowned.tryDown(companion));
+held = true; start('keyboard:KeyE');
+win.CorpseHoldLoot.update(1);
+const second = { ...companion, stableId: 'wolf2', name: 'Second', x: 1010, avatarRef: { group: {} }, _downed: false };
+companions.push(second);
+assert(win.CompanionDowned.tryDown(second));
+assert.equal(buttons()[0].holdTargetId, 'companion-revive:wolf', 'arch also remains pinned while the original pet is in reach');
+assert.equal(reviveTarget(reviveButton.holdTargetId).id, 'companion-revive:wolf');
+win.CorpseHoldLoot.update(3);
+assert(!companion._downed && second._downed, 'only the captured original pet revives');
+release('keyboard:KeyE');
+win.CompanionDowned.revive('wolf2');
+companion.health = 0;
+assert(win.CompanionDowned.tryDown(companion));
+held = true; start();
+win.CorpseHoldLoot.update(1);
+playerLocked = true; win.CorpseHoldLoot.update(1);
+playerLocked = false; win.CorpseHoldLoot.update(5);
+assert(companion._downed, 'action lock cancels until release');
+release('controller:X', 'cancel');
+held = true; start();
+win.CorpseHoldLoot.interrupt(); // Landed hit before the first frame.
+win.CorpseHoldLoot.update(5);
+assert(companion._downed, 'hit before first update cancels the exact gesture');
+release();
+combat = false;
+visibleAction = 'corpse_hold_loot';
+held = true; win.CorpseHoldLoot.update(5);
+assert(companion._downed, 'a generic held input and stale arch label cannot start a rescue');
+held = false; win.CorpseHoldLoot.update(0);
 console.log('Underground companion revive prompt and shared hold tests passed.');

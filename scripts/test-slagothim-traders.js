@@ -457,6 +457,31 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   await traders.__test.rollMemberRoster(member);
   assert.equal(genderOverride, 'male', 'shared bandit clothing generator receives a male-only override');
   assert.equal(member.roster.appearance.gender, 'male', 'roster never switches a trader to female');
+  // Use the real garment policy: every trader is clothed, even a saved or fallback roster.
+  for (const file of ['docs/config/pants-rigs.js', 'docs/js/pants-rig-core.js', 'docs/js/pants-garment-renderer.js']) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), traderWindow, { filename: file });
+  }
+  const caravanForPants = traders.__test.createCaravan(3); // Synthetic caravan for wardrobe-only checks.
+  const renderer = traderWindow.PantsGarmentRenderer; // Production garment owner, not a stub.
+  for (const speciesId of ['tletingan', 'nuhongan', 'longoran']) {
+    const cached = { index: 0, speciesId, gender: 'male', name: 'Trader', roster: {
+      appearance: { speciesId, gender: 'male' }, equippedCosmetics: ['tankan_tunic'], appliedDyes: { CLOTH: 'dye:CLOTH:teal' },
+    } }; // Simulates an older saved caravan without real pants.
+    const rec = traders.__test.memberRecord(caravanForPants, cached);
+    assert.equal(renderer.garmentForCosmetics(rec.equippedCosmetics), 'pants_basic', speciesId);
+    assert.equal(rec.appliedDyes.PANTS, 'dye:CLOTH:teal');
+    assert.ok(rec.equippedCosmetics.includes('tankan_tunic'));
+    assert.equal(renderer.resolvePresentation({ speciesId, gender: 'male', cosmetics: rec.equippedCosmetics }).fallback, false);
+    assert.equal(traders.__test.memberRecord(caravanForPants, cached).equippedCosmetics.filter(id => id === 'pants_basic').length, 1);
+    assert.ok(cached.roster.equippedCosmetics.includes('pants_basic'), 'cached roster retains the garment');
+    cached.roster.equippedCosmetics = ['draped_pants'];
+    cached.roster.appliedDyes.PANTS = 'dye:CLOTH:brown';
+    const dressed = traders.__test.memberRecord(caravanForPants, cached);
+    assert.equal(renderer.garmentForCosmetics(dressed.equippedCosmetics), 'draped_pants');
+    assert.equal(dressed.appliedDyes.PANTS, 'dye:CLOTH:brown');
+    const fallback = traders.__test.memberRecord(caravanForPants, { ...cached, roster: null });
+    assert.equal(renderer.garmentForCosmetics(fallback.equippedCosmetics), 'pants_basic', 'fallback roster has real pants');
+  }
   console.log('slagothim traders: ok');
 })().catch(error => { console.error(error); process.exit(1); });
 

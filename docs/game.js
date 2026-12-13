@@ -30062,6 +30062,10 @@
         }
 
         const furnitureAim = getReticleTile(); // Directly aimed chairs and surface objects take priority over a merely nearby NPC.
+        // A direct rescue is independent of combat-sensitive NPC, nest and hive priorities. Root Totems retain their normal priority.
+        const companionHoldButton = (worldOnly || !(heldMode === 'tool' && activeTool === 'adventuring'))
+          ? window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row) : null;
+        if (companionHoldButton?.holdTargetId && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);
         const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
@@ -30125,9 +30129,7 @@
           if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
-          const reviveReticle = context?.reticle || getReticleTile(); // Shares the current action-bar aim probe.
-          const indoorReviveButton = window.CompanionDowned?.getHoldButton?.(reviveReticle.col, reviveReticle.row);
-          if (indoorReviveButton && eligibleWorldButtons([indoorReviveButton]).length) return [indoorReviveButton];
+          if (companionHoldButton && !companionHoldButton.holdTargetId && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
           // Corpses settle in dens, mine floors and the test ruin too, but
           // this early-return branch never asked for them, so indoor kills
           // (skeletons, liches, bandits, den creatures) were never lootable.
@@ -30252,8 +30254,7 @@
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
-        const companionReviveButton = window.CompanionDowned?.getHoldButton?.(reticle.col, reticle.row);
-        if (companionReviveButton && eligibleWorldButtons([companionReviveButton]).length) return [companionReviveButton];
+        if (companionHoldButton && !companionHoldButton.holdTargetId && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
 
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
@@ -30533,7 +30534,7 @@
         });
         // Dynamic providers (including the asynchronously loaded consumable
         // bridge) can change the resolved arch without changing tile/item state.
-        const actionButtonKey = btns.map(button => `${button.action}:${button.allowed !== false ? 1 : 0}:${button.label}:${button.icon}:${button.swigFraction || ''}:${button.holdLabel || ''}`).join(',');
+        const actionButtonKey = btns.map(button => `${button.action}:${button.allowed !== false ? 1 : 0}:${button.label}:${button.icon}:${button.swigFraction || ''}:${button.holdLabel || ''}:${button.holdTargetId || ''}`).join(',');
         // window.Fishing?.state?.phase (not just .active) must be in this key:
         // computeActionButtons() returns different button sets across the
         // cast/waiting/bite/active/caught sequence (empty until 'bite', the
@@ -30610,6 +30611,8 @@
           const touchSlot = archLayout.slots.indexOf(b); // Used to project the logical interaction onto the current touch button.
           const worldInput = worldInputForButton(b, touchSlot) || '';
           if (el.dataset.worldInput !== worldInput) el.dataset.worldInput = worldInput;
+          const holdTargetId = b.holdTargetId || ''; // Pin target-specific touch gestures to the displayed target.
+          if (el.dataset.holdTargetId !== holdTargetId) el.dataset.holdTargetId = holdTargetId;
           const keyLabel = b.controlState==='rope' ? window.ActionPromptUI.actionPromptGlyph(b.inputAction,null,'desktop') : DESK_KEYS[originalIdx]; // Rope has a sparse, remappable physical slot rather than a list index.
           const keyBadge = isDesktop && !worldInput && keyLabel
             ? `<span class="abt-key">[${keyLabel}]</span>` : '';
@@ -30771,11 +30774,11 @@
                 return;
               }
               const claimInput = el.dataset.worldInput || physicalInputAction;
-              // Hive holds use the same validated target and ownership as a bound Interact press, never the legacy drag/fire gesture.
-              if (act === 'hive_harvest') {
+              // Hive and pet rescue holds use the same validated target and ownership as a bound Interact press, never the legacy drag/fire gesture.
+              if (act === 'hive_harvest' || (act === 'corpse_hold_loot' && el.dataset.holdTargetId?.startsWith('companion-revive:'))) {
                 _seatedPressExecutor = () => true; // Consume blocked/stale presses and prevent generic touch drag/release from firing.
                 const target = window.GameplayInputRouter.isWorldInput(claimInput) ? prepareWorldInput(claimInput) : null;
-                if (target?.action === act && target.holdTargetId && !el.classList.contains('blocked')) {
+                if (target?.action === act && target.holdTargetId && (act === 'hive_harvest' || target.holdTargetId === el.dataset.holdTargetId) && !el.classList.contains('blocked')) {
                   const source = 'touch-arch:' + ev.pointerId;
                   if (beginRoutedWorldHold(target, claimInput, source)) _seatedPressExecutor = (_action, phase) => finishOverflowWorldHold(claimInput, source, phase);
                 }
@@ -31704,10 +31707,15 @@
         window.DevRandomRuinInteractions?.refreshInputClaims?.();
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
         window.NpcCommandWheel?.refreshInputClaims?.();
-        if (window.GameplayInputRouter.isClaimed(actionId)) return true;
+        const router = window.GameplayInputRouter;
+        const claimed = router.isClaimed(actionId); // Keep the original fast path unless a downed companion can own the displayed Interact row.
+        if (claimed && !window.CompanionDowned?.hasDowned?.()) return true;
         const buttons = computeActionButtons({ worldOnly: true });
-        return buttons.find(button => button.allowed !== false
-          && worldInputForButton(button, -1) === actionId && window.GameplayInputRouter.canOfferWorldAction(button)) || null;
+        const candidate = buttons.find(button => button.allowed !== false
+          && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
+        // The displayed direct revive outranks a nearby NPC/ruin claim. Other explicit claims retain their normal precedence.
+        if (claimed && !(candidate?.action === 'corpse_hold_loot' && candidate.holdTargetId?.startsWith('companion-revive:'))) return true;
+        return candidate || null;
       }
 
       let heldWorldInputSource = null; // Used by the original world-hold timer and its physical release.
@@ -35843,6 +35851,14 @@
               || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
           const reticle = getReticleTile();
           return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || null;
+        },
+        getAimedHoldRevive: holdTargetId => {
+          // A captured revive can survive combat-state changes, not actual action locks or invalid aim.
+          if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || ridingRopeControl() || sceneTransDir !== 0 || areaLoadingGeneration()
+              || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
+              || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
+          const reticle = getReticleTile();
+          return window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row, holdTargetId) || null;
         },
         getAimedHoldCorpse: () => {
           if (window.PlayerDowned?.isDowned?.()) return null; // A downed player cannot loot, harvest or revive.

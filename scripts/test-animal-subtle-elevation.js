@@ -258,6 +258,64 @@ for (const opaque of [false,true,false]) {
   assert.equal(follower.position.y,3,'external equipment position restores');
   assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,1);
 }
+// The weather-water filter uses the drawn tile, even if the sim target is already elsewhere.
+const normalTileAccessor = context.window.GridTileAccessors; // Restored before the remaining ordinary-water and hazard tests.
+let weatherTileType = 'grass'; // Used to change terrain under the same visible flood.
+let weatherTileSeen = null; // Captures the sampled grid cell for the shoreline regression.
+context.window.GridTileAccessors = {getActiveTileAt(col,row) {
+  weatherTileSeen ||= [col,row];
+  return {type:weatherTileType,water:3};
+}};
+const originalWaterSampler = context.window.HeldObjectRenderOrder.createWaterSurfaceSampler; // Restored after flood cases.
+context.window.HeldObjectRenderOrder.createWaterSurfaceSampler = (_scene, allowWeatherWaterAt) => (x,z) =>
+  allowWeatherWaterAt(Math.floor(x),Math.floor(z)) ? .75 : null;
+combatDeps.player.x = 99.5;
+Object.assign(playerRoot.position,{x:4.5,z:7.5});
+playerRoot.isObject3D = true;
+for (const type of ['grass','tilled','raised','path','trench','paddy','weeds']) {
+  weatherTileType = type;
+  weatherTileSeen = null;
+  renderer.render();
+  assert.equal(observed.player,0,'flooded '+type+' keeps the grounded pose');
+  assert.equal(observed.follower,3,'held equipment is not lowered on flooded '+type);
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,0);
+  assert.ok(context.window.HobunjiAnimalSubtleElevation.getDebug().weatherWaterRejectedSamples > 0);
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().lastWeatherWaterRejectedType,type);
+}
+assert.deepEqual(weatherTileSeen,[4,7],'flood eligibility follows the visible root tile');
+for (const type of ['river','stream','waterfall']) {
+  weatherTileType = type;
+  renderer.render();
+  assert.ok(Math.abs(observed.player - (.75-1-.35))<1e-9,'flood still floats actors on '+type);
+}
+// Keep all shared actor paths on the same flood fixture, including the carrier.
+weatherTileType = 'grass';
+normalCompanion.halfHeight = .8;
+npcWalker.root.position.y = .5;
+renderer.render();
+assert.equal(observed.companion,1.35,'submerged companion feet do not trigger swimming on grass');
+assert.equal(observed.npc,.5,'NPC remains grounded even with feet below the flood surface');
+context.window.Mounts = {rideState:'mounted',rideEntity:normalCompanion};
+renderer.render();
+assert.equal(observed.player,0,'rider stays at ordinary height over flooded ground');
+assert.equal(observed.companion,1.35,'carrier stays at ordinary height over flooded ground');
+assert.equal(observed.follower,3,'mounted equipment does not shift over flooded ground');
+weatherTileType = 'river';
+renderer.render();
+assert.equal(observed.companion,.75,'carrier still floats on native river terrain during flooding');
+assert.ok(Math.abs(observed.player - (.75-1.35))<1e-9,'rider inherits the carrier water shift');
+assert.equal(observed.npc,.75,'NPC still receives normal water presentation on river terrain');
+assert.equal(normalCompanion.avatarRef.group.position.y,1,'carrier height restores after drawing');
+assert.equal(npcWalker.root.position.y,.5,'NPC height restores after drawing');
+delete context.window.Mounts;
+delete normalCompanion.halfHeight;
+npcWalker.root.position.y = 1.5;
+combatDeps.player.x = 4.5;
+Object.assign(playerRoot.position,{x:0,z:0});
+delete playerRoot.isObject3D;
+context.window.GridTileAccessors = normalTileAccessor;
+context.window.HeldObjectRenderOrder.createWaterSurfaceSampler = originalWaterSampler;
+
 // Use the actual painted centroid metadata in a transformed portrait, not the whole rig bounds.
 bodyMesh.userData={visualCentroidLocalX:.1,visualCentroidLocalY:.2,visualCentroidLocalZ:.3};
 bodyMesh.matrixWorld.elements=[1,2,0,0,0,2,0,0,0,3,1,0,0,.4,0,1];
