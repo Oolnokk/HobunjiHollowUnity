@@ -11417,7 +11417,6 @@
         const aimYaw = Math.atan2(aimDirection.z, aimDirection.x);
         const aimPitch = Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1));
         const aimUsesDirectReticleFlight = aimPitch >= 0; // Forward/upward melee displacement follows the full 3D reticle vector; only below-forward aim keeps the old grounded/ballistic model.
-        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch); // Transfer physical elevation to the existing combat movement owner.
         let lungeProfile = window.Combat?.meleeLungeProfile?.(
           distancePx,
           aimPitch,
@@ -11427,6 +11426,7 @@
           aimUsesDirectReticleFlight ? 1 : (hitTest?.directFlightStrength || 0),
           aimUsesDirectReticleFlight,
         ) || { distancePx, hopUnits, pitch: aimPitch, verticalTravelUnits: 0, directFlightStrength: 0 };
+        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch); // Transfer physical elevation to the existing combat movement owner.
         if(vaultFlight){lungeProfile={...lungeProfile,distancePx:distancePx*Math.cos(aimPitch),hopUnits:0,directFlightStrength:1,verticalTravelUnits:distancePx/TILE*Math.sin(aimPitch)};}
         player.lungeDirX = Math.cos(aimYaw);
         player.lungeDirY = Math.sin(aimYaw);
@@ -31558,24 +31558,6 @@
           return true;
         };
       }
-      const combatInputButton=document.getElementById('btnCombatInput'); // Touch equivalent of the same physical combat-input state machine.
-      let touchCombatExecutor=null;
-      if(combatInputButton)window.GameplayInputRouter.bindPointerGesture(combatInputButton,'combatInput','touch-combat',{
-        press(event){
-          if(touchCombatExecutor)return false;
-          const executor=combatInputExecutor('touch-combat:'+event.pointerId);
-          if(!executor('combatInput','press'))return false;
-          touchCombatExecutor=executor;
-          try{combatInputButton.setPointerCapture(event.pointerId);}catch(_){}
-          event.preventDefault();
-          return true;
-        },
-        move(event){
-          if(window._desktopSelectionArc?.currentMode?.()==='entries:ranged-flasks')window._desktopSelectionArc.movePointer(event.clientX,event.clientY);
-        },
-        release(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','release');},
-        cancel(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','cancel');}
-      });
       function physicalGameplayExecutor(actionId, source) {
         if(actionId==='combatInput')return combatInputExecutor(source);
         if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
@@ -33808,6 +33790,25 @@
             releaseShoulderSurfPointerLock();
           }
         },
+      });
+
+      const combatInputButton=document.getElementById('btnCombatInput'); // Touch equivalent of the same physical combat-input state machine.
+      let touchCombatExecutor=null;
+      if(combatInputButton)window.GameplayInputRouter.bindPointerGesture(combatInputButton,'combatInput','touch-combat',{
+        press(event){
+          if(touchCombatExecutor)return false;
+          const executor=combatInputExecutor('touch-combat:'+event.pointerId);
+          if(!executor('combatInput','press'))return false;
+          touchCombatExecutor=executor;
+          try{combatInputButton.setPointerCapture(event.pointerId);}catch(_){}
+          event.preventDefault();
+          return true;
+        },
+        move(event){
+          if(window._desktopSelectionArc?.currentMode?.()==='entries:ranged-flasks')window._desktopSelectionArc.movePointer(event.clientX,event.clientY);
+        },
+        release(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','release');},
+        cancel(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','cancel');}
       });
 
       window.BattleTactics?.init({
