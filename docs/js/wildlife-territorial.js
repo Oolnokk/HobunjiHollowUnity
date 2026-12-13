@@ -51,6 +51,7 @@
     const baseDef = creature.def; // Stored so this animal can return to the shared species definition when despawn/debug code inspects it.
     const state = {
       phase: 'idle',
+      hasFought: false, // Retains Second Wind eligibility if a combatant retreats before dying.
       elapsedS: 0,
       nextUtteranceS: 0,
       anchorX: creature.x,
@@ -143,6 +144,7 @@
     // rather than assuming beginWarning already ran first.
     window.HobunjiCloudForestWildlife?.interruptForFlee?.(creature);
     state.phase = 'fight';
+    state.hasFought = true;
     state.elapsedS = 0;
     restoreTransientOverrides(creature);
     creature.def.leashRangePx = tuning.FIGHT_LEASH_TILES * deps.TILE; // Used as the short territory-centered chase leash instead of ordinary predator pursuit distance.
