@@ -93,6 +93,7 @@
     el.innerHTML = `<span class="arc-icon">${icon}</span>`
                  + (label ? `<span class="arc-label">${label}</span>` : '')
                  + (extra?.includes('flask-charge-tile') ? '<span class="flask-charge-overlay" aria-hidden="true"></span>' : '');
+    if(extra?.includes('flask-charge-tile'))window.AlchemyFlasks?.applyChargeStyle?.(el.style);
     document.body.appendChild(el);
     _arcEls.push(el);
     return el;
@@ -381,7 +382,9 @@
         requestAnimationFrame(() => { el.style.opacity = '1'; });
         newSlots.push({ angle: deg, el, data: s });
       }
-      const iconEl = newSlots[newSlots.length - 1].el.querySelector('.arc-icon');
+      const slotEl=newSlots[newSlots.length - 1].el;
+      if(extra.includes('flask-charge-tile'))window.AlchemyFlasks?.applyChargeStyle?.(slotEl.style);
+      const iconEl = slotEl.querySelector('.arc-icon');
       if (s.type === 'item') {
         deps.applyItemSpriteIcon(iconEl, deps.ITEM_DEFS[s.key], s.key);
       }
@@ -612,6 +615,7 @@
           _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(options.openerSource) || 'right';
         }
       },
+      flaskChargeStyles() { return _arcEls.filter(el=>el.classList.contains('flask-charge-tile')).map(el=>el.style); }, // Called only on a quantized charge change.
       entryControllerSource() { return _entryControllerSource; }, // Original physical opener, not a mutable binding.
       entryControllerStick() { return _entryControllerStick; }, // Shared gameplay poll reads the hand captured from this arch's original press.
       rememberedTool() {

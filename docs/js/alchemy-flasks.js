@@ -28,6 +28,13 @@
   function chargeDisplayCode() {
     return flaskCharges*101+Math.min(99,Math.floor(100*flaskRecharge/FLASK_CHARGES.rechargeS));
   }
+  function applyChargeStyle(style){
+    if(!style?.setProperty)return;
+    const charging=flaskCharges<FLASK_CHARGES.max;
+    style.setProperty('--flask-charge-level',(charging?chargeDisplayCode()%101:0)+'%');
+    style.setProperty('--flask-charge-visible',charging?'1':'0');
+    style.setProperty('--flask-charge-fraction','"'+flaskCharges+'/'+FLASK_CHARGES.max+'"');
+  }
   function publishChargeUI() {
     const charging = flaskCharges < FLASK_CHARGES.max;
     const level = charging ? Math.min(99,Math.floor(100*flaskRecharge/FLASK_CHARGES.rechargeS)) : 0;
@@ -873,7 +880,7 @@
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

@@ -7891,6 +7891,7 @@
       const PREDATOR_SIGHT_INTERVAL_S = 0.25; // Used to stagger predator prey-acquisition decisions instead of repeating them every frame.
       const ENEMY_COMBAT_TURN_RATE_RAD_S = THREE.MathUtils.degToRad(300); // Prevents chase facing from teleporting to the player every frame.
       const currentHostilesFrame = []; // Reused rather than allocated for every updateHostiles frame.
+      let currentHostilesFrameSerial=-1,currentHostilesFrameArea=null; // Guards Hook's collision candidates against skipped/frozen area simulation.
       const grazingPreyByPatchFrame = new Map(); // Reuses per-patch prey buckets while the player remains in one area.
       const EMPTY_GRAZING_PREY = Object.freeze([]); // Avoids allocating an empty fallback list for predators without a matching herbivore patch.
       let grazingPreyIndexArea = null; // Clears retained patch buckets when the active area changes.
@@ -8012,6 +8013,7 @@
           releasePreviousAreaCreatureTextures();
         }
         currentHostilesFrame.length = 0;
+        currentHostilesFrameSerial=gameFrameSerial;currentHostilesFrameArea=currentArea;
         if (grazingPreyIndexArea !== currentArea) {
           grazingPreyIndexArea = currentArea;
           grazingPreyByPatchFrame.clear();
@@ -8035,9 +8037,11 @@
           grazingPreyByPatchFrame.set(c.grazingPatchId, patchPrey);
         }
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
+        const battleTactics=window.BattleTactics;
+        const hookActive=battleTactics?.hasHook?.()===true, trapActive=battleTactics?.hasTrap?.()===true; // One inactive-state check per hostile pass, not per actor.
         for (const c of currentHostilesFrame) {
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
-          if(window.BattleTactics?.hookOwnsMovement?.(c)) {
+          if(hookActive&&battleTactics.hookOwnsMovement(c)) {
             tickCreatureResources(c,dt,false); // Captured and airborne actors keep real afflictions but never run ground AI or mesh updates.
             continue;
           }
@@ -8046,11 +8050,19 @@
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
             continue;
           }
-          if(window.BattleTactics?.hasTrap?.() && window.BattleTactics.trapOwnsMovement(c,currentArea)) {
-            if(!tickCreatureResources(c,dt,false))continue;
+          if(trapActive && battleTactics.trapOwnsMovement(c,currentArea)) {
+            // Movement is captured, not the renderer. Apply the same LOD and coarse resource cadence as normal wildlife.
+            const far=updateWildlifeVisualLod(c,Math.hypot(player.x-c.x,player.y-c.y)/TILE)&&!simulationKeptAwakeByOtherPlayer(c);
+            let trappedDt=dt;
+            if(far){
+              c._farWildlifeAiAccumS=(c._farWildlifeAiAccumS||0)+dt;
+              if(c._farWildlifeAiAccumS<FAR_WILDLIFE_AI_TICK_INTERVAL_S)continue;
+              trappedDt=Math.min(.6,c._farWildlifeAiAccumS);
+            }
+            c._farWildlifeAiAccumS=0;
+            if(!tickCreatureResources(c,trappedDt,far))continue;
             c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;
-            updateCreatureMesh(c,dt,c.facing);updateCreatureAnimFrame(c,dt,false);
-            if(c.isBandit)window.BanditCombat?.updateToolMesh?.(c);
+            if(!far){updateCreatureMesh(c,dt,c.facing);updateCreatureAnimFrame(c,dt,false);if(c.isBandit)window.BanditCombat?.updateToolMesh?.(c);}
             continue;
           }
           if (c.tzatzulCapturedBy) {
@@ -19536,6 +19548,7 @@
       }
 
       function cycleActiveInventoryItem(delta) {
+        equipmentSelectionEpoch++;
         releaseManualClothingForEquipmentSwitch(); // Item wheel selection replaces any held Pack garment.
         window.FestivalSystem?.discardFestivalBowl?.('selected-another-item'); // A bowl is a temporary held item, not part of the ordinary inventory carousel.
         const stacks = getInventoryStackItems();
@@ -19574,6 +19587,7 @@
           showToast('Only clothing in your pack can be held or given away.', false);
           return;
         }
+        equipmentSelectionEpoch++;
         manualHeldItem = item || null;
         manualHeldClothingVisual = null; // Clearing/changing Hold must stop displaying the previous garment immediately.
         if (item?.kind === 'clothing') {
@@ -19881,6 +19895,7 @@
               window.CookingSystem?.setHeldQuality?.(key, stack?.stars);
               const index = getInventoryStackItems().findIndex(item => item.key === key);
               releaseManualClothingForEquipmentSwitch(); // A new Pack item replaces any garment in hand.
+              equipmentSelectionEpoch++;
               if (index >= 0) activeItemIndex = index;
               window.AdventuringTools?.stow?.();
               heldMode = 'item';
@@ -20359,6 +20374,7 @@
       // js/whistle-equip.js — call via window.WhistleEquip.build().
 
       let activeItemIndex = 0;
+      let equipmentSelectionEpoch = 0; // Explicit equipment choice; inventory depletion must not steal a flask's recovery session.
 
       // window.WaterSystem.init(deps) must run before createInitialGrid()
       // just below — that call rolls day-one water levels via
@@ -20864,7 +20880,6 @@
       }
 
       function updateMovement(dt) {
-        window.BattleTactics?.tick?.(dt,currentArea); // No independent timer or hostile scan.
         if (player.tzatzulCapturedBy) {
           // TzatzulFlightRuntime owns the original player's position and elevation
           // during a successful beak-first capture. Joystick/controller movement
@@ -26405,6 +26420,7 @@
         cancelQuickEquipmentActions();
         window.Spyglass?.stow?.('quick flask selected');
         releaseManualClothingForEquipmentSwitch();
+        equipmentSelectionEpoch++;
         activeItemIndex = index;
         heldMode = 'item';
         toolHolder.visible = false;
@@ -26545,8 +26561,7 @@
       function updateHeldItemHolder(dt = 0, overrideItem = null) {
         _heldAttachStamp++;
         const vessel = heldMode === 'item' ? window.FestivalSystem?.heldVessel?.() : null; // Display the festival bowl or keg cup as a genuine held sprite while item mode is selected.
-        const item = overrideItem || window.MusicMinigame?.state?.instrumentItem
-          || (vessel || getVisibleInventoryItem()); // The displayed Pack garment, gift resolver and hand pose now agree on one actual held object.
+        // The displayed Pack garment, gift resolver and hand pose agree; active poses already own their cached plane.
         if (_heldDrinkPhase && _heldItemPlane) {
           const animation = window.HeldActionAnimations.drink;
           const durationS = Math.max(0.1, Number(animation.durationS) || _heldDrinkAnimDuration || 0.95);
@@ -26591,6 +26606,7 @@
           heldItemHolder.visible = true; // The procedural hand still follows the empty holder during recovery.
           return;
         }
+        const item = overrideItem || window.MusicMinigame?.state?.instrumentItem || vessel || getVisibleInventoryItem();
         if (!item) { heldItemHolder.visible = false; return; }
         const isKurraya = item.key === 'kurraya';
         const heldPotion = String(item.key).startsWith('alchemy_') && !!window.AlchemySystem?.parseBrewedItemKey?.(item.key); // Only alchemy stacks have batch-majority pigments.
@@ -28701,6 +28717,9 @@
           _layoutCheckAccumS += dt;
           if (_layoutCheckAccumS >= 2) { _layoutCheckAccumS = 0; checkMapLayoutChanges(); }
           window.WeatherFX._advanceSmoothedLighting(dt);
+          const tacticPerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('combat: battle tactics'):null;
+          window.BattleTactics?.tick?.(dt,currentArea,attackDt,true); // World-owned trap/flight lifetime; local attack timing follows hit-stop.
+          window.PerfProfiler?.end(tacticPerf);
           const inputPerf = window.PerfProfiler?.begin('movement+input'); // Isolates controller polling/camera-look and player movement from everything else below.
           if (!localPaused) { // The local player's own input and movement stay held while their menu is open.
             const controllerPerf=inputPerf?window.PerfProfiler.begin('input: controller poll and camera look'):null;
@@ -28740,7 +28759,9 @@
           if (!localPaused) window.PlayerVitals.updatePlayerVitals(dt);
           window.AlchemySystem.update();
           window.AdventuringJug?.update?.(localPaused?0:dt); // Simulation-owned transient liquid flights and 1 Hz consecration effects.
-          window.AlchemyFlasks?.update(dt);
+          const flaskPerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('combat: flasks'):null;
+          window.AlchemyFlasks?.update(dt,attackDt);
+          window.PerfProfiler?.end(flaskPerf);
           window.CookingSystem.update();
           window.BountyBoard.updateTracking(dt);
           window.PerfProfiler?.end(worldSystemsPerf);
@@ -28801,6 +28822,13 @@
               }
               window.PerfProfiler?.end(hostilePerf);
             }
+          }
+
+          // Resolve airborne Hook collision after this frame's live creature roster and positions are ready.
+          if(window.BattleTactics?.hasHookFlight?.()){
+            const hookPerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('combat: Hook collision'):null;
+            window.BattleTactics.advanceHookFlight(dt,currentArea);
+            window.PerfProfiler?.end(hookPerf);
           }
 
           // Dev AI-free testing must not freeze timed Puzzle Cave scores, exterior
@@ -29352,6 +29380,7 @@
 
       function setActiveTool(tool, opts = {}) {
         if (!toolActions[tool]) return;
+        equipmentSelectionEpoch++;
         const selectingJug=tool==='adventuring'&&equipmentSlots.adventuring==='jug'; // Separates the liquid pose owner from all legacy attack/charge clocks.
         if(!selectingJug)window.AdventuringJug?.cancelGesture?.('tool-switch');
         else if(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose){
@@ -29428,6 +29457,7 @@
       function putAwayHeldEquipment(opts = {}) {
         const clearedClothing = releaseManualClothingForEquipmentSwitch(); // Everything stowed must clear the garment itself, not only its Gift button.
         if (heldMode === 'none') { if (clearedClothing) refreshActionBar(); return; }
+        equipmentSelectionEpoch++;
         heldMode = 'none';
         activeAction = 'none';
         actionHeldDown = false;
@@ -30896,6 +30926,7 @@
         facingAngle = -Math.PI / 2;
         lastMoveAngle = -Math.PI / 2;
         cardinalHoldTimer = 0;
+        equipmentSelectionEpoch++;
         activeItemIndex = 0;
         // Reset equipment to defaults
         packClothing = [];
@@ -33626,10 +33657,10 @@
         getInventoryStackKeys,
         getCurrentArea: () => currentArea,
         getThreeRect: () => _threeRect,
-        setActiveItemIndex: (v) => { activeItemIndex = v; },
+        setActiveItemIndex: (v) => { equipmentSelectionEpoch++; activeItemIndex = v; },
         setPlayerFacing: (v) => { playerFacing = v; },
-        setHeldMode: (v) => { if(v !== 'tool'){window.AdventuringTools?.stow?.();window.AdventuringJug?.cancelGesture?.('stowed');} heldMode = v; },
-        setActiveTool: (v) => { activeTool = v; },
+        setHeldMode: (v) => { if(v!==heldMode)equipmentSelectionEpoch++; if(v !== 'tool'){window.AdventuringTools?.stow?.();window.AdventuringJug?.cancelGesture?.('stowed');} heldMode = v; },
+        setActiveTool: (v) => { if(v!==activeTool)equipmentSelectionEpoch++; activeTool = v; },
         setLastActionMessage: (v) => { lastActionMessage = v; },
         getCameraMode: () => activeCameraMode,
         getCameraBaseAngleDeg: () => Number(cameraModeConfig(activeCameraMode).angleFromGroundDeg ?? 32.73), // Kurraya applies the same absolute vertical pitch limits as ordinary camera input.
@@ -33909,6 +33940,7 @@
 
       // Hook adapters reuse live weapon artwork and the existing collision/pose owners.
       let hookHeadLocal=null; // Cached rigid head coordinate for the currently carried weapon geometry.
+      let hookHeadScratch=null; // Reused position and quaternion for the sole held enemy.
       const hookPlaneNormalCorrection=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2); // Creature cards face local X, weapon sprites face local Z.
       function getHookHead(key) {
         const visual=toolMeshMap.weapon;
@@ -33918,9 +33950,10 @@
         const plane=main?.parent?.parent===source&&main.parent.visible&&main.visible!==false?main:source; // Never sample another tool's stale dual copy.
         const head=plane.children?.find(n=>String(n.name).endsWith('_flail_head'))
           ||visual.children?.find(n=>String(n.name).endsWith('_flail_head'));
+        const scratch=hookHeadScratch||(hookHeadScratch={position:new THREE.Vector3(),quaternion:new THREE.Quaternion()});
         if(head?.visible!==false&&head){
-          const position=head.getWorldPosition(new THREE.Vector3()); // Live flexible head, not the handle or rope anchor.
-          position.quaternion=head.getWorldQuaternion(new THREE.Quaternion());
+          const position=head.getWorldPosition(scratch.position); // Live flexible head, not the handle or rope anchor.
+          position.quaternion=head.getWorldQuaternion(scratch.quaternion);
           return position;
         }
         if(window.HobunjiWeaponSpriteAssemblies?.assemblyKind?.(visual)==='flail')return null; // Do not attach to the handle while the live flexible head is unavailable.
@@ -33944,10 +33977,10 @@
           const unit=TOOL_MODEL_WIDTH/450; // The composition uses the original 450 × 1204 authored tool frame.
           hookHeadLocal={key,geometry,point:new THREE.Vector3((x-225)*unit,(602-y)*unit,0)};
         }
-        const local=hookHeadLocal.point.clone();
+        const local=scratch.position.copy(hookHeadLocal.point);
         window.HeldGroundPose?.adjustHaftPoint?.(plane,local); // Follow the same compressed geometry as the actual weapon art.
         const position=plane.localToWorld(local);
-        position.quaternion=plane.getWorldQuaternion(new THREE.Quaternion());
+        position.quaternion=plane.getWorldQuaternion(scratch.quaternion);
         return position;
       }
       function findHookTarget(reach,eligible) {
@@ -34049,8 +34082,11 @@
         window.ImpactRagdollPlayback?.updateCreature?.(c,dt);
         group.position.set(s.point.x,s.point.y,s.point.z);group.updateMatrixWorld(true);return true;
       }
+      let hookSweepScratch=null; // Lazy reusable vectors for the one active captive flight.
       function sweepHookFlight(s,from,to){
-        const start=new THREE.Vector3(from.x,from.y,from.z),end=new THREE.Vector3(to.x,to.y,to.z),radius=s.stats.radius;
+        const scratch=hookSweepScratch||(hookSweepScratch={start:new THREE.Vector3(),end:new THREE.Vector3()});
+        const start=scratch.start.set(from.x,from.y,from.z),end=scratch.end.set(to.x,to.y,to.z),radius=s.stats.radius;
+        const minX=Math.min(from.x,to.x),maxX=Math.max(from.x,to.x),minZ=Math.min(from.z,to.z),maxZ=Math.max(from.z,to.z);
         const volume=window.NearbyVolumeCollision?.segmentHit?.(start,end,radius);
         let best=volume&&Number.isFinite(volume.t)?{t:volume.t}:null;
         // Reuse projectile occupancy and authored stopping-tile descriptor. Bounded substeps only during one active throw.
@@ -34064,12 +34100,15 @@
         function checkActor(c){
           if(!c||c===s.target||c===player||!(c.health>0)||c._deathTransitionStarted||c._downed||c._denHidden||c.stableRole==='shoulderPet'||c.areaId!==s.area)return;
           const pad=(Number(c.halfHeight)||.6)+radius+1;
-          if(c.x/TILE<Math.min(from.x,to.x)-pad||c.x/TILE>Math.max(from.x,to.x)+pad||c.y/TILE<Math.min(from.z,to.z)-pad||c.y/TILE>Math.max(from.z,to.z)+pad)return;
+          const x=c.x/TILE,z=c.y/TILE;
+          if(x<minX-pad||x>maxX+pad||z<minZ-pad||z>maxZ+pad)return;
           const hit=R?.segmentHitboxInterval?.(start,end,R.actorHitbox(c),radius);
           if(hit&&(!best||hit.enter<best.t))best={t:hit.enter,actor:c,descriptor:{kind:'body',label:'Thrown enemy'}};
         }
-        for(const c of hostileObjects)checkActor(c);
-        for(const c of companionObjects)checkActor(c);
+        // Current-frame local roster is already maintained by updateHostiles. Frozen or skipped AI uses the authoritative set instead.
+        const localRoster=currentHostilesFrameSerial===gameFrameSerial&&currentHostilesFrameArea===s.area?currentHostilesFrame:null;
+        for(const c of localRoster||hostileObjects)checkActor(c);
+        for(const c of companionObjects)if(!hostileObjects.has(c)||localRoster&&!localRoster.includes(c))checkActor(c);
         if(best&&!best.descriptor){
           const p=best.blockedAt||{x:from.x+(to.x-from.x)*best.t,z:from.z+(to.z-from.z)*best.t};
           best.descriptor=knockbackCollisionDescriptorAt(p.x*TILE,p.z*TILE,radius*TILE,s.dirX,s.dirY);
@@ -34173,6 +34212,8 @@
         makeFlaskProjectile: itemKey => makeHeldItemPlaneMesh({ key: itemKey }),
         disposeFlaskProjectile: disposeHeldItemPlaneMesh,
         getSelectedItemKey: () => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
+        getEquipmentSelectionToken:()=>equipmentSelectionEpoch,
+        getFlaskChargeStyles:()=>{const styles=window._desktopSelectionArc?.flaskChargeStyles?.()||[];const inv=document.getElementById('mpInventory');if(inv)styles.push(inv.style);return styles;},
         equipQuickFlask,
         restoreQuickFlask,
         canContinueQuickFlask,
@@ -34885,7 +34926,7 @@
           disposeHeldItemPlaneMesh(_heldItemPlane,heldItemHolder);
           _heldItemPlane=null;_heldItemKey=null;_heldItemAppearanceSignature=null;heldItemHolder.visible=false;
         },
-        equipFestivalBowl: () => { releaseManualClothingForEquipmentSwitch(); window.AdventuringTools?.stow?.(); heldMode = 'item'; updateHeldItemHolder(0); refreshActionBar(); }, // Reuses actual held sprite/hand pose with no physical inventory entry.
+        equipFestivalBowl: () => { equipmentSelectionEpoch++; releaseManualClothingForEquipmentSwitch(); window.AdventuringTools?.stow?.(); heldMode = 'item'; updateHeldItemHolder(0); refreshActionBar(); }, // Reuses actual held sprite/hand pose with no physical inventory entry.
         playFestivalBowlDrink: onBite => {
           if(!sitInteraction || sitInteraction.phase !== 'active' || heldMode !== 'item') return false;
           updateHeldItemHolder(0);
@@ -35322,12 +35363,12 @@
         player,
         getInventoryStackItems,
         getActiveItemIndex: () => activeItemIndex,
-        setActiveItemIndex: (v) => { releaseManualClothingForEquipmentSwitch(); activeItemIndex = v; }, // The item arch replaces a Pack garment.
+        setActiveItemIndex: (v) => { equipmentSelectionEpoch++; releaseManualClothingForEquipmentSwitch(); activeItemIndex = v; }, // The item arch replaces a Pack garment.
         ITEM_DEFS,
         applyItemSpriteIcon,
         clearItemSpriteIcon,
         getHeldMode: () => heldMode,
-        setHeldMode: (v) => { if (v !== 'item') releaseManualClothingForEquipmentSwitch(); if(v !== 'tool'){window.AdventuringTools?.stow?.();window.AdventuringJug?.cancelGesture?.('stowed');} heldMode = v; },
+        setHeldMode: (v) => { if(v!==heldMode)equipmentSelectionEpoch++; if (v !== 'item') releaseManualClothingForEquipmentSwitch(); if(v !== 'tool'){window.AdventuringTools?.stow?.();window.AdventuringJug?.cancelGesture?.('stowed');} heldMode = v; },
         getLastHeldFarmTool: () => lastHeldFarmTool,
         setLastHeldFarmTool: (v) => { lastHeldFarmTool = v; },
         setActiveTool,
