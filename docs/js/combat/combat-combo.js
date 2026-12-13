@@ -256,7 +256,7 @@
         lungePx: baseLungePx,
         comboStep: comboStep + 1,
         comboFinisher: isFinisher,
-        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length} : {}) },
+        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length, comboEffectScale: impact.effect} : {}) },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: baseAfflictions };
       let damage = Math.round((attackContext.damage ?? baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0))) * (attackContext.modifiers?.damage || 1));
       let knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
@@ -322,7 +322,8 @@
           for (const c of deps.hostileObjects) {
             if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) continue;
             const specialProc = isFinisher && qualifiedTargets.has(c);
-            const specialOnce = specialProc && !slotHits.has(c); // Discrete finisher effects are awarded once per target per slot. // Third hit must reconnect with the same enemy that took both openers.
+            const firstContact = !slotHits.has(c); // One finisher Flourish receipt per target, even if later impacts miss.
+            const specialOnce = specialProc && firstContact; // Discrete finisher effects are awarded once per target per slot. // Third hit must reconnect with the same enemy that took both openers.
             if (!window.Combat.meleeHit(deps.player, c, {
               rangePx: specialProc ? rangePx : normalRangePx,
               halfConeRad: specialProc ? halfConeRad : normalHalfConeRad, // Unqualified targets never inherit special-only reach or cone modifiers.
@@ -350,7 +351,7 @@
               abilityId: id, // Identifies the committed hit for authored training objectives.
               tag: dmgType,
               heavy: step.heavy,
-              footingDamageMultiplier: (attackContext.modifiers?.footingDamage || 1) * (customized ? maneuver.footingScale * impact.effect : 1),
+              footingDamageMultiplier: (attackContext.modifiers?.footingDamage || 1) * (customized ? maneuver.footingScale : 1),
               // Only the combo's heavy finisher (Cleave/Long Lunge) leaves a
               // Death Mark on whatever it hits — see combat-death-mark.js's
               // applyDamageWithDeathMark, which reads this flag both to add
@@ -375,7 +376,7 @@
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
               actualDamage: Math.max(0, healthBefore - (Number(c.health) || 0)),
-              metadata: { feyPrimaryDamage: actualDamage, feyPrimaryKnockback: actualKnockback }, // Sends the fully mastered pre-mitigation strike magnitude to a possible second Hyped swing.
+              metadata: { feyPrimaryDamage: actualDamage, feyPrimaryKnockback: actualKnockback, ...(customChain ? {comboFlourishEligible: firstContact} : {}) }, // Sends the fully mastered pre-mitigation strike magnitude to a possible second Hyped swing.
               afflictionBonuses: hitAfflictions,
               comboStep: comboStep + 1,
               comboFinisher: isFinisher,

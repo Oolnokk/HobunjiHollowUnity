@@ -522,10 +522,17 @@
     return event.fullCharge === true;
   }
 
+  // Fixed-per-contact enchantments share the maneuver's effect budget; damage-derived effects already scale with actual damage.
+  function comboEffectScale(event) {
+    const count = Number(event?.metadata?.comboImpactCount); // Only explicitly authored multi-impact combo contexts opt in.
+    const scale = Number(event?.metadata?.comboEffectScale);
+    return event?.attackCategory === 'combo' && count > 1 && Number.isFinite(scale) ? Math.max(0, Math.min(1, scale)) : 1;
+  }
+
   function flourishQualifies(event) {
     switch (event.attackCategory) {
       case 'ranged': return event.headshot === true && event.slotId === HEADSHOT_SLOT;
-      case 'combo': return event.comboFinisher === true;
+      case 'combo': return event.comboFinisher === true && event.metadata?.comboFlourishEligible !== false;
       case 'quickAttack': return event.quickBonusEffectProc === true;
       case 'offensiveHold':
         if (event.isFlurry) return true;
@@ -731,7 +738,7 @@
     context.modifiers.lunge *= 1 + (TUNING.LIVING_GUST_LUNGE_MULTIPLIER - 1) * power;
     context.modifiers.cone *= TUNING.LIVING_GUST_CONE_MULTIPLIER; // Widened value is used only by applyPeripheralGust(), never ordinary hit validity.
 
-    if (player) context.metadata.livingGustSelfFootingCost = scaled(def, context.weaponKey, TUNING.LIVING_GUST_SELF_FOOTING_COST, 'selfFootingCost'); // Snapshot cost at commitment, but spend only when the strike is actually released.
+    if (player) context.metadata.livingGustSelfFootingCost = scaled(def, context.weaponKey, TUNING.LIVING_GUST_SELF_FOOTING_COST, 'selfFootingCost') * comboEffectScale(context); // Snapshot cost at commitment, but spend only when the strike is actually released.
   }
 
   function beginLivingGustImpact(context) {
@@ -794,14 +801,15 @@
     const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
     const baseIds=state?.base||[];
     const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
-    const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
+    const impactPower = comboEffectScale(event); // Split fixed buildup, reserve grants and sensory probabilities, not damage-derived recovery.
+    const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower*impactPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
     const ranks=coffin?null:state?.levels; // Reuse normalized state rather than rereading gear or allocating a per-hit closure.
     const alignment=coffin?DEFINITIONS[baseIds[0]]?.alignment:null; // Exactly one Base: one point of Immundanity for a planar enchantment.
     const power=coffin?1+(['Hronal','Tothal','Kanthic','Ohthic'].includes(alignment)?ENCHANTMENT_POWER_PER_IMMUNDANITY:0):getEnchantmentPowerMultiplier(key); // At most two equipped Base IDs; avoids scanning the expanded catalog on every hit.
     for (const id of baseIds) {
       const def = DEFINITIONS[id];
       if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id],id)*gustBuildup);
-      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)*headshotPower); // Weightless is a self-grant on every Base hit.
+      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)*headshotPower*impactPower); // Weightless is a self-grant on every Base hit.
     }
 
     if (baseIds.includes('burning')) {
@@ -823,7 +831,7 @@
     }
 
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
-      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? headshotPower : gustBuildup) });
+      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? headshotPower*impactPower : gustBuildup) });
     }
     if(!event.attacker?.ruinWallCoffin)applyFlourish(event);
   }

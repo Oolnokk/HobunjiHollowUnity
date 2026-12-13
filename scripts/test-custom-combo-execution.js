@@ -27,6 +27,8 @@ const assert=require('node:assert/strict');
     };
     w.ResourceSystem={spendStamina(p,c){payments.push(c);},getExhaustionSpeed:()=>1};
     w.CombatProgression={getEffects:()=>({afflictions:{bleedingHealth:2},stats:{}})};
+    const events=[]; // Capture published effect budgets and Flourish receipts.
+    w.CombatAttackEvents={prepare:input=>({...input,modifiers:{damage:1,affliction:1,footingDamage:1,knockback:1,lunge:1}}),scaleAfflictions:(map,mul)=>Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v*mul])),hit:(ctx,patch)=>events.push({...ctx,...patch,metadata:{...ctx.metadata,...patch.metadata}})};
     const clock={now:()=>time}; // Shared deterministic clock, advanced to each authored impact.
     for(const p of ['combo-maneuvers.js','attack-pose-templates.js','combat-combo.js'])load('docs/js/combat/'+p,w,clock);
     function resolve(){
@@ -35,7 +37,7 @@ const assert=require('node:assert/strict');
       if(!a.cancelled){a.phase='done';a.onComplete(a);}
       return a;
     }
-    return {w,pending,visuals,hits,lunges,payments,xp,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;}};
+    return {w,pending,visuals,hits,lunges,payments,xp,events,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;}};
   }
   let x=fixture();
   x.abilities.swingCombo.onTap();assert(x.pending.length===1,'first stage begins');
@@ -50,6 +52,9 @@ const assert=require('node:assert/strict');
   assert(x.hits.length===6&&x.payments.length===3&&x.xp.length===3,'three inputs, six impacts');
   assert(x.hits.slice(3).every(h=>h.o.specialComboFinisher),'finisher qualification uses landed targets across slots');
   assert(x.hits.slice(3).filter(h=>h.o.appliesDeathMark).length===1,'one heavy death mark');
+  assert(x.events.slice(3).filter(event=>event.metadata.comboFlourishEligible).length===1,'one finisher Flourish receipt per target');
+  assert(x.events.slice(3).reduce((sum,event)=>sum+event.metadata.comboEffectScale,0)===1,'fixed enchantments share one effect budget');
+  assert(x.hits.slice(3).every(hit=>hit.o.footingDamageMultiplier===1),'split damage already scales Footing; no squared multiplier');
   assert(x.hits.slice(3).filter(h=>h.o.consumeHealthVulnerability).length===1,'one health-vulnerability consumption per target');
   for(const cancel of [f=>f.setWeapon('other'),f=>f.setArea('other')]){
     x=fixture();x.abilities.swingCombo.onTap();x.resolve();cancel(x);x.resolve();
