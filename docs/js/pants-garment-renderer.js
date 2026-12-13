@@ -1068,6 +1068,9 @@
         mesh.userData.hobunjiPantsPreview = true; // Also keeps the editor's Apply-to-NPC mesh builder from mistaking this for the portrait plane.
         mesh.userData.hobunjiXrayDeformPadding = 0.8; // Conservative GPU-leg-posed scissor margin consumed by held-object-render-order.js, in local garment units.
         avatarGroup.add(mesh);
+        // The paired portrait color pass intentionally disables pants depth writes. Register the real
+        // alpha-cutout, skinned garment for the existing PNG depth replay so later wall glyphs cannot bleed through it.
+        global.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh);
         // One registration per live mesh shares the feet's road/ground exemption, solid-cover depth, and water tint.
         // If the compositor has not loaded, its scene scan can adopt this mesh from the semantic tag later.
         if (!global.HeldObjectRenderOrder?.markWaterOccludedMesh?.(mesh)) mesh.userData.hobunjiWaterOccludedBySurface = true;
