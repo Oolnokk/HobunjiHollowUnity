@@ -180,20 +180,32 @@ B.tick(24,area);player.x=0;
 const retiredCueCount=trapAudio.length;
 trapAudioTimers.splice(0).forEach(callback=>callback());
 assert.equal(trapAudio.length,retiredCueCount,'disposed traps cannot emit delayed arming sounds');
+// The optional audio backend must never take ownership of a committed trap or its captured actor.
+window.AudioSystem.playObjectSfxKeyAt=()=>{throw new Error('impact audio unavailable');};
+window.AudioSystem.playObjectSfxKeyIndependentPitch=()=>{throw new Error('mechanism audio unavailable');};
+assert.equal(B.activateSelected(),true,'placement survives a synchronous audio failure');
+assert.equal(B.trapChargeStatus().charges,2);
+assert.equal(B.debugSnapshot().lastTrapAudioError.cue,'placement-impact');
+const silentTrapVictim={x:41.6,y:0,health:100,areaId:area,id:'silent-trap-victim'};
+const stoppedBeforeAudioFailure=stopped;
+assert.equal(B.trapOwnsMovement(silentTrapVictim,area),true);
+assert.equal(stopped,stoppedBeforeAudioFailure+1,'capture still stops movement when audio fails');
+assert.equal(B.debugSnapshot().lastTrapAudioError.cue,'mechanism:5');
+B.tick(24,area);trapAudioTimers.splice(0).forEach(callback=>callback());
 delete window.AudioSystem;delete window.setTimeout;
 console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
 
 // The actual tactic module drives the same static arch nodes used by game.js.
 {
   let mode='weapon', label='Battle tactic or ranged flask', level='', writes=0, domReads=0;
-  let owner={battleTactic:'beastTrap'};
+  let owner={battleTactic:'beastTrap'},holsterDodges=0,holsterThrows=0; // Observe the real dispatch and shared HUD.
   const icon={textContent:'⚔️'},fraction={textContent:'',hidden:true},fill={hidden:true,style:{setProperty(_k,v){level=v;writes++;}}};
   const nodes={'.combat-tactic-icon':icon,'.combat-tactic-fraction':fraction,'.combat-tactic-level':fill};
   const button={isConnected:true,querySelector:key=>nodes[key],getAttribute:()=>{domReads++;return label;},setAttribute:(_k,v)=>{label=v;}};
   const hudWindow={TechniqueScrolls:{isBattleTacticUnlocked:()=>true}};
   vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window:hudWindow,document:{getElementById:()=>button}});
   const hud=hudWindow.BattleTactics;
-  hud.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:()=>({}),getGearInventory:()=>owner,canActivate:()=>true,getGroundY:()=>0,canPlaceTrap:()=>true,getCombatInputMode:()=>mode,getRangedFlaskIcon:()=>'🍶'});
+  hud.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:()=>({}),getGearInventory:()=>owner,canActivate:()=>true,getGroundY:()=>0,canPlaceTrap:()=>true,getCombatInputMode:()=>mode,getRangedFlaskIcon:()=>'🍶',dodgeForFlaskTactic:()=>{holsterDodges++;return true;}});
   hud.tick(0,area);
   assert.equal(icon.textContent,'🪤');assert.equal(fraction.textContent,'3/3');assert.equal(fill.hidden,true);
   assert.equal(hud.activateSelected(),true);assert.equal(fraction.textContent,'2/3');assert.equal(fill.hidden,false);
@@ -209,6 +221,10 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
   owner.battleTactic='flaskHolster';hud.tick(0,area);assert.equal(icon.textContent,'🧪');assert.equal(fraction.textContent,'6/6');
   hudWindow.AlchemyFlasks.chargeStatus=()=>({charges:3,maxCharges:6,rechargeProgress:.5});
   hud.tick(0,area);assert.equal(fraction.textContent,'3/6');assert.equal(level,'50%');
+  hudWindow.AlchemyFlasks.throwRandomLoadoutFlaskAtFeet=callback=>{holsterThrows++;assert.equal(callback(),true);hudWindow.AlchemyFlasks.chargeStatus=()=>({charges:2,maxCharges:6,rechargeProgress:.5});return true;};
+  assert.equal(hud.activateSelected(),true,'equipped Holster reaches the shared flask runtime');
+  assert.equal(holsterThrows,1);assert.equal(holsterDodges,1);assert.equal(fraction.textContent,'2/6');
+  assert.equal(hud.debugSnapshot().lastEvent.kind,'flask-holster');
   owner.battleTactic='vault';hud.tick(0,area);assert.equal(icon.textContent,'⬆️');assert.equal(fraction.hidden,true);
 }
 
