@@ -1771,7 +1771,7 @@
             if(!target||target.health<=0||target._denHidden||target._downed||target._inCutscene)return false;
             const landed=staged?window.NpcDuelStaging.strikeLands(c,target,rangePx,halfConeRad):(probe?probe(target):window.Combat?.meleeHit?.(c,target,hitOpts));
             if(!landed)return false;
-            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag:def.attackTag,enchantmentSlot:'tap1',comboFinisher:isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1})});
+            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1})});
             if(accepted===false)return false;
             window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch,['small','medium','large'][comboStep],false,target);
             return true;
