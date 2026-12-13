@@ -524,6 +524,27 @@ for (const [speciesId, genders] of Object.entries(W.CombatVocalizations.getConfi
     W.CombatVocalizations.forgetEntity(actor);
   }
 }
+// All live Rootledoot ranks use the same extended pitch for ordinary grunts, pain, breath and dodge.
+for(const rank of ['grunt','lieutenant','captain']){
+  const actor={id:'root-voice-'+rank,health:80,maxHealth:100,stamina:50,maxStamina:100,rootledoot:true,rootledootBig:rank==='captain',enemyClass:'rootledoot',rosterRecord:{rootledoot:true,appearance:{speciesId:'mao-ao',gender:'male'}}};
+  const before=played.length;
+  W.CombatVocalizations.playStrikeGrunt(actor,'combo','root-audit');
+  assert.equal(played.length,before+1);
+  assert.equal(played.at(-1).pitchSemitones,28.5);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  played.at(-1).handle.finish();
+  emit(listeners,'hobunji-resource-change',{entity:actor,delta:-1,immediate:true});
+  assert.equal(played.at(-1).pitchSemitones,28.5);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  played.at(-1).handle.finish();
+  scheduledBreath({timestamp:100000});
+  assert(Math.abs(played.at(-1).pitchSemitones-27.22)<1e-9);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  W.CombatVocalizations.playDodge(actor);
+  assert.equal(played.at(-1).pitchSemitones,28.5);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  W.CombatVocalizations.forgetEntity(actor);
+}
 assert.equal(W.CombatVocalizations.playDodge(null), null, 'missing actors are ignored');
 assert.equal(W.CombatVocalizations.playDodge({}), null, 'animals do not acquire humanoid dodge vocals');
 W.AudioSystem.gameAudioConfig = () => ({ enabled: false });
@@ -633,6 +654,22 @@ console.log('all species/gender combat voice profiles, dodge duration, native fa
       }
     }
   }
+  const rootTimed={id:'root-timed',health:80,rootledoot:true,rosterRecord:{rootledoot:true,appearance:{speciesId:'mao-ao',gender:'male'}}}; // Real timed attack and prewarm must pass the same extended pitch limit.
+  const beforeRootRender=renders.length;
+  const preset=W.CombatVocalizations.prewarmStrikeGrunt(rootTimed,'combo',.6);
+  for(let turn=0;turn<30&&renders.length===beforeRootRender;turn++)await Promise.resolve();
+  assert(renders.length>beforeRootRender,'Rootledoot prewarm actually renders');
+  const prewarmOpts=renders.at(-1);
+  assert.equal(prewarmOpts.pitchSemitones,28.5);
+  assert.equal(prewarmOpts.pitchMaxSemitones,30);
+  const rootToken=W.CombatVocalizations.playStrikeGrunt(rootTimed,'combo','root-timed',.6,0,preset);
+  // playStrikeGrunt returns its diagnostic record, not the live token; wait for the recorded timed render.
+  for(let turn=0;turn<30&&renders.length===beforeRootRender+1;turn++)await Promise.resolve();
+  assert(renders.length>beforeRootRender+1,'Rootledoot timed strike actually renders');
+  assert.equal(renders.at(-1).pitchSemitones,prewarmOpts.pitchSemitones);
+  assert.equal(renders.at(-1).pitchMaxSemitones,prewarmOpts.pitchMaxSemitones);
+  assert.equal(renders.at(-1).tempo,prewarmOpts.tempo);
+  W.CombatVocalizations.forgetEntity(rootTimed);
   // Exercise the real staged NPC vocal hook: ordinary skeleton combo steps should have
   // ONE shortened shriek across a living NPC's entire combined windup-and-strike vocal window, with no pitch shift.
   const livingComboActor = { id: 'living-combo-probe', health: 80, appearance: { speciesId: 'harlyao', gender: 'male' } }; // Living control case provides the same authored combo attack timing.

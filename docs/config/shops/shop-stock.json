@@ -400,11 +400,11 @@
           "key": "dabinggiHoundEgg",
           "icon": "🥚",
           "name": "Dabinggi-hound Egg",
-          "desc": "A rare, non-native find. One only, restocked daily.",
+          "desc": "Matches Jubmir's hounds. Two or three restocked daily.",
           "price": 200,
           "givesGenotype": "dabinggi-hound",
           "restockDays": 1,
-          "maxPerRestock": 1,
+          "maxPerRestock": 3,
           "conditions": {}
         },
         {

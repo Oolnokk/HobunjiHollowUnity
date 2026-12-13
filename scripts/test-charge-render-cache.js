@@ -33,6 +33,23 @@ const decoded = {length:samples.length,numberOfChannels:1,sampleRate:48000,durat
   const padded = await api.renderDecodedIndependentBuffer(decoded,context,{tempo:.25,pitchSemitones:0,tailPadS:.01}); // Output-envelope options must remain part of the key.
   assert.equal(padded.durationS,4.01);
   const tiny = {length:32,numberOfChannels:1,sampleRate:48000,duration:32/48000,getChannelData:()=>samples.subarray(0,32)}; // Fast variants exercise eviction without a timing-heavy test.
+  const ordinaryPitch = await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:27}); // Default callers still stop at the humanoid ceiling.
+  const rootPitch = await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:27,pitchMaxSemitones:30}); // Rootledoot's opt-in must survive actual decoded playback.
+  assert.equal(ordinaryPitch.pitchSemitones,24);
+  assert.equal(rootPitch.pitchSemitones,27);
+  assert(rootPitch.playbackRate > ordinaryPitch.playbackRate);
+  assert.equal(await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:27,pitchMaxSemitones:30}),rootPitch,'extended pitch variants remain cacheable');
+  const rootSlow = await api.renderDecodedIndependentBuffer(decoded,context,{tempo:.25,pitchSemitones:27,pitchMaxSemitones:30,tailPadS:0}); // A real sustained voice must not hit the old 9x expansion cap.
+  assert(Math.abs(rootSlow.durationS-4)<.001,'extended pitch preserves long attack duration');
+  assert.equal(rootSlow.buffer.sampleRate,12000,'high-pitch buffer uses reduced sample rate');
+  assert(rootSlow.buffer.length<decoded.length*5,'duration compensation avoids a full-rate ~19x buffer');
+  const voiced = rootSlow.buffer.getChannelData(0); // Count audible zero crossings in the stable middle of the waveform.
+  const from = Math.floor(voiced.length*.25), to = Math.floor(voiced.length*.75);
+  let crossings=0;
+  for(let i=from+1;i<to;i++)if(voiced[i-1]<=0&&voiced[i]>0)crossings++;
+  const measuredHz=crossings/(to-from)*rootSlow.buffer.sampleRate*rootSlow.playbackRate;
+  const expectedHz=.07*decoded.sampleRate/(2*Math.PI)*rootSlow.playbackRate;
+  assert(Math.abs(measuredHz/expectedHz-1)<.08,'real rendered waveform retains its raised pitch');
   for(let i=0;i<35;i++) await api.renderDecodedIndependentBuffer(tiny,context,{tempo:1,pitchSemitones:i/10});
   assert(api.debugSnapshot().chargeRendering.cachedVariants<=32,'cache remains bounded');
   assert(api.debugSnapshot().chargeRendering.yields>0);
