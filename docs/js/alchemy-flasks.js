@@ -168,6 +168,7 @@
 
   const RANGED_FLASK_SLOT_COUNT = 4; // Character gear loadout size; stores recipe IDs, not volatile potency stacks.
   let lastRangedThrow = null; // Mobile diagnostic for the ranged combat-input path.
+  let lastHolsterThrow = null; // Mobile diagnostic for the random feet-targeted tactic.
   function ownedRangedFlasks() {
     const A = window.AlchemySystem; // Resolve live inventory only when opening/configuring/throwing, not on each frame.
     const byRecipe = new Map();
@@ -594,6 +595,43 @@
     projectile.landingShadow = null;
   }
 
+  function launchPlayerFlask(state,origin,target) {
+    const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Scales flight time/arc for the extended shoulder range.
+    const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
+    const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.
+    const flaskmasterRadius = window.TrinketSystem?.combatMultiplier?.('flaskRadius') || 1; // Keeps the flight's impact footprint equal to its authored release-time bonus.
+    const projectile=makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius });
+    projectiles.push(projectile);
+    flaskCharges--; publishChargeUI(); // Consume exactly one shared charge only after a projectile launches.
+    deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
+    emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
+  }
+
+  function notifyPlayerFlaskRelease(itemKey){
+    deps.refreshItemScroll?.(); deps.refreshActionBar?.(); deps.saveMemberWorldData?.();
+    document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-release', itemKey } }));
+  }
+
+  function throwRandomLoadoutFlaskAtFeet(dodge){
+    syncChargeOwner();
+    if(flaskCharges<=0||aimState||quickFlask||typeof dodge!=='function')return false;
+    const player=deps?.getPlayer?.(); // Snapshot the feet before the dodge changes position.
+    if(!player||!Number.isFinite(player.x)||!Number.isFinite(player.y))return false;
+    const {slots}=rangedLoadout(), owned=ownedRangedFlasks();
+    const choices=[...new Set(slots)].filter(id=>owned.has(id)); // Uniform across stocked equipped recipes, strongest owned potency for each.
+    if(!choices.length)return false;
+    const tile=deps.TILE||64;
+    const x=player.x/tile,z=player.y/tile,y=deps.getGroundYAtWorld?.(x,z)??deps.getGroundY?.(player.x,player.y);
+    if(!Number.isFinite(y))return false;
+    const entry=owned.get(choices[Math.floor(Math.random()*choices.length)]);
+    if(!entry||!(deps.inventory[entry.itemKey]>0)||dodge()!==true)return false; // Failed dodge must not spend a bottle or shared charge.
+    const target={x,y,z},origin={x,y:y+1.05,z}; // Short native flask flight from chest height into the pre-dodge ground point.
+    launchPlayerFlask(entry,origin,target);
+    lastHolsterThrow={recipeId:entry.payload.recipeId,itemKey:entry.itemKey,targetX:x*tile,targetY:z*tile,height:y,at:Date.now()};
+    notifyPlayerFlaskRelease(entry.itemKey);
+    return true;
+  }
+
   function releaseProjectile() {
     syncChargeOwner();
     if (!aimState || aimState.phase !== 'releasing') return false;
@@ -608,19 +646,11 @@
     const target = Number.isFinite(state.requestedHeight)
       ? {x:state.requestedX/tile,y:state.requestedHeight,z:state.requestedY/tile}
       : (()=>{const aim=coveredTarget(state.requestedX ?? state.targetX,state.requestedY ?? state.targetY,origin);return {x:aim.x/tile,y:aim.height,z:aim.y/tile};})(); // Retain exact wall and ceiling contact; live flight owns cover sweep.
-    const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Scales flight time/arc for the extended shoulder range.
-    const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
-    const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.
-    const flaskmasterRadius = window.TrinketSystem?.combatMultiplier?.('flaskRadius') || 1; // Keeps the flight's impact footprint equal to its authored release-time bonus.
-    projectiles.push(makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius }));
-    flaskCharges--; publishChargeUI(); // Consume exactly one shared charge only after a projectile launches.
-    deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
-    emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
+    launchPlayerFlask(state,origin,target);
     if(state.tap){state.phase='recovering';deps.sampleThrowAnimation(state.tap.strikeFrac,false,true);} // Finish the same pose cycle with an empty hand.
     else {aimState=null;if(isQuickRelease){deps.cancelThrowWindup?.();finishQuickFlask('flask-release',true);}}
     if (targetRing) targetRing.visible = false;
-    deps.refreshItemScroll?.(); deps.refreshActionBar?.(); deps.saveMemberWorldData?.();
-    document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-release', itemKey: state.itemKey } }));
+    notifyPlayerFlaskRelease(state.itemKey);
     return true;
   }
 
@@ -888,12 +918,12 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Blasting Flasks use spherical Shattercask damage, terrain rubble, and chain reactions within the shared six-charge system.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Blasting Flasks use spherical Shattercask damage, terrain rubble, and chain reactions within the shared six-charge system.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both
