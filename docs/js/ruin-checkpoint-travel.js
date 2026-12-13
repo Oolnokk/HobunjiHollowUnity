@@ -36,6 +36,7 @@
     const unlockedShaftIds=new Set(); // Saved floor identities; only personally discovered shaft braziers may receive teleports.
     let disposed=false,activeId=null,shaftLit=false; // Existing floor-zero ignition and checkpoint save fields remain compatible.
     let activeTravelWheel=null,travelPointerCleanup=null; // One held shaft control and pointer-drag listener may own the existing selection arch.
+    let lastTravel=null; // Latest requested and committed height for the on-demand Pixel Probe.
     let lastBlink=0; // Checkpoint particle presentation reuses the shaft's existing frame callback.
     const now=()=>typeof performance!=='undefined'?performance.now():Date.now();
     const player=()=>{
@@ -241,6 +242,7 @@
       const at=destination?.at||destination;
       if(!at||disposed||!player())return false;
       const ok=root.DevRandomRuin?.setPlayerWorldPoint?.(at,{grounded:true,snapCamera:true,checkpointTravel:true,requireStorySupport:destination?.kind==='shaft'}); // Commit exact-story travel and release previous jump ownership.
+      lastTravel={id:destination?.id||null,requested:{...at},accepted:!!ok,supportY:root.DevRandomRuin?.getPlayerGroundSupportY?.()??null};
       if(ok){showToast?.(message,true);return true;}
       showToast?.('The waystone cannot reach that landing.',false);
       return false;
@@ -250,7 +252,7 @@
     }
     function toShaft(fromWing=false){
       return shaftLit||!fromWing
-        ?teleport(shaftAt,'Returned to the shaft brazier.')
+        ?teleport(shaft,'Returned to the shaft brazier.')
         :toEntrance(); // Before first shaft ignition, wing Action 2 has a usable entrance fallback.
     }
     function fromShaftTap(from){
@@ -450,7 +452,7 @@
     const owner={tick,dispose,restore,serializeProgress,activeRespawnPoint,registerDoorCheckpoint,isActive:()=>!disposed&&root.DevRandomRuin?.getRuntimeContext?.()?.scene===rec.scene,lightSources:()=>lights,
       litSourceObjects:()=>disposed?[]:[...records.values()].filter(record=>record.lit).map(record=>record.holder), // Reuse the actual live furniture geometry instead of 2D tile lookups.
       getState:()=>({shaftLit,activeCheckpoint:activeId,
-       shaftTravel:{wheelOpen:!!activeTravelWheel,unlocked:[...unlockedShaftIds],
+       shaftTravel:{wheelOpen:!!activeTravelWheel,unlocked:[...unlockedShaftIds],lastTravel,
          floors:shaftBraziers.map(r=>({id:r.id,floor:r.story+1,unlocked:unlockedShaftIds.has(r.id),x:r.at.x,z:r.at.z,y:r.at.y}))},
        checkpointPlacement:checkpointPlacement.slice(), // Inspect the original preferred corner, chosen site, and rejected candidate count on mobile.
        waterBasins:waterBasins?.snapshot()||[],
