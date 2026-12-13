@@ -617,6 +617,7 @@
     weaponNote.style.marginBottom = '6px';
     weaponNote.textContent = `${weaponLabel} — Mastery ${mastery}/5 · ${motes}◆ Motes of Prowess`;
     pane.appendChild(weaponNote);
+    if(mode==='foot')window.BattleTactics?.renderControls?.(pane); // Character-scoped tactic slot alongside melee techniques.
     const proficiency = window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(toolKey); // Read the canonical character-wide weapon family track.
     if (proficiency) {
       const familyNote = document.createElement('div'); // Player-readable rank, XP progress and mastery speed alongside individual tool Mastery.
