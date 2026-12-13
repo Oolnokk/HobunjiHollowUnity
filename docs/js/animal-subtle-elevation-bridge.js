@@ -47,6 +47,8 @@
     lastTerrainLift: 0,
     lastSupportLift: 0,
     waterActors: 0,
+    weatherWaterRejectedSamples: 0,
+    lastWeatherWaterRejectedType: null,
     maxWaterSink: 0,
     lastWaterActor: null,
     lastWaterSurfaceY: null,
@@ -259,7 +261,10 @@
   // into a swimming pose. Coordinates are the rendered tile, not the sim target.
   function allowWeatherWaterAt(col, row) {
     const type = activeTileAt(col, row)?.type; // Used only for weather-generated water samples.
-    return type === 'river' || type === 'stream' || type === 'waterfall';
+    if (type === 'river' || type === 'stream' || type === 'waterfall') return true;
+    lastDebug.weatherWaterRejectedSamples++; // Mobile Surface Debug: counts rejected samples, not unique actors.
+    lastDebug.lastWeatherWaterRejectedType = type ?? null;
+    return false;
   }
 
   function waterSurfaceYAtRaw(rawX, rawY) {
@@ -562,6 +567,8 @@
       lastSupportLift: 0,
       lastHopLift: 0, // Included in the existing mobile Surface Debug readout.
       waterActors: 0,
+      weatherWaterRejectedSamples: 0,
+      lastWeatherWaterRejectedType: null,
       maxWaterSink: 0,
       lastWaterActor: null,
       lastWaterSurfaceY: null,
