@@ -127,11 +127,15 @@ for(const [id,item] of Object.entries(tacticItems)){
   assert.equal(scrollApi.isBattleTacticUnlocked(id),false);
   assert.equal(windowStub.BattleTactics.assign(id),false,'unlearned tactic cannot be equipped');
   assert.equal(itemDefs[item.key].battleTacticUnlock,id);
-  assert.equal(itemDefs[item.key].cat,id==='beastTrap'?'material':'scroll');
+  assert.equal(itemDefs[item.key].cat,'scroll');
   inventory[item.key]=2;activeItem={key:item.key};
   const action=windowStub.HobunjiDrunkGameplayBridge.getHeldItemAction();
   assert.equal(action.label,item.verb+' '+item.label);
-  assert.equal(windowStub.HobunjiDrunkGameplayBridge.consumeHeldItemImmediate(),true);
+  if(id==='flaskHolster'){
+    activeItem=null;
+    assert.equal(scrollApi.consumeBattleTacticItem(item.key),true,'direct inventory use does not require a held item');
+    activeItem={key:item.key};
+  }else assert.equal(windowStub.HobunjiDrunkGameplayBridge.consumeHeldItemImmediate(),true);
   assert.equal(inventory[item.key],1);
   assert.equal(scrollApi.isBattleTacticUnlocked(id),true);
   assert.equal(windowStub.BattleTactics.assign(id),true);
@@ -155,6 +159,9 @@ assert(manualLoot && manualLoot.chance > 0 && manualLoot.chance <= 0.1, 'treasur
 const shopConfig = JSON.parse(fs.readFileSync('docs/config/shops/shop-stock.json', 'utf8'));
 const trapGoods=shopConfig.shops.generalStoreWares.goods.find(entry=>entry.key===tacticItems.beastTrap.key);
 assert.equal(trapGoods.gives[tacticItems.beastTrap.key],1);
+const holsterGoods=shopConfig.shops.kunjiPotionWares.goods.find(entry=>entry.key===tacticItems.flaskHolster.key);
+assert.equal(holsterGoods.gives[tacticItems.flaskHolster.key],1);
+assert.ok(!shopConfig.shops.generalStoreWares.goods.some(entry=>entry.key===tacticItems.flaskHolster.key));
 assert.ok(!shopConfig.shops.jubmirWares.goods.some(entry=>Object.values(tacticItems).some(item=>entry.key===item.key)));
 const shopManuals = shopConfig.shops.jubmirWares.goods.filter(entry => entry.abilityId);
 assert.deepEqual(new Set(shopManuals.map(entry => entry.abilityId)), new Set(abilityDefs.map(([id]) => id)), 'Jubmir commonly stocks every specific manual');
