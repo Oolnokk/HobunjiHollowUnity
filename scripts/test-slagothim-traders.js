@@ -333,6 +333,48 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   assert.equal(migrated.roster, null, 'female cosmetics are re-rolled for male anatomy');
 }
 
+// ── Hound lineage stock ─────────────────────────────────────────────
+{
+  const { T, window, calendar, inventory } = makeHarness();
+  const caravan = T.spawnCaravan(calendar.day, null);
+  const black = { base: { color: '#111111' }, sizeClass: 'medium' };
+  const brown = { base: { color: '#443322' }, sizeClass: 'medium' };
+  let rolls = 0;
+  const queued = [];
+  window.JubmirDabinggiHounds = { escortCount: () => 2 };
+  window.CreatureGenetics = { makeDefaultGenotype: () => JSON.parse(JSON.stringify(++rolls === 1 ? brown : black)) };
+  window.InventoryStacks = { MAX_TOTAL: 9999, genotypeKey: JSON.stringify };
+  window.FarmAnimals = { queueItemGenotype: (key, genotype) => { queued.push({ key, genotype }); return true; } };
+  const walker = { _slagothimTrader: true, _slagothimCaravanId: caravan.id, rec: { id: `slagothim_trader:${caravan.id}:0` } };
+  const genes = T.getHoundGenotypes(walker);
+  assert.equal(genes.length, 2);
+  const eggs = caravan.stock.filter(entry => entry.key === 'dabinggiHoundEgg');
+  assert.equal(eggs.length, 2, 'shared genes are deduplicated across all escorts');
+  assert.ok(eggs.every(entry => entry.qty === 2 || entry.qty === 3));
+  assert.equal(rolls, caravan.members.length * 2);
+  const egg = eggs.find(entry => entry.genotype.base.color === brown.base.color);
+  assert.equal(egg.genotype.base.color, genes[0].base.color);
+  const original = egg.qty;
+  assert.equal(T.buy(caravan.id, egg.id, 2).ok, false, 'one lineage transaction at a time');
+  const gold = inventory.gold;
+  window.FarmAnimals.queueItemGenotype = () => false;
+  assert.equal(T.buy(caravan.id, egg.id).ok, false);
+  assert.equal(inventory.gold, gold);
+  assert.equal(egg.qty, original);
+  assert.equal(inventory.dabinggiHoundEgg, 0);
+  window.FarmAnimals.queueItemGenotype = (key, genotype) => { queued.push({ key, genotype }); return true; };
+  for (let n = 0; n < original; n++) assert.equal(T.buy(caravan.id, egg.id).ok, true);
+  assert.equal(queued.length, original);
+  assert.ok(queued.every(record => record.genotype.base.color === brown.base.color));
+  const saved = JSON.parse(JSON.stringify(T.serialize()));
+  T.restore(saved);
+  const restored = T.__test.state.caravans[0];
+  assert.equal(T.getHoundGenotypes(walker)[0].base.color, brown.base.color);
+  assert.equal(restored.stock.find(entry => entry.id === egg.id).qty, 0);
+  assert.equal(T.buy(caravan.id, egg.id).ok, false);
+  assert.equal(rolls, caravan.members.length * 2, 'reload does not regenerate hounds or restock sold eggs');
+}
+
 // ── Imported clothing purchases ─────────────────────────────────────
 {
   const { T, calendar, inventory, packClothing, window, saves } = makeHarness();

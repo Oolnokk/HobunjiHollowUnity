@@ -165,6 +165,11 @@
     const master = entry.master;
     const tile = Number(deps.TILE) || 32; // Compact left/right initial formation.
     const side = slot === 0 ? -1 : 1;
+    if (!entry.genotypes[slot] && master.npcId !== OWNER_NPC_ID) {
+      const genes = window.SlagothimTraders?.getHoundGenotypes?.(entry.walker);
+      if (genes === null) return null; // A real caravan waits for its persistent genotype source.
+      if (genes) entry.genotypes = genes;
+    }
     const genotype = entry.genotypes[slot] ||= master.npcId === OWNER_NPC_ID
       ? makeJubmirHoundGenotype()
       : (window.CreatureGenetics?.makeDefaultGenotype?.(CREATURE_KIND) || makeJubmirHoundGenotype());
@@ -397,6 +402,7 @@
     cleanup,
     releaseWalker,
     makeJubmirHoundGenotype,
+    escortCount,
     debugSnapshot,
     __test: Object.freeze({ findJubmirWalker, updateMaster, installGeneticsOverride, escortCount }),
   });

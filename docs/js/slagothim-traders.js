@@ -594,6 +594,51 @@
     return { id: `item:${key}`, kind: 'item', key, qty, price, icon: def.icon || '📦', label: def.label || key, desc: def.desc || '', ...extra };
   }
 
+  // The caravan owns the actual escort genes and their finite stock, not a live scene actor.
+  function ensureEggStock(caravan) {
+    if (caravan.eggStockReady) return true;
+    const hounds = window.JubmirDabinggiHounds;
+    const genetics = window.CreatureGenetics;
+    const signature = window.InventoryStacks?.genotypeKey;
+    if (!hounds?.escortCount || !genetics?.makeDefaultGenotype || !signature) return false;
+    const unique = new Map(); // Full alleles, including hidden carriers, distinguish stock rows.
+    for (const member of caravan.members) {
+      const id = `slagothim_trader:${caravan.id}:${member.index}`;
+      const count = hounds.escortCount(id);
+      const genes = member.houndGenotypes ||= []; // Persisted across scene transitions and reloads.
+      for (let slot = 0; slot < count; slot++) {
+        if (!genes[slot]) genes[slot] = genetics.makeDefaultGenotype('dabinggi-hound');
+        const genotype = genes[slot];
+        if (!genotype?.base) return false; // Wait for genetics rather than offer an unrelated egg.
+        const key = signature(genotype);
+        if (!unique.has(key)) unique.set(key, { genotype, names: new Set() });
+        unique.get(key).names.add(member.name);
+      }
+    }
+    const rng = seededRng(`${worldSeedLabel()}:${caravan.id}:hound-eggs`); // Separate from existing seeded goods.
+    for (const { genotype, names } of unique.values()) {
+      const traits = genetics.genotypeTraits?.('dabinggi-hound', genotype);
+      const colors = traits?.colors?.map(color => color.colorName || color.color) || [genotype.base.color];
+      const patterns = traits?.patterns?.map(pattern => pattern.label + (pattern.carrier ? ' (carrier)' : '')) || [];
+      const label = [colors.join(' / '), ...patterns].filter(Boolean).join(' · ');
+      caravan.stock.push(itemEntry('dabinggiHoundEgg', intRoll(rng, 2, 3), 200, {
+        id: `item:dabinggiHoundEgg:${signature(genotype)}`, genotype: JSON.parse(JSON.stringify(genotype)),
+        label: 'Dabinggi-hound Egg', icon: '🥚',
+        desc: label, note: 'Hound lineage: ' + [...names].join(', '),
+      }));
+    }
+    caravan.eggStockReady = true; // Keep zero-quantity rows and this flag so a sold-out visit cannot refill.
+    deps?.save?.();
+    return true;
+  }
+
+  function getHoundGenotypes(walker) {
+    const caravan = caravanForWalker(walker);
+    if (!caravan) return undefined; // Non-caravan escorts retain their existing behavior.
+    if (!ensureEggStock(caravan)) return null;
+    return caravan.members.find(member => walker.rec?.id === `slagothim_trader:${caravan.id}:${member.index}`)?.houndGenotypes || null;
+  }
+
   function outOfSeasonFish(season) {
     return (window.FishCatalog?.entries || []).filter(fish => {
       const raw = String(fish?.seasons || 'any');
@@ -1166,6 +1211,7 @@
   function openTrade(walker) {
     const caravan = caravanForWalker(walker) || state.caravans.find(c => c.id === openCaravanId);
     if (!caravan) return false;
+    ensureEggStock(caravan); // Also covers trade before the first escort poll and legacy visits.
     openCaravanId = caravan.id;
     try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch (_) { /* ignore */ }
     ensurePanel().style.display = 'flex';
@@ -1201,7 +1247,7 @@
         </div>
         <button class="shop-buy-btn" type="button"${short ? ` disabled title="You need ${short}g more" style="opacity:.55"` : ''}>${short ? `Need ${short}g` : 'Buy'}</button>`;
       window.ShopQuantity.attach(row.querySelector('button'), { maximum: () => purchaseLimit(entry),
-        price: entry.price, showControls: entry.kind === 'item' && entry.qty > 1,
+        price: entry.price, showControls: entry.kind === 'item' && !entry.genotype && entry.qty > 1,
         unavailableLabel: () => num(deps.inventory.gold, 0) < entry.price ? `Need ${entry.price - num(deps.inventory.gold, 0)}g` : 'Unavailable',
         purchase: quantity => buy(caravan.id, entry.id, quantity) });
       list.appendChild(row);
@@ -1209,7 +1255,7 @@
   }
 
   function purchaseLimit(entry) {
-    return window.ShopQuantity.max(deps.inventory, { price: entry.price, limit: entry.kind === 'item' ? entry.qty : Math.min(1, entry.qty),
+    return window.ShopQuantity.max(deps.inventory, { price: entry.price, limit: entry.kind === 'item' && !entry.genotype ? entry.qty : Math.min(1, entry.qty),
       grants: entry.kind === 'item' ? { [entry.key]: 1 } : {} });
   }
 
@@ -1221,12 +1267,18 @@
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > entry.qty || (entry.kind !== 'item' && quantity !== 1)) return { ok: false, reason: 'quantity' };
     if (gold < entry.price * quantity) { deps.showToast?.('Not enough ganang.', false); return { ok: false, reason: 'gold' }; }
     if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry))) { deps.showToast?.('You cannot carry that many.', false); return { ok: false, reason: 'full' }; }
+    if (entry.genotype && (quantity !== 1 || typeof window.FarmAnimals?.queueItemGenotype !== 'function')) return { ok: false, reason: 'genotype' };
     let savedByClothingGrant = false; // Pack grant owns the atomic member save.
     if (entry.kind === 'item') {
       const owned = num(deps.inventory[entry.key], 0);
       const maxTotal = num(window.InventoryStacks?.MAX_TOTAL, 9999); // Shared bag cap (js/inventory-stacks.js).
       if (owned + quantity > maxTotal) { deps.showToast?.('You cannot carry any more of that.', false); return { ok: false, reason: 'full' }; }
       deps.inventory[entry.key] = owned + quantity;
+      if (entry.genotype && window.FarmAnimals.queueItemGenotype(entry.key, JSON.parse(JSON.stringify(entry.genotype))) === false) {
+        deps.inventory[entry.key] = owned; // A failed durable lineage write must not grant a generic egg or debit stock.
+        deps.showToast?.('Could not save that egg lineage. Try again.', false);
+        return { ok: false, reason: 'genotype' };
+      }
       if (entry.key.startsWith('cv_')) window.CropVarieties?.refreshBrushes?.(); // Imported seed becomes a farm-editor option immediately after buying.
     } else if (entry.kind === 'clothing') {
       // EquipmentPanel.grantPackClothing saves the member immediately, so stage the gold and quantity
@@ -1276,9 +1328,9 @@
       seq: state.seq,
       caravans: state.caravans.map(caravan => ({
         id: caravan.id, day: caravan.day, legs: caravan.legs, destination: caravan.destination,
-        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, speciesId: member.speciesId || member.roster?.appearance?.speciesId || 'tletingan', name: member.name, roster: member.roster || null })),
+        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, speciesId: member.speciesId || member.roster?.appearance?.speciesId || 'tletingan', name: member.name, roster: member.roster || null, houndGenotypes: member.houndGenotypes || [] })),
         legIndex: caravan.legIndex, dist: caravan.dist, pauseIdx: caravan.pauseIdx, pauseLeft: caravan.pauseLeft,
-        stock: caravan.stock, announced: caravan.announced, passNoticeLeg: caravan.passNoticeLeg,
+        stock: caravan.stock, eggStockReady: !!caravan.eggStockReady, announced: caravan.announced, passNoticeLeg: caravan.passNoticeLeg,
       })),
     };
   }
@@ -1300,10 +1352,12 @@
             ? memberName(`${worldSeedLabel()}:${raw.id}:${index}`, 'male')
             : String(member.name || FALLBACK_NAMES[index % FALLBACK_NAMES.length]),
           roster: member.roster?.appearance?.gender === 'male' ? member.roster : null,
+          houndGenotypes: Array.isArray(member.houndGenotypes) ? member.houndGenotypes : [],
         })),
         legIndex: clamp(Math.floor(num(raw.legIndex, 0)), 0, raw.legs.length - 1),
         dist: Math.max(0, num(raw.dist, 0)), pauseIdx: Math.max(0, Math.floor(num(raw.pauseIdx, 0))), pauseLeft: Math.max(0, num(raw.pauseLeft, 0)),
         stock: Array.isArray(raw.stock) ? raw.stock.filter(entry => entry && entry.id && num(entry.qty, 0) >= 0) : [],
+        eggStockReady: raw.eggStockReady === true,
         announced: !!raw.announced, done: false, passNoticeLeg: num(raw.passNoticeLeg, -1),
       });
     }
@@ -1478,11 +1532,12 @@
     actionButtonFor,
     isTraderWalker,
     openTrade,
+    getHoundGenotypes,
     closePanel,
     buy,
     awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
-    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
+    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, ensureEggStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
   });
 })();

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // Jubmir the traveling trader — a daily egg plus one copy of each combat
+  // Jubmir the traveling trader — daily hound eggs plus one copy of each combat
   // manual, world-scoped (one shared stock record per day, like a real trader
   // visiting the whole village rather than per-character copies).
   // Extracted out of game.js following the same window.<Namespace> +
@@ -43,28 +43,33 @@
   function _jubmirEggEntry() {
     return (deps.getShopStock().jubmirWares?.goods || []).find(e => e.key === 'dabinggiHoundEgg') || {
       key: 'dabinggiHoundEgg', icon: '🥚', name: 'Dabinggi-hound Egg',
-      desc: 'A rare, non-native find. One only, restocked daily.',
+      desc: 'A rare, non-native find. Matches Jubmir's hounds; two or three restocked daily.',
       price: 200, givesGenotype: 'dabinggi-hound', restockDays: 1, maxPerRestock: 1,
     };
   }
 
-  // Returns today's stock, rolling a fresh egg genotype and resetting each
-  // entry's purchase count on a new day. Legacy {genotype,purchased} saves
-  // migrate without restoring an already-bought egg.
+  // Jubmir's authored hounds share a genotype; one daily batch of two or three.
+  // Preserve purchase counts from both legacy stock shapes.
   function getJubmirStock() {
     let stock = _loadJubmirStock();
     if (!stock || stock.day !== deps.calendar.day) {
-      stock = { day: deps.calendar.day, eggGenotype: window.CreatureGenetics.makeDefaultGenotype(_jubmirEggEntry().givesGenotype), purchasedByKey: {} };
-      _saveJubmirStock(stock);
-    } else if (!stock.purchasedByKey) {
-      stock = { day: stock.day, eggGenotype: stock.eggGenotype || stock.genotype || window.CreatureGenetics.makeDefaultGenotype(_jubmirEggEntry().givesGenotype), purchasedByKey: stock.purchased ? { dabinggiHoundEgg: 1 } : {} };
+      stock = { day: deps.calendar.day, purchasedByKey: {} };
+    }
+    if (!stock.eggQuantity || !stock.eggGenotype || !stock.purchasedByKey) {
+      stock.purchasedByKey ||= stock.purchased ? { dabinggiHoundEgg: 1 } : {};
+      stock.eggQuantity ||= 2 + Math.floor(Math.random() * 2); // Fixed for this visit, not per shop open.
+      stock.eggGenotype = window.JubmirDabinggiHounds?.makeJubmirHoundGenotype?.() || null;
       _saveJubmirStock(stock);
     }
     return stock;
   }
 
+  function stockCap(entry, stock) {
+    return entry.key === 'dabinggiHoundEgg' ? (stock.eggGenotype ? stock.eggQuantity : 0) : Math.max(1, Number(entry.maxPerRestock) || 1);
+  }
+
   function purchaseLimit(entry, stock = getJubmirStock()) {
-    const remaining = Math.max(0, (Math.max(1, Number(entry.maxPerRestock) || 1)) - (Number(stock.purchasedByKey[entry.key]) || 0));
+    const remaining = Math.max(0, stockCap(entry, stock) - (Number(stock.purchasedByKey[entry.key]) || 0));
     return window.ShopQuantity.max(deps.inventory, { price: entry.price, grants: { [entry.key]: 1 },
       limit: entry.abilityId || entry.givesGenotype ? Math.min(remaining, 1) : remaining });
   }
@@ -72,14 +77,20 @@
   function buyJubmirGood(entry, quantity = 1) {
     const stock = getJubmirStock();
     const purchased = Number(stock.purchasedByKey[entry.key]) || 0; // Used to enforce this goods entry's authored daily stock cap.
-    const maxPerRestock = Math.max(1, Number(entry.maxPerRestock) || 1); // Used as the maximum copies Jubmir carries today.
+    const maxPerRestock = stockCap(entry, stock); // Used as the maximum copies Jubmir carries today.
     if (purchased >= maxPerRestock) { deps.showToast("Jubmir's sold out of that for today.", false); return; }
     if (entry.abilityId && window.TechniqueScrolls?.isUnlocked?.(entry.abilityId)) { deps.showToast(`${entry.name}: you already know that technique.`, false); return; }
     const gold = deps.inventory.gold || 0;
     if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry, stock))) { deps.showToast('Not enough ganang, stock or inventory space.', false); return; }
+    const owned = deps.inventory[entry.key] || 0;
+    if (entry.givesGenotype && (!stock.eggGenotype || typeof window.FarmAnimals?.queueItemGenotype !== 'function')) return;
+    deps.inventory[entry.key] = owned + quantity;
+    if (entry.givesGenotype && window.FarmAnimals.queueItemGenotype(entry.key, JSON.parse(JSON.stringify(stock.eggGenotype))) === false) {
+      deps.inventory[entry.key] = owned;
+      deps.showToast('Could not save that egg lineage. Try again.', false);
+      return;
+    }
     deps.inventory.gold = gold - entry.price * quantity;
-    deps.inventory[entry.key] = (deps.inventory[entry.key] || 0) + quantity;
-    if (entry.givesGenotype) window.FarmAnimals.queueItemGenotype(entry.key, stock.eggGenotype);
     stock.purchasedByKey[entry.key] = purchased + quantity;
     _saveJubmirStock(stock);
     deps.showToast(`Bought ${quantity}× ${entry.name} from Jubmir!`, true);
@@ -98,7 +109,7 @@
     for (const entry of _jubmirGoods()) {
       if (!window.ConditionRegistry.entryEligible(entry, deps.lootShopWorldState())) continue;
       const purchased = Number(stock.purchasedByKey[entry.key]) || 0; // Used to render this entry's remaining daily stock.
-      const soldOut = purchased >= Math.max(1, Number(entry.maxPerRestock) || 1); // Used to disable a depleted goods row.
+      const soldOut = purchased >= stockCap(entry, stock); // Used to disable a depleted goods row.
       const learned = !!entry.abilityId && !!window.TechniqueScrolls?.isUnlocked?.(entry.abilityId); // Used to avoid selling a manual whose only purpose is already fulfilled.
       if (entry.abilityId) window.TechniqueScrolls?.ensureManualItemDef?.(entry.abilityId);
       const row = document.createElement('div');
@@ -107,7 +118,7 @@
         <div class="sh-icon">${entry.icon || '📦'}</div>
         <div class="sh-info">
           <div class="sh-name">${deps.esc(entry.name)}</div>
-          <div class="sh-desc">${learned ? 'Already learned.' : soldOut ? 'Sold out — Jubmir will have another tomorrow.' : deps.esc(entry.desc || '')}</div>
+          <div class="sh-desc">${learned ? 'Already learned.' : soldOut ? 'Sold out — Jubmir will have another tomorrow.' : deps.esc(entry.desc || '')}${entry.givesGenotype && !soldOut ? ` In stock: ${stockCap(entry, stock) - purchased}` : ''}</div>
           <div class="sh-price">${entry.price}g</div>
         </div>
         <button class="shop-buy-btn" ${soldOut || learned ? 'disabled' : ''}>${learned ? 'Learned' : soldOut ? 'Sold Out' : 'Buy'}</button>
