@@ -7,7 +7,15 @@
     deps = injected;
     window.NpcScheduling?.registerTargetOverride?.('guard-pursuit', target, 80);
   }
-  function registerOffence(id, policy) { offences.set(id, Object.freeze({ detectionRadius: 8, captureRadius: 1.4, escapeRadius: 14, lostSightMs: 5000, ...policy })); }
+  function registerOffence(id, policy) {
+    const p = { detectionRadius: 8, captureRadius: 1.4, escapeRadius: 14, lostSightMs: 5000, ...policy };
+    if (!id || typeof p.eligible !== 'function' || typeof p.isGuard !== 'function' || typeof p.onCapture !== 'function' ||
+        ![p.captureRadius, p.detectionRadius, p.escapeRadius, p.lostSightMs].every(v => Number.isFinite(v) && v > 0) ||
+        p.captureRadius > p.detectionRadius || p.detectionRadius > p.escapeRadius) return false;
+    offences.set(id, Object.freeze(p));
+    return true;
+  }
+  function isPursuing(id) { return pursuit?.walker?.rec?.id === id; }
   function clear(reason = 'cleared') {
     if (pursuit) {
       last = reason; pursuit = null;
@@ -67,6 +75,6 @@
     }
     return false;
   }
-  window.GuardSystem = Object.freeze({ init, registerOffence, reset, scan, target,
+  window.GuardSystem = Object.freeze({ init, registerOffence, reset, scan, target, isPursuing,
     getDebug: () => ({ offence: pursuit?.id || null, guard: pursuit?.walker?.rec?.id || null, catching, last }) });
 })();
