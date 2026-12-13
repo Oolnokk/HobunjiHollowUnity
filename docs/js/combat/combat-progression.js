@@ -332,16 +332,39 @@
     }));
   }
 
-  // Ranged tracks borrow the exact existing lesson IDs and payloads, but
-  // omit movement/charge stats which cannot affect a resolved projectile.
-  // Construct once, after the legacy catalog expansion, to preserve melee indexes.
+  // Use the same effect identities and rank-specific unlocks as melee.
+  // Build compatible pools once; the blowgun retains both affliction families.
   const rangedAbilities = new Set(['rangedAttack', 'rangedHeadshot']);
   for (const [id, source] of [['rangedAttack', TREES.swingCombo], ['rangedHeadshot', TREES.swingComboFinisher]]) {
-    TREES[id] = Object.fromEntries(['sharp', 'blunt'].map(type => [type, source[type].map(row => row.filter(option =>
-      !option.stat || Object.keys(option.stat).every(key => key === 'damageMul' || key === 'knockbackMul')
-    ).map(option => ({ ...option, desc: option.desc
-      .replace(/Qualified third combo hits|Successful condition-bonus procs|A successful Quick Attack condition bonus/gi, 'Headshots')
-      .replace(/on every landed hit|per hit/gi, 'on every landed shot') })))]));
+    const typed = Object.fromEntries(['sharp', 'blunt'].map(type => [type, source[type].map(row => {
+      const freeIds = new Set(row.filter(option => !isRetiredMasteryEffect(option.effectId)).slice(0, 2).map(option => option.effectId));
+      return row.filter(option => !option.stat || Object.keys(option.stat).every(key => key === 'damageMul' || key === 'knockbackMul')).map(option => ({
+        ...option,
+        desc: option.desc
+          .replace(/Qualified third combo hits|Successful condition-bonus procs|A successful Quick Attack condition bonus/gi, 'Headshots')
+          .replace(/ordinary Quick Attack hits/gi, 'ordinary shots')
+          .replace(/Adds eight stacks of/gi, 'Headshots add 16 stacks of')
+          .replace(/condition-weighted stacks/gi, '16 stacks')
+          .replace(/on every landed hit|per hit/gi, 'on every landed shot'),
+        rangedDefault: freeIds.has(option.effectId), // Filtering cannot unlock a learned-only choice.
+        rangedLessonTypes: [type], // Same tablet/scroll IDs, not a new loot catalog.
+      }));
+    })]));
+    typed.blowgun = typed.sharp.map((row, rank) => {
+      const merged = new Map(row.map(option => [option.effectId, { ...option }]));
+      for (const option of typed.blunt[rank]) {
+        const prior = merged.get(option.effectId);
+        if (prior) merged.set(option.effectId, { ...prior, rangedDefault: prior.rangedDefault || option.rangedDefault, rangedLessonTypes: ['sharp', 'blunt'] });
+        else merged.set(option.effectId, option);
+      }
+      // Retain ordinary blowgun scent marking using its existing Scent Brand lesson.
+      if (id === 'rangedAttack') {
+        const scent = TREES.swingComboFinisher.sharp[rank].find(option => option.quickBonusAfflictions?.scentMarkedHealth);
+        if (scent) merged.set(scent.effectId, { label: scent.label, effectId: scent.effectId, desc: 'Each landed dart applies Scent-marked Health.', afflictions: scent.quickBonusAfflictions, rangedDefault: false, rangedLessonTypes: ['sharp', 'blunt'] });
+      }
+      return [...merged.values()];
+    });
+    TREES[id] = typed;
   }
 
   let effectUnlocks = new Set(); // Character-wide learned damage-type/rank/effect combinations; never consumed when assigning a weapon.
@@ -352,12 +375,12 @@
   function validUnlock(type, rank, id) { return (['sharp', 'blunt'].includes(type) && Number.isInteger(rank) && rank >= 1 && rank <= 5 && !!effectCatalog.get(id)?.types.includes(type)) || !!window.AnimalAttackMastery?.validLesson(type, rank, id, getTree); }
   function hasEffectUnlock(type, rank, id) { return effectUnlocks.has(unlockKey(type, rank, id)); }
   function isOptionUnlocked(toolKey, abilityId, rank, index) {
-    const type = weaponTypeForTool(toolKey);
-    const option = getTree(abilityId, type)?.[rank - 1]?.[index]; // Validation is shared by the UI, tutorials and the spend boundary.
-    // Filtering melee-only choices must not turn an originally locked lesson into a free one.
-    const source = abilityId === 'rangedAttack' ? 'swingCombo' : abilityId === 'rangedHeadshot' ? 'swingComboFinisher' : abilityId;
-    const free = getTree(source, type)?.[rank - 1]?.slice(0, 2).some(entry => entry.effectId === option?.effectId);
-    return Number.isInteger(index) && !!option && (free || hasEffectUnlock(type, rank, option.effectId));
+    if (!Number.isInteger(index)) return false;
+    const type = treeTypeForTool(toolKey, abilityId);
+    const option = getTree(abilityId, type)?.[rank - 1]?.[index]; // Shared validation for UI, tutorials and purchases.
+    if (!option) return false;
+    if (!rangedAbilities.has(abilityId)) return index < 2 || hasEffectUnlock(type, rank, option.effectId);
+    return option.rangedDefault || option.rangedLessonTypes.some(lessonType => hasEffectUnlock(lessonType, rank, option.effectId));
   }
 
   function itemKey(type, rank, id, form = 'tablet') { return `mastery${form === 'scroll' ? 'Scroll' : 'Tablet'}:${unlockKey(type, rank, id)}`; }
@@ -549,6 +572,20 @@
     return window.Combat.deps?.weaponDamageTypeForTool?.(toolKey) || 'sharp';
   }
 
+  function treeTypeForTool(toolKey, abilityId) {
+    if (!rangedAbilities.has(abilityId)) return weaponTypeForTool(toolKey);
+    const def = window.Combat.deps?.getWeaponDefinition?.(toolKey); // Physical definition, even before ranged registration.
+    const config = window.RangedWeapons?.config?.[toolKey];
+    if (config?.rangedType === 'blowgun' || def?.rangedType === 'blowgun' || def?.shapeKey === 'bshuakauitl' || /^bshuakauitl(?:_|$)/i.test(toolKey)) return 'blowgun';
+    if (config?.afflictionProfile === 'blunt' || def?.shapeKey === 'kylie' || /^kylie(?:_|$)/i.test(toolKey)) return 'blunt';
+    return weaponTypeForTool(toolKey) === 'blunt' ? 'blunt' : 'sharp';
+  }
+  function getTreeForTool(toolKey, abilityId) { return getTree(abilityId, treeTypeForTool(toolKey, abilityId)); }
+  function lessonTypesForOption(toolKey, abilityId, level, index) {
+    const option = getTreeForTool(toolKey, abilityId)?.[level - 1]?.[index];
+    return option?.rangedLessonTypes || [weaponTypeForTool(toolKey)];
+  }
+
   // 'chosen': already picked — clicking it again lets the player change it
   // (same mote cost as picking it fresh). 'available': not picked yet, but
   // this tool's mastery is high enough and every earlier level is already
@@ -577,7 +614,9 @@
   function getChosenOption(toolKey, abilityId, level) {
     const idx = meta[toolKey]?.[abilityId]?.[level];
     if (idx === undefined) return null;
-    const weaponType = isWeaponTyped(abilityId) ? weaponTypeForTool(toolKey) : null;
+    const weaponType = isWeaponTyped(abilityId) ? treeTypeForTool(toolKey, abilityId) : null;
+    // Stable ranged effect IDs survive late gear registration and pool extensions.
+    if (rangedAbilities.has(abilityId) && typeof idx === 'string') return getTree(abilityId, weaponType)?.[level - 1]?.find(option => option.effectId === idx) || null;
     return getOptionBySavedIndex(abilityId, weaponType, level, idx);
   }
 
@@ -589,7 +628,7 @@
 
   function isRetiredSelection(toolKey, abilityId, level) {
     const idx = meta[toolKey]?.[abilityId]?.[level];
-    return isRetiredMasteryEffect(legacyTree(abilityId, weaponTypeForTool(toolKey))?.[level - 1]?.[idx]?.effectId);
+    return isRetiredMasteryEffect(legacyTree(abilityId, treeTypeForTool(toolKey, abilityId))?.[level - 1]?.[idx]?.effectId);
   }
 
   function selectionCost(toolKey, abilityId, level) {
@@ -603,7 +642,7 @@
     if (preview?.toolKey === toolKey) return false; // Do not spend motes or overwrite permanent choices while comparing a preview.
     const state = getLevelState(toolKey, abilityId, level);
     if (state !== 'chosen' && state !== 'available') return false;
-    const weaponType = isWeaponTyped(abilityId) ? weaponTypeForTool(toolKey) : null;
+    const weaponType = isWeaponTyped(abilityId) ? treeTypeForTool(toolKey, abilityId) : null;
     const options = getTree(abilityId, weaponType)?.[level - 1];
     if (!Number.isInteger(level) || !options || !isOptionUnlocked(toolKey, abilityId, level, optionIndex)) return false;
     const cost = selectionCost(toolKey, abilityId, level); // A removed, already purchased rank can be reassigned once for free.
@@ -612,7 +651,7 @@
     if (savedIndex < 0) return false;
     if (!meta[toolKey]) meta[toolKey] = {};
     if (!meta[toolKey][abilityId]) meta[toolKey][abilityId] = {};
-    meta[toolKey][abilityId][level] = savedIndex;
+    meta[toolKey][abilityId][level] = rangedAbilities.has(abilityId) ? options[optionIndex].effectId : savedIndex;
     persist();
     return true;
   }
@@ -631,7 +670,7 @@
     const m = meta[toolKey]?.[abilityId]; // Read only: avoid cloning nested donor tracks on every reach or combat-effect query.
     for (let level = 1; level <= (trial?.level ?? 5); level++) {
       if (trial?.level !== level && m?.[level] === undefined) { if (trial) continue; break; } // Preview may demonstrate a later unpurchased row.
-      const option = trial?.level === level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, level);
+      const option = trial?.level === level ? getTreeForTool(toolKey, abilityId)?.[level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, level);
       if (!option) continue;
       if (option.afflictions) {
         for (const [id, mul] of Object.entries(option.afflictions)) {
@@ -684,7 +723,7 @@
   // lesson) show an upgrade the player has not earned yet on a borrowed
   // weapon; ordinary previews still require the weapon's actual Mastery.
   function beginPreview(toolKey, abilityId, level, index, options = {}) {
-    const choices = getTree(abilityId, weaponTypeForTool(toolKey))?.[level - 1]; // Validate preview data against the same catalog and actual weapon Mastery.
+    const choices = getTreeForTool(toolKey, abilityId)?.[level - 1]; // Validate preview data against the same catalog and actual weapon Mastery.
     const masteryOk = options?.demonstration === true || level <= masteryLevel(toolKey);
     if (!Number.isInteger(level) || level < 1 || !masteryOk || !Number.isInteger(index) || !choices?.[index]) return null;
     const handle = { toolKey, abilityId, level, index }; // Ownership token prevents stale cleanup from clearing a newer preview.
@@ -692,6 +731,13 @@
     return handle;
   }
   function endPreview(handle) { if (preview === handle) preview = null; }
+
+  // Skip aggregating empty ranged tracks entirely at release.
+  function getRangedEffects(toolKey, abilityId) {
+    if (!rangedAbilities.has(abilityId)) return null;
+    if (!meta[toolKey]?.[abilityId] && !(preview?.toolKey === toolKey && preview.abilityId === abilityId)) return null;
+    return getEffects(toolKey, abilityId, { includePerks: false });
+  }
 
   function serialize() { return JSON.parse(JSON.stringify(meta)); }
 
@@ -705,16 +751,26 @@
       for (const abilityId of Object.keys(TREES)) {
         const savedLevels = abilityMap[abilityId];
         if (!savedLevels || typeof savedLevels !== 'object') continue;
-        const treeType = isWeaponTyped(abilityId) ? weaponType : null;
+        const treeType = isWeaponTyped(abilityId) ? (rangedAbilities.has(abilityId) ? treeTypeForTool(toolKey, abilityId) : weaponType) : null;
         const clean = {};
         // Re-validate sequentially rather than trusting the save blindly,
         // so a hand-edited or corrupted save can't skip straight to level 5.
         let lvl = 1;
         while (lvl <= 5 && savedLevels[lvl] !== undefined) {
-          const idx = Number(savedLevels[lvl]);
-          const options = legacyTree(abilityId, treeType)?.[lvl - 1]; // Old indexes are intentionally never compacted in saves.
-          if (!Number.isInteger(idx) || idx < 0 || !options || idx >= options.length) break;
-          clean[lvl] = idx;
+          const raw = savedLevels[lvl];
+          const options = legacyTree(abilityId, treeType)?.[lvl - 1]; // Old melee indexes are never compacted.
+          if (rangedAbilities.has(abilityId)) {
+            // Validate known IDs before gear loads; check the actual pool when resolving effects.
+            const candidates = TREES[abilityId].blowgun[lvl - 1];
+            const numeric = Number.isInteger(raw) && raw >= 0; // Compatibility for numeric saves from the initial draft.
+            const option = numeric ? legacyTree(abilityId, weaponType)?.[lvl - 1]?.[raw] : candidates.find(entry => entry.effectId === raw);
+            if (!option || isRetiredMasteryEffect(option.effectId)) break;
+            clean[lvl] = option.effectId;
+          } else {
+            const idx = Number(raw);
+            if (!Number.isInteger(idx) || idx < 0 || !options || idx >= options.length) break;
+            clean[lvl] = idx;
+          }
           lvl++;
         }
         // Unlocks may load after progression; keep only known Quick Attack donor IDs here,
@@ -774,7 +830,10 @@
     if (!Array.isArray(playerData?.masteryEffectUnlocks)) {
       for (const [tool, abilities] of Object.entries(meta)) for (const [ability, ranks] of Object.entries(abilities)) for (const [rank, index] of Object.entries(ranks)) {
         const option = getChosenOption(tool, ability, Number(rank));
-        if (Number.isInteger(Number(rank)) && index >= 2 && option) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), option.effectId));
+        if (Number.isInteger(Number(rank)) && option) {
+          if (rangedAbilities.has(ability) && !option.rangedDefault) for (const type of option.rangedLessonTypes) effectUnlocks.add(unlockKey(type, Number(rank), option.effectId));
+          else if (index >= 2) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), option.effectId));
+        }
       }
       if (playerData) playerData.masteryEffectUnlocks = [...effectUnlocks].sort();
     }
@@ -799,39 +858,45 @@
     }
   }
   const discoveredRanks = new WeakMap(); // Gear identity caches the highest already examined rank per weapon family.
-  const discoveredRanged = new WeakMap(); // Per-gear ranged types already examined at their first Basic Ammo rank.
+  const discoveredRanged = new WeakMap(); // Per-gear highest inspected mastery by ranged pool.
   function discoverDefaultEffects(gear, notify) {
     const deps = window.Combat?.deps;
     if (!gear || !deps) return;
     const ranks = { sharp: 0, blunt: 0 };
-    const ranged = discoveredRanged.get(gear) || new Set(); // Rank one exposes all compatible Basic Ammo choices.
+    const rangedRanks = { sharp: 0, blunt: 0, blowgun: 0 }; // Inspect only eligible ranged pools.
     for (const key of Object.keys(gear.toolMastery || {})) {
       if (!gear.tools?.[key]) continue;
       const def = deps.getWeaponDefinition?.(key);
       const rank = masteryLevel(key);
-      if (def?.slots?.includes('ranged') && rank >= 1 && window.RangedWeapons?.BASIC_AMMO_EFFECTS && !ranged.has(def.rangedType)) {
-        for (const effect of window.RangedWeapons.BASIC_AMMO_EFFECTS) {
-          if (effect.afflictionId && (!effect.onlyRangedType || effect.onlyRangedType === def.rangedType)) window.CompendiumDiscovery?.discoverEffect?.(effect.afflictionId, notify);
-        }
-        ranged.add(def.rangedType);
+      if (def?.slots?.includes('ranged')) {
+        const type = treeTypeForTool(key, 'rangedAttack');
+        rangedRanks[type] = Math.max(rangedRanks[type], rank);
       }
-      if (!def?.slots?.includes('weapon') && !def?.slots?.includes('ranged')) continue;
+      if (!def?.slots?.includes('weapon')) continue;
       const type = weaponTypeForTool(key);
-      if (type in ranks) ranks[type] = Math.max(ranks[type], masteryLevel(key));
+      if (type in ranks) ranks[type] = Math.max(ranks[type], rank);
     }
     const prior = discoveredRanks.get(gear) || {sharp:0,blunt:0};
-    for (const type of ['sharp','blunt']) for (let rank=prior[type]+1; rank<=ranks[type]; rank++) {
+    for (const type of ['sharp','blunt']) for (let rank=prior[type]+1; rank<=Math.min(5,ranks[type]); rank++) {
       for (const ability of Object.keys(TREES)) {
+        if (rangedAbilities.has(ability)) continue;
         for (const option of getTree(ability,type)?.[rank-1]?.slice(0,2) || []) window.CompendiumDiscovery?.masteryOption?.(option, notify);
       }
     }
     discoveredRanks.set(gear, {sharp:Math.max(prior.sharp,ranks.sharp),blunt:Math.max(prior.blunt,ranks.blunt)});
-    discoveredRanged.set(gear, ranged);
+    const rangedPrior = discoveredRanged.get(gear) || {sharp:0,blunt:0,blowgun:0};
+    for (const type of ['sharp','blunt','blowgun']) {
+      for (let rank=rangedPrior[type]+1; rank<=Math.min(5,rangedRanks[type]); rank++) for (const ability of rangedAbilities) {
+        for (const option of getTree(ability,type)?.[rank-1] || []) if (option.rangedDefault) window.CompendiumDiscovery?.masteryOption?.(option, notify);
+      }
+      rangedPrior[type] = Math.max(rangedPrior[type],rangedRanks[type]);
+    }
+    discoveredRanged.set(gear, rangedPrior);
   }
   window.CombatProgression = {
     discoverLessonEffects, discoverLearnedEffects, discoverDefaultEffects,
     isWeaponTyped,
-    getTree, getOptionBySavedIndex,
+    getTree, getTreeForTool, lessonTypesForOption, getOptionBySavedIndex,
     getUnlockedLevel,
     getLevelState,
     isLevelAvailable,
@@ -840,7 +905,7 @@
     choose,
     secondaryConditionOptions, getSecondaryCondition, getSecondaryQuickAttack, chooseSecondaryCondition,
     secondaryRows, secondaryLevelState, chooseSecondaryMastery, getSecondaryEffects,
-    getEffects,
+    getEffects, getRangedEffects,
     beginPreview,
     endPreview,
     isOptionUnlocked, hasEffectUnlock, registerItems, readMasteryItem, itemKey,
