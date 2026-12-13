@@ -332,6 +332,16 @@
     return true;
   }
 
+  function startVault(height, session) {
+    const player=deps?.player; // Reuse free jump's actual support and all normal movement/activity gates.
+    if(!player||player._freeJump?.phase==='air'||player._freeJump?.phase==='rope'||!Number.isFinite(height)||height<=0||!start())return false;
+    const state=player._freeJump;
+    if(state?.phase!=='air')return false;
+    state.source='battle vault';state.vault=session;state.noGrab=true;
+    state.vy=Math.sqrt(2*CONFIG.gravity*height); // Vertical launch height is expressed in lunge-distance world units.
+    session.launchY=state.feetY;session.peakY=state.feetY;
+    return true;
+  }
   function movementVector() {
     const input = deps.getMovementInput?.() || { x: 0, y: 0 };
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1; // Match the ordinary locomotion input reversal.
@@ -515,11 +525,13 @@
     debug.landings++;
     debug.lastEvent = 'landed on ' + support.kind;
     const dropWorld = Math.max(0, (state.proneFall ? state.proneFallStartY : state.launchGround) - support.y);
+    const vaultDive = state.vault && !state.proneFall && window.BattleTactics?.vaultLanding?.(player,support.y); // A downward attack owns the one cliff impact.
+    if(state.vault&&state.proneFall)window.BattleTactics?.cancelVault?.(player);
     const cliffImpact = state.proneFall ? window.HobunjiCliffFallImpact?.resolve?.(player, {
       dropWorld, dropTiers: window.FallSystem?.dropTiers?.(dropWorld) ?? dropWorld / 2.5,
       dirX: 0, dirY: 0,
     }) : null; // Same Health/Footing/affliction profile as a knockback off a real cliff.
-    if (!cliffImpact) window.FallSystem?.land?.(player, {
+    if (!cliffImpact && !vaultDive) window.FallSystem?.land?.(player, {
       dropWorld, deliberate: state.deliberate !== false, source: state.source || 'free jump',
     });
     if (cliffImpact?.lethal) { reset(player, 'lethal prone cliff landing'); return; }
@@ -608,8 +620,10 @@
       remaining -= step;
       const previous = state.feetY;
       const previousX=player.x/deps.TILE,previousZ=player.y/deps.TILE; // Sweep fatal-plane intersection across bank edges.
-      state.vy -= CONFIG.gravity * (Motion?.gravityMultiplier?.() ?? 1) * step; // Future slow-fall never modifies baseline puzzle generation.
+      const vaultGravity=state.vault ? (window.BattleTactics?.vaultGravity?.(player,state,step)??1) : 1; // Local vault gravity does not mutate global jump tuning.
+      state.vy -= CONFIG.gravity * (Motion?.gravityMultiplier?.() ?? 1) * vaultGravity * step;
       state.feetY += state.vy * step;
+      if(state.vault)window.BattleTactics?.noteVaultHeight?.(player,state.feetY);
       state.elapsed += step;
       if (!nativeDodge) stepMovement(state, step, CONFIG.airTilesPerSecond, previous);
       if (player._freeJump !== state) break; // A wall grab transferred movement ownership and physical elevation.
@@ -687,7 +701,7 @@
 
   window.PlayerJump = Object.freeze({
     init(injected) { deps = injected; },
-    start, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
+    start, startVault, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
     // Independent of the local player's grounded/airborne state; always
