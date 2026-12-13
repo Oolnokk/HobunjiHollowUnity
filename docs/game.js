@@ -847,6 +847,7 @@
         const reelingMul = window.ResourceSystem?.timedDebuffModifier?.(target, 'knockbackTaken') ?? 1; // Reeling scales the shared impulse before branch/free-plane collision handling diverges.
         speedPxS *= reelingMul;
         if (!(speedPxS > 0)) return; // Zero-knockback hits still damage/stagger but must not launch a prone target.
+        if(window.BattleTactics?.preventKnockback?.(target,speedPxS,target.prone?PRONE_THROW_DUR_S:KNOCKBACK_DUR_S,fromX,fromY,popupCredit))return;
         if (target.tzatzulCapturedBy) return; // Talons own displacement until a genuine prone transition detaches the captive and starts a height-aware fall.
         if (target._knockbackLedgeFall || target._cliffClimb?.phase === 'fall') {
           // Already descending: damage still lands, but another hit must not rewind the fall.
@@ -6088,6 +6089,7 @@
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
         else c.health = Math.max(0, c.health - resourceDamage.health);
         const appliedHealth = Math.max(0, healthBeforeImpact - Math.max(0, Number(c.health) || 0)); // Actual Health lost, including clamped lethal damage and compatibility adapters.
+        if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts);
         if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
         c.hitFlashT = 0.25;
@@ -8031,6 +8033,13 @@
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
+            continue;
+          }
+          if(window.BattleTactics?.hasTrap?.() && window.BattleTactics.trapOwnsMovement(c,currentArea)) {
+            if(!tickCreatureResources(c,dt,false))continue;
+            c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;
+            updateCreatureMesh(c,dt,c.facing);updateCreatureAnimFrame(c,dt,false);
+            if(c.isBandit)window.BanditCombat?.updateToolMesh?.(c);
             continue;
           }
           if (c.tzatzulCapturedBy) {
@@ -11407,7 +11416,8 @@
         const aimYaw = Math.atan2(aimDirection.z, aimDirection.x);
         const aimPitch = Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1));
         const aimUsesDirectReticleFlight = aimPitch >= 0; // Forward/upward melee displacement follows the full 3D reticle vector; only below-forward aim keeps the old grounded/ballistic model.
-        const lungeProfile = window.Combat?.meleeLungeProfile?.(
+        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player); // Transfer physical elevation to the existing combat movement owner.
+        let lungeProfile = window.Combat?.meleeLungeProfile?.(
           distancePx,
           aimPitch,
           hopUnits,
@@ -11416,6 +11426,7 @@
           aimUsesDirectReticleFlight ? 1 : (hitTest?.directFlightStrength || 0),
           aimUsesDirectReticleFlight,
         ) || { distancePx, hopUnits, pitch: aimPitch, verticalTravelUnits: 0, directFlightStrength: 0 };
+        if(vaultFlight){lungeProfile={...lungeProfile,distancePx:distancePx*Math.cos(aimPitch),hopUnits:0,directFlightStrength:1,verticalTravelUnits:distancePx/TILE*Math.sin(aimPitch)};}
         player.lungeDirX = Math.cos(aimYaw);
         player.lungeDirY = Math.sin(aimYaw);
         playerLegs?.beginLunge?.(player.lungeDirX, player.lungeDirY);
@@ -11424,7 +11435,7 @@
         player.lungeAimPitch = lungeProfile.pitch;
         player.lungeDirectFlightStrength = lungeProfile.directFlightStrength || 0;
         player.lungeVerticalTravelUnits = lungeProfile.verticalTravelUnits || 0;
-        player.lungeFlightStartWorldY = playerMesh.position.y;
+        player.lungeFlightStartWorldY = vaultFlight?.y ?? playerMesh.position.y;
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
         player.lungeFallSpeedUnits = 0;
         player.lungeLandingPending = false;
@@ -20831,6 +20842,7 @@
       }
 
       function updateMovement(dt) {
+        window.BattleTactics?.tick?.(dt,currentArea); // No independent timer or hostile scan.
         if (player.tzatzulCapturedBy) {
           // TzatzulFlightRuntime owns the original player's position and elevation
           // during a successful beak-first capture. Joystick/controller movement
@@ -21065,12 +21077,13 @@
             player.lungeFlightWorldY = player.lungeFlightStartWorldY
               + player.lungeVerticalTravelUnits * eased
               + player.lungeHopCurrent; // Same eased parameter as XZ keeps the direct component on one straight 3D line.
+            window.BattleTactics?.noteVaultHeight?.(player,player.lungeFlightWorldY);
           }
           if (player.lungeT <= 0) {
             player.lunging = false;
             player.lungeHopCurrent = 0;
             const airborne = Number.isFinite(player.lungeFlightWorldY)
-              && Math.abs(player.lungeVerticalTravelUnits) > 0.01;
+              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || window.BattleTactics?.hasTransferredVault?.(player));
             player.lungeLandingPending = airborne;
             if (!airborne) {
               player.lungeFlightWorldY = null;
@@ -27521,6 +27534,7 @@
             player.lungeFlightWorldY - player.lungeFallSpeedUnits * dt,
           );
           if (player.lungeFlightWorldY <= groundedTargetY + 0.005) {
+            window.BattleTactics?.vaultLanding?.(player,groundedTargetY);
             player.lungeFlightWorldY = null;
             player.lungeFallSpeedUnits = 0;
             player.midairLungeWindowUntilMs = 0; // Landing always terminates any unused aerial chain permission.
@@ -33788,6 +33802,30 @@
         },
       });
 
+      window.BattleTactics?.init({
+        THREE,TILE,getPlayer:()=>player,getCurrentArea:()=>currentArea,getActiveScene:window.GridTileAccessors.getActiveScene,
+        currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory,
+        showToast:message=>showToast(message,false),
+        canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&!player._freeJump&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
+        getVaultHeight:key=>{
+          const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
+          const profile=C?.quickAttackData?.getReachProfile?.(C.deps,slot,null,null,null,{weaponKey:key,aimPitch:0});
+          return Math.max(.25,(profile?.lungePx??TILE*(C?.quickAttackData?.LUNGE_TILE_MUL||1))/TILE);
+        },
+        getGroundY:(x,y)=>activeSurfaceYAtWorld(x/TILE,y/TILE),
+        resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit}),
+        canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(activeSurfaceYAtWorld(x/TILE,y/TILE)-activeSurfaceYAtWorld(player.x/TILE,player.y/TILE))<.25,
+        stopTrappedActor:c=>{
+          window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
+          c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
+          c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;window.KnockbackCollisionImpact?.cancel?.(c);
+        },
+        resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
+          const angle=Math.atan2(c.y-fromY,c.x-fromX);
+          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:credit});
+        },
+        onActivated:id=>interruptBandagingForAction('battle-tactic:'+id),
+      });
       window.AlchemyFlasks?.init({
         THREE,
         TILE,
