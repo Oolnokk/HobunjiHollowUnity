@@ -236,6 +236,7 @@
     const session = hook;
     if (!session || (target && session.target !== target)) return target&&hookFlight?.target===target?finishHookFlight(reason):false;
     hook = null; // Release authority before damage/death callbacks can reenter.
+    session.throwAction?.cancel?.();
     if (session.target) deps.releaseHookTarget?.(session.target, session.lastSafe, reason);
     lastEvent = {kind:'hook-release',reason,target:session.target?.id||null};
     return true;
@@ -300,7 +301,7 @@
     const distance=Number(stats?.distance);
     if(!(len>1e-5)||!(distance>0)||!Number.isFinite(distance)){releaseHook('invalid-throw');return;}
     const flight={target,area:s.area,stats,distance,traveled:0,elapsed:0,duration:Math.max(.32,Math.min(1.3,distance/tile/7)),dirX:aim.x/len,dirY:aim.z/len,
-      start:{x:anchor.x,y:anchor.y,z:anchor.z},point:{x:anchor.x,y:anchor.y,z:anchor.z},lastSafe:s.lastSafe};
+      start:{x:anchor.x,y:anchor.y,z:anchor.z},point:{x:anchor.x,y:anchor.y,z:anchor.z},peakY:anchor.y,lastSafe:s.lastSafe};
     hook=null;hookFlight=flight; // Presentation/AI ownership transfers atomically at the strike.
     if(deps.beginHookFlight?.(flight)!==true){finishHookFlight('pose-lost');return;}
     lastEvent={kind:'hook-thrown',distance,target:target.id||null};
@@ -320,7 +321,7 @@
     const fraction=hit?Math.max(0,Math.min(1,Number(hit.t)||0)):1;
     const point={x:s.point.x+(next.x-s.point.x)*fraction,y:s.point.y+(next.y-s.point.y)*fraction,z:s.point.z+(next.z-s.point.z)*fraction};
     s.traveled+=Math.hypot(point.x-s.point.x,point.z-s.point.z)*tile;
-    s.point=point;s.target.x=point.x*tile;s.target.y=point.z*tile;
+    s.point=point;s.peakY=Math.max(s.peakY,point.y);s.target.x=point.x*tile;s.target.y=point.z*tile;
     if(deps.safeHookGround?.(s.target,s.target.x,s.target.y))s.lastSafe={x:s.target.x,y:s.target.y};
     if(deps.presentHookFlight?.(s,Math.max(0,(s.elapsed-old)*fraction))!==true){finishHookFlight('pose-lost');return;}
     if(hit){finishHookFlight('collision',hit);return;}

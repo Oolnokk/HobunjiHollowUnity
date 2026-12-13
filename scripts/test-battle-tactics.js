@@ -67,8 +67,10 @@ assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),false);
 console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
 
 const captive={id:'captive',x:64,y:0,areaId:area,health:100,isBandit:true,enemyClass:'bandit',banditRank:'grunt'};
-const released=[],contacts=[],objects=[],lunges=[];let head={x:1.2,y:.8,z:.2},obstacle=null;
-B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>true,hookEquipmentActive:()=>true,creatureSize:c=>c.size,startHookLunge:(d,t)=>{lunges.push([d,t]);player.lunging=true;return true;},findHookTarget:(_reach,eligible)=>eligible(captive)?captive:null,captureHookTarget:()=>true,releaseHookTarget:(...args)=>released.push(args),getHookHead:()=>head,safeHookGround:()=>true,presentHookTarget:()=>true,damageHookTarget:(...args)=>contacts.push(args),hookObstacle:()=>obstacle,resolveHookObstacle:(...args)=>objects.push(args)});
+const released=[],lunges=[],flights=[],landings=[];let head={x:1.2,y:.8,z:.2},obstacle=null,dev=false,strike=null,cancelThrow=null;
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>true,isDevMode:()=>dev,hookEquipmentActive:()=>true,creatureSize:c=>c.size,startHookLunge:(d,t)=>{lunges.push([d,t]);player.lunging=true;return true;},findHookTarget:(_reach,eligible)=>eligible(captive)?captive:null,captureHookTarget:()=>true,releaseHookTarget:(...args)=>released.push(args),getHookHead:()=>head,safeHookGround:()=>true,presentHookTarget:()=>true,getGroundY:()=>0,
+  startHookThrowAction:(_key,onStrike,onCancel)=>{strike=onStrike;cancelThrow=onCancel;return {cancel:onCancel};},
+  beginHookFlight:s=>{flights.push(s);return true;},presentHookFlight:()=>true,sweepHookFlight:()=>obstacle,finishHookFlight:(...args)=>landings.push(args)});
 assert.equal(B.weakHookTarget(captive),true);
 for(const banditRank of ['lieutenant','captain'])assert.equal(B.weakHookTarget({...captive,banditRank}),false);
 assert.equal(B.weakHookTarget({...captive,isMineGhoul:true}),true);
@@ -79,7 +81,26 @@ assert.equal(B.selected(),null,'legacy Hook slot cannot activate while disabled'
 assert.equal(B.assign('hook'),false);
 assert.equal(B.activateSelected(),false);
 assert.equal(lunges.length,0);assert.equal(B.hasHook(),false);
-console.log('Hook is disabled; legacy selection and unlock cannot activate it');
+dev=true;assert.equal(B.assign('hook'),true,'developer-only preview while unlock source is undecided');
+assert.equal(B.activateSelected(),true);assert.equal(lunges.length,1);player.lunging=false;B.tick(.24,area);
+assert.equal(B.hookOwnsAttacks(),true);assert.equal(B.hookOwnsMovement(captive),true);
+assert.equal(B.activateSelected(),false,'Q cannot drop captive');
+assert.equal(B.startHookThrow(),true);assert.equal(B.startHookThrow(),false);
+assert.equal(lunges.length,1,'throw adds no lunge');assert.equal(flights.length,0);
+cancelThrow();assert.equal(B.startHookThrow(),true,'cancelled windup can be retried');
+strike({distance:256,aim:{x:1,y:0,z:0},radius:.2,afflictionMultiplier:1.5});assert.equal(flights.length,0,'strike waits for actual visual head transform');
+head={x:1.5,y:.9,z:.2};B.hookVisualTick();assert.equal(flights.length,1);assert.equal(flights[0].start.x,1.5);
+assert.equal(B.hookOwnsAttacks(),false);assert.equal(B.hookOwnsMovement(captive),true);assert.equal(B.activateSelected(),false,'one in-flight victim');
+B.tick(.1,area);assert.ok(flights[0].traveled>0);assert.equal(landings.length,0);
+const other={id:'other',health:100};obstacle={t:.5,actor:other,descriptor:{kind:'body'}};
+B.tick(.1,area);assert.equal(landings.length,1);assert.equal(landings[0][1],'collision');assert.equal(landings[0][2].actor,other);
+assert.ok(landings[0][0].distance-landings[0][0].traveled>0);
+assert.equal(B.hookOwnsMovement(captive),false);assert.equal(B.hasHook(),false);B.tick(1,area);assert.equal(landings.length,1,'collision resolves once');
+obstacle=null;assert.equal(B.activateSelected(),true);player.lunging=false;B.tick(.24,area);assert.equal(B.startHookThrow(),true);
+strike({distance:128,aim:{x:1,y:0,z:0},radius:.2});B.hookVisualTick();B.tick(1,area);
+assert.equal(landings.length,2);assert.equal(landings[1][1],'landed');assert.ok(Math.abs(landings[1][0].traveled-128)<1e-6);
+assert.equal(B.hasHook(),false);
+console.log('Hook developer-only capture, exclusive throw, strike-head release, deficit collision and unobstructed flight tests passed');
 
 const quickThrows=[];let accepted=false,visualRefresh=0,throwReady=true;
 B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>throwReady,launchQuickThrow:k=>{quickThrows.push(k);assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowGesture().t,1);return accepted;},refreshQuickThrowVisual:()=>{visualRefresh++;}});

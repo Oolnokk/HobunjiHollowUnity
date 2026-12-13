@@ -567,6 +567,7 @@
         continue;
       }
       if (state.bank !== 'breakThrow' && state.bank !== 'tumble') continue;
+      if(state.entity._hookFlight)continue; // Hook flight advances this exact pose on simulation time, not the render rescue clock.
       if (!state.entity.prone) { stopCreature(state.entity); continue; }
       if (!isCurrentCreaturePoseRig(state.entity, state)
           || (state.poseSession && !state.poseSession.owns())) {

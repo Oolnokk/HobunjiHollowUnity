@@ -8037,13 +8037,13 @@
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
         for (const c of currentHostilesFrame) {
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
+          if(window.BattleTactics?.hookOwnsMovement?.(c)) {
+            tickCreatureResources(c,dt,false); // Captured and airborne actors keep real afflictions but never run ground AI or mesh updates.
+            continue;
+          }
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
-            continue;
-          }
-          if(window.BattleTactics?.hookOwnsMovement?.(c)) {
-            tickCreatureResources(c,dt,false); // Keep real afflictions and death progression; no AI or locomotion overwrites the captive pose.
             continue;
           }
           if(window.BattleTactics?.hasTrap?.() && window.BattleTactics.trapOwnsMovement(c,currentArea)) {
@@ -33928,7 +33928,7 @@
         if(!C?.beginStagedAction||!base)return null;
         const combo=C.loadout?.getSlot?.('tap1')||'swingCombo';
         const effects=window.CombatProgression?.getEffects?.(key,combo)||{stats:{},afflictions:{}};
-        const pose=window.RangedWeaponArchetypes?.animations?.thrown?.()||C.comboStepPose?.('swingCombo',C.comboData?.swingCombo?.[0]);
+        const pose=window.HobunjiRangedWeaponArchetypes?.animations?.thrown?.()||C.comboStepPose?.('swingCombo',C.comboData?.swingCombo?.[0]);
         if(!pose)return null;
         const ctx=window.CombatAttackEvents?.prepare?.({attacker:player,weaponKey:key,abilityId:combo,
           damage:base.damage*(1+(effects.stats.damageMul||0)),knockbackPxS:base.knockbackPxS*(1+(effects.stats.knockbackMul||0)),
@@ -33946,12 +33946,14 @@
       function beginHookFlight(s){
         const c=s.target;
         window.ImpactRagdollPlayback?.clearCreatureHookPose?.(c);
-        c._hookCaptured=false;
+        c._hookCaptured=false;c._hookFlight=true; // The simulation-driven throw, not the stalled-pose rescue, owns tumble time.
         c.prone=true;c._temporaryKnockdownProne=Number(c.footing)>0; // Real flat prone rig, not a flattened standing portrait.
         c.vx=c.vy=c.knockbackT=c.proneThrowT=0;
         s.stats.radius=Math.max(.16,Math.min(.42,(c.halfHeight||.45)*.7)); // Wide swept body radius, based on the victim.
         if(c._hookPresentation?.group)c._hookPresentation.group.quaternion.copy(c._hookPresentation.quaternion);
-        return window.ImpactRagdollPlayback?.triggerTumble?.(c,'right',s.duration)===true;
+        const ok=window.ImpactRagdollPlayback?.triggerTumble?.(c,'right',s.duration)===true;
+        if(!ok){c.prone=false;c._temporaryKnockdownProne=false;}
+        return ok;
       }
       function presentHookFlight(s,dt){
         const c=s.target,group=c.avatarRef?.group;
@@ -33988,6 +33990,8 @@
       }
       function finishHookFlight(s,reason,hit){
         const c=s.target;
+        c._hookFlight=false;
+        if(c.health>0&&c.prone&&reason!=='despawn'&&reason!=='target-death')window.ImpactRagdollPlayback?.updateCreature?.(c,s.duration); // Early collision settles immediately into the flat tail of the existing tumble.
         releaseHookTarget(c,s.lastSafe,reason); // Restore the original equipment/shadow ownership even on despawn or death.
         if(reason==='despawn'||reason==='target-death'||reason==='interrupted'||!(c.health>0)||c.areaId!==currentArea)return;
         const deficit=Math.max(0,(s.distance-s.traveled)/TILE),api=window.KnockbackCollisionImpact;
@@ -33999,7 +34003,7 @@
         }
         // A clear full-distance throw has no horizontal deficit; use only the real height loss at landing.
         if(c.health>0&&!hit&&reason==='landed'){
-          const drop=Math.max(0,s.start.y-activeSurfaceYAtWorld(c.x/TILE,c.y/TILE)-s.stats.radius);
+          const drop=Math.max(0,s.peakY-activeSurfaceYAtWorld(c.x/TILE,c.y/TILE)-s.stats.radius);
           if(drop>0)api?.resolveStrength?.(c,{kind:'stone',label:'Thrown landing'},drop/Math.max(.001,PLATEAU_UNIT),TILE,knockbackImpactHooks(c,{kind:'stone',label:'Thrown landing'},s.dirX,s.dirY),{mode:'hook-landing',popupCredit:true,afflictionMultiplier:s.stats.afflictionMultiplier,afflictionBonuses:s.stats.afflictionBonuses});
         }
       }
@@ -34014,7 +34018,7 @@
         refreshQuickThrowVisual:()=>window.HobunjiDualWieldWeaponVisuals?.syncNow?.(), // Update immediately at release/recovery; normal pre-render sync retains ownership.
         hookEquipmentActive:()=>heldMode==='tool'&&activeTool==='weapon'&&toolHolder.visible,
         findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,
-        isDevMode:()=>window.Combat?.deps?.isDevMode?.()===true,
+        isDevMode:()=>s_devMode===true,
         cancelHookAttackInputs:()=>window.Combat?.input?.abortAllPresses?.(),
         startHookThrowAction,beginHookFlight,presentHookFlight,sweepHookFlight,finishHookFlight,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
