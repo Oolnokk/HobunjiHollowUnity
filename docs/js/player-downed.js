@@ -163,6 +163,11 @@
     return allowLegacy ? 'player' : null;
   }
 
+  // Territorial wildlife deliberately keeps def.hostile false even in combat.
+  function isCombatEnemy(target) {
+    return !!target && (target.def?.hostile !== false || target._territorialBehavior?.phase === 'fight' || target._territorialBehavior?.hasFought === true);
+  }
+
   // AI keeps its recent-hit semantics, but progression only records an
   // actual positive contribution from the resource or impact transaction.
   function noteTeamHit(target, opts, contributed = true) {
@@ -170,7 +175,7 @@
     if (!source) return;
     target._teamHitAt = now(); // Existing AI readers retain their original clock and recency semantics.
     if (contributed) teamParticipants.add(target);
-    if (state && opts?.ranged && source === 'player' && target.health > 0 && target.def?.hostile !== false) state.focus = target;
+    if (state && opts?.ranged && source === 'player' && target.health > 0 && isCombatEnemy(target)) state.focus = target;
   }
 
   function recordDamageContribution(target, opts, amount) {
@@ -197,8 +202,8 @@
   function noteKill(creature) {
     if (!creature || creature.isCompanion) return;
     const participated = isTeamKill(creature); // The same predicate is used for progression rewards.
-    const hostile = creature.def?.hostile !== false;
-    lastKillDecision = { target: creature.id || creature.def?.key || null, participated, hostile, downed: !!state, affliction: creature._deathByAffliction === true };
+    const hostile = isCombatEnemy(creature);
+    lastKillDecision = { target: creature.id || creature.def?.key || null, participated, hostile, downed: !!state, territorialPhase: creature._territorialBehavior?.phase || null, affliction: creature._deathByAffliction === true };
     if (!state || !hostile || !participated) return;
     secondWind('kill');
   }
