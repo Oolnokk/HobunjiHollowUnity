@@ -181,10 +181,12 @@
     return Math.hypot((col + 0.5) * T - actorX, (row + 0.5) * T - actorY) <= slackTiles * T;
   }
 
-  function findAimedDownedCompanion(col, row) {
+  function findAimedDownedCompanion(col, row, holdTargetId = null) {
     const T = deps.TILE, player = deps.player;
     let best = null, bestDist = Infinity;
     for (const actor of liveDownedActors()) {
+      // During a hold, another closer companion cannot replace the captured target.
+      if (holdTargetId !== null && `companion-revive:${actor.stableId}` !== holdTargetId) continue;
       const dist = Math.hypot(actor.x - player.x, actor.y - player.y);
       if (dist > CONFIG.reviveReachTiles * T || dist >= bestDist) continue;
       if (dist > T * 1.3 && !reticleNear(actor.x, actor.y, col, row, CONFIG.aimSlackTiles)) continue;
@@ -222,9 +224,9 @@
 
   // Shaped like the world object corpse-hold-loot.js drives: it calls
   // onAction('obj_loot_corpse') once holdSeconds have elapsed.
-  function getHoldTarget(col, row) {
+  function getHoldTarget(col, row, holdTargetId = null) {
     if (!deps || !downed.size || !reviverCanAct()) return null;
-    const actor = findAimedDownedCompanion(col, row);
+    const actor = findAimedDownedCompanion(col, row, holdTargetId);
     if (actor) {
       const stableId = actor.stableId;
       return {
@@ -233,6 +235,7 @@
         onAction: () => ({ ok: revive(stableId, { reason: 'hold-revive' }), message: '' }),
       };
     }
+    if (holdTargetId !== null) return null; // A captured pet rescue must never turn into a totem recall.
     const totem = findAimedRootTotem(col, row);
     if (!totem) return null;
     const stableId = [...downed.keys()][0];
