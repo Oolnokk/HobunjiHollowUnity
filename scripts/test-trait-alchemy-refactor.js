@@ -179,6 +179,9 @@ require(path.join(root, 'docs/js/alchemy-flasks.js'));
 const flaskKey = A.ensureRecipeItemDef('venomFlask', 0);
 inventory[flaskKey] = 3;
 let heldKey = flaskKey;
+const rangedFlaskGear = {}; // Character-scoped loadout under test.
+let rangedFlaskAllowed = true, rangedFlaskSaves = 0;
+let priorFlaskKey = null, flaskDraws = 0, flaskStrikes = 0; // Observe real temporary-equipment and animation adapters.
 const victim = { health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100 };
 R.initEntity(victim);
 let terrainSlope = 0; // Enables raised-ground preview checks without changing the flat-ground gameplay fixtures.
@@ -191,6 +194,11 @@ window.AlchemyFlasks.init({
   THREE: window.THREE, TILE:64, inventory, getPlayer:() => player, getCurrentArea:() => 'farm', getActiveScene:() => scene,
   getAimAngle:() => 0, getGroundY:() => 0, getGroundYAtWorld:(x) => x * terrainSlope, getSelectedItemKey:() => heldKey,
   isShoulderView:() => shoulderView,
+  getGearInventory:()=>rangedFlaskGear, saveGearInventory:()=>{rangedFlaskSaves++;}, canThrowRangedFlask:()=>rangedFlaskAllowed,
+  equipQuickFlask:key=>{priorFlaskKey=heldKey;heldKey=key;return 'ranged';},
+  restoreQuickFlask:slot=>{assert.equal(slot,'ranged');heldKey=priorFlaskKey;return true;},
+  canContinueQuickFlask:()=>rangedFlaskAllowed,
+  startThrowWindup:()=>{flaskDraws++;return true;},confirmThrowAnimation:()=>{flaskStrikes++;},
   makeFlaskProjectile:() => { projectileCreationCounts.push(inventory[flaskKey]); return new Mesh(new Geometry(), new Material({ map: 'authored-flask-sprite' })); },
   disposeFlaskProjectile:() => { disposedFlasks++; },
   getPlayerInteractionRay:() => ({ origin:{x:0,y:5,z:-2}, direction:{x:0,y:-0.2,z:1} }),
@@ -376,7 +384,8 @@ assert.match(game, /\['shoot', 'ammo_select', 'potion_select'\]/, 'ranged weapon
 assert.match(game, /\['cut', 'slash', 'potion_select'\]/, 'melee weapons must expose Tool Action 3 Potions');
 assert.match(actionArcUi, /id:'medicine'[\s\S]*id:'utility'/, 'potion root must expose Medicine left and Utility right');
 assert.match(actionArcUi, /id:'healing'[\s\S]*id:'medicine'[\s\S]*id:'cures'/, 'Medicine must unfold into Healing and Cures');
-assert.match(actionArcUi, /id:'buffs'[\s\S]*id:'utility'[\s\S]*id:'flasks'/, 'Utility must unfold into Buffs and Flasks');
+assert.match(actionArcUi, /id:'buffs'[\s\S]*id:'utility'/, 'Utility retains Buffs');
+assert.doesNotMatch(actionArcUi, /id:'flasks'/, 'Flasks are no longer a quick-potion branch');
 assert.match(actionArcUi, /recallLastTool\(\)/, 'all Tool Select adapters must share last-tool recall');
 assert.match(actionArcUi, /entryMenuOpen\(\)[\s\S]*toolMenuOpen\(\)/, 'shared arches must expose common keyboard/controller navigation state');
 assert.match(actionArcUi, /_arcBd\.addEventListener\('pointermove'[\s\S]*_arcMove/, 'shared entry arches must support mouse/touch drag navigation');
@@ -423,3 +432,53 @@ wellRested = false;
 assert.equal(A.getWorkSpeedMultiplier(),1.75,'rest expiry restores original magnitude');
 A.restoreActiveEffects([{recipeId:'thickbloodPotion',remainingS:90,magnitude:2,potencyTier:2}]);
 assert.equal(A.getIncomingDamageAfflictionMultiplier(),.15,'existing Thickblood cap remains authoritative');
+
+// Ranged quick-throw draws a real bottle temporarily and restores the weapon at release.
+const F=window.AlchemyFlasks;
+const stronger= A.ensureRecipeItemDef('venomFlask',2);
+inventory[flaskKey]=2; inventory[stronger]=1;
+assert.equal(F.rangedFlaskEntries().length,4);
+assert.equal(F.assignRangedFlask(4,'venomFlask'),false);
+assert.equal(F.assignRangedFlask(0,'potionOfStrength'),false);
+assert.equal(F.assignRangedFlask(0,'venomFlask'),true);
+assert.equal(F.assignRangedFlask(2,'venomFlask'),true);
+assert.equal(F.rangedLoadout().slots[0],null,'moving recipe clears old slot');
+assert.equal(F.selectRangedFlask(2),true);
+assert.equal(F.rangedLoadout().selected,2);
+assert.ok(rangedFlaskSaves>=3);
+const oldHeldKey=heldKey;
+rangedFlaskAllowed=false;
+assert.equal(F.throwSelectedRangedFlask(),false);
+assert.equal(inventory[stronger],1);
+rangedFlaskAllowed=true;
+const drawsBefore=flaskDraws,strikesBefore=flaskStrikes;
+assert.equal(F.throwSelectedRangedFlask(),true);
+assert.equal(F.throwSelectedRangedFlask(),false,'a second tap cannot queue another bottle');
+assert.equal(flaskDraws,drawsBefore+1);assert.equal(flaskStrikes,strikesBefore+1);
+assert.equal(inventory[stronger],1,'windup does not debit inventory');
+assert.equal(heldKey,stronger,'the strongest actual bottle is drawn');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'windup');
+F.update(.27);
+assert.equal(inventory[stronger],1,'pre-strike still does not debit');
+F.update(.02);
+assert.equal(inventory[stronger]||0,0,'strongest stack consumed first');
+assert.equal(inventory[flaskKey],2);
+assert.equal(F.rangedFlaskDebug().lastThrow.itemKey,stronger);
+assert.equal(heldKey,oldHeldKey,'release restores the previous held item');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'released');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,true);
+F.update(1.2);
+assert.equal(F.throwSelectedRangedFlask(),true);
+assert.equal(inventory[flaskKey],2);
+rangedFlaskAllowed=false;F.update(.3);
+assert.equal(inventory[flaskKey],2,'interruption before strike never consumes a flask');
+assert.equal(heldKey,oldHeldKey,'cancellation restores the original slot');
+assert.equal(F.rangedFlaskDebug().lastThrow.phase,'cancelled');
+rangedFlaskAllowed=true;
+assert.equal(F.throwSelectedRangedFlask(),true);
+F.update(1.2);
+assert.equal(inventory[flaskKey],1,'next throw uses weaker owned potency');
+assert.equal(F.throwSelectedRangedFlask(),true);
+F.update(1.2);
+assert.equal(F.throwSelectedRangedFlask(),false,'depleted loadout slot cannot throw');
+assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase loadout');

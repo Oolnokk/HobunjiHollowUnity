@@ -881,6 +881,7 @@
     const mastery = window.Combat.deps?.toolMasteryLevel?.(toolKey) ?? 0;
     const motes = window.Combat.deps?.getMotesOfProwess?.() ?? 0;
     const rows = [['Weapon', weaponLabel], ['Mastery', `${mastery}/5`], ['Motes of Prowess', `${motes}◆`]];
+    if(mode==='foot')window.BattleTactics?.renderControls?.(pane); // Character-scoped tactic slot alongside melee techniques.
     const proficiency = window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(toolKey); // Read the canonical character-wide weapon family track.
     if (proficiency) {
       const familyProgressText = proficiency.nextThreshold == null ? 'MAX' : `${proficiency.xp}/${proficiency.nextThreshold} XP`; // Shows a clean cap label rather than '300/MAX XP' after rank 5.

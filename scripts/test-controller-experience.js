@@ -176,10 +176,10 @@ assert.doesNotMatch(musicSource, /controllerButton\(\w+,\s*\d+/, 'music button a
 // same ControllerInput decoder, so triggers and right-stick codes still resolve.
 assert.match(socialSource, /frame\.isDown\(openCode\)/, 'social actions accept any supported configured controller binding, not just ButtonN');
 
-assert.match(bindingsSource, /AUTOMATIC_SELECTION_ACTION_IDS = new Set\(\['toolSelect', 'itemSelect', 'utilityMenu', 'socialWheel'\]\)/, 'tool, item, utility, and social selectors are one automatic controller-selection class');
-assert.match(bindingsSource, /id: 'itemSelect',[\s\S]{0,120}label: 'Item Select'/, 'Item Select is guaranteed to exist as a first-class controller action');
+assert.match(bindingsSource, /AUTOMATIC_SELECTION_ACTION_IDS = new Set\(\['toolSelect', 'utilityMenu', 'socialWheel'\]\)/, 'tool, item, utility, and social selectors are one automatic controller-selection class');
+assert.doesNotMatch(bindingsSource, /id: 'itemSelect',[\s\S]{0,120}label: 'Item Select'/, 'retired Item Select no longer appears in settings');
 assert.match(bindingsSource, /id: 'toggleMount',[\s\S]{0,120}label: 'Call\/Dismiss Mount'/, 'Call/Dismiss Mount is guaranteed to remain a controller-configurable action');
-assert.match(bindingsSource, /filter\(shift => shift\?\.id !== 'controller-left-bumper'\)/, 'the obsolete held-LB controller selector shift is migrated out of loaded and exported bindings');
+assert.match(bindingsSource, /shift\?\.id !== 'controller-left-bumper'/, 'the obsolete held-LB shift is migrated out');
 assert.match(bindingsSource, /function resetDeviceToDefaults\(device\)/, 'binding core exposes one device-isolated defaults reset function');
 assert.match(bindingsSource, /otherModeShifts[\s\S]{0,260}\(shift\.device \|\| 'desktop'\) !== device/, 'device reset preserves the opposite device mode shifts');
 assert.match(bindingsSource, /String\(button\)\.startsWith\('RightStick'\)[\s\S]{0,180}reserved for navigating this wheel or arch/, 'selector opener actions cannot consume the stick directions they automatically own');
@@ -246,7 +246,7 @@ function testArchHand(action, code, expected) {
   assert.equal(commits, 1);
   assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, null);
 }
-for (const action of ['toolSelect','itemSelect','utilityMenu']) {
+for (const action of ['toolSelect','utilityMenu']) {
   for (const code of ['Button0','Button1','Button2','Button3','Button9','Button11','RightStickLeft','RightStickRight','RightStickUp','RightStickDown']) testArchHand(action, code, 'left');
   for (const code of ['Button4','Button5','Button6','Button7','Button8','Button10','Button12','Button13','Button14','Button15','LeftTrigger','RightTrigger']) testArchHand(action, code, 'right');
 }

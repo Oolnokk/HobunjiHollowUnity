@@ -181,7 +181,7 @@
   // clothing piece — the same clothing-piece/dye generators the General
   // Store's daily stock rolls from (see game.js's generateDailyClothingStock),
   // just freely randomized instead of seeded by day.
-  function _rollTreasureLootBundle(tier = 1) {
+  function _rollTreasureLootBundle(tier = 1, includeBattleTactic = true, source = 'buried-treasure') {
     const bundle = { metalKeys: [], dyeItemKeys: [], gold: 0, potionKey: null, recipeItemKey: null, combatManualKey: null, clothing: null }; // Full chest contents persisted as the weekly placement's loot object.
     if (_rollTreasureChance('metalBars', 1)) bundle.metalKeys = _rollTreasureMetalKeys();
     if (_rollTreasureChance('mysteryDye', 1)) bundle.dyeItemKeys = _rollTreasureDyeItemKeys();
@@ -219,6 +219,11 @@
     _addHigherTierTreasure(bundle, treasureTier(tier));
     const progress = window.EnemyTierProgression?.townProgress?.() ?? 0; // Modest within-tier gold progression, in addition to the existing shift toward rarer tiers.
     bundle.gold = Math.round(bundle.gold * (1 + 0.5 * progress));
+    // Only actual buried treasure and Gullet Fish use this extra unique scroll roll. Corpse tables opt out.
+    const quickThrowKey=window.BattleTactics?.UNLOCK_ITEMS?.quickThrow?.key;
+    if(includeBattleTactic&&quickThrowKey&&deps.ITEM_DEFS?.[quickThrowKey]&&_rollTreasureChance('battleTacticQuickThrow',.08))bundle.battleTacticKey=quickThrowKey;
+    const hookKey=window.BattleTactics?.UNLOCK_ITEMS?.hook?.key; // Independent Gullet-only roll; never replaces a Quick-throw reward.
+    if(includeBattleTactic&&source==='gulletFish'&&hookKey&&deps.ITEM_DEFS?.[hookKey]&&_rollTreasureChance('battleTacticHook',.08))bundle.hookTacticKey=hookKey;
     return bundle;
   }
 
@@ -707,9 +712,9 @@
   // Ordinary chest openings retain their richer bundle format. Mixed corpse
   // tables need inventory stacks, so adapt that exact generator output here
   // rather than independently approximating its metal/dye/manual chances.
-  function rollTreasureBundle(tier = 1) {
+  function rollTreasureBundle(tier = 1, source = 'buried-treasure') {
     if (!deps?.getLootPools || typeof deps.rnd !== 'function') return null;
-    return _rollTreasureLootBundle(tier);
+    return _rollTreasureLootBundle(tier,true,source);
   }
 
   // Chest and Gullet rewards share the full grant path, including unique gear,
@@ -739,6 +744,8 @@
     addStack(loot.potionKey, 'Potion', '🧪', true);
     addStack(loot.recipeItemKey, 'Alchemy Recipe', '📜');
     addStack(loot.combatManualKey, 'Combat Manual', '📕');
+    addStack(loot.battleTacticKey, 'Technique: Quick-throw', '📜');
+    if(source==='gulletFish'&&loot.hookTacticKey===window.BattleTactics?.UNLOCK_ITEMS?.hook?.key)addStack(loot.hookTacticKey, 'Technique: Hook', '📜');
     if (loot.clothing) {
       const pack = deps.getPackClothing?.(); // Do not claim clothing that the current inventory cannot store.
       if (Array.isArray(pack)) {
@@ -761,7 +768,7 @@
 
   function rollTreasureLootAsItems(context = {}) {
     if (!deps?.getLootPools || typeof deps.rnd !== 'function') return null; // A partially initialized dungeon-test / pre-bootstrap wilderness adapter falls back to LootRolling's original flat entries.
-    const bundle = _rollTreasureLootBundle();
+    const bundle = _rollTreasureLootBundle(1,false);
     const gained = {}; // Individual quantity stacks consumed by LootRolling and corpse containers.
     const add = (key, amount = 1) => {
       if (typeof key !== 'string' || !key || !(Number(amount) > 0)) return;

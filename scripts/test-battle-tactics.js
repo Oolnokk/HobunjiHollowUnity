@@ -1,0 +1,208 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const gear={},player={x:0,y:0,angle:0,health:100},fall=[],impacts=[];
+let area='farm',key='pole',ready=true,stopped=0;
+const defs={pole:{shapeKey:'fishingspear'},axe:{shapeKey:'hatchet'},ordinary:{shapeKey:'workhammer'},torch:{shapeKey:'hachutuTorchStaff'},dagger:{shapeKey:'dagger',slots:['weapon','ranged']}};
+const learned=new Set();
+const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},HobunjiHandToolGrips:{isDualWieldWeapon:k=>k==='dagger'},PlayerJump:{
+  startVault(height,session){player._freeJump={phase:'air',vault:session,feetY:0,vy:1};session.launchY=0;session.peakY=0;return true;},
+  reset(){player._freeJump=null;},
+}, ModularWeapons:{
+  decode:k=>k==='mixed'?{shaft:'pole',head:'hook'}:k==='reverse'?{shaft:'axe',head:'pole'}:null,
+  getConfig:()=>({shafts:{pole:{sourceShape:'bshuakauitl'},axe:{sourceShape:'hatchet'}},heads:{hook:{sourceShape:'grappleFlail'},pole:{sourceShape:'fishingspear'}}})
+}};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window});
+const B=window.BattleTactics;
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,getVaultHeight:()=>2,getGroundY:()=>0,canPlaceTrap:()=>true,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
+assert.equal(B.eligibility('vault','pole'),true);
+assert.equal(B.eligibility('vault','torch'),true);
+assert.equal(B.eligibility('vault','mixed'),true);
+assert.equal(B.eligibility('vault','reverse'),false);
+assert.equal(B.eligibility('hook','mixed'),true);
+assert.equal(B.eligibility('hook','reverse'),false);
+assert.equal(B.eligibility('hook','axe'),true);
+assert.equal(B.assign('quickThrow'),false,'tactics begin locked');
+learned.add('quickThrow');learned.add('vault');learned.add('beastTrap');
+assert.equal(B.assign('quickThrow'),true);
+assert.equal(B.eligibility('quickThrow','dagger'),true);
+assert.equal(B.eligibility('quickThrow','pole'),false);
+assert.equal(B.assign('hook'),false,'Hook starts locked');
+assert.equal(B.assign('vault'),true);
+key='ordinary';assert.equal(B.activateSelected(),false);
+key='pole';assert.equal(B.activateSelected(),true);
+assert.equal(B.activateSelected(),false,'vault cannot restart in the same flight');
+const flight=player._freeJump;
+flight.vy=-.1;
+assert.equal(B.vaultGravity(player,flight,.1),.08);
+B.noteVaultHeight(player,2);
+const stage={};B.attackStarted(player,stage,-.5);
+assert.equal(B.vaultGravity(player,flight,.1),1);
+const victim={health:100,areaId:area,id:'enemy',x:0,y:0};
+B.noteHit(player,victim,{attacker:player});
+B.noteHit(player,{health:100,areaId:area},{});
+B.attackFinished(player,stage);
+assert.equal(fall.length,1);assert.equal(fall[0].actor,victim);assert.equal(fall[0].drop,2);
+assert.equal(B.vaultLanding(player,0),true);
+player._freeJump=null;B.tick(.01,area);
+assert.equal(fall.length,1,'successful dive does not also punish player');
+assert.equal(B.activateSelected(),true);
+B.noteVaultHeight(player,2);
+const motion=B.takeVaultForLunge(player,-.7);assert.equal(motion.downward,true,'native lunge precedes stage registration');
+const miss={};B.attackStarted(player,miss,0);
+B.vaultLanding(player,0);assert.equal(fall.length,1,'landing awaits committed strike');
+B.attackFinished(player,miss);assert.equal(fall.length,1,'self impact is deferred until landing has completed');
+B.tick(.01,area);assert.equal(fall.length,2);assert.equal(fall[1].actor,player);
+assert.equal(B.assign('beastTrap'),true);key='ordinary';
+assert.equal(B.activateSelected(),true);assert.equal(B.activateSelected(),false,'only one deployed trap');
+const trapped={x:41.6,y:0,health:100,areaId:area,id:'trapped'};
+assert.equal(B.trapOwnsMovement({...trapped,isCompanion:true},area),false);
+assert.equal(B.trapOwnsMovement(trapped,area),true);
+assert.equal(stopped,1);assert.equal(B.trapOwnsMovement(trapped,area),true);assert.equal(stopped,1);
+assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),true);
+assert.equal(impacts.length,1);assert.equal(impacts[0][1].bladedHazard,true);assert.equal(impacts[0][2],1);
+B.tick(5.1,area);assert.equal(B.trapOwnsMovement(trapped,area),false);
+assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),false);
+console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
+
+const captive={id:'captive',x:64,y:0,areaId:area,health:100,isBandit:true,enemyClass:'bandit',banditRank:'grunt'};
+const released=[],lunges=[],flights=[],landings=[];let head={x:1.2,y:.8,z:.2},obstacle=null,dev=false,strike=null,cancelThrow=null;
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>true,isDevMode:()=>dev,hookEquipmentActive:()=>true,creatureSize:c=>c.size,startHookLunge:(d,t)=>{lunges.push([d,t]);player.lunging=true;return true;},findHookTarget:(_reach,eligible)=>eligible(captive)?captive:null,captureHookTarget:()=>true,releaseHookTarget:(...args)=>released.push(args),getHookHead:()=>head,safeHookGround:()=>true,presentHookTarget:()=>true,getGroundY:()=>0,
+  startHookThrowAction:(_key,onStrike,onCancel)=>{strike=onStrike;cancelThrow=onCancel;return {cancel:onCancel};},
+  beginHookFlight:s=>{flights.push(s);return true;},presentHookFlight:()=>true,sweepHookFlight:()=>obstacle,finishHookFlight:(...args)=>landings.push(args)});
+assert.equal(B.weakHookTarget(captive),true);
+for(const banditRank of ['lieutenant','captain'])assert.equal(B.weakHookTarget({...captive,banditRank}),false);
+assert.equal(B.weakHookTarget({...captive,isMineGhoul:true}),true);
+for(const exclusion of [{isGhoulShadowknight:true},{mineWyrmWitchType:'witch'},{isHarlyaoLich:true},{isDenMother:true},{veteran:true}])assert.equal(B.weakHookTarget({...captive,...exclusion}),false);
+for(const size of ['small','medium','large'])assert.equal(B.weakHookTarget({health:100,creatureKey:'wolf',size}),size!=='large');
+key='axe';gear.battleTactic='hook';
+assert.equal(B.selected(),null,'legacy Hook slot cannot activate before learning');
+assert.equal(B.assign('hook'),false);
+assert.equal(B.activateSelected(),false);
+assert.equal(lunges.length,0);assert.equal(B.hasHook(),false);
+dev=true;assert.equal(B.assign('hook'),false,'developer mode does not bypass the permanent unlock');
+dev=false;learned.add('hook');assert.equal(B.assign('hook'),true,'learned Hook can be equipped normally');
+assert.equal(B.activateSelected(),true);assert.equal(lunges.length,1);player.lunging=false;B.tick(.24,area);
+assert.equal(B.hookOwnsAttacks(),true);assert.equal(B.hookOwnsMovement(captive),true);
+assert.equal(B.activateSelected(),false,'Q cannot drop captive');
+assert.equal(B.startHookThrow(),true);assert.equal(B.startHookThrow(),false);
+assert.equal(lunges.length,1,'throw adds no lunge');assert.equal(flights.length,0);
+cancelThrow();assert.equal(B.startHookThrow(),true,'cancelled windup can be retried');
+strike({distance:256,aim:{x:1,y:0,z:0},radius:.2,afflictionMultiplier:1.5});assert.equal(flights.length,0,'strike waits for actual visual head transform');
+head={x:1.5,y:.9,z:.2};B.hookVisualTick();assert.equal(flights.length,1);assert.equal(flights[0].start.x,1.5);
+assert.equal(B.hookOwnsAttacks(),false);assert.equal(B.hookOwnsMovement(captive),true);assert.equal(B.activateSelected(),false,'one in-flight victim');
+B.tick(.1,area);assert.ok(flights[0].traveled>0);assert.equal(landings.length,0);
+const other={id:'other',health:100};obstacle={t:.5,actor:other,descriptor:{kind:'body'}};
+B.tick(.1,area);assert.equal(landings.length,1);assert.equal(landings[0][1],'collision');assert.equal(landings[0][2].actor,other);
+assert.ok(landings[0][0].distance-landings[0][0].traveled>0);
+assert.equal(B.hookOwnsMovement(captive),false);assert.equal(B.hasHook(),false);B.tick(1,area);assert.equal(landings.length,1,'collision resolves once');
+obstacle=null;assert.equal(B.activateSelected(),true);player.lunging=false;B.tick(.24,area);assert.equal(B.startHookThrow(),true);
+strike({distance:128,aim:{x:1,y:0,z:0},radius:.2});B.hookVisualTick();B.tick(1,area);
+assert.equal(landings.length,2);assert.equal(landings[1][1],'landed');assert.ok(Math.abs(landings[1][0].traveled-128)<1e-6);
+assert.equal(B.hasHook(),false);
+console.log('Hook learned capture, exclusive throw, strike-head release, deficit collision and unobstructed flight tests passed');
+
+const quickThrows=[];let accepted=false,visualRefresh=0,throwReady=true;
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>throwReady,launchQuickThrow:k=>{quickThrows.push(k);assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowGesture().t,1);return accepted;},refreshQuickThrowVisual:()=>{visualRefresh++;}});
+key='dagger';assert.equal(B.assign('quickThrow'),true);
+assert.equal(B.activateSelected(),true);assert.equal(B.activateSelected(),false,'no duplicate windups');
+assert.equal(B.meleeDamageMultiplier(player),1);assert.equal(B.quickThrowOffhandMissing(),false);
+B.tick(.11,area);assert.equal(B.quickThrowGesture().from,'neutral');assert.equal(B.quickThrowGesture().t,.5);assert.equal(quickThrows.length,0);
+B.tick(.21,area);assert.equal(quickThrows.length,1);assert.equal(B.meleeDamageMultiplier(player),1,'failed launch does not penalize melee');
+assert.equal(B.quickThrowOffhandMissing(),false);
+accepted=true;assert.equal(B.activateSelected(),true);B.tick(.22,area);
+assert.equal(B.quickThrowGesture().from,'windup');assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowOffhandMissing(),false);
+B.tick(.10,area);
+assert.equal(B.quickThrowOffhandMissing(),true);assert.equal(B.meleeDamageMultiplier(player),.5);
+assert.equal(B.quickThrowGesture().from,'strike');
+assert.equal(B.meleeDamageMultiplier({}),1);assert.equal(B.activateSelected(),false,'cannot throw a missing offhand');
+B.tick(.2,area);assert.equal(B.quickThrowGesture(),null,'no pose work during ordinary recovery');
+key='ordinary';assert.equal(B.quickThrowOffhandMissing(),false);
+assert.equal(B.meleeDamageMultiplier(player),.5,'equipment switch cannot clear the penalty');
+area='town';B.tick(9.7,area);assert.equal(B.meleeDamageMultiplier(player),.5);
+key='dagger';B.tick(.1,area);assert.equal(B.meleeDamageMultiplier(player),1);
+assert.equal(B.quickThrowOffhandMissing(),false);assert.equal(visualRefresh,3);
+assert.equal(B.activateSelected(),true);throwReady=false;B.tick(.11,area);throwReady=true;
+assert.equal(quickThrows.length,2,'interrupted windup cannot launch');
+assert.equal(B.meleeDamageMultiplier(player),1);
+assert.equal(B.activateSelected(),true);B.tick(.32,area);B.tick(9.8,area);
+assert.equal(B.quickThrowGesture().to,'windup','retrieval begins by reaching back');
+B.tick(.1,area);assert.equal(B.quickThrowGesture().to,'neutral','retrieval returns to neutral before replacement');
+throwReady=false;assert.equal(B.quickThrowGesture(),null,'recovery gesture never overrides another action');throwReady=true;
+player.health=0;B.tick(.1,area);
+assert.equal(B.quickThrowOffhandMissing(),false);assert.equal(B.meleeDamageMultiplier(player),1);
+player.health=100;
+const rangedSource=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
+const powerStart=rangedSource.indexOf('  function impactPower('),powerEnd=rangedSource.indexOf('  function actorDebugHitbox(',powerStart);
+assert(powerStart>=0&&powerEnd>powerStart);
+const impactPower=new Function('headshotForImpact','let lastHeadshot=null; const HEADSHOT_MULTIPLIER=2;\n'+rangedSource.slice(powerStart,powerEnd)+'\nreturn impactPower;')(()=>false);
+assert.equal(impactPower({itemKey:'dagger',forceHeadshot:true},null,null,null,0).multiplier,2);
+assert.equal(impactPower({itemKey:'dagger'},null,null,null,0).multiplier,1);
+assert.equal(impactPower({itemKey:'torch',forceHeadshot:true},null,null,null,0).multiplier,1);
+console.log('Quick-throw eligibility, failed launch, bounded recovery, swap persistence and native headshot power tests passed');
+
+// Execute the real launch routine with native-projectile spies; classification alone is not sufficient.
+class ShotVec {
+  constructor(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;}
+  clone(){return new ShotVec(this.x,this.y,this.z);}
+  sub(v){this.x-=v.x;this.y-=v.y;this.z-=v.z;return this;}
+  distanceToSquared(v){return (this.x-v.x)**2+(this.y-v.y)**2+(this.z-v.z)**2;}
+  distanceTo(v){return Math.sqrt(this.distanceToSquared(v));}
+  normalize(){const len=Math.hypot(this.x,this.y,this.z)||1;this.x/=len;this.y/=len;this.z/=len;return this;}
+}
+const sourceStart=rangedSource.indexOf('  function launchQuickThrow(');
+const sourceStop=rangedSource.indexOf('  function headshotForImpact(',sourceStart);
+assert(sourceStart>=0&&sourceStop>sourceStart);
+const archer={x:0,y:0,health:100}, makeTarget=(x,z,blocked=false)=>({x:x*64,y:z*64,health:100,areaId:'farm',center:new ShotVec(x,1,z),blocked});
+const hidden=makeTarget(2,0,true), aligned=makeTarget(3,.2), side=makeTarget(1,2), distant=makeTarget(100,0);
+let samples=0,charges=0,spawnOK=true;const launches=[];
+const shotDeps={TILE:64,player:archer,getCurrentArea:()=> 'farm',getPlayerAimAngle:()=>0,hostileObjects:[hidden,side,distant,aligned]};
+const offhand={geometry:{parameters:{width:.5,height:.6}},material:{map:'heldTexture'},getWorldPosition:v=>Object.assign(v,{x:0,y:1,z:0})};
+const shotAPI=new Function('window','THREE','deps','defFor','headshotZone','actorHitbox','hasLineOfSight','playerAmmoPayload','spawnVolley','consumeSpecialAmmo','playRangedActionSfx',
+  'let playerAction=null,lastEvent=null;const AIM_EPSILON=1e-6;\n'+rangedSource.slice(sourceStart,sourceStop)+'\nreturn launchQuickThrow;')(
+  {},{Vector3:ShotVec,MathUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))}},shotDeps,k=>k==='dagger'?{rangedType:'thrown',rangeTiles:6}:null,
+  target=>{samples++;return {center:target.center};},()=>null,(_owner,target)=>!target.blocked,()=>({ammoId:'basic'}),
+  (...args)=>{launches.push(args);return spawnOK?[{}]:[];},()=>{charges++;},()=>{});
+assert.equal(shotAPI('dagger',offhand,hidden),true,'blocked lock falls back to visible candidate');
+assert.equal(launches.length,1);assert.equal(launches[0][0],'dagger');
+assert.equal(launches[0][4],'player');assert.equal(launches[0][5],archer);
+assert.equal(launches[0][8].forceHeadshot,true);assert.equal(launches[0][8].textureSource,'heldTexture');
+assert.ok(Math.abs(launches[0][3]-Math.atan2(.2,3))<1e-6,'automatic shot favors aimed-at visible enemy');
+assert.equal(charges,1);assert.equal(samples,4,'distant target does not sample skinned head');
+assert.equal(shotAPI('dagger',offhand,side),true,'valid explicit lock overrides aim ranking');
+assert.ok(Math.abs(launches[1][3]-Math.atan2(2,1))<1e-6);
+spawnOK=false;assert.equal(shotAPI('dagger',offhand,side),false);assert.equal(charges,2,'failed spawn cannot debit ammo');
+shotDeps.hostileObjects=[hidden,distant];assert.equal(shotAPI('dagger',offhand,null),false);
+assert.equal(launches.length,3,'no target means no projectile');
+assert.equal(shotAPI('ordinary',offhand,aligned),false);
+console.log('Quick-throw native projectile launch, cover fallback, target ranking, ammo and range tests passed');
+
+const trapAsset=JSON.parse(fs.readFileSync('docs/config/furniture-authored/beastTrap.json','utf8'));
+assert.equal(trapAsset.key,'beastTrap');assert.equal(trapAsset.puzzle.blocksMovement,false);
+assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.materialFillEnabled));
+assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
+assert.equal(B.UNLOCK_ITEMS.hook.source,'Gullet Fish');
+const gameSource=fs.readFileSync('docs/game.js','utf8'); // Inspect the live Hook animation adapter rather than the dependency stub above.
+const hookAdapter=gameSource.slice(gameSource.indexOf('function startHookThrowAction('),gameSource.indexOf('function beginHookFlight('));
+assert.match(hookAdapter,/comboData\?\.swingCombo\?\.\[0\]/);
+assert.match(hookAdapter,/comboStepPose\?\.\('swingCombo',step\)/);
+assert.doesNotMatch(hookAdapter,/HobunjiRangedWeaponArchetypes/);
+assert.match(hookAdapter,/strikeFrac:impactAtS\/duration/);
+assert.match(hookAdapter,/windupS:impactAtS,strikeS:0/);
+assert.match(hookAdapter,/lungePx:0/);
+console.log('Authored bronze trap and A/B pose metadata tests passed');
+
+const collisionWindow={ResourceSystem:{spendFooting:(_actor,amount)=>amount,addAffliction:(_actor,_id,amount)=>amount}};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/knockback-collision-impact.js','utf8'),{window:collisionWindow});
+const collision=collisionWindow.KnockbackCollisionImpact;
+const body={health:100,name:'body'};
+const damageHooks={dealHealthDamage:(_actor,amount)=>({applied:amount,lethal:false})};
+const ordinary=collision.resolveStrength(body,{kind:'body'},2,64,damageHooks,{mode:'hook-throw'});
+assert.equal(ordinary.effects.health,8);assert.equal(ordinary.effects.footing,14);assert.equal(ordinary.effects.bruisedHealth,8);
+const modified=collision.resolveStrength(body,{kind:'body'},2,64,damageHooks,{mode:'hook-throw',afflictionMultiplier:1.5,afflictionBonuses:{bruisedHealth:.5,bleedingHealth:2}});
+assert.equal(modified.effects.health,8);assert.equal(modified.effects.footing,14);assert.equal(modified.effects.bruisedHealth,18);
+assert.equal(modified.effects.bleedingHealth,undefined,'boost does not invent a status absent from the collision profile');
+const blade=collision.resolveStrength(body,{bladedHazard:true,kind:'metal'},2,64,damageHooks,{mode:'hook-throw',afflictionBonuses:{bleedingHealth:.5}});
+assert.equal(blade.effects.health,20);assert.equal(blade.effects.bleedingHealth,33);
+console.log('Hook collision deficit, body profile, and surface-specific affliction bonuses passed');

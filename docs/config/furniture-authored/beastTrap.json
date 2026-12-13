@@ -1,0 +1,941 @@
+{
+  "schema": "hobunji_furniture_authored_runtime.v1",
+  "key": "beastTrap",
+  "id": "beastTrap",
+  "name": "Beast Trap",
+  "sourceSchema": "hobunji_furniture_surface_author.v58",
+  "notes": "A/OFF is open and armed; B/ON snaps the opposing toothed bronze jaws upward. The battle tactic owns placement and capture.",
+  "footprint": {
+    "w": 1,
+    "d": 1
+  },
+  "tileBase": {
+    "visible": true,
+    "tileSize": 1,
+    "footprintW": 1,
+    "footprintD": 1,
+    "y": 0,
+    "gridOpacity": 0.55
+  },
+  "parts": [
+    {
+      "id": "base",
+      "name": "Bronze base",
+      "kind": "disc",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#87633c",
+      "color": "#87633c",
+      "transform": {
+        "x": 0,
+        "y": 0.035,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.72,
+        "sy": 0.07,
+        "sz": 0.78
+      },
+      "segments": 16
+    },
+    {
+      "id": "trigger",
+      "name": "Pressure plate",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": 0,
+        "y": 0.095,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.29,
+        "sy": 0.045,
+        "sz": 0.39
+      },
+      "topScaleX": 0.92,
+      "topScaleZ": 0.92
+    },
+    {
+      "id": "hinge_back",
+      "name": "Hinge block",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": 0,
+        "y": 0.105,
+        "z": -0.35,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.24,
+        "sy": 0.15,
+        "sz": 0.12
+      }
+    },
+    {
+      "id": "hinge_front",
+      "name": "Hinge block",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": 0,
+        "y": 0.105,
+        "z": 0.35,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.24,
+        "sy": 0.15,
+        "sz": 0.12
+      }
+    },
+    {
+      "id": "left_jaw",
+      "name": "left jaw",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": -0.31,
+        "y": 0.105,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.085,
+        "sy": 0.085,
+        "sz": 0.64
+      }
+    },
+    {
+      "id": "left_arm_back",
+      "name": "Jaw hinge arm",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": -0.16,
+        "y": 0.105,
+        "z": -0.285,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.31,
+        "sy": 0.075,
+        "sz": 0.075
+      }
+    },
+    {
+      "id": "left_arm_front",
+      "name": "Jaw hinge arm",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": -0.16,
+        "y": 0.105,
+        "z": 0.285,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.31,
+        "sy": 0.075,
+        "sz": 0.075
+      }
+    },
+    {
+      "id": "left_tooth_0",
+      "name": "Jaw tooth 1",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": -0.31,
+        "y": 0.184,
+        "z": -0.24,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "left_tooth_1",
+      "name": "Jaw tooth 2",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": -0.31,
+        "y": 0.184,
+        "z": -0.12,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "left_tooth_2",
+      "name": "Jaw tooth 3",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": -0.31,
+        "y": 0.184,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "left_tooth_3",
+      "name": "Jaw tooth 4",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": -0.31,
+        "y": 0.184,
+        "z": 0.12,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "left_tooth_4",
+      "name": "Jaw tooth 5",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": -0.31,
+        "y": 0.184,
+        "z": 0.24,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "right_jaw",
+      "name": "right jaw",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": 0.31,
+        "y": 0.105,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.085,
+        "sy": 0.085,
+        "sz": 0.64
+      }
+    },
+    {
+      "id": "right_arm_back",
+      "name": "Jaw hinge arm",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": 0.16,
+        "y": 0.105,
+        "z": -0.285,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.31,
+        "sy": 0.075,
+        "sz": 0.075
+      }
+    },
+    {
+      "id": "right_arm_front",
+      "name": "Jaw hinge arm",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#aa8050",
+      "color": "#aa8050",
+      "transform": {
+        "x": 0.16,
+        "y": 0.105,
+        "z": 0.285,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.31,
+        "sy": 0.075,
+        "sz": 0.075
+      }
+    },
+    {
+      "id": "right_tooth_0",
+      "name": "Jaw tooth 1",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": 0.31,
+        "y": 0.184,
+        "z": -0.24,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "right_tooth_1",
+      "name": "Jaw tooth 2",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": 0.31,
+        "y": 0.184,
+        "z": -0.12,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "right_tooth_2",
+      "name": "Jaw tooth 3",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": 0.31,
+        "y": 0.184,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "right_tooth_3",
+      "name": "Jaw tooth 4",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": 0.31,
+        "y": 0.184,
+        "z": 0.12,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    },
+    {
+      "id": "right_tooth_4",
+      "name": "Jaw tooth 5",
+      "kind": "box",
+      "materialRole": "metal",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialFillEnabled": true,
+      "materialFillColor": "#c09965",
+      "color": "#c09965",
+      "transform": {
+        "x": 0.31,
+        "y": 0.184,
+        "z": 0.24,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.072,
+        "sy": 0.105,
+        "sz": 0.075
+      },
+      "topScaleX": 0.12,
+      "topScaleZ": 0.12
+    }
+  ],
+  "puzzle": {
+    "role": "mechanism",
+    "behavior": "toggle",
+    "channel": "beastTrap",
+    "blocksMovement": false,
+    "startsActive": false,
+    "directInteraction": false,
+    "motion": {
+      "durationSeconds": 0.12,
+      "reversalSeconds": 0.12,
+      "off": {
+        "position": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      },
+      "on": {
+        "position": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      },
+      "parts": {
+        "left_jaw": {
+          "off": {
+            "x": -0.31,
+            "y": 0.105,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.085,
+            "sy": 0.085,
+            "sz": 0.64
+          },
+          "on": {
+            "x": -0.064453,
+            "y": 0.408226,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.085,
+            "sy": 0.085,
+            "sz": 0.64
+          }
+        },
+        "left_arm_back": {
+          "off": {
+            "x": -0.16,
+            "y": 0.105,
+            "z": -0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.033266,
+            "y": 0.261504,
+            "z": -0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          }
+        },
+        "left_arm_front": {
+          "off": {
+            "x": -0.16,
+            "y": 0.105,
+            "z": 0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.033266,
+            "y": 0.261504,
+            "z": 0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          }
+        },
+        "left_tooth_0": {
+          "off": {
+            "x": -0.31,
+            "y": 0.184,
+            "z": -0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.012821,
+            "y": 0.424651,
+            "z": -0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "left_tooth_1": {
+          "off": {
+            "x": -0.31,
+            "y": 0.184,
+            "z": -0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.012821,
+            "y": 0.424651,
+            "z": -0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "left_tooth_2": {
+          "off": {
+            "x": -0.31,
+            "y": 0.184,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.012821,
+            "y": 0.424651,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "left_tooth_3": {
+          "off": {
+            "x": -0.31,
+            "y": 0.184,
+            "z": 0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.012821,
+            "y": 0.424651,
+            "z": 0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "left_tooth_4": {
+          "off": {
+            "x": -0.31,
+            "y": 0.184,
+            "z": 0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.012821,
+            "y": 0.424651,
+            "z": 0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": -78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "right_jaw": {
+          "off": {
+            "x": 0.31,
+            "y": 0.105,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.085,
+            "sy": 0.085,
+            "sz": 0.64
+          },
+          "on": {
+            "x": 0.064453,
+            "y": 0.408226,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.085,
+            "sy": 0.085,
+            "sz": 0.64
+          }
+        },
+        "right_arm_back": {
+          "off": {
+            "x": 0.16,
+            "y": 0.105,
+            "z": -0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.033266,
+            "y": 0.261504,
+            "z": -0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          }
+        },
+        "right_arm_front": {
+          "off": {
+            "x": 0.16,
+            "y": 0.105,
+            "z": 0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          },
+          "on": {
+            "x": 0.033266,
+            "y": 0.261504,
+            "z": 0.285,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.31,
+            "sy": 0.075,
+            "sz": 0.075
+          }
+        },
+        "right_tooth_0": {
+          "off": {
+            "x": 0.31,
+            "y": 0.184,
+            "z": -0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.012821,
+            "y": 0.424651,
+            "z": -0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "right_tooth_1": {
+          "off": {
+            "x": 0.31,
+            "y": 0.184,
+            "z": -0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.012821,
+            "y": 0.424651,
+            "z": -0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "right_tooth_2": {
+          "off": {
+            "x": 0.31,
+            "y": 0.184,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.012821,
+            "y": 0.424651,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "right_tooth_3": {
+          "off": {
+            "x": 0.31,
+            "y": 0.184,
+            "z": 0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.012821,
+            "y": 0.424651,
+            "z": 0.12,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "right_tooth_4": {
+          "off": {
+            "x": 0.31,
+            "y": 0.184,
+            "z": 0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          },
+          "on": {
+            "x": -0.012821,
+            "y": 0.424651,
+            "z": 0.24,
+            "rx": 0,
+            "ry": 0,
+            "rz": 78,
+            "sx": 0.072,
+            "sy": 0.105,
+            "sz": 0.075
+          }
+        },
+        "trigger": {
+          "off": {
+            "x": 0,
+            "y": 0.095,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.29,
+            "sy": 0.045,
+            "sz": 0.39
+          },
+          "on": {
+            "x": 0,
+            "y": 0.065,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 0.29,
+            "sy": 0.045,
+            "sz": 0.39
+          }
+        }
+      }
+    }
+  }
+}

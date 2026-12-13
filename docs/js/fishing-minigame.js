@@ -927,7 +927,7 @@
     const display = hidden ? 'none' : '';
     const toolBtnEl = document.getElementById('toolBtn');
     if (toolBtnEl) toolBtnEl.style.display = display;
-    const itemBtnEl = document.getElementById('itemBtn');
+    const itemBtnEl = document.getElementById('btnCombatInput'); // New combat control occupies the retired item selector's ring position.
     if (itemBtnEl) itemBtnEl.style.display = display;
     const btnWeaponSwitchEl = document.getElementById('btnWeaponSwitch');
     if (btnWeaponSwitchEl) btnWeaponSwitchEl.style.display = display;

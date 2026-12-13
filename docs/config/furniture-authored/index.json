@@ -30,6 +30,10 @@
       "file": "config/furniture-authored/bedroll.json"
     },
     {
+      "key": "beastTrap",
+      "file": "config/furniture-authored/beastTrap.json"
+    },
+    {
       "key": "bench",
       "file": "config/furniture-authored/bench.json"
     },

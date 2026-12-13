@@ -486,6 +486,7 @@
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
   function meleeHit(attacker, target, opts = {}) {
+    if(attacker===deps?.player&&target?._hookCaptured)return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
@@ -900,10 +901,12 @@
       activeStaged.delete(action);
       if (action.timingDebug) { action.timingDebug.cancelled = true; action.timingDebug.completedAtMs = performance.now(); }
       if (action.onCancel) action.onCancel(action);
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Cancelled windups cannot leave a vault dive pending.
     };
     activeStaged.add(action);
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
+    if(action.playerAttackTiming)window.BattleTactics?.attackStarted?.(deps?.player,action,deps?.getPlayerMeleeAimPitch?.());
     // Opt-in hitch history preserves attacks that complete before the next browser frame.
     if (window.GameplayHitchRecorder?.isEnabled?.()) {
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (playerOwned ? deps?.player : null), 'start');
@@ -976,6 +979,7 @@
       }
       // Finish after every target and hit callback. The real prone transition
       // cancels staged actions, so doing it before impact would eat the bonus.
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Resolve once after the complete strike, not once per victim.
       if (action.attackContext?.causedAttackerProne) window.EnchantmentSystem?.finishLivingGustImpact?.(action.attackContext);
     }
   }

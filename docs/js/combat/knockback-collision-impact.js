@@ -7,6 +7,7 @@
   const DEFAULTS = Object.freeze({
     fallback: Object.freeze({ footing: 6 }),
     stone: Object.freeze({ health: 4, footing: 10, shatteredStamina: 5, bruisedHealth: 4 }),
+    body: Object.freeze({ health: 4, footing: 7, bruisedHealth: 4 }), // Mutual living-body collision; same deficit units as stone/wood.
     wood: Object.freeze({ footing: 7, bleedingHealth: 4, woundedStamina: 4 }),
     bladed: Object.freeze({ health: 10, bleedingHealth: 11, woundedStamina: 7 }),
     fire: Object.freeze({ burningHealth: 9 }),
@@ -28,6 +29,7 @@
     return {
       fallback: profile('fallback'),
       stone: profile('stone'),
+      body: profile('body'),
       wood: profile('wood'),
       bladed: profile('bladed'),
       fire: profile('fire'),
@@ -82,6 +84,7 @@
 
     if (bladed) addScaledEffects(effects, cfg.bladed, strength);
     else if (fire) addScaledEffects(effects, cfg.fire, strength);
+    else if (descriptor.kind === 'body') addScaledEffects(effects,cfg.body,strength);
     else if (descriptor.kind === 'stone') addScaledEffects(effects, cfg.stone, strength);
     else if (descriptor.kind === 'wood') addScaledEffects(effects, cfg.wood, strength);
     else addScaledEffects(effects, cfg.fallback, strength);
@@ -115,6 +118,9 @@
     const strength = Math.max(0, finite(strengthTiles));
     if (meta.mode === 'horizontal' && strength > 0) recentObstacleImpacts.set(entity, performance.now()); // Record real obstruction before callbacks can reset a lethal impact's victim.
     const effects = effectsFor(descriptor, strength);
+    if(meta.afflictionMultiplier!=null||meta.afflictionBonuses){
+      for(const id of Object.keys(effects))if(id!=='health'&&id!=='footing')effects[id]*=Math.max(0,finite(meta.afflictionMultiplier,1))*Math.max(0,1+finite(meta.afflictionBonuses?.[id]));
+    } // Only statuses already present in the stopping surface profile receive bonuses.
     const appliedEffects = {}; // Pixel Probe reports what actually landed after resource caps/lethality, separate from the full scaled profile.
     const resource = window.ResourceSystem;
     const soundSource = impactSoundSource(entity, descriptor, meta.popupCredit); // One potential cue for the whole resolved collision.

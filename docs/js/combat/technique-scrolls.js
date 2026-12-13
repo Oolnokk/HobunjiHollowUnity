@@ -198,10 +198,39 @@
       return true;
     };
     combat.loadout.isTechniqueUnlocked = isUnlocked;
-    combat.loadout.getUnlockedTechniqueIds = () => [...unlocked].sort();
+    combat.loadout.getUnlockedTechniqueIds = () => [...unlocked].filter(id=>!id.startsWith('battleTactic:')).sort();
     combat.loadout.__techniqueScrollsPatched = true;
   }
 
+  const battleTacticId=id=>'battleTactic:'+id; // Namespaced keys share the existing character save without becoming ordinary abilities.
+  function isBattleTacticUnlocked(id){return !!window.BattleTactics?.UNLOCK_ITEMS?.[id]&&unlocked.has(battleTacticId(id));}
+  function battleTacticItem(id){return window.BattleTactics?.UNLOCK_ITEMS?.[id]||null;}
+  function registerBattleTacticItems(deps){
+    for(const [id,item] of Object.entries(window.BattleTactics?.UNLOCK_ITEMS||{})){
+      const old=deps.ITEM_DEFS[item.key]||{};
+      deps.ITEM_DEFS[item.key]={...old,label:item.label,icon:item.icon,cat:item.cat,sellPrice:item.sellPrice,
+        tags:['Combat','Consumable','Battle Tactic'],desc:'Permanently unlocks '+window.BattleTactics.TACTICS[id].label+'.',battleTacticUnlock:id};
+      if(!deps.inventoryItems.some(entry=>entry.key===item.key))deps.inventoryItems.push({key:item.key,icon:item.icon,label:item.label.toUpperCase(),max:99});
+    }
+  }
+  function heldBattleTacticItem(){
+    const active=selectedHeldBagItem();
+    const id=itemDeps?.ITEM_DEFS?.[active?.key]?.battleTacticUnlock;
+    const item=battleTacticItem(id);
+    return item&&item.key===active?.key&&Number(itemDeps?.inventory?.[item.key])>0?{id,...item}:null;
+  }
+  function consumeBattleTacticItem(){
+    const held=heldBattleTacticItem();
+    if(!held||isBattleTacticUnlocked(held.id)||!window.BattleTactics?.TACTICS?.[held.id]?.implemented)return false;
+    itemDeps.inventory[held.key]=Math.max(0,Number(itemDeps.inventory[held.key])-1);
+    itemDeps.clampInventoryStack?.(held.key);clearManualHeldBagItem(held.key);
+    unlocked.add(battleTacticId(held.id));saveUnlocks();
+    itemDeps.showToast?.(held.icon+' Learned '+window.BattleTactics.TACTICS[held.id].label+'!',true);
+    lastEvent={type:'battle-tactic-unlock',id:held.id,source:held.key,at:Date.now()};
+    refreshInventory();refreshLoadout();
+    window.dispatchEvent(new CustomEvent('hobunji-technique-unlocks-change',{detail:{battleTacticId:held.id,source:held.key}}));
+    return true;
+  }
   function registerItems(deps) {
     if (!deps?.ITEM_DEFS || !Array.isArray(deps.inventoryItems)) return;
     window.CombatProgression?.registerItems?.(deps);
@@ -216,6 +245,7 @@
       deps.ITEM_DEFS[manual.key] = { ...old, icon: old.icon || manual.icon, label: old.label || manual.label, cat: 'scroll', sellPrice: Math.max(Number(old.sellPrice) || 0, 160), tags: [...new Set([...(old.tags || []), 'Combat Manual', 'Combat', 'Consumable'])], desc: old.desc || manual.desc, combatManualAbilityId: manual.abilityId };
       if (!deps.inventoryItems.some(entry => entry.key === manual.key)) deps.inventoryItems.push({ key: manual.key, icon: manual.icon, label: manual.label.toUpperCase(), max: 99 });
     });
+    registerBattleTacticItems(deps);
     window.ObjectSpriteCatalog?.applyAll?.(deps); // Manual and tiered scroll registrations share the same palette-aware paper/binding art.
     window.HobunjiInventoryActionMetadataBridge?.refresh?.();
   }
@@ -333,6 +363,8 @@
     const begin = api.beginHeldItemAction.bind(api); // Used by legacy/programmatic callers that still enter through the press-start route.
     const consumeImmediate = api.consumeHeldItemImmediate.bind(api); // Used by the current action-arch dispatcher for non-hold Read actions.
     api.getHeldItemAction = () => {
+      const tactic=heldBattleTacticItem();
+      if(tactic)return {icon:tactic.icon,label:isBattleTacticUnlocked(tactic.id)?tactic.label+' already learned':tactic.verb+' '+tactic.label,action:'consume_held_item',style:'primary',allowed:!isBattleTacticUnlocked(tactic.id)};
       const mastery = heldMasteryItem(); // Single-use mastery literature shares the existing Read input path.
       if (mastery) return { icon: mastery.icon, label: `Read ${mastery.label}`, action: 'consume_held_item', style: 'primary', allowed: !window.CombatProgression.hasEffectUnlock(mastery.masteryUnlock.type, mastery.masteryUnlock.rank, mastery.masteryUnlock.effectId) };
       const manual = heldManual(); // Used to expose exact manual reading through the configurable Item Action 1 path.
@@ -340,8 +372,8 @@
       const held = heldScroll(); // Used to expose scroll reading through the already-configurable Item Action 1 path.
       return held ? { icon: held.def.icon || '📜', label: `Read ${held.def.label}`, action: 'consume_held_item', style: 'primary', allowed: true } : getAction();
     };
-    api.beginHeldItemAction = () => heldMasteryItem() ? window.CombatProgression.readMasteryItem(heldMasteryItem().key) : heldManual() ? consumeManual() : heldScroll() ? consumeScroll() : begin();
-    api.consumeHeldItemImmediate = () => heldMasteryItem() ? window.CombatProgression.readMasteryItem(heldMasteryItem().key) : heldManual() ? consumeManual() : heldScroll() ? consumeScroll() : consumeImmediate();
+    api.beginHeldItemAction = () => heldBattleTacticItem() ? consumeBattleTacticItem() : heldMasteryItem() ? window.CombatProgression.readMasteryItem(heldMasteryItem().key) : heldManual() ? consumeManual() : heldScroll() ? consumeScroll() : begin();
+    api.consumeHeldItemImmediate = () => heldBattleTacticItem() ? consumeBattleTacticItem() : heldMasteryItem() ? window.CombatProgression.readMasteryItem(heldMasteryItem().key) : heldManual() ? consumeManual() : heldScroll() ? consumeScroll() : consumeImmediate();
     api.__techniqueScrollsPatched = true;
   }
 
@@ -452,7 +484,8 @@
   window.TechniqueScrolls = {
     SCROLLS, SOURCE_WEIGHTS, UNLOCK_WEIGHTS, isUnlocked, hasUnlearnedTechniqueForTier, unlockAbility, rollScrollTier, rollTechniqueUnlock, grantScroll, consumeScroll, consumeTechniqueScroll: consumeScroll,
     manualKeyForAbility, manualForAbility, allManuals, ensureManualItemDef, rollManualKey, consumeManual,
-    getUnlockedTechniqueIds: () => [...unlocked].sort(),
+    isBattleTacticUnlocked,consumeBattleTacticItem,
+    getUnlockedTechniqueIds: () => [...unlocked].filter(id=>!id.startsWith('battleTactic:')).sort(),
     getDebug() {
       const all = allTechniques(); // Used to expose learned/locked state and scroll inventory through existing mobile debug inspection.
       return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: allManuals().map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
