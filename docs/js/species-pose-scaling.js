@@ -320,7 +320,9 @@
   // targets; the optional spine shift is applied once, after this mapping.
   // armLength is the completed rigger reach (PNGPlaneAvatar.userData.armLength),
   // before the whole-character Y scale. The shoulder gap is a true 3D distance.
-  function shoulderOrbitGeometry(options = {}) {
+  // The part of the sphere that does not depend on where the character stands
+  // or faces: shoulder midpoint (rig space), rig scales and the orbit scale.
+  function shoulderOrbitFrame(options = {}) {
     const speciesId = options.speciesId, gender = options.gender;
     const shoulders = shoulderTargetsFor(speciesId, gender);
     const reach = validScale(options.armLength);
@@ -359,6 +361,12 @@
     }, reference.profile, refRigX, refRigY); // Reference must undergo the exact same 3D arm projection.
     const referenceRadius = referenceArmLength + refGap / 2;
     if (!(referenceRadius > 0) || !(diameter > 0)) return null;
+    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius, scale: diameter / (2 * referenceRadius) };
+  }
+
+  function shoulderOrbitGeometry(options = {}, frame = shoulderOrbitFrame(options)) {
+    if (!frame) return null;
+    const { midX, midY, midZ, rigX, rigY } = frame;
     const yaw = Number(options.yawRad) || 0, cos = Math.cos(yaw), sin = Math.sin(yaw);
     const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0, floorY = Number(options.floorY) || 0;
     const shift = orbitShift(options, orbitShiftScratch); // The finished 3D center follows the spine; do not shift the posed tool a second time.
@@ -375,10 +383,32 @@
       z: unshiftedZ,
     }; // X/Z input hand bases are already rig-scaled; input Y is still unscaled.
     return {
-      center, rawCenter, diameter, radius: diameter / 2,
-      shoulderGap, finalArmLength, referenceRadius,
-      scale: diameter / (2 * referenceRadius),
+      center, rawCenter, diameter: frame.diameter, radius: frame.diameter / 2,
+      shoulderGap: frame.shoulderGap, finalArmLength: frame.finalArmLength, referenceRadius: frame.referenceRadius,
+      scale: frame.scale,
     };
+  }
+
+  const POSE_FRAME_CACHE_MS = 1000;
+  const POSE_FRAME_KEYS = ['speciesId', 'gender', 'armLength', 'rigScaleY', 'rigScaleX', 'modelHeight', 'portraitScaleMultiplier', 'portraitVerticalPlacementRatio', 'poseOrbitScale'];
+  function sameInput(a, b) {
+    return Object.is(a, b) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))); // Object.is: an absent orbit scale arrives as NaN.
+  }
+  // Fills cache with { orbit, axes, metrics, heightRatio } for these options, reusing it while still valid.
+  function cachedPoseFrame(cache, options, rawHandY) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let valid = cache.inputs && now - cache.at < POSE_FRAME_CACHE_MS && sameInput(cache.rawHandY, rawHandY);
+    for (let i = 0; valid && i < POSE_FRAME_KEYS.length; i++) valid = sameInput(cache.inputs[i], options[POSE_FRAME_KEYS[i]]);
+    if (valid) return cache;
+    const inputs = cache.inputs ||= [];
+    for (let i = 0; i < POSE_FRAME_KEYS.length; i++) inputs[i] = options[POSE_FRAME_KEYS[i]];
+    cache.rawHandY = rawHandY;
+    cache.at = now;
+    cache.orbit = shoulderOrbitFrame(options);
+    cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
+    cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
+    cache.heightRatio = cache.metrics.heightRatio;
+    return cache;
   }
 
   // Applies the complete weapon-position mapping. baseY is the UNSCALED
@@ -390,13 +420,21 @@
   // orbit uses the midpoint of the two shoulder targets and a sphere radius
   // of final arm reach plus half the shoulder gap. The old centroid/axes are
   // retained for assets missing an attachment-rig shoulder pair.
-  function transformPosePoint(point, options = {}) {
+  //
+  // cache (optional): one plain object per character for callers that place a
+  // weapon every frame (bandits). The facing- and position-independent part
+  // (shoulder sphere, rig scales, height metrics) is rebuilt only when the
+  // character's inputs change or POSE_FRAME_CACHE_MS has passed, so live config
+  // edits (rig author, orbit scales) still reach a fighter within that time.
+  // Callers that run once after an edit (editors, previews) pass no cache.
+  function transformPosePoint(point, options = {}, cache = null) {
     if (!point) return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
     const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
     const floorY = Number(options.floorY) || 0, baseY = Number(options.baseY);
     if (![x, y, z, cx, cz, floorY, baseY].every(Number.isFinite)) return point;
-    const orbit = shoulderOrbitGeometry(options); // Geometry-led sphere replaces authored scale when both shoulders exist.
+    const frame = cache ? cachedPoseFrame(cache, options, baseY - floorY) : null;
+    const orbit = shoulderOrbitGeometry(options, frame ? frame.orbit : shoulderOrbitFrame(options)); // Geometry-led sphere replaces authored scale when both shoulders exist.
     if (orbit) {
       const factor = orbit.scale, center = orbit.center, source = orbit.rawCenter;
       const nx = center.x + (x - source.x) * factor;
@@ -409,8 +447,8 @@
     // Missing/incomplete shoulders: preserve the older config and height mapper.
     const shift = orbitShift(options, orbitShiftScratch);
     const cy = Number.isFinite(options.cy) ? options.cy : baseY;
-    const axes = axesForPose(options.poseOrbitScale, options.armLength);
-    const metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
+    const axes = frame ? frame.axes : axesForPose(options.poseOrbitScale, options.armLength);
+    const metrics = frame ? frame.metrics : heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
     const scaledBaseY = floorY + (baseY - floorY) * metrics.rigScaleY;
     const [dx, dz] = scaleHorizontal(x - cx, z - cz, axes.x, axes.z, options.yawRad);
     const scaledCentroidY = scaledBaseY + (cy - baseY) * metrics.heightRatio;

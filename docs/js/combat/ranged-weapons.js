@@ -2758,19 +2758,19 @@
     const scaler = window.HobunjiSpeciesPoseScale;
     const poseModelHeight = c.avatarRef.poseModelHeight || modelHeight;
     const rigScaleY = c.avatarRef.poseRigScaleY || 1;
-    const height = scaler?.heightMetrics?.(speciesId, gender, poseModelHeight, rigScaleY) || null; // Same raw-height plus rig-height stack as the player.
+    const poseFrame = c.avatarRef._poseFrameCache ||= {}; // Per-avatar sphere/height cache (species-pose-scaling.js), shared with the melee swing.
     if (scaler?.transformPosePoint) {
       scaler.transformPosePoint(holder.position, {
         cx: group.position.x, cy: floorY + Number(c.avatarRef?.poseCentroidY ?? group.userData?.poseCentroidY ?? poseModelHeight / 2), cz: group.position.z, floorY, baseY,
         speciesId, gender, modelHeight:poseModelHeight, rigScaleY,
         armLength, poseOrbitScale, yawRad: vθ,
         orbitOffset: window.HobunjiCharacterSpine?.orbitOffsetWorld(c.avatarRef?.spine, c.avatarRef?.rigScale?.x, rigScaleY) || null, // Same curled orbit centre as the melee swing.
-      });
+      }, poseFrame);
     } else {
       scaler?.scalePointAroundCentroid?.(holder.position, group.position.x, group.position.y, group.position.z, armLength, poseOrbitScale, vθ);
     }
     c._rangedPoseCentroidScale = scaler?.scaleForPose?.(poseOrbitScale, armLength) ?? 1; // Debug only; projectile/reticle orientation remains untouched.
-    c._rangedPoseHeightScale = height?.heightRatio ?? 1; // Debug proof that ranged bandits share player/editor authored-Y semantics.
+    c._rangedPoseHeightScale = poseFrame.heightRatio ?? scaler?.heightMetrics?.(speciesId, gender, poseModelHeight, rigScaleY)?.heightRatio ?? 1; // Debug proof that ranged bandits share player/editor authored-Y semantics.
     holder.rotation.set(THREE.MathUtils.degToRad(pose.pitch), vθ + THREE.MathUtils.degToRad(pose.yaw), THREE.MathUtils.degToRad(pose.roll), 'YXZ');
     if (attach && Math.abs(holder.scale.x - 1) > 1e-9) { // Hand-aligned: scale pivots on the main-hand grip, matching the player and the editor.
       const weaponKey = c.def.rangedWeaponKey, userData = group.userData || {};

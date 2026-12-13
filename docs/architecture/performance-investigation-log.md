@@ -1,5 +1,15 @@
 # Performance investigation log
 
+## 13 Dec 2026: bandit weapon pose (`updateBanditToolMesh`) 1.06 → 0.65 ms per frame at 16 bandits
+
+**Setup.** Headless, 16 `bandit:grunt` in the Dev Testing Arena, 25 s CPU profiles of the previous commit and this one side by side.
+
+**Cause.** Every frame, each bandit's weapon placement (`scaleBanditToolPositionAroundCentroid` → `HobunjiSpeciesPoseScale.transformPosePoint`) rebuilt the shoulder-orbit sphere from the attachment-rig profiles, the character rig scale and the portrait scale tables, including the Mao'ao reference sphere every call. It also ran `heightMetrics` again just for a debug field. These lookups give the same answer every frame: 0.43 ms of the 1.06 ms.
+
+**Fix.** `transformPosePoint(point, options, cache)` takes an optional per-character cache. The position- and facing-independent part (sphere scale, shoulder midpoint, rig scales, height metrics) is rebuilt only when one of the character's inputs changes or after 1 s, so live rig and orbit edits still reach a fighter within a second. Placement from the cache is identical to the uncached call (`scripts/test-species-pose-frame-cache.js`). Bandit melee and ranged weapon placement pass `avatarRef._poseFrameCache`; editors, previews, the player and NPCs still call it without a cache. An absent orbit scale arrives as `NaN`, so the inputs are compared with `Object.is`.
+
+**Result (ms per frame, 16 bandits):** `updateBanditToolMesh` 1.06 → 0.65; its centroid scaling 0.43 → 0.18. What is left is spread out: the cached-sphere rebuilds about every second (0.09), body sink (0.15, mostly `RigTransformLayers` re-applying the four sink roots: they reconcile external writes, so skipping unchanged values is not safe), `sampleSwing` (0.13).
+
 ## 13 Dec 2026: fights with many enemies; the combo-maneuver/battle-tactics merge (#2729) is not a regression; sky dome left the aim raycast
 
 **Setup.** Headless, software GL, 360×240, Dev Testing Arena, alternating `bandit:grunt` and `omgurku:hunter` from the spawner, 25 s CPU profiles at 0, 6 and 16 live enemies. Build before #2729 (34f6253) and after (8d7b69d) ran side by side on the same machine.
