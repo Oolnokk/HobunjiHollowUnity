@@ -249,20 +249,35 @@
     note.textContent = `${weaponLabel} — Mastery ${view.mastery}/5 · Special Ammo ${view.specialAmmo}/${view.specialAmmoMax}`;
     pane.appendChild(note);
 
-    for (const rank of [1, 2, 3, 4, 5]) {
-      const isBasic = rank % 2 === 1;
+    for (const [abilityId, titleText, description] of [
+      ['rangedAttack', 'Attack Mastery', 'Applies to every landed shot, including headshots and special ammunition.'],
+      ['rangedHeadshot', 'Headshot Mastery', 'Additional conditional effects only on successful headshots.'],
+    ]) {
+      const section = document.createElement('div');
+      section.className = 'loadout-slot';
+      const heading = document.createElement('div');
+      heading.className = 'settings-name';
+      heading.textContent = titleText;
+      const detail = document.createElement('div');
+      detail.className = 'settings-desc';
+      detail.textContent = description;
+      section.append(heading, detail);
+      renderLevelPicker(section, itemKey, abilityId);
+      pane.appendChild(section);
+    }
+    for (const rank of [2, 4]) {
       const card = document.createElement('div');
       card.className = 'loadout-slot ranged-rank-card' + (view.mastery < rank ? ' ranged-rank-locked' : '');
       const label = document.createElement('div');
       label.className = 'settings-label';
       const name = document.createElement('div');
       name.className = 'settings-name';
-      name.textContent = `Rank ${rank}: ${isBasic ? `Basic Ammo Effect ${(rank + 1) / 2}` : `Special Ammo Slot ${rank / 2}`}`;
+      name.textContent = `Rank ${rank}: Special Ammo Slot ${rank / 2}`;
       const desc = document.createElement('div');
       desc.className = 'settings-desc';
       desc.textContent = view.mastery < rank
         ? `Unlocks at ${weaponLabel} Mastery ${rank}.`
-        : isBasic ? 'Free choice; repeated effects stack.' : 'Free unlocked ammo choice; one shared charge is spent per volley.';
+        : 'Free unlocked ammo choice; one shared charge is spent per volley.';
       label.append(name, desc);
       card.appendChild(label);
 
@@ -270,26 +285,13 @@
       select.className = 'settings-select ranged-loadout-select';
       select.id = 'combatRangedLoadout_' + rank;
       select.disabled = view.mastery < rank;
-      if (isBasic) {
-        const empty = document.createElement('option');
-        empty.value = ''; empty.textContent = 'Choose an effect';
-        select.appendChild(empty);
-        for (const effect of ranged.BASIC_AMMO_EFFECTS) {
-          const option = document.createElement('option');
-          option.value = effect.id; option.textContent = effect.label; option.title = effect.desc;
-          if (view.loadout.basicEffects[rank] === effect.id) option.selected = true;
-          select.appendChild(option);
-        }
-        select.addEventListener('change', () => { if (select.value) ranged.setBasicEffect(itemKey, rank, select.value); render(select.id); });
-      } else {
-        for (const ammo of Object.values(ranged.SPECIAL_AMMO_TYPES).filter(entry => view.unlockedSpecialAmmo.includes(entry.id))) {
-          const option = document.createElement('option');
-          option.value = ammo.id; option.textContent = `${ammo.icon} ${ammo.label}`; option.title = ammo.desc;
-          if (view.loadout.specialSlots[rank] === ammo.id) option.selected = true;
-          select.appendChild(option);
-        }
-        select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
+      for (const ammo of Object.values(ranged.SPECIAL_AMMO_TYPES).filter(entry => view.unlockedSpecialAmmo.includes(entry.id))) {
+        const option = document.createElement('option');
+        option.value = ammo.id; option.textContent = `${ammo.icon} ${ammo.label}`; option.title = ammo.desc;
+        if (view.loadout.specialSlots[rank] === ammo.id) option.selected = true;
+        select.appendChild(option);
       }
+      select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
       card.appendChild(select);
       pane.appendChild(card);
     }
