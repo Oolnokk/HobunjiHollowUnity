@@ -533,4 +533,19 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  assert.equal(F.chargeStatus().charges,6,'a different character gets an independent initial pool');
  F.update(0);
  assert.equal(chargeProps['--flask-charge-fraction'],'"6/6"');
- console.log('shared throwing flask charge and recharge tests passed');
+ // A character switch during windup must not spend the new record's charges
+ // or restore the old character's equipment.
+ const beforeSwitch=inventory[otherFlask];
+ assert.equal(F.assignRangedFlask(0,'woundingFlask'),true);
+ assert.equal(F.selectRangedFlask(0),true);
+ assert.equal(F.throwSelectedRangedFlask(),true);
+ rangedFlaskGear={};
+ heldKey=otherFlask; // Same selected key on the new character must not disguise the switch.
+ F.update(.3);
+ assert.equal(F.chargeStatus().charges,6);
+ assert.equal(inventory[otherFlask],beforeSwitch);
+ assert.equal(F.aiming,false);
+ assert.equal(F.isQuickFlaskActive(),false);
+ assert.equal(heldKey,otherFlask,'old equipment restoration cannot overwrite the new record');
+ assert.equal(F.rangedFlaskDebug().lastThrow.reason,'character-changed');
+ console.log('shared throwing flask charge, recharge and character-transition tests passed');

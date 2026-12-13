@@ -105,7 +105,8 @@
     const materials = [mesh.material]; // Index 0 retains the original material, texture and shader.
     let applied = 0;
     for (const surface of candidates) {
-      const settings = data.surfaceSettings?.[surface.id]?.texture || surface.texture;
+      const authored = data.surfaceSettings?.[surface.id]?.texture || surface.texture;
+      const settings = {...authored,verdigrisMastery:authored.verdigrisMastery ?? part.materialVerdigrisMastery ?? 0}; // A surface without its own patina inherits the part's authored rank.
       const indices = surface.faceIndices.filter(i => Number.isInteger(i) && i >= 0 && i < count && faceMaterial[i] === 0);
       const b = surface.bounds || {};
       const bounds = [Number(b.minU),Number(b.maxU),Number(b.minV),Number(b.maxV)];

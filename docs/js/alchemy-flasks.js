@@ -13,7 +13,11 @@
     const owner = deps?.getGearInventory?.() || deps?.getPlayer?.() || null;
     if (owner === chargeOwner) return;
     chargeOwner = owner; flaskCharges = FLASK_CHARGES.max; flaskRecharge = 0;
-    if (aimState) { if (!cancelQuickFlask('character-changed')) cancelAim(); } // Never carry an armed throw across character records.
+    // Do not restore an old character's equipment into the newly loaded record.
+    const previousQuick=quickFlask; // Session callback is safe after the old equipment ownership is cleared.
+    quickFlask=null;
+    if (aimState) cancelAim('character-changed');
+    previousQuick?.onFinish?.({reason:'character-changed',ok:false,restored:false,priorSlot:previousQuick.priorSlot});
   }
   function chargeStatus() {
     syncChargeOwner();
@@ -416,6 +420,7 @@
   }
 
   function beginAim() {
+    syncChargeOwner();
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     const held = heldPayload(); // Flask selected through the ordinary item flow.
     if (!held || aimState || chargeStatus().charges <= 0) return false;
@@ -462,6 +467,7 @@
   }
 
   function confirmThrow() {
+    syncChargeOwner();
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     if (!aimState || aimState.phase !== 'aim') return false;
     syncShoulderRayTarget(); // Freeze the live camera target on release.
@@ -543,6 +549,7 @@
   }
 
   function releaseProjectile() {
+    syncChargeOwner();
     if (!aimState || aimState.phase !== 'releasing') return false;
     const state = aimState; // Captured aim state becomes immutable projectile data.
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
