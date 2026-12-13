@@ -19657,7 +19657,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl) { emptyEl.style.display = ''; emptyEl.textContent = message; }
-        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; } // Clear preview/action identity when no Pack item is shown.
+        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; } // Clear preview/action identity when no Pack item is shown.
       }
 
       function buildInventoryGrid() {
@@ -19849,7 +19849,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl)  emptyEl.style.display  = 'none';
-        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; } // Item identity and kind keep preview actions attached to the displayed stack.
+        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
 
         const set = (id, val) => { const el = document.getElementById(id); if (el) el[typeof val === 'string' ? 'textContent' : 'innerHTML'] = val; };
         set('iiIcon',  itemIconForKey(key));
@@ -19913,13 +19913,6 @@
               window.CookingSystem?.setHeldQuality?.(isHeld ? null : key, stack?.stars);
               setManualHeldItem(isHeld ? null : { kind: 'bagItem', key });
               selectInventoryItem(key, skipGridUpdate);
-            });
-          }
-          if (def.isCookedFood && count > 0) {
-            mkBtn('🍲 Eat', 'equip', () => {
-              const result = window.CookingSystem.eat(key, stack?.stars);
-              showToast(result.message, result.ok !== false);
-              if (result.ok !== false) { buildInventoryGrid(); window.HudUpdate.refreshItemScroll(); refreshActionBar(); saveMemberWorldData(); }
             });
           }
           if (def.sellPrice > 0 && count > 0) {
@@ -22756,7 +22749,7 @@
         }
         if (activeAction === 'consume_food_item') {
           const held = getActiveInventoryItem();
-          const result = window.CookingSystem.eat(held?.key);
+          const result = window.CookingSystem.consumeFood(held?.key);
           showToast(result.message, result.ok !== false);
           refreshActionBar();
           return;

@@ -231,7 +231,7 @@
     }
     if (techniqueScrollTier(key, def) > 0) return { key, kind: 'techniqueScroll', verb: 'Read', icon: def.icon || '📜', itemLabel: def.label || key, allowed: true };
     if (def.mysteryDyePoolId) return { key, kind: 'mysteryDye', verb: 'Use', icon: def.icon || '🎨', itemLabel: def.label || key, allowed: true };
-    if (def.isCookedFood) return { key, kind: 'cookedFood', verb: 'Eat', icon: def.icon || '🍲', itemLabel: def.label || key, allowed: true };
+    if (def.isCookedFood) return { key, kind: 'cookedFood', verb: 'Eat', icon: def.icon || '🍲', itemLabel: def.label || key, allowed: def.edible !== false && !def.requiresPreparation };
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return { key, kind: 'rawReagent', verb: 'Eat', icon: def.icon || '🌿', itemLabel: def.label || key, allowed: true };
     if (recipeScrollId(key, def)) return { key, kind: 'recipe', verb: 'Read', icon: def.icon || '📜', itemLabel: def.label || key, allowed: true };
 
@@ -241,10 +241,13 @@
     if (explicitUseMode === 'throw' || explicitUseMode === 'livestock' || explicitUseMode === 'gift') return null; // A perfume has Hold/Gift, never Drink or Eat.
 
     const bridge = window.HobunjiDrunkGameplayBridge;
-    if (explicitUseMode === 'drink' || potionPayload?.legacyEffects || bridge?.isPotionOrDrink?.(key, def)) {
+    const foodKind = bridge?.foodActionKind?.(key, def); // Canonical classification separates culinary liquids from potions.
+    if (foodKind === 'foodDrink') return { key, kind: 'foodDrink', verb: 'Drink', icon: def.icon || '🥤', itemLabel: def.label || key, allowed: true };
+    if (foodKind === 'food') return { key, kind: 'food', verb: 'Eat', icon: def.icon || '🍽️', itemLabel: def.label || key, allowed: true };
+    if (foodKind === 'drink' || (!bridge?.foodActionKind && (explicitUseMode === 'drink' || potionPayload?.legacyEffects || bridge?.isPotionOrDrink?.(key, def)))) {
       return { key, kind: 'drink', verb: 'Drink', icon: def.icon || '🥤', itemLabel: def.label || key, allowed: true };
     }
-    if (bridge?.isFood?.(def)) return { key, kind: 'food', verb: 'Eat', icon: def.icon || '🍽️', itemLabel: def.label || key, allowed: true };
+    if (!bridge?.foodActionKind && bridge?.isFood?.(def)) return { key, kind: 'food', verb: 'Eat', icon: def.icon || '🍽️', itemLabel: def.label || key, allowed: true };
     return null;
   }
 
@@ -258,19 +261,6 @@
       const safePrevious = previousKey && !(Number(equipmentDeps?.inventory?.[previousKey]) > 0) ? null : previous;
       equipmentDeps?.setManualHeldItem?.(safePrevious || null);
     }
-  }
-
-  function consumeOrdinaryFood(key, def) {
-    const inventory = itemDeps?.inventory || equipmentDeps?.inventory;
-    if (!def || !(Number(inventory?.[key]) > 0)) return { ok: false, message: 'Nothing edible is selected.' };
-    inventory[key] = Math.max(0, Number(inventory[key]) - 1);
-    itemDeps?.clampInventoryStack?.(key);
-    const player = window.Combat?.deps?.player; // Used to mirror alcohol-gameplay-bridge's ordinary held-food restoration path.
-    const healthRestore = Number(def.healthRestore ?? def.restoreHealth ?? def.health) || 0;
-    const staminaRestore = Number(def.staminaRestore ?? def.restoreStamina ?? def.stamina) || 0;
-    if (player && healthRestore > 0) player.health = Math.min(Number(player.maxHealth) || 100, (Number(player.health) || 0) + healthRestore);
-    if (player && staminaRestore > 0) window.ResourceSystem?.restoreStamina?.(player, staminaRestore);
-    return { ok: true, message: `${def.icon || '🍽️'} Ate ${def.label || key}.` };
   }
 
   function refreshAfterInventoryUse(key) {
@@ -291,7 +281,7 @@
     scheduleDirectUseUi();
   }
 
-  function useInventoryItem(key) {
+  function useInventoryItem(key, selectedStars = null) {
     const action = inventoryUseAction(key);
     if (!action || action.allowed === false) {
       lastDirectUse = { key: key || null, kind: action?.kind || null, ok: false, reason: action ? 'not-allowed' : 'not-direct-usable', at: Date.now() };
@@ -317,15 +307,15 @@
     } else if (action.kind === 'mysteryDye') {
       result = window.DyeSystem?.useMysteryDye?.(key) || { ok: false, message: 'That dye cannot be used.' };
     } else if (action.kind === 'cookedFood') {
-      result = window.CookingSystem?.eat?.(key) || { ok: false, message: 'That meal cannot be eaten.' };
+      result = window.CookingSystem?.consumeFood?.(key, selectedStars, { refresh: false }) || { ok: false, message: 'That meal cannot be eaten.' };
     } else if (action.kind === 'rawReagent') {
       result = window.AlchemySystem?.consumeRawReagent?.(key) || { ok: false, message: 'That reagent cannot be eaten.' };
     } else if (action.kind === 'recipe') {
       result = window.AlchemySystem?.readRecipeItem?.(key) || { ok: false, message: 'That recipe cannot be read.' };
     } else if (action.kind === 'drink') {
       result = window.AlchemySystem?.drinkPotion?.(key) || { ok: false, message: 'That drink cannot be consumed.' };
-    } else if (action.kind === 'food') {
-      result = consumeOrdinaryFood(key, canonicalDef(key));
+    } else if (action.kind === 'food' || action.kind === 'foodDrink') {
+      result = window.CookingSystem?.consumeFood?.(key, selectedStars, { refresh: false }) || { ok: false, message: 'That food cannot be consumed.' };
     }
 
     const ok = !!result?.ok;
@@ -417,7 +407,11 @@
     }
     const tooltip = `${action.verb} ${action.itemLabel} directly from Inventory`; // Used only when the readable action text changes.
     if (button.title !== tooltip) button.title = tooltip;
-    if (!existing || changedKey) button.onclick = () => useInventoryItem(key);
+    if (!existing || changedKey) button.onclick = () => {
+      const detail = document.getElementById('iiDetail'); // Read the current selected quality, even when the item key has not changed.
+      const stars = Number(detail?.dataset?.itemStars) || null;
+      return useInventoryItem(key, stars);
+    };
     if (!existing) actionsEl?.prepend?.(button);
   }
 

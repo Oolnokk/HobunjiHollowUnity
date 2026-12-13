@@ -553,12 +553,17 @@
   }
 
   function isFood(def) {
-    if (!def || def.useMode === 'gift') return false; // Crafted perfumes are presents, not edible merely because Alchemy registers processed items.
-    const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
-    if (['crop', 'processed', 'food', 'meal'].includes(String(def.cat || '').toLowerCase())) return true;
-    return tags.some(tag => [
-      'food', 'meal', 'crop', 'berry', 'fruit', 'vegetable', 'meat', 'noodles', 'cheese', 'curd',
-    ].includes(tag));
+    return !!window.CookingSystem?.foodUseKind?.(def);
+  }
+
+  // Potion payloads and alcohol retain their owners; ordinary liquids share food consumption.
+  function foodActionKind(key, def) {
+    if (!key || !def || recipeScrollIdForHeld(key, def)) return null;
+    const alchemy = window.AlchemySystem; // Explicit potion modes win over broad food tags.
+    const payload = alchemy?.POTION_ITEMS?.[key] || alchemy?.parseBrewedItemKey?.(key) || alchemy?.getPotionEffectsFromKey?.(key);
+    if (payload?.recipeId) return alchemy?.RECIPE_DEFS?.[payload.recipeId]?.useMode === 'drink' ? 'drink' : null;
+    if (payload?.legacyEffects || isAlcoholDef(def)) return 'drink';
+    return window.CookingSystem?.foodUseKind?.(def) || null;
   }
 
   // Describes the selected held consumable without mutating inventory.
@@ -579,13 +584,11 @@
     const def = canonicalDef ? { ...active, ...canonicalDef, key } : active; // Used so canonical semantic fields win without losing item-wheel-only presentation/context fields.
     const inventory = itemDeps?.inventory;
     if (!key || !def || !inventory || (inventory[key] || 0) < 1) return false;
-    if (def.isCookedFood) return null; // CookingSystem owns generated meals and their stacked effects.
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return { key, def, inventory, kind: 'rawReagent' };
     const recipeScrollId = recipeScrollIdForHeld(key, def); // Used to keep physical recipes out of drink/food fallbacks even if their wheel metadata is stale.
     if (recipeScrollId) return { key, def, inventory, kind: 'recipe', recipeScrollId };
-    if (isPotionOrDrink(key, def)) return { key, def, inventory, kind: 'drink' };
-    if (isFood(def)) return { key, def, inventory, kind: 'food' };
-    return null;
+    const kind = foodActionKind(key, def); // One semantic decision for inventory and held actions.
+    return kind ? { key, def, inventory, kind } : null;
   }
 
   function getHeldAlcohol() {
@@ -603,7 +606,7 @@
         : null;
     return {
       icon: held.def.icon || (held.kind === 'drink' ? '🥤' : '🍽️'),
-      label: `${held.kind === 'drink' ? 'Drink' : held.kind === 'recipe' ? 'Read' : 'Eat'} ${held.def.label || held.key}`,
+      label: `${held.kind === 'drink' || held.kind === 'foodDrink' ? 'Drink' : held.kind === 'recipe' ? 'Read' : 'Eat'} ${held.def.label || held.key}`,
       action: 'consume_held_item',
       style: 'primary',
       allowed: true,
@@ -611,7 +614,7 @@
       // Food/drink use the shared press/hold/cancel/arm/release drink-style
       // windup (see held-item-action-input.js); raw reagents and recipe
       // scrolls stay immediate item actions.
-      holdToCommit: held.kind === 'drink' || held.kind === 'food',
+      holdToCommit: held.kind === 'drink' || held.kind === 'food' || held.kind === 'foodDrink',
     };
   }
 
@@ -727,7 +730,7 @@
 
   function commitHeldConsumable(expectedKey) {
     const held = getHeldConsumable();
-    if (!held || held.key !== expectedKey || (held.kind !== 'drink' && held.kind !== 'food')) {
+    if (!held || held.key !== expectedKey || (held.kind !== 'drink' && held.kind !== 'food' && held.kind !== 'foodDrink')) {
       itemDeps?.showToast?.('Nothing to consume.', false);
       return null;
     }
@@ -746,26 +749,15 @@
       return commitDrinkByKey(key);
     }
 
-    inventory[key]--;
-    itemDeps.clampInventoryStack?.(key);
-
-    const player = window.Combat?.deps?.player;
-    const healthRestore = Number(def.healthRestore ?? def.restoreHealth ?? def.health) || 0;
-    const staminaRestore = Number(def.staminaRestore ?? def.restoreStamina ?? def.stamina) || 0;
-    if (player && healthRestore > 0) {
-      player.health = Math.min(Number(player.maxHealth) || 100,
-        (Number(player.health) || 0) + healthRestore);
+    const result = window.CookingSystem?.consumeFood?.(key, null, { refresh: false });
+    itemDeps.showToast?.(result?.message || 'Nothing to consume.', !!result?.ok);
+    if (result?.ok) {
+      itemDeps.refreshItemScroll?.();
+      itemDeps.buildInventoryGrid?.();
+      itemDeps.refreshActionBar?.();
+      itemDeps.saveMemberWorldData?.();
     }
-    if (player && staminaRestore > 0) {
-      window.ResourceSystem?.restoreStamina?.(player, staminaRestore);
-    }
-
-    itemDeps.showToast?.(`${def.icon || '🍽️'} Ate ${def.label || key}.`, true);
-    itemDeps.refreshItemScroll?.();
-    itemDeps.buildInventoryGrid?.();
-    itemDeps.refreshActionBar?.();
-    itemDeps.saveMemberWorldData?.();
-    return { ok: true };
+    return result;
   }
 
   // Locks out a fresh begin() until the drink animation's strike-to-neutral
@@ -897,6 +889,7 @@
     getNpcSwigOfferAction,
     offerNpcSwig,
     isFood,
+    foodActionKind,
     isPotionOrDrink,
     isAlcoholDef,
     npcDrunkFraction,

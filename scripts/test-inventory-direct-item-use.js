@@ -82,11 +82,14 @@ const windowStub = {
   HudUpdate: { init() {}, refreshItemScroll() {} },
   CookingSystem: {
     init() {},
-    eat(key) {
-      cookedEats++;
+    consumeFood(key) {
       if (!(inventory[key] > 0)) return { ok: false, message: 'Nothing edible is selected.' };
+      const def = ITEM_DEFS[key]; // Fixture for the shared food owner, not a duplicate inventory implementation.
+      if (def.isCookedFood) cookedEats++;
       inventory[key]--;
-      return { ok: true, message: `Ate ${ITEM_DEFS[key].label}.` };
+      if (def.healthRestore) player.health = Math.min(player.maxHealth, player.health + def.healthRestore);
+      if (def.staminaRestore) player.stamina = Math.min(player.maxStamina, player.stamina + def.staminaRestore);
+      return { ok: true, message: `Ate ${def.label}.` };
     },
   },
   FarmCrates: { init() {} },
