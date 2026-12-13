@@ -198,6 +198,15 @@
     return window.ItemProcessing.getProcessingOutputs(definition.method, itemKey);
   }
   // Family automation uses the same real storage/queue and collection paths as manual operation.
+  function reserveStorageIngredients(stock, key, count) {
+    if (window.CookingSystem?.hydrateStorageDefinition?.(stock, key) === false) return null; // A conflicting generated identity must not enter the wrong recipe.
+    if (window.CookingSystem?.takeStorageQuality) return window.CookingSystem.takeStorageQuality(stock, key, count);
+    // Standalone farm tooling can still run without the cooking runtime.
+    if (!(Number(stock[key]) >= count)) return null;
+    stock[key] -= count;
+    return [{ stars: 3, amount: count }];
+  }
+
   function familyStorageAccess() {
     if (!deps?.hasFarmPermission?.('storage') || !deps.loadStorage || !deps.saveStorage) return null;
     return { load: deps.loadStorage, save: deps.saveStorage }; // Shared with livestock trough refilling.
@@ -217,6 +226,7 @@
   function familyStations({ includeInputs = true } = {}) {
     if (!deps) return [];
     const stock = includeInputs ? familyStorageAccess()?.load() || {} : {};
+    if (includeInputs) window.CookingSystem?.hydrateStorageDefinitions?.(stock); // Menu-only registration of shared generated ingredients.
     const assignments = window.RomanceFamily?.familyChores?.()?.processing || {};
     const stockedKeys = includeInputs ? Object.keys(stock).filter(key => stock[key] > 0) : []; // Read storage once when opening Farmwork.
     const large = buildings.filter(entry => isFamilyStation(entry.id)).map(entry => {
@@ -238,7 +248,9 @@
   }
   function familyJob(id, inputKey) {
     const storage = familyStorageAccess();
-    if (!storage || !isFamilyStation(id, inputKey)) return null;
+    if (!storage) return null;
+    if (inputKey && !deps.ITEM_DEFS[inputKey]) window.CookingSystem?.hydrateStorageDefinition?.(storage.load(), inputKey); // Resolve an unknown shared identity only when needed, not every worker tick.
+    if (!isFamilyStation(id, inputKey)) return null;
     const small = smallStation(id);
     if (small) {
       const common = { source: 'processing', key: 'processing:' + id, stationId: id, c: small.col, r: small.row };
@@ -267,7 +279,8 @@
       const storage = familyStorageAccess(), stock = storage?.load();
       if (!stock || !(stock[job.inputKey] > 0)) return false;
       const originalStock = { ...stock }; // Capture before saving, even if the storage adapter reuses its object.
-      const next = { ...originalStock, [job.inputKey]: stock[job.inputKey] - 1 };
+      const next = { ...originalStock }; // Copy-on-write grade ledger is restored with the original count on a rejected start.
+      if (!reserveStorageIngredients(next, job.inputKey, 1)) return false;
       if (storage.save(next) === false) return false; // Debit the real store before starting a batch; failed persistence cannot grant free goods.
       const result = small.startFamilyJob?.(job.inputKey, workerId);
       if (!result?.ok) { if (storage.save(originalStock) === false) deps.debugLog?.('Family processor refund could not restore storage; check saved farm data.','error'); return false; } // Rejected starts refund the reserved input.
@@ -279,21 +292,34 @@
     if (!deps.hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
     const entry = buildings.find(candidate => candidate.id === id); // Current building is resolved again at mutation time.
     if (!entry) return { ok: false, message: 'Building not found.' };
-    const outputs = outputsFor(entry.key, itemKey); // Same recipe resolver used by furniture stations and UI eligibility.
-    if (!outputs) return { ok: false, message: 'That ingredient cannot be processed here.' };
     if (!['bag', 'storage'].includes(source)) return { ok: false, message: 'Invalid ingredient source.' };
     const stock = source === 'storage' ? deps.loadStorage() : deps.inventory; // Queue takes custody of raw input before it starts processing.
+    if (source === 'storage' && window.CookingSystem?.hydrateStorageDefinition?.(stock, itemKey) === false) return { ok: false, message: 'Stored ingredient identity conflicts with the personal inventory.' };
+    const outputs = outputsFor(entry.key, itemKey); // Same recipe resolver used by furniture stations and UI eligibility.
+    if (!outputs) return { ok: false, message: 'That ingredient cannot be processed here.' };
     if (!Number.isSafeInteger(count) || count < 1 || count > (Number(stock[itemKey]) || 0)) return { ok: false, message: 'Enter a quantity you own.' };
     const needsLayoutCommit = !!workerId || source === 'storage'; // Storage reservations (manual or family) must be refunded if their queue cannot be saved.
     const previousQueue = needsLayoutCommit ? copy(entry.queue) : null, previousAt = entry.nextAt; // Used to restore the queue and clock after a rejected write.
     const originalStock = source === 'storage' ? { ...stock } : null;
-    if (source === 'storage' && deps.saveStorage({ ...stock, [itemKey]: stock[itemKey] - count }) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
-    for (let index = 0; index < count; index++) {
-      const stars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : source === 'bag' ? deps.consumeInput(itemKey) : 3; // Family output uses their own usefulness; manual storage inputs retain default quality.
+    let storedGroups = null; // Exact grade groups reserved from the world ledger, never an averaged grade.
+    if (source === 'storage') {
+      const next = { ...stock };
+      storedGroups = reserveStorageIngredients(next, itemKey, count);
+      if (!storedGroups || deps.saveStorage(next) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
+    }
+    function queueGroup(stars, amount) {
       const previous = entry.queue[entry.queue.length - 1]; // Coalesces identical quality batches without limiting queue capacity.
       if (previous?.itemKey === itemKey && previous.stars === stars && previous.outputs.length === outputs.length &&
-          previous.outputs.every((output, index) => output.key === outputs[index].key)) previous.count++; // Never merge batches with different frozen product identities.
-      else entry.queue.push({ itemKey, count: 1, stars, outputs: copy(outputs) });
+          previous.outputs.every((output, index) => output.key === outputs[index].key)) previous.count += amount; // Never merge different frozen identities.
+      else entry.queue.push({ itemKey, count: amount, stars, outputs: copy(outputs) });
+    }
+    if (storedGroups && !workerId) {
+      for (const group of storedGroups) queueGroup(group.stars, group.amount); // At most five queue operations, even for thousands of stored inputs.
+    } else {
+      for (let index = 0; index < count; index++) {
+        const stars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : deps.consumeInput(itemKey); // Preserve worker usefulness and the existing Pack policy.
+        queueGroup(stars, 1);
+      }
     }
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;
     if (needsLayoutCommit && deps.saveFarmLayout() === false) {
@@ -380,7 +406,9 @@
       select.style.cssText = 'width:100%;margin:8px 0';
       select.setAttribute('data-ctrl-default', '');
       select.setAttribute('aria-label', 'Ingredient and source');
-      for (const [source, stock] of [['bag', deps.inventory], ['storage', deps.loadStorage()]]) for (const [itemKey, count] of Object.entries(stock)) {
+      const sharedStock = deps.loadStorage(); // One detached snapshot for the production picker.
+      window.CookingSystem?.hydrateStorageDefinitions?.(sharedStock);
+      for (const [source, stock] of [['bag', deps.inventory], ['storage', sharedStock]]) for (const [itemKey, count] of Object.entries(stock)) {
         if (!(count > 0) || !outputsFor(entry.key, itemKey)) continue;
         const option = document.createElement('option'); // Item names cannot inject HTML into the menu.
         option.value = JSON.stringify({ source, itemKey }); option.textContent = `${deps.ITEM_DEFS[itemKey].label} · ${count} · ${source === 'bag' ? 'Bag' : 'Farm storage'}`; select.append(option);
@@ -398,7 +426,7 @@
     button('Close', () => modal.remove()).setAttribute('data-ctrl-cancel', '');
     const debug = document.createElement('details'); // Mobile-readable state; contains the most recent feature change.
     const heading = document.createElement('summary'); heading.textContent = 'Production diagnostics'; heading.setAttribute('tabindex', '0'); debug.append(heading);
-    const text = document.createElement('pre'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; text.textContent = JSON.stringify({ mostRecentChange: 'Manual storage-fed processor queues refund rejected layout saves; seed makers reserve shared ingredients before consuming Pack ingredients.', starterPlacement: { westOfColumn: STARTER_ENTRANCE_WEST_COL, firstRow: STARTER_SCAN_ROW }, worldTime: now(), building: serialize().find(record => record.id === id), lastError }, null, 2); debug.append(text); panel.append(debug);
+    const text = document.createElement('pre'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; text.textContent = JSON.stringify({ mostRecentChange: 'Shared-storage processors and seed makers preserve exact ingredient grades and generated identities; worker usefulness still determines family output quality.', starterPlacement: { westOfColumn: STARTER_ENTRANCE_WEST_COL, firstRow: STARTER_SCAN_ROW }, worldTime: now(), building: serialize().find(record => record.id === id), lastError }, null, 2); debug.append(text); panel.append(debug);
     modal.append(panel); document.body.append(modal);
   }
   function connectedCrops(entry, grid) {
@@ -503,12 +531,14 @@
       : crops.ensure(first.itemKey) || { seedKey: deps.cropData[family]?.seedKey, label: deps.cropData[family]?.label };
     if (!offspring?.seedKey) return { ok: false, message: 'No compatible seeds were produced.' };
     const storageChoices = choices.filter(choice => choice.source === 'storage'); // Reserve all shared parents before touching personal stock or the queue.
-    for (const choice of storageChoices) storage[choice.itemKey]--;
-    if (storageChoices.length && deps.saveStorage(storage) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
-    const quality = []; // Bag-grown input quality is consumed normally; storage crops use a neutral 3★ until storage grades are migrated.
-    for (const choice of choices) {
-      quality.push(choice.source === 'bag' ? (Number(deps.consumeInput(choice.itemKey)) || 3) : 3);
+    const quality = []; // Both sources contribute their exact reserved quality; family output rules are unchanged.
+    for (const choice of storageChoices) {
+      const groups = reserveStorageIngredients(storage, choice.itemKey, 1);
+      if (!groups) return { ok: false, message: 'Could not reserve stored ingredient.' };
+      quality.push(groups[0].stars);
     }
+    if (storageChoices.length && deps.saveStorage(storage) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
+    for (const choice of choices) if (choice.source === 'bag') quality.push(Number(deps.consumeInput(choice.itemKey)) || 3);
     entry.queue.push({ itemKey: first.itemKey, count: 1, stars: Math.min(...quality),
       outputs: [{ key: offspring.seedKey, label: offspring.label + ' Seeds' }] }); // Queue snapshots preserve the generated seed key across saves.
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;

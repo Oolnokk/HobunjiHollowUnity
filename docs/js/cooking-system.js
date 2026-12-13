@@ -168,25 +168,38 @@
     if (!deps.inventoryItems.some(entry => entry.key === key)) deps.inventoryItems.push({ key, icon: normalized.icon, label: definition.label.toUpperCase(), max: 99 });
   }
 
-  function reconcileQuality(key) {
-    const count = Math.max(0, Number(deps.inventory[key]) || 0); // Used as the authoritative total stack size.
-    const bucket = qualityBuckets[key] || (qualityBuckets[key] = {}); // Used to hold tracked quantities by star tier.
-    let tracked = [1, 2, 3, 4, 5].reduce((sum, stars) => sum + Math.max(0, Number(bucket[stars]) || 0), 0); // Used to detect legacy/untracked inventory.
-    if (tracked < count) {
-      const fallback = Math.max(1, Math.min(5, Math.round(Number(deps.ITEM_DEFS[key]?.cookingDefaultStars) || 3))); // Used to assign old stacks a reasonable quality.
-      bucket[fallback] = (Number(bucket[fallback]) || 0) + count - tracked;
-      tracked = count;
+  const QUALITY_TIERS = [1, 2, 3, 4, 5]; // Shared by Pack and farm-storage quality accounting.
+  const STORAGE_FOOD_KEY = '__foodStock'; // Reserved world-storage sidecar; each entry holds grades and optional generated identity.
+  let lastStorageTransfer = null; // Latest transfer outcome for the existing cooking diagnostics.
+
+  function defaultItemQuality(key) {
+    return Math.max(1, Math.min(5, Math.round(Number(deps.ITEM_DEFS[key]?.cookingDefaultStars) || 3)));
+  }
+
+  function reconcileQualityBucket(bucket, count, fallback) {
+    let tracked = 0; // Normalizes malformed saved counts before matching authoritative stock.
+    for (const stars of QUALITY_TIERS) {
+      const raw = Number(bucket[stars]); // Used to repair legacy or corrupted quality quantities.
+      if (Number.isSafeInteger(raw) && raw > 0) { bucket[stars] = raw; tracked += raw; }
+      else delete bucket[stars]; // Keep sparse records; ungraded Pack items must not gain five empty save fields.
     }
-    if (tracked > count) {
-      let excess = tracked - count; // Used to trim phantom quality units after selling/consuming through older paths.
-      for (const stars of [1, 2, 3, 4, 5]) {
-        const remove = Math.min(excess, Number(bucket[stars]) || 0);
-        bucket[stars] = (Number(bucket[stars]) || 0) - remove;
+    if (tracked < count) bucket[fallback] = (bucket[fallback] || 0) + count - tracked;
+    else if (tracked > count) {
+      let excess = tracked - count; // Preserve highest known grades when an older count-only path removed stock.
+      for (const stars of QUALITY_TIERS) {
+        const remove = Math.min(excess, bucket[stars] || 0); // Used to trim untracked removals consistently in both containers.
+        if (remove) bucket[stars] -= remove;
         excess -= remove;
         if (!excess) break;
       }
     }
     return bucket;
+  }
+
+  function reconcileQuality(key) {
+    const count = Math.max(0, Math.floor(Number(deps.inventory[key]) || 0)); // Pack count remains authoritative.
+    const bucket = qualityBuckets[key] || (qualityBuckets[key] = {}); // Existing character-scoped grade ledger.
+    return reconcileQualityBucket(bucket, count, defaultItemQuality(key));
   }
 
   function recordItemQuality(key, stars, amount = 1) {
@@ -262,18 +275,9 @@
     const requested = amount; // Validated whole units, shared by policy-based withdrawals.
     if ((deps.inventory[key] || 0) < requested) return null;
     const order = policy === 'highest' ? [5, 4, 3, 2, 1] : lowestQualityOrder(key);
-    let remaining = requested;
-    const groups = [];
-    const bucket = reconcileQuality(key); // One reconciliation per multi-tier withdrawal, not twice per tier.
-    for (const stars of order) {
-      if (remaining <= 0) break;
-      const have = Math.max(0, Number(bucket[stars]) || 0);
-      if (!have) continue;
-      const take = Math.min(have, remaining);
-      groups.push({ stars, amount: take });
-      remaining -= take;
-    }
-    if (remaining > 0) return null;
+    const bucket = reconcileQuality(key); // One reconciliation per multi-tier withdrawal.
+    const groups = planQualityGroups(bucket, requested, order); // Same selection logic used by storage transfers.
+    if (!groups) return null;
     for (const group of groups) bucket[group.stars] -= group.amount;
     deps.inventory[key] -= requested;
     deps.clampInventoryStack(key);
@@ -294,6 +298,158 @@
 
   function consumeLowestQuality(key, amount = 1) {
     return consumeQualityByPolicy(key, amount, 'lowest')?.stars ?? null;
+  }
+
+  function planQualityGroups(bucket, amount, order) {
+    let remaining = amount; // Used to plan the entire debit before any stock mutation.
+    const groups = []; // Exact per-grade units, never an averaged grade.
+    for (const stars of order) {
+      const take = Math.min(remaining, Math.max(0, Number(bucket[stars]) || 0)); // Available units in this tier.
+      if (take) groups.push({ stars, amount: take });
+      remaining -= take;
+      if (!remaining) return groups;
+    }
+    return null;
+  }
+
+  function isQualityTrackedItem(definition) {
+    if (!definition) return false;
+    if (definition.cat === 'crop' || definition.cat === 'processed' || definition.isCookedFood) return true;
+    if (definition.cookingDefaultStars != null || definition.cookingCategories?.length) return true;
+    if (window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(definition)) return true;
+    const tags = (definition.tags || []).map(tag => String(tag).toLowerCase()); // Mirrors the Pack's existing quality eligibility.
+    return tags.includes('meat') || tags.includes('fish');
+  }
+
+  function storageFoodEntry(store, key) {
+    return Object.hasOwn(store?.[STORAGE_FOOD_KEY] || {}, key) ? store[STORAGE_FOOD_KEY][key] : null;
+  }
+
+  function storageDefinition(key) {
+    if (Object.hasOwn(cookedDefinitions, key)) return { kind: 'cooked', value: cookedDefinitions[key] };
+    const processed = window.ItemProcessing?.getProcessedDefinition?.(key); // Look up only this identity, not the entire dynamic catalog.
+    return processed ? { kind: 'processed', value: processed } : null;
+  }
+
+  function stableDefinitionJson(value) {
+    // Compare saved definitions without depending on property insertion order.
+    if (Array.isArray(value)) return '[' + value.map(stableDefinitionJson).join(',') + ']';
+    if (value && typeof value === 'object') return '{' + Object.keys(value).filter(key => value[key] !== undefined).sort().map(key => JSON.stringify(key) + ':' + stableDefinitionJson(value[key])).join(',') + '}';
+    return JSON.stringify(value);
+  }
+
+  function sameStorageDefinition(a, b) {
+    return !a || !b || stableDefinitionJson(a) === stableDefinitionJson(b);
+  }
+
+  function hydrateStorageDefinition(store, key) {
+    const saved = storageFoodEntry(store, key)?.definition; // Generated foods belong to the world while in shared storage.
+    if (!saved) return true; // Legacy count-only stock has no frozen identity to restore.
+    if (!(Number(store[key]) > 0) || !/^[\w-]+$/.test(key) || Object.hasOwn(Object.prototype, key)) return false;
+    const current = storageDefinition(key); // Never replace a different identity while personal copies still exist.
+    if (current && sameStorageDefinition(current, saved)) return true;
+    if (current && Number(deps.inventory[key]) > 0) return false;
+    if (saved.kind === 'cooked' && saved.value && typeof saved.value.label === 'string' &&
+        saved.value.foodEffects && typeof saved.value.foodEffects === 'object' && !Array.isArray(saved.value.foodEffects)) {
+      registerCookedDefinition(key, saved.value);
+      return true;
+    }
+    if (saved.kind === 'processed' && saved.value?.key === key) return !!window.ItemProcessing?.importProcessedDefinition?.(saved.value);
+    return false;
+  }
+
+  function hydrateStorageDefinitions(store) {
+    if (!deps) return;
+    for (const key of Object.keys(store?.[STORAGE_FOOD_KEY] || {})) hydrateStorageDefinition(store, key);
+  }
+
+  function storageQualityBucket(store, key) {
+    const entry = storageFoodEntry(store, key); // Copy only the affected grade record; saved storage snapshots stay detached.
+    const count = Math.max(0, Math.floor(Number(store[key]) || 0)); // Legacy storage counts are authoritative.
+    return reconcileQualityBucket({ ...entry?.quality }, count, defaultItemQuality(key));
+  }
+
+  function storedFoodLabel(store, key) {
+    return storageFoodEntry(store, key)?.definition?.value?.label || deps.ITEM_DEFS[key]?.label || key;
+  }
+
+  function storageQualityEntries(store, key) {
+    if (!storageFoodEntry(store, key) && !isQualityTrackedItem(deps.ITEM_DEFS[key])) return [];
+    const bucket = storageQualityBucket(store, key); // Shared display of legacy and explicitly stored grades.
+    return [5, 4, 3, 2, 1].filter(stars => bucket[stars] > 0).map(stars => ({ stars, count: bucket[stars] }));
+  }
+
+  function writeStorageFoodEntry(store, key, bucket, definition) {
+    const records = { ...store[STORAGE_FOOD_KEY] }; // Copy-on-write prevents rollback snapshots sharing mutable grade objects.
+    if (store[key] > 0) {
+      const quality = Object.fromEntries(QUALITY_TIERS.filter(stars => bucket[stars] > 0).map(stars => [stars, bucket[stars]])); // Persist only nonempty tiers.
+      records[key] = { quality, ...(definition ? { definition: JSON.parse(JSON.stringify(definition)) } : {}) };
+    } else delete records[key];
+    store[STORAGE_FOOD_KEY] = records;
+  }
+
+  // Mutate only the caller's detached storage snapshot; the caller owns its save/rollback.
+  function takeStorageQuality(store, key, amount, stars = null) {
+    if (!deps || typeof key !== 'string' || key.startsWith('__') || Object.hasOwn(Object.prototype, key) || !Number.isSafeInteger(amount) || amount <= 0 || !Number.isSafeInteger(Number(store?.[key])) || Number(store[key]) < amount) return null;
+    const selected = stars == null ? null : Number(stars); // Explicit grade selection must never silently consume another tier.
+    if (selected != null && !QUALITY_TIERS.includes(selected)) return null;
+    const entry = storageFoodEntry(store, key); // Retain the stored identity until the last unit is withdrawn.
+    const bucket = storageQualityBucket(store, key);
+    const groups = planQualityGroups(bucket, amount, selected == null ? QUALITY_TIERS : [selected]);
+    if (!groups) return null;
+    for (const group of groups) bucket[group.stars] -= group.amount;
+    store[key] = Number(store[key]) - amount;
+    if (isFarmFoodStock(store, key)) writeStorageFoodEntry(store, key, bucket, entry?.definition);
+    return groups;
+  }
+
+  function isFarmFoodStock(store, key) {
+    if (!deps || typeof key !== 'string' || key.startsWith('__') || Object.hasOwn(Object.prototype, key)) return false;
+    if (window.AlchemySystem?.parseBrewedItemKey?.(key) || window.AlchemySystem?.getPotionEffectsFromKey?.(key)) return false;
+    return !!storageFoodEntry(store, key) || isQualityTrackedItem(deps.ITEM_DEFS[key]);
+  }
+
+  // Returns null for non-food inventory, so existing alchemy/furniture paths retain ownership.
+  function transferFarmFood(store, key, amount, direction, save, stars = null) {
+    if (!deps || !store || typeof save !== 'function' || typeof key !== 'string' || key.startsWith('__') || Object.hasOwn(Object.prototype, key)) return null;
+    const entry = storageFoodEntry(store, key); // Current world entry, if this stock was previously graded.
+    if (!isFarmFoodStock(store, key)) return null;
+    const fail = message => (lastStorageTransfer = { ok: false, key, direction, message }); // Mobile-readable failure without a silent grade conversion.
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !['deposit', 'withdraw'].includes(direction)) return fail('Invalid food transfer.');
+    const selected = stars == null ? null : Number(stars); // Exact tier selected by the Farm Storage row.
+    if (selected != null && !QUALITY_TIERS.includes(selected)) return fail('Invalid food quality.');
+    const next = { ...store }; // No shared-state mutation before the storage write succeeds.
+    let groups;
+    if (direction === 'deposit') {
+      const definition = storageDefinition(key); // Freeze generated meal or processed-product identity beside its grades.
+      if (Number(store[key]) > 0 && !sameStorageDefinition(entry?.definition, definition)) return fail('Different food identities share this legacy item key; keep them separate.');
+      const bucket = { ...reconcileQuality(key) }; // Planning must not debit Pack until the storage save succeeds.
+      const bottle = window.HobunjiDrunkGameplayBridge?.getBottleSwigStatus?.(key, deps.ITEM_DEFS[key]); // Preserve an already-open bottle in the character who opened it.
+      if (bottle && bottle.remaining < bottle.total) bucket[bottle.stars] = Math.max(0, (bucket[bottle.stars] || 0) - 1);
+      groups = planQualityGroups(bucket, amount, selected == null ? lowestQualityOrder(key) : [selected]);
+      if (!groups) return fail('Not enough unopened food of that quality.');
+      const storedBucket = storageQualityBucket(store, key);
+      for (const group of groups) storedBucket[group.stars] = (storedBucket[group.stars] || 0) + group.amount;
+      next[key] = (Number(store[key]) || 0) + amount;
+      writeStorageFoodEntry(next, key, storedBucket, entry?.definition || definition);
+    } else {
+      if (entry?.definition && !hydrateStorageDefinition(store, key)) return fail('This food identity conflicts with personal stock or could not be restored.');
+      if (admissibleStock(key, amount) !== amount) return fail('Make room in your bag to take this food.');
+      groups = takeStorageQuality(next, key, amount, selected);
+      if (!groups) return fail('Not enough stored food of that quality.');
+    }
+    try {
+      if (save(next) === false) return fail('Could not save farm storage.');
+    } catch (_) { return fail('Could not save farm storage.'); }
+    if (direction === 'deposit') {
+      const bucket = reconcileQuality(key); // Synchronous storage write succeeded; apply the exact planned debit.
+      for (const group of groups) bucket[group.stars] -= group.amount;
+      deps.inventory[key] -= amount;
+      deps.clampInventoryStack(key);
+    } else {
+      for (const group of groups) addQualityStock(key, group.stars, group.amount);
+    }
+    return (lastStorageTransfer = { ok: true, key, direction, groups, amount });
   }
 
   function favoriteId(recipe, slots) {
@@ -856,6 +1012,7 @@
     selectedSlots = {};
     heldQuality = null;
     lastFoodConsumption = null;
+    lastStorageTransfer = null;
     qualityBuckets = saved.qualityBuckets && typeof saved.qualityBuckets === 'object' ? JSON.parse(JSON.stringify(saved.qualityBuckets)) : {};
     unlockedRecipeIds = new Set(Array.isArray(saved.unlockedRecipeIds) ? saved.unlockedRecipeIds : []); // Used to restore opt-in recipe visibility before the next hearth render.
     favoriteRecipes = (Array.isArray(saved.favoriteRecipes) ? saved.favoriteRecipes : []).filter(entry => {
@@ -993,7 +1150,7 @@
     const cookingYieldChance = Math.min(0.25, Math.max(0, cookingYieldRank) * 0.25); // Mirrors the authoritative cook() roll above for mobile-readable diagnostics.
     const now = currentGameHour(); // Makes the active timer values inspectable on mobile without developer tools.
     const activeSummary = activeFoodEffects.map(effect => `${effect.key}+${effect.stacks} (${Number.isFinite(now) && Number.isFinite(effect.expiresAtGameHour) ? Math.max(0, effect.expiresAtGameHour - now).toFixed(1) : Number(effect.remainingHours || 0).toFixed(1)}h)`).join(', ') || 'none';
-    output.textContent = `Station: ${isOpen() ? 'hearth open' : 'closed'}\nFood duration: ${FOOD_DURATION_HOURS} in-game hours\nCooking Yield perk: ${cookingYieldRank} (extra serving ${(cookingYieldChance * 100).toFixed(0)}%)\nRecipes: ${data().recipes.length}\nUnlocked special recipes: ${[...unlockedRecipeIds].join(', ') || 'none'}\nSaved assemblies: ${favoriteRecipes.length} (loaded: ${activeFavoriteId || 'none'})\nRegistered ingredients: ${Object.keys(deps.ITEM_DEFS).filter(key => deps.ITEM_DEFS[key].cookingCategories).length}\nTracked quality units: ${tracked}\nCooked definitions: ${Object.keys(cookedDefinitions).length}\nActive food effects: ${activeSummary}\nLast consumed: ${lastFoodConsumption ? JSON.stringify(lastFoodConsumption) : 'none'}\n\n${processingDiagnostics}${lastProcessing ? `\n\n${lastProcessing}` : ''}${banubuDiagnostics ? `\n\n${banubuDiagnostics}` : ''}`;
+    output.textContent = `Station: ${isOpen() ? 'hearth open' : 'closed'}\nFood duration: ${FOOD_DURATION_HOURS} in-game hours\nCooking Yield perk: ${cookingYieldRank} (extra serving ${(cookingYieldChance * 100).toFixed(0)}%)\nRecipes: ${data().recipes.length}\nUnlocked special recipes: ${[...unlockedRecipeIds].join(', ') || 'none'}\nSaved assemblies: ${favoriteRecipes.length} (loaded: ${activeFavoriteId || 'none'})\nRegistered ingredients: ${Object.keys(deps.ITEM_DEFS).filter(key => deps.ITEM_DEFS[key].cookingCategories).length}\nTracked quality units: ${tracked}\nCooked definitions: ${Object.keys(cookedDefinitions).length}\nActive food effects: ${activeSummary}\nLast consumed: ${lastFoodConsumption ? JSON.stringify(lastFoodConsumption) : 'none'}\nLast storage transfer: ${lastStorageTransfer ? JSON.stringify(lastStorageTransfer) : 'none'}\n\n${processingDiagnostics}${lastProcessing ? `\n\n${lastProcessing}` : ''}${banubuDiagnostics ? `\n\n${banubuDiagnostics}` : ''}`;
   }
 
   function render() {
@@ -1046,6 +1203,7 @@
     init, restore, serialize, repairPreservedInventory, update, openAtHearth, close, isOpen, eat, recordItemQuality, consumeBestQuality,
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
+    isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
     registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,

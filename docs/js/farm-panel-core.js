@@ -1814,17 +1814,22 @@
     if (!canAccess) return;
 
     const store = ensureStarterWindowsInFarmStorage();
+    const food = window.CookingSystem; // Shared owner of exact grades and generated definitions.
+    food?.hydrateStorageDefinitions?.(store);
     const bagList = document.getElementById('farmStorageBagList');
     if (bagList) {
       const keys = Object.keys(deps.inventory).filter(k => k !== 'gold' && deps.ITEM_DEFS[k] && (deps.inventory[k] || 0) > 0);
       bagList.innerHTML = keys.length ? '' : '<div class="farm-note">Bag is empty.</div>';
       keys.forEach(k => {
         const def = deps.ITEM_DEFS[k];
-        const row = document.createElement('div');
-        row.className = 'farm-storage-row';
-        row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)} ×${deps.inventory[k]}</span><button class="settings-small-btn">Store</button>`;
-        row.querySelector('button').addEventListener('click', () => depositToFarmStorage(k, 1));
-        bagList.appendChild(row);
+        const grades = food?.isFarmFoodStock?.(store, k) ? food.availableQualityEntries(k) : []; // Each graded stack gets its own explicit transfer control.
+        for (const grade of grades.length ? grades : [{ stars: null, count: deps.inventory[k] }]) {
+          const row = document.createElement('div');
+          row.className = 'farm-storage-row';
+          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}</span><button class="settings-small-btn">Store</button>`;
+          row.querySelector('button').addEventListener('click', () => depositToFarmStorage(k, 1, grade.stars));
+          bagList.appendChild(row);
+        }
       });
     }
     const boxList = document.getElementById('farmStorageBoxList');
@@ -1833,27 +1838,42 @@
       boxList.innerHTML = keys.length ? '' : '<div class="farm-note">Storage is empty.</div>';
       keys.forEach(k => {
         const def = deps.ITEM_DEFS[k] || { icon: '📦', label: k };
-        const row = document.createElement('div');
-        row.className = 'farm-storage-row';
-        row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)} ×${store[k]}</span><button class="settings-small-btn">Take</button>`;
-        row.querySelector('button').addEventListener('click', () => withdrawFromFarmStorage(k, 1));
-        if (window.FurniturePlacer?.canPlaceFromStorage?.(k)) {
-          const placeButton = document.createElement('button'); // Starts ordinary reticle placement directly from shared farm stock.
-          placeButton.className = 'settings-small-btn';
-          placeButton.textContent = 'Place';
-          placeButton.addEventListener('click', () => window.FurniturePlacer.placeFromStorage(k));
-          row.appendChild(placeButton);
+        const graded = food?.isFarmFoodStock?.(store, k); // Potion provenance remains with AlchemySystem.
+        const grades = graded ? food.storageQualityEntries(store, k) : [];
+        const label = graded ? food.storedFoodLabel(store, k) : def.label; // A conflicting legacy identity retains its own visible name.
+        for (const grade of grades.length ? grades : [{ stars: null, count: store[k] }]) {
+          const row = document.createElement('div');
+          row.className = 'farm-storage-row';
+          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}</span><button class="settings-small-btn">Take</button>`;
+          row.querySelector('button').addEventListener('click', () => withdrawFromFarmStorage(k, 1, grade.stars));
+          if (window.FurniturePlacer?.canPlaceFromStorage?.(k)) {
+            const placeButton = document.createElement('button'); // Starts ordinary reticle placement directly from shared farm stock.
+            placeButton.className = 'settings-small-btn';
+            placeButton.textContent = 'Place';
+            placeButton.addEventListener('click', () => window.FurniturePlacer.placeFromStorage(k));
+            row.appendChild(placeButton);
+          }
+          boxList.appendChild(row);
         }
-        boxList.appendChild(row);
       });
     }
   }
 
-  function depositToFarmStorage(key, amount) {
+  function finishFoodStorageTransfer(result) {
+    if (!result) return false;
+    if (!result.ok) { deps.showToast?.(result.message, false); return true; }
+    deps.saveMemberWorldData(); // World stock and grade metadata were committed together before the Pack changed.
+    renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
+    window.HudUpdate?.refreshItemScroll?.(); // Held-item wheel and quality selections reflect the transfer immediately.
+    return true;
+  }
+
+  function depositToFarmStorage(key, amount, stars = null) {
     if (!deps.hasFarmPermission('storage')) return;
     const n = Math.min(amount, deps.inventory[key] || 0);
     if (n <= 0) return;
     const store = deps._loadWorldStorage(); // World-level stock holds provenance even when another character withdraws it.
+    if (finishFoodStorageTransfer(window.CookingSystem?.transferFarmFood?.(store, key, n, 'deposit', deps._saveWorldStorage, stars))) return;
     const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Only authored alchemy stacks require the provenance sidecar.
     if (potion) {
       const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Reserved world-storage metadata ignored by ordinary item rows.
@@ -1867,12 +1887,13 @@
     renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
   }
 
-  function withdrawFromFarmStorage(key, amount) {
+  function withdrawFromFarmStorage(key, amount, stars = null) {
     if (!deps.hasFarmPermission('storage')) return;
     const store = deps._loadWorldStorage();
     const room = Math.max(0, (window.InventoryStacks?.MAX_TOTAL || 9999) - (deps.inventory[key] || 0)); // Do not discard bottles when a bag is already full.
     const n = Math.min(amount, store[key] || 0, room);
     if (n <= 0) return;
+    if (finishFoodStorageTransfer(window.CookingSystem?.transferFarmFood?.(store, key, n, 'withdraw', deps._saveWorldStorage, stars))) return;
     const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Restore the original colors instead of treating returned potions as newly found.
     if (potion) {
       const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Persist the shared stock's remaining ingredient counts.

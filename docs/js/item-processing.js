@@ -501,11 +501,20 @@
     return JSON.parse(JSON.stringify([...processedDefinitions.values()]));
   }
 
+  function getProcessedDefinition(key) {
+    const definition = processedDefinitions.get(key); // Shared storage snapshots one identity rather than serializing the entire registry.
+    return definition ? JSON.parse(JSON.stringify(definition)) : null;
+  }
+
+  function importProcessedDefinition(output) {
+    if (!isTrackedProcessedOutput(output)) return false;
+    ensureProcessedItemDef(output);
+    return true;
+  }
+
   function restoreProcessedDefinitions(saved) {
     processedDefinitions.clear();
-    for (const output of Array.isArray(saved) ? saved : []) {
-      if (isTrackedProcessedOutput(output)) ensureProcessedItemDef(output);
-    }
+    for (const output of Array.isArray(saved) ? saved : []) importProcessedDefinition(output);
   }
 
   function ensureProcessedItemDef(output) {
@@ -593,7 +602,7 @@
     isWheelEligible,
     ensureProcessedItemDef,
     serializeProcessedDefinitions,
-    restoreProcessedDefinitions,
+    restoreProcessedDefinitions, getProcessedDefinition, importProcessedDefinition,
     repairPreservedDefs, migrateQueuedOutput,
     BASE_PROCESS_HOURS, baseProcessHours, processBuffMultiplier, gameHour, formatProcessHours, enrichOutputs,
   };
