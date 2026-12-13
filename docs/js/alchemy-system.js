@@ -742,11 +742,17 @@
       const id = definition.application === 'groundFire' ? 'burningHealth' : definition.afflictionId; // Instant splash; ground fire also persists in the world.
       const resource = window.ResourceSystem;
       const impactOpts = { environmental: true, responsibleActor: Object.hasOwn(options,'responsibleActor') ? options.responsibleActor : options.killCreditAttacker ?? null, killCreditAttacker: options.killCreditAttacker, damageSource: 'flask' }; // Keep combat responsibility independent of rewards.
-      if (!options.skipEmpower && options.killCreditAttacker && resource?.addAttackAffliction) resource.addAttackAffliction(entity, id, amount, impactOpts); // Retain the existing player splash path.
+      let added; // Actual accepted buildup for the impact popup, after resistance and caps.
+      if (!options.skipEmpower && options.killCreditAttacker && resource?.addAttackAffliction) added = resource.addAttackAffliction(entity, id, amount, impactOpts); // Retain the existing player splash path.
       else {
-        const added = resource?.addAffliction?.(entity, id, amount); // Preserve the NPC splash's existing magnitude rules.
+        added = resource?.addAffliction?.(entity, id, amount); // Preserve the NPC splash's existing magnitude rules.
         if (resource?.AFFLICTIONS?.[id]?.family && resource.AFFLICTIONS[id].family !== 'enhanced') resource.recordCombatImpact?.(entity, impactOpts, added);
         if (added > 0 && (resource?.AFFLICTIONS?.[id]?.family === 'damage' || ['entrancedHealth','bruisedHealth','frostbittenStamina'].includes(id))) window.PlayerDowned?.recordDamageContribution?.(entity, impactOpts, added);
+      }
+      // Alchemical buildup is not a weapon hit: present its actual delta without changing combat attribution or modifiers.
+      if (options.splash && added > 0) {
+        const popup = window.WorldPopupText; // Shared combat text, local ownership and visible target rules.
+        if (popup?.isLocalCombatSource?.(impactOpts.responsibleActor)) popup.showCombatEffect?.(entity, id, added, true, 'flask');
       }
     }
     else if (definition.application === 'buff') addTimedEffect(definition, factor, options.potencyTier || 0);
