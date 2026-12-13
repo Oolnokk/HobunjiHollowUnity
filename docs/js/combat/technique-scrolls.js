@@ -45,7 +45,7 @@
     return Number(weightedPick(Object.entries(SOURCE_WEIGHTS[tier]).map(([value, weight]) => ({ value: Number(value), weight })))) || 1;
   }
 
-  function ability(id) { return window.Combat?.abilities?.get?.(id) || null; }
+  function ability(id) { return window.Combat?.abilities?.get?.(id) || window.ComboManeuvers?.get(id) || null; }
   function isTechnique(value) {
     const def = typeof value === 'string' ? ability(value) : value; // Used to accept either an ability id or registry definition.
     return !!def && CATS.includes(def.category);
@@ -477,7 +477,7 @@
     getUnlockedTechniqueIds: () => [...unlocked].sort(),
     getDebug() {
       const all = allTechniques(); // Used to expose learned/locked state and scroll inventory through existing mobile debug inspection.
-      return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: allManuals().map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
+      return { ready: !!itemDeps, manualHeldItem: itemDeps?.getManualHeldItem?.() || null, resolvedHeldBagKey: selectedHeldBagItem()?.key || null, unlocked: [...unlocked].sort(), locked: all.filter(def => !unlocked.has(def.id)).map(def => ({ id: def.id, label: def.label, category: def.category })), manuals: [...allManuals(), ...allComboManeuverManuals()].map(manual => ({ ...manual, count: Number(itemDeps?.inventory?.[manual.key]) || 0, learned: unlocked.has(manual.abilityId) })), scrollCounts: Object.fromEntries(Object.entries(SCROLLS).map(([tier, s]) => [tier, Number(itemDeps?.inventory?.[s.key]) || 0])), lastEvent: lastEvent && { ...lastEvent } };
     },
     devGrantScroll(tier) { return window.Combat?.deps?.isDevMode?.() ? !!grantScroll(tier, 'Dev debug') : false; },
   };

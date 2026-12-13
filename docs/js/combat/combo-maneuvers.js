@@ -23,6 +23,58 @@
   add('comboCyclone','Cyclone',roles[2],{geometry:'circle',rangeScale:1.1,cadenceScale:1.35,staminaScale:1.45,impacts:[hit(.85,.25,1,1.1)]});
   add('comboFinalBarrage','Final Barrage',roles[2],{cadenceScale:.55,staminaScale:1.35,impacts:[hit(.25,.35,.25,.2),hit(.25,.5,.25,.3),hit(.5,.65,.5,.75)]});
   add('comboCrushingStrike','Crushing Strike',roles[2],{coneScale:.75,cadenceScale:1.25,staminaScale:1.25,impacts:[hit(1.2,.8,1,1.2)]});
+  // Reuse the existing weapon-neutral quick-attack keyframes, preserving their authored grip and reach envelope.
+  const poseDonors = Object.freeze({
+    comboAdvancingStrike:'mercySpike', comboBroadStrike:'backstabFlick',
+    comboRapidOpener:'opportunistJab', comboDoubleStrike:'crossStrike',
+    comboTripleStrike:'opportunistJab', comboWhirl:'backstabFlick',
+    comboDrivingStrike:'reelingStrike', comboGroundbreaker:'crushingCorner',
+    comboCyclone:'reelingStrike', comboFinalBarrage:'retaliator',
+    comboCrushingStrike:'crushingCorner',
+  }); // One donor per technique, resolved to its authored sweep or thrust counterpart.
+  function poseFor(id, form) {
+    const donor=poseDonors[id]; // Donor forms are already independently authored and use the shared melee spacing calibration.
+    if (!donor || !['sweep','thrust'].includes(form)) return null;
+    const api=window.AttackPoseTemplates;
+    const templateId=api?.quickTemplateId(donor,form==='sweep'?'swingCombo':'pokeCombo');
+    const result=templateId && api.poseFor(templateId);
+    if(!result) return null;
+    result.dirSign=1; // Gameplay and editor own mirroring; donor-specific backhand hints must not double-mirror.
+    if(id==='comboWhirl'||id==='comboCyclone'){
+      // One full turn during the strike phase, using the existing unwrapped bodyYaw channel.
+      result.windup.bodyYaw=-180; result.strike.bodyYaw=180;
+      if(form==='thrust'){result.windup.z=-.12;result.strike.z=.26;result.windup.yaw=35;result.strike.yaw=8;}
+      if(id==='comboCyclone'){result.windup.y=.19;result.strike.y=.15;result.windup.bodySink=8;result.strike.bodySink=12;}
+    }else if(id==='comboGroundbreaker'){
+      result.windup.y=.27;result.strike.y=.015;result.strike.pitch=form==='sweep'?65:48;
+      result.strike.bodySink=18;result.strike.path='overhead';
+    }else if(id==='comboTripleStrike'){
+      result.windup.bodyYaw*=.72;result.strike.bodyYaw*=.8; // Shorter chamber for three fast repetitions.
+    }else if(id==='comboFinalBarrage'){
+      result.windup.bodySink=12;result.strike.bodySink=8;
+    }else if(id==='comboCrushingStrike'){
+      result.windup.bodySink=7;result.strike.bodySink=16;
+    }
+    return result;
+  }
+  function impactStep(baseStep, maneuver, index) {
+    if(!maneuver || maneuver.isDefault) return baseStep;
+    const impact=maneuver.impacts[index]; // One immutable budget entry shared by runtime and editor.
+    if(!impact) return baseStep;
+    const final=index===maneuver.impacts.length-1;
+    const circular=maneuver.geometry==='circle';
+    const spin=maneuver.id==='comboWhirl'||maneuver.id==='comboCyclone';
+    const total=(baseStep.windupS+baseStep.strikeS)*maneuver.cadenceScale;
+    return {...baseStep, name:maneuver.label, damageMul:baseStep.damageMul*impact.damage,
+      knockbackMul:baseStep.knockbackMul*impact.knockback,rangeMul:baseStep.rangeMul*maneuver.rangeScale,
+      halfConeDeg:circular?180:baseStep.halfConeDeg*maneuver.coneScale,lungeMul:baseStep.lungeMul*impact.lunge,
+      staminaCost:baseStep.staminaCost*maneuver.staminaScale,
+      windupS:spin?total*.35:baseStep.windupS*maneuver.cadenceScale,
+      strikeS:spin?total*.65:baseStep.strikeS*maneuver.cadenceScale,
+      holdS:(baseStep.holdS||0)*(final?maneuver.cadenceScale:0),
+      returnS:final?(baseStep.returnS||0)*maneuver.cadenceScale:0,
+      heavy:baseStep.heavy&&final};
+  }
   const discoverySources=Object.freeze(['buriedTreasure','gulletFish']); // Temporary distribution policy, independent of saved unlocks.
   function get(id){return definitions.get(id)||null;}
   function list(role){return [...definitions.values()].filter(d=>role==null||d.role===role);}
@@ -36,5 +88,5 @@
     const roll=Number(random()); // Seeded callers own the random stream.
     return Number.isFinite(roll)&&roll>=0&&roll<1?pool[Math.floor(roll*pool.length)].id:null;
   }
-  window.ComboManeuvers=Object.freeze({roles,defaults,get,list,isManual,canSelect,normalize,rollDiscovery,discoverySources});
+  window.ComboManeuvers=Object.freeze({roles,defaults,get,list,isManual,canSelect,normalize,rollDiscovery,discoverySources,poseFor,impactStep});
 })(window);

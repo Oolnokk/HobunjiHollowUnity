@@ -365,6 +365,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/combat/shared-attack-pose.js?v=20261213h217769d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
+<script src="../../js/combat/combo-maneuvers.js?v=20261213combo4"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
@@ -2487,6 +2488,14 @@ const ACTION_DEFS = [
   { id: 'poke_step', group: 'Melee attacks', label: 'Step Thrust', statsPath: ['combo','pokeCombo',1], templateId: 'pickshovel_swing', practical: true },
   { id: 'poke_long', group: 'Melee attacks', label: 'Long Lunge', statsPath: ['combo','pokeCombo',2], templateId: 'pickshovel_swing', practical: true, usePower: true },
 
+  // Every maneuver exposes both delivery forms and every physical impact for inspection.
+  ...(window.ComboManeuvers?.list() || []).filter(def => !def.isDefault).flatMap(def =>
+    def.forms.flatMap(form => def.impacts.map((impact, impactIndex) => ({
+      id: def.id + '_' + form + '_' + impactIndex, group: 'Custom combo maneuvers',
+      label: def.label + ' — ' + (form === 'sweep' ? 'Sweep' : 'Thrust') + (def.impacts.length > 1 ? ' · hit ' + (impactIndex + 1) : ''),
+      comboManeuverId: def.id, comboForm: form, comboImpactIndex: impactIndex,
+      mirror: impactIndex % 2 === 1, practical: true,
+    })))),
   ...Object.entries(window.AttackPoseTemplates?.QUICK_ATTACKS || {}).flatMap(([id, visual]) => [false, true].map(alternate => ({
     id: visual.editorId + (alternate ? '_alt' : ''), group: 'Quick / held attacks',
     label: visual.label + (alternate ? ' (Variant)' : ''), quickTechniqueId: id,
@@ -2528,6 +2537,12 @@ function currentAction() {
   return ACTION_DEFS.find(action => action.id === currentActionId) || ACTION_DEFS[0];
 }
 function actionStatsEntry(action = currentAction()) {
+  if (action.comboManeuverId) {
+    const catalog = window.ComboManeuvers, def = catalog?.get(action.comboManeuverId);
+    const family = action.comboForm === 'sweep' ? 'swingCombo' : 'pokeCombo';
+    const base = attackValuesConfig?.combo?.[family]?.[catalog.roles.indexOf(def.role)];
+    return base ? catalog.impactStep(base, def, action.comboImpactIndex) : null; // Derived preview, never writes a different maneuver into the default combo.
+  }
   return action.statsPath ? getAtPath(attackValuesConfig, action.statsPath) : null;
 }
 
@@ -2568,6 +2583,10 @@ function cloneAnimationTemplate(source = {}) {
   };
 }
 function templateForAction(action) {
+  if (action.comboManeuverId) {
+    const poses = window.ComboManeuvers?.poseFor(action.comboManeuverId, action.comboForm);
+    return poses ? cloneAnimationTemplate({...poses, sequence:'attack',windupFrac:.6,strikeFrac:.8}) : null;
+  }
   if (action.quickTechniqueId) {
     const templates = window.AttackPoseTemplates;
     const poses = templates?.poseFor(action.quickTemplateId);
@@ -2609,7 +2628,7 @@ function setMirroredPreview(mirrored) {
   if (toolPlaneMesh) toolPlaneMesh.scale.x = toolMirrored ? -1 : 1;
 }
 function actionUsesMeleeSpacing(action) {
-  return action?.group === 'Melee attacks'
+  return action?.group === 'Melee attacks' || !!action?.comboManeuverId
     || String(action?.id || '').startsWith('quick_')
     || action?.id === 'charged_breaker'
     || action?.id === 'flurry';
@@ -2671,7 +2690,7 @@ function runtimeSwingTiming(windupS, strikeS, returnS = 0, holdS = 0) {
 
 function applyRuntimeTimingForAction(action, entry) {
   let timing = null;
-  if (action.statsPath?.[0] === 'combo') {
+  if (action.statsPath?.[0] === 'combo' || action.comboManeuverId) {
     timing = runtimeSwingTiming(entry?.windupS, entry?.strikeS, entry?.returnS, entry?.holdS);
   } else if (action.id.startsWith('quick_')) {
     const quick = attackValuesConfig?.quickAttacks || {};
@@ -2792,12 +2811,14 @@ function renderStatFields() {
     $('practicalActionHelp').textContent = 'Animation is editable, but practical values are owned elsewhere.';
     return;
   }
-  $('practicalActionHelp').textContent = `Editing practical effect for ${action.label}. Animation timing/poses stay in the Animate section above.`;
+  $('practicalActionHelp').textContent = action.comboManeuverId
+    ? 'Derived values from the combo catalog; inspect individual impacts here. Edit catalog multipliers in combo-maneuvers.js.'
+    : `Editing practical effect for ${action.label}. Animation timing/poses stay in the Animate section above.`;
   const fields = numericLeafFields(entry);
   container.innerHTML = fields.map(f => `
     <div class="field"><label>${f.label}</label>
       <div class="fieldRow">
-        <input type="number" step="any" class="statInput" data-path="${f.path.join('.')}" value="${getAtPath(entry, f.path)}">
+        <input type="number" step="any" class="statInput" data-path="${f.path.join('.')}" value="${getAtPath(entry, f.path)}" ${action.comboManeuverId ? 'disabled' : ''}>
       </div>
     </div>`).join('') || '<div class="help">No practical numeric fields are exposed for this action.</div>';
   container.querySelectorAll('.statInput').forEach(inp => inp.addEventListener('input', () => {
@@ -2828,7 +2849,7 @@ function updateHitboxWedge() {
   if (action.practical === false || !$('showHitbox').checked) return;
   const entry = actionStatsEntry(action);
   if (!entry) return;
-  const rangeTiles = effectiveRangeTiles(entry);
+  const rangeTiles = effectiveRangeTiles(entry) * (action.comboManeuverId ? Number(attackValuesConfig?.combo?.RANGE_SCALE ?? 0.6) : 1);
   const halfConeRad = THREE.MathUtils.degToRad(effectiveHalfConeDeg(entry));
   const radius = rangeTiles * MODEL_W;
   const segments = 20;

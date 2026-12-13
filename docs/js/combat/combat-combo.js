@@ -224,20 +224,7 @@
       const impact = impacts[impactIndex]; // Each physical hit has its own damage, effects and lunge allocation.
       const finalImpact = impactIndex === impacts.length - 1;
       const circular = customized && maneuver.geometry === 'circle';
-      const step = customized ? { ...baseStep,
-        name: maneuver.label,
-        damageMul: baseStep.damageMul * impact.damage,
-        knockbackMul: baseStep.knockbackMul * impact.knockback,
-        rangeMul: baseStep.rangeMul * maneuver.rangeScale,
-        halfConeDeg: circular ? 180 : baseStep.halfConeDeg * maneuver.coneScale,
-        lungeMul: baseStep.lungeMul * impact.lunge,
-        staminaCost: baseStep.staminaCost * maneuver.staminaScale,
-        windupS: baseStep.windupS * maneuver.cadenceScale,
-        strikeS: baseStep.strikeS * maneuver.cadenceScale,
-        holdS: (baseStep.holdS || 0) * (finalImpact ? maneuver.cadenceScale : 0),
-        returnS: finalImpact ? (baseStep.returnS || 0) * maneuver.cadenceScale : 0,
-        heavy: baseStep.heavy && finalImpact,
-      } : baseStep;
+      const step = customized ? catalog.impactStep(baseStep, maneuver, impactIndex) : baseStep; // One shared authored step resolver, also used by the editor.
       const dirSign = customChain && (step.anim === 'sweep' || impacts.length > 1) ? (impactParity % 2 ? -1 : 1) : step.dirSign; // Preserve exact default forms unless a custom chain is equipped.
       if (customChain) impactParity++;
       const unshackledTempo = window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'combatCombo') ?? 1; // Snapshot before the combo payment consumes the reserve.
@@ -329,7 +316,6 @@
           const vegetationCleared = deps.clearVegetationInAttackCone?.(deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad) || 0; // Used for accurate hit feedback when the cone only cuts growth.
           let hits = 0, lastName = '';
           const ordinaryHitTargets = new Set(); // Used after the ordinary hit loop so Living Gust can affect only the widened peripheral cone without duplicating normal damage.
-          const landedTargets = new Set(); // Used to advance ONLY actually connected hits, not geometric overlaps during an iframe dodge.
           let specialProcs = 0; // Per-strike count for sound feedback and mobile diagnostics.
           const quickBonusPower = Number(window.Combat.quickAttackData?.BONUS_EFFECT_POWER_MULTIPLIER); // The same configurable bonus multiplier that Quick Attacks use; zero remains a valid tuning value.
           const bonusPower = (Number.isFinite(quickBonusPower) ? Math.max(0, quickBonusPower) : 2) * FINISHER_MASTERY_SCALE; // Qualified finisher afflictions, debuffs and instant effects get half of Quick Attack strength.
@@ -385,7 +371,6 @@
               }); // Reuse existing timed-debuff stacking, including additive Knockdown durations.
             }
             ordinaryHitTargets.add(c);
-            landedTargets.add(c);
             slotHits.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
