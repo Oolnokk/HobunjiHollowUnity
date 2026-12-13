@@ -704,42 +704,71 @@
 
   function renderComboChoices(detail, toolKey) {
     const catalog = window.ComboManeuvers, loadout = window.Combat.loadout; // Canonical role validation and persistence remain in the loadout.
-    const choices = loadout.getComboManeuvers(toolKey);
+    const choices = loadout.getComboManeuvers(toolKey); // Resolve the currently equipped stages once for rendering.
     const labels = ['Opener', 'Follow-up', 'Finisher']; // Existing role order is shared with the catalog.
     const note = document.createElement('div');
     note.className = 'loadout-slot-combo-note';
     note.textContent = 'Choose one maneuver per stage. Manuals unlock maneuvers for every compatible weapon; each weapon remembers its own combo.';
     detail.appendChild(note);
     catalog.roles.forEach((role, index) => {
-      const heading = document.createElement('div');
-      heading.className = 'loadout-detail-section';
-      heading.textContent = labels[index];
-      detail.appendChild(heading);
-      const group = document.createElement('div');
-      group.className = 'loadout-choices';
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-label', labels[index]);
+      const slot = document.createElement('div');
+      slot.className = 'loadout-slot';
+      const label = document.createElement('label');
+      label.className = 'settings-name';
+      label.textContent = labels[index];
+      const select = document.createElement('select');
+      select.id = 'combatLoadoutCombo_' + role;
+      select.className = 'settings-select';
+      select.style.flex = '1 1 0';
+      select.style.minWidth = '0';
+      select.setAttribute('data-ctrl-skip', ''); // Controller focus belongs to the two explicit arrows.
+      select.setAttribute('data-no-select-stepper', ''); // Prevent the global controller helper from adding duplicate arrows.
+      select.setAttribute('aria-label', labels[index]);
+      label.htmlFor = select.id;
+      const available = []; // Only learned maneuvers participate in arrow cycling; locked ones remain discoverable in the dropdown.
       for (const def of catalog.list(role)) {
         const learned = def.isDefault || window.TechniqueScrolls?.isUnlocked?.(def.id) === true;
-        const equipped = choices[index] === def.id;
+        const option = document.createElement('option');
+        option.value = def.id;
+        option.disabled = !learned;
+        option.textContent = def.label + (def.impacts.length > 1 ? ' · ' + def.impacts.length + ' hits' : '') + (def.geometry === 'circle' ? ' · AoE' : '') + (!learned ? ' · 🔒' : '');
+        select.appendChild(option);
+        if (learned) available.push(def.id);
+      }
+      select.value = choices[index];
+      function choose(id, source, focusId) {
+        const before = loadout.getComboManeuvers(toolKey)[index]; // Read the latest saved selection, including repeated controller presses.
+        if (id === before || !available.includes(id)) { select.value = before; return; }
+        const changed = loadout.setComboManeuver(role, id, toolKey);
+        lastLoadoutControlChange = {slotId:'tap1',role,source,before,after:changed?id:before,changed:!!changed,weaponKey:toolKey,mode:'foot',at:Date.now()};
+        if (changed) render(focusId); // Preserve the pressed control, scroll position and persistent weapon preview.
+        else select.value = before; // Canonical validation may reject a stale UI selection.
+      }
+      select.addEventListener('change', () => choose(select.value, 'combo-select', select.id));
+      const controls = document.createElement('div');
+      controls.style.display = 'flex';
+      controls.style.alignItems = 'center';
+      controls.style.gap = '4px';
+      const makeArrow = (direction, suffix, symbol) => {
         const button = document.createElement('button');
         button.type = 'button';
-        button.id = 'combatLoadoutComboChoice_' + role + '_' + def.id;
-        button.className = 'loadout-choice' + (equipped ? ' equipped' : '');
-        button.disabled = !learned;
-        button.setAttribute('aria-pressed', String(equipped));
-        button.textContent = (equipped ? '✓ ' : '') + def.label + (def.impacts.length > 1 ? ' · ' + def.impacts.length + ' hits' : '') + (!learned ? ' · 🔒' : '');
-        button.title = (def.geometry === 'circle' ? 'Circular area' : 'Directional attack') + (!learned ? ' · Requires combo manual' : '');
+        button.className = 'ii-btn';
+        button.id = select.id + suffix;
+        button.textContent = symbol;
+        button.style.flex = '0 0 auto';
+        button.setAttribute('aria-label', (direction < 0 ? 'Previous ' : 'Next ') + labels[index] + ' maneuver');
+        button.disabled = available.length < 2;
         button.addEventListener('click', () => {
-          if (!learned || equipped) return;
-          const before = loadout.getComboManeuvers(toolKey)[index];
-          const changed = loadout.setComboManeuver(role, def.id, toolKey);
-          lastLoadoutControlChange = {slotId:'tap1',role,source:'combo-choice',before,after:changed?def.id:before,changed:!!changed,weaponKey:toolKey,mode:'foot',at:Date.now()};
-          if (changed) render(button.id); // Same focus/scroll restoration and persistent weapon preview as ordinary choices.
+          if (available.length < 2) return;
+          const current = available.indexOf(loadout.getComboManeuvers(toolKey)[index]);
+          const next = current < 0 ? (direction < 0 ? available.length - 1 : 0) : (current + direction + available.length) % available.length;
+          choose(available[next], direction < 0 ? 'combo-prev' : 'combo-next', button.id);
         });
-        group.appendChild(button);
-      }
-      detail.appendChild(group);
+        return button;
+      };
+      controls.append(makeArrow(-1, '_prev', '◀'), select, makeArrow(1, '_next', '▶'));
+      slot.append(label, controls);
+      detail.appendChild(slot);
     });
   }
 

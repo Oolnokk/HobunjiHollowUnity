@@ -5,10 +5,11 @@ const source=fs.readFileSync('docs/js/combat/combat-loadout-ui.js','utf8');
 const window={Combat:{loadout:{}}};
 new Function('window',fs.readFileSync('docs/js/combat/combo-maneuvers.js','utf8'))(window);
 const catalog=window.ComboManeuvers, choices=catalog.defaults.slice(), calls=[], focus=[];
-window.TechniqueScrolls={isUnlocked:id=>id==='comboWhirl'};
+let reject=false;
+window.TechniqueScrolls={isUnlocked:id=>['comboWhirl','comboDrivingStrike'].includes(id)};
 window.Combat.loadout.getComboManeuvers=()=>choices.slice();
-window.Combat.loadout.setComboManeuver=(role,id,key)=>{calls.push([role,id,key]);choices[catalog.roles.indexOf(role)]=id;return true;};
-function node(tag){return {tag,children:[],attrs:{},appendChild(child){this.children.push(child);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this[k]=fn;}};}
+window.Combat.loadout.setComboManeuver=(role,id,key)=>{calls.push([role,id,key]);if(reject)return false;choices[catalog.roles.indexOf(role)]=id;return true;};
+function node(tag){return {tag,children:[],attrs:{},style:{},appendChild(child){this.children.push(child);},append(...children){this.children.push(...children);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this[k]=fn;}};}
 const document={createElement:node};
 const fragment=source.slice(source.indexOf('  function isCustomizableCombo('),source.indexOf('  function renderAbilitiesPage('));
 const api=new Function('window','document','render','let lastLoadoutControlChange=null;'+fragment+';return {isCustomizableCombo,renderComboChoices};')(window,document,id=>focus.push(id));
@@ -17,15 +18,31 @@ assert.equal(api.isCustomizableCombo({id:'tap1'},'mountedStrike','mounted','hatc
 assert.equal(api.isCustomizableCombo({id:'tap2'},'swingCombo','foot','hatchet'),false);
 assert.equal(api.isCustomizableCombo({id:'tap1'},'swingCombo','foot','none'),false);
 const detail=node('div');api.renderComboChoices(detail,'hatchet');
-const groups=detail.children.filter(x=>x.className==='loadout-choices');
-assert.deepEqual(groups.map(g=>g.children.length),[4,5,5]);
-const all=groups.flatMap(g=>g.children);
-assert.equal(all.filter(b=>b.attrs['aria-pressed']==='true').length,3);
-assert.equal(all.filter(b=>b.disabled).length,10);
-const whirl=all.find(b=>b.id.endsWith('_comboWhirl'));
-assert.equal(whirl.disabled,false);whirl.click();
-assert.deepEqual(calls,[['followUp','comboWhirl','hatchet']]);
-assert.deepEqual(focus,[whirl.id]);
-const locked=all.find(b=>b.id.endsWith('_comboCyclone'));locked.click();assert.equal(calls.length,1);
+const slots=detail.children.filter(x=>x.className==='loadout-slot');
+assert.equal(slots.length,3);
+const controls=slots.map(s=>s.children[1].children);
+const selects=controls.map(c=>c[1]);
+assert.deepEqual(selects.map(s=>s.children.length),[4,5,5]);
+assert.deepEqual(selects.map(s=>s.value),Array.from(catalog.defaults));
+assert.equal(selects.flatMap(s=>s.children).filter(o=>o.disabled).length,9);
+for(const [prev,select,next] of controls){
+  assert.equal(prev.tag,'button');assert.equal(select.tag,'select');assert.equal(next.tag,'button');
+  assert.equal(select.attrs['data-ctrl-skip'],'');assert.equal(select.attrs['data-no-select-stepper'],'');
+}
+assert.equal(controls[0][0].disabled,true);assert.equal(controls[2][2].disabled,true);
+const [prev,select,next]=controls[1];
+assert.equal(prev.disabled,false);assert.equal(next.disabled,false);
+next.click();assert.deepEqual(calls[0],['followUp','comboWhirl','hatchet']);
+assert.equal(focus[0],next.id);
+next.click();assert.equal(choices[1],'comboDrivingStrike');
+next.click();assert.equal(choices[1],catalog.defaults[1]);
+prev.click();assert.equal(choices[1],'comboDrivingStrike');
+assert.equal(focus.at(-1),prev.id);
+select.value='comboWhirl';select.change();assert.equal(choices[1],'comboWhirl');assert.equal(focus.at(-1),select.id);
+const count=calls.length;
+select.value='comboTripleStrike';select.change();assert.equal(calls.length,count);assert.equal(select.value,'comboWhirl');
+select.value='comboWhirl';select.change();assert.equal(calls.length,count);
+reject=true;select.value='comboDrivingStrike';select.change();assert.equal(select.value,'comboWhirl');assert.equal(choices[1],'comboWhirl');
+controls[0][0].click();assert.equal(calls.length,count+1);
 assert.match(source,/if \(customCombo\) \{\s*renderComboChoices\(detail, toolKey\)/);
-console.log('custom combo choices use redesigned Abilities detail and restore focus');
+console.log('custom combo dropdowns, unlocked-only arrow cycling, focus and rejection handling OK');
