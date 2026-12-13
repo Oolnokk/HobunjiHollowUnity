@@ -731,7 +731,7 @@
       return snapshot;
     }
 
-    function raiseBlockPose(deps) {
+    function raiseBlockPose(deps, reassert=false) {
       const shapeStats = guardStats(window.Combat.deps); // Defensive raise uses the weapon's real animation speed.
       const authored = window.HeldActionAnimations?.counterShield; // Read the shared editor-authored stance at the actual presentation boundary.
       const hasAuthoredPose = !!authored?.poses; // Isolated combat fixtures may omit the held-action library.
@@ -739,7 +739,7 @@
       deps.triggerWeaponHoldVisual((hasAuthoredPose && authored.durationS) || fallbackDuration / shapeStats.speed, {
         anim: hasAuthoredPose ? authored.style || 'sweep' : 'sweep',
         pose: hasAuthoredPose ? authored.poses : BLOCK_POSE,
-        offhandStance: 'counterShield', // Independent item-specific raised guard uses this exact hold timeline.
+        offhandStance: reassert?'counterShieldReassert':'counterShield', // A riposte returns to the raised guard; don't drop it during the reassert.
         meleeSpacing: false, // Defensive raised-block stance is not an attack; the automatic thrust counter still receives normal melee spacing.
         windupFrac: (hasAuthoredPose ? authored.windupFrac : null) ?? BLOCK_WINDUP_S / fallbackDuration,
         strikeFrac: (hasAuthoredPose ? authored.strikeFrac : null) ?? 1,
@@ -935,7 +935,7 @@
       }
       if (reassertBlockAt > 0 && now() >= reassertBlockAt && !(window.Combat.deps?.getWeaponAttackTimeline?.()?.remainingS > 0)) {
         reassertBlockAt = -1;
-        raiseBlockPose(deps);
+        raiseBlockPose(deps,true);
       }
     }
 

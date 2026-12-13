@@ -622,7 +622,7 @@
     const scratch = frameScratch(current);
     // Authoring the offhand stance: the gizmo/Neutral sliders move the offhand weapon directly (it stays
     // on the holder), and the main-hand copy is placed from its saved stance instead.
-    const authoringOffhand = editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON;
+    const authoringOffhand = !shield && editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON; // Ordinary dual-wield gizmo must never suppress independent shield stance transforms.
     current.mirrorOffhand=active&&!authoringOffhand&&!!current.bodyRoot; // All visible pairs share the same rigid reflection.
     current.offRoot.matrixAutoUpdate=true;
     const idleTransform = !current.mirrorOffhand && current.idleBlend > ACTIVE_EPSILON && !authoringOffhand ? idleOffhandLocalTransform(current) : null;

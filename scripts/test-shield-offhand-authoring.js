@@ -54,9 +54,13 @@ for(const key of ['dagger','roundshield']){
   const entry=G.offhandAttachmentForTool(key);
   assert.equal(G.sampleOffhandStance(entry,'counterShield',0,timing),entry.guard);
   assert.equal(G.sampleOffhandStance(entry,'counterShield',.5,timing),entry.counterWindup);
-  assert.equal(G.sampleOffhandStance(entry,'counterShield',.8,timing),entry.counterStrike);
-  assert.equal(G.sampleOffhandStance(entry,'counterShield',.85,timing),entry.counterStrike);
-  assert.equal(G.sampleOffhandStance(entry,'counterShield',1,timing),entry.guard);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',.8,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',.85,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShield',1,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',.8,timing),entry.counterStrike);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',.85,timing),entry.counterStrike);
+  assert.equal(G.sampleOffhandStance(entry,'counterRiposte',1,timing),entry.counterWindup);
+  assert.equal(G.sampleOffhandStance(entry,'counterShieldReassert',0,timing),entry.counterWindup);
   assert.equal(G.sampleOffhandStance(entry,'counterRiposte',0,timing),entry.counterWindup);
   assert.ok(Math.abs(G.sampleOffhandStance(entry,'counterShield',.25,timing).elbow.y-(entry.guard.elbow.y+entry.counterWindup.elbow.y)/2)<1e-10);
 }
@@ -67,7 +71,11 @@ G.replace(G.clone());assert.equal(G.offhandAttachmentForTool('roundshield').coun
 S.setPreview('roundshield');controls.actionSelect={value:'counter_shield'};controls.scrub={value:'.5'};controls.windupFrac={value:'.5'};controls.strikeFrac={value:'.8'};controls.holdFrac={value:'.9'};
 assert.equal(G.currentOffhandStance().elbow.z,.27);
 assert.equal(G.currentSecondaryGripAnimationState().offhandIdlePose.elbow.z,.27);
-controls.scrub.value='.8';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterStrike);
+controls.scrub.value='.8';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterWindup);
+controls.actionSelect.value='counter_shield_riposte';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').counterStrike);
+assert.equal(G.offhandStanceKeyForAction('counter_shield','strike'),'counterWindup');
+assert.equal(G.offhandStanceKeyForAction('counter_shield_riposte','neutral'),'counterWindup');
+assert.equal(G.offhandStanceKeyForAction('counter_shield_riposte','strike'),'counterStrike');
 controls.actionSelect.value='something_else';assert.equal(G.currentOffhandStance(),G.offhandAttachmentForTool('roundshield').guard);
 delete root.HobunjiAttackEditorToolContext;root.location.pathname='/index.html';root.Combat.deps.equipmentSlots.shield='roundshield';
 weaponSnapshot={...weaponSnapshot,combatNeutralInjected:true,combatOffhandStance:'counterShield',combatProgress:.5,combatWindupFrac:.5,combatStrikeFrac:.8,combatHoldFrac:.9};

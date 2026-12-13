@@ -3505,13 +3505,15 @@
     if(!kind)return entry.independentGuard?entry.guard:null;
     const t=clamp01(progress),wf=clamp01(timing.windupFrac??.5);
     const sf=Math.max(wf,clamp01(timing.strikeFrac??1)),hf=Math.max(sf,clamp01(timing.holdFrac??1));
-    const from=kind==='counterRiposte'?entry.counterWindup:entry.guard;
-    const wind=entry.counterWindup, strike=entry.counterStrike;
+    const riposte=kind==='counterRiposte';
+    const from=riposte||kind==='counterShieldReassert'?entry.counterWindup:entry.guard;
+    const wind=entry.counterWindup, strike=riposte?entry.counterStrike:wind; // A held block never advances to a riposte.
+    if(!riposte&&t>=wf)return wind;
     let a,b,k;
     if(t<=wf){a=from;b=wind;k=clamp01(global.Combat?.windupPoseProgress?.(t/Math.max(1e-6,wf),timing.windupSlowdown??0)??t/Math.max(1e-6,wf));}
     else if(t<=sf){a=wind;b=strike;k=clamp01((t-wf)/Math.max(1e-6,sf-wf));}
     else if(t<=hf){return strike;}
-    else{a=strike;b=entry.guard;k=clamp01((t-hf)/Math.max(1e-6,1-hf));}
+    else{a=strike;b=wind;k=clamp01((t-hf)/Math.max(1e-6,1-hf));} // Return to the raised guard until Counter Shield is lowered.
     if(k<=0||a===b)return a;if(k>=1)return b;
     const out={elbow:{}};
     for(const c of OFFHAND_CHANNELS){
@@ -3521,6 +3523,15 @@
     for(const axis of ['x','y','z'])out.elbow[axis]=a.elbow[axis]+(b.elbow[axis]-a.elbow[axis])*k;
     return out;
   }
+  function counterOffhandKindForAction(action) {
+    return action==='counter_shield'?'counterShield':action==='counter_shield_riposte'?'counterRiposte':null;
+  }
+  function offhandStanceKeyForAction(action,phase) {
+    const kind=counterOffhandKindForAction(action);
+    if(kind==='counterRiposte')return phase==='strike'?'counterStrike':'counterWindup';
+    if(kind==='counterShield')return phase==='neutral'?'guard':'counterWindup';
+    return 'guard';
+  }
   let offhandSampleCache=null; // Reuse the same pose across hand and elbow reads at an identical timeline sample.
   function currentOffhandStance(shield=global.HobunjiShieldEquipment?.presentation?.(),runtimeSnapshot=undefined) {
     if(!shield)return null;
@@ -3528,8 +3539,9 @@
     if(!entry)return null;
     let kind,progress,wf,sf,hf,slow;
     if(inAttackEditor()){
-      if(document.getElementById('actionSelect')?.value!=='counter_shield')return sampleOffhandStance(entry,null,0);
-      kind='counterShield';progress=Number(document.getElementById('scrub')?.value)||0;
+      kind=counterOffhandKindForAction(document.getElementById('actionSelect')?.value);
+      if(!kind)return sampleOffhandStance(entry,null,0);
+      progress=Number(document.getElementById('scrub')?.value)||0;
       wf=Number(document.getElementById('windupFrac')?.value??.5);sf=Number(document.getElementById('strikeFrac')?.value??1);hf=Number(document.getElementById('holdFrac')?.value??1);
     }else{
       const snapshot=runtimeSnapshot===undefined?global.WeaponToolStances?.getRuntimeState?.():runtimeSnapshot;
@@ -4508,7 +4520,11 @@
     syncEditorSpanUi();
     refreshOffhandEditor?.();
     patchEditorJsonView();
-    if (isDualWieldWeapon(editorCurrentToolKey()) && editorSecondaryPoses.neutral.dualWield && editorGripContext() === 'melee') global.AttackIdleStanceEditor?.previewDualWieldMain?.();
+    // Counter Shield owns the Action timeline even after its asynchronous sprite load.
+    // The ordinary idle-pair preview writes Neutral and seeks t=0; never run it here.
+    if (!counterOffhandKindForAction(document.getElementById('actionSelect')?.value)
+      && !global.HobunjiShieldEquipment?.getPreview?.()
+      && isDualWieldWeapon(editorCurrentToolKey()) && editorSecondaryPoses.neutral.dualWield && editorGripContext() === 'melee') global.AttackIdleStanceEditor?.previewDualWieldMain?.();
   }
   function editorGripContext() { return normalizeGripContext(document.getElementById('handGripContextSelect')?.value || 'melee'); }
 
@@ -4607,7 +4623,7 @@
         <div class="row"><button type="button" id="handShieldAlignX">Align X</button><button type="button" id="handShieldAlignY">Align Y</button><button type="button" id="handShieldAlignZ">Align Z</button></div></div>
       <div id="handParryGuardFields"><div class="hr"></div><div class="poseGroupHead" id="handOffhandStanceTitle">Offhand guard stance</div>
         <label class="fieldRow" id="handParryToggleRow"><input id="handParryIndependentGuard" type="checkbox"> Use independent guard instead of paired-weapon motion</label>
-        <div class="help">Select the Counter Shield Action and edit Windup or Strike for its unique raised guard or riposte stance. Neutral and other actions edit the normal guard. Elbows are shoulder-relative.</div><div id="handParryPoseFields"></div><div id="handOffhandElbowFields"></div></div>
+        <div class="help">Counter Shield — Raise / Hold: Neutral edits the normal guard, Windup and Strike edit the raised guard. Counter Shield — Riposte: Neutral and Windup edit the raised guard, Strike edits the counter pose. Elbows are shoulder-relative.</div><div id="handParryPoseFields"></div><div id="handOffhandElbowFields"></div></div>
       <div class="row"><button id="handOffhandReset" type="button" class="warn">Reset selected offhand</button></div>`;
     host.appendChild(panel);
     const get=id=>panel.querySelector('#'+id);
@@ -4616,9 +4632,7 @@
     const pairs={},guardPairs={},elbowPairs={}; // Slider/number pairs use the existing editor field factory.
     const alignment=get('handShieldAlign'),elbowFields=get('handOffhandElbowFields'),stanceTitle=get('handOffhandStanceTitle'),toggleRow=get('handParryToggleRow');
     function stanceKey(){
-      if(document.getElementById('actionSelect')?.value!=='counter_shield')return 'guard';
-      const phase=global.HobunjiAttackEditorToolContext?.editPhase;
-      return phase==='windup'?'counterWindup':phase==='strike'?'counterStrike':'guard';
+      return offhandStanceKeyForAction(document.getElementById('actionSelect')?.value,global.HobunjiAttackEditorToolContext?.editPhase);
     }
     function updateStance(channel,value,elbow=false){
       const key=select.value,stance=stanceKey();
@@ -4658,7 +4672,7 @@
         const stance=stanceKey(),pose=entry[stance],enabled=entry.independentGuard||stance!=='guard';
         toggleRow.style.display=select.value==='dagger'&&stance==='guard'?'':'none';
         independent.checked=entry.independentGuard;guardPose.style.display=elbowFields.style.display=enabled?'':'none';
-        stanceTitle.textContent=stance==='guard'?'Normal offhand guard (Neutral)':stance==='counterWindup'?'Counter Shield — raised guard (Windup)':'Counter Shield — riposte (Strike)';
+        stanceTitle.textContent=stance==='guard'?'Normal offhand guard (Neutral)':stance==='counterWindup'?'Counter Shield — raised guard':'Counter Shield — riposte (Strike)';
         for(const [key,pair] of Object.entries(guardPairs))pair.set(pose[key]);
         for(const [axis,pair] of Object.entries(elbowPairs))pair.set(pose.elbow[axis]);
       }
@@ -4997,7 +5011,7 @@
     heldItemPlacementForTool, itemPointToHolder, holderPointToItem, applyHeldItemPlacement, DEFAULT_HEIGHT_MULTIPLIER, normalizeGripContext, currentGripContext,
     authoredPrimaryGripForTool, customGripAxisForTool, gripPointOnAxis, sampleFreeRightHand, primaryGripForTool, offhandPrimaryGripForTool, dualWieldOffhandGripOffsetForTool, spinPivotOffsetForTool, primaryGripSpanForTool, secondaryGripSpanForTool, secondaryGripForTool, dualWieldStateForTool, offhandIdleStateForTool, usesLegacyOffhandIdle,
     currentSecondaryGripAnimationState, currentDualWieldAnimationState, animationGripAt, gripModeForTool, setGripMode, replace, mutate, saveLocal, loadLocal, clearLocal, applyPrimaryGripVisuals, debugForTool,
-    offhandAttachmentForTool, currentOffhandStance, sampleOffhandStance, editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
+    offhandAttachmentForTool, currentOffhandStance, sampleOffhandStance, offhandStanceKeyForAction, editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
     getDebug() {
       const snapshot = global.WeaponToolStances?.debugSnapshot?.() || null;
       const value = inAttackEditor() ? editorCurrentToolKey() : (snapshot?.itemKey || snapshot?.shape || '');
