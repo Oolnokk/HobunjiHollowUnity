@@ -954,11 +954,20 @@
     return converted;
   }
 
-  function addAffliction(entity, id, amount) {
-    return applyAfflictionAmount(entity, id, amount, true); // Preserve the existing public three-argument contract and hit wrappers.
+  function quantizeCombatGrant(ledger, entity, id, amount, quantum = .1) {
+    if (!ledger || !entity || !(amount > 0)) return amount;
+    let residual = ledger.get(entity); // Per-recipient residuals belong only to the current paid maneuver.
+    if (!residual) { residual = new Map(); ledger.set(entity, residual); }
+    const total = amount + (residual.get(id) || 0);
+    const grant = Math.max(0, Math.round((total + 1e-9) / quantum) * quantum);
+    residual.set(id, total - grant); // Signed remainder compensates for both upward and downward rounding.
+    return grant;
+  }
+  function addAffliction(entity, id, amount, options) {
+    return applyAfflictionAmount(entity, id, amount, true, false, options); // Preserve the existing public three-argument contract and hit wrappers.
   }
 
-  function applyAfflictionAmount(entity, id, amount, refreshWind, alreadyScaled = false) {
+  function applyAfflictionAmount(entity, id, amount, refreshWind, alreadyScaled = false, options = null) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
@@ -967,6 +976,8 @@
       if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
       if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Existing incoming hit modifiers.
     } // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
+    if (options?.roundingLedger) amount = quantizeCombatGrant(options.roundingLedger, entity, id, amount);
+    if (!(amount > 0)) return 0;
     const before = getAffliction(entity, id);
     setAffliction(entity, id, before + amount, false, id === "windblownStamina" && refreshWind);
     const added = round1(getAffliction(entity, id) - before);
@@ -974,8 +985,12 @@
     if (id === "burningHealth" && added > 0 && getAffliction(entity, "kindlingHealth") > 0) {
       convertKindlingToBurning(entity, "ordinary Burning applied");
     } else if (id === "kindlingHealth" && added > 0) {
-      const chance = clamp(Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_CONVERSION_CHANCE) || 0.12, 0, 1);
-      if (getAffliction(entity, "kindlingHealth") > added && window.GameRandom.random() < chance) {
+      const baseChance = clamp(Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_CONVERSION_CHANCE ?? .12), 0, 1);
+      const weight = options?.kindlingChanceScale ?? 1; // Fractional hazards compose to the authored single-hit probability.
+      const chance = weight === 1 ? baseChance : 1 - Math.pow(1 - baseChance, Math.max(0, weight));
+      const receipt = options?.ignitionReceipt; // A paid multi-impact action cannot spontaneously ignite itself twice.
+      if (!receipt?.ignited && chance > 0 && getAffliction(entity, "kindlingHealth") > added && window.GameRandom.random() < chance) {
+        if (receipt) receipt.ignited = true;
         convertKindlingToBurning(entity, "spontaneous ignition");
       }
     }
@@ -1398,9 +1413,9 @@
     };
   }
 
-  function addEnhancedResource(entity, id, amount, _options = {}) {
+  function addEnhancedResource(entity, id, amount, options = {}) {
     if (!ENHANCED_RESOURCE_DEFS[id]) return 0;
-    return addAffliction(entity, id, amount);
+    return addAffliction(entity, id, amount, options);
   }
 
   function isDodgeTransaction(tx = {}) {
@@ -1655,7 +1670,7 @@
     const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
     const buildup = opts?.bruisedDotBuildup; // Per-hit collector supplied only when old Bruising remains after direct consumption.
     const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
-    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability, opts?.roundingLedger ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
@@ -2148,6 +2163,7 @@
     initEntity,
     getAffliction,
     addAffliction,
+    quantizeCombatGrant,
     removeAffliction,
     bleedOut,
     applyHealthRecovery,

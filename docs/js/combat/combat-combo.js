@@ -184,7 +184,10 @@
       const customized = !!maneuver && !maneuver.isDefault;
       const impacts = customized ? maneuver.impacts : STANDARD_IMPACTS; // Ordinary combos still execute exactly one authored impact.
       const attackOutcome = impacts.length > 1 ? window.ResourceSystem?.createAttackOutcome?.(deps.player) : null; // A multi-impact maneuver is one committed attack for whiff conditions.
-      const slotHits = new Set(); // Union of admitted impacts within this one combo slot.
+      const slotHits = new Set(); // Union of admitted physical impacts and funded echo contacts.
+      const primaryHits = new Set(); // Separate ordinary mastery eligibility from an echo-only contact.
+      const comboEffectLedger = impacts.length > 1 ? new WeakMap() : null; // Fixed enchantment grants carry fractional remainders only within this paid slot.
+      const comboIgnitionReceipt = impacts.length > 1 ? {} : null; // At most one spontaneous self-ignition across a maneuver.
       let slotSpecials = 0, slotVegetation = 0, slotMasteryGranted = false; // One slot-wide reward and notification.
       let slotTempo = null; // Freeze the funded attack tempo across the committed maneuver.
       const isFinisher = comboStep === steps.length - 1; // Used for explicit power-hit vulnerability consumption and its conditional huge impact cue.
@@ -270,7 +273,7 @@
         lungePx: baseLungePx,
         comboStep: comboStep + 1,
         comboFinisher: isFinisher && finalImpact,
-        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length, comboEffectScale: impact.effect, comboFootingScale: maneuver?.footingScale ?? 1, comboCircular: circular, comboChoiceSignature: choiceSignature} : {}) },
+        metadata: { attackAngle: deps.player.angle, ...(customChain ? {comboManeuverId: maneuver?.id, comboImpactIndex: impactIndex + 1, comboImpactCount: impacts.length, comboEffectScale: impact.effect, comboFootingScale: maneuver?.footingScale ?? 1, comboCircular: circular, comboChoiceSignature: choiceSignature, comboEffectLedger, comboIgnitionReceipt} : {}) },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: baseAfflictions };
       // Multi-hit damage uses fractional Health units (the resource owner already rounds to tenths).
       // Independent whole-number rounding could otherwise manufacture or erase damage on weak weapons.
@@ -317,7 +320,8 @@
       const stagedAction = window.Combat.beginStagedAction({ // Capture the engine return before claiming a busy action: it may cancel synchronously for player action locks.
         playerAttackTiming: true,
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
-        deferCompletionThroughEcho: customized && !finalImpact, // The Fey bridge sequences its paid echo before this maneuver resumes.
+        deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
+        onFeyHypedEchoHit: target => { slotHits.add(target); }, // No extra mastery, mark or special effect is awarded here.
         windupS: impactAtS,
         strikeS: 0,
         recoverS: 0,
@@ -347,7 +351,7 @@
           for (const c of deps.hostileObjects) {
             if (!c || c.health <= 0 || c.areaId !== strikeArea || c._denHidden || Number(c.invulnUntil) > strikeNow) continue; // Unexposed den wildlife cannot be struck by a wide or repeated attack.
             const specialProc = isFinisher && qualifiedTargets.has(c);
-            const firstContact = !slotHits.has(c); // One finisher Flourish receipt per target, even if later impacts miss.
+            const firstContact = !primaryHits.has(c); // An echo-only hit does not consume the ordinary finisher mastery receipt.
             const specialOnce = specialProc && firstContact; // Discrete finisher effects are awarded once per target per slot. // Third hit must reconnect with the same enemy that took both openers.
             const probe = specialProc && specialOpts !== normalOpts
               ? (specialProbe ||= createProbe(specialOpts))
@@ -399,6 +403,7 @@
             }
             ordinaryHitTargets.add(c);
             slotHits.add(c);
+            primaryHits.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
               actualDamage: acceptedHealthDamage,
@@ -446,6 +451,8 @@
           if (customChain && !validSlot()) { cancelSlot(); return; }
           busyAction = null;
           if (!finalImpact) { runImpact(impactIndex + 1); return; }
+          if (comboStep === 0) firstHits = slotHits; // Include an independently admitted echo after a missed primary.
+          else if (comboStep === 1) secondHits = slotHits;
           if (attackOutcome) window.ResourceSystem?.finishAttackOutcome?.(attackOutcome);
           if (customChain) { lastTapAt = now(); if (isFinisher) impactParity = 0; }
         },

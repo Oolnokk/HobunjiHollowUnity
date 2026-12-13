@@ -261,7 +261,7 @@
       amount = amount * resolveHeavyMultiplier(entity, !!opts.appliesDeathMark);
     }
     const result = originalApplyDamage(entity, amount, opts);
-    if (opts?.appliesDeathMark && entity) applyMark(entity);
+    if (result !== false && opts?.appliesDeathMark && !opts.feyHypedReplay && entity?.health > 0) applyMark(entity);
     return result;
   };
 

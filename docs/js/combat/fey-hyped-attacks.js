@@ -124,7 +124,8 @@
         ...base, afflictionBonuses: scaledAfflictions,
         fixedAfflictionBuildup: Object.fromEntries(Object.entries(base.fixedAfflictionBuildup || {})
           .map(([id, value]) => [id, numeric(value) * sequence.ratio])),
-        feyHypedReplay: true, // Secondary strikes never spend more Stamina or manufacture an additional pair.
+        feyHypedReplay: true, feyHypedRatio: sequence.ratio, // Secondary strikes never spend more Stamina or manufacture an additional pair.
+        ...(base.enchantmentSlot === 'tap1' ? { heavy:false, perkHeavy:false, appliesDeathMark:false, consumeHealthVulnerability:false, deathMarkSetupReplay:true } : {}),
       },
     };
   }
@@ -253,18 +254,21 @@
     const afflictionRatio = first ? ratio : numeric(mods.affliction, 1) * ratio; // First-hit maps already contain mastery/enchantment scaling; never apply it twice.
     const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(rawAfflictions, afflictionRatio)
       || Object.fromEntries(Object.entries(rawAfflictions || {}).map(([id, amount]) => [id, numeric(amount) * afflictionRatio]));
+    const healthBefore = Number(target.health); // Damage-derived enchantments receive only accepted post-mitigation damage.
     const applied = deps.damageCreature(target, damage, numeric(attack.actor.x), numeric(attack.actor.y), knockback, {
       attacker: attack.actor, // Explicit replay owner for damage and collision attribution.
       abilityId: attack.context.abilityId,
       tag: deps.currentWeaponDamageType?.() || 'sharp',
-      heavy: !!attack.context.fullCharge || (!!attack.context.comboFinisher && !(Number(attack.context.metadata?.comboImpactCount) > 1)), // Interior combo echoes never become heavy power hits.
+      heavy: !!attack.context.fullCharge, // Combo echoes never consume heavy-attack vulnerability or Death Marks.
       deathMarkSetupReplay: !!attack.context.comboFinisher, // A repeated setup strike is still not an offensive held attack, and does not grant a second mark.
       afflictionBonuses: afflictions,
       footingDamageMultiplier: numeric(mods.footingDamage, 1) * numeric(attack.context.metadata?.comboFootingScale, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
       feyHypedReplay: true, // Never creates another Hyped credit, mastery payout or recursive attack.
     });
     if (applied === false) return false; // A real rejected melee/iframes block must also suppress its secondary Fey procs.
-    for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
+    const enchantments = window.EnchantmentSystem;
+    if (enchantments?.applyHypedEchoHit) enchantments.applyHypedEchoHit(first || attack.context, target, Math.max(0, healthBefore - Number(target.health)) || 0, ratio);
+    else for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
       if (window.EnchantmentSystem?.hasBase?.(id, attack.context.weaponKey)) {
         window.FeyIllusions?.apply?.(id, target, {
           weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1)*(attack.context.metadata?.comboEffectScale ?? 1),
@@ -328,7 +332,7 @@
           if (numeric(target.invulnUntil) > strikeNow) continue;
           probe ||= combat.createMeleeStrikeProbe?.(attack.actor,opts) || (victim => combat.meleeHit?.(attack.actor,victim,opts));
           if (!probe(target)) continue;
-          if (replayTarget(attack, target, deps, ratio)) hits++; // Counts only a second impact admitted by the real damage authority.
+          if (replayTarget(attack, target, deps, ratio)) { hits++; attack.onEchoHit?.(target); } // Counts only a second impact admitted by the real damage authority.
         }
         lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, abilityId: context.abilityId };
       },
@@ -363,6 +367,7 @@
       if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
+      attack.onEchoHit = opts.onFeyHypedEchoHit; // Optional combo contact receipt, never exposed through public hit event metadata.
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
       return nativeStaged.call(this, {
         ...opts,

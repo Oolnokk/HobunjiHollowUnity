@@ -117,16 +117,18 @@
     let applied = false;
     if (effect.debuff) {
       if (effect.debuff === 'falseBearing' && !resource.hasTimedDebuff?.(recipient, effect.debuff)) falseBearing.delete(recipient); // Fresh application chooses a fresh direction.
+      const stacks = options.roundingLedger && resource.quantizeCombatGrant ? resource.quantizeCombatGrant(options.roundingLedger, recipient, 'fey:'+effect.debuff, effect.stacks * power, 1) : Math.max(1, Math.round(effect.stacks * power));
+      if (!(stacks > 0)) return false;
       const status = resource.applyTimedDebuff?.(recipient, effect.debuff, effect.durationS, {
-        stacks: Math.max(1, Math.round(effect.stacks * power)), source: 'Fey: ' + id,
+        stacks, source: 'Fey: ' + id,
       }); // Shared status owns stack count, expiry and HUD.
       applied = !!status;
       if (applied && effect.debuff === 'falseBearing') updateFalseBearing(recipient, status.stacks);
     } else {
       const idToApply = effect.grant || effect.affliction;
       const amount = effect.grant
-        ? resource.addEnhancedResource?.(recipient, idToApply, effect.buildup * power, { reason: 'Fey: ' + id })
-        : resource.addAffliction?.(recipient, idToApply, effect.buildup * power);
+        ? resource.addEnhancedResource?.(recipient, idToApply, effect.buildup * power, { reason: 'Fey: ' + id, roundingLedger: options.roundingLedger })
+        : resource.addAffliction?.(recipient, idToApply, effect.buildup * power, options.roundingLedger ? { roundingLedger: options.roundingLedger } : undefined);
       if (!effect.grant) resource.showAttackEffect?.(recipient, idToApply, amount, options);
       applied = finite(amount) > 0;
     }
