@@ -7,7 +7,7 @@
     deps = injected;
     window.NpcScheduling?.registerTargetOverride?.('guard-pursuit', target, 80);
   }
-  function registerOffence(id, policy) { offences.set(id, Object.freeze({ detectionRadius: 8, captureRadius: 1.4, escapeRadius: 14, ...policy })); }
+  function registerOffence(id, policy) { offences.set(id, Object.freeze({ detectionRadius: 8, captureRadius: 1.4, escapeRadius: 14, lostSightMs: 5000, ...policy })); }
   function clear(reason = 'cleared') {
     if (pursuit) {
       last = reason; pursuit = null;
@@ -49,7 +49,7 @@
       if (!policy.eligible(area,p) || walker.area !== area || !walker.root?.parent || d > policy.escapeRadius) { clear('escaped'); return false; }
       const visible = d <= policy.escapeRadius && deps.canWitness(walker);
       if (visible) { pursuit.lastSeen = now; pursuit.seenPosition.x = p.x; pursuit.seenPosition.z = p.z; }
-      if (now-pursuit.lastSeen > 5000) { clear('lost sight'); return false; }
+      if (now-pursuit.lastSeen > policy.lostSightMs) { clear('lost sight'); return false; }
       if (visible && d <= policy.captureRadius && deps.canArrest()) void catchSuspect(pursuit);
       return true;
     }
