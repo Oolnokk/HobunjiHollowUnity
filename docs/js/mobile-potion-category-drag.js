@@ -182,9 +182,7 @@
       const categoryState = A.potionCategoryState() || {};
       const contextual = context.reverse().map(entry => wheelEntry(entry)).filter(Boolean); // Highest-scored restorative ends nearest Cancel.
       const buffs = categoryState.buffs?.items || [];
-      const flasks = currentCategoryEntries('flasks'); // Root gateway reflects only the actually displayable flask types.
       const buffGateway = buffs.length ? { id:'buffs', icon:'✨', label:'Buffs', className:'potion-category potion-buff-gateway', disabled:false, onSelect:() => openCategory('buffs') } : null;
-      const flaskGateway = flasks.length ? { id:'flasks', icon:'🫙', label:'Flasks', className:'potion-category potion-flask-gateway', disabled:false, onSelect:() => openCategory('flasks') } : null;
       const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:true, disabled:false, onSelect:closeSelector };
 
       // With no currently useful medicine, keep Cancel physically at the same
@@ -195,9 +193,9 @@
             ...(buffGateway ? [buffGateway] : []),
             ...contextual,
             cancel,
-            ...(flaskGateway ? [flaskGateway] : []),
+
           ]
-        : [buffGateway || rootSpacer('left'), cancel, flaskGateway || rootSpacer('right')];
+        : [buffGateway || rootSpacer('left'), cancel, rootSpacer('right')];
       lastRootOrder = entries.filter(entry => !String(entry.id).startsWith('spacer-')).map(entry => entry.label);
       return entries;
     }
@@ -230,7 +228,7 @@
     function maybeEnterGateway(pointerX = null, pointerY = null) {
       if (stage !== 'root') return false;
       const id = activeId();
-      if (id !== 'buffs' && id !== 'flasks') return false;
+      if (id !== 'buffs') return false;
       const slot = activeSlot();
       if (slot?.classList.contains('blocked')) return false;
       const recalled = openCategory(id); // The gateway event is not a new choice inside the sub-arch.
