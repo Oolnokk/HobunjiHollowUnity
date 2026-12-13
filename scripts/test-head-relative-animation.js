@@ -297,6 +297,38 @@ console.log('head-relative animation anchors and reused samples PASS');
    near(yawAt(104,8),0,'angular slack preserves clear authored stance');
    near(yawAt(104,30),rad(21),'positive turn exceeds the 9 degree slack');
    near(yawAt(104,-30),rad(-21),'negative turn exceeds the same slack');
+   // Two distinct origins: a head turning around its neck cannot be
+   // represented by a pure yaw delta about the displaced haft pivot.
+   const offsetNeck={x:-.10,z:.12},offsetReference=rad(110);
+   let limited=0,previousFinal=null;
+   for(let head=-90;head<=90;head+=.25){
+     const angle=rad(head);
+     const points=[-.12,.12].map(x=>({x:offsetNeck.x+x*Math.cos(angle),z:offsetNeck.z-x*Math.sin(angle)}));
+     const desired=offsetReference+angle;
+     const limit=attach.shoulderOffsetYawLimit(offsetReference,desired,offsetNeck,points,rad(5),{});
+     const final=desired+limit.correction;
+     assert(limit.feasible,'offset head proxy is outside the weapon pivot');
+     if(Math.abs(limit.correction)>1e-7)limited++;
+     for(const point of [offsetNeck,...points]){
+       const side=limit.side*(Math.sin(Math.atan2(point.x,point.z)-final));
+       assert(side>=Math.sin(rad(5))-1e-7,'actual displaced head remains on the neutral side of haft');
+     }
+     if(previousFinal!==null)assert(Math.abs(final-previousFinal)<rad(2),'offset angular limits do not snap between branches');
+     previousFinal=final;
+   }
+   assert(limited>0,'offset geometry prevents formerly unrestricted far turns');
+   const zero=attach.shoulderOffsetYawLimit(offsetReference,offsetReference,{x:0,z:0},[],rad(5),{});
+   assert(!zero.feasible&&zero.correction===0,'coincident pivots cannot define a side');
+   // No yaw can clear a head proxy surrounding the pivot. Hold a
+   // continuous neck-side fallback rather than flipping across it.
+   let lastImpossible=null;
+   for(let turn=170;turn<=190;turn+=.25){
+     const angle=rad(turn);
+     const d=attach.shoulderOffsetYawLimit(rad(90),rad(90),{x:0,z:1},[{x:Math.sin(angle),z:Math.cos(angle)}],rad(5),{});
+     const final=rad(90)+d.correction;
+     if(lastImpossible!==null)assert(Math.abs(final-lastImpossible)<rad(10),'impossible antipodal proxy does not flip across the neck');
+     lastImpossible=final;
+   }
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
    V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
@@ -429,6 +461,43 @@ console.log('head-relative animation anchors and reused samples PASS');
    reset();const projectedAgain=attach.createShoulderHaftScratch(T);
    neck.rotation.y=rad(90);neck.quaternion.copy(q(-45,90));assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,70,null,projectedAgain),'pivot resolves with rotated head');
    assert(root.localToWorld(projectedAgain.pivot.clone()).sub(projected).length()<1e-9,'head rotation never moves neutral haft origin');
+   // Full production path with a rigid head-scale bone, measured portrait
+   // bounds, and the actual neutral projected haft pivot. The head is offset
+   // in body XZ and rotates independently around its own neck.
+   const neckLocation=body.localToWorld(new V3(-.10,.2,.12).add(body.worldToLocal(projected.clone())));
+   neck.getWorldPosition=out=>out.copy(neckLocation);
+   const headJoint={updateWorldMatrix(){},localToWorld(point){return point.applyQuaternion(neck.getWorldQuaternion(new Q4())).add(neckLocation);}};
+   Object.assign(avatar.userData,{sourceCanvas:{width:200,height:200},portraitModelWidth:.9,portraitModelHeight:.9});
+   Object.assign(avatar.userData.neckRig,{headScaleJoint:headJoint,headBoundsPx:{left:75,right:125,top:55,bottom:95},neckLocal:{x:0,y:.0225,z:0}});
+   let offsetLimited=0,previousOrientation=null;
+   for(let turn=-90;turn<=90;turn+=.25){
+     reset();neck.rotation.y=rad(turn+3);neck.quaternion.copy(q(0,turn+3));
+     const beforeQ=worldOrientation(),beforeP=worldHolder();
+     const pivot=closest(pivotWorld(.70),...neutralEnds());
+     attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
+     const d=attach.shoulderRestSnapshot();
+     assert(d.neckPivotDistance>.1,'actual neck-pivot separation reaches solver');
+     if(d.offsetYawLimited)offsetLimited++;
+     const materialOffset=pivot.clone().sub(beforeP).applyQuaternion(beforeQ.clone().invert());
+     assert(materialOffset.applyQuaternion(worldOrientation()).add(worldHolder()).sub(pivot).length()<1e-7,'offset correction also keeps material point fixed');
+     const shaftBody=worldShaft().applyQuaternion(bodyRotation.clone().invert());
+     if(d.offsetYawFeasible){
+       // The physical rendered line (both ends equivalent) does not
+       // intersect the horizontal projection of any head envelope corner.
+       const n=neckLocation.clone().sub(pivot).applyQuaternion(bodyRotation.clone().invert());
+       const sign=Math.sign(shaftBody.z*n.x-shaftBody.x*n.z);
+       for(const x of [-.1125,.1125])for(const y of [0,.18]){
+         const point=headJoint.localToWorld(new V3(x,y,0)).sub(pivot).applyQuaternion(bodyRotation.clone().invert());
+         assert(sign*(shaftBody.z*point.x-shaftBody.x*point.z)>=-1e-7,'final rendered shaft stays on one side of head envelope');
+       }
+     }
+     if(previousOrientation)assert(worldOrientation().angleTo(previousOrientation)<rad(5),'offset correction stays continuous through real head sweep');
+     previousOrientation=worldOrientation();
+   }
+   assert(offsetLimited>0,'production offset guard actually limits rotation');
+   delete neck.getWorldPosition;
+   delete avatar.userData.neckRig.headScaleJoint;
+   delete avatar.userData.neckRig.headBoundsPx;
    // A missing anatomical rig must not silently fall back to the old grip pivot.
    reset();neck.quaternion.copy(q(-45,90));delete avatar.userData.proceduralHandRig;
    const original=worldHolder();assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,pose),false,'missing shoulders safely skip correction');
