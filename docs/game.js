@@ -21062,7 +21062,7 @@
 
       // Shared logical heading authority: movement ownership must not freeze the leg frame.
       function updatePlayerLocomotionFacing(dt, ix, iy, inputStrength) {
-        // Melee aim assist is intentionally invisible and exists only immediately before windup.
+        // The normal facing resolver is independent of the physical movement owner.
         if (characterViewMode.enabled) {
           facingAngle = characterViewMode.lockedFacingAngle;
           player.angle = characterViewMode.lockedPlayerAngle;
@@ -21234,14 +21234,11 @@
               !player.onCliffBalcony && !player.onClimbSurface &&
               !window.DevRandomRuinSimplePuzzles?.isRidingRope?.() &&
               (!player._freeJump || player._freeJump === jumpFacingState)) {
-            const move = climbMovementInput(); // Camera-resolved intent, identical to the jump solver's input.
-            const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(player) ?? 1;
-            let ix = move.x * reverse, iy = move.y * reverse;
-            if (activeCameraMode !== SHOULDER_SURF_MODE && (ix || iy)) {
-              const intent = window.ResourceSystem?.movementIntent?.(player, ix, iy);
-              if (intent) { ix = intent.x; iy = intent.y; }
-            }
-            updatePlayerLocomotionFacing(dt, ix, iy, Math.min(1, Math.hypot(ix, iy)));
+            // The jump solver already published its resolved input, including Disorient and Demented steering.
+            // Reuse it instead of resampling the camera, keyboard or resource compositor.
+            const ix = player.inputX || 0, iy = player.inputY || 0, inputStrength = player.inputStrength || 0;
+            if (activeCameraMode !== SHOULDER_SURF_MODE && !Number.isFinite(mobileArchDragAngle) && inputStrength >= (Number(window.SCRATCHBONES_CONFIG?.game?.input?.targeting?.inputAimDeadzone) || 0.08) && !controllerLookActive && !(isDesktop && mouseLookActive)) targetAimAngle = Math.atan2(iy, ix);
+            updatePlayerLocomotionFacing(dt, ix, iy, inputStrength);
           }
           return; // Jump remains the exclusive owner of physical elevation and travel.
         }
