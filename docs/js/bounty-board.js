@@ -351,7 +351,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
       rewardGold: BOUNTY_REWARD_GOLD_BY_TIER[target.tier],
       postedDay: deps.calendar.day,
     };
-    deps.setQuestStatus(id, 'posted', task);
+    if (deps.setQuestStatus(id, 'posted', task) === false) return null; // A rolled-back posting cannot be offered.
     return { id, ...task };
   }
 
@@ -380,8 +380,10 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
         captainGender: existingPosting.captainGender,
       };
     }
+    const requestProgress = deps.getQuestProgress(); // The member's live quest map must survive the async config load.
     const cfg = await _loadBanditGangConfig();
-    const posting = generateBountyTask(cfg, experienced ? HARD_BOUNTY_TIERS : EASY_BOUNTY_TIERS);
+    if (deps.getQuestProgress() !== requestProgress) return null;
+    const posting = getCurrentBountyPosting() || generateBountyTask(cfg, experienced ? HARD_BOUNTY_TIERS : EASY_BOUNTY_TIERS); // Another caller may have filled the board while loading.
     if (!posting) return null;
     return {
       bountyTaskId: posting.id,
@@ -404,7 +406,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
   function takeBountyTask(taskId) {
     const st = deps.getQuestProgress()[taskId];
     if (!st || st.status !== 'posted' || st.progress?.kind !== 'bounty') return { ok: false, message: 'That bounty is no longer available.' };
-    deps.setQuestStatus(taskId, 'available', {});
+    if (deps.setQuestStatus(taskId, 'available', {}) === false) return { ok: false, message: 'Could not save that bounty. Please try again.' };
     deps.showToast(`🎯 Bounty accepted — hunt down ${st.progress.captainName}`, true);
     window.BountyBoard.updateTracking();
     return { ok: true, message: 'Bounty added to your log.' };
@@ -440,8 +442,13 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
       const bounty = st.progress;
       const rec = (window.BanditCamps.campInstances.get(bounty.zoneId) || []).find(r => r.captainName === bounty.captainName);
       if (bounty.captainDefeated || rec?.captainDefeated) {
-        deps.inventory.gold = (deps.inventory.gold || 0) + bounty.rewardGold; // Quest completion may save synchronously; include the gold in that save.
-        deps.setQuestStatus(id, 'completed', { captainDefeated: true });
+        const previousGold = deps.inventory.gold; // Restore the balance if the completion save fails.
+        deps.inventory.gold = (previousGold || 0) + bounty.rewardGold;
+        if (deps.setQuestStatus(id, 'completed', { captainDefeated: true }) === false) {
+          if (previousGold === undefined) delete deps.inventory.gold;
+          else deps.inventory.gold = previousGold;
+          continue;
+        }
         deps.showToast(`🎯 Bounty complete! ${bounty.captainName} is defeated. +${bounty.rewardGold}g`, true);
         _bountyMarkers.delete(id);
         continue;

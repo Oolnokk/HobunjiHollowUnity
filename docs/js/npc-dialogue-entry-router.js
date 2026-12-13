@@ -107,7 +107,7 @@
             type: 'choice',
             text: _requestOffer.askText,
             choices: _requestOffer.unavailable ? [
-              { label: 'Show me your lessons.', actions: [{ type: 'startChat' }] },
+              { label: rec.id === 'spearhead_unumanuk' ? 'Show me your lessons.' : 'Just chat.', actions: [{ type: 'startChat' }] },
               { label: 'I will come back later.', actions: [] },
             ] : [
               { label: "I'll help.", actions: [{ type: 'acceptRequest', taskId: _requestOffer.task.id }] },
