@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 14;
+  const VERSION = 15;
   const SHOULDER_MODE = 'shoulderSurf';
   const TIGHT_FOV_DEG = 34; // Optical zoom around the camera-center reticle ray; unlike changing shoulder distance this introduces no aim-point parallax.
   const SPYGLASS_FOV_DEG = 14; // Base optical zoom while the spyglass is raised.
@@ -303,24 +303,25 @@
     }
   }
 
-  function cachedSurfaceHits(ray, scene = activeScene()) {
+  function cachedSurfaceHits(ray, scene = activeScene(), exact = false, strict = false) {
     const THREE = three();
     if (!THREE?.Raycaster || !scene?.children || !ray) return [];
-    const raySignature = interactionRaySignature(ray);
+    const raySignature = exact || strict ? `${ray.origin.x},${ray.origin.y},${ray.origin.z}|${ray.direction.x},${ray.direction.y},${ray.direction.z}` : interactionRaySignature(ray);
     const rootCount = scene.children.length;
     lastSurfaceHitsDeferred = false;
     if (
-      surfaceRayCache
+      !exact && surfaceRayCache
       && surfaceRayCache.scene === scene
       && surfaceRayCache.raySignature === raySignature
       && surfaceRayCache.rootCount === rootCount
       && surfaceRayCache.serial === surfaceInvalidationSerial
+      && (!strict || nowMs() - surfaceRayCache.at < 120) // Moving world surfaces must refresh even while the reticle is still.
     ) {
       surfaceCacheHitCount++;
       return surfaceRayCache.hits;
     }
     if (
-      surfaceRayCache
+      !exact && !strict && surfaceRayCache
       && surfaceRayCache.scene === scene
       && surfaceRayCache.serial === surfaceInvalidationSerial
       && nowMs() - surfaceRayCache.at < SURFACE_RESCAN_MIN_INTERVAL_MS
@@ -367,6 +368,23 @@
     hits.sort((a, b) => Number(a.distance) - Number(b.distance));
     surfaceRayCache = { scene, raySignature, rootCount, serial: surfaceInvalidationSerial, hits, at: nowMs() };
     return hits;
+  }
+
+  // Explicit camera ray, never the muzzle-convergence ray. Share the existing
+  // filtered surface cache; confirmation can request an exact, unthrottled ray.
+  function firstSurfacePoint(raw, origin, range, exact = false) {
+    const rayOrigin = vectorFrom(raw?.origin), direction = vectorFrom(raw?.direction);
+    if (!rayOrigin || !direction || direction.lengthSq() < 1e-8 || !origin || !(range > 0)) return null;
+    direction.normalize();
+    const ray = { origin:rayOrigin, direction };
+    const along = (origin.x-rayOrigin.x)*direction.x + (origin.y-rayOrigin.y)*direction.y + (origin.z-rayOrigin.z)*direction.z;
+    const hits = cachedSurfaceHits(ray, activeScene(), exact, true);
+    // Ignore camera-side geometry behind the thrower, not surfaces above them.
+    const hit = hits.find(h => h.distance >= Math.max(0, along - 0.12));
+    if (!hit) return null;
+    const distance = Math.hypot(hit.point.x-origin.x, hit.point.y-origin.y, hit.point.z-origin.z);
+    if (distance > range) return null; // Do not silently select a farther surface through a nearer one.
+    return plainVector(hit.point);
   }
 
   function surfaceLabel(object) {
@@ -919,6 +937,7 @@
     updateCameraFocus,
     restoreAuthoredCamera,
     invalidateAimTarget,
+    firstSurfacePoint,
     rangedInteractionAimRay,
     rangedInteractionAimTarget, // Explicit item and launch origin for adventuring throws; uses the same cached world-surface resolver.
     interactionAimTarget: currentInteractionAimTarget,

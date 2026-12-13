@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const window={RangedWeapons:{actorHitbox:actor=>({center:actor.center})}};
+vm.runInNewContext(fs.readFileSync('docs/js/throw-cover-trajectory.js','utf8'),{window});
+const api=window.ThrowCoverTrajectory;
+const center={x:4,y:5,z:3};
+assert.equal(api.actorDistance({center:{x:4,y:7,z:3}},center),2);
+assert.equal(api.actorDistance({center:{x:4,y:1,z:3}},center),4);
+assert.equal(api.actorDistance({center:{x:5,y:6,z:4}},center),Math.sqrt(3));
+const point={x:4,y:5,z:3};
+window.HobunjiRangedCameraFocus={firstSurfacePoint:(ray,origin,range,exact)=>{assert.equal(exact,true);return point;}};
+assert.equal(api.surfaceTarget({}, {}, 14,true),point);
+const resolved=api.resolve({x:0,y:1,z:0},point,{groundAt:()=>0,preserveContact:true});
+assert.deepEqual(JSON.parse(JSON.stringify(resolved.target)),point);
+window.NearbyVolumeCollision={segmentSightHit:(a,b)=>b.x>=2?{t:0.5}:null};
+const blocked=api.resolve({x:0,y:1,z:0},point,{groundAt:()=>0,preserveContact:true});
+assert.equal(blocked.blocked,true);
+assert(blocked.target.y>1,'wall impact must retain height');
+// Lingering fire uses the projected footprint, even many tiles below a high impact.
+const fireWindow={DynamicSurfaces:{sampleSupport(x,z,opts){
+  const y=x===2.5?4:20; return y<=opts.maxY?{y}:null;
+}}};
+vm.runInNewContext(fs.readFileSync('docs/js/persistent-ground-fire.js','utf8'),{window:fireWindow});
+const fire=fireWindow.PersistentGroundFire;
+fire.init({getCurrentArea:()=> 'test',getGroundYAtWorld:()=>0,canIgniteGroundTile:(_a,x)=>x!==3});
+assert(fire.ignite({area:'test',x:2.5,z:2.5,y:10,radius:1.6,projectDown:true}));
+const cells=fire.debugSnapshot().zones[0].tiles;
+assert(cells.some(c=>c.x===2&&c.y===4),'flames land on the highest platform below');
+assert(cells.some(c=>c.x===1&&c.y===0),'flames fall to ground outside the original sphere vertically');
+assert(!cells.some(c=>c.x===3),'water/void/invalid terrain never ignites');
+assert(!cells.some(c=>c.y===20),'a floor above the explosion never ignites');
+console.log('spherical throw targeting and projected fire passed');

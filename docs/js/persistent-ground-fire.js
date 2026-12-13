@@ -121,7 +121,7 @@
     return null;
   }
   function tileCount(){let count=0;for(const zone of zones)count+=zone.cells.size;return count;}
-  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null}={}) {
+  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,projectDown=false}={}) {
     const px=Number(x),pz=Number(z),floorY=Number(y);
     if(!String(area||'')||![px,pz,floorY].every(Number.isFinite)||String(area)!==String(deps?.getCurrentArea?.()||''))return false;
     area=String(area);source=String(source);
@@ -139,7 +139,19 @@
     let touched=0;
     for(let tz=centerZ-extent;tz<=centerZ+extent;tz++)for(let tx=centerX-extent;tx<=centerX+extent;tx++){
       if(!square3x3&&(tx!==centerX||tz!==centerZ)&&Math.hypot(tx+.5-px,tz+.5-pz)>range)continue;
-      const sy=supportY(area,tx,tz,floorY);
+      let sy;
+      if(projectDown){
+        // Flames rain down through the entire horizontal footprint, stopping on the highest real support.
+        // The upper sphere boundary also allows nearby uphill surfaces that actually intersect the blast.
+        const horizontal=Math.hypot(tx+.5-px,tz+.5-pz);
+        const maxY=floorY+Math.sqrt(Math.max(0,range*range-horizontal*horizontal));
+        const sample=window.WorldCollision?.sampleSupport||window.DynamicSurfaces?.sampleSupport;
+        const support=sample?.(tx+.5,tz+.5,{area,maxY,pad:.02});
+        const terrain=deps?.getGroundYAtWorld?.(tx+.5,tz+.5);
+        const ground=Number.isFinite(terrain)&&terrain<=maxY?supportY(area,tx,tz,terrain):null;
+        const validGround=Number.isFinite(ground)&&ground<=maxY?ground:null;
+        sy=Number.isFinite(support?.y)&&support.y<=maxY?Math.max(support.y,validGround??-Infinity):validGround;
+      }else sy=supportY(area,tx,tz,floorY);
       if(!Number.isFinite(sy)||area==='map_i_dev_random_ruin'&&window.DevRandomRuinTileOccupancy?.solidAt?.(tx+.5,tz+.5,.05,sy+.35))continue;
       const old=lookupCell(area,tx,tz,sy);
       if(old){
@@ -154,7 +166,7 @@
       while(zones.length&&(zones.length>=MAX_ZONES||tileCount()+patch.cells.size>MAX_TILES))dispose(zones.shift());
       zones.push(patch);buildVisual(patch);
     }
-    if(touched)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3};
+    if(touched)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3,projectDown};
     return touched>0;
   }
   // Test live tile flames using their physical world-space extent, never asynchronous particle bounds.

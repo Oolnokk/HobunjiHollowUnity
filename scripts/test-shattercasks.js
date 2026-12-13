@@ -43,7 +43,7 @@ assert(detonateBody.includes('if(!cask||cask.exploded)return false;') &&
   code.includes("if(typeof handler==='function')return handler(burden,'projectile')!==false;") &&
   code.includes("return detonate(burden,'projectile',source);"),
   'one guarded detonation boundary plays the blast cue for thrown/melee hits, while projectile hits preserve generic Burden handlers and the guarded Shattercask fallback');
-assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker)") &&
+assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker,y)") &&
   code.includes("lastBlastAttribution={id:cask.id") &&
   code.includes("const flaskmasterFactor = key =>"),
   'player-provenance snapshots and Shattercask-only inheritance are exposed for mobile diagnostics');
@@ -525,7 +525,7 @@ async function scenario(reloading=false,coop=false,mineGround=null) {
 }
 async function arenaScenario() {
   let currentArea='map_dev_arena',modelBuilds=0;
-  let groundProjectionBinds=0; // Counts raised-surface binding of the reusable throw preview.
+  let groundProjectionBinds=0; // Spherical previews must not bind terrain projection.
   const tiles=Array.from({length:9},()=>Array.from({length:9},()=>({type:'grass',water:0})));
   tiles[2][3]={type:'rock',rockKind:'diggableRockOre'};
   tiles[3][2]={type:'water',water:1};
@@ -548,6 +548,7 @@ async function arenaScenario() {
   game.window=game;
   vm.createContext(game);
   vm.runInContext(claimsCode,game,{filename:'world-action-input-claims.js'});
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
   vm.runInContext(code,game,{filename:'shattercasks.js'});
   for(let i=0;i<4;i++){
     const p=await game.Shattercasks.spawnRandomInDevArena();
@@ -685,19 +686,15 @@ async function arenaScenario() {
   const aimSnapshot=game.Shattercasks.debugSnapshot().throwAim;
   assert(aimSnapshot.target.x>player.x/64+1,
     'low camera angle can hit ground behind the player, but the Shattercask reticle stays forward');
-  const ring=activeScene.children.find(node=>node.name==='shattercask_ground_projected_throw_reticle'); // Actual reusable aim mesh.
-  assert(ring?.visible,'holding throw displays a ground preview');
-  assert.equal(ring.geometry.innerRadius,0,'filled footprint includes the landing point');
-  assert.equal(ring.geometry.radialSegments,6,'interior rings allow uneven ground projection');
+  const ring=activeScene.children.find(node=>node.name==='throw_reticle_spherical_preview');
+  assert(ring?.visible,'holding throw displays a spherical preview');
   assert.equal(ring.scale.x,game.Shattercasks.RADIUS,'preview matches actual blast radius');
-  assert.equal(ring.renderOrder,40,'preview draws above raised terrain covers like flasks');
-  assert.equal(groundProjectionBinds,1,'raised-surface projection is bound once');
+  assert.equal(ring.scale.y,ring.scale.x,'vertical radius matches horizontal radius');
+  assert.equal(ring.renderOrder,40);
   deps.getGroundYAtWorld=(x,z)=>.2*x-.1*z;
   game.Combat.update(.1);
-  assert(Math.abs(ring.geometry.heights[1]-.2)<1e-6,'preview outer edge follows rising terrain');
-  assert(Math.abs(ring.geometry.heights[2]-.1)<1e-6,'ground rotation uses the correct Z sign');
-  assert(ring.geometry.boundsUpdated,'terrain changes refresh culling bounds');
-  assert.equal(game.Shattercasks.debugSnapshot().throwPreview.terrainProjected,true,'mobile diagnostics report projection');
+  assert.equal(ring.position.y,game.Shattercasks.debugSnapshot().throwAim.target.y,'preview center follows the actual target height');
+  assert.equal(game.Shattercasks.debugSnapshot().throwPreview.spherical,true,'mobile diagnostics report sphere');
   deps.getPlayerInteractionRay=()=>({origin:{x:player.x/64,y:1,z:player.y/64},direction:{x:1,y:-.1,z:0}});
   assert(game.WorldActionInputClaims.dispatch('action1','release',{source:'controller'}),
     'Action 1 release completes the original claimed aim');
@@ -731,6 +728,12 @@ async function arenaScenario() {
   // Non-cask Burdens still use their legacy carrier-specific ordering.
   const legacy=game.Shattercasks.registerHangingBurden({id:'legacy-carry-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
   assert(game.Shattercasks.pickUp(legacy));
+  let crateSurfaceQueries=0; // A non-explosive crate must not aim at a high wall and become suspended there.
+  game.HobunjiRangedCameraFocus={firstSurfacePoint(){crateSurfaceQueries++;return {x:3,y:10,z:3};}};
+  assert(game.Shattercasks.startShatterAim());
+  assert.equal(crateSurfaceQueries,0,'non-explosive crates retain ground targeting');
+  assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.surfaceHit,false);
+  game.Shattercasks.cancelShatterAim();delete game.HobunjiRangedCameraFocus;
   const legacyMesh=legacy.group.userData.meshById.values().next().value; // Same authored model, different carry policy.
   assert.equal(legacyMesh.material.depthWrite,false);
   assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,1);
@@ -778,7 +781,8 @@ async function arenaScenario() {
   game.RangedWeapons={triggerPlayerVisual(){},cancelPlayerHold(){cancelledThrows++;}};
   assert(game.Shattercasks.toolArchTap(),'dropped charge can be picked up again');
   assert(game.Shattercasks.startShatterAim(),'aim can restart with the same preview');
-  assert.equal(groundProjectionBinds,1,'repeated aiming reuses the same projected mesh');
+  assert.equal(groundProjectionBinds,0,'spherical preview never binds ground projection');
+  assert.equal(activeScene.children.find(node=>node.name==='throw_reticle_spherical_preview'),ring,'repeated aim reuses the same sphere');
   const carried=game.Shattercasks.activeBurdenRecords().find(vase=>vase.carried); // Actual physical burden; its original tile is not its position while held.
   const rayAt=(sx,sy,sz,ex,ey,ez)=>game.Shattercasks.projectileHit({x:sx,y:sy,z:sz},{x:ex,y:ey,z:ez},0,1,currentArea);
   const world=carried.group.getWorldPosition(new Vector3()); // Weapon/portrait transforms move the carried geometry in world space.
