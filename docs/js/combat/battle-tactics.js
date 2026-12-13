@@ -10,6 +10,7 @@
   const POLE = new Set(['bshuakauitl','fishingspear','spear','hachututorchstaff']); // Shaft donors determine pole eligibility.
   const HOOKED = new Set(['hatchet','grappleflail']); // Only a hooked head confers this trait on a modular weapon.
   const TRAP = Object.freeze({radiusTiles:0.48,armedS:20,heldS:5}); // Provisional bounded trap tuning; no additional global frame loop.
+  const QUICK_THROW_WINDUP_S = .22, QUICK_THROW_STRIKE_S = .10, QUICK_THROW_FOLLOW_S = .18, QUICK_THROW_RETRIEVE_S = .32; // Offhand-only gesture timeline in simulation seconds.
   const QUICK_THROW_RECOVERY_S = 10; // Simulation-time replacement delay; independent of loadout and area transitions.
   let quickThrow = null; // One local offhand replacement session, never a per-enemy timer.
   let deps = null, vault = null, trap = null, hook = null, lastEvent = null; // Hook owns at most one transient live actor.
@@ -35,32 +36,67 @@
     return id==='vault'?t.pole:id==='hook'?t.hooked:id==='quickThrow'?t.throwable:true;
   }
   function quickThrowOffhandMissing(key=deps?.currentWeaponKey?.()) {
-    return !!quickThrow && quickThrow.actor===deps?.getPlayer?.() && quickThrow.key===key;
+    return quickThrow?.phase==='away' && quickThrow.actor===deps?.getPlayer?.() && quickThrow.key===key;
   }
   function meleeDamageMultiplier(actor) {
-    return quickThrow?.actor===actor && actor ? .5 : 1;
+    return quickThrow?.phase==='away' && quickThrow.actor===actor && actor ? .5 : 1;
+  }
+  function quickThrowGesture() {
+    const s=quickThrow;
+    if(!s||s.actor!==deps.getPlayer()||s.key!==deps.currentWeaponKey()||s.area!==deps.getCurrentArea())return null;
+    // The long ordinary recovery has no pose work, even when sync runs for both hands.
+    if(s.phase==='away'&&s.remaining<=QUICK_THROW_RECOVERY_S-QUICK_THROW_FOLLOW_S&&s.remaining>QUICK_THROW_RETRIEVE_S)return null;
+    if(deps.canActivate?.()!==true)return null;
+    if(s.phase==='release')return {from:'windup',to:'strike',t:1};
+    if(s.phase==='windup'){
+      if(s.elapsed<QUICK_THROW_WINDUP_S)return {from:'neutral',to:'windup',t:s.elapsed/QUICK_THROW_WINDUP_S};
+      return {from:'windup',to:'strike',t:Math.min(1,(s.elapsed-QUICK_THROW_WINDUP_S)/QUICK_THROW_STRIKE_S)};
+    }
+    const away=QUICK_THROW_RECOVERY_S-s.remaining;
+    if(away<QUICK_THROW_FOLLOW_S)return {from:'strike',to:'neutral',t:away/QUICK_THROW_FOLLOW_S};
+    if(s.remaining<=QUICK_THROW_RETRIEVE_S){
+      // Reach back and return to neutral with an empty hand before the replacement appears.
+      const t=1-s.remaining/QUICK_THROW_RETRIEVE_S;
+      return t<.5?{from:'neutral',to:'windup',t:t*2}:{from:'windup',to:'neutral',t:(t-.5)*2};
+    }
+    return null;
+  }
+  function clearQuickThrow(reason) {
+    const key=quickThrow?.key;
+    quickThrow=null;
+    lastEvent={kind:reason,key};
+    deps.refreshQuickThrowVisual?.();
   }
   function startQuickThrow(actor) {
-    if(quickThrow)return false;
+    if(quickThrow||typeof deps.launchQuickThrow!=='function')return false;
     const key=deps.currentWeaponKey();
-    if(deps.launchQuickThrow?.(key)!==true)return false;
-    quickThrow={actor,key,remaining:QUICK_THROW_RECOVERY_S};
-    lastEvent={kind:'quick-throw',key};
-    deps.refreshQuickThrowVisual?.();
+    quickThrow={actor,key,area:deps.getCurrentArea(),phase:'windup',elapsed:0,remaining:0};
+    lastEvent={kind:'quick-throw-windup',key};
     return true;
   }
   function tickQuickThrow(dt) {
-    if(!quickThrow)return;
-    if(quickThrow.actor!==deps.getPlayer()||quickThrow.actor.health<=0||quickThrow.actor._downed){
-      quickThrow=null;deps.refreshQuickThrowVisual?.();return;
+    const s=quickThrow;
+    if(!s)return;
+    if(s.actor!==deps.getPlayer()||s.actor.health<=0||s.actor._downed){clearQuickThrow('quick-throw-interrupted');return;}
+    if(s.phase==='windup'){
+      if(selected()!=='quickThrow'||s.area!==deps.getCurrentArea()||s.key!==deps.currentWeaponKey()||deps.canActivate?.()!==true){
+        clearQuickThrow('quick-throw-interrupted');return;
+      }
+      if(!Number.isFinite(dt)||dt<=0)return;
+      s.elapsed+=dt;
+      if(s.elapsed+1e-6<QUICK_THROW_WINDUP_S+QUICK_THROW_STRIKE_S)return;
+      s.phase='release'; // The synchronous launch samples the final offhand strike matrix before hiding it.
+      if(deps.launchQuickThrow(s.key)!==true){
+        clearQuickThrow('quick-throw-missed-launch');deps.showToast?.('Quick-throw unavailable');return;
+      }
+      s.phase='away';s.remaining=QUICK_THROW_RECOVERY_S;
+      lastEvent={kind:'quick-throw',key:s.key};
+      deps.refreshQuickThrowVisual?.();
+      return; // Recovery begins on the actual release frame, not on input.
     }
-    if(!Number.isFinite(dt)||dt<=0)return;
-    quickThrow.remaining-=dt;
-    if(quickThrow.remaining>1e-6)return;
-    const key=quickThrow.key;
-    quickThrow=null;
-    lastEvent={kind:'quick-throw-retrieved',key};
-    deps.refreshQuickThrowVisual?.();
+    if(s.phase!=='away'||!Number.isFinite(dt)||dt<=0)return;
+    s.remaining-=dt;
+    if(s.remaining<=1e-6)clearQuickThrow('quick-throw-retrieved');
   }
   function selected() { const id=deps?.getGearInventory?.()?.battleTactic; return TACTICS[id]?id:null; }
   function assign(id) {
@@ -329,5 +365,5 @@
     return ok;
   }
   window.BattleTactics={init,TACTICS,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
-    quickThrowOffhandMissing,meleeDamageMultiplier,hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:.5}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

@@ -459,6 +459,41 @@
     root.updateMatrixWorld(true);
   }
 
+  // Reuse the ranged weapon's authored Neutral/Windup/Strike deltas, mirrored onto the
+  // already solved offhand. Preserve its reflected matrix (including signed scale).
+  function applyQuickThrowGesture(current, gesture) {
+    if(!gesture||!current.mirrorOffhand)return false;
+    const key=global.Combat?.deps?.currentWeaponKey?.();
+    const poses=global.RangedWeapons?.config?.[key]?.chargePose;
+    const neutral=poses?.neutral,from=poses?.[gesture.from],to=poses?.[gesture.to];
+    if(!neutral||!from||!to)return false;
+    const s=frameScratch(current),root=current.offRoot;
+    const a=current.quickThrowScratch||(current.quickThrowScratch={
+      neutralQ:new root.quaternion.constructor(),fromQ:new root.quaternion.constructor(),toQ:new root.quaternion.constructor(),deltaQ:new root.quaternion.constructor(),inverseBodyQ:new root.quaternion.constructor(),
+      offset:new root.position.constructor(),pivot:new root.position.constructor(),one:new root.position.constructor(1,1,1),
+      transform:new root.matrix.constructor(),translate:new root.matrix.constructor(),world:new root.matrix.constructor()
+    }); // Allocated only when the local player first performs a gesture.
+    const t=clamp01(gesture.t);
+    const u=t*t*(3-2*t); // Ease the short offhand motion without affecting release timing.
+    poseQuaternion(s,neutral,a.neutralQ);
+    poseQuaternion(s,from,a.fromQ);
+    poseQuaternion(s,to,a.toQ);
+    a.deltaQ.copy(a.fromQ).slerp(a.toQ,u).multiply(a.neutralQ.invert()).normalize();
+    mirrorQuaternionAcrossLocalX(a.deltaQ,a.deltaQ);
+    a.deltaQ.premultiply(s.bodyQuaternion).multiply(a.inverseBodyQ.copy(s.bodyQuaternion).invert()).normalize();
+    const delta=axis=>(Number(from[axis])||0)+((Number(to[axis])||0)-(Number(from[axis])||0))*u-(Number(neutral[axis])||0);
+    a.offset.set(-delta('x'),delta('y'),delta('z')).applyQuaternion(s.bodyQuaternion);
+    a.pivot.setFromMatrixPosition(root.matrixWorld);
+    a.transform.compose(a.offset.add(a.pivot),a.deltaQ,a.one)
+      .multiply(a.translate.makeTranslation(-a.pivot.x,-a.pivot.y,-a.pivot.z));
+    a.world.copy(a.transform).multiply(root.matrixWorld);
+    root.matrix.copy(s.inversePlaneWorld.copy(current.plane.matrixWorld).invert()).multiply(a.world);
+    root.matrix.decompose(root.position,root.quaternion,root.scale);
+    root.matrixAutoUpdate=false;root.matrixWorldNeedsUpdate=true;
+    root.updateMatrixWorld(true);
+    return true;
+  }
+
   function setRootToward(root, targetPosition, targetQuaternion, influence) {
     root.position.copy(targetPosition).multiplyScalar(influence);
     root.quaternion.identity().slerp(targetQuaternion, influence);
@@ -664,6 +699,7 @@
       if(active||(invisible&&!current.freeOffhandAnchor))clearance?.constrainDualCopies?.(current); // Editor free-hand target does not inherit the main weapon's clearance fit.
     }
     if(current.mirrorOffhand)mirrorSolvedWeapon(current);
+    current.quickThrowGesture=key===PLAYER_KEY&&!inAttackEditor()&&applyQuickThrowGesture(current,global.BattleTactics?.quickThrowGesture?.()); // Independent offhand pose; the main-hand matrix is unchanged.
     current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
     return current;
   }
@@ -674,7 +710,7 @@
   // The model's left/right geometry is already mirrored across local X.
   function mirrorPairedWristOrientation(record, solve, mainQuaternion, out) {
     const current = solve?.dualWieldState;
-    if (!current?.mirrorOffhand || current.invisible || solve.dualWieldRecord !== record) return false;
+    if (!current?.mirrorOffhand || current.invisible || current.quickThrowGesture || solve.dualWieldRecord !== record) return false; // The animated offhand owns its own wrist frame during a throw.
     const s = current.frameScratch; // Body basis was captured by mirrorSolvedWeapon for these exact weapon matrices.
     const rig = record.rig;
     if (!s || !rig?.copyGripWristBasis) return false;
@@ -810,6 +846,7 @@
       originalMaterialHidden: !!state && !state.invisible && state.influence > ACTIVE_EPSILON, // The invisible offhand tool leaves the real weapon untouched and visible.
       mainRootScale: state?.mainRoot?.scale?.toArray?.() || null,
       offRootScale: state?.offRoot?.scale?.toArray?.() || null,
+      quickThrowGesture:state?.quickThrowGesture===true,offhandVisible:state?.offRoot?.visible===true, // Mobile presentation diagnostics.
       mainChildLocalPosition: state?.mainMesh?.position?.toArray?.() || null,
       offChildLocalPosition: state?.offMesh?.position?.toArray?.() || null,
       offChildMirroredX: Number(state?.offMesh?.scale?.x) < 0,
