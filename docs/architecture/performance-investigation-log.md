@@ -1,5 +1,71 @@
 # Performance investigation log
 
+## 13 Dec 2026: NPC and player weapon placement use the bandit pose-frame cache; the reference sphere is shared
+
+**Setup.** Headless, town centre (`__hobunjiFurnitureDebug.enterTownDebug()`), 38 walkers of which 2 hold a weapon (the watchmen), plus the player with a held tool. Two 25 s CPU profiles each of the previous commit and this one, side by side.
+
+**Cause.** NPC held equipment (`npc-held-equipment-v4.js` `setHolderPose`) and the player's held tool (`scaleToolWorldPointAroundPlayerCentroid` in game.js, reached up to four times a frame from the stance/baseline matrix hooks) called `transformPosePoint` without the cache, so each call rebuilt the shoulder sphere. `setHolderPose` also re-ran `axesForPose` and `heightMetrics` every frame only to decide whether the pose map applies, and the player path re-ran `heightMetrics` for a debug field. One watchman rebuilt even with a cache: its hand height above its floor drifts a little every frame (0.3717 → 0.3650 over 12 frames), and that height is a real input of the arm reach, so it must stay in the cache key.
+
+**Fix.**
+- NPCs pass `avatar._poseFrameCache`; the needs-pose-map test is memoised per character on the same 1 s window; the hunched-spine unit vectors reuse scratch vectors. `avatarRootFor` keeps its last hit while it is still under the walker root instead of walking the subtree several times a frame.
+- The player passes one closure-level cache, and the debug height comes from it.
+- The Mao'ao-male reference radius, which depends on no caller input, is split out of `shoulderOrbitFrame` (`referenceOrbitRadius`). Cached callers share one copy refreshed on the same 1 s window, so a hand-height rebuild only recomputes the character's own reach. Uncached callers (editors, previews) still compute it live.
+- Tests: `scripts/test-species-pose-frame-cache.js` (a reference edit reaches a cached character of another species after the window; a rebuild with the shared reference equals the uncached result), `scripts/test-npc-held-equipment.js` (one cache per character reused across frames; needs-pose-map inputs memoised; fails on the old code), `scripts/test-enemy-mask-slots-and-rig.js` (player/enemy parity with the cache).
+
+**Result (25 s profiles, about 205 frames each, average of two):** `setHolderPose` 118 → 83 ms; the player's `scaleToolWorldPointAroundPlayerCentroid` 27 → 10 ms; all `transformPosePoint` 35 → 14 ms; `shoulderOrbitFrame` 30 → 3 ms; `heightMetrics` 28 → 2 ms. About 0.25 ms per frame here: small, because only two NPCs are armed. fps is unchanged within noise (7.6–8.0 both).
+
+**Follow-up (same day): the stance body-yaw refresh now runs only when the yaw changes.** About 70% of what was left in `setHolderPose` was `applyBodyYaw` calling `wrapper.updateWorldMatrix(true, true)` every frame, refreshing the NPC's whole upper-body subtree even with an unchanged stance yaw. The readers do not need it: `setHolderPose` and `rig.placeHandWorld` refresh their own parent chains before reading, and the main render pass recomputes every scene matrix (as it always has for unarmed NPCs, which never had this refresh). `applyBodyYaw` and `clearBodyYaw` now go through `setWrapperYaw`, which refreshes once when the yaw changes (`scripts/test-npc-held-equipment.js` counts the refreshes, and fails on the old code). Town, two 25 s profiles each: `applyBodyYaw` 55 → 6 ms, `setHolderPose` 85 → 43 ms. Screenshots next to Spearhead in both builds show the same spear and hand placement.
+
+## 13 Dec 2026: bandit weapon pose (`updateBanditToolMesh`) 1.06 → 0.65 ms per frame at 16 bandits
+
+**Setup.** Headless, 16 `bandit:grunt` in the Dev Testing Arena, 25 s CPU profiles of the previous commit and this one side by side.
+
+**Cause.** Every frame, each bandit's weapon placement (`scaleBanditToolPositionAroundCentroid` → `HobunjiSpeciesPoseScale.transformPosePoint`) rebuilt the shoulder-orbit sphere from the attachment-rig profiles, the character rig scale and the portrait scale tables, including the Mao'ao reference sphere every call. It also ran `heightMetrics` again just for a debug field. These lookups give the same answer every frame: 0.43 ms of the 1.06 ms.
+
+**Fix.** `transformPosePoint(point, options, cache)` takes an optional per-character cache. The position- and facing-independent part (sphere scale, shoulder midpoint, rig scales, height metrics) is rebuilt only when one of the character's inputs changes or after 1 s, so live rig and orbit edits still reach a fighter within a second. Placement from the cache is identical to the uncached call (`scripts/test-species-pose-frame-cache.js`). Bandit melee and ranged weapon placement pass `avatarRef._poseFrameCache`; editors, previews, the player and NPCs still call it without a cache. An absent orbit scale arrives as `NaN`, so the inputs are compared with `Object.is`.
+
+**Result (ms per frame, 16 bandits):** `updateBanditToolMesh` 1.06 → 0.65; its centroid scaling 0.43 → 0.18. What is left is spread out: the cached-sphere rebuilds about every second (0.09), body sink (0.15, mostly `RigTransformLayers` re-applying the four sink roots: they reconcile external writes, so skipping unchanged values is not safe), `sampleSwing` (0.13).
+
+## 13 Dec 2026: fights with many enemies; the combo-maneuver/battle-tactics merge (#2729) is not a regression; sky dome left the aim raycast
+
+**Setup.** Headless, software GL, 360×240, Dev Testing Arena, alternating `bandit:grunt` and `omgurku:hunter` from the spawner, 25 s CPU profiles at 0, 6 and 16 live enemies. Build before #2729 (34f6253) and after (8d7b69d) ran side by side on the same machine.
+
+| enemies | before #2729 | after #2729 |
+|---|---|---|
+| 0 | 15.5 fps | 15.3 fps |
+| 6 | 12.5 fps | 13.2 fps |
+| 16 | 8.6 fps | 10.3 fps |
+
+**What grows with the enemy count (ms per frame, after #2729, 0 → 16 enemies):**
+- `renderWorldPasses` 5.4 → 14.4. The largest term; a bandit is 22–26 visible meshes (2 skinned), an Omgurku hunter 13 (6 skinned). Not new.
+- `updateHostiles` 0 → 6.2 (5.0 before #2729). `updateCreatureMesh` and `enemyWeaponStanceAwareToolMesh` dominate. The bandit combat AI itself stays small; its increase is the extra combo swings and their combat SFX, not a per-frame scan.
+- The reticle/ranged aim raycast (`ranged-camera-focus.js` `intersectSurfaceCandidates`, via `updateShoulderSurfReticleAim` → `playerAimSolution` while the ranged tool is active) 0 → 2.8, in both builds.
+- `syncRigToTool` (hand/weapon rigs) 0.8 → 3.4.
+
+**Fixed: the sky dome was raycast on every aim scan.** The dome is seven `SphereGeometry(r, 64, 36)` meshes (sky, three cloud shells, three depth masks; r 176–198). The camera is inside all of them, so three's bounding-sphere rejection never applies and each scan tested about 32k triangles for hits beyond the 40-unit `SURFACE_RAY_MAX_WORLD`, which can never be selected. `sky-dome.js` now marks the dome root `interactionAimIgnore`, which the aim walk already prunes. Measured through `HobunjiRangedCameraFocus.firstSurfacePoint(..., exact=true)`: a ray at open sky 4.0 → 0.65 ms; rays through each of 8 enemies about 5.3 → 2.8 ms on average. Covered by `scripts/test-sky-dome-aim-ignore.js`. The rescan throttle (60 ms) hides part of this on a 60 fps device; at the headless frame rate every frame rescans.
+
+**Ruled out:** the Omgurku hybrid rig. Its facing solve is cached per frame and camera, its gait discovery runs at 10 Hz, and its 104-vertex lower-body planes cost about a third of a bandit portrait plane in the aim raycast.
+
+**Follow-up (same day): where the rest of a crowd's CPU goes.** Headless, 16 enemies, the game's default WebGPU renderer (`navigator.gpu` is exposed headless too):
+- Per frame, a bandit is about 16 draws (main 8, PNG depth replay 3.5, screen-outline mask 4); an Omgurku hunter about 13 (main 5.6, depth replay 5, mask 2). The WebGPU renderer's per-draw CPU (`_renderObjectDirect`, node/binding updates) is about half of each enemy's CPU cost.
+- The enemy JS work is spread thin: no function's own time grows by more than about 0.5 ms per frame. Weapon pose (`updateBanditToolMesh`) about 1.4 ms, ring HUD about 0.9 ms, pants about 0.5 ms (16 enemies). Legs, pants and managed hand rigs already skip enemies behind the camera (`OffscreenRigLod.shouldAnimate`, `rigRecentlyRendered`). `updateBanditToolMesh` is not a safe skip: it also releases prepared charges, ends the swing tail and sets `_banditToolSettleUntil`, which other systems read.
+- **Ruled out:** the PNG depth replay flipping `colorWrite`/`depthWrite`/`alphaTest` on every avatar material twice per frame does not make the WebGPU main pass re-validate those objects. With enemies frozen, alternating six 25-frame windows: all `render()` calls 14.9 ms per frame with the replay and 12.5 ms without it. The 2.45 ms saved equals the replay's own measured 2.4 ms.
+- **Fixed:** three species modules (Mashtzarr female, Nuhongan, Longoran) wrap `Object.entries` during character creation and retire on `hobunjiPlayerReady`, but only the outermost layer could unhook itself. The inner layers stayed as pass-through frames on every `Object.entries` call for the whole session, about 0.1 ms per frame at 16 enemies (affliction and ring-HUD scans). A retired layer now unhooks the first time it is reached on top; `scripts/test-species-entries-capture-unwind.js` runs the three real install functions stacked.
+
+**Tried, shipped off: skipping each character's back-facing portrait card** (`js/portrait-backface-skip.js`, Settings → Render optimizations → "Skip back-facing portrait cards"). Every portrait is a front/back pair of single-sided cards, so one of them draws nothing, yet the CPU submits it in the main pass and the PNG depth replay. The skip removes about two draws per bandit (about 16 per frame with 8 bandits; Omgurku upper cards carry a draw-time hook and are left alone). What it took to keep the pixels identical:
+- A bandit card is skinned: the spine bends it and the head leans, so its triangles can face up to 80° away from the unbent plane. A margin per bone (or per corner) still dropped up to a few hundred pixels on near cards; the shipped test skins every drawn vertex on the CPU and requires every triangle to face away.
+- Terrain elevation, the body composer and other `'frame'` render hooks move characters after render scopes run, so a decision made in the scope lost a few pixels on moving enemies. The scope now only arms the frame; the cards are judged in a `'frame'` hook at order 7000, on the drawn pose.
+- Checked after each frame against `SkinnedMesh.getVertexPosition` on the drawn pose: 0 camera-facing triangles in about 11,700 hidden cards, live and frozen.
+- Cost: the check is about 0.6 ms per frame (16 enemies, about 40 µs per card in-frame, a third of that in a tight loop), about what the 16 removed draws cost. Render time with enemies frozen, 10 alternating 40-frame windows: 16.5 → 14.7 ms (median, check included); live: 16.2 → 18.4 ms. Both are inside this machine's noise, so it ships off and waits for a device A/B.
+
+**Measured, not built: merging each character's hand and foot meshes into one draw.** Upper bound first: a probe scope hid every enemy's hand and foot meshes (16 live enemies). Draws per frame fell 444 → 266 and render CPU 16.5 → 13.5 ms (median of 10 alternating 40-frame windows; with enemies frozen and mostly culled, 176 → 159 and −0.6 ms). By pass: main 206 → 123, screen-outline mask 90 → 8, PNG depth unchanged, so a hand or foot is about one draw in each of those two passes (the pants foot-stencil stamp was not active for any bandit). A merge can only remove the duplicates, and most of them cannot merge:
+- Hands are held-object planes: the held-item x-ray replays redraw them on their own and order them against their own weapon, so a merged hand pair would drop out of those replays.
+- Hands (`DoubleSide`) and feet (`FrontSide`) use different materials, and each foot has its own material instance (water occlusion is per side).
+- Every hand and foot draw runs a per-draw hook: feet push themselves away from the camera by a per-foot factor (pants depth order), may stamp the pants into the stencil first, and in the outline passes lock to the visible matrix and set shell thickness and polygon offset; hands do the same parity lock. One skinned draw would have to replay both sources' hooks before its bones upload in every pass.
+- What is left is the two feet: one draw per enemy in each of the main and mask passes, about 0.7 ms at 16 enemies before the cost of running the merged draw. Not worth the risk to the outline, pants and water behaviour above.
+
+**Leads not fixed:** the per-enemy draw count, and an unnamed 10,830-vertex arena mesh that is now the most expensive single object in an aim scan (about 1.4 ms when the ray crosses it).
+
 ## 13 Dec 2026: second player trace (build fbf1417): 10 → 17 fps; one more descendant `:has()`; in-place text writes
 
 **Result of the earlier fixes.** Same machine and save, 13 s trace. Overall 15.4 fps (200 commits). The steady 2–12 s window ran 16.9 fps, against 10–12 before. Per frame in that window:

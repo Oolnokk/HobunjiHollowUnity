@@ -13,9 +13,10 @@
     "js/grass-billboard-node-materials.js?v=20261205nodeParity2", // TSL grass/weed billboards vegetation-crop-rendering.js uses under WebGPURenderer.
     "js/outline-node-materials.js?v=20261205outlineTsl1", // TSL shell/target/material-ID outline overrides under WebGPURenderer (world-render-pipeline.js, outline-render-performance.js).
     "js/character-visuals.js?v=20261210windGustCombined1", // Character enumeration + visual capability table; game.js registers the provider.
+    "js/portrait-backface-skip.js?v=20261213backface1", // Render scope: back-facing portrait/body cards are not submitted (world-render-pipeline.js).
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261210sw04a1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261212merge2693v1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/world-render-pipeline.js?v=20261213backface1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261209movementReconcile1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261212hbc04fa7", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
@@ -33,7 +34,7 @@
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261207freeControls1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.
-    "js/render-optimization-settings.js?v=20261210hf130311" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
+    "js/render-optimization-settings.js?v=20261213h4140f39" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
 ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

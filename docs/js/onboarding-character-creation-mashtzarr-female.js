@@ -87,7 +87,12 @@
 
     let retired = false; // Once gameplay starts the creator can't reappear without a reload, so capture is pointless.
     const wrappedEntries = function hobunjiMashtzarrFemaleEntries(value) {
-      if (retired) return originalEntries(value);
+      if (retired) {
+        // A retired layer under a later wrapper could not restore itself when gameplay started; it unhooks the first time it is
+        // reached on top, so stacked species captures unwind instead of taxing every Object.entries call for the session.
+        if (Object.entries === wrappedEntries) { Object.entries = originalEntries; entriesWrapped = false; }
+        return originalEntries(value);
+      }
       const captured = hydratePrivateSpeciesTable(value);
       if (captured && Object.entries === wrappedEntries) {
         Object.entries = originalEntries;

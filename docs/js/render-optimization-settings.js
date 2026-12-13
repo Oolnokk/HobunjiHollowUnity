@@ -163,6 +163,10 @@
       desc: 'The PNG-depth and outline passes skip terrain, wilderness chunks, the dense wall and batched scenery that hold nothing those passes draw, instead of walking them. Same pixels; fewer scene-graph visits.',
       available: () => typeof window.AuxPassRootPrune?.setEnabled === 'function',
       read: () => window.AuxPassRootPrune.isEnabled(), write: on => window.AuxPassRootPrune.setEnabled(on) },
+    { group: 'Culling (skip what cannot be seen)', id: 'portraitBackfaceSkip', name: 'Skip back-facing portrait cards', on: false, // Off pending device A/B: the exact skinned check cost about what it saved headless.
+      desc: 'Each character\'s portrait card that faces away from the camera draws nothing (it is single-sided), so it is not sent to the GPU at all: about one draw per character per pass, same pixels. Skinned cards are proven back-facing triangle by triangle on the CPU, which costs about what it saves; A/B it here.',
+      available: () => typeof window.PortraitBackfaceSkip?.setEnabled === 'function',
+      read: () => window.PortraitBackfaceSkip.enabled, write: on => window.PortraitBackfaceSkip.setEnabled(on) },
     { group: 'Culling (skip what cannot be seen)', id: 'brickLod', name: 'Lighter far brick walls and paths', on: true,
       desc: 'Brick walls and path chunks whose nearest brick is 14+ tiles away draw each brick as a 12-triangle block of the same size instead of 70 triangles.',
       available: () => typeof window.InstancedBrickLod?.setEnabled === 'function',
