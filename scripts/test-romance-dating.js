@@ -336,7 +336,20 @@ townCfg.daysOfWeekMod = oldTownMod;
 const fam = W.RomanceFamily._test;
 assert.equal(fam.resolveKind('tooth_hatayap'), 'spouse_live', 'male player + female spouse of the same species → spouse pregnancy');
 W.__hobunjiPlayerProfile.appearance.speciesId = 'kenkari';
-assert.equal(fam.resolveKind('tooth_hatayap'), 'adoption', 'different species → adoption dream');
+assert.equal(fam.resolveKind('tooth_hatayap'), 'adoption', 'unrelated species → adoption dream');
+const compatibleGroups = [['engh-sho','mao-ao'], ['tletingan','nuhongan','longoran'], ['mashtzarr','mammakhbuur','mammakh'], ['kenkari','rakakoan']];
+for (const group of compatibleGroups) for (const a of group) for (const b of group) {
+  const birthType = group[0] === 'kenkari' ? 'egg' : 'live';
+  for (const [playerGender, spouseGender, kind] of [['male','female','spouse_'+birthType], ['female','male','player_'+birthType], ['male','male','adoption'], ['female','female','adoption']]) {
+    assert.equal(fam.resolveKindFor({speciesId:a,gender:playerGender}, {speciesId:b,gender:spouseGender}), kind, a + '/' + b);
+  }
+  assert.equal(fam.inheritedSpecies(a,b,()=>0.1),a);
+  assert.equal(fam.inheritedSpecies(a,b,()=>0.9),b);
+}
+for (const a of compatibleGroups) for (const b of compatibleGroups) if (a !== b) {
+  assert.equal(fam.resolveKindFor({speciesId:a[0],gender:'male'}, {speciesId:b[0],gender:'female'}), 'adoption');
+}
+assert.equal(fam.resolveKindFor({speciesId:'porakaneki',gender:'male'},{speciesId:'kenkari',gender:'female'}),'adoption','art inheritance must not imply biological compatibility');
 W.__hobunjiPlayerProfile.appearance.speciesId = 'engh-sho';
 clock.hour = 12;
 W.RomanceFamily.tick();
