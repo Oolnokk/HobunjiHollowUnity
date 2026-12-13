@@ -828,8 +828,8 @@
   // The holder has not received any head correction yet. Project the shoulder
   // onto its neutral haft in world units, then retain that same material point
   // as the pivot for BOTH rotations. No neck-dependent position is sampled.
-  function resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s) {
-    if(!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd))return false;
+  function resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,endpointsReady=false) {
+    if(!endpointsReady&&!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd))return false;
     if(!resolveShoulderPivot(avatar,holder.parent,percent,s.left,s.right,s.reference))return false;
     s.shaftLocal.copy(s.haftEnd).sub(s.haftStart).multiply(holder.scale).normalize();
     for(const p of [s.haftStart,s.haftEnd]){
@@ -873,7 +873,8 @@
     s.shaft.copy(s.shaftLocal).applyQuaternion(s.holderWorldQ);
     // The haft is a line, so use the upward end for both mirrored art and
     // deliberate end flips. Keep its local axis consistent with that sign.
-    if(s.shaft.y<0){s.shaft.negate();s.shaftLocal.negate();}
+    const shaftSign=s.shaft.y<0?-1:1; // Preserve orientation after resolving the finite pivot.
+    if(shaftSign<0){s.shaft.negate();s.shaftLocal.negate();}
     const lead=shoulderLeadDeg(pose.shoulderLeadDeg)*Math.PI/180;
     const authoredClearance=shoulderPlaneClearance(s.shaft.dot(s.normal));
     body.getWorldQuaternion(s.bodyQ);
@@ -896,13 +897,12 @@
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.rollDeg=0;
     if(Math.abs(yaw)<=1e-7&&Math.abs(roll)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
-    if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s)){
+    if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
     // The projection resolver restores the native axis; match the upward-end
     // sign used when computing the signed roll above.
-    if(s.shaftLocal.applyQuaternion(s.holderWorldQ).y<0)s.shaftLocal.negate();
-    s.shaftLocal.applyQuaternion(s.holderWorldQ.invert());
+    if(shaftSign<0)s.shaftLocal.negate();
     // Yaw is about actual world up, converted to the holder parent's frame.
     if(Math.abs(yaw)>1e-7){
       s.axis.set(0,1,0).applyQuaternion(s.worldToParent);
