@@ -13,6 +13,7 @@
     const owner = deps?.getGearInventory?.() || deps?.getPlayer?.() || null;
     if (owner === chargeOwner) return;
     chargeOwner = owner; flaskCharges = FLASK_CHARGES.max; flaskRecharge = 0;
+    if (aimState) { if (!cancelQuickFlask('character-changed')) cancelAim(); } // Never carry an armed throw across character records.
   }
   function chargeStatus() {
     syncChargeOwner();

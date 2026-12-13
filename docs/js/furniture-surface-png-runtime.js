@@ -73,7 +73,8 @@
     if (!textureCache.has(key)) {
       const task = decodeCanvas(settings).then(canvas => {
         const texture = new THREE.CanvasTexture(canvas);
-        texture.encoding = THREE.sRGBEncoding;
+        if (THREE.SRGBColorSpace !== undefined) texture.colorSpace = THREE.SRGBColorSpace;
+        else texture.encoding = THREE.sRGBEncoding;
         texture.wrapS = repeatU ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
         texture.wrapT = repeatV ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
         texture.needsUpdate = true;

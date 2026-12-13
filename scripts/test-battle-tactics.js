@@ -294,6 +294,36 @@ assert.match(hookAdapter,/lungePx:0/);
   assert.notEqual(legacy.map,a.map);assert.equal(legacy.map.colorSpace,undefined);assert.equal(loads,1);
 }
 console.log('Authored bronze trap, A/B root scale and texture cache tests passed');
+{
+  const src=fs.readFileSync('docs/js/procedural-furniture.js','utf8');
+  const recolorWindow={};
+  vm.runInNewContext(fs.readFileSync('docs/js/color-fill.js','utf8'),{window:recolorWindow,console});
+  vm.runInNewContext(fs.readFileSync('docs/js/tool-metal-recolor.js','utf8'),{window:recolorWindow,console});
+  const width=32,height=32,original=new Uint8ClampedArray(width*height*4);
+  for(let i=0;i<original.length;i+=4)original.set([205,127,50,i===0?0:255],i);
+  const image={width,height,pixels:original};let rasters=0;
+  const document={createElement(){rasters++;const canvas={};let data;
+    canvas.getContext=()=>({drawImage(src){data=new Uint8ClampedArray(src.pixels);},getImageData(){return {data};},putImageData(p){canvas.pixels=p.data;}});
+    return canvas;}};
+  const patinaSource=src.slice(src.indexOf('  const verdigrisCoverage ='),src.indexOf('  function finishPartTexture('));
+  const apply=new Function('window','document',patinaSource+'\nreturn applyVerdigrisCanvas;')(recolorWindow,document);
+  assert.ok(trapAsset.parts.every(p=>p.materialVerdigrisMastery===3));
+  assert.equal(apply(image,0),image);
+  const rank3=apply(image,3);
+  assert.notEqual(rank3,image);
+  assert.equal(apply(image,3),rank3);
+  assert.equal(rasters,1,'identical mastery texture must not rerasterize');
+  let green=0;
+  for(let i=0;i<rank3.pixels.length;i+=4){assert.equal(rank3.pixels[i+3],original[i+3]);if(rank3.pixels[i+1]>rank3.pixels[i]&&rank3.pixels[i+1]>rank3.pixels[i+2])green++;}
+  assert.equal(green,Math.round((width*height-1)*.5),'real oxidation mask covers half the opaque bronze pixels');
+  assert.notEqual(apply(image,5),rank3);
+  assert.equal(rasters,2);
+  assert.equal(original[4],205,'original pixels are not altered');
+  const editor=fs.readFileSync('docs/tools/furniture-avatar-author/index.html','utf8');
+  assert.match(editor,/id="partVerdigrisMastery"/);
+  assert.match(editor,/part\.materialVerdigrisMastery=rank/);
+  console.log('Real verdigris coverage, alpha preservation, cache reuse and whole-piece authoring checks passed');
+}
 
 const collisionWindow={ResourceSystem:{spendFooting:(_actor,amount)=>amount,addAffliction:(_actor,_id,amount)=>amount}};
 vm.runInNewContext(fs.readFileSync('docs/js/combat/knockback-collision-impact.js','utf8'),{window:collisionWindow});

@@ -662,7 +662,8 @@
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     if (!ctx) return image;
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;
+    let pixels;try{pixels=ctx.getImageData(0,0,canvas.width,canvas.height);}catch(error){console.warn('[FurnitureVerdigris] Unreadable texture; preserving original:',error);return image;}
+    const data=pixels.data;
     const mask=new Uint8Array(canvas.width*canvas.height);
     for(let i=0;i<mask.length;i++) if(data[i*4+3]>=4) mask[i]=1;
     const patina=metal.buildOxidationMask(mask,canvas.width,canvas.height,verdigrisCoverage[rank],{seed:28480,blotchCount:14});
