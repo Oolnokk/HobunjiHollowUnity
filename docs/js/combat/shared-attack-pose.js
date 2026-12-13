@@ -748,18 +748,23 @@
   function shoulderAngularCorrection(dot,lead=0) {
     return Math.max(0,lead-shoulderPlaneClearance(dot));
   }
-  // Signed character-Y rotation that puts the horizontal haft behind
-  // the head's horizontal facing plane. A clear pose returns exactly zero.
-  function shoulderYawCorrection(sx,sz,nx,nz,lead,side=1) {
+  // Keep the neutral shaft on a single unwrapped rear-facing interval.
+  // Both ends of that interval push the shaft, but its choice of edge
+  // never flips when the head crosses the shaft's horizontal heading.
+  function shoulderYawCorrection(sx,sz,nx,nz,lead,side=1,headYawHint=null) {
     if(Math.hypot(sx,sz)<1e-7||Math.hypot(nx,nz)<1e-7)return 0;
-    const cross=sx*nz-sz*nx, dot=sx*nx+sz*nz;
-    const bearing=Math.atan2(cross,dot);
-    const limit=Math.PI/2+lead;
-    if(Math.abs(bearing)>=limit-1e-7)return 0;
-    // Either edge of the exclusion cone is valid. Yield to the nearer
-    // edge; the authored shoulder side only breaks exact alignment ties.
-    const sign=Math.abs(bearing)>1e-7?Math.sign(bearing):(Math.sign(side)||1);
-    return sign*(limit-Math.abs(bearing));
+    const turn=2*Math.PI;
+    let haftYaw=Math.atan2(sx,sz);
+    // Unwrap the authored shaft around the character's backward direction.
+    // At exactly forward, the authored shoulder side resolves the tie.
+    if(haftYaw<0||(Math.abs(haftYaw)<1e-7&&side<0))haftYaw+=turn;
+    let headYaw=Math.atan2(nx,nz);
+    // The actual neck yaw disambiguates the +/-pi seam if its parent
+    // spine has already turned the rendered head beyond the principal arc.
+    if(Number.isFinite(headYawHint))headYaw+=turn*Math.round((headYawHint-headYaw)/turn);
+    const lower=headYaw+Math.PI/2+lead;
+    const upper=headYaw+3*Math.PI/2-lead;
+    return Math.max(lower,Math.min(upper,haftYaw))-haftYaw;
   }
   // After character yaw, solve the remaining signed clearance using only
   // backward character pitch (-X). The dot product along that rotation is
@@ -907,7 +912,7 @@
     const lead=shoulderLeadDeg(pose.shoulderLeadDeg)*Math.PI/180;
     const authoredClearance=shoulderPlaneClearance(s.shaft.dot(s.normal));
     const outwardSign=Math.sign(s.shaft.x)||Math.sign(sideHint)||1;
-    const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,outwardSign);
+    const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,outwardSign,neck.rotation?.y);
     // Both calculations are in the character's frame, not the camera,
     // world, head or weapon frame. Pitch acts after yaw about character -X.
     s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(0,1,0),yaw));
