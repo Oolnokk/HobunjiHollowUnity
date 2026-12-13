@@ -1142,6 +1142,8 @@
     if (banubuClouds?.length && window.Combat?.deps?.getCurrentArea?.() === 'map_i_den_banubu') {
       lines.push(`Banubu clouds: ${banubuClouds.map(cloud => `${cloud.name} floorY=${cloud.floorY.toFixed(3)} cloudY=${cloud.y.toFixed(3)}`).join(' | ')}`);
     }
+    const tacticDebug=window.BattleTactics?.debugSnapshot?.(); // Mobile-safe tactic state and last collision outcome.
+    if(tacticDebug)lines.push('Battle tactic: '+JSON.stringify(tacticDebug));
     const knockbackImpactDebug = window.KnockbackCollisionImpact?.debugSnapshot?.(); // Latest forced-movement collision so mobile testing can verify collider type, scaling, and lethal suppression without a console.
     const creditedKnockback = window.KnockbackCollisionImpact?.debugCreditSnapshot?.(); // Last local shove/impact, independent of unrelated world combat.
     if (creditedKnockback) {
