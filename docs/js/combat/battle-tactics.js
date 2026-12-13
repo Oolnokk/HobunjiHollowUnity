@@ -135,9 +135,21 @@
     return true;
   }
   function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
+  function beginComboVault(actor) {
+    const s=validVault(actor);
+    if(!s||s.attack||s.landingY!==null||s.comboCommitment)return null;
+    s.comboCommitment={}; // Shared identity for the paid multi-impact maneuver, allocated only during an active vault.
+    return s.comboCommitment;
+  }
+  function finishComboVault(actor,commitment) {
+    const s=validVault(actor);
+    if(!s||!commitment||s.comboCommitment!==commitment||s.strikeDone)return;
+    if(!s.attack&&!s.transferred){s.comboCommitment=null;return;} // A rejected action never consumes an untouched vault.
+    completeVaultStrike(actor,s);
+  }
   function attackStarted(actor,action,pitch) {
     const s=validVault(actor);
-    if(!s||s.attack||s.landingY!==null)return;
+    if(!s||s.attack||s.landingY!==null||(s.comboCommitment&&action.data?.vaultComboCommitment!==s.comboCommitment))return;
     s.attack=action;if(!s.transferred)s.downward=Number(pitch)<-0.12; // Deliberate downward aim; a near-horizontal swing is not a dive.
     lastEvent={kind:'vault-attack',downward:s.downward};
   }
@@ -173,7 +185,15 @@
   }
   function attackFinished(actor,action) {
     const s=validVault(actor);
-    if(!s||s.attack!==action||s.strikeDone)return;
+    if(!s||s.strikeDone)return;
+    if(s.comboCommitment){
+      if(action.data?.vaultComboCommitment===s.comboCommitment&&(s.hit||action.cancelled))completeVaultStrike(actor,s);
+      return; // Interior misses do not finish the dive; the combo owner settles the whole commitment.
+    }
+    if(s.attack===action)completeVaultStrike(actor,s);
+  }
+  function completeVaultStrike(actor,s) {
+    if(s.strikeDone)return;
     s.strikeDone=true;
     if(s.downward&&s.hit) {
       const target=s.hit;const ground=deps.getGroundY?.(target.x,target.y);
@@ -537,6 +557,6 @@
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
-  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
+  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
     quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

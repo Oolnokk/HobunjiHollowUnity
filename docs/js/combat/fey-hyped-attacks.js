@@ -103,14 +103,14 @@
     const sequence = actor?._feyHypedNpcSequence; // Only NPCs whose actual staged attack spent Hyped take this path.
     if (!sequence) return null;
     if (!sequence.echo) {
-      sequence.firstHit = { target, damage, knockback, opts: {
+      sequence.firstHits.set(target, { target, damage, knockback, opts: {
         ...opts,
         afflictionBonuses: { ...(opts.afflictionBonuses || {}) },
         fixedAfflictionBuildup: { ...(opts.fixedAfflictionBuildup || {}) },
-      } }; // Snapshot the committed mastery/quick/weapon modifiers before the second independently collision-tested strike.
+      } }); // Snapshot the committed mastery/quick/weapon modifiers before the second independently collision-tested strike.
       return null;
     }
-    const primary = sequence.firstHit?.target === target ? sequence.firstHit : null;
+    const primary = sequence.firstHits.get(target);
     const source = primary || { damage, knockback, opts };
     const base = source.opts || {};
     const scaledAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(base.afflictionBonuses, sequence.ratio)
@@ -124,7 +124,8 @@
         ...base, afflictionBonuses: scaledAfflictions,
         fixedAfflictionBuildup: Object.fromEntries(Object.entries(base.fixedAfflictionBuildup || {})
           .map(([id, value]) => [id, numeric(value) * sequence.ratio])),
-        feyHypedReplay: true, // Secondary strikes never spend more Stamina or manufacture an additional pair.
+        feyHypedReplay: true, feyHypedRatio: sequence.ratio, // Secondary strikes never spend more Stamina or manufacture an additional pair.
+        ...(base.enchantmentSlot === 'tap1' ? { heavy:false, perkHeavy:false, appliesDeathMark:false, consumeHealthVulnerability:false, deathMarkSetupReplay:true } : {}),
       },
     };
   }
@@ -134,13 +135,16 @@
     if (!payment || typeof combat?.beginStagedAction !== 'function') return combat?.beginStagedAction?.(opts);
     const activeArea = actor.areaId; // A removed/repositioned NPC cannot land a second swing in a later map.
     const intendedTarget = opts.feyHypedNpcTarget; // Same committed NPC target; the independent second cone must not hit an actor moved to another area.
-    const sequence = { ratio: payment.ratio, used: payment.used, echo: false, echoHits: 0, firstHit: null };
+    const sequence = { ratio: payment.ratio, used: payment.used, echo: false, echoHits: 0, firstHits: new Map() };
+    const ownedOutcome = !opts.data?.attackOutcome ? window.ResourceSystem?.createAttackOutcome?.(actor) : null; // A single NPC attack and its echo publish one receipt.
+    if (ownedOutcome) opts = { ...opts, data: { ...(opts.data || {}), attackOutcome: ownedOutcome } };
+    const finishOutcome = cancelled => { if (ownedOutcome) window.ResourceSystem?.finishAttackOutcome?.(ownedOutcome, cancelled && !ownedOutcome.contact); };
     const originalStrike = opts.onStrike, originalComplete = opts.onComplete, originalCancel = opts.onCancel;
     const npcLive = () => numeric(actor.health, 1) > 0 && (!activeArea || actor.areaId === activeArea)
       && actor._feyHypedNpcSequence === sequence;
     const clean = () => {
       if (actor._feyHypedNpcSequence === sequence) delete actor._feyHypedNpcSequence;
-      sequence.firstHit = null; // Avoid keeping the previous duel target alive via a completed strike.
+      sequence.firstHits.clear(); // Avoid keeping the previous duel target alive via a completed strike.
     };
     actor._feyHypedNpcSequence = sequence; // Existing NPC damage authority consults it only during this attack's two staged strikes.
     const duration = {
@@ -153,6 +157,7 @@
       onComplete: first => {
         if (!npcLive()) {
           clean();
+          finishOutcome(true);
           originalComplete?.(first);
           lastNpcEcho = { used: payment.used, skipped: 'actor died, left area or changed attack' };
           return;
@@ -168,11 +173,13 @@
           onComplete: stage => {
             const hits = sequence.echoHits;
             clean();
+            finishOutcome(false);
             originalComplete?.(stage); // Cooldown, combo chaining and authored swing settle happen only after the second stage.
             lastNpcEcho = { used: payment.used, ratio: payment.ratio, hits, ability: opts.data?.voiceAbilityId || opts.data?.comboId || 'npcMelee' };
           },
           onCancel: stage => {
             clean();
+            finishOutcome(true);
             originalCancel?.(stage);
             lastNpcEcho = { used: payment.used, cancelled: true };
           },
@@ -182,12 +189,13 @@
       },
       onCancel: stage => {
         clean();
+        finishOutcome(true);
         originalCancel?.(stage); // No phantom hit if the NPC is staggered or its first stage is canceled.
         lastNpcEcho = { used: payment.used, cancelled: true };
       },
     };
     const first = combat.beginStagedAction(firstOpts);
-    if (first?.cancelled) clean();
+    if (first?.cancelled) { clean(); finishOutcome(true); }
     return first;
   }
 
@@ -210,6 +218,8 @@
       presentation: null, bound: false, cancelled: false, area: window.Combat?.deps?.getCurrentArea?.() || actor.areaId,
     };
     context.metadata ||= {};
+    context.metadata.comboEffectLedger ||= new WeakMap(); // Only a paid echo needs fractional rounding even for a single-hit ability.
+    context.metadata.comboIgnitionReceipt ||= {};
     context.metadata.feyHypedUsed = attack.used;
     context.metadata.feyHypedId = attack.id;
     pendingByActor.set(actor, attack);
@@ -224,11 +234,16 @@
   }
 
   function attackValid(attack, deps) {
-    return !attack.cancelled && actorAlive(attack.actor)
+    return !attack.cancelled && actorAlive(attack.actor) && deps?.player === attack.actor
       && !attack.actor._downed && !attack.actor.prone
       && (!attack.context.metadata?.mounted || window.Mounts?.rideState === 'mounted')
       && !!deps && (!attack.area || deps.getCurrentArea?.() === attack.area)
-      && (!deps.currentWeaponKey || deps.currentWeaponKey() === attack.context.weaponKey);
+      && (!deps.currentWeaponKey || deps.currentWeaponKey() === attack.context.weaponKey)
+      && (attack.context.metadata?.comboChoiceSignature == null || (
+        (!deps.getHeldMode || deps.getHeldMode() === 'tool') && (!deps.getActiveTool || deps.getActiveTool() === 'weapon')
+        && !window.PlayerDowned?.isDowned?.() && !window.Combat?.isStaggered?.(attack.actor)
+        && (window.Combat?.loadout?.getComboManeuvers?.(attack.context.weaponKey) || []).join('|') === attack.context.metadata.comboChoiceSignature
+        && !window.Combat?.loadout?.isMounted?.()));
   }
 
   function replayTarget(attack, target, deps, ratio) {
@@ -248,33 +263,40 @@
     const afflictionRatio = first ? ratio : numeric(mods.affliction, 1) * ratio; // First-hit maps already contain mastery/enchantment scaling; never apply it twice.
     const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(rawAfflictions, afflictionRatio)
       || Object.fromEntries(Object.entries(rawAfflictions || {}).map(([id, amount]) => [id, numeric(amount) * afflictionRatio]));
+    const previousKnockback = attack.onEchoHit ? target._knockbackCollisionImpact : null;
+    const hitX = target.x, hitY = target.y; // Independent echo's displacement.
+    const healthBefore = Number(target.health); // Damage-derived enchantments receive only accepted post-mitigation damage.
     const applied = deps.damageCreature(target, damage, numeric(attack.actor.x), numeric(attack.actor.y), knockback, {
       attacker: attack.actor, // Explicit replay owner for damage and collision attribution.
       abilityId: attack.context.abilityId,
       tag: deps.currentWeaponDamageType?.() || 'sharp',
-      heavy: !!attack.context.fullCharge || !!attack.context.comboFinisher,
+      heavy: !!attack.context.fullCharge, // Combo echoes never consume heavy-attack vulnerability or Death Marks.
       deathMarkSetupReplay: !!attack.context.comboFinisher, // A repeated setup strike is still not an offensive held attack, and does not grant a second mark.
       afflictionBonuses: afflictions,
-      footingDamageMultiplier: numeric(mods.footingDamage, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
+      footingDamageMultiplier: numeric(mods.footingDamage, 1) * numeric(attack.context.metadata?.comboFootingScale, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
       feyHypedReplay: true, // Never creates another Hyped credit, mastery payout or recursive attack.
     });
     if (applied === false) return false; // A real rejected melee/iframes block must also suppress its secondary Fey procs.
-    for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
+    const enchantments = window.EnchantmentSystem;
+    if (enchantments?.applyHypedEchoHit) enchantments.applyHypedEchoHit(first || attack.context, target, Math.max(0, healthBefore - Number(target.health)) || 0, ratio);
+    else for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
       if (window.EnchantmentSystem?.hasBase?.(id, attack.context.weaponKey)) {
         window.FeyIllusions?.apply?.(id, target, {
-          weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1),
+          weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1)*(attack.context.metadata?.comboEffectScale ?? 1),
         }); // Secondary illusion buildup and the 50% turning chance both scale by the echo's power.
       }
     }
+    attack.onEchoHit?.(target, window.Combat?.comboData?.landedKnockbackDistance?.(target, previousKnockback, hitX, hitY) || 0);
     replayCount++;
     return true;
   }
 
-  function beginEcho(attack, firstAction, nativeStaged) {
+  function beginEcho(attack, firstAction, nativeStaged, continuation = null, cancelContinuation = null) {
     const combat = window.Combat, deps = combat?.deps;
     if (!attackValid(attack, deps)) {
       attacks.delete(attack.id);
       lastEcho = { id: attack.id, skipped: 'cancelled, weapon changed or area changed' };
+      cancelContinuation?.(firstAction);
       return;
     }
     const context = attack.context;
@@ -298,29 +320,31 @@
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
       afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, ratio) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
-    const lunge = Math.max(0, numeric(context.lungePx) * ratio); // The second body's forward effect scales with Hyped strength, too.
+    const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
+    const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
     if (lunge > 0) deps.beginCombatLunge?.(lunge, duration, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad,
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}), ...(echoPursuitPx > 0 ? {comboPursuit:true} : {}),
     });
 
     nativeStaged.call(combat, {
       playerAttackTiming: true,
       windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
+        ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}), // Echo belongs to the same paid maneuver's hit-or-miss receipt.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
           yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), source: 'Hyped second strike',
         }) },
       onStrike: () => {
         if (!attackValid(attack, combat.deps) || typeof deps.damageCreature !== 'function') return;
         let hits = 0; // Counts real target intersections of this second swing, not copies of the first hit list.
+        const opts = {rangePx:context.rangePx,halfConeRad:context.halfConeRad,yaw:numeric(context.metadata?.attackAngle,numeric(attack.actor.angle)),pitch:context.metadata?.comboCircular ? 0 : (deps.getPlayerMeleeAimPitch?.() || 0)};
+        const strikeNow = now();
+        let probe = null;
         for (const target of deps.hostileObjects || []) {
-          if (!target || numeric(target.health) <= 0 || (attack.area && target.areaId !== attack.area)) continue;
-          const connected = combat.meleeHit?.(attack.actor, target, {
-            rangePx: context.rangePx, halfConeRad: context.halfConeRad,
-            yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
-            pitch: deps.getPlayerMeleeAimPitch?.() || 0,
-          });
-          if (!connected || numeric(target.invulnUntil) > now()) continue;
+          if (!target || numeric(target.health) <= 0 || target._denHidden || (attack.area && target.areaId !== attack.area)) continue;
+          if (numeric(target.invulnUntil) > strikeNow) continue;
+          probe ||= combat.createMeleeStrikeProbe?.(attack.actor,opts) || (victim => combat.meleeHit?.(attack.actor,victim,opts));
+          if (!probe(target)) continue;
           if (replayTarget(attack, target, deps, ratio)) hits++; // Counts only a second impact admitted by the real damage authority.
         }
         lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, abilityId: context.abilityId };
@@ -328,11 +352,13 @@
       onComplete: () => {
         replayingActors.delete(attack.actor);
         attacks.delete(attack.id);
+        continuation?.(firstAction); // A committed multi-impact combo may resume only after the echo releases its visual and movement.
       },
       onCancel: () => {
         replayingActors.delete(attack.actor);
         attacks.delete(attack.id);
         lastEcho = { id: attack.id, cancelled: true, abilityId: context.abilityId };
+        cancelContinuation?.(firstAction);
       },
     });
   }
@@ -354,13 +380,15 @@
       if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
+      attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;
+      attack.onEchoHit = opts.onFeyHypedEchoHit; // Optional combo contact receipt, never exposed through public hit event metadata.
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
       return nativeStaged.call(this, {
         ...opts,
         onComplete: staged => {
-          originalComplete?.(staged); // Existing combo/quick attack owner clears busy state before its follow-up begins.
+          if (!opts.deferCompletionThroughEcho) originalComplete?.(staged); // Existing single-impact abilities keep their established completion order.
           if (staged.cancelled) { attacks.delete(attack.id); return; }
-          beginEcho(attack, staged, nativeStaged);
+          beginEcho(attack, staged, nativeStaged, opts.deferCompletionThroughEcho ? originalComplete : null, opts.deferCompletionThroughEcho ? originalCancel : null);
         },
         onCancel: staged => {
           attack.cancelled = true;

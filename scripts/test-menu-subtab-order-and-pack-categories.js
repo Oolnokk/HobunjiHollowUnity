@@ -83,6 +83,7 @@ const techniqueRegistration = between(techniqueSource, '  function registerItems
 const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems', {
   SCROLLS: { 1: { key: 'techniqueScrollTier1', icon: '📜', label: 'Tier 1 Technique Scroll', desc: 'Learn a technique.' } },
   allManuals: () => [{ key: 'combatManualQuick', icon: '📜', label: 'Quick Attack Manual', abilityId: 'quickAttack', desc: 'Learn an attack.' }],
+  allComboManeuverManuals: () => [{ key: 'combatManualComboWhirl', icon: '📕', label: 'Whirl Combo Manual', abilityId: 'comboWhirl', desc: 'Learn a combo maneuver.' }],
   window: {
     CombatProgression: masteryAPI,
     ObjectSpriteCatalog: { applyAll() {} },
@@ -90,9 +91,9 @@ const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems
   },
 });
 techniqueAPI(registeredItems);
-const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick'); // Captures all generated ranks/types plus both secondary literature classes.
+const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick', 'combatManualComboWhirl'); // Captures all generated ranks/types plus both secondary literature classes.
 const retiredKeys = literatureKeys.filter(key => key.startsWith('mastery') && !itemDefs[key].masteryUnlock); // Legacy literature stays in the Pack but does not teach a lesson.
-assert.equal(literatureKeys.length, 32, '22 active literature items plus ten retired blunt tablets/scrolls');
+assert.equal(literatureKeys.length, 33, '23 active literature items plus ten retired blunt tablets/scrolls');
 assert.equal(retiredKeys.length, 10, 'five retired ranks in both forms');
 for (const key of retiredKeys) {
   assert.ok(key.endsWith(':debuff_durationS_1_id_knockdown'));

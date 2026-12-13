@@ -152,6 +152,7 @@ const meleeContext={
   _updateBanditLookAtTarget(){},updateBanditFlaskAI:()=>null,updateBanditLunge:()=>false,
   enforceBanditPlayerCollision(){},npcDuelStagingUpdate:()=>null,
   banditPersonalSpaceAdjust:noSpacing,banditEngagementReachPx:()=>170,
+  compileBanditReach:def=>({openingCost:def.attackStaminaCost*.5}), // Geometry and cost compilation is tested in the NPC executor fixture.
   claimBanditAttackSlot:()=>hasSlot?{angle:0}:null,
   claimBanditQueueRing:()=>({angle:0,ringIndex:0}),
   banditDirectional:()=>true,banditAttackTurnOwner:()=>null,banditChargeOwner:()=>null,

@@ -1,7 +1,7 @@
 /* Encounter-owned named NPC combat. No polling or changes to civilian schedules. */
 (() => {
   'use strict';
-  const slots = { tap1: ['swingCombo','pokeCombo'], tap2: ['exhaustCutter','backstabFlick','mercySpike','opportunistJab','balanceBreaker','crossStrike','groundingStrike','momentumBreaker','retaliator','reelingStrike','crushingCorner','bloodiedResolve'], hold1: ['chargedBreaker'], hold2: ['counterShield'] }; // AI-supported player technique IDs.
+  const slots = { tap1: ['swingCombo','pokeCombo'], tap2: ['exhaustCutter','backstabFlick','mercySpike','opportunistJab','balanceBreaker','crossStrike','groundingStrike','momentumBreaker','retaliator','reelingStrike','crushingCorner','bloodiedResolve'], hold1: ['chargedBreaker','acceleratingFlurry'], hold2: ['counterShield'] }; // AI-supported player technique IDs.
   const defaults = {
     oddclaw_unumanuk: { enabled:true, weaponKey:'hatchet', weaponMastery:3, loadout:{tap1:'swingCombo',tap2:'backstabFlick',hold1:'chargedBreaker'}, masteries:{swingCombo:[0,1,0],backstabFlick:[0,1,0],chargedBreaker:[0,0,0]} },
     spearhead_unumanuk: { enabled:true, weaponKey:'fishingspear', weaponMastery:5, loadout:{tap1:'pokeCombo',tap2:'exhaustCutter',hold1:'chargedBreaker',hold2:'counterShield'}, masteries:{pokeCombo:[0,1,0,0,2],exhaustCutter:[0,1,0],chargedBreaker:[0,1,0]} }
@@ -48,6 +48,34 @@
     }
     return {weaponKey:raw.weaponKey,weaponMastery:rank,attackTag:tag,loadout,effects};
   }
+  // NPCs and named encounters share the same executable effect-map format. Select only mastery rows supported by the NPC adapter.
+  function rollClassMasteries(combatClass, loadout, rank, tag, random) {
+    const template = window.PerkSystem?.ENEMY_COMBAT_CLASSES?.[combatClass], progression = window.CombatProgression;
+    if (!template || !progression?.getTree) return null;
+    const choices = {}, effects = {}; // Compiled once per generated weapon/profile, never touches player progression.
+    const supported = ['damageMul','rangeMul','lungeMul','knockbackMul','staminaCostMul'];
+    const merge = (dest,values) => { for(const [key,value] of Object.entries(values||{})) dest[key]=(dest[key]||0)+value; };
+    for (const ability of [loadout.tap1,loadout.tap2,loadout.hold1,loadout.hold2].filter(Boolean)) {
+      const rows = progression.getTree(ability,tag);
+      if (!rows) continue;
+      const effect={stats:{},afflictions:{},quickBonusAfflictions:{}};
+      const track=[]; // Exposed to diagnostics; rows are consecutive and match the actual catalog.
+      for (let index=0;index<Math.min(5,Math.max(0,rank),rows.length);index++) {
+        const pool=rows[index].filter(node=>!node.quickBonusDebuff&&!node.quickBonusInstantEffect
+          && Object.keys(node.stat||{}).every(key=>supported.includes(key)&&(ability!=='counterShield'||['damageMul','rangeMul','knockbackMul'].includes(key))));
+        if (!pool.length) { track.push(null); continue; } // Unsupported rows cannot prevent later executable mastery choices.
+        const weights=pool.map(node=>1+Object.keys(node.stat||{}).reduce((sum,key)=>sum+(template.masteryStats.includes(key)?4:0),0)
+          + [...Object.keys(node.afflictions||{}),...Object.keys(node.quickBonusAfflictions||{})].reduce((sum,key)=>sum+(template.masteryAfflictions.includes(key)?4:0),0));
+        let roll=Math.max(0,Math.min(.999999,Number(random())||0))*weights.reduce((sum,v)=>sum+v,0);
+        let picked=pool[pool.length-1];
+        for(let j=0;j<pool.length;j++){roll-=weights[j];if(roll<0){picked=pool[j];break;}}
+        track.push(picked.effectId||picked.label);
+        merge(effect.stats,picked.stat);merge(effect.afflictions,picked.afflictions);merge(effect.quickBonusAfflictions,picked.quickBonusAfflictions);
+      }
+      choices[ability]=track;effects[ability]=effect;
+    }
+    return {choices,effects};
+  }
   function scale(def,ability,key) { return Math.max(0,1+(def.npcCombatMasteryEffects?.[ability]?.stats?.[key] || 0)); }
   function afflictions(def,ability,base,bonus=false) {
     const effect=def.npcCombatMasteryEffects?.[ability];
@@ -82,5 +110,5 @@
     if (!enabled) { actor._banditAction?.cancel(); actor._banditAction=null; window.BanditCombat?.cancelLunge?.(actor); window.BanditCombat?.finishAction?.(actor); window.Combat?.telegraph?.cancel?.(actor); } // Stop prepared charges, airborne movement and telegraphs when the encounter pauses.
     actor.combatTutorialHostile=!!enabled; return true;
   }
-  window.NpcCombatProfiles={init:adapter=>{deps=adapter;},resolve,scale,afflictions,spawn,activate,release,detach,diagnostics:()=>({active:[...active.keys()],pending:[...pending],lastError})};
+  window.NpcCombatProfiles={init:adapter=>{deps=adapter;},resolve,rollClassMasteries,scale,afflictions,spawn,activate,release,detach,diagnostics:()=>({active:[...active.keys()],pending:[...pending],lastError})};
 })();

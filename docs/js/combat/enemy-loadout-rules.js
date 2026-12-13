@@ -12,7 +12,7 @@
   const attackChoices = Object.freeze({
     tap1: ['none', 'swingCombo', 'pokeCombo'],
     tap2: ['none', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'opportunistJab', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'],
-    hold1: ['none', 'chargedBreaker'],
+    hold1: ['none', 'chargedBreaker', 'acceleratingFlurry'],
     hold2: ['none', 'counterShield'],
   });
   const rigScaleRanges = Object.freeze({ x: [0.1, 4], y: [0.1, 4], head: [0.1, 4], offsetY: [-0.5, 0.5] }); // Mirrors HobunjiCharacterRigScale's clamps.

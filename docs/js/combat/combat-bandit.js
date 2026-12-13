@@ -28,7 +28,7 @@
     getOverlayOnlyPoints: () => null,
     getAnimData: () => null,
   });
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) { deps = injectedDeps; invalidateReachCache(); }
 
   // ── Bandit Gangs ──────────────────────────────────────────────────
   //
@@ -245,7 +245,8 @@
     const supportedGenders = speciesDef?.genders;
     if (supportedGenders?.length && !supportedGenders.includes(gender)) gender = supportedGenders[0];
     const slots = cfg?.clothingPool?.slots || [];
-    const fillP = Number(cfg?.clothingPool?.fillProbabilityByRank?.[rank] ?? 0.5);
+    const classWardrobe = cfg?._combatClassWardrobe; // Resolved once before portrait baking; Workshop rules still apply afterwards.
+    const fillP = classWardrobe?.clothingCoverage ?? Number(cfg?.clothingPool?.fillProbabilityByRank?.[rank] ?? 0.5);
     const equippedCosmetics = [];
     const cosmeticSlots = {};
     const appliedDyes = {};
@@ -267,6 +268,10 @@
       return true;
     };
     for (const slot of slots) { if (deps.rnd() < fillP) fillSlot(slot); }
+    if (classWardrobe?.wool === 'heavy') {
+      // Heavy fighters visibly cover body and legs whenever the species actually supports the garments.
+      for (const slot of ['overwear','pants']) if (!Object.values(cosmeticSlots).includes(slot)) fillSlot(slot);
+    }
     // See the config's _fillComment -- nobody walks around in nothing, so
     // an all-empty roll force-fills one slot the species can actually wear.
     if (!equippedCosmetics.length) {
@@ -300,6 +305,7 @@
       name: nameOverride || _banditName(rank),
       appearance: { speciesId, gender, cosmetics: {} },
       equippedCosmetics, appliedDyes, cosmeticSlots,
+      ...(classWardrobe ? { classWoolMaterial:classWardrobe.wool } : {}),
     };
   }
 
@@ -1147,6 +1153,7 @@
       attackCooldownS: (rank === 'captain' ? BANDIT_ATTACK_COOLDOWN_S_CAPTAIN : BANDIT_ATTACK_COOLDOWN_S_OTHER) / shapeStats.speed,
       attackTag: weapon.dmgType,
       weaponKey: weapon.weaponKey,
+      weaponMasteryLevel: mastery, // Same rank drives the class's executable mastery choices.
       ...(cfg._ruinCoffinWeapon||cfg._rootledootWeaponPool||cfg._namedNpcCombat?{weaponShapeKey:weapon.shapeKey,weaponMetalKey:weapon.metalKey}:{}), // Preserve the exact rolled shape for bound relic loot even before generated item definitions settle.
       weaponMetalPowerMultiplier: weapon.dmgMultiplier, // Arena and combat diagnostics show the exact effective metal grade, not only the metal's name.
       weaponShapeStats: shapeStats, // Used below to keep NPC attack windups, lunges and affliction delivery in sync.
@@ -1174,10 +1181,16 @@
   }
 
 
+  function supportsClassManeuvers(rank, opts) {
+    const extra=opts.extra||{};
+    return ['grunt','lieutenant'].includes(rank) && !opts.npcCombatProfile && !opts.disableCombatClass
+      && !extra.combatTutorialTarget && !extra.combatTutorialPreview && !extra.isMaskboundTitan && !extra.isHarlyaoDemolitionist
+      && !extra.lichType && !opts.rosterOverride?.lichType && extra.maskboundTroop!=='headtaker' && !extra.mineWyrmWitchType;
+  }
   function applyEnemyCombatBuild(def, rank, tier, mineEnemy, opts = {}, authoredRule = null) {
     const perks = window.PerkSystem; // Live player tree also powers ordinary humanoid combat progression.
     const extra = opts.extra || {}; // Bespoke boss/caster choreography retains its authored tuning.
-    if (!perks?.buildEnemyCombatProfile || def.combatPerkModifiers || opts.disableCombatClass || extra.combatTutorialTarget || extra.combatTutorialPreview || extra.isMaskboundTitan || extra.isHarlyaoDemolitionist || extra.lichType || opts.rosterOverride?.lichType || extra.maskboundTroop === 'headtaker' || extra.mineWyrmWitchType || !def.banditAbilityLoadout?.tap1) return def;
+    if (!perks?.buildEnemyCombatProfile || def.combatPerkModifiers || opts.npcCombatProfile || opts.disableCombatClass || extra.combatTutorialTarget || extra.combatTutorialPreview || extra.isMaskboundTitan || extra.isHarlyaoDemolitionist || extra.lichType || opts.rosterOverride?.lichType || extra.maskboundTroop === 'headtaker' || extra.mineWyrmWitchType || !def.banditAbilityLoadout?.tap1) return def;
     const random = perks.enemyCombatRandom(opts.combatBuildSeed, deps.rnd); // Persistent abstract actors get the same class and loadout when their rig is rebuilt.
     const combatClass = perks.rollEnemyCombatClass(random); // Separate from enemyClass, which identifies faction/species elsewhere.
     const level = perks.enemyCombatLevel(rank, tier, mineEnemy);
@@ -1188,18 +1201,36 @@
     // Keep the rank's held-ability count, but a one-hold fighter can specialize
     // in a counter rather than a charge. Fixed Workshop and caller slots win.
     const fixedSlots = opts.defOverride?.banditAbilityLoadout || {}; // Caller-authored abilities must never be overwritten.
-    if (loadout.hold1 === 'chargedBreaker' && !loadout.hold2
-        && !authoredRule?.attacks?.hold1 && !authoredRule?.attacks?.hold2
-        && !Object.hasOwn(fixedSlots, 'hold1') && !Object.hasOwn(fixedSlots, 'hold2')
-        && perks.enemyHeldAttack(combatClass, random) === 'counterShield') {
-      loadout.hold1 = null;
-      loadout.hold2 = 'counterShield';
+    if (loadout.hold1 === 'chargedBreaker'
+        && !authoredRule?.attacks?.hold1 && !Object.hasOwn(fixedSlots,'hold1')) {
+      if (!loadout.hold2 && !authoredRule?.attacks?.hold2 && !Object.hasOwn(fixedSlots,'hold2')) {
+        const held=perks.enemyHeldAttack(combatClass,random);
+        if(held==='counterShield'){loadout.hold1=null;loadout.hold2=held;}
+        else if(held==='acceleratingFlurry'&&supportsClassManeuvers(rank,opts))loadout.hold1=held;
+      } else if(supportsClassManeuvers(rank,opts) && random() < (perks.ENEMY_COMBAT_CLASSES[combatClass]?.flurryShare||0)) {
+        loadout.hold1='acceleratingFlurry'; // Two held slots retain their defensive action.
+      }
+    }
+    if (supportsClassManeuvers(rank,opts) && !authoredRule?.attacks?.tap1 && !Object.hasOwn(fixedSlots,'tap1') && !Object.hasOwn(fixedSlots,'comboManeuvers')) {
+      const choices=perks.enemyComboManeuvers?.(combatClass,random);
+      if (choices) loadout.comboManeuvers=choices; // Persistent, seeded loadout independent of the player's manual ownership.
     }
     def.banditAbilityLoadout = loadout;
+    if (supportsClassManeuvers(rank,opts) && !def.npcCombatMasteryEffects) {
+      def.combatClassMasteryRank=Math.max(0,Math.min(5,Number(def.weaponMasteryLevel)||0));
+      def.combatClassMasterySeed=opts.combatBuildSeed??Math.floor(random()*0x100000000); // Separate stable stream for equipment reconciliation.
+      refreshClassMasteries(def,combatClass);
+    }
     def.combatPerkMinimumAttacks = mineEnemy ? 1 : 2; // Preserve the factory's original opening stamina budget when equipment changes.
     return installEnemyCombatProfile(def, combatClass, level);
   }
 
+  function refreshClassMasteries(def,combatClass) {
+    if (def.combatClassMasterySeed == null) return;
+    const random=window.PerkSystem.enemyCombatRandom('mastery:'+def.combatClassMasterySeed);
+    const profile=window.NpcCombatProfiles?.rollClassMasteries?.(combatClass,def.banditAbilityLoadout,def.combatClassMasteryRank,def.attackTag,random);
+    if (profile) {def.npcCombatMasteryEffects=profile.effects;def.combatClassMasteryChoices=profile.choices;}
+  }
   function installEnemyCombatProfile(def, combatClass, level) {
     const previous = def.combatPerkModifiers; // Equipment wrappers may rebuild a profile; remove its old multipliers before installing the new ones.
     const baseHealth = def.combatPerkBaseHealth ??= def.maxHealth; // Retain exact unscaled capacities across weapon swaps.
@@ -1224,6 +1255,7 @@
       return maximum > 0 ? Math.max(0, Math.min(1, entity[key] / maximum)) : 0;
     }; // Reconciliation is spawn-time, but preserves missing-resource fractions rather than granting a heal.
     const healthFraction = fraction('health'), staminaFraction = fraction('stamina');
+    refreshClassMasteries(def,def.combatClass); // Sharp/blunt swaps must use the real new weapon's mastery tree.
     installEnemyCombatProfile(def, def.combatClass, def.combatLevel);
     entity.maxHealth = def.maxHealth;
     entity.maxStamina = def.maxStamina;
@@ -1315,12 +1347,12 @@
         try { originalStrike?.(...args); }
         finally {
           const echo = c._feyHypedNpcSequence; // A Fey-paid strike has a second *physical* hit; keep the turn through its extra windup and release only after that resolves.
-          if (!echo || echo.echo) releaseBanditAttackTurn(c, target);
+          if (!options.data?.retainAttackTurn && (!echo || echo.echo)) releaseBanditAttackTurn(c, target);
         }
       },
       onComplete: (...args) => {
         try { originalComplete?.(...args); }
-        finally { releaseBanditAttackTurn(c, target); } // Fallback for a stage that completes without a hit callback.
+        finally { if (!options.data?.retainAttackTurn) releaseBanditAttackTurn(c, target); } // The next physical impact inherits the same turn.
       },
       onCancel: (...args) => {
         try { originalCancel?.(...args); }
@@ -1332,20 +1364,22 @@
     if (!payment) return window.Combat.beginStagedAction(guardedOptions);
     c._banditSwingHoldS = Math.max(0, Number(c._banditSwingHoldS) || 0) / payment.tempo; // Existing SharedAttackPose holder follows its own doubled-speed attack clock.
     c._banditSwingReturnS = Math.max(0, Number(c._banditSwingReturnS) || 0) / payment.tempo;
-    const firstLunge = c._banditLunging && (Number(c._banditLungeDistancePx) || 0) > 0
-      ? { distancePx: c._banditLungeDistancePx, hitTest: c._banditLungeHitTest } : null; // Captured once because the live lunge's hit-stop clears its cone metadata.
+    const firstLunge = options.feyHypedComboLunge || (c._banditLunging && (Number(c._banditLungeDistancePx) || 0) > 0
+      ? { distancePx: c._banditLungeDistancePx, hitTest: c._banditLungeHitTest } : null); // Captured once because the live lunge's hit-stop clears its cone metadata.
     if (c._banditLunging) {
       c._banditLungeDur /= payment.tempo; // The same swept lunge travels its authored distance within the accelerated first windup.
       c._banditLungeT /= payment.tempo;
     }
-    const firstLungeDuration = Number(c._banditLungeDur) || 0; // Used only if the second authored strike also has a legal original lunge.
+    const firstLungeDuration = options.feyHypedComboLunge ? options.feyHypedComboLunge.durationS / payment.tempo : Number(c._banditLungeDur) || 0; // Used only if the second authored strike also has a legal original lunge.
     return hype.beginNpcMelee(c, {
       ...guardedOptions,
       feyHypedNpcTarget: target, // Protects the second strike from a vanished or map-transitioned enemy.
       onFeyHypedNpcEchoStart: ratio => {
         if (!firstLunge || !(ratio > 0) || !target || !(Number(target.health) > 0)) return;
         if (c._banditLunging) cancelBanditLunge(c); // Finish the original movement budget before launching an independent second burst.
-        beginBanditLunge(c, firstLunge.distancePx * ratio, firstLungeDuration, firstLunge.hitTest, firstLunge.hitTest ? target : null);
+        const echoPursuitPx = Math.max(0, Number(options.getFeyHypedNpcPursuitPx?.()) || 0); // Fresh primary displacement, not the earlier setup slot.
+        const echoHitTest = echoPursuitPx > 0 && firstLunge.hitTest ? {...firstLunge.hitTest, comboPursuit:true} : firstLunge.hitTest;
+        beginBanditLunge(c, firstLunge.distancePx * ratio + echoPursuitPx, firstLungeDuration, echoHitTest, echoHitTest ? target : null);
       }, // NPC echo movement has the same original obstacle sweeps but 2%-per-point scaled travel, as player Hyped echoes do.
     }, payment);
   }
@@ -1368,6 +1402,10 @@
     return fallbackTarget;
   } // Keeps ordinary player combat unchanged whenever no local faction target is assigned.
   function damageBanditCombatTarget(c, target, amount, fromX, fromY, knockbackPxS, opts = {}) {
+    const sequence = c?._feyHypedNpcSequence; // Only enchanted, paid NPC echoes need a shared fractional-grant receipt.
+    if (sequence && (c._banditCaptainArmament || c.ruinWallCoffin) && !opts.enchantmentMetadata?.comboEffectLedger) {
+      opts = { ...opts, enchantmentMetadata: { ...opts.enchantmentMetadata, comboEffectLedger: sequence.enchantmentLedger ||= new WeakMap(), comboIgnitionReceipt: sequence.ignitionReceipt ||= {} } };
+    }
     const echo = window.FeyHypedAttacks?.npcDamagePayload?.(c, target, amount, knockbackPxS, opts); // Real hit owner, including NPC→player and offscreen NPC→NPC, scales one independently tested second contact.
     if (echo) { amount = echo.damage; knockbackPxS = echo.knockback; opts = echo.opts; }
     const trinketHit = window.TrinketSystem?.scaleEnemyHit?.(c, amount, opts); // Shared trinket authority keeps Health and Footing separate for NPC→player and NPC→NPC hits.
@@ -1379,6 +1417,10 @@
       || typeof target.creatureKey === 'string'
     ); // Staged swings retain actor identity even if the 5 Hz ecology pass changes c._chunkCombatTarget before impact.
     const beforeHealth = Number(target?.health); // Enchantment events use the post-mitigation difference, not the telegraph's predicted damage.
+    const confirmCombo = !actorTarget && opts.enchantmentSlot === 'tap1' && !!target; // The ambiguous player-side damage path needs a contact receipt.
+    const beforeContact = confirmCombo ? target.lastAttackReceivedAt : null;
+    const beforeKnockback = confirmCombo ? target._knockbackCollisionImpact : null;
+    const beforeFooting = confirmCombo ? target.footing : null;
     let outcome;
     if (actorTarget && typeof deps.damageCreature === 'function') {
       outcome = deps.damageCreature(target, amount, fromX, fromY, knockbackPxS, {
@@ -1393,13 +1435,15 @@
         ? window.DamageAuthority.hit(struckPlayer, amount, fromX, fromY, knockbackPxS, { ...opts, attacker: c })
         : deps.damagePlayer(amount, fromX, fromY, knockbackPxS, { ...opts, attacker: c });
     }
-    if (c?._banditCaptainArmament || c?.ruinWallCoffin) {
+    if (confirmCombo && outcome == null && target.lastAttackReceivedAt === beforeContact && target._knockbackCollisionImpact === beforeKnockback && target.health === beforeHealth && target.footing === beforeFooting) return false; // Blocked/rejected hits cannot earn pursuit or proc enchantments.
+    if (outcome !== false && (c?._banditCaptainArmament || c?.ruinWallCoffin)) {
       const afterHealth = Number(target?.health); // Uses the actual victim (player or NPC), so allied skirmishes can proc enchantments too.
       const actualDamage = Number.isFinite(beforeHealth) && Number.isFinite(afterHealth)
         ? Math.max(0, beforeHealth - afterHealth) : 0;
-      if(c.ruinWallCoffin)window.MinionCombat?.emitRuinEnchantedHit?.(c,target,actualDamage,opts.enchantmentSlot||'tap1');
+      const enchantmentMetadata = { ...opts.enchantmentMetadata, feyHypedReplay: opts.feyHypedReplay === true, feyHypedRatio: opts.feyHypedRatio }; // Shared Base/Flourish replay gate.
+      if(c.ruinWallCoffin)window.MinionCombat?.emitRuinEnchantedHit?.(c,target,actualDamage,opts.enchantmentSlot||'tap1',enchantmentMetadata);
       if(c._banditCaptainArmament)window.BanditCaptainArmaments?.emitHit?.(c, target, actualDamage, opts.enchantmentSlot || 'tap1', {
-        comboFinisher: opts.comboFinisher === true, quickBonusEffectProc: opts.quickBonusEffectProc === true,
+        comboFinisher: opts.comboFinisher === true, quickBonusEffectProc: opts.quickBonusEffectProc === true, enchantmentMetadata,
       });
     }
     return outcome;
@@ -1525,7 +1569,7 @@
     // at -- so a close target simply skips the lunge (distancePx <= 0)
     // instead of overshooting it.
     if (targetPlayer && hitTest) {
-      const currentDist = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y);
+      const currentDist = hitTest.comboPursuit ? (window.Combat?.comboData?.projectedKnockbackRange?.(c,targetPlayer,durationS) ?? Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)) : Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y);
       const haltDist = hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN;
       distancePx = Math.min(distancePx, Math.max(0, currentDist - haltDist));
       if (distancePx <= 0 && lungeProfile.hopUnits <= 0.01) return;
@@ -1566,11 +1610,12 @@
   const BANDIT_LUNGE_HALT_MARGIN = 0.68;
   function isPlayerInBanditLungeCone(c, hitTest, targetPlayer) {
     if (!hitTest || targetPlayer.health <= 0) return false;
+    if (hitTest.comboPursuit && (Number(targetPlayer.invulnUntil) > performance.now() || window.Combat?.comboData?.knockbackWillLeaveRange?.(c,targetPlayer,hitTest.rangePx,c._banditLungeT))) return false;
     return window.Combat?.meleeHit?.(c, targetPlayer, {
       rangePx: hitTest.rangePx * BANDIT_LUNGE_HALT_MARGIN,
       halfConeRad: hitTest.halfConeRad,
-      yaw: c.facing,
-      pitch: c._banditLungeAimPitch || c._banditAimPitch || 0,
+      yaw: hitTest.yaw ?? c.facing,
+      pitch: hitTest.pitch ?? (c._banditLungeAimPitch || c._banditAimPitch || 0),
       debug: false, // Per-frame halt probe; recording it would overwrite this bandit's real strike collider in Show Hitboxes.
     }) || false;
   }
@@ -1658,125 +1703,149 @@
   // Only authored named NPCs carry mastery maps; existing bandits retain their exact multipliers.
   function namedMasteryScale(def, ability, key) { return def.npcCombatMasteryEffects ? window.NpcCombatProfiles.scale(def,ability,key) : 1; }
   function namedMasteryAfflictions(def,ability,bonus=false) {
-    const base=window.CombatAttackEvents?.scaleAfflictions?.(window.ResourceSystem?.afflictionBonusesForTag(def.attackTag),1) || window.ResourceSystem?.afflictionBonusesForTag(def.attackTag);
+    const tagAfflictions = window.ResourceSystem?.afflictionBonusesForTag?.(def.attackTag); // Resolve the default map once, including in partial runtime adapters.
+    const base = window.CombatAttackEvents?.scaleAfflictions?.(tagAfflictions, 1) || tagAfflictions;
     return def.npcCombatMasteryEffects ? window.NpcCombatProfiles.afflictions(def,ability,base,bonus) : base;
   }
-  function payBanditAttack(c, def, tempoActionKind, ability) {
+  function payBanditAttack(c, def, tempoActionKind, ability, costScale=1) {
     const tempo = window.ResourceSystem?.attackTempoMultiplier?.(c, tempoActionKind) ?? 1; // Snapshot before expenditure; keep Fey's NPC sequence identity.
     const comboCostMul = tempoActionKind === 'combatCombo' ? (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5) : 1; // Only combo swings use the reduced base; quick/held attacks retain their existing cost.
-    window.ResourceSystem?.spendStamina(c, def.attackStaminaCost * comboCostMul * namedMasteryScale(def,ability,'staminaCostMul'), 'bandit attack', { actionKind: 'combatNpcMelee', abilityId: 'npcMelee', tempoActionKind });
+    window.ResourceSystem?.spendStamina(c, def.attackStaminaCost * comboCostMul * namedMasteryScale(def,ability,'staminaCostMul') * costScale, 'bandit attack', { actionKind: 'combatNpcMelee', abilityId: 'npcMelee', tempoActionKind });
     return tempo;
   }
 
-  function fireBanditComboStep(c, def, loadout, targetPlayer, opts = null) {
-    const staged = opts?.staged === true && !!window.NpcDuelStaging;
-    const comboData = window.Combat?.comboData;
-    const steps = comboData?.[loadout.tap1];
-    if (!steps || !steps.length) return false;
-    // Preserve the selected index before advancing, matching the player
-    // combo path. comboData's pitch array is updated in place by
-    // applyComboConfig, so the loaded attack-values config remains the
-    // authority for bandit mirrors of either combo family too.
-    const comboStep = c._banditComboIndex % steps.length;
-    const step = steps[comboStep];
-    const baseShape = def.weaponShapeStats || window.WeaponShapeStats?.DEFAULT || { power: 1, speed: 1, range: 1, efficiency: 1 }; // Preserve authored reach/power; only the speed snapshot changes.
-    const shapeStats = { ...baseShape, speed: baseShape.speed * payBanditAttack(c, def, 'combatCombo', loadout.tap1) };
-    const configuredPitch = comboData.sfxPitchByStep?.[comboStep];
-    const sfxPitch = Number.isFinite(configuredPitch) && configuredPitch > 0 ? configuredPitch : undefined;
-    const isFinalStep = comboStep === steps.length - 1;
-    // Landed-step tally for this combo cycle, reset at the opening step
-    // -- see banditRetreatDurationS, which uses it to size the eventual
-    // retreat to how much of the combo actually connected.
-    if (comboStep === 0) c._banditComboLandCount = 0;
-    c._banditComboIndex++;
-    const base = banditAttackBaseline(def);
-    const damage = Math.max(1, Math.round(base.damage * step.damageMul * namedMasteryScale(def,loadout.tap1,'damageMul')));
-    // combat-combo.js's own RANGE_SCALE (0.6) shrinks the raw
-    // rangeMul-scaled cone down from what "read as oversized in
-    // practice" for the player -- omitting it here would give bandits a
-    // ~67% bigger hit cone than the identical player attack.
-    const rangePx = base.rangePx * step.rangeMul * (comboData.RANGE_SCALE ?? 1) * namedMasteryScale(def,loadout.tap1,'rangeMul');
-    const halfConeRad = Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (def.combatPerkModifiers?.aoe ?? 1));
-    const knockbackPxS = base.knockbackPxS * step.knockbackMul * shapeStats.power * namedMasteryScale(def,loadout.tap1,'knockbackMul');
-    const aimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
-    c.facing = aimAngle;
-    c._banditAimPitch = staged ? 0 : (window.Combat?.meleeAimSolution?.(c, targetPlayer, aimAngle, 0)?.pitch || 0); // Used by this enemy's leap, 3D hit cone, and pitched trail. // lunge direction locks off c.facing -- must be fresh, not last frame's
-    c.telegraphState = 'windup';
-    // The same authored pose the player's combo plays for this step (power already applied), or the step's own.
-    const stepPose = window.Combat?.comboStepPose?.(loadout.tap1, step) || null;
-    c._banditSwingAnim = step.anim; c._banditSwingPose = stepPose || step.pose || null;
-    c._banditSwingDirSign = step.dirSign || 1; c._banditSwingPower = stepPose ? 1 : (step.power || 1);
-    c._banditSwingPoseScale = 1; c._banditSwingWindupCurve = null;
-    c._banditSwingHoldS = (step.holdS || 0) / shapeStats.speed; c._banditSwingReturnS = (step.returnS || 0) / shapeStats.speed; // Same pause / finisher tail combat-combo.js hands the player's swing visual.
-    const lungeBudgetPx = deps.TILE * (step.lungeMul || 1) * (comboData?.LUNGE_SCALE || 1.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap1,'lungeMul');
-    const lungeDurationS = (step.windupS + step.strikeS) / shapeStats.speed;
-    if (staged) {
-      // Pre-capped instead of halted by a per-frame meleeHit probe (null hitTest skips it).
-      const gapPx = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) - rangePx * BANDIT_LUNGE_HALT_MARGIN;
-      if (gapPx > 0) beginBanditLunge(c, Math.min(lungeBudgetPx, gapPx), lungeDurationS, null, null);
-      window.NpcDuelStaging.maybeStageDodge(targetPlayer, c, step.windupS / shapeStats.speed);
-    } else {
-      beginBanditLunge(c, lungeBudgetPx, lungeDurationS, { rangePx, halfConeRad }, targetPlayer);
+  function banditComboManeuver(loadout,index) {
+    const catalog=window.ComboManeuvers; // Constant-time lookup; no catalog traversal or RNG during approach.
+    const maneuver=catalog?.get(loadout?.comboManeuvers?.[index]);
+    return maneuver&&!maneuver.isDefault&&maneuver.role===catalog.roles[index]?maneuver:null;
+  }
+  function banditComboPursuitPx(c, target, loadout) {
+    const receipt = c._banditComboPursuit; // No target scan; only a live, same-opponent combo can use the bonus.
+    return c._banditComboIndex > 0 && receipt && receipt.loadout === loadout
+      && (!target || receipt.target === target) && receipt.target?.health > 0 && !receipt.target._downed && !receipt.target._denHidden && !receipt.target._deathTransitionStarted && !receipt.target._inCutscene
+      && receipt.area === c.areaId && (!receipt.target.areaId || receipt.target.areaId === c.areaId) && receipt.weapon === c.def?.weaponKey
+      && receipt.opener === loadout?.comboManeuvers?.[0] && receipt.follow === loadout?.comboManeuvers?.[1] && receipt.finisher === loadout?.comboManeuvers?.[2]
+      && receipt.until > (window.SimClock?.now?.() ?? performance.now()) ? receipt.px : 0;
+  }
+  function fireBanditComboStep(c,def,loadout,targetPlayer,opts=null) {
+    const staged=opts?.staged===true&&!!window.NpcDuelStaging;
+    const comboData=window.Combat?.comboData,steps=comboData?.[loadout.tap1];
+    if(!steps?.length)return false;
+    const comboStep=(c._banditComboIndex||0)%steps.length,baseStep=steps[comboStep];
+    const maneuver=banditComboManeuver(loadout,comboStep),count=maneuver?.impacts.length||1;
+    const baseShape=def.weaponShapeStats||window.WeaponShapeStats?.DEFAULT||{power:1,speed:1,range:1,efficiency:1};
+    const shapeStats={...baseShape,speed:baseShape.speed*payBanditAttack(c,def,'combatCombo',loadout.tap1,maneuver?.staminaScale||1)};
+    const configuredPitch=comboData.sfxPitchByStep?.[comboStep],sfxPitch=Number.isFinite(configuredPitch)&&configuredPitch>0?configuredPitch:undefined;
+    const isFinalStep=comboStep===steps.length-1,base=banditAttackBaseline(def),area=c.areaId,weaponKey=def.weaponKey;
+    const customChain=!!loadout.comboManeuvers?.some(id=>window.ComboManeuvers?.isManual(id)); // Resolve once per paid stage.
+    const splitEnchantment = count > 1 && !!(c._banditCaptainArmament || c.ruinWallCoffin); // Ordinary unenchanted class fighters do not allocate enchantment receipts.
+    const comboEffectLedger=splitEnchantment?new WeakMap():null;
+    const comboIgnitionReceipt=splitEnchantment?{}:null;
+    const outcome=count>1?window.ResourceSystem?.createAttackOutcome?.(c):null; // A maneuver owns one hit/miss receipt.
+    let comboStepHit=false,opponentHit=false,ended=false; // A circular strike on someone else cannot fund pursuit of the missed intended opponent.
+    let nextImpactPursuitPx=comboStep===0?0:banditComboPursuitPx(c,targetPlayer,loadout);
+    if (comboStep!==0 && !nextImpactPursuitPx) c._banditComboOpenerPx=0; // Expired or mismatched receipt cannot restore an old opener budget.
+    let slotKnockbackPx=0;
+    c._banditComboPursuit=null;
+    if(comboStep===0){c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboOpenerPx=0;}
+    c._banditComboIndex=(c._banditComboIndex||0)+1;
+    function valid(){
+      return c.health>0&&!c.prone&&!c._downed&&!window.Combat?.isStaggered?.(c)&&c.def===def
+        &&def.weaponKey===weaponKey&&def.banditAbilityLoadout===loadout&&c.areaId===area
+        &&targetPlayer.health>0&&!targetPlayer._downed&&!targetPlayer._inCutscene&&!targetPlayer.tzatzulCapturedBy
+        &&(!targetPlayer.areaId||!area||targetPlayer.areaId===area)&&(!c._chunkCombatTarget||c._chunkCombatTarget===targetPlayer);
     }
-    // Tracked so onComplete below can tell a whiff from a landed hit --
-    // a bandit should only break off (retreat) on a miss or after
-    // landing its 3rd/final step, never after landing steps 1-2, which
-    // should chain straight into the next step instead.
-    let comboStepHit = false;
-    c._banditAction = beginBanditMeleeStage(c, {
-      windupS: step.windupS / shapeStats.speed, strikeS: step.strikeS / shapeStats.speed, recoverS: 0,
-      // isBandit -- see cancelAllStaged's own comment: without this tag
-      // deps.damagePlayer's stagger-on-hit call cancels EVERY staged action
-      // in the shared registry, including THIS one, the instant its own
-      // onStrike lands (deps.damagePlayer runs synchronously from inside the
-      // onStrike below) -- self-cancelling mid-strike, every time, on
-      // every bandit that actually connects. onCancel only clears the
-      // swing pose (finishBanditAction), never sets attackCooldownT or
-      // (on the final combo step) retreatT/resets comboIndex -- a
-      // landing bandit attack was silently skipping its own cooldown
-      // and never retreating after its 3-hit combo.
-      data: { isBandit: true, attacker: c, comboId: loadout.tap1, comboStep, isComboFinisher: isFinalStep, sfxPitch, voiceCategory: 'combo', voiceAbilityId: loadout.tap1 },
-      onStrike: () => {
-        c.telegraphState = 'strike';
-        // The hit and trail use the facing frozen when pre-windup alignment completed.
-        if (!staged || !window.NpcDuelStaging.isHidden(c)) spawnBanditTrailArc(c, rangePx, halfConeRad, c.facing);
-        const landed = staged
-          ? window.NpcDuelStaging.strikeLands(c, targetPlayer, rangePx, halfConeRad)
-          : window.Combat?.meleeHit?.(c, targetPlayer, { rangePx, halfConeRad, yaw: c.facing, pitch: c._banditAimPitch || 0 });
-        if (landed && staged) {
-          if (!comboStepHit) c._banditComboLandCount = (c._banditComboLandCount || 0) + 1; // A Hyped second hit is still the same combo step, not a phantom extra chain point.
-          comboStepHit = true;
-          damageBanditCombatTarget(c, targetPlayer, damage, c.x, c.y, knockbackPxS, { tag: def.attackTag, stagedDuel: true, enchantmentSlot: 'tap1', comboFinisher: isFinalStep, perkHeavy: !!step.heavy });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, sfxPitch, ['small', 'medium', 'large'][comboStep], false, targetPlayer);
-        } else if (landed) {
-          if (!comboStepHit) c._banditComboLandCount = (c._banditComboLandCount || 0) + 1; // A Hyped second hit is still the same combo step, not a phantom extra chain point.
-          comboStepHit = true;
-          // def.attackTag (the bandit's actual rolled weapon material,
-          // see weaponDamageTypeForTool/weapon.dmgType) determines both
-          // the affliction dealt and the impact sound -- matches the
-          // player's own combat-combo.js fix, which no longer tags a
-          // swing by combo family (sweep=blunt/thrust=sharp) regardless
-          // of the equipped weapon's real material.
-          damageBanditCombatTarget(c, targetPlayer, damage, c.x, c.y, knockbackPxS, { tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep, perkHeavy: !!step.heavy, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap1) });
-          window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, sfxPitch, ['small', 'medium', 'large'][comboStep], false, targetPlayer);
-        }
-      },
-      onComplete: () => {
-        finishBanditAction(c);
-        // Break off on a miss (whiffing a swing isn't worth pressing
-        // through) or after landing the final step -- a landed step
-        // 1-2 chains straight into the next step instead of retreating.
-        const shouldRetreat = isFinalStep || !comboStepHit;
-        c.attackCooldownT = shouldRetreat ? def.attackCooldownS : BANDIT_COMBO_CHAIN_GAP_S / shapeStats.speed;
-        if (shouldRetreat) {
-          c.retreatT = banditRetreatDurationS((c._banditComboLandCount || 0) / steps.length);
-          c._banditComboIndex = 0;
-          c._banditComboLandCount = 0;
-        }
-      },
-      onCancel: () => finishBanditAction(c),
-    }, targetPlayer);
-    return true;
+    function finish(cancelled=false){
+      if(ended)return;ended=true;
+      finishBanditAction(c);
+      if(outcome)window.ResourceSystem?.finishAttackOutcome?.(outcome,cancelled&&!outcome.contact);
+      if(cancelled){
+        cancelBanditLunge(c);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;
+        releaseBanditAttackTurn(c,targetPlayer);return;
+      }
+      const shouldRetreat=isFinalStep||!comboStepHit;
+      c.attackCooldownT=shouldRetreat?def.attackCooldownS:BANDIT_COMBO_CHAIN_GAP_S/shapeStats.speed;
+      if(shouldRetreat){c.retreatT=banditRetreatDurationS((c._banditComboLandCount||0)/steps.length);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;}
+      else if (opponentHit&&targetPlayer.health>0&&!targetPlayer._downed) c._banditComboPursuit={target:targetPlayer,loadout,area,weapon:weaponKey,opener:loadout?.comboManeuvers?.[0],follow:loadout?.comboManeuvers?.[1],finisher:loadout?.comboManeuvers?.[2],px:(c._banditComboOpenerPx||0)+slotKnockbackPx,until:(window.SimClock?.now?.()??performance.now())+(comboData.COMBO_RESET_S??1.8)*1000};
+    }
+    function runImpact(index){
+      if(customChain&&!valid()){finish(true);return false;}
+      const step=maneuver?window.ComboManeuvers.impactStep(baseStep,maneuver,index):baseStep;
+      const impact=maneuver?.impacts[index],finalImpact=index===count-1,circular=maneuver?.geometry==='circle';
+      const raw=base.damage*step.damageMul*namedMasteryScale(def,loadout.tap1,'damageMul');
+      const damage=count>1?Math.max(0,raw):Math.max(1,Math.round(raw));
+      const rangePx=base.rangePx*step.rangeMul*(comboData.RANGE_SCALE??1)*namedMasteryScale(def,loadout.tap1,'rangeMul');
+      const halfConeRad=circular?Math.PI:Math.min(Math.PI,step.halfConeDeg*Math.PI/180*shapeStats.range*(def.combatPerkModifiers?.aoe??1));
+      const knockbackPxS=base.knockbackPxS*step.knockbackMul*shapeStats.power*namedMasteryScale(def,loadout.tap1,'knockbackMul');
+      c.facing=Math.atan2(targetPlayer.y-c.y,targetPlayer.x-c.x);
+      c._banditAimPitch=staged||circular?0:(window.Combat?.meleeAimSolution?.(c,targetPlayer,c.facing,0)?.pitch||0);
+      c.telegraphState='windup';c._banditToolTail=null;
+      const pose=(maneuver&&window.ComboManeuvers.poseFor(maneuver.id,step.anim))||window.Combat?.comboStepPose?.(loadout.tap1,step)||null;
+      c._banditSwingAnim=step.anim;c._banditSwingPose=pose||step.pose||null;
+      c._banditSwingDirSign=customChain&&(step.anim==='sweep'||count>1)?((c._banditComboImpactParity||0)%2?-1:1):(step.dirSign||1);
+      if(customChain)c._banditComboImpactParity=(c._banditComboImpactParity||0)+1;
+      c._banditSwingPower=pose?1:(step.power||1);c._banditSwingPoseScale=1;c._banditSwingWindupCurve=null;
+      c._banditSwingHoldS=(step.holdS||0)/shapeStats.speed;c._banditSwingReturnS=(step.returnS||0)/shapeStats.speed;
+      const authoredLungePx=deps.TILE*(step.lungeMul??1)*(comboData.LUNGE_SCALE||1.5)*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,loadout.tap1,'lungeMul');
+      const earnedPursuitPx=nextImpactPursuitPx;
+      const lungeBudgetPx=authoredLungePx+earnedPursuitPx;
+      nextImpactPursuitPx=0;
+      if(comboStep===0)c._banditComboOpenerPx+=authoredLungePx;
+      let impactKnockbackPx=0; // Only the committed opponent funds pursuit.
+      const lungeDurationS=(step.windupS+step.strikeS)/shapeStats.speed;
+      if(index>0&&c._banditLunging)cancelBanditLunge(c); // New impact owns its own swept movement.
+      if(staged){
+        const gapPx=Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)-rangePx*BANDIT_LUNGE_HALT_MARGIN;
+        if(gapPx>0)beginBanditLunge(c,Math.min(lungeBudgetPx,gapPx),lungeDurationS,null,null);
+        window.NpcDuelStaging.maybeStageDodge(targetPlayer,c,step.windupS/shapeStats.speed);
+      }else beginBanditLunge(c,lungeBudgetPx,lungeDurationS,{rangePx,halfConeRad,authoredLungePx,...(earnedPursuitPx>0?{comboPursuit:true}:{})},targetPlayer);
+      const afflictions=staged?null:namedMasteryAfflictions(def,loadout.tap1),budget=impact?.effect??1;
+      const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
+      const action=beginBanditMeleeStage(c,{
+        ...(!staged?{feyHypedComboLunge:{distancePx:authoredLungePx, durationS:lungeDurationS,hitTest:{rangePx,halfConeRad}},getFeyHypedNpcPursuitPx:()=>targetPlayer.health>0?impactKnockbackPx:0}:{}),
+        windupS:step.windupS/shapeStats.speed,strikeS:step.strikeS/shapeStats.speed,recoverS:0,
+        data: {
+          isBandit: true, attacker: c, comboId: loadout.tap1, comboStep,
+          isComboFinisher: isFinalStep && finalImpact, sfxPitch,
+          voiceCategory: 'combo', voiceAbilityId: loadout.tap1, retainAttackTurn: !finalImpact,
+          ...(outcome ? { attackOutcome: outcome } : {}),
+          ...(maneuver ? { comboManeuverId: maneuver.id, comboImpact: index + 1, comboImpactCount: count } : {}),
+        },
+        onStrike:()=>{
+          if(customChain&&!valid()){c._banditAction?.cancel?.();finish(true);return;}
+          c.telegraphState='strike';
+          if(!staged||!window.NpcDuelStaging.isHidden(c))spawnBanditTrailArc(c,rangePx,halfConeRad,c.facing);
+          const hitOpts={rangePx,halfConeRad,yaw:c.facing,pitch:c._banditAimPitch||0};
+          const probe=!staged&&circular?window.Combat?.createMeleeStrikeProbe?.(c,hitOpts):null; // Shared collider on a multi-target circular strike.
+          const strikeTarget=target=>{
+            if(!target||target.health<=0||target._denHidden||target._downed||target._inCutscene||(!staged&&Number(target.invulnUntil)>performance.now()))return false;
+            const landed=staged?window.NpcDuelStaging.strikeLands(c,target,rangePx,halfConeRad):(probe?probe(target):window.Combat?.meleeHit?.(c,target,hitOpts));
+            if(!landed)return false;
+            const previousKnockback=target._knockbackCollisionImpact,hitX=target.x,hitY=target.y;
+            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1, ...(splitEnchantment?{enchantmentMetadata:{comboImpactCount:count,comboEffectScale:budget,comboEffectLedger,comboIgnitionReceipt}}:{})})});
+            if(accepted===false)return false;
+            if(target===targetPlayer){opponentHit=true;impactKnockbackPx=Math.max(impactKnockbackPx,comboData.landedKnockbackDistance?.(target,previousKnockback,hitX,hitY)||0);}
+            window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch, ['small', 'medium', 'large'][comboStep], false, target);
+            return true;
+          };
+          let landed=strikeTarget(targetPlayer);
+          const targeting=window.EnemyPetTargeting,players=deps.players;
+          // Only ordinary player-side fights expand to other opposing players and their ground pets; no faction or duel friendly fire.
+          const playerSide=!staged&&circular&&c.def.hostile!==false&&!c.combatTutorialTarget&&!c._chunkCombatTarget&&(targetPlayer===deps.player||window.ActorRegistry?.isPlayer?.(targetPlayer)||targeting?.groundPet?.(targetPlayer,area,players));
+          if(playerSide&&targeting){
+            for(const target of players||[])if(target!==targetPlayer&&targeting.viable(target,area))landed=strikeTarget(target)||landed;
+            for(const target of deps.companionObjects||[])if(target!==targetPlayer&&targeting.groundPet(target,area,players))landed=strikeTarget(target)||landed;
+          }
+          if(landed&&!comboStepHit){comboStepHit=true;c._banditComboLandCount=(c._banditComboLandCount||0)+1;}
+        },
+        onComplete:()=>{slotKnockbackPx=Math.max(slotKnockbackPx,impactKnockbackPx);if(!finalImpact){nextImpactPursuitPx=impactKnockbackPx;if(valid()){runImpact(index+1);return;}finish(true);return;}finish();},
+        onCancel:()=>finish(true),
+      },targetPlayer);
+      if(!action||action.cancelled){finish(true);return false;}
+      c._banditAction=action;
+      return true;
+    }
+    return runImpact(0);
   }
 
   function fireBanditQuickAttack(c, def, loadout, targetPlayer) {
@@ -1838,11 +1907,85 @@
         finishBanditAction(c);
         c.attackCooldownT = def.attackCooldownS;
         c.retreatT = banditRetreatDurationS(techHit ? 1 : 0);
-        c._banditComboIndex = 0;
+        c._banditComboIndex = 0; c._banditComboPursuit = null; c._banditComboOpenerPx = 0;
       },
       onCancel: () => finishBanditAction(c),
     }, targetPlayer);
     return true;
+  }
+
+  // Finite NPC adaptation of the actual held Flurry, not a second per-frame combat AI.
+  function banditFlurryCost(def,index=0) {
+    const f=window.Combat?.flurryData;
+    if(!f)return Infinity;
+    return (f.COST_BASE+index*f.COST_PER_STRIKE)/Math.max(.01,def.weaponShapeStats?.efficiency||1)
+      *(def.combatPerkModifiers?.staminaCost??1)*namedMasteryScale(def,'acceleratingFlurry','staminaCostMul');
+  }
+  function fireBanditFlurry(c,def,target) {
+    const f=window.Combat?.flurryData;
+    if(!f||c.stamina<banditFlurryCost(def))return false;
+    const area=c.areaId,weapon=def.weaponKey,loadout=def.banditAbilityLoadout,shape=def.weaponShapeStats||{power:1,speed:1,range:1};
+    const base=banditAttackBaseline(def),limit=c.banditRank==='grunt'?2:3; // Prevent indefinite held-AI pressure, and preserve an opening after the burst.
+    let hits=0,ended=false,index=0,lungeGrowth=1;
+    function valid(){return c.health>0&&!c.prone&&!c._downed&&!window.Combat?.isStaggered?.(c)&&c.def===def&&def.weaponKey===weapon&&def.banditAbilityLoadout===loadout&&c.areaId===area&&target.health>0&&!target._downed&&!target._inCutscene&&!target.tzatzulCapturedBy&&(!target.areaId||!area||target.areaId===area)&&(!c._chunkCombatTarget||c._chunkCombatTarget===target);}
+    function finish(cancelled=false){
+      if(ended)return;ended=true;
+      finishBanditAction(c);releaseBanditAttackTurn(c,target);
+      if(cancelled)cancelBanditLunge(c);
+      c._banditComboIndex=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;c._banditComboLandCount=0;c._banditHold1CdT=BANDIT_HOLD1_COOLDOWN_S/(shape.speed||1);
+      c.attackCooldownT=def.attackCooldownS;c.retreatT=banditRetreatDurationS(index?Math.min(1,hits/index):0);
+    }
+    function strike(){
+      if(!valid()){finish(true);return;}
+      const cost=banditFlurryCost(def,index);
+      if(index>=limit||c.stamina<cost){finish();return;}
+      const tempo=window.ResourceSystem?.attackTempoMultiplier?.(c,'offensiveHeldFlurry')??1;
+      window.ResourceSystem?.spendStamina(c,cost,'Accelerating Flurry',{actionKind:'combatNpcMelee',abilityId:'npcMelee',tempoActionKind:'offensiveHeldFlurry'});
+      const speed=Math.max(.01,(shape.speed||1)*tempo),windup=f.WINDUP_S/speed,strikeS=f.STRIKE_S/speed;
+      const delay=Math.max(f.NEXT_STRIKE_MIN_S,f.NEXT_STRIKE_BASE_S-(index+1)*f.NEXT_STRIKE_DECAY_PER_STRIKE)/speed;
+      const duration=Math.min(windup+strikeS,delay),windupS=Math.min(duration,windup);
+      const rangePx=base.rangePx*namedMasteryScale(def,'acceleratingFlurry','rangeMul');
+      const halfConeRad=Math.min(Math.PI,(f.HALF_CONE_DEG_BASE+Math.min(f.HALF_CONE_DEG_MAX_GROWTH,index*f.HALF_CONE_DEG_GROWTH_PER_STRIKE))*Math.PI/180*(shape.range||1)*(def.combatPerkModifiers?.aoe??1));
+      const damage=base.damage*(f.DAMAGE_MUL_BASE+index*f.DAMAGE_MUL_PER_STRIKE)*namedMasteryScale(def,'acceleratingFlurry','damageMul');
+      const knockbackPxS=base.knockbackPxS*(f.KNOCKBACK_MUL_BASE+index*f.KNOCKBACK_MUL_PER_STRIKE)*(shape.power||1)*namedMasteryScale(def,'acceleratingFlurry','knockbackMul');
+      const dirSign=index%2?-1:1;
+      c.facing=Math.atan2(target.y-c.y,target.x-c.x);
+      c._banditAimPitch=window.Combat?.meleeAimSolution?.(c,target,c.facing,0)?.pitch||0;
+      c.telegraphState='windup';c._banditToolTail=null;
+      c._banditSwingAnim='sweep';c._banditSwingPose=window.AttackPoseTemplates?.poseFor?.('hatchet_swing')||window.Combat?.poses?.SWEEP_POSE||null;
+      c._banditSwingDirSign=dirSign;c._banditSwingPower=1;c._banditSwingPoseScale=1;c._banditSwingWindupCurve=null;
+      c._banditSwingHoldS=0;c._banditSwingReturnS=0; // Cadence owns recovery, not the decorative hold.
+      if(c._banditLunging)cancelBanditLunge(c);
+      const lungePx=deps.TILE*f.LUNGE_TILE_MUL*lungeGrowth*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul');
+      beginBanditLunge(c,lungePx,duration,{rangePx,halfConeRad,yaw:c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180},target);
+      if(c._banditLunging)lungeGrowth*=f.LUNGE_DISTANCE_GROWTH;
+      index++;
+      const action=beginBanditMeleeStage(c,{
+        windupS,strikeS:Math.max(0,duration-windupS),recoverS:Math.max(0,delay-duration),
+        data:{isBandit:true,attacker:c,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry',retainAttackTurn:true,flurryHitIndex:index},
+        onStrike:()=>{
+          if(!valid()){c._banditAction?.cancel?.();finish(true);return;}
+          c.telegraphState='strike';
+          const angle=c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180;
+          spawnBanditTrailArc(c,rangePx,halfConeRad,angle);
+          if(window.Combat?.meleeHit?.(c,target,{rangePx,halfConeRad,yaw:angle,pitch:c._banditAimPitch||0})){
+            const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag:def.attackTag,heavy:true,enchantmentSlot: 'hold1',afflictionBonuses:namedMasteryAfflictions(def,'acceleratingFlurry'),isFlurry:true});
+            if(accepted!==false){hits++;window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,undefined,index<=2?'small':'medium',false,target);}
+          }
+        },
+        onComplete:()=>strike(),onCancel:()=>finish(true),
+      },target);
+      if(!action||action.cancelled){finish(true);return;}
+      c._banditAction=action;
+    }
+    // A readable preparation delay comes before the first paid physical hit.
+    c.telegraphState='windup';c._banditToolTail=null;
+    const natural=banditNaturalSwing(def);c._banditSwingAnim=natural.anim;c._banditSwingPose=natural.pose;
+    const prep=window.Combat.beginStagedAction({windupS:Math.max(.01,f.FIRST_STRIKE_DELAY_S/(shape.speed||1)),strikeS:0,recoverS:0,
+      data:{isBandit:true,attacker:c,silentSfx:true,deferredAttackOutcome:true,retainAttackTurn:true,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry'},
+      onStrike:()=>{},onComplete:()=>strike(),onCancel:()=>finish(true)});
+    if(!prep||prep.cancelled){finish(true);return false;}
+    c._banditAction=prep;return true;
   }
 
   function fireBanditChargedBreaker(c, def, targetPlayer, prepared = null) {
@@ -1914,7 +2057,7 @@
         finishBanditAction(c);
         c.attackCooldownT = def.attackCooldownS;
         c.retreatT = banditRetreatDurationS(techHit ? 1 : 0);
-        c._banditComboIndex = 0;
+        c._banditComboIndex = 0; c._banditComboPursuit = null; c._banditComboOpenerPx = 0;
         c._banditHold1CdT = BANDIT_HOLD1_COOLDOWN_S / shapeStats.speed;
       },
       onCancel: () => finishBanditAction(c),
@@ -2035,47 +2178,62 @@
   }
   // Safe reach of the current combo step alone (also what a staged NPC duel
   // uses, since it only ever swings combo steps).
-  function banditComboReachPx(c, def, loadout) {
-    const base = banditAttackBaseline(def);
-    const combo = window.Combat?.comboData;
-    const steps = combo?.[loadout?.tap1];
-    if (!steps?.length) return base.rangePx;
-    const step = steps[(c._banditComboIndex || 0) % steps.length];
-    const comboRangePx = base.rangePx * step.rangeMul * (combo.RANGE_SCALE ?? 1) * namedMasteryScale(def,loadout.tap1,'rangeMul');
-    const comboLungePx = deps.TILE * (step.lungeMul || 1) * (combo.LUNGE_SCALE || 1.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap1,'lungeMul');
-    return banditAbilitySafeReachPx(comboRangePx, comboLungePx, step.windupS, step.strikeS);
+  let banditReachCache = new WeakMap(); // Per-definition compiled reach; unloaded enemies are not retained.
+  function invalidateReachCache() { banditReachCache = new WeakMap(); } // Called by attack tuning loaders and dependency replacement.
+  function compileBanditReach(def, loadout) {
+    const combat = window.Combat, combo = combat?.comboData, qa = combat?.quickAttackData, cb = combat?.chargedBreakerData, f = combat?.flurryData, catalog = window.ComboManeuvers;
+    const old = banditReachCache.get(def);
+    const tile = deps.TILE, range = def.attackRangePx, cost = def.attackStaminaCost;
+    const shape = def.weaponShapeStats, mods = def.combatPerkModifiers, mastery = def.npcCombatMasteryEffects;
+    const lunge = mods?.lunge ?? 1, staminaCost = mods?.staminaCost ?? 1, speed = shape?.speed || 1, efficiency = shape?.efficiency || 1;
+    const choices = loadout?.comboManeuvers;
+    if (old && old.tile===tile && old.range===range && old.cost===cost && old.speed===speed && old.efficiency===efficiency &&
+        old.lunge===lunge && old.staminaCost===staminaCost && old.mastery===mastery && old.catalog===catalog && old.combo===combo && old.qa===qa && old.cb===cb && old.f===f &&
+        old.tap1===loadout?.tap1 && old.tap2===loadout?.tap2 && old.hold1===loadout?.hold1 &&
+        old.opener===choices?.[0] && old.follow===choices?.[1] && old.finisher===choices?.[2]) return old;
+    const tap1=loadout?.tap1,tap2=loadout?.tap2,hold1=loadout?.hold1; // Compile only the equipped abilities.
+    const comboRangeMul=namedMasteryScale(def,tap1,'rangeMul'), comboLungeMul=namedMasteryScale(def,tap1,'lungeMul');
+    const comboGeometry=(combo?.[tap1]||[]).map((step,index)=>{
+      const maneuver=banditComboManeuver(loadout,index);
+      const rangePx=range*step.rangeMul*(maneuver?.rangeScale??1)*(combo.RANGE_SCALE??1)*comboRangeMul;
+      const lungePx=tile*(step.lungeMul??1)*(maneuver?.impacts[0].lunge??1)*(combo.LUNGE_SCALE||1.5)*lunge*comboLungeMul;
+      const spin=maneuver?.id==='comboWhirl'||maneuver?.id==='comboCyclone', total=step.windupS+step.strikeS;
+      return {rangePx,lungePx,windupS:spin?total*.35:step.windupS,strikeS:spin?total*.65:step.strikeS};
+    });
+    const reaches=comboGeometry.map(g=>banditAbilitySafeReachPx(g.rangePx,g.lungePx,g.windupS,g.strikeS));
+    const tech=qa?.TECHNIQUES?.[tap2];
+    const quickReach=tech?banditAbilitySafeReachPx(range*tech.rangeMul*(qa.RANGE_SCALE??1)*namedMasteryScale(def,tap2,'rangeMul'),
+      tile*(qa.LUNGE_TILE_MUL||5.5)*lunge*namedMasteryScale(def,tap2,'lungeMul'),qa.WINDUP_S,qa.STRIKE_S):Infinity;
+    let heldReach=Infinity;
+    if(hold1==='acceleratingFlurry'&&f)heldReach=banditAbilitySafeReachPx(range*namedMasteryScale(def,hold1,'rangeMul'),
+      tile*f.LUNGE_TILE_MUL*lunge*namedMasteryScale(def,hold1,'lungeMul'),f.WINDUP_S,f.STRIKE_S);
+    if(hold1==='chargedBreaker'&&cb){
+      const chargeT=.75;
+      const rangePx=range*(cb.RANGE_MUL_MIN+(cb.RANGE_MUL_MAX-cb.RANGE_MUL_MIN)*chargeT)*namedMasteryScale(def,hold1,'rangeMul');
+      const lungePx=tile*(cb.LUNGE_TILE_MUL_MIN+(cb.LUNGE_TILE_MUL_MAX-cb.LUNGE_TILE_MUL_MIN)*chargeT)*lunge*namedMasteryScale(def,hold1,'lungeMul');
+      const windupS=(cb.holdSecondsForPoseCharge?.(chargeT)??(cb.WINDUP_S*chargeT))/speed;
+      heldReach=banditAbilitySafeReachPx(rangePx,lungePx,windupS,cb.STRIKE_S);
+    }
+    const profile={tile,range,cost,speed,efficiency,lunge,staminaCost,mastery,catalog,combo,qa,cb,f,tap1,tap2,hold1,
+      opener:choices?.[0],follow:choices?.[1],finisher:choices?.[2],reaches,comboGeometry,quickReach,heldReach,
+      openingCost:cost*(combo?.NPC_COST_MUL??.5)*(banditComboManeuver(loadout,0)?.staminaScale??1)*namedMasteryScale(def,tap1,'staminaCostMul'),
+      heldCost:hold1==='acceleratingFlurry'?banditFlurryCost(def):cost};
+    banditReachCache.set(def,profile);
+    return profile;
   }
-  function banditEngagementReachPx(c, def, loadout, targetPlayer) {
-    const base = banditAttackBaseline(def);
-    let reach = banditComboReachPx(c, def, loadout);
-    // Quick attack (tap2) can fire on ANY cycle regardless of which
-    // combo step is current (see updateBanditCombatAI's conditionFavorable
-    // roll), so its own safe reach always constrains this gate too.
-    const qa = window.Combat?.quickAttackData;
-    const techDef = qa?.TECHNIQUES?.[loadout.tap2];
-    if (techDef && targetPlayer) {
-      const tech = techDef; // Range and cone are invariant across conditional bonuses; no resource checks in the repeated engagement reach gate.
-      const qaRangePx = base.rangePx * tech.rangeMul * (qa.RANGE_SCALE ?? 1) * namedMasteryScale(def,loadout.tap2,'rangeMul');
-      const qaLungePx = deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul');
-      reach = Math.min(reach, banditAbilitySafeReachPx(qaRangePx, qaLungePx, qa.WINDUP_S, qa.STRIKE_S));
-    }
-    // Charged Breaker (hold1) only ever fires as a fresh opener
-    // (comboIndex 0) -- only worth constraining the gate for it when
-    // that's actually possible this cycle.
-    if ((c._banditComboIndex || 0) === 0 && loadout.hold1 === 'chargedBreaker') {
-      const cb = window.Combat?.chargedBreakerData;
-      if (cb) {
-        // A bandit always "holds" for a decent charge (see
-        // fireBanditChargedBreaker) -- a representative mid charge is
-        // a reasonable stand-in for this gate's range/lunge.
-        const chargeT = 0.75;
-        const cbRangePx = base.rangePx * (cb.RANGE_MUL_MIN + (cb.RANGE_MUL_MAX - cb.RANGE_MUL_MIN) * chargeT) * namedMasteryScale(def,'chargedBreaker','rangeMul');
-        const cbLungeMul = cb.LUNGE_TILE_MUL_MIN + (cb.LUNGE_TILE_MUL_MAX - cb.LUNGE_TILE_MUL_MIN) * chargeT;
-        const cbLungePx = deps.TILE * cbLungeMul * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,'chargedBreaker','lungeMul');
-        const cbWindupS = (cb.holdSecondsForPoseCharge?.(chargeT) ?? (cb.WINDUP_S * chargeT)) / (def.weaponShapeStats?.speed || 1);
-        reach = Math.min(reach, banditAbilitySafeReachPx(cbRangePx, cbLungePx, cbWindupS, cb.STRIKE_S));
-      }
-    }
+  function banditComboReachPx(c,def,loadout,target=null,profile=compileBanditReach(def,loadout)) {
+    const index=(c._banditComboIndex||0)%profile.reaches.length;
+    const bonus=banditComboPursuitPx(c,target,loadout);
+    const geometry=bonus>0?profile.comboGeometry[index]:null;
+    return geometry?banditAbilitySafeReachPx(geometry.rangePx,geometry.lungePx+bonus,geometry.windupS,geometry.strikeS):(profile.reaches[index]??profile.range);
+  }
+  function banditEngagementReachPx(c,def,loadout,targetPlayer,profile=compileBanditReach(def,loadout)) {
+    const index=c._banditComboIndex||0;
+    let reach=banditComboReachPx(c,def,loadout,targetPlayer,profile);
+    // Only live, affordable attacks constrain approach. Prepared charges retain their reserved reach.
+    const stamina=Number.isFinite(c.stamina)?c.stamina:Infinity;
+    if(targetPlayer&&(index>0||stamina>=profile.cost))reach=Math.min(reach,profile.quickReach);
+    if(index===0&&(c._banditPreparedCharge||((c._banditHold1CdT||0)<=0&&stamina>=profile.heldCost)))reach=Math.min(reach,profile.heldReach);
     return reach;
   }
 
@@ -2813,7 +2971,8 @@
     const unstack = banditPersonalSpaceAdjust(c, c, movementPoint, targetPlayer); // Only separate the bandit from other nearby allies, never its chosen opponent.
     if (Math.hypot(unstack.x - c.x, unstack.y - c.y) > 1) deps.moveCreatureToward(c, unstack.x, unstack.y, def.moveSpeed, dt);
 
-    const engageRangePx = banditEngagementReachPx(c, def, loadout, targetPlayer);
+    const attackProfile = compileBanditReach(def,loadout); // One cached profile read for both approach and opening affordability.
+    const engageRangePx = banditEngagementReachPx(c, def, loadout, targetPlayer, attackProfile);
     const slot = claimBanditAttackSlot(c, towardAngle, targetPlayer);
     const continuingCombo = c._banditComboIndex > 0; // Continue a successful flurry without letting the flanking behavior interrupt its next strike.
     const seekingBackstab = loadout.tap2 === 'backstabFlick' && !continuingCombo
@@ -2882,7 +3041,7 @@
     // hard-blocking on it first, matching how the player's own combo
     // (combat-combo.js) spends stamina unconditionally per step rather
     // than pre-checking it.
-    const comboOpeningCost = def.attackStaminaCost * (window.Combat?.comboData?.NPC_COST_MUL ?? 0.5); // Used by the cheap combo gate; special openers still require their original budget.
+    const comboOpeningCost = attackProfile.openingCost; // Used by the cheap combo gate; special openers still require their original budget.
     const canStartSpecial = continuingCombo || c.stamina >= def.attackStaminaCost; // Preserve the existing mid-combo overspend exception, without making fresh specials cheaper.
     const readyToStrike = distToPlayer <= engageRangePx && !!slot && inSector && attackPermission && c.attackCooldownT <= 0
       && (continuingCombo || c.stamina >= comboOpeningCost);
@@ -2962,6 +3121,10 @@
     if (openingFresh && canStartSpecial && loadout.hold1 === 'chargedBreaker' && (c._banditHold1CdT || 0) <= 0 && deps.rnd() < (def.combatPerkModifiers?.chargeChance ?? BANDIT_HOLD1_CHANCE)) {
       fired = fireBanditChargedBreaker(c, def, targetPlayer);
       if (fired) attackChoice = 'charged-breaker';
+    }
+    if(openingFresh&&!fired&&loadout.hold1==='acceleratingFlurry'&&(c._banditHold1CdT||0)<=0&&c.stamina>=banditFlurryCost(def)&&deps.rnd()<(def.combatPerkModifiers?.flurryChance??BANDIT_HOLD1_CHANCE)){
+      fired=fireBanditFlurry(c,def,targetPlayer);
+      if(fired)attackChoice='acceleratingFlurry';
     }
     if (!fired && canStartSpecial) {
       const cond = banditQuickAttackConditions(c, targetPlayer, window.Combat?.quickAttackData?.TECHNIQUES?.[loadout.tap2]?.condKey || null);
@@ -3579,6 +3742,12 @@
     if (mineEnemy) cfg = { ...cfg, _preserveMineEnemyTiers: true }; // Local override is never written into the global gang configuration.
     if (!opts.extra?.rootledoot && !loadoutKind?.startsWith('bandit:') && (cfg?.combatPursuit || cfg?.quickAttackTuning))
       cfg = { ...cfg, combatPursuit: null, quickAttackTuning: null }; // Special humanoids and mine enemies retain their prior pace and Quick Attack probability.
+    if (supportsClassManeuvers(rank,opts) && window.PerkSystem?.rollEnemyCombatClass) {
+      // A stable class seed exists before portrait generation; the same first draw is used later by applyEnemyCombatBuild.
+      opts={...opts,combatBuildSeed:opts.combatBuildSeed??Math.floor(deps.rnd()*0x100000000)};
+      const cls=window.PerkSystem.rollEnemyCombatClass(window.PerkSystem.enemyCombatRandom(opts.combatBuildSeed,deps.rnd));
+      if (loadoutKind?.startsWith('bandit:')&&!opts.rosterOverride&&!opts.preserveRoster) cfg={...cfg,_combatClassWardrobe:window.PerkSystem.ENEMY_COMBAT_CLASSES[cls]};
+    }
     const wearsRankMetal = ['lieutenant', 'captain'].includes(rank) && loadoutKind?.startsWith('bandit:') && !opts.rosterOverride && !opts.preserveRoster; // Rank metal armor must match the weapon's metal, which is otherwise rolled after the portrait is baked.
     if (wearsRankMetal && !configuredWeaponMetalKey(cfg)) cfg = { ...cfg, weaponMetalKey: rollBanditWeaponMetalKey(cfg, rank, tier) };
     let roster = opts.rosterOverride || await rollBanditRoster(cfg, rank, opts.nameOverride, cfg._enemyLoadoutGender);
@@ -3815,6 +3984,7 @@
   // owns CREATURE_DB's own equivalent override) once that fetch resolves.
   function applyBanditConfig(cfg) {
     if (!cfg) return;
+    invalidateReachCache();
     if (cfg.BASE_ATTACK_DAMAGE != null) BANDIT_BASE_ATTACK_DAMAGE = cfg.BASE_ATTACK_DAMAGE;
     if (cfg.attackRangeTiles != null) BANDIT_ATTACK_RANGE_TILES = cfg.attackRangeTiles;
     if (cfg.attackHalfConeDeg != null) BANDIT_ATTACK_HALF_CONE_DEG = cfg.attackHalfConeDeg;
@@ -3877,6 +4047,9 @@
     cancelLunge: cancelBanditLunge, // Stagger/death/leash cleanup: stops the lunge AND lowers its hop.
     finishAction: finishBanditAction, // Ends a staged action; a completed melee swing hands its hold/return to c._banditToolTail.
     engagementReachPx: banditEngagementReachPx,
+    invalidateReachCache, // Shared config loaders invalidate the compiled reach on authoring changes.
+    fireComboStep: fireBanditComboStep, // Actual production executor for deterministic attack tests.
+    fireFlurry: fireBanditFlurry,
     applyEnemyCombatBuild, // Shared spawn and regression-test entry point.
     refreshEnemyCombatBuild, // Reconcile actual equipment after the existing cultural/modular wrappers.
     RANK_LABEL: BANDIT_RANK_LABEL,

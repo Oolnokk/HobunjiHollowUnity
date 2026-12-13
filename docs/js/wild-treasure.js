@@ -181,6 +181,12 @@
   // clothing piece — the same clothing-piece/dye generators the General
   // Store's daily stock rolls from (see game.js's generateDailyClothingStock),
   // just freely randomized instead of seeded by day.
+  function rollComboManual(source) {
+    const roll = window.TechniqueScrolls?.rollComboManeuverManualKey; // Dedicated loot API excludes ordinary treasure, shops and corpses.
+    if (!roll || !window.ComboManeuvers?.discoverySources.includes(source) || !_rollTreasureChance('comboManeuverManual', 0.15)) return null;
+    return roll({source, random: deps.rnd});
+  }
+
   function _rollTreasureLootBundle(tier = 1, includeBattleTactic = true, source = 'buried-treasure') {
     const bundle = { metalKeys: [], dyeItemKeys: [], gold: 0, potionKey: null, recipeItemKey: null, combatManualKey: null, clothing: null }; // Full chest contents persisted as the weekly placement's loot object.
     if (_rollTreasureChance('metalBars', 1)) bundle.metalKeys = _rollTreasureMetalKeys();
@@ -266,7 +272,10 @@
       const ruinHole = holeRng() < holeChance; // A buried ruin replaces the chest; don't roll (or serialize) loot that can never be claimed.
       if (ruinHole) return { col, row, slot, found: false, ruinHole: true };
       const tier = rollTreasureTier(tierRng);
-      return { col, row, slot, found: false, tier, loot: _rollTreasureLootBundle(tier) };
+      const loot = _rollTreasureLootBundle(tier); // Persist this placement's manual, not a new roll on opening.
+      const comboManualKey = rollComboManual('buriedTreasure'); // Temporary source separate from generic treasure-pool adapters.
+      if (comboManualKey) loot.comboManualKey = comboManualKey;
+      return { col, row, slot, found: false, tier, loot };
     });
   }
 
@@ -744,6 +753,9 @@
     addStack(loot.potionKey, 'Potion', '🧪', true);
     addStack(loot.recipeItemKey, 'Alchemy Recipe', '📜');
     addStack(loot.combatManualKey, 'Combat Manual', '📕');
+    // Gullet catch marks its receipt before calling this grant; reentry cannot pay twice.
+    const comboManualKey = source === 'gulletFish' ? rollComboManual('gulletFish') : source === 'buried-treasure' ? loot.comboManualKey : null; // No generic source receives a maneuver lesson.
+    addStack(comboManualKey, 'Combo Manual', '📕');
     addStack(loot.battleTacticKey, 'Technique: Quick-throw', '📜');
     if(source==='gulletFish'&&loot.hookTacticKey===window.BattleTactics?.UNLOCK_ITEMS?.hook?.key)addStack(loot.hookTacticKey, 'Technique: Hook', '📜');
     if (loot.clothing) {

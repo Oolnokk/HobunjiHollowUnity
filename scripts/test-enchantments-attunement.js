@@ -1345,8 +1345,12 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const banditHypeSource=fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
   const stagedDuelHypeSource=fs.readFileSync('docs/js/combat/npc-duel-staging.js','utf8');
   const resourceHypeSource=fs.readFileSync('docs/js/combat/resource-system.js','utf8');
-  assert.equal((banditHypeSource.match(/c\._banditAction = beginBanditMeleeStage\(c, \{/g)||[]).length,3,
-    'real NPC combo, quick and heavy stages use the shared Hyped executor');
+  for(const ability of ['fireBanditComboStep','fireBanditQuickAttack','fireBanditFlurry','fireBanditChargedBreaker']){
+    const start=banditHypeSource.indexOf('  function '+ability+'(');
+    const next=banditHypeSource.indexOf('\n  function ',start+1);
+    assert(start>=0&&/beginBanditMeleeStage\(c,\s*\{/.test(banditHypeSource.slice(start,next)),
+      'real NPC '+ability+' uses the shared Hyped executor');
+  }
   assert(banditHypeSource.includes('npcDamagePayload?.(c, target, amount, knockbackPxS, opts)'),
     'real NPC damage-to-player and damage-to-NPC owner applies the scaled second payload');
   assert(banditHypeSource.includes('firstLunge.distancePx * ratio') && banditHypeSource.includes('beginBanditLunge(c, firstLunge.distancePx * ratio'),

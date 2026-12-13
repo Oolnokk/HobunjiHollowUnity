@@ -275,13 +275,18 @@
     return g.weaponEnchantments;
   }
 
+  const normalizedStates = new WeakMap(); // Save/import record identities; weak keys release retired characters.
+  const emptyState = Object.freeze({ base: Object.freeze([]), flourishes: Object.freeze({}) }); // Allocation-free absent equipment lookup.
+  const powerProfiles = new WeakMap(); // Compiled Immundanity keyed by the live normalized record.
+  function rememberState(state, key) { normalizedStates.set(state, key); return state; }
   function stateFor(key = weaponKey(), create = false) {
     const enemyState = window.BanditCaptainArmaments?.unlootedEnchantmentState?.(key); // Living enemy magic is not player gear and must never unlock a recipe or enchantment by spawning.
     if (enemyState) return enemyState;
     const all = store();
-    if (all[key]) all[key] = cleanWeaponState(all[key], key);
-    if (!all[key] && create) all[key] = { base: [], flourishes: {} };
-    return all[key] || { base: [], flourishes: {} };
+    const raw = Object.hasOwn(all, key) ? all[key] : null;
+    if (raw && typeof raw === 'object' && normalizedStates.get(raw) === key) return raw;
+    if (raw || create) return all[key] = rememberState(cleanWeaponState(raw, key), key);
+    return emptyState;
   }
 
   function serialize() {
@@ -295,7 +300,7 @@
     if (saved && typeof saved === 'object') {
       for (const [key, raw] of Object.entries(saved)) {
         const clean = cleanWeaponState(raw, key);
-        if (clean.base.length || Object.keys(clean.flourishes).length) all[key] = clean;
+        if (clean.base.length || Object.keys(clean.flourishes).length) all[key] = rememberState(clean, key);
       }
     }
     renderLoadoutUiIfPresent();
@@ -484,7 +489,16 @@
 
   function getWeaponImmundanity(input = weaponKey()) {
     const key = typeof input === 'string' ? input : input?.key || input?.id || weaponKey();
-    return immundanityForDefinitions(activeDefinitions(key));
+    return immundanityForState(stateFor(key));
+  }
+
+  function immundanityForState(state) {
+    const base = state.base, slots = state.flourishes;
+    const cached = powerProfiles.get(state);
+    if (cached && cached.a === base[0] && cached.b === base[1] && cached.tap1 === slots.tap1 && cached.tap2 === slots.tap2 && cached.hold1 === slots.hold1 && cached.hold2 === slots.hold2 && cached.headshot === slots.headshot) return cached.value;
+    const value = immundanityForDefinitions(definitionsForState(state));
+    powerProfiles.set(state, { a: base[0], b: base[1], tap1: slots.tap1, tap2: slots.tap2, hold1: slots.hold1, hold2: slots.hold2, headshot: slots.headshot, value });
+    return value;
   }
 
   function immundanityForDefinitions(definitions) {
@@ -522,10 +536,17 @@
     return event.fullCharge === true;
   }
 
+  // Fixed-per-contact enchantments share the maneuver's effect budget; damage-derived effects already scale with actual damage.
+  function comboEffectScale(event) {
+    const count = Number(event?.metadata?.comboImpactCount); // Only explicitly authored multi-impact combo contexts opt in.
+    const scale = Number(event?.metadata?.comboEffectScale);
+    return event?.attackCategory === 'combo' && count > 1 && Number.isFinite(scale) ? Math.max(0, Math.min(1, scale)) : 1;
+  }
+
   function flourishQualifies(event) {
     switch (event.attackCategory) {
       case 'ranged': return event.headshot === true && event.slotId === HEADSHOT_SLOT;
-      case 'combo': return event.comboFinisher === true;
+      case 'combo': return event.comboFinisher === true && event.metadata?.comboFlourishEligible !== false;
       case 'quickAttack': return event.quickBonusEffectProc === true;
       case 'offensiveHold':
         if (event.isFlurry) return true;
@@ -538,9 +559,9 @@
     return Number(baseValue) * (def.scalable?.[property] ? (power ?? getEnchantmentPowerMultiplier(key)) : 1);
   }
 
-  function applyEnhanced(entity, id, amount, reason) {
-    const added = window.ResourceSystem?.addEnhancedResource?.(entity, id, amount, { reason })
-      ?? window.ResourceSystem?.addAffliction?.(entity, id, amount)
+  function applyEnhanced(entity, id, amount, reason, roundingLedger = null) {
+    const added = window.ResourceSystem?.addEnhancedResource?.(entity, id, amount, { reason, roundingLedger })
+      ?? window.ResourceSystem?.addAffliction?.(entity, id, amount, roundingLedger ? { roundingLedger } : undefined)
       ?? 0;
     return added;
   }
@@ -659,17 +680,18 @@
       && !(window.RomanceFamily?.isProtectedFamilyChild?.(actor.rec?.id || actor.id) ?? window.RomanceFamily?.isBasketBaby?.(actor.rec?.id || actor.id));
   }
 
-  function applyAttributedAffliction(target, id, amount, attacker) {
+  function applyAttributedAffliction(target, id, amount, attacker, event = null) {
     const resource = window.ResourceSystem; // Shared actual buildup and presentation path, retaining compatibility with isolated previews.
-    if (resource?.addAttackAffliction) return resource.addAttackAffliction(target, id, amount, { attacker });
-    return resource?.addAffliction?.(target, id, amount) || 0;
+    const roundingLedger = event?.metadata?.comboEffectLedger;
+    if (resource?.addAttackAffliction) return resource.addAttackAffliction(target, id, amount, { attacker, roundingLedger });
+    return resource?.addAffliction?.(target, id, amount, roundingLedger ? { roundingLedger } : undefined) || 0;
   }
 
   function applyRealmHitAffliction(event, def, power) {
     if (!livingActor(event.target) || !(power > 0)) return false;
     const effect = def.hitAffliction; // Authored reserve amount, scaled by weapon Immundanity.
     if (!effect) return false;
-    const added = applyAttributedAffliction(event.target, effect.id, effect.amount * power, event.attacker);
+    const added = applyAttributedAffliction(event.target, effect.id, effect.amount * power, event.attacker, event);
     if (!(added > 0)) return false;
     logEvent(`${def.displayName}: +${added} ${window.ResourceSystem.AFFLICTIONS[effect.id].name} on ${targetName(event.target)}`);
     return true;
@@ -679,9 +701,10 @@
     if (!livingActor(event.attacker) || !(power > 0)) return false;
     const effect = def.grantAffliction; // Authored enhanced reserve; Flurry's numerical scale is already included in power.
     if (!effect) return false;
+    const roundingLedger = def.type === 'Base' ? event.metadata?.comboEffectLedger : null; // Only fractional Base grants carry this receipt; Flourishes remain full strength.
     const added = effect.id === 'weightlessStamina'
-      ? (window.ResourceSystem?.addAffliction?.(event.attacker, effect.id, effect.amount * power) || 0) // Bottom-anchored reserve is ordinary Stamina, not an upfront enhanced payment pool.
-      : applyEnhanced(event.attacker, effect.id, effect.amount * power, def.displayName);
+      ? (window.ResourceSystem?.addAffliction?.(event.attacker, effect.id, effect.amount * power, roundingLedger ? { roundingLedger } : undefined) || 0) // Bottom-anchored reserve is ordinary Stamina, not an upfront enhanced payment pool.
+      : applyEnhanced(event.attacker, effect.id, effect.amount * power, def.displayName, roundingLedger);
     if (!(added > 0)) return false;
     logEvent(`${def.displayName}: +${added} ${window.ResourceSystem.AFFLICTIONS[effect.id].name}`);
     return true;
@@ -691,8 +714,9 @@
     stormRenewal: applyRealmFlourish, bedrock: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
     feyHypedPulse: applyFeyFlourish, feyDreadPulse: applyFeyFlourish };
 
-  function applyFlourish(event) {
-    const id = flourishForSlot(event.slotId, event.weaponKey);
+  function applyFlourish(event, state = stateFor(event.weaponKey), basePower = null) {
+    if (event.metadata?.feyHypedReplay) return false; // A paid echo is a scaled Base hit, never a second full Flourish.
+    const id = state.flourishes?.[event.slotId];
     const def = DEFINITIONS[id];
     if (!allowsFlourishSlot(id, event.slotId) || !flourishQualifies(event)) return false;
     if (id === 'fury' && !['combo', 'quickAttack', 'ranged'].includes(event.attackCategory)) return false;
@@ -711,7 +735,7 @@
 
     const handler = FLOURISH_HANDLERS[id];
     if (!handler) return false;
-    const power = getEnchantmentPowerMultiplier(event.weaponKey)*levelMultiplier(event.weaponKey,id,event.slotId)*(event.headshot === true ? 2 : 1);
+    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*levelMultiplier(event.weaponKey,id,event.slotId)*(event.headshot === true ? 2 : 1);
     if (handler(event, def, power * (event.flourishNumericMultiplier || 1)) === false) return false; // No false proc log when a new Flourish cannot apply its effect.
     if (event.attackCategory === 'ranged') logEvent('Headshot Flourish triggered');
     else if (event.attackCategory === 'combo') logEvent('Combo Flourish triggered');
@@ -731,7 +755,7 @@
     context.modifiers.lunge *= 1 + (TUNING.LIVING_GUST_LUNGE_MULTIPLIER - 1) * power;
     context.modifiers.cone *= TUNING.LIVING_GUST_CONE_MULTIPLIER; // Widened value is used only by applyPeripheralGust(), never ordinary hit validity.
 
-    if (player) context.metadata.livingGustSelfFootingCost = scaled(def, context.weaponKey, TUNING.LIVING_GUST_SELF_FOOTING_COST, 'selfFootingCost'); // Snapshot cost at commitment, but spend only when the strike is actually released.
+    if (player) context.metadata.livingGustSelfFootingCost = scaled(def, context.weaponKey, TUNING.LIVING_GUST_SELF_FOOTING_COST, 'selfFootingCost') * comboEffectScale(context); // Snapshot cost at commitment, but spend only when the strike is actually released.
   }
 
   function beginLivingGustImpact(context) {
@@ -742,7 +766,7 @@
     const player = context.attacker; // The attack owner, never a target or the currently selected weapon.
     if (!player || player.prone || !(player.health > 0) || player._downed) return false;
     const before = Number(player.footing); // Only a genuine positive-to-zero crossing earns the bonus.
-    const lost = window.ResourceSystem?.spendFooting?.(player, cost, 'Living Gust self-Footing') || 0;
+    const lost = window.ResourceSystem?.spendFooting?.(player, cost, 'Living Gust self-Footing', metadata.comboEffectLedger ? { roundingLedger: metadata.comboEffectLedger } : undefined) || 0;
     metadata.livingGustSelfFootingLost = lost;
     const causedProne = before > 0 && lost > 0 && Number(player.footing) <= 0;
     context.causedAttackerProne = causedProne;
@@ -792,23 +816,25 @@
     if (!target || target.health <= 0 && !(event.actualDamage > 0)) return;
     const coffin=event.attacker?.ruinWallCoffin===true; // Read actor-local magic, not player gear sharing a crafted item key.
     const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
-    const baseIds=state?.base||[];
+    const baseIds=state?.base||emptyState.base;
+    if (!baseIds.length && (coffin || !state?.flourishes?.[event.slotId])) return; // Unenchanted impacts avoid all downstream power and grant work.
     const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
-    const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
+    const impactPower = comboEffectScale(event) * (event.metadata?.feyHypedReplay ? Math.max(0, Number(event.metadata.feyHypedRatio) || 0) : 1); // Split fixed buildup, reserve grants and sensory probabilities, not damage-derived recovery.
+    const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower*impactPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
     const ranks=coffin?null:state?.levels; // Reuse normalized state rather than rereading gear or allocating a per-hit closure.
     const alignment=coffin?DEFINITIONS[baseIds[0]]?.alignment:null; // Exactly one Base: one point of Immundanity for a planar enchantment.
-    const power=coffin?1+(['Hronal','Tothal','Kanthic','Ohthic'].includes(alignment)?ENCHANTMENT_POWER_PER_IMMUNDANITY:0):getEnchantmentPowerMultiplier(key); // At most two equipped Base IDs; avoids scanning the expanded catalog on every hit.
+    const power=coffin?1+(['Hronal','Tothal','Kanthic','Ohthic'].includes(alignment)?ENCHANTMENT_POWER_PER_IMMUNDANITY:0):1+immundanityForState(state)*ENCHANTMENT_POWER_PER_IMMUNDANITY; // At most two equipped Base IDs; avoids scanning the expanded catalog on every hit.
     for (const id of baseIds) {
       const def = DEFINITIONS[id];
       if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id],id)*gustBuildup);
-      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)*headshotPower); // Weightless is a self-grant on every Base hit.
+      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)*headshotPower*impactPower); // Weightless is a self-grant on every Base hit.
     }
 
     if (baseIds.includes('burning')) {
-      applyAttributedAffliction(target, 'burningHealth', scaled(DEFINITIONS.burning, key, TUNING.BURNING_APPLICATION, 'amount', power*rankMultiplier(ranks?.burning,'burning')*gustBuildup), event.attacker);
+      applyAttributedAffliction(target, 'burningHealth', scaled(DEFINITIONS.burning, key, TUNING.BURNING_APPLICATION, 'amount', power*rankMultiplier(ranks?.burning,'burning')*gustBuildup), event.attacker, event);
     }
     if (baseIds.includes('frostbitten')) {
-      applyAttributedAffliction(target, 'frostbittenStamina', scaled(DEFINITIONS.frostbitten, key, TUNING.FROSTBITTEN_APPLICATION, 'amount', power*rankMultiplier(ranks?.frostbitten,'frostbitten')*gustBuildup), event.attacker);
+      applyAttributedAffliction(target, 'frostbittenStamina', scaled(DEFINITIONS.frostbitten, key, TUNING.FROSTBITTEN_APPLICATION, 'amount', power*rankMultiplier(ranks?.frostbitten,'frostbitten')*gustBuildup), event.attacker, event);
     }
     if (baseIds.includes('mirrored') && event.actualDamage > 0) {
       const amount = scaled(DEFINITIONS.mirrored, key, event.actualDamage * TUNING.MIRRORED_HEALTH_RATIO, 'amount', power*rankMultiplier(ranks?.mirrored,'mirrored'));
@@ -818,14 +844,21 @@
     if (baseIds.includes('livingFlame')) {
       const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
       const selfKindling = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION, 'kindlingAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
-      applyAttributedAffliction(target, 'burningHealth', targetBurn, event.attacker);
-      window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling);
+      applyAttributedAffliction(target, 'burningHealth', targetBurn, event.attacker, event);
+      window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling, event.metadata?.comboEffectLedger || event.metadata?.feyHypedReplay ? {
+        roundingLedger: event.metadata?.comboEffectLedger, kindlingChanceScale: impactPower, ignitionReceipt: event.metadata?.comboIgnitionReceipt,
+      } : undefined);
     }
 
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
-      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? headshotPower : gustBuildup) });
+      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? headshotPower*impactPower : gustBuildup), roundingLedger: event.metadata?.comboEffectLedger });
     }
-    if(!event.attacker?.ruinWallCoffin)applyFlourish(event);
+    if(!event.attacker?.ruinWallCoffin)applyFlourish(event,state,power);
+  }
+
+  function applyHypedEchoHit(context, target, actualDamage, ratio) {
+    if (!(ratio > 0) || !target) return;
+    onHit({ ...context, target, actualDamage, metadata: { ...context.metadata, feyHypedReplay: true, feyHypedRatio: ratio } });
   }
 
   // Reuse enchantment handlers without firing unrelated melee mastery listeners.
@@ -911,16 +944,18 @@
   function applyPeripheralGust(context, ordinaryHitTargets = new Set()) {
     if (!hasBase('livingGust', context.weaponKey)) return 0;
     const deps = window.Combat?.deps;
-    if (!deps || !(context.rangePx > 0) || !(context.halfConeRad > 0)) return 0;
-    const widened = context.halfConeRad * TUNING.LIVING_GUST_CONE_MULTIPLIER;
+    if (!deps || !(context.rangePx > 0) || !(context.halfConeRad > 0) || context.halfConeRad >= Math.PI) return 0; // A full circle has no peripheral sector to scan.
+    const widened = Math.min(Math.PI, context.halfConeRad * TUNING.LIVING_GUST_CONE_MULTIPLIER);
     const strength = Math.max(0, context.knockbackPxS)
       * (1 + (TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER - 1) * getEnchantmentPowerMultiplier(context.weaponKey)*levelMultiplier(context.weaponKey,'livingGust'))
       * (context.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1) // The same self-topple boosts peripheral knockback, never peripheral Health damage.
       * TUNING.LIVING_GUST_PERIPHERAL_KNOCKBACK_MULTIPLIER
       * (window.WeaponShapeStats?.forKey?.(context.weaponKey, deps.getWeaponDefinition?.(context.weaponKey))?.power || 1); // Peripheral knockback bypasses ordinary hit modifiers, so apply shape Power explicitly once.
     let affected = 0;
+    const area = deps.getCurrentArea?.(); // Resolve the area once for the entire peripheral strike.
+    const strikeNow = performance.now(); // Same protection window as ordinary melee.
     for (const target of deps.hostileObjects || []) {
-      if (!target || target.health <= 0 || ordinaryHitTargets.has(target) || target.areaId !== deps.getCurrentArea?.()) continue;
+      if (!target || target.health <= 0 || target._denHidden || target._downed || target._inCutscene || Number(target.invulnUntil) > strikeNow || ordinaryHitTargets.has(target) || target.areaId !== area) continue;
       const inWide = deps.inCone?.(context.attacker.x, context.attacker.y, context.metadata?.attackAngle ?? context.attacker.angle, target.x, target.y, context.rangePx, widened);
       const inNormal = deps.inCone?.(context.attacker.x, context.attacker.y, context.metadata?.attackAngle ?? context.attacker.angle, target.x, target.y, context.rangePx, context.halfConeRad);
       if (!inWide || inNormal) continue;
@@ -1233,6 +1268,7 @@
     beginLivingGustImpact,
     finishLivingGustImpact,
     applyPeripheralGust,
+    applyHypedEchoHit,
     applyRangedSpiritHeal,
     rangedKey, isRangedKey, itemKeyFor, slotsFor, prepareRangedAttack, applyRangedImpact,
     getCurrentSiccedTarget,

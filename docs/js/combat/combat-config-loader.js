@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261213comboCycle1').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json?v=20261213comboPursuit1').then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -95,12 +95,12 @@
     ['js/mastery-policy.js?v=20261124babyFollowRebase1', () => !!window.HobunjiMasteryPolicy],
     ['js/inventory-action-metadata-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiInventoryActionMetadataBridge],
     ['js/inventory-held-override.js?v=20261127lessonGlow1', () => !!window.InventoryHeldOverride],
-    ['js/clothing-weaving-system.js?v=20261213materialAudit4', () => Number(window.ClothingWeavingSystem?.version) >= 1],
+    ['js/clothing-weaving-system.js?v=20261213classCombo1', () => Number(window.ClothingWeavingSystem?.version) >= 1],
     ['js/fur-hood-leatherworking.js?v=20261213materialAudit3', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
     ['js/inventory-character-effects.js?v=20261212h1466f66', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
-    ['js/combat/technique-scrolls.js?v=20261213tacticRebase1', () => !!window.TechniqueScrolls],
+    ['js/combat/technique-scrolls.js?v=20261213comboTactics1', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261213rootledootVoice2', () => Number(window.CombatVocalizations?.version) >= 9],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20261202inputAudit5', () => !!window.HobunjiHeldSeedDesktopCapture],
@@ -128,7 +128,7 @@
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
     ['js/combat/enemy-weapon-stances.js?v=20261213h1bec7cc', () => !!window.EnemyWeaponStances],
     ['js/npc-held-equipment-v4.js?v=20261212hb0bf5f8', () => Number(window.NpcHeldEquipment?.version) >= 4],
-    ['js/combat/ranged-weapon-archetypes.js?v=20261213blowgunReciprocal1', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
+    ['js/combat/ranged-weapon-archetypes.js?v=20261213comboTactics1', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
     ['js/combat/ranged-camera-focus.js?v=20261213sphereAudit3', () => Number(window.HobunjiRangedCameraFocus?.version) >= 15],
     ['js/combat/combat-camera-alignment-bridge.js?v=20261210smoothstrideMerge1', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 9],
@@ -140,7 +140,7 @@
     ['js/combat/combat-grehlr-stink.js?v=20261207quickFinish8', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261210afflictionMasteries3', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
-    ['js/combat/combat-death-mark.js?v=20261213comboCycleAudit2', () => !!window.HobunjiDeathMark],
+    ['js/combat/combat-death-mark.js?v=20261213comboEnchant3', () => !!window.HobunjiDeathMark],
     ['js/combat/combat-drenkirra-pellet.js?v=20261207quickFinish8', () => !!window.HobunjiDrenkirraPellet],
     ['js/combat/combat-grehlr-drenkirra-followup.js?v=20260826drenkirra1', () => !!window.HobunjiGrehlrDrenkirraFollowup],
     // Den locale runtime is an ordinary sibling module, not a script injected

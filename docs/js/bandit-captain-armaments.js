@@ -261,6 +261,7 @@
       comboFinisher: metadata.comboFinisher === true,
       quickBonusEffectProc: metadata.quickBonusEffectProc === true,
       fullCharge: slotId === 'hold1',
+      metadata: metadata.enchantmentMetadata || {},
     }); // Reuses real enchantment listeners on successful enemy hits; never grants player unlocks.
   }
 

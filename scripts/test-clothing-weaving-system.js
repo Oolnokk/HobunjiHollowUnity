@@ -674,6 +674,14 @@ const banditRoster = {
 }; // Models a real rolled enemy outfit, including the deliberately weightless non-cloth bandolier.
 const banditItems = api.outfitItemsFromRoster(banditRoster); // Shared roster conversion used by enemy spawn-time profiling.
 assert.equal(api.totalOutfitWeight(banditItems), 6, 'enemy outfit totals use the same 4-unit overwear and 2-unit hood baselines as player gear');
+const lightClassItems=api.outfitItemsFromRoster({...banditRoster,classWoolMaterial:'light'});
+const heavyClassItems=api.outfitItemsFromRoster({...banditRoster,classWoolMaterial:'heavy'});
+assert(Math.abs(api.totalOutfitWeight(lightClassItems)-3.6)<1e-9,'assassin gear uses actual Light Wool mass');
+assert.equal(api.totalOutfitWeight(heavyClassItems),9,'heavy class gear uses actual Heavy Wool mass');
+assert.equal(heavyClassItems.find(item=>item.cosmeticId==='tankan_bodywrap').weaveMaterial,'heavy');
+assert.equal(heavyClassItems.find(item=>item.cosmeticId==='bandolier1').weaveMaterial,undefined,'leather bandolier is not turned into wool');
+assert(api.armorStats(9).damageTakenMul<api.armorStats(3.6).damageTakenMul,'Heavy Wool offers real defense');
+assert(api.armorStats(9).dodgeEfficacy<api.armorStats(3.6).dodgeEfficacy,'Heavy Wool imposes its real dodge drawback');
 const bandit = { isBandit: true, _usesOutfitWeight: true, outfitWeightUnits: 6, rosterRecord: banditRoster }; // Clothed combat NPC routed through shared armor hooks.
 windowStub.ResourceSystem.applyDamage(bandit, 100, {});
 assert(Math.abs(damageSeen - 85) < 1e-9, '6-unit enemy outfit reduces direct damage by the shared 15% defense');

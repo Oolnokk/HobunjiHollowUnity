@@ -23,13 +23,13 @@
     "RANGE_SCALE": 0.6, "LUNGE_SCALE": 1.5, "COMBO_RESET_S": 1.8, "NPC_COST_MUL": 0.5,
     "sfxPitchByStep": [1.0, 1.5, 2.0],
     "swingCombo": [
-      { "name": "Forehand Swing", "damageMul": 0.6,  "halfConeDeg": 26, "rangeMul": 1.0,  "knockbackMul": 0.45, "staminaCost": 8, "windupS": 0.276,  "strikeS": 0.056,  "anim": "sweep", "dirSign": 1,  "holdS": 0.344, "dmgTag": "blunt", "lungeMul": 2.0 },
-      { "name": "Backhand Swing", "damageMul": 0.75, "halfConeDeg": 30, "rangeMul": 1.05, "knockbackMul": 0.55, "staminaCost": 9.5, "windupS": 0.276,  "strikeS": 0.056,  "anim": "sweep", "dirSign": -1, "holdS": 0.344, "dmgTag": "blunt", "lungeMul": 1.0 },
+      { "name": "Forehand Swing", "damageMul": 0.6,  "halfConeDeg": 26, "rangeMul": 1.0,  "knockbackMul": 0.10, "staminaCost": 8, "windupS": 0.276,  "strikeS": 0.056,  "anim": "sweep", "dirSign": 1,  "holdS": 0.344, "dmgTag": "blunt", "lungeMul": 2.0 },
+      { "name": "Backhand Swing", "damageMul": 0.75, "halfConeDeg": 30, "rangeMul": 1.05, "knockbackMul": 0.15, "staminaCost": 9.5, "windupS": 0.276,  "strikeS": 0.056,  "anim": "sweep", "dirSign": -1, "holdS": 0.344, "dmgTag": "blunt", "lungeMul": 1.0 },
       { "name": "Cleave",         "damageMul": 0.81, "halfConeDeg": 42, "rangeMul": 1.15, "knockbackMul": 2.4,  "staminaCost": 14, "windupS": 0.414, "strikeS": 0.084, "returnS": 0.24, "anim": "sweep", "dirSign": 1,  "power": 1.3, "holdS": 0.331, "dmgTag": "blunt", "heavy": true, "lungeMul": 1.0 }
     ],
     "pokeCombo": [
-      { "name": "Short Thrust", "damageMul": 0.57, "halfConeDeg": 9,  "rangeMul": 1.15, "knockbackMul": 0.4, "staminaCost": 6.5, "windupS": 0.144, "strikeS": 0.072, "anim": "thrust", "dirSign": 1,  "holdS": 0.376, "dmgTag": "sharp", "lungeMul": 2.0 },
-      { "name": "Step Thrust",  "damageMul": 0.69, "halfConeDeg": 12, "rangeMul": 1.35, "knockbackMul": 0.5, "staminaCost": 8, "windupS": 0.192, "strikeS": 0.08, "anim": "thrust", "dirSign": 1,  "holdS": 0.368, "dmgTag": "sharp", "lungeMul": 1.0 },
+      { "name": "Short Thrust", "damageMul": 0.57, "halfConeDeg": 9,  "rangeMul": 1.15, "knockbackMul": 0.08, "staminaCost": 6.5, "windupS": 0.144, "strikeS": 0.072, "anim": "thrust", "dirSign": 1,  "holdS": 0.376, "dmgTag": "sharp", "lungeMul": 2.0 },
+      { "name": "Step Thrust",  "damageMul": 0.69, "halfConeDeg": 12, "rangeMul": 1.35, "knockbackMul": 0.12, "staminaCost": 8, "windupS": 0.192, "strikeS": 0.08, "anim": "thrust", "dirSign": 1,  "holdS": 0.368, "dmgTag": "sharp", "lungeMul": 1.0 },
       { "name": "Long Lunge",   "damageMul": 0.75, "halfConeDeg": 13, "rangeMul": 1.65, "knockbackMul": 2.85, "staminaCost": 12.5, "windupS": 0.324, "strikeS": 0.096, "returnS": 0.28, "anim": "thrust", "dirSign": 1,  "power": 1.35, "holdS": 0.346, "dmgTag": "sharp", "heavy": true, "lungeMul": 1.0 }
     ]
   },

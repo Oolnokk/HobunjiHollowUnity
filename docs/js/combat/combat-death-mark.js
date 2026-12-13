@@ -257,11 +257,13 @@
 
   const originalApplyDamage = RS.applyDamage.bind(RS); // Captures whatever applyDamage chain already exists (e.g. combat-corroded-health.js's wrap) so this layers on top of it rather than replacing it.
   RS.applyDamage = function applyDamageWithDeathMark(entity, amount, opts = {}) {
-    if (opts?.heavy && entity && amount > 0 && !opts.deathMarkSetupReplay) {
+    if (!opts?.heavy && !opts?.appliesDeathMark) return originalApplyDamage(entity, amount, opts); // Ordinary hits never need Death Mark protection checks.
+    const protectedTarget = entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id));
+    if (!protectedTarget && opts?.heavy && entity && amount > 0 && !opts.deathMarkSetupReplay) {
       amount = amount * resolveHeavyMultiplier(entity, !!opts.appliesDeathMark);
     }
     const result = originalApplyDamage(entity, amount, opts);
-    if (opts?.appliesDeathMark && entity) applyMark(entity);
+    if (!protectedTarget && amount > 0 && result !== false && opts?.appliesDeathMark && !opts.feyHypedReplay && entity?.health > 0) applyMark(entity);
     return result;
   };
 

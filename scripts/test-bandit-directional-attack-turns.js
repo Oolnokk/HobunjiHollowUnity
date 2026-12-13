@@ -266,6 +266,7 @@ const aiGlobals={
   npcDuelStagingUpdate:()=>null,updateBanditGuardWindow(){},
   banditPersonalSpaceAdjust:(c,point,out)=>{out.x=point.x;out.y=point.y;return out;},
   banditEngagementReachPx:()=>simulationSafeReachPx,claimBanditQueueRing:()=>({angle:0,ringIndex:0}),
+  compileBanditReach:def=>({openingCost:def.attackStaminaCost*.5}), // Isolate the decision state machine from compiled geometry.
   banditRingPoint:(t,a,r,out)=>{out.x=t.x+Math.cos(a)*r;out.y=t.y+Math.sin(a)*r;return out;},
   banditBehindTarget:()=>false,banditBackstabFlankPoint:()=>({x:0,y:0}),
   banditQuickAttackConditions:()=>({behind:false,exhausted:false,lowHealth:false}),

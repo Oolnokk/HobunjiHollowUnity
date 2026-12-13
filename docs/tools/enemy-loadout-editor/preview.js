@@ -47,7 +47,7 @@ const files = [
   'js/emissive-light-orbs.js?v=20261128kanthicAudit5',
   'js/sprite-recolor.js?v=20261213hookSweep1', // Garment tint (pants/clothing dye) needs SpriteRecolor.recolorImageData.
   'js/procedural-mask-patterns.js?v=20261029maskpat1', // Per-wearer procedural glyph patterns for masks.
-  'js/clothing-weaving-system.js?v=20261213materialAudit4', // Garment dye/weave renderer: without it every garment falls back to its plain undyed art (pants never showed their dye).
+  'js/clothing-weaving-system.js?v=20261213classCombo1', // Garment dye/weave renderer: without it every garment falls back to its plain undyed art (pants never showed their dye).
   'js/npc-wardrobe.js?v=20261213materialAudit4', // Applies the live NPC forced-overpass garment policy before the portrait is baked; required for named lich glyphs.
   'config/pants-rigs.js?v=20261212kenkariAuthored2',
   'js/pants-rig-core.js?v=20261127localPoseAudit2',
@@ -62,28 +62,32 @@ const files = [
   'js/combat/shared-attack-pose.js?v=20261213h217769d',
   'js/combat/attack-pose-templates.js?v=20261210quickAimAudit1',
   'js/combat/melee-pose-spacing.js?v=20261028a',
-  'js/combat/resource-system.js?v=20261213rangedMasteryAudit1',
-  'js/perk-system.js?v=20261209additivePerkTrinkets1', // Preview builds must use the same combat class allocation as the game.
+  'js/combat/resource-system.js?v=20261213comboTactics1',
+  'js/perk-system.js?v=20261213classFlurry1', // Preview builds must use the same combat class allocation as the game.
   'js/trinket-system.js?v=20261211trinketMathAudit2', // Enemy Workshop spawns use the same equipment definitions and additive stat provider as gameplay.
   'js/combat/weapon-shape-stats.js?v=20261202hd045e53',
-  'js/combat/combat-combo.js?v=20261213comboCycle1',
-  'js/combat/combat-quickattacks.js?v=20261213comboCycle1',
-  'js/combat/combat-charged-breaker.js?v=20261211attackTiming1',
+  'js/combat/combo-maneuvers.js?v=20261213classCombo1',
+  'js/combat/combat-combo.js?v=20261213comboPursuitAudit2',
+  'js/combat/combat-progression.js?v=20261213classCombo1',
+  'js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1',
+  'js/combat/combat-quickattacks.js?v=20261213comboDeepRepair2',
+  'js/combat/combat-charged-breaker.js?v=20261213comboDeepRepair2',
+  'js/combat/combat-flurry.js?v=20261213comboDeepRepair2',
   'js/combat/combat-counter-shield.js?v=20261211attackTimingAudit3',
   'js/combat/ranged-weapons.js?v=20261213tacticsRangedMerge1',
   'js/alchemy-system.js?v=20261213tacticsRangedCI2',
-  'js/combat/enemy-loadout-rules.js?v=20261213materialColors2',
+  'js/combat/enemy-loadout-rules.js?v=20261213classFlurry1',
   'js/creature-presentation-disposal.js?v=20261203step2Disposal1',
-  'js/combat/combat-bandit.js?v=20261213tacticsSphereMerge1',
+  'js/combat/combat-bandit.js?v=20261213comboTactics1',
   'js/weapon-tool-stances.js?v=20261213he8e7292',
   'js/combat/enemy-weapon-stances.js?v=20261213h1bec7cc',
-  'js/combat/combat-minion.js?v=20261205h6894f77',
+  'js/combat/combat-minion.js?v=20261213comboEnchant1',
   'js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6',
   'js/combat/combat-animal-attacks.js?v=20261213trapLunge3', // Real animal special registry underlies the shared attachment system.
   'js/combat/combat-attach.js?v=20261207quickFinish8', // One owner for attach/detach, dodge interruption and victim targeting.
   'js/combat/combat-maskbound-headtaker.js?v=20261202rigCombatGrowth1', // Actual Headtaker animation and head throw, not a fabricated preview-only pose.
   'js/combat/combat-lich.js?v=20261210afflictionMasteries3',
-  'js/combat/combat-enchantments.js?v=20261211headshotAudit2', // Enchantment definitions and the particle vocabulary, for the Shadowknights' enchanted weapons.
+  'js/combat/combat-enchantments.js?v=20261213comboEnchant2', // Enchantment definitions and the particle vocabulary, for the Shadowknights' enchanted weapons.
   'js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3',
   'js/combat/ghoul-special-variants.js?v=20261127ruinViewer1',
   'js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1',
@@ -94,11 +98,11 @@ const files = [
   'js/drunk-prone-composition-bridge.js?v=20261202rigHostile1',
   'config/weapon-trust-visits.js?v=20261109hpahugift1',
   'js/weapon-trust-bandit-loadouts.js?v=20261127rootledootRigFey13',
-  'js/bandit-captain-armaments.js?v=20261207custodyRecovery2',
+  'js/bandit-captain-armaments.js?v=20261213comboEnchant2',
   'js/wilderness-placement-rules.js?v=20261203consolidationPlacement2',
   'js/wilderness-encounter-runtime.js?v=20261201placement3',
   'js/rootledoot-encounter.js?v=20261207rootNames1',
-  'js/combat/ranged-weapon-archetypes.js?v=20261213blowgunReciprocal1',
+  'js/combat/ranged-weapon-archetypes.js?v=20261213comboTactics1',
   'tools/enemy-loadout-editor/source-data.js?v=20261207rootNames1',
 ];
 // Fetch scripts concurrently without changing their dependency-sensitive execution order.
@@ -422,6 +426,7 @@ export class EnemyPreview {
       d.attackValues.chargedBreaker,
     );
     window.Combat.applyCounterShieldConfig?.(d.attackValues.counterShield);
+    window.Combat.applyFlurryConfig?.(d.attackValues.flurry);
     window.RangedWeapons.applyConfig?.(d.attackValues.rangedWeapons);
     window.HobunjiRangedWeaponArchetypes?.patchGeneratedDefinitions();
     window.BanditCombat.applyBanditConfig(d.attackValues.bandit);
@@ -804,18 +809,13 @@ export class EnemyPreview {
     if (!actor) return [];
     if (actor.maskboundTroop === 'headtaker') return [{ id: 'skyfallHeadGrip', label: 'Skyfall Head Grip · leap / two tugs / final pull / throw' }];
     const list = Object.entries(actor.def.banditAbilityLoadout || {})
-      .filter(([, v]) => v)
+      .filter(([slot,v])=>slot!=='comboManeuvers'&&typeof v==='string'&&v)
       .flatMap(([slot, id]) => {
         const steps = window.Combat.comboData?.[id];
         return steps?.length
           ? steps.map((step, i) => ({
               id: id + ':' + i,
-              label:
-                slot +
-                ' · ' +
-                id +
-                ' · ' +
-                (step.name || 'step ' + (i + 1)),
+              label: slot+' · '+(window.ComboManeuvers?.get(actor.def.banditAbilityLoadout.comboManeuvers?.[i])?.label||step.name||'step '+(i+1)),
             }))
           : [{ id, label: slot + ' · ' + id }];
       });
@@ -1004,9 +1004,12 @@ export class EnemyPreview {
       steps = [castStep];
       anim = 'thrust';
     }
+    let customPreviewPose=null;
     if (steps?.length) {
-      const step = steps[stepIndex % steps.length];
-      pose =
+      const standard=steps[stepIndex%steps.length],maneuver=window.ComboManeuvers?.get(c.def.banditAbilityLoadout?.comboManeuvers?.[stepIndex]);
+      const step=maneuver&&!maneuver.isDefault&&id===c.def.banditAbilityLoadout?.tap1?window.ComboManeuvers.impactStep(standard,maneuver,0):standard;
+      if(step!==standard)customPreviewPose=window.ComboManeuvers.poseFor(maneuver.id,step.anim);
+      pose = customPreviewPose ||
         window.Combat.comboStepPose?.(
           id === 'primary' || id === 'summon' || id === 'blizzard' || id === 'plasmCharge' ? 'pokeCombo' : id === 'melee' ? 'swingCombo' : id,
           step,
@@ -1037,6 +1040,9 @@ export class EnemyPreview {
       windup = cb.holdSecondsForPoseCharge?.(0.85) || 1;
       strike = cb.STRIKE_S / shapeSpeed;
       windup /= shapeSpeed;
+    }
+    if(id==='acceleratingFlurry'){
+      const f=window.Combat.flurryData;pose=window.Combat.poses.SWEEP_POSE;anim='sweep';windup=f.WINDUP_S/shapeSpeed;strike=f.STRIKE_S/shapeSpeed;
     }
     if (id === 'counterShield') {
       pose = window.HeldActionAnimations.counterShield.poses;

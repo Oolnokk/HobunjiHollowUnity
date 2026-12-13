@@ -471,9 +471,18 @@
     return equippedOutfitItems().reduce((sum, item) => sum + itemWeightUnits(item), 0);
   }
 
+  function rosterWoolProperties(roster,item) {
+    const material=MATERIALS[roster?.classWoolMaterial]; // Same material multipliers as real player-crafted wool.
+    if (!material || !isCraftableCloth(item)) return {};
+    return {weaveMaterial:material.id,weightUnits:Math.round(standardWeightFor(item)*material.weightMul*100)/100};
+  }
+
   function outfitItemsFromRoster(roster) {
     const slots = roster?.cosmeticSlots || {}; // Maps each NPC cosmetic id back to the same clothing slot used by player gear.
-    return (roster?.equippedCosmetics || []).map(cosmeticId => ({ cosmeticId, slot: slots[cosmeticId] || '' }));
+    return (roster?.equippedCosmetics || []).map(cosmeticId => {
+      const item={cosmeticId,slot:slots[cosmeticId]||''};
+      return {...item,...rosterWoolProperties(roster,item)};
+    });
   }
 
   function totalOutfitWeight(items) {
@@ -3772,6 +3781,7 @@
     itemWeightUnits,
     totalEquippedWeight,
     outfitItemsFromRoster,
+    rosterWoolProperties,
     totalOutfitWeight,
     armorStats,
     armorStatsForEntity,
