@@ -294,9 +294,10 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
  assert.equal(handle.depthBiasBase,.3,'original attach-time depth bias remains the baseline after GLB replacement');
  assert.equal(handle.getFootDepthBiasDebug().anatomyRevision,1,'mobile diagnostics still report the current GLB anatomy revision');
  assert.equal(pushes.at(-1),0,'GLB replacement alone cannot change the foot-depth offset');
- handle.setDepthBiasLimit('close-contact',null);assert.equal(handle.maskUniforms.uPantsDepthBias.value,.1);
+ handle.setDepthBiasLimit('close-contact',null);assert.equal(handle.maskUniforms.uPantsDepthBias.value,.1);assert.equal(handle.cuffDepthLimit,.1);
  handle.setDepthBiasLimit('other',null);assert.equal(handle.maskUniforms.uPantsDepthBias.value,.3,'last release restores the original attach-time pull');
- assert.equal(pushes.at(-1),.3,'original paired-animation scope behavior remains intact');
+ assert.equal(pushes.at(-1),0,'releasing a garment cuff scope never displaces the feet');
+ assert.equal(handle.cuffDepthLimit,Infinity,'last scope release restores unrestricted cuff clearance');
  assert(!source.slice(start,end).includes('footFrontLift'),'GLB bounds rescans are removed from the scoped-depth owner');
 }
 {

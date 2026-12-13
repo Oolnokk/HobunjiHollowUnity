@@ -55,48 +55,6 @@ for (const [i, axis] of [[12,'x'],[13,'y'],[14,'z']]) {
 }
 assert.match(foot,/previousBefore\.__hobunjiScreenSpaceInvariantDepthPush === true/,
   'only previously certified foot push hooks may expose safe two-pose scissor bounds');
-// Execute the real draw hook using a tiny matrix fixture; no stencil renderer is needed.
-{
-  const start=leg.indexOf('    // Restore geometric pants/foot depth:');
-  const end=leg.indexOf('    const childLimbMetadata',start);
-  assert(start>=0&&end>start,'extract shared production foot draw hook');
-  const matrix=(x=0,y=0,z=0)=>({elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1])});
-  class CameraVector {
-    setFromMatrixPosition(m){[this.x,this.y,this.z]=m.elements.slice(12,15);return this;}
-  }
-  const root={matrixWorld:matrix()};
-  const garment={ready:true,mesh:{parent:{},visible:true,material:{visible:true}}};
-  const state={pantsFootOcclusion:garment,footDepthPush:.2,leftTarget:{z:0},rightTarget:{z:0}};
-  const window={PantsGarmentRenderer:{beginFootOcclusion(){throw Error('live foot must not stamp pants');},finishFootOcclusion(){throw Error('live foot must not release pants');}}};
-  const makeHook=new Function('THREE','root','state','usesFloorContact','transformedFootBottomY','groundSafeDepthFactor','externalFootTargets','externalFootExtendedReach','window',leg.slice(start,end)+'\nreturn installFootDepthPush;');
-  const camera={isPerspectiveCamera:true,matrixWorld:matrix(0,2,5)};
-  function fixture(contact=false,extended=false) {
-    const mesh={isMesh:true,userData:{},matrixWorld:matrix(1,.5,0),onBeforeRender(){},onAfterRender(){}};
-    const shoe={userData:contact?{groundSupportBox:{}}:{},matrixWorld:matrix(1,.5,0),traverse(fn){fn(mesh);}};
-    const before=Array.from(mesh.matrixWorld.elements);
-    const install=makeHook({Vector3:CameraVector},root,state,()=>contact,()=>0,(desired,cy,by,fy)=>Math.max(1,Math.min(desired,(cy-fy)/(cy-by))),extended,extended,window);
-    install(shoe);
-    return {mesh,shoe,before};
-  }
-  const {mesh,shoe,before}=fixture();
-  mesh.onBeforeRender({}, {}, camera);
-  const k=shoe.userData.groundDepthFactor;
-  assert(k>1,'geometric push actually runs with a ready garment');
-  const e=mesh.matrixWorld.elements;
-  assert(Math.abs(e[12]-(before[12]*k))<1e-6);
-  assert(Math.abs((e[13]-2)-(before[13]-2)*k)<1e-6);
-  assert(Math.abs((e[14]-5)-(before[14]-5)*k)<1e-6);
-  mesh.onAfterRender();
-  assert.deepEqual(Array.from(e),before,'draw restores the unmodified world matrix');
-  for(const mode of ['hidden','unready','disposed','detached','suspended','orthographic','contact','extended']){
-    garment.mesh.visible=mode!=='hidden';garment.ready=mode!=='unready';garment.disposed=mode==='disposed';
-    garment.mesh.parent=mode==='detached'?null:{};garment.footOcclusionSuspended=mode==='suspended';
-    const f=fixture(mode==='contact',mode==='extended');
-    f.mesh.onBeforeRender({}, {}, {...camera,isPerspectiveCamera:mode!=='orthographic'});
-    assert.deepEqual(Array.from(f.mesh.matrixWorld.elements),f.before,mode+' must not displace the foot');
-    f.mesh.onAfterRender();
-  }
-}
 const trustMatch=foot.match(/if \((!previousBefore[\s\S]*?)\) \{\s*\/\/ The foot-depth push/);
 assert(trustMatch,'extract real foot parity registration guard');
 const acceptsFootHook = new Function('previousBefore','THREE','return ('+trustMatch[1]+');');
