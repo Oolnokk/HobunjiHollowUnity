@@ -14711,7 +14711,7 @@
             const cfg = npcMovementConfig();
             const sobrietySpeedMul = window.NpcCharacterState?.movementSpeedMultiplier?.(rec?.id) ?? 1;
             const speciesSpeedTiles = this.animalDef ? (Number(this.animalDef.moveSpeed) || 0) * devGlobalSpeedMul / TILE : 0; // Named animals walk at their real creature speed before NPC catch-up/sobriety modifiers.
-            const runMultiplier = !this.animalDef && this._npcRunning ? (this._npcRunMode === 'follow' ? 1.35 : 1.9) : 1; // Only follow, retreat and flood-shelter movement may sprint.
+            const runMultiplier = !this.animalDef && this._npcRunning ? (this._npcRunMode === 'follow' ? 1.35 : 1.9) : 1; // Only follow, pursuit, retreat and flood-shelter movement may sprint.
             const speed = (this.animalDef ? speciesSpeedTiles : (cfg.speedTilesPerSecond ?? 1.25)) * this.catchup * sobrietySpeedMul * runMultiplier;
             const dx = tx - root.position.x, dz = tz - root.position.z;
             const d = Math.hypot(dx, dz);
@@ -14799,7 +14799,7 @@
             if (targetArea === this.area) target = npcSeatNavigationTarget(this, target, seatTransform);
             window.FurnitureTableSystem?.setSeatTarget(this.rec.id, target); // Publish the reservation before movement/arrival so later walkers cannot choose the same physical seat.
             this.currentScheduleTarget = target || null;
-            // Running remains limited to player-following, combat escape and flood evacuation.
+            // Running remains limited to player-following, guard pursuit, combat escape and flood evacuation.
             this._npcRunMode = target?.floodShelter ? 'flood' : target?.overrideOwner === 'guard-pursuit' ? 'guard' : target?.activity === 'taking cover' ? 'cover' : target?.activity === 'following you' ? 'follow' : null;
             this._npcRunning = !this.animalDef && !!this._npcRunMode && (this._npcRunMode !== 'flood' || this.area === 'town')
               && (target?.run !== false || this._npcRunMode === 'flood')
@@ -16557,7 +16557,7 @@
             const proposalDesk = mapId === 'map_i_temple_basement_hunundi' && f.id === 'f_tbhunundi_desk'; // Only Hunundi's authored desk owns the town's proposal letters.
             if (proposalDesk) window.TownProposals?.attachLetters(renderedFurniture, THREE);
             const interactableFactory = proposalDesk ? () => window.TownProposals.makeInteractable()
-              : ['basicBed', 'doubleBed', 'bedroll'].includes(furnitureKey) ? () => makePlacedBedInteractable(furnitureRecord, mapId)
+              : furnitureKey === 'bedroll' && window.JailSystem?.isBed?.(mapId, f.id) ? () => makePlacedBedInteractable(furnitureRecord, mapId)
               : BUILDING_FIXTURE_INTERACTABLES[f.itemKey];
             if (interactableFactory) {
               const footprint = decorativeFurnitureSize(furnitureKey, f.rotY || 0); // Used so every occupied tile of a multi-cell fixture shares its interaction.
@@ -25077,7 +25077,11 @@
       });
       window.JailSystem?.registerFacility('watchhouse-west', {
         mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
-        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34,
+        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'],
+      });
+      window.JailSystem?.registerFacility('watchhouse-east', {
+        mapId: 'map_i_watchhouse', col: 12, row: 4, gateCol: 12, gateRow: 6,
+        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'],
       });
       window.GuardSystem?.init({
         area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness,
