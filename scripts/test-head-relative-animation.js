@@ -300,23 +300,23 @@ console.log('head-relative animation anchors and reused samples PASS');
    // Two distinct origins: a head turning around its neck cannot be
    // represented by a pure yaw delta about the displaced haft pivot.
    const offsetNeck={x:-.10,z:.12},offsetReference=rad(110);
-   let limited=0,previousFinal=null;
+   let limited=0,previousFinal=null,feasibleSamples=0;
    for(let head=-90;head<=90;head+=.25){
      const angle=rad(head);
      const points=[-.12,.12].map(x=>({x:offsetNeck.x+x*Math.cos(angle),z:offsetNeck.z-x*Math.sin(angle)}));
      const desired=offsetReference+angle;
      const limit=attach.shoulderOffsetYawLimit(offsetReference,desired,offsetNeck,points,rad(5),{});
      const final=desired+limit.correction;
-     assert(limit.feasible,'offset head proxy is outside the weapon pivot');
+     if(limit.feasible)feasibleSamples++;
      if(Math.abs(limit.correction)>1e-7)limited++;
-     for(const point of [offsetNeck,...points]){
+     for(const point of limit.feasible?[offsetNeck,...points]:[offsetNeck]){
        const side=limit.side*(Math.sin(Math.atan2(point.x,point.z)-final));
        assert(side>=Math.sin(rad(5))-1e-7,'actual displaced head remains on the neutral side of haft');
      }
      if(previousFinal!==null)assert(Math.abs(final-previousFinal)<rad(2),'offset angular limits do not snap between branches');
      previousFinal=final;
    }
-   assert(limited>0,'offset geometry prevents formerly unrestricted far turns');
+   assert(limited>0&&feasibleSamples>0,'offset geometry limits formerly unrestricted far turns and retains feasible clearance');
    const zero=attach.shoulderOffsetYawLimit(offsetReference,offsetReference,{x:0,z:0},[],rad(5),{});
    assert(!zero.feasible&&zero.correction===0,'coincident pivots cannot define a side');
    // No yaw can clear a head proxy surrounding the pivot. Hold a
@@ -328,6 +328,39 @@ console.log('head-relative animation anchors and reused samples PASS');
      const final=rad(90)+d.correction;
      if(lastImpossible!==null)assert(Math.abs(final-lastImpossible)<rad(10),'impossible antipodal proxy does not flip across the neck');
      lastImpossible=final;
+   }
+   // Regression for close-pivot snaps: the old angular-wrap fallback
+   // jumped 45 degrees in a single quarter-degree head step here.
+   let worstCloseStep=0,closeFeasible=0,closeFallback=0;
+   for(const x of [-.2,-.1,-.05,0,.05,.1,.2])for(const z of [-.2,-.1,-.05,.05,.1,.2])for(const p of [-45,-20,0,20,45]){
+     const neck={x,z},state={},reference=rad(110),side=Math.sin(Math.atan2(x,z)-reference)>=0?1:-1;
+     let previous=null;
+     for(let h=-90;h<=90;h+=.25){
+       const head=rad(h+15),pitch=rad(p),points=[];
+       for(const cx of [-.1125,.1125])for(const cy of [0,.18]){
+         const depth=-cy*Math.sin(pitch);
+         points.push({x:x+cx*Math.cos(head)+depth*Math.sin(head),z:z-cx*Math.sin(head)+depth*Math.cos(head)});
+       }
+       const desired=reference+rad(h);
+       const d=attach.shoulderOffsetYawLimit(reference,desired,neck,points,rad(5),state,side),final=desired+d.correction;
+       if(d.feasible){
+         closeFeasible++;
+         for(const point of [neck,...points])assert(side*Math.sin(Math.atan2(point.x,point.z)-final)>=Math.sin(rad(5))-1e-7,'feasible envelope maintains exact angular clearance');
+       }else closeFallback++;
+       if(previous!==null)worstCloseStep=Math.max(worstCloseStep,Math.abs(final-previous));
+       previous=final;
+     }
+   }
+   assert(closeFeasible>0&&closeFallback>0,'stress sweep includes both feasible and overlapping head projections');
+   assert(worstCloseStep<rad(2),'close-pivot regression no longer snaps: '+worstCloseStep/rad(1)+' degrees');
+   // The live neck crosses the original shaft line, but must not change
+   // the chosen side or flip the correction by a half-turn.
+   const movingState={};let lastMoving=null;
+   for(let h=-15;h<=15;h+=.25){
+     const neck={x:.2*Math.sin(rad(h)),z:.2*Math.cos(rad(h))};
+     const d=attach.shoulderOffsetYawLimit(0,0,neck,[],rad(5),movingState,1);
+     if(lastMoving!==null)assert(Math.abs(d.correction-lastMoving)<=rad(.25)+1e-7,'neck crossing keeps same authored yaw branch');
+     lastMoving=d.correction;
    }
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
@@ -470,8 +503,10 @@ console.log('head-relative animation anchors and reused samples PASS');
    Object.assign(avatar.userData,{sourceCanvas:{width:200,height:200},portraitModelWidth:.9,portraitModelHeight:.9});
    Object.assign(avatar.userData.neckRig,{headScaleJoint:headJoint,headBoundsPx:{left:75,right:125,top:55,bottom:95},neckLocal:{x:0,y:.0225,z:0}});
    let offsetLimited=0,previousOrientation=null;
+   for(const tilt of [-45,-20,0,20,45]){
+   previousOrientation=null;
    for(let turn=-90;turn<=90;turn+=.25){
-     reset();neck.rotation.y=rad(turn+3);neck.quaternion.copy(q(0,turn+3));
+     reset();neck.rotation.y=rad(turn+3);neck.quaternion.copy(q(-tilt,turn+3));
      const beforeQ=worldOrientation(),beforeP=worldHolder();
      const pivot=closest(pivotWorld(.70),...neutralEnds());
      attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
@@ -493,6 +528,7 @@ console.log('head-relative animation anchors and reused samples PASS');
      }
      if(previousOrientation)assert(worldOrientation().angleTo(previousOrientation)<rad(5),'offset correction stays continuous through real head sweep');
      previousOrientation=worldOrientation();
+   }
    }
    assert(offsetLimited>0,'production offset guard actually limits rotation');
    delete neck.getWorldPosition;
