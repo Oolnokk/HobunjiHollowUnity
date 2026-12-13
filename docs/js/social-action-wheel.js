@@ -9,7 +9,7 @@
   const DEFAULTS = Object.freeze({
     desktopOpen: 'Shift+KeyQ',
     controllerOpen: 'Button15',
-    outerButtonIcon: '☺',
+    outerButtonIcon: '🎭',
     wheelRadiusPx: 190,
     wheelInnerRadiusPx: 68,
     danceBpm: 104,
@@ -514,7 +514,7 @@ ${outerRules}
   function clearLegacyMountConflict() {
     const bindings = currentBindings();
     if (!bindings?.controller) return;
-    const socialBinding = bindings.controller.socialWheel || cfg.controllerOpen || DEFAULTS.controllerOpen;
+    const socialBinding = binding('controller', 'socialWheel', cfg.controllerOpen || DEFAULTS.controllerOpen); // An explicitly unbound social action must not clear the mount binding.
     if (socialBinding === DEFAULTS.controllerOpen && bindings.controller.toggleMount === DEFAULTS.controllerOpen) {
       bindings.controller.toggleMount = null;
       window.InputBindings?.saveInputBindings?.();

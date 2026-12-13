@@ -27,6 +27,7 @@
     btnCallMount: 'toggleMount',
     btnPerceptionMode: 'perceptionMode',
     btnUtilityMenu: 'utilityMenu',
+    btnSocialActions: 'socialWheel',
     btnSwapTarget: 'swapTarget',
   }); // Maps permanent arch controls to the same semantic actions exposed in Settings.
   const FIXED_MEANING_BY_BUTTON_ID = Object.freeze({
@@ -38,6 +39,7 @@
     btnCallMount: 'MOUNT',
     btnPerceptionMode: 'SENSE',
     btnUtilityMenu: 'UTILITY',
+    btnSocialActions: 'SOCIAL',
     btnSwapTarget: 'TARGET',
     btnAmmoSelect: 'AMMO',
     potionBtn: 'POTION',
@@ -290,8 +292,12 @@
     const meaning = meaningForButton(button); // Centered only for non-attack actions per the player's request.
     const meaningOverlay = ensureTextOverlay(button, 'arch-meaning-label', meaning);
     if (meaningOverlay) {
-      meaningOverlay.classList.toggle('long', meaning.length > 8 && meaning.length <= 12);
-      meaningOverlay.classList.toggle('very-long', meaning.length > 12);
+      const long = meaning.length > 8 && meaning.length <= 12; // Controls the intermediate font size without redundant class mutations.
+      const veryLong = meaning.length > 12; // Controls the smallest label font size.
+      // DOMTokenList.toggle can enqueue a class mutation even when the token is unchanged.
+      // Our own observer watches class, so only write when the desired state differs.
+      if (meaningOverlay.classList.contains('long') !== long) meaningOverlay.classList.toggle('long', long);
+      if (meaningOverlay.classList.contains('very-long') !== veryLong) meaningOverlay.classList.toggle('very-long', veryLong);
     }
 
     const bindingAction = bindingActionForButton(button); // Used independently of meaning text so attack buttons can still show their configured physical input.
