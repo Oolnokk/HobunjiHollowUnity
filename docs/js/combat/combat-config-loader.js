@@ -99,7 +99,7 @@
     ['js/fur-hood-leatherworking.js?v=20261213materialAudit3', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
     ['js/inventory-character-effects.js?v=20261212h1466f66', () => Number(window.InventoryCharacterEffects?.version) >= 1],
-    ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
+    ['js/inventory-gear-compact-effects.js?v=20261213flaskHolster2', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261213flaskHolster1', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261213rootledootVoice2', () => Number(window.CombatVocalizations?.version) >= 9],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
