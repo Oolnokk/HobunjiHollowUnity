@@ -286,6 +286,15 @@
     // Do not feed a spine-deformed hand target back into source-pixel selection.
     const restLeft = new THREE.Vector3(), restLocal = new THREE.Vector3();
     const restSurface = new THREE.Vector3(), restFlat = new THREE.Vector3();
+    let restSampler=null; // Reuse the shoulder-pet's cached exact triangle sampler when available.
+    const readRestShoulder=(side,out)=>{
+      if(!avatarRoot.userData?.instanceHandShoulders?.[side]){
+        const bound=rig.resolvePortraitBoundShoulder?.(side,out);
+        if(bound)return bound;
+      }
+      const raw=rawShoulderInParent(side);
+      return raw?out.copy(raw):null;
+    };
     rig.shoulderRestWorldPoints = (percent, neutralWorld, liveWorld, pixel) => {
       const api = global.PNGPlaneAvatar;
       const portrait = api?.resolveSkinnedPortraitRoot?.(avatarRoot);
@@ -298,17 +307,14 @@
       // A moving / stretching spine must never select another source pixel.
       if(pixel.owner!==rig||pixel.percent!==percent||pixel.plane!==plane||pixel.flipped!==flipped||
          pixel.width!==width||pixel.height!==height||pixel.pxW!==pxW||pixel.pxH!==pxH){
-        const left = rawShoulderInParent('left');
-        if (!left) return false;
-        restLeft.copy(left);
-        const right = rawShoulderInParent('right');
-        if (!right) return false;
-        restLocal.copy(restLeft).multiplyScalar(1-percent).add(right.multiplyScalar(percent));
+        if(!readRestShoulder('left',restLeft)||!readRestShoulder('right',restLocal))return false;
+        restLocal.multiplyScalar(percent).add(restLeft.multiplyScalar(1-percent));
         pixel.raw ||= new THREE.Vector3(); // Undeformed shoulder coordinate in the hand-parent frame.
         pixel.raw.copy(restLocal);
         pixel.owner=rig;pixel.percent=percent;pixel.plane=plane;pixel.flipped=flipped;
         pixel.width=width;pixel.height=height;pixel.pxW=pxW;pixel.pxH=pxH;
-        pixel.x=pixel.y=null;pixel.depth=0;
+        pixel.x=pixel.y=null;pixel.depth=0;pixel.lastLocal=null;
+        pixel.bindCount=(pixel.bindCount||0)+1;
         if(plane&&width>0&&height>0&&pxW>0&&pxH>0){
           parent.localToWorld(restSurface.copy(restLocal));
           plane.worldToLocal(restSurface);
@@ -321,18 +327,35 @@
         }
       }
       parent.localToWorld(neutralWorld.copy(pixel.raw)); // Undeformed reference for initial haft projection.
-      if(plane&&pixel.x!==null&&api?.resolveSkinnedPixelWorldPosition?.(portrait,pixel,liveWorld)){
-        // Depth is a fixed material offset from the skinned surface.
-        if(pixel.depth){
-          plane.localToWorld(restSurface.set(0,0,pixel.depth));
-          plane.localToWorld(restFlat.set(0,0,0));
-          liveWorld.add(restSurface.sub(restFlat));
+      if(plane&&pixel.x!==null){
+        restSampler ||= global.ShoulderPetAttachmentRuntime?.createPerchSampler?.(THREE);
+        const sampled=restSampler?restSampler(portrait,pixel,liveWorld):
+          api?.resolveSkinnedPixelWorldPosition?.(portrait,pixel,liveWorld);
+        if(sampled&&Number.isFinite(liveWorld.x)&&Number.isFinite(liveWorld.y)&&Number.isFinite(liveWorld.z)){
+          // Depth is a fixed material offset from the skinned surface.
+          if(pixel.depth){
+            plane.localToWorld(restSurface.set(0,0,pixel.depth));
+            plane.localToWorld(restFlat.set(0,0,0));
+            liveWorld.add(restSurface.sub(restFlat));
+          }
+          pixel.lastLocal ||= new THREE.Vector3(); // Last valid point in the moving body's frame.
+          parent.worldToLocal(pixel.lastLocal.copy(liveWorld));
+          pixel.source='skinned-shoulder-pixel';
+          return true;
         }
-        return true;
+        // A transient unavailable skin must not switch the weapon between
+        // two different coordinates. Retain the previous body-local sample.
+        if(pixel.lastLocal){
+          parent.localToWorld(liveWorld.copy(pixel.lastLocal));
+          pixel.source='held-last-skin-sample';
+          return true;
+        }
+        pixel.source='waiting-for-skin';return false;
       }
-      // Rigid / not-yet-ready portraits follow their existing anatomical spine.
+      // A genuinely rigid/legacy avatar has only its anatomical spine.
       liveWorld.copy(spineLowered(restLocal.copy(pixel.raw)));
       parent.localToWorld(liveWorld);
+      pixel.source='anatomical-fallback';
       return true;
     };
 
