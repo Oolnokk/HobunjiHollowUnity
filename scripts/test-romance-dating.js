@@ -591,8 +591,37 @@ assert.equal(W.RomanceFamily.usefulnessInfo('tooth_hatayap').level, 2, 'invalid 
 W.RomanceFamily.restore(savedFamily);
 delete W.DewVats;
 const priorPlan = fam.getFamily().pregnancy; // Save the later biological plan while exercising adoption deferrals.
-const dream = { spouseId: 'tooth_hatayap', kind: 'adoption', dueRawDay: clock.rawDay, announced: true, born: false };
+const dream = { spouseId: 'tooth_hatayap', kind: 'adoption', dueRawDay: clock.rawDay, announceRawDay: clock.rawDay - 28, announced: false, born: false };
 fam.getFamily().pregnancy = dream;
+const sentAdoptionLetters = []; // Capture the real family announcement hook's mail handoff.
+let mailAvailable = false;
+W.MailDelivery = {
+  registerSeries(template) { assert.equal(template.body, ''); assert.equal(template.from, 'Father Hunundi Hodu'); },
+  sendSeries(prefix, instance) {
+    assert.equal(prefix, 'hunundi-adoption');
+    if (!mailAvailable) return {ok:false};
+    sentAdoptionLetters.push(instance);
+    return {ok:true};
+  },
+};
+const dreamDueDay = clock.rawDay;
+clock.rawDay = dream.announceRawDay - 1;
+fam.maybeAnnounce();
+assert.equal(dream.announced,false,'no letter before the pregnancy-equivalent date');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0);
+clock.rawDay = dream.announceRawDay;
+fam.maybeAnnounce();
+assert.equal(dream.announced,true,'letter is scheduled on the pregnancy-equivalent date');
+assert.equal(dream.born,false,'letter does not open the child creator or deliver the child');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'failed enqueue is saved for retry');
+fam.maybeAnnounce();
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'same-day repeat does not enqueue twice');
+mailAvailable = true;
+fam.flushAdoptionMail();
+fam.flushAdoptionMail();
+assert.equal(sentAdoptionLetters.length,1,'successful retry sends exactly one letter');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0,'mail ownership transfers to the mail system');
+clock.rawDay = dreamDueDay;
 const oldArea = player.area;
 player.area = 'interior';
 assert.equal(fam.postponeDream(1), true);
@@ -631,26 +660,10 @@ const beforeDreamCountdownCheck = clock.rawDay; // Restores the same simulated d
 clock.rawDay = dream.nextDreamRawDay + 1;
 assert.match(familyPanel.render().summary, /Adoption dream eligible/, 'the panel distinguishes a ready dream from an arriving visitor');
 clock.rawDay = beforeDreamCountdownCheck;
-const sentAdoptionLetters = []; // Capture the real family completion hook's handoff to the mail owner.
-let mailAvailable = false;
-W.MailDelivery = {
-  registerSeries(template) { assert.equal(template.body, ''); assert.equal(template.from, 'Father Hunundi Hodu'); },
-  sendSeries(prefix, instance) {
-    assert.equal(prefix, 'hunundi-adoption');
-    if (!mailAvailable) return {ok:false};
-    sentAdoptionLetters.push(instance);
-    return {ok:true};
-  },
-};
-assert.equal(sentAdoptionLetters.length,0,'postponing or merely offering a dream never sends mail');
 assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),true);
-assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),false,'duplicate creator callback cannot enqueue twice');
-assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'failed enqueue is saved for retry');
-mailAvailable = true;
-fam.flushAdoptionMail();
-fam.flushAdoptionMail();
-assert.equal(sentAdoptionLetters.length,1,'successful retry sends exactly one letter');
-assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0,'mail ownership transfers to the mail system');
+assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),false,'duplicate creator callback cannot complete twice');
+assert.equal(sentAdoptionLetters.length,1,'postponing and completing the dream do not send another letter');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0);
 delete W.MailDelivery;
 assert.match(familyPanel.render().summary, /Adoption visit queued/, 'finished dream reports the queued doorstep visit');
 assert.match(familyPanel.render().note, /Exit the farmhouse/, 'the visitor depends on a farmhouse exit');
