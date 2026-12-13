@@ -65,18 +65,18 @@
     return [...new Set((recipient?.gifts?.liked || []).filter(trait => COLORS.has(trait)))]; // Canonical positive clothing-color traits the NPC gifting system already uses.
   }
 
-  function usableDyesFor(likedTraits) {
+  function usableDyesFor(likedTraits, group = 'cloth') {
     const liked = new Set(likedTraits || []); // NPC's authored preferences; used to prevent impossible commission colors.
     window.DyeSystem?.ensureCollection?.(); // The loom initializes starter dyes this way before displaying a palette.
     return (window.DyeSystem?.getCatalog?.() || [])
-      .filter(dye => window.DyeSystem?.owns?.(dye.id))
+      .filter(dye => (dye.group || 'cloth') === group && window.DyeSystem?.owns?.(dye.id))
       .map(dye => ({ dye, traits: window.ItemTraits?.colorTraitsForHsv?.(window.ItemTraits?.resolveHsv?.(dye)) || [] }))
       .filter(entry => entry.traits.some(trait => HUES.includes(trait) && liked.has(trait))); // A craftable dye must satisfy at least one preferred hue.
   }
 
-  function colorRequirement(likedTraits) {
+  function colorRequirement(likedTraits, group = 'cloth') {
     const liked = new Set(likedTraits || []); // Only the recipient's genuinely liked traits may become requirements.
-    const dye = pick(usableDyesFor(likedTraits)); // Choose a real unlocked swatch before specifying AND-ed hue/saturation/value requirements.
+    const dye = pick(usableDyesFor(likedTraits, group)); // Choose a real unlocked swatch before specifying AND-ed hue/saturation/value requirements.
     if (!dye) return null;
     const hue = dye.traits.find(trait => HUES.includes(trait) && liked.has(trait));
     if (!hue) return null;
@@ -108,16 +108,17 @@
       .map(npcRecord)
       .filter(recipient => usableDyesFor(likedColors(recipient)).length > 0); // Never offer a recipient whose liked colors cannot be woven from already unlocked dyes.
     const recipient = pick(recipients); // Random member of the giver's authored family/friend group.
-    const article = pick(clothingProfiles); // Random learned loom article the player can actually make.
-    if (!recipient || !article) return null;
-
+    if (!recipient) return null;
     const liked = likedColors(recipient); // Recipient's real authored positive wearable-color traits.
-    const primary = colorRequirement(liked);
+    const groupFor = article => window.ClothingDyeGroups?.groupFor(article.id) || 'cloth'; // A real unlocked compatible primary shade must witness every commission.
+    const article = pick(clothingProfiles.filter(candidate => usableDyesFor(liked, groupFor(candidate)).length));
+    if (!article) return null;
+    const primary = colorRequirement(liked, groupFor(article));
     if (!primary) return null;
     const patterned = (window.PatternLibrary?.listAvailable?.() || []).length > 0 && Math.random() < Math.min(0.55, 0.25 + tier * 0.06); // Sometimes asks for a woven pattern when the player knows one.
     const material = Math.random() < Math.min(0.65, 0.30 + tier * 0.07) ? 'heavy' : 'light'; // Both light/heavy cloth commissions occur.
     const dyeSlots = [{ key: 'A', label: 'Primary', traits: primary }]; // Literal item channels used by delivery validation.
-    if (article.hasSecondary) dyeSlots.push({ key: 'B', label: 'Secondary', traits: colorRequirement(liked) || primary });
+    if (article.hasSecondary) dyeSlots.push({ key: 'B', label: 'Secondary', traits: colorRequirement(liked) });
     if (patterned) dyeSlots.push({ key: 'C', label: 'Pattern', traits: colorRequirement(liked) || primary });
 
     return {

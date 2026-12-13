@@ -35549,6 +35549,9 @@
       window.DyeSystem?.init({
         getGearInventory: () => gearInventory,
         saveGearInventory,
+        inventory, ITEM_DEFS, inventoryItems, clampInventoryStack, random: rnd,
+        showToast, refreshItemScroll: window.HudUpdate.refreshItemScroll,
+        scheduleMemberSave: () => scheduleLootMemberSave(), // A material from a kill must persist even if its carcass is never butchered.
       });
 
       window.PatternLibrary?.init({

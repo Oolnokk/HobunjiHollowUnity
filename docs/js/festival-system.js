@@ -674,7 +674,7 @@
     const liked = new Set([...(rec?.gifts?.liked || []), ...(rec?.gifts?.loved || [])]); // Positive gift tags.
     const avoided = new Set([...(rec?.gifts?.disliked || []), ...(rec?.gifts?.hated || [])]); // Negative gift tags.
     if (classifiedMaskDyes?.catalog !== catalog || classifiedMaskDyes?.classifier !== classifier) {
-      classifiedMaskDyes = {catalog,classifier,entries:catalog.filter(dye=>dye.id && dye.hex && !dye.neutral).map(dye=>({
+      classifiedMaskDyes = {catalog,classifier,entries:catalog.filter(dye=>dye.id && dye.hex && !dye.neutral && (dye.group || 'cloth') === 'cloth').map(dye=>({
         dye,traits:classifier.colorTraitsForHsv(classifier.resolveHsv({dyeId:dye.id,hex:dye.hex}))
       })).filter(entry=>entry.traits.length)};
     }
@@ -689,6 +689,17 @@
     const result = {}; // Render-only appliedDyes.
     const channels = maskId === 'festivalmask_grehlr' ? ['MASK', 'MASK_B', 'MASK_C'] : ['MASK', 'MASK_B']; // Grehlr has an additional authored accent.
     for (const channel of channels) {
+      if (channel === 'MASK' && window.ClothingDyeGroups) {
+        const finishes = window.ClothingDyeGroups.palette('varnish', catalog); // Wooden face stays natural; cloth accents retain gift preferences.
+        if (finishes.length) {
+          let hash = 2166136261;
+          for (const letter of `${year()}:${rec?.id || ''}:${maskId}:${channel}`) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+          const dye = finishes[(hash >>> 0) % finishes.length];
+          result[channel] = dye.id;
+          chosen.push({ dye, traits: classifier.colorTraitsForHsv(classifier.resolveHsv({ dyeId: dye.id, hex: dye.hex })) || [] });
+          continue;
+        }
+      }
       const unused = candidates.filter(entry => !chosen.includes(entry)); // Prefer distinct dyes.
       const available = unused.length ? unused : candidates;
       const contrast = available.map(entry => ({ entry, score: chosen.reduce((sum, previous) => sum
@@ -716,7 +727,12 @@
   }
   function festivalNpcMask(rec) {
     const traded = claims()[`maskTrade:${rec.id}`]; // Saved event-specific physical mask received from the player.
-    return traded?.slot === 'mask' && MASKS.some(mask => traded.cosmeticId === `festivalmask_${mask}`) ? traded : maskArticle(rec);
+    if (traded?.slot === 'mask' && MASKS.some(mask => traded.cosmeticId === `festivalmask_${mask}`)) {
+      const item = { ...traded }; // Migrate old annual trade saves without mutating persisted claims during portrait bakes.
+      window.ClothingDyeGroups?.normalizeItem?.(item);
+      return item;
+    }
+    return maskArticle(rec);
   }
   function maskTradeAvailable(walker) {
     return festival()?.id === 'hachutukara' && hachutukaraOpen() && deps?.getArea?.() === 'town' && walker?.area === 'town'
@@ -737,14 +753,16 @@
     const weave = window.ClothingWeavingSystem; // The shared renderer identifies actual pattern channels.
     const patterns = item.weaving ? Object.keys(item.weaving.layers || {'__default':true}).flatMap(role=>weave?.patternStackForLayer?.(item.weaving,role) || []) : []; // Actual visible pattern ink, not dormant saved dye fields.
     const usesC = item.cosmeticId === 'festivalmask_grehlr' || (patterns.some(pattern=>!pattern.inkColorHex) && !item.weaving?.crossDyePatterns) || (item.weaving?.trim?.enabled && item.weaving.trim.dyeSlot === 'C');
-    const colors = [item.colorA,item.colorB,...(usesC ? [item.colorC] : [])];
+    const offered = { ...item }; // Legacy physical masks migrate to a natural finish before swapping.
+    window.ClothingDyeGroups?.normalizeItem?.(offered);
+    const colors = [offered.colorB,...(usesC ? [offered.colorC] : [])]; // Preferences describe painted accents, not the wood's natural finish.
     if (!item.weaving?.crossDyePatterns) for (const pattern of patterns) if (pattern.inkColorHex) colors.push({hex:pattern.inkColorHex}); // Named overpass inks also count toward the recipient's color preference.
     const tags = [...new Set(colors.flatMap(color => classifier?.colorTraitsForHsv?.(classifier.resolveHsv(color)) || []))];
     const reaction = window.NpcGifting?.evaluateGiftReaction?.(rec.gifts || {}, tags); // No non-color gift traits can influence a mask trade.
     if (!['liked','loved'].includes(reaction?.tier)) return fail(name + ' would rather keep their own mask.');
     const incoming = festivalNpcMask(rec); // Exact mask currently worn, including earlier trades.
     const outgoing = { cosmeticId:item.cosmeticId, slot:'mask', label:item.label, baseLabel:item.baseLabel,
-      colorA:item.colorA || null, colorB:item.colorB || null, colorC:item.colorC || null, sellPrice:item.sellPrice ?? 8,
+      colorA:offered.colorA || null, colorB:offered.colorB || null, colorC:offered.colorC || null, sellPrice:item.sellPrice ?? 8,
       weaving:item.weaving || null, description:item.description || null, weaveMaterial:item.weaveMaterial || null, weightUnits:item.weightUnits ?? null,
       qualityStars:item.qualityStars ?? 3, articleDyeIds:item.articleDyeIds || [] }; // Preserve physical woven article and valuation metadata, never player ownership.
     if (!incoming.colorA || !incoming.colorB || !window.EquipmentPanel?.exchangeFestivalMask?.(item.uid, incoming)) return fail('The mask trade is unavailable.');
