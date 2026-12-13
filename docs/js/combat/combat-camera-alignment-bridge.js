@@ -611,8 +611,16 @@
     if (!base?.origin || !base?.direction) return null;
     const currentArea = liveDeps?.getCurrentArea?.();
     const candidates = []; // Eligible roster only; no coordinate/range culling.
+    const pursuit = hitTest?.comboPursuit === true; // Match native lunge-targeting eligibility before any expensive swept box probes.
+    const strikeNow = pursuit && typeof performance !== 'undefined' ? performance.now() : 0;
+    const willLeave = pursuit ? combat.comboData?.knockbackWillLeaveRange : null;
+    const hookActive = window.BattleTactics?.hasHook?.() === true;
     for (const target of liveDeps?.hostileObjects || []) {
       if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
+      if (hookActive && window.BattleTactics.hookOwnsMovement(target)) continue;
+      if (pursuit && (target._downed || target._deathTransitionStarted || target._inCutscene
+        || Number(target.invulnUntil) > strikeNow
+        || ((target.knockbackT > 0 || target.proneThrowT > 0) && willLeave?.(player, target, hitTest.rangePx, player.lungeT)))) continue;
       candidates.push({ target, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }
     const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0, stopped: false };
