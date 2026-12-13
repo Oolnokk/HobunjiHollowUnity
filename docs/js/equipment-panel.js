@@ -1277,6 +1277,30 @@
     }
   }
 
+  // Issue one ordinary catalog article directly to permanent gear, without a Pack transfer or duplicate reward.
+  function issueIndecencyClothing() {
+    const gear = deps?.getGearInventory?.();
+    if (!gear?.clothing || Object.values(gear.clothing).some(item => item?.cosmeticId && !isClothingArchived(item))) return null;
+    const choices = ['pants_basic', 'appearance::hat::basic_headband', 'tankan_bodywrap']; // Equally likely authored pants, headband and bodywrap.
+    const id = choices[Math.floor(Math.random() * choices.length)];
+    const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
+    const def = catalog.find(item => item.id === id);
+    if (!def || !CLOTHING_SLOTS.includes(def.category)) return null;
+    ensureGearClothingCollection();
+    let article = gear.clothingItems.find(item => !item?.cursed && item.slot === def.category && (item.baseCosmeticId || item.cosmeticId) === id);
+    if (!article) {
+      const dye = { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' }; // Existing plain cloth dye, used for the free issued garment.
+      article = makeClothingGearEntry({ cosmeticId: id, slot: def.category, label: def.label, description: def.description, colorA: dye, colorB: { ...dye } });
+      gear.clothingItems.push(article);
+    }
+    delete article.archived;
+    gear.clothing[article.slot] = article;
+    deps.saveGearInventory?.();
+    deps.refreshPlayerAvatar?.();
+    buildEquipmentSlots();
+    return article;
+  }
+
   function equipGearClothing(uid) {
     ensureGearClothingCollection();
     const gearInventory = deps.getGearInventory();
@@ -1916,6 +1940,7 @@
     getPackClothingForWardrobe,
     festivalMaskForTrade, exchangeFestivalMask,
     grantPackClothing, // Quest clothing uses the canonical Pack-to-Gear lifecycle.
+    issueIndecencyClothing,
     beginFiveBlossomCrowning, awardFiveBlossomCrown, finishFiveBlossomCrowning, ownsFiveBlossomCrown, FIVE_BLOSSOM_CROWN_ART, FIVE_BLOSSOM_CROWN_ID,
     transferPackClothingToNpcWardrobe,
     ensureUniquePackClothingUids, // Save hydration uses the existing migration before Recent records the baseline.
