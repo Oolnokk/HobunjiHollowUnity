@@ -595,6 +595,24 @@ console.log('head-relative animation anchors and reused samples PASS');
      const actual=root.localToWorld(pin.point.clone().multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position));
      assert(actual.distanceToSquared(liveShoulder)<1e-12,'material point stays on the moving skinned shoulder');
    }
+   // Changing fitted geometry must move the same raw material coordinate,
+   // not choose a new fraction based on live holder movement or scaling.
+   const originalMaterial=attach.shoulderRestAttachmentFor(holder).material.clone();
+   let contraction=0;
+   mathContext.window.HeldGroundPose={adjustHaftPoint(plane,point){point.y+=contraction*point.y*point.y;}};
+   for(const amount of [.1,.5,.25,0]){
+     reset();
+     const neutralFrame=attach.captureShoulderRestNeutralFrame(holder);
+     holder.position.add(new V3(.3,-.05,.12));holder.scale.setScalar(1.4+amount);
+     contraction=amount;neck.quaternion.copy(q(0,45));
+     assert(attach.applyShoulderRest(T,holder,mesh,avatar,body,pose,0,null,null,neutralFrame),'fitted pose keeps attached');
+     const pin=attach.shoulderRestAttachmentFor(holder);
+     near(pin.fraction,fixedFraction,'fit does not recalibrate fraction');
+     near(pin.material.distanceToSquared(originalMaterial),0,'source material point does not move');
+     const actual=root.localToWorld(pin.point.clone().multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position));
+     assert(actual.distanceToSquared(liveShoulder)<1e-12,'fitted material remains pinned under live scale');
+   }
+   delete mathContext.window.HeldGroundPose;
    assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false}),false,'toggle off bypasses correction');
    assert.equal(attach.shoulderRestAttachmentFor(holder),null,'disabled attachment does not expose stale preview markers');
 
@@ -640,5 +658,16 @@ console.log('head-relative animation anchors and reused samples PASS');
    near(liveWorld.x,.08,'physical shoulder side remains correct in mirrored portrait');
    assert(pixelRig.shoulderRestWorldPoints(.3,neutralWorld,liveWorld,boundPixel),'authored shoulder percent change rebinds');
    near(liveWorld.x,-.08,'different percent selects the new shoulder coordinate');
+   // Species bindings must beat the legacy raw anchor when available.
+   pixelRig.resolvePortraitBoundShoulder=(side,out)=>out.set(side==='left'?-.3:.1,.22,0);
+   flipped=false;
+   assert(pixelRig.shoulderRestWorldPoints(.7,neutralWorld,liveWorld,boundPixel),'resolved species anchor is used');
+   near(boundPixel.x,96,'species-specific X reaches canonical source pixel');
+   near(boundPixel.y,56,'species-specific portrait placement reaches canonical source pixel');
+   const oldLive=liveWorld.clone();
+   skinAPI.resolveSkinnedPixelWorldPosition=()=>null;
+   assert(pixelRig.shoulderRestWorldPoints(.7,neutralWorld,liveWorld,boundPixel),'transient skin failure retains last valid point');
+   near(liveWorld.distanceToSquared(oldLive),0,'fallback cannot jump the weapon to a different shoulder coordinate');
+   assert.equal(boundPixel.source,'held-last-skin-sample','diagnostic identifies held sample');
  }
  console.log('shoulder-rested anatomical pivot, character yaw and pitch PASS');
