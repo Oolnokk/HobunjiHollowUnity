@@ -31,7 +31,11 @@
   }
 
   function desktopBinding() {
-    return currentBindings()?.desktop?.socialWheel || socialConfig().desktopOpen || 'Shift+KeyQ';
+    const live = currentBindings()?.desktop; // Explicit null means unbound, just as it does in the arch badge.
+    if (live && Object.prototype.hasOwnProperty.call(live, 'socialWheel')) return live.socialWheel;
+    const defaults = window.InputBindings?.getDefaultBindings?.('desktop'); // Keeps boot-time fallback aligned with the shared binding registry.
+    if (defaults && Object.prototype.hasOwnProperty.call(defaults, 'socialWheel')) return defaults.socialWheel;
+    return socialConfig().desktopOpen || 'Shift+KeyQ';
   }
 
   function parseDesktopChord(raw) {

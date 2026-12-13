@@ -78,6 +78,7 @@ function buildFixture() {
   const handlers = {};
   const intervals = [];
   let device = 'desktop';
+  let classWrites = 0; // Detects unnecessary observed class mutations on repeated decoration.
   const bindings = { desktop: { socialWheel: 'Shift+KeyQ' }, controller: { socialWheel: 'Button15' } };
   function element() {
     const classes = new Set();
@@ -85,7 +86,7 @@ function buildFixture() {
       children: [], dataset: {}, textContent: '',
       get className() { return [...classes].join(' '); },
       set className(value) { classes.clear(); value.split(/\s+/).forEach(name => classes.add(name)); },
-      classList: { contains: name => classes.has(name), toggle(name, on) { if (on) classes.add(name); else classes.delete(name); } },
+      classList: { contains: name => classes.has(name), toggle(name, on) { classWrites++; if (on) classes.add(name); else classes.delete(name); } },
       setAttribute() {},
       appendChild(child) { this.children.push(child); child.remove = () => { this.children.splice(this.children.indexOf(child), 1); }; },
       querySelector(selector) { return this.children.find(child => selector === ':scope > .' + child.className) || null; },
@@ -116,6 +117,14 @@ function buildFixture() {
   assert.equal(snapshot().meaning, 'SOCIAL');
   assert.equal(snapshot().bindingAction, 'socialWheel');
   assert.equal(snapshot().binding, '⇧Q');
+  const settledClassWrites = classWrites; // Re-decoration must not generate another observed class mutation.
+  window.ArchButtonLabels.refresh();
+  flush();
+  assert.equal(classWrites, settledClassWrites);
+  bindings.desktop.socialWheel = null;
+  handlers['hobunji-input-bindings-changed']();
+  flush();
+  assert.equal(snapshot().binding, '—');
   bindings.desktop.socialWheel = 'KeyG';
   handlers['hobunji-input-bindings-changed']();
   flush();
@@ -128,10 +137,44 @@ function buildFixture() {
   handlers['hobunji-input-bindings-changed']();
   flush();
   assert.equal(snapshot().binding, 'RB');
+  bindings.controller.socialWheel = null;
+  handlers['hobunji-input-bindings-changed']();
+  flush();
+  assert.equal(snapshot().binding, '—');
   device = 'touch';
   intervals[0]();
   flush();
   assert.equal(snapshot().binding, null);
   assert.equal(snapshot().meaning, 'SOCIAL');
+}
+// Exercise the real desktop adapter's capture handler, including an explicitly unbound action.
+{
+  const adapterSource = fs.readFileSync('docs/js/social-action-wheel-arch-adapter.js', 'utf8');
+  const handlers = {};
+  const bindings = { desktop: { socialWheel: null } };
+  const routed = [];
+  const window = {
+    InputBindings: { getCurrentBindings: () => bindings, getDefaultBindings: () => ({ socialWheel: 'Shift+KeyQ' }) },
+    addEventListener(name, callback) { handlers[name] = callback; },
+    GameplayInputRouter: { routePhysical(action) { routed.push(action); } },
+  };
+  const document = { readyState: 'loading', addEventListener() {} };
+  vm.runInNewContext(adapterSource, { window, document });
+  const adapter = window.SocialActionWheelArchAdapter;
+  const press = (code, shiftKey = false) => handlers.keydown({
+    code, shiftKey, ctrlKey: false, altKey: false, metaKey: false,
+    preventDefault() {}, stopImmediatePropagation() {},
+  });
+  assert.equal(adapter.getDebug().desktopBinding, null);
+  press('KeyQ', true);
+  assert.equal(routed.length, 0, 'unbound Social Actions must not intercept the old shortcut');
+  bindings.desktop.socialWheel = 'KeyG';
+  press('KeyQ', true);
+  press('KeyG');
+  assert.deepEqual(routed, ['socialWheel']);
+  delete bindings.desktop.socialWheel;
+  assert.equal(adapter.getDebug().desktopBinding, 'Shift+KeyQ');
+  press('KeyQ', true);
+  assert.deepEqual(routed, ['socialWheel', 'socialWheel']);
 }
 console.log('arch button labels input-device watcher and social binding checks passed');
