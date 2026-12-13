@@ -224,12 +224,16 @@
   }
 
   function attackValid(attack, deps) {
-    return !attack.cancelled && actorAlive(attack.actor)
+    return !attack.cancelled && actorAlive(attack.actor) && deps?.player === attack.actor
       && !attack.actor._downed && !attack.actor.prone
       && (!attack.context.metadata?.mounted || window.Mounts?.rideState === 'mounted')
       && !!deps && (!attack.area || deps.getCurrentArea?.() === attack.area)
       && (!deps.currentWeaponKey || deps.currentWeaponKey() === attack.context.weaponKey)
-      && (attack.context.metadata?.comboChoiceSignature == null || ((window.Combat?.loadout?.getComboManeuvers?.(attack.context.weaponKey) || []).join('|') === attack.context.metadata.comboChoiceSignature && !window.Combat?.loadout?.isMounted?.()));
+      && (attack.context.metadata?.comboChoiceSignature == null || (
+        (!deps.getHeldMode || deps.getHeldMode() === 'tool') && (!deps.getActiveTool || deps.getActiveTool() === 'weapon')
+        && !window.PlayerDowned?.isDowned?.() && !window.Combat?.isStaggered?.(attack.actor)
+        && (window.Combat?.loadout?.getComboManeuvers?.(attack.context.weaponKey) || []).join('|') === attack.context.metadata.comboChoiceSignature
+        && !window.Combat?.loadout?.isMounted?.()));
   }
 
   function replayTarget(attack, target, deps, ratio) {
@@ -320,7 +324,7 @@
         const strikeNow = now();
         let probe = null;
         for (const target of deps.hostileObjects || []) {
-          if (!target || numeric(target.health) <= 0 || (attack.area && target.areaId !== attack.area)) continue;
+          if (!target || numeric(target.health) <= 0 || target._denHidden || (attack.area && target.areaId !== attack.area)) continue;
           if (numeric(target.invulnUntil) > strikeNow) continue;
           probe ||= combat.createMeleeStrikeProbe?.(attack.actor,opts) || (victim => combat.meleeHit?.(attack.actor,victim,opts));
           if (!probe(target)) continue;

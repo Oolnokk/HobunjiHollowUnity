@@ -5,10 +5,12 @@ const assert=require('node:assert/strict');
 (function runChecks(load, assert) {
   function fixture(custom=true) {
     const w={}, pending=[], visuals=[], hits=[], lunges=[], payments=[], xp=[]; // Observable effects of the real combat executor.
-    let time=1000, weapon='hatchet', area='farm', reject=false, hittable=true;
+    let time=1000, weapon='hatchet', area='farm', reject=false, hittable=true, heldMode='tool', tool='weapon', downed=false;
+    const bleedouts=[]; // Capture admitted special-finisher consumption separately from raw hit damage.
     const target={x:2,y:3,health:500,areaId:area,def:{label:'target'}};
     const player={angle:0,x:0,y:0,health:100};
     const abilities={};
+    w.PlayerDowned={isDowned:()=>downed};
     w.Combat={
       abilities:{register(id,def){abilities[id]=def;}}, isStaggered:()=>false,
       loadout:{getComboManeuvers:()=>custom?['comboRapidOpener','comboWhirl','comboFinalBarrage']:w.ComboManeuvers.defaults},
@@ -17,7 +19,7 @@ const assert=require('node:assert/strict');
         pending.push(action);return action;
       },
       playerMeleeThreat:()=>null,meleeHit:()=>hittable,
-      deps:{player,TILE:64,hostileObjects:[target],currentWeaponKey:()=>weapon,getCurrentArea:()=>area,currentWeaponDamageType:()=> 'sharp',
+      deps:{player,TILE:64,hostileObjects:[target],currentWeaponKey:()=>weapon,getCurrentArea:()=>area,currentWeaponDamageType:()=> 'sharp',getHeldMode:()=>heldMode,getActiveTool:()=>tool,
         weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),
         triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
         beginCombatLunge(d,t,s,g){lunges.push({d,t,g});return true;},
@@ -28,11 +30,12 @@ const assert=require('node:assert/strict');
     const outcomes=[]; // One committed maneuver records one contact/miss result, never an interior strike's miss.
     let activeOutcome=null;
     w.ResourceSystem={spendStamina(p,c){payments.push(c);},getExhaustionSpeed:()=>1,
+      getAffliction:(actor,id)=>id==='bleedingHealth'?3:0,bleedOut:(actor,amount)=>{bleedouts.push(amount);actor.health-=amount;},
       createAttackOutcome:actor=>({actor,contact:false,finished:false}),
       withAttackOutcome(outcome,callback){activeOutcome=outcome;try{return callback();}finally{activeOutcome=null;}},
       finishAttackOutcome(outcome,cancelled){if(outcome.finished)return;outcome.finished=true;if(!cancelled)outcomes.push(!outcome.contact);}
     };
-    w.CombatProgression={getEffects:()=>({afflictions:{bleedingHealth:2},stats:{}})};
+    w.CombatProgression={getEffects:(key,id)=>({afflictions:{bleedingHealth:2},stats:{},...(id.endsWith('Finisher')?{quickBonusInstantEffects:[{id:'bleedout',amount:12,power:1}]}:{})})};
     const events=[]; // Capture published effect budgets and Flourish receipts.
     w.CombatAttackEvents={prepare:input=>({...input,modifiers:{damage:1,affliction:1,footingDamage:1,knockback:1,lunge:1}}),scaleAfflictions:(map,mul)=>Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v*mul])),hit:(ctx,patch)=>events.push({...ctx,...patch,metadata:{...ctx.metadata,...patch.metadata}})};
     const clock={now:()=>time}; // Shared deterministic clock, advanced to each authored impact.
@@ -43,7 +46,7 @@ const assert=require('node:assert/strict');
       if(!a.cancelled){a.phase='done';a.onComplete(a);}
       return a;
     }
-    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;}};
+    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,bleedouts,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;},setHeldMode(v){heldMode=v;},setTool(v){tool=v;},setDowned(v){downed=v;},hideTarget(){target._denHidden=true;},replacePlayer(){w.Combat.deps.player={...player};}};
   }
   let x=fixture();
   x.abilities.swingCombo.onTap();assert(x.pending.length===1,'first stage begins');
@@ -62,7 +65,13 @@ const assert=require('node:assert/strict');
   assert(x.events.slice(3).reduce((sum,event)=>sum+event.metadata.comboEffectScale,0)===1,'fixed enchantments share one effect budget');
   assert(x.hits.slice(3).every(hit=>hit.o.footingDamageMultiplier===1),'split damage already scales Footing; no squared multiplier');
   assert(x.hits.slice(3).filter(h=>h.o.consumeHealthVulnerability).length===1&&x.hits[5].o.consumeHealthVulnerability,'only final impact consumes power-hit vulnerability');
-  for(const cancel of [f=>f.setWeapon('other'),f=>f.setArea('other')]){
+  assert(x.bleedouts.length===1&&x.bleedouts[0]===3,'one accepted Bleedout capped by pre-hit existing Bleeding');
+  x=fixture();x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.abilities.swingCombo.onTap();x.resolve();
+  x.setReject(true);x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.resolve();
+  assert(x.bleedouts.length===0,'rejected finisher cannot consume Bleeding');
+  x=fixture();x.hideTarget();x.abilities.swingCombo.onTap();x.resolve();x.resolve();
+  assert(x.hits.length===0,'hidden den occupants cannot be struck');
+  for(const cancel of [f=>f.setWeapon('other'),f=>f.setArea('other'),f=>f.setHeldMode('item'),f=>f.setTool('ranged'),f=>f.setDowned(true),f=>f.replacePlayer()]){
     x=fixture();x.abilities.swingCombo.onTap();x.resolve();cancel(x);x.resolve();
     assert(x.hits.length===1&&x.pending.length===0,'weapon/area change cancels remaining impacts');
   }

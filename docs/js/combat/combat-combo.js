@@ -160,6 +160,7 @@
       const catalog = window.ComboManeuvers; // Optional for legacy test and NPC-only preview consumers.
       const selections = window.Combat.loadout?.getComboManeuvers?.(weaponKey) || [];
       const choiceSignature = selections.join('|'); // Computed only on player input.
+      const committedPlayer = deps.player; // A loaded/replaced player cannot inherit a previous actor's paid combo.
       const area = deps.getCurrentArea?.() ?? deps.player?.areaId; // Legacy preview consumers may not expose the live area getter.
       const customChain = !!catalog && selections.some((choice, index) => choice !== catalog.defaults[index]);
       if (t - lastTapAt > COMBO_RESET_S || weaponKey !== lastWeaponKey || choiceSignature !== lastChoiceSignature || area !== lastArea) {
@@ -223,7 +224,12 @@
         busyAction = null; comboIndex = 0; impactParity = 0; firstHits.clear(); secondHits.clear(); lastTapAt = -99;
       }
       function validSlot() {
-        return deps.currentWeaponKey() === weaponKey && (deps.getCurrentArea?.() ?? deps.player?.areaId) === area && !window.Combat.isStaggered(deps.player) && !deps.player._downed && !(Number(deps.player.health) <= 0) && !window.Combat.loadout?.isMounted?.() && (window.Combat.loadout?.getComboManeuvers?.(weaponKey) || []).join('|') === choiceSignature;
+        return deps.player === committedPlayer && window.Combat.deps?.player === committedPlayer
+          && deps.currentWeaponKey() === weaponKey && (deps.getCurrentArea?.() ?? deps.player?.areaId) === area
+          && (!deps.getHeldMode || deps.getHeldMode() === 'tool') && (!deps.getActiveTool || deps.getActiveTool() === 'weapon')
+          && !window.Combat.isStaggered(deps.player) && !deps.player._downed && !window.PlayerDowned?.isDowned?.()
+          && !(Number(deps.player.health) <= 0) && !window.Combat.loadout?.isMounted?.()
+          && (window.Combat.loadout?.getComboManeuvers?.(weaponKey) || []).join('|') === choiceSignature;
       }
       function runImpact(impactIndex) {
       if (customChain && !validSlot()) { cancelSlot(); return; }
@@ -337,7 +343,7 @@
           let normalProbe = null, specialProbe = null; // Lazy shared collider per distinct geometry; no work if no viable targets exist.
           const createProbe = opts => window.Combat.createMeleeStrikeProbe?.(deps.player, opts) || (target => window.Combat.meleeHit(deps.player,target,opts));
           for (const c of deps.hostileObjects) {
-            if (!c || c.health <= 0 || c.areaId !== strikeArea || Number(c.invulnUntil) > strikeNow) continue;
+            if (!c || c.health <= 0 || c.areaId !== strikeArea || c._denHidden || Number(c.invulnUntil) > strikeNow) continue; // Unexposed den wildlife cannot be struck by a wide or repeated attack.
             const specialProc = isFinisher && qualifiedTargets.has(c);
             const firstContact = !slotHits.has(c); // One finisher Flourish receipt per target, even if later impacts miss.
             const specialOnce = specialProc && firstContact; // Discrete finisher effects are awarded once per target per slot. // Third hit must reconnect with the same enemy that took both openers.
@@ -348,6 +354,7 @@
             const vulnerabilityBefore = isFinisher && finalImpact ? powerHitVulnerabilityTotal(c) : 0; // Used before this hit's own affliction payload can replace consumed buildup.
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used to report post-mitigation damage to Mirrored Health and other post-hit observers.
             const pronePower = specialOnce ? (window.ResourceSystem?.getProneAttackMultiplier?.(c) ?? 1) : 1; // Snapshot before a possible Knockdown so the proc cannot empower itself.
+            let bleedoutBudget = 0; // Snapshot the old Bleeding only; a rejected contact must not consume it.
             const hitAfflictions = { ...attackAfflictions }; // Never contaminate unqualified Cleave/Long Lunge targets with bonus effects.
             if (specialProc) {
               for (const [effectId, amount] of Object.entries(finisherEffects?.quickBonusAfflictions || {})) {
@@ -355,9 +362,10 @@
               }
               if (specialOnce) for (const effect of finisherEffects?.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
                 const amount = Math.max(0, (Number(effect.amount) || 0) * (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * bonusPower * pronePower); // Same pre-hit Bleedout calculation as conditional Quick Attacks.
-                window.ResourceSystem?.bleedOut?.(c, amount, { source: 'Combo: Special Finisher' });
+                bleedoutBudget += amount;
               }
             }
+            if (bleedoutBudget > 0) bleedoutBudget = Math.min(bleedoutBudget, Math.max(0, Number(window.ResourceSystem?.getAffliction?.(c,'bleedingHealth')) || 0));
             const actualDamage = specialProc ? roundDamage(damage * SPECIAL_FINISHER_DAMAGE_MULTIPLIER * (1 + (finisherStats.damageMul || 0))) : damage; // Unqualified targets retain normal third-hit damage.
             const actualKnockback = specialProc ? knockbackPxS * Math.max(0, 1 + (finisherStats.knockbackMul || 0)) : knockbackPxS;
             const applied = deps.damageCreature(c, actualDamage, deps.player.x, deps.player.y, actualKnockback, {
@@ -377,6 +385,8 @@
               specialComboFinisher: specialProc, // Distinguishes the qualified bonus from the ordinary heavy third hit.
             });
             if (applied === false) continue; // Rejected contacts do not qualify later slots or grant mastery.
+            const acceptedHealthDamage = Math.max(0, healthBefore - (Number(c.health) || 0)); // Exclude subsequent Bleedout from damage-derived enchantment healing.
+            if (bleedoutBudget > 0 && c.health > 0) window.ResourceSystem?.bleedOut?.(c, bleedoutBudget, { source: 'Combo: Special Finisher' }); // Only admitted hits consume pre-existing Bleeding.
             if (specialOnce && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
               window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
                 stacks: debuff.id === 'knockdown' ? 1 : (window.Combat.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16) * FINISHER_MASTERY_SCALE, // Half the standard grant; duration-only Knockdown is unchanged.
@@ -389,7 +399,7 @@
             slotHits.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
-              actualDamage: Math.max(0, healthBefore - (Number(c.health) || 0)),
+              actualDamage: acceptedHealthDamage,
               metadata: { feyPrimaryDamage: actualDamage, feyPrimaryKnockback: actualKnockback, ...(customChain ? {comboFlourishEligible: firstContact} : {}) }, // Sends the fully mastered pre-mitigation strike magnitude to a possible second Hyped swing.
               afflictionBonuses: hitAfflictions,
               comboStep: comboStep + 1,
