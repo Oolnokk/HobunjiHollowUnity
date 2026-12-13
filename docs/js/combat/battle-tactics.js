@@ -8,7 +8,7 @@
     quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const UNLOCK_ITEMS = Object.freeze({
-    beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'misc',source:'General Store',verb:'Use',sellPrice:90}),
+    beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'material',source:'General Store',verb:'Use',sellPrice:90}),
     vault:Object.freeze({key:'battleTacticVaultScroll',label:'Monastic Technique: Vault',icon:'📜',cat:'scroll',source:'Rare Slagothim caravan stock',verb:'Read',sellPrice:120}),
     quickThrow:Object.freeze({key:'battleTacticQuickThrowScroll',label:'Technique: Quick-throw',icon:'📜',cat:'scroll',source:'Buried chests or Gullet Fish',verb:'Read',sellPrice:120}),
   }); // These unique consumables are deliberately outside the ordinary technique-manual pools.
@@ -20,7 +20,7 @@
   let quickThrow = null; // One local offhand replacement session, never a per-enemy timer.
   let deps = null, vault = null, trap = null, hook = null, lastEvent = null; // Hook owns at most one transient live actor.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
-  function init(injected) { deps = injected; }
+  function init(injected) { deps = injected; window.AuthoredFurniture?.load?.('beastTrap'); } // Warm the authored furniture cache before the first deployment.
   function shapes(key, definition) {
     const modular = window.ModularWeapons?.decode?.(key);
     if (modular) {
@@ -310,17 +310,23 @@
     if(session.action?.phase==='done'||session.action?.cancelled)session.action=null;
   }
   function makeTrapVisual(x,y,z){
-    const T=deps.THREE,scene=deps.getActiveScene?.();
-    if(!T||!scene||!T.Group||!T.TorusGeometry)return null;
-    const group=new T.Group();
-    const ring=new T.Mesh(new T.TorusGeometry(0.35,0.045,6,18),new T.MeshStandardMaterial({color:0x65615b,metalness:.55,roughness:.6}));
-    ring.rotation.x=-Math.PI/2;group.add(ring);
-    for(let i=0;i<8;i++){
-      const angle=i*Math.PI/4;
-      const tooth=new T.Mesh(new T.ConeGeometry(.055,.14,4),new T.MeshStandardMaterial({color:0x9d9b94,metalness:.65,roughness:.55}));
-      tooth.position.set(Math.cos(angle)*.35,.065,Math.sin(angle)*.35);group.add(tooth);
-    }
-    group.position.set(x,y+.035,z);scene.add(group);return group;
+    const scene=deps.getActiveScene?.(),asset=window.AuthoredFurniture?.peek?.('beastTrap');
+    if(!scene||!asset||!window.AuthoredFurniture?.buildGroup||!window.FurniturePuzzleRuntime?.applyMechanism)return null;
+    const group=window.AuthoredFurniture.buildGroup(asset,0xaa8050);
+    group.position.set(x,y,z);scene.add(group);
+    // Use the existing authored OFF/ON transform player without registering a transient combat
+    // deployable as a map puzzle or subscribing it to unrelated puzzle channels.
+    const data=group.userData;
+    data.puzzleRestTransform={position:group.position.clone(),quaternion:group.quaternion.clone(),scale:group.scale.clone()};
+    data.puzzlePartMeshes=data.meshById;
+    window.FurniturePuzzleRuntime.applyMechanism(group,0);
+    return group;
+  }
+  function updateTrapVisual(dt){
+    if(!trap?.target||!trap.visual||trap.visualProgress>=1)return;
+    const duration=trap.visual.userData.furniturePuzzle?.motion?.durationSeconds||.12;
+    trap.visualProgress=Math.min(1,trap.visualProgress+Math.max(0,dt)/duration);
+    window.FurniturePuzzleRuntime?.applyMechanism?.(trap.visual,trap.visualProgress);
   }
   function startTrap(actor){
     if(trap)return false; // One live trap until it expires; avoid unbounded deployable accumulation.
@@ -328,7 +334,9 @@
     const x=actor.x+Math.cos(angle)*tile*.65,y=actor.y+Math.sin(angle)*tile*.65;
     const ground=deps.getGroundY?.(x,y);
     if(!Number.isFinite(ground)||deps.canPlaceTrap?.(x,y)!==true)return false;
-    trap={area:deps.getCurrentArea(),x,y,ground,remaining:TRAP.armedS,target:null,visual:makeTrapVisual(x/tile,ground,y/tile)};
+    const visual=makeTrapVisual(x/tile,ground,y/tile);
+    if(deps.getActiveScene?.()&&!visual)return false; // Never arm an invisible trap while art is loading or unavailable.
+    trap={area:deps.getCurrentArea(),x,y,ground,remaining:TRAP.armedS,target:null,visual,visualProgress:0};
     lastEvent={kind:'trap-deployed',x,y};return true;
   }
   function tick(dt,area) {
@@ -338,6 +346,7 @@
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
     if(!trap)return;
     if(trap.area!==area||!Number.isFinite(dt)||trap.target&&(trap.target.health<=0||trap.target.areaId!==area)){disposeTrap();return;}
+    updateTrapVisual(dt);
     trap.remaining-=Math.max(0,dt);if(trap.remaining<=0)disposeTrap();
   }
   function trapOwnsMovement(c,area){

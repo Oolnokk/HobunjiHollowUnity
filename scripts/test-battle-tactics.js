@@ -155,3 +155,10 @@ shotDeps.hostileObjects=[hidden,distant];assert.equal(shotAPI('dagger',offhand,n
 assert.equal(launches.length,3,'no target means no projectile');
 assert.equal(shotAPI('ordinary',offhand,aligned),false);
 console.log('Quick-throw native projectile launch, cover fallback, target ranking, ammo and range tests passed');
+
+const trapAsset=JSON.parse(fs.readFileSync('docs/config/furniture-authored/beastTrap.json','utf8'));
+assert.equal(trapAsset.key,'beastTrap');assert.equal(trapAsset.puzzle.blocksMovement,false);
+assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.materialFillEnabled));
+assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
+assert.equal(B.UNLOCK_ITEMS.hook,undefined);
+console.log('Authored bronze trap and A/B pose metadata tests passed');

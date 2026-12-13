@@ -217,7 +217,7 @@
     const active=selectedHeldBagItem();
     const id=itemDeps?.ITEM_DEFS?.[active?.key]?.battleTacticUnlock;
     const item=battleTacticItem(id);
-    return item?.key===active?.key&&Number(itemDeps?.inventory?.[item.key])>0?{id,...item}:null;
+    return item&&item.key===active?.key&&Number(itemDeps?.inventory?.[item.key])>0?{id,...item}:null;
   }
   function consumeBattleTacticItem(){
     const held=heldBattleTacticItem();
