@@ -34100,7 +34100,7 @@
 
       window.BattleTactics?.init({
         THREE,TILE,getPlayer:()=>player,getCurrentArea:()=>currentArea,getActiveScene:window.GridTileAccessors.getActiveScene,
-        currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory,
+        currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory, getCombatInputMode:()=>heldMode==='tool'?activeTool:null, getRangedFlaskIcon:()=>window.AlchemySystem?.RECIPE_DEFS?.[gearInventory?.rangedFlaskLoadout?.[gearInventory?.rangedFlaskSelected??0]]?.icon,
         showToast:message=>showToast(message,false),
         creatureSize:c=>window.CreatureGenetics?.creatureSizeClass?.(c.creatureKey,c.genotype) || c.genotype?.sizeClass || c.def?.defaultSizeClass,
         startHookLunge:(distance,duration)=>beginCombatLunge(distance,duration,0),

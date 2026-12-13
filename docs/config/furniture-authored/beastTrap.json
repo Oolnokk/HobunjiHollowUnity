@@ -4,7 +4,7 @@
   "id": "beastTrap",
   "name": "Beast Trap",
   "sourceSchema": "hobunji_furniture_surface_author.v58",
-  "notes": "A/OFF is open and armed; B/ON snaps the opposing toothed bronze jaws upward. The battle tactic owns placement and capture.",
+  "notes": "A/OFF is open and armed; B/ON snaps the opposing toothed bronze jaws upward. The battle tactic owns placement and capture. All authored part dimensions, translations and A/B states are 75% of the original size; Tin Bronze #CD7F32.",
   "footprint": {
     "w": 1,
     "d": 1
@@ -27,18 +27,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#87633c",
-      "color": "#87633c",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
         "x": 0,
-        "y": 0.035,
+        "y": 0.02625,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.72,
-        "sy": 0.07,
-        "sz": 0.78
+        "sx": 0.54,
+        "sy": 0.0525,
+        "sz": 0.585
       },
       "segments": 16
     },
@@ -51,18 +51,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
         "x": 0,
-        "y": 0.095,
+        "y": 0.07125,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.29,
-        "sy": 0.045,
-        "sz": 0.39
+        "sx": 0.2175,
+        "sy": 0.03375,
+        "sz": 0.2925
       },
       "topScaleX": 0.92,
       "topScaleZ": 0.92
@@ -76,18 +76,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
         "x": 0,
-        "y": 0.105,
-        "z": -0.35,
+        "y": 0.07875,
+        "z": -0.2625,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.24,
-        "sy": 0.15,
-        "sz": 0.12
+        "sx": 0.18,
+        "sy": 0.1125,
+        "sz": 0.09
       }
     },
     {
@@ -99,18 +99,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
         "x": 0,
-        "y": 0.105,
-        "z": 0.35,
+        "y": 0.07875,
+        "z": 0.2625,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.24,
-        "sy": 0.15,
-        "sz": 0.12
+        "sx": 0.18,
+        "sy": 0.1125,
+        "sz": 0.09
       }
     },
     {
@@ -122,18 +122,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.31,
-        "y": 0.105,
+        "x": -0.2325,
+        "y": 0.07875,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.085,
-        "sy": 0.085,
-        "sz": 0.64
+        "sx": 0.06375,
+        "sy": 0.06375,
+        "sz": 0.48
       }
     },
     {
@@ -145,18 +145,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.16,
-        "y": 0.105,
-        "z": -0.285,
+        "x": -0.12,
+        "y": 0.07875,
+        "z": -0.21375,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.31,
-        "sy": 0.075,
-        "sz": 0.075
+        "sx": 0.2325,
+        "sy": 0.05625,
+        "sz": 0.05625
       }
     },
     {
@@ -168,18 +168,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.16,
-        "y": 0.105,
-        "z": 0.285,
+        "x": -0.12,
+        "y": 0.07875,
+        "z": 0.21375,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.31,
-        "sy": 0.075,
-        "sz": 0.075
+        "sx": 0.2325,
+        "sy": 0.05625,
+        "sz": 0.05625
       }
     },
     {
@@ -191,18 +191,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.31,
-        "y": 0.184,
-        "z": -0.24,
+        "x": -0.2325,
+        "y": 0.138,
+        "z": -0.18,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -216,18 +216,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.31,
-        "y": 0.184,
-        "z": -0.12,
+        "x": -0.2325,
+        "y": 0.138,
+        "z": -0.09,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -241,18 +241,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.31,
-        "y": 0.184,
+        "x": -0.2325,
+        "y": 0.138,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -266,18 +266,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.31,
-        "y": 0.184,
-        "z": 0.12,
+        "x": -0.2325,
+        "y": 0.138,
+        "z": 0.09,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -291,18 +291,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": -0.31,
-        "y": 0.184,
-        "z": 0.24,
+        "x": -0.2325,
+        "y": 0.138,
+        "z": 0.18,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -316,18 +316,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.31,
-        "y": 0.105,
+        "x": 0.2325,
+        "y": 0.07875,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.085,
-        "sy": 0.085,
-        "sz": 0.64
+        "sx": 0.06375,
+        "sy": 0.06375,
+        "sz": 0.48
       }
     },
     {
@@ -339,18 +339,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.16,
-        "y": 0.105,
-        "z": -0.285,
+        "x": 0.12,
+        "y": 0.07875,
+        "z": -0.21375,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.31,
-        "sy": 0.075,
-        "sz": 0.075
+        "sx": 0.2325,
+        "sy": 0.05625,
+        "sz": 0.05625
       }
     },
     {
@@ -362,18 +362,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#aa8050",
-      "color": "#aa8050",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.16,
-        "y": 0.105,
-        "z": 0.285,
+        "x": 0.12,
+        "y": 0.07875,
+        "z": 0.21375,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.31,
-        "sy": 0.075,
-        "sz": 0.075
+        "sx": 0.2325,
+        "sy": 0.05625,
+        "sz": 0.05625
       }
     },
     {
@@ -385,18 +385,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.31,
-        "y": 0.184,
-        "z": -0.24,
+        "x": 0.2325,
+        "y": 0.138,
+        "z": -0.18,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -410,18 +410,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.31,
-        "y": 0.184,
-        "z": -0.12,
+        "x": 0.2325,
+        "y": 0.138,
+        "z": -0.09,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -435,18 +435,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.31,
-        "y": 0.184,
+        "x": 0.2325,
+        "y": 0.138,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -460,18 +460,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.31,
-        "y": 0.184,
-        "z": 0.12,
+        "x": 0.2325,
+        "y": 0.138,
+        "z": 0.09,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -485,18 +485,18 @@
       "materialLighting": "unlit",
       "materialFillMode": "always",
       "materialFillEnabled": true,
-      "materialFillColor": "#c09965",
-      "color": "#c09965",
+      "materialFillColor": "#CD7F32",
+      "color": "#CD7F32",
       "transform": {
-        "x": 0.31,
-        "y": 0.184,
-        "z": 0.24,
+        "x": 0.2325,
+        "y": 0.138,
+        "z": 0.18,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.072,
-        "sy": 0.105,
-        "sz": 0.075
+        "sx": 0.054,
+        "sy": 0.07875,
+        "sz": 0.05625
       },
       "topScaleX": 0.12,
       "topScaleZ": 0.12
@@ -529,410 +529,410 @@
       "parts": {
         "left_jaw": {
           "off": {
-            "x": -0.31,
-            "y": 0.105,
+            "x": -0.2325,
+            "y": 0.07875,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.085,
-            "sy": 0.085,
-            "sz": 0.64
+            "sx": 0.06375,
+            "sy": 0.06375,
+            "sz": 0.48
           },
           "on": {
-            "x": -0.064453,
-            "y": 0.408226,
+            "x": -0.04833975,
+            "y": 0.3061695,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.085,
-            "sy": 0.085,
-            "sz": 0.64
+            "sx": 0.06375,
+            "sy": 0.06375,
+            "sz": 0.48
           }
         },
         "left_arm_back": {
           "off": {
-            "x": -0.16,
-            "y": 0.105,
-            "z": -0.285,
+            "x": -0.12,
+            "y": 0.07875,
+            "z": -0.21375,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.033266,
-            "y": 0.261504,
-            "z": -0.285,
+            "x": -0.0249495,
+            "y": 0.196128,
+            "z": -0.21375,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           }
         },
         "left_arm_front": {
           "off": {
-            "x": -0.16,
-            "y": 0.105,
-            "z": 0.285,
+            "x": -0.12,
+            "y": 0.07875,
+            "z": 0.21375,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.033266,
-            "y": 0.261504,
-            "z": 0.285,
+            "x": -0.0249495,
+            "y": 0.196128,
+            "z": 0.21375,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           }
         },
         "left_tooth_0": {
           "off": {
-            "x": -0.31,
-            "y": 0.184,
-            "z": -0.24,
+            "x": -0.2325,
+            "y": 0.138,
+            "z": -0.18,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.012821,
-            "y": 0.424651,
-            "z": -0.24,
+            "x": 0.00961575,
+            "y": 0.31848825,
+            "z": -0.18,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "left_tooth_1": {
           "off": {
-            "x": -0.31,
-            "y": 0.184,
-            "z": -0.12,
+            "x": -0.2325,
+            "y": 0.138,
+            "z": -0.09,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.012821,
-            "y": 0.424651,
-            "z": -0.12,
+            "x": 0.00961575,
+            "y": 0.31848825,
+            "z": -0.09,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "left_tooth_2": {
           "off": {
-            "x": -0.31,
-            "y": 0.184,
+            "x": -0.2325,
+            "y": 0.138,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.012821,
-            "y": 0.424651,
+            "x": 0.00961575,
+            "y": 0.31848825,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "left_tooth_3": {
           "off": {
-            "x": -0.31,
-            "y": 0.184,
-            "z": 0.12,
+            "x": -0.2325,
+            "y": 0.138,
+            "z": 0.09,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.012821,
-            "y": 0.424651,
-            "z": 0.12,
+            "x": 0.00961575,
+            "y": 0.31848825,
+            "z": 0.09,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "left_tooth_4": {
           "off": {
-            "x": -0.31,
-            "y": 0.184,
-            "z": 0.24,
+            "x": -0.2325,
+            "y": 0.138,
+            "z": 0.18,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.012821,
-            "y": 0.424651,
-            "z": 0.24,
+            "x": 0.00961575,
+            "y": 0.31848825,
+            "z": 0.18,
             "rx": 0,
             "ry": 0,
             "rz": -78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "right_jaw": {
           "off": {
-            "x": 0.31,
-            "y": 0.105,
+            "x": 0.2325,
+            "y": 0.07875,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.085,
-            "sy": 0.085,
-            "sz": 0.64
+            "sx": 0.06375,
+            "sy": 0.06375,
+            "sz": 0.48
           },
           "on": {
-            "x": 0.064453,
-            "y": 0.408226,
+            "x": 0.04833975,
+            "y": 0.3061695,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.085,
-            "sy": 0.085,
-            "sz": 0.64
+            "sx": 0.06375,
+            "sy": 0.06375,
+            "sz": 0.48
           }
         },
         "right_arm_back": {
           "off": {
-            "x": 0.16,
-            "y": 0.105,
-            "z": -0.285,
+            "x": 0.12,
+            "y": 0.07875,
+            "z": -0.21375,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.033266,
-            "y": 0.261504,
-            "z": -0.285,
+            "x": 0.0249495,
+            "y": 0.196128,
+            "z": -0.21375,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           }
         },
         "right_arm_front": {
           "off": {
-            "x": 0.16,
-            "y": 0.105,
-            "z": 0.285,
+            "x": 0.12,
+            "y": 0.07875,
+            "z": 0.21375,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           },
           "on": {
-            "x": 0.033266,
-            "y": 0.261504,
-            "z": 0.285,
+            "x": 0.0249495,
+            "y": 0.196128,
+            "z": 0.21375,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.31,
-            "sy": 0.075,
-            "sz": 0.075
+            "sx": 0.2325,
+            "sy": 0.05625,
+            "sz": 0.05625
           }
         },
         "right_tooth_0": {
           "off": {
-            "x": 0.31,
-            "y": 0.184,
-            "z": -0.24,
+            "x": 0.2325,
+            "y": 0.138,
+            "z": -0.18,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.012821,
-            "y": 0.424651,
-            "z": -0.24,
+            "x": -0.00961575,
+            "y": 0.31848825,
+            "z": -0.18,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "right_tooth_1": {
           "off": {
-            "x": 0.31,
-            "y": 0.184,
-            "z": -0.12,
+            "x": 0.2325,
+            "y": 0.138,
+            "z": -0.09,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.012821,
-            "y": 0.424651,
-            "z": -0.12,
+            "x": -0.00961575,
+            "y": 0.31848825,
+            "z": -0.09,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "right_tooth_2": {
           "off": {
-            "x": 0.31,
-            "y": 0.184,
+            "x": 0.2325,
+            "y": 0.138,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.012821,
-            "y": 0.424651,
+            "x": -0.00961575,
+            "y": 0.31848825,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "right_tooth_3": {
           "off": {
-            "x": 0.31,
-            "y": 0.184,
-            "z": 0.12,
+            "x": 0.2325,
+            "y": 0.138,
+            "z": 0.09,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.012821,
-            "y": 0.424651,
-            "z": 0.12,
+            "x": -0.00961575,
+            "y": 0.31848825,
+            "z": 0.09,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "right_tooth_4": {
           "off": {
-            "x": 0.31,
-            "y": 0.184,
-            "z": 0.24,
+            "x": 0.2325,
+            "y": 0.138,
+            "z": 0.18,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           },
           "on": {
-            "x": -0.012821,
-            "y": 0.424651,
-            "z": 0.24,
+            "x": -0.00961575,
+            "y": 0.31848825,
+            "z": 0.18,
             "rx": 0,
             "ry": 0,
             "rz": 78,
-            "sx": 0.072,
-            "sy": 0.105,
-            "sz": 0.075
+            "sx": 0.054,
+            "sy": 0.07875,
+            "sz": 0.05625
           }
         },
         "trigger": {
           "off": {
             "x": 0,
-            "y": 0.095,
+            "y": 0.07125,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.29,
-            "sy": 0.045,
-            "sz": 0.39
+            "sx": 0.2175,
+            "sy": 0.03375,
+            "sz": 0.2925
           },
           "on": {
             "x": 0,
-            "y": 0.065,
+            "y": 0.04875,
             "z": 0,
             "rx": 0,
             "ry": 0,
             "rz": 0,
-            "sx": 0.29,
-            "sy": 0.045,
-            "sz": 0.39
+            "sx": 0.2175,
+            "sy": 0.03375,
+            "sz": 0.2925
           }
         }
       }

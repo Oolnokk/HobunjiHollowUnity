@@ -1504,6 +1504,26 @@
       box-shadow: 0 3px 10px rgba(0,0,0,0.28);
     }
     #btnCombatInput:active { transform: translate(50%,50%) scale(0.92); }
+    #btnCombatInput .combat-tactic-icon {
+      position: relative; z-index: 2; font-size: 1.2em; line-height: 1; pointer-events: none;
+    }
+    #btnCombatInput .combat-tactic-level {
+      position: absolute; inset: 0; border-radius: 50%; overflow: hidden; pointer-events: none; z-index: 1;
+      --trap-recharge: 0%;
+    }
+    #btnCombatInput .combat-tactic-level::before {
+      content: ''; position: absolute; inset: auto 0 0; height: var(--trap-recharge);
+      box-sizing: border-box; background: rgba(98,182,221,.35);
+      border-top: 1.5px solid rgba(177,229,255,.95);
+    }
+    #btnCombatInput .combat-tactic-fraction {
+      position: absolute; inset: 0; display: grid; place-items: center; z-index: 3;
+      font: bold clamp(12px, calc(.34 * var(--col)), 19px)/1 sans-serif;
+      color: white; -webkit-text-stroke: 2px #000; paint-order: stroke fill;
+      text-shadow: 0 1px 2px #000; pointer-events: none;
+    }
+    #btnCombatInput .combat-tactic-fraction[hidden],
+    #btnCombatInput .combat-tactic-level[hidden] { display: none; }
     /* ── Weapon quick-switch: first (leftmost, 9:00) position on the outer
        ring now that put-away is gone. Enters melee from a normal tool, then
        swaps directly between the dedicated melee/ranged slots. Always

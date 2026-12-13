@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const gear={},player={x:0,y:0,angle:0,health:100},fall=[],impacts=[];
-let area='farm',key='pole',ready=true,stopped=0;
+let area='farm',key='pole',ready=true,stopped=0,canPlace=true;
 const defs={pole:{shapeKey:'fishingspear'},axe:{shapeKey:'hatchet'},ordinary:{shapeKey:'workhammer'},torch:{shapeKey:'hachutuTorchStaff'},dagger:{shapeKey:'dagger',slots:['weapon','ranged']}};
 const learned=new Set();
 const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},HobunjiHandToolGrips:{isDualWieldWeapon:k=>k==='dagger'},PlayerJump:{
@@ -15,7 +15,7 @@ const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},Hobu
 }};
 vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window});
 const B=window.BattleTactics;
-B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,getVaultHeight:()=>2,getGroundY:()=>0,canPlaceTrap:()=>true,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,getVaultHeight:()=>2,getGroundY:()=>0,canPlaceTrap:()=>canPlace,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
 assert.equal(B.eligibility('vault','pole'),true);
 assert.equal(B.eligibility('vault','torch'),true);
 assert.equal(B.eligibility('vault','mixed'),true);
@@ -55,16 +55,73 @@ B.vaultLanding(player,0);assert.equal(fall.length,1,'landing awaits committed st
 B.attackFinished(player,miss);assert.equal(fall.length,1,'self impact is deferred until landing has completed');
 B.tick(.01,area);assert.equal(fall.length,2);assert.equal(fall[1].actor,player);
 assert.equal(B.assign('beastTrap'),true);key='ordinary';
-assert.equal(B.activateSelected(),true);assert.equal(B.activateSelected(),false,'only one deployed trap');
+assert.equal(B.activateSelected(),true);
+player.x=64;assert.equal(B.activateSelected(),true);
+player.x=128;assert.equal(B.activateSelected(),true);
+assert.equal(B.trapChargeStatus().charges,0);assert.equal(B.trapChargeStatus().active,3);
+assert.equal(B.activateSelected(),false,'fourth deployment needs a replenished charge');
+player.x=0;
 const trapped={x:41.6,y:0,health:100,areaId:area,id:'trapped'};
 assert.equal(B.trapOwnsMovement({...trapped,isCompanion:true},area),false);
 assert.equal(B.trapOwnsMovement(trapped,area),true);
 assert.equal(stopped,1);assert.equal(B.trapOwnsMovement(trapped,area),true);assert.equal(stopped,1);
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),true);
 assert.equal(impacts.length,1);assert.equal(impacts[0][1].bladedHazard,true);assert.equal(impacts[0][2],1);
-B.tick(5.1,area);assert.equal(B.trapOwnsMovement(trapped,area),false);
+const second={...trapped,x:105.6,id:'second'};
+assert.equal(B.trapOwnsMovement(second,area),true,'separate trap holds a different enemy');
+assert.equal(B.trapChargeStatus().active,3);
+B.tick(4,area);assert.equal(B.trapChargeStatus().rechargeProgress,.5);
+B.tick(1.1,area);assert.equal(B.trapOwnsMovement(trapped,area),false);
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),false);
+assert.equal(B.trapChargeStatus().active,1);
+B.tick(2.9,area);assert.equal(B.trapChargeStatus().charges,1);
+player.x=0;assert.equal(B.activateSelected(),true);
+assert.equal(B.trapChargeStatus().charges,0);
+assert.equal(B.trapChargeStatus().rechargeSeconds,8);
+B.tick(8,area);assert.equal(B.activateSelected(),true); // Third live trap.
+assert.equal(B.trapChargeStatus().active,3);
+B.tick(8,area);assert.equal(B.trapChargeStatus().active,2,'original armed trap expires normally');
+B.tick(8,area);assert.equal(B.trapChargeStatus().charges,2);
+B.tick(8,area);assert.equal(B.trapChargeStatus().charges,3);
+assert.equal(B.trapChargeStatus().active,0);
+for(let i=0;i<3;i++){player.x=i*64;assert.equal(B.activateSelected(),true);}
+B.tick(8,area);player.x=192;
+canPlace=false;assert.equal(B.activateSelected(),false);
+assert.equal(B.trapChargeStatus().active,3);assert.equal(B.trapChargeStatus().charges,1);
+assert.equal(B.debugSnapshot().traps[0].x,41.6,'rejected placement cannot evict or spend');
+canPlace=true;assert.equal(B.activateSelected(),true);
+assert.equal(B.trapChargeStatus().active,3);
+assert.equal(B.debugSnapshot().traps[0].x,105.6,'fourth placement evicts the oldest only');
+assert.equal(B.trapChargeStatus().charges,0);
+B.tick(4,area);area='other';B.tick(4,area);
+assert.equal(B.trapChargeStatus().active,0,'area switch clears deployables');
+assert.equal(B.trapChargeStatus().charges,1,'area switch cannot refill charges');
+B.tick(16,area);assert.equal(B.trapChargeStatus().charges,3,'large dt refills sequential charges');
+area='farm';player.x=0;
 console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
+
+// The actual tactic module drives the same static arch nodes used by game.js.
+{
+  let mode='weapon', label='Battle tactic or ranged flask', level='', writes=0;
+  let owner={battleTactic:'beastTrap'};
+  const icon={textContent:'⚔️'},fraction={textContent:'',hidden:true},fill={hidden:true,style:{setProperty(_k,v){level=v;writes++;}}};
+  const nodes={'.combat-tactic-icon':icon,'.combat-tactic-fraction':fraction,'.combat-tactic-level':fill};
+  const button={isConnected:true,querySelector:key=>nodes[key],getAttribute:()=>label,setAttribute:(_k,v)=>{label=v;}};
+  const hudWindow={TechniqueScrolls:{isBattleTacticUnlocked:()=>true}};
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window:hudWindow,document:{getElementById:()=>button}});
+  const hud=hudWindow.BattleTactics;
+  hud.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:()=>({}),getGearInventory:()=>owner,canActivate:()=>true,getGroundY:()=>0,canPlaceTrap:()=>true,getCombatInputMode:()=>mode,getRangedFlaskIcon:()=>'🍶'});
+  hud.tick(0,area);
+  assert.equal(icon.textContent,'🪤');assert.equal(fraction.textContent,'3/3');assert.equal(fill.hidden,true);
+  assert.equal(hud.activateSelected(),true);assert.equal(fraction.textContent,'2/3');assert.equal(fill.hidden,false);
+  hud.tick(4,area);assert.equal(level,'50%');const before=writes;hud.tick(0,area);assert.equal(writes,before);
+  mode='ranged';hud.tick(0,area);assert.equal(icon.textContent,'🍶');assert.equal(fraction.hidden,true);assert.equal(fill.hidden,true);
+  mode='weapon';hud.tick(4,area);assert.equal(fraction.textContent,'3/3');assert.equal(fill.hidden,true);
+  assert.equal(hud.activateSelected(),true);owner={battleTactic:'beastTrap'};hud.tick(0,area);
+  assert.equal(hud.trapChargeStatus().charges,3);assert.equal(hud.trapChargeStatus().active,0);
+  owner.battleTactic='vault';hud.tick(0,area);assert.equal(icon.textContent,'⬆️');assert.equal(fraction.hidden,true);
+}
+
 
 const captive={id:'captive',x:64,y:0,areaId:area,health:100,isBandit:true,enemyClass:'bandit',banditRank:'grunt'};
 const released=[],lunges=[],flights=[],landings=[];let head={x:1.2,y:.8,z:.2},obstacle=null,dev=false,strike=null,cancelThrow=null;
@@ -180,7 +237,10 @@ console.log('Quick-throw native projectile launch, cover fallback, target rankin
 
 const trapAsset=JSON.parse(fs.readFileSync('docs/config/furniture-authored/beastTrap.json','utf8'));
 assert.equal(trapAsset.key,'beastTrap');assert.equal(trapAsset.puzzle.blocksMovement,false);
-assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.materialFillEnabled));
+assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.materialFillEnabled&&p.materialFillColor==='#CD7F32'&&p.color==='#CD7F32'));
+assert.equal(trapAsset.parts.find(p=>p.id==='base').transform.sx,.54);
+assert.equal(trapAsset.puzzle.motion.parts.left_jaw.off.x,-.2325);
+assert.equal(trapAsset.puzzle.motion.parts.left_jaw.on.rz,-78);
 assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
 assert.equal(B.UNLOCK_ITEMS.hook.source,'Gullet Fish');
 const gameSource=fs.readFileSync('docs/game.js','utf8'); // Inspect the live Hook animation adapter rather than the dependency stub above.
