@@ -4472,7 +4472,7 @@
 
   // Independent of the replay mode. Read only the scene's indexed horizontal water.
   // Normal rendering retains its existing sliced classification cadence.
-  function createWaterSurfaceSampler(scene) {
+  function createWaterSurfaceSampler(scene, allowWeatherWaterAt) {
     if (!scene?.isScene || retiredScenes.has(scene)) return null;
     if (classificationScheduled) flushClassification();
     if (!lastSceneScan.has(scene)) scanScene(scene);
@@ -4488,7 +4488,10 @@
       if (!m || m[0] !== 1 || m[2] !== 0 || m[4] !== 0 || m[6] !== 0 ||
           m[8] !== 0 || m[10] !== 1 || m[12] !== 0 || m[14] !== 0 ||
           m[1] !== 0 || m[9] !== 0 || !(m[5] > 0)) continue;
-      surfaces.push({ footprint, scaleY: m[5], offsetY: m[13] });
+      const data = cover.userData; // Existing mesh classification distinguishes weather water from authored ponds and waterways.
+      const weatherWater = data.waterSurfaceRole === 'flood'
+        || data.mergedWaterStatKey === 'farm dynamic' || data.mergedWaterStatKey === 'town dynamic'; // Used only by the optional swim-pose filter.
+      surfaces.push({ footprint, scaleY: m[5], offsetY: m[13], weatherWater });
     }
     if (!surfaces.length) return null;
     // Reject dry tiles once even when several character parts/actors share the same tile.
@@ -4508,13 +4511,16 @@
         }
       }
       let top = -Infinity;
-      for (const { footprint: f, scaleY, offsetY } of candidates) {
+      for (const { footprint: f, scaleY, offsetY, weatherWater } of candidates) {
         const [left, north, right, south] = f.bounds;
         if (col < left || col >= right || row < north || row >= south) continue;
         if (f.tiles && !f.tiles.has(key)) continue;
         const tileY = f.tileMaxY?.get(key); // Local exception geometry wins over the flat baseline.
         if (!Number.isFinite(tileY) && f.rectangles && !f.rectangles.some(r =>
           x >= r.col && x < r.col + r.width && z >= r.row && z < r.row + r.height)) continue;
+        // A flood can replace the visible native river mesh, so filter its
+        // occupied tiles rather than excluding the entire surface.
+        if (weatherWater && allowWeatherWaterAt && !allowWeatherWaterAt(col, row)) continue;
         let y = tileY ?? f.baselineMaxY;
         const slope = f.tileSlopeY?.get(key);
         if (slope) {
