@@ -35,6 +35,19 @@
     return equipped(deps);
   }
 
+  let previewKey = ''; // Editor selection is not persisted as player equipment.
+  function setPreview(key) { previewKey = key === 'roundshield' || key === 'dagger' ? key : ''; }
+  function getPreview() { return previewKey; }
+  function presentation() {
+    const editor=root.HobunjiAttackEditorToolContext;
+    if(!editor)return active();
+    const mainKey=editor.toolKey,grips=root.HobunjiHandToolGrips;
+    if(!previewKey||grips?.currentGripContext?.()!=='melee'||!grips?.isDualWieldWeapon?.(mainKey))return null;
+    return {key:previewKey,mainKey,profile:previewKey==='roundshield'?ROUND_SHIELD:DAGGER,preview:true};
+  }
+  function independentGuard(state) {
+    return !!state&&(state.profile.animation===ANIMATION.HAND||root.HobunjiHandToolGrips?.offhandAttachmentForTool?.(state.key)?.independentGuard===true);
+  }
   function incomingMultiplier(state = active()) { return state ? 1 - state.profile.defense : 1; }
   function outgoingMultiplier(state = active()) { return state ? 1 - state.profile.offense : 1; }
   function debugSnapshot() {
@@ -46,7 +59,7 @@
       latestChange: 'Shield role uses independent offhand art and Held 2 ownership.' };
   }
   const api = Object.freeze({ SLOT, ANIMATION, ROUND_SHIELD, DAGGER, profileFor, resolve, equipped, active,
-    incomingMultiplier, outgoingMultiplier, debugSnapshot });
+    presentation, setPreview, getPreview, independentGuard, incomingMultiplier, outgoingMultiplier, debugSnapshot });
   root.HobunjiShieldEquipment = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

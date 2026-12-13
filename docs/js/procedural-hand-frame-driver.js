@@ -569,7 +569,7 @@
   }
 
   function clearPlayerShield(record) {
-    if (!inAttackEditor() && gameDeps?.playerMesh && record.rig?.parent === gameDeps.playerMesh) global.HobunjiShieldVisuals?.clear?.();
+    if (inAttackEditor() ? !record.avatarRoot?.userData?.proceduralHandToolHolder : gameDeps?.playerMesh && record.rig?.parent === gameDeps.playerMesh) global.HobunjiShieldVisuals?.clear?.();
   }
   function applyFallbackBoth(record) {
     clearPlayerShield(record);
@@ -960,8 +960,9 @@
           }
         }
       }
-      if (!inAttackEditor() && gameDeps?.playerMesh && record.rig?.parent === gameDeps.playerMesh) {
-        const shield = !leftOverridden && toolHolder === gameDeps.toolHolder ? global.HobunjiShieldEquipment?.active?.() : null;
+      const editorOwner = inAttackEditor() && !record.avatarRoot?.userData?.proceduralHandToolHolder && toolHolder === global.HobunjiAttackEditorToolContext?.toolHolder; // Only the primary editor preview may own offhand art.
+      if (editorOwner || (!inAttackEditor() && gameDeps?.playerMesh && record.rig?.parent === gameDeps.playerMesh)) {
+        const shield = !leftOverridden && (editorOwner || toolHolder === gameDeps.toolHolder) ? global.HobunjiShieldEquipment?.presentation?.() : null;
         global.HobunjiShieldVisuals?.sync?.(record,shield,shieldGripFrame,scaleIdentity);
       }
       record.lastToolKey = toolKey || null;

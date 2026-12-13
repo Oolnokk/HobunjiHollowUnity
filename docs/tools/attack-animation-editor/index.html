@@ -356,7 +356,9 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261213shieldRebase1"></script>
+<script src="../../js/shield-equipment.js?v=20261213offhandEditor1"></script>
+<script src="../../js/shield-visuals.js?v=20261213offhandEditor1"></script>
+<script src="../../js/held-action-animations.js?v=20261213offhandEditor1"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -1261,7 +1263,7 @@ function disposeToolPlaneMesh(g) {
 }
 function buildToolPlaneMesh(toolKey) {
   return new Promise(resolve => {
-    const def = TOOL_SPRITE_DEFS[toolKey];
+    const def = TOOL_SPRITE_DEFS[toolKey] || (toolKey==='roundshield'?{label:'Round Shield',sprite:'../../assets/toolsprites/roundshield.png',animStyle:'sweep'}:null); // Offhand-only sprite, not added to main weapon selector.
     if (!def) { resolve(null); return; }
     toolTexLoader.load(def.sprite, tex => {
       tex.magFilter = tex.minFilter = THREE.NearestFilter;
@@ -2991,6 +2993,12 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   get freeOffhandAnchor() { return toolBase; }, // The invisible 1H offhand is body-relative, never head-relative.
   get bodyRoot() { return rig; }, // Dual Wield mirrors the offhand anchor in this already-body-yawed frame without changing bodyYaw itself.
   get toolPlaneMesh() { return toolPlaneMesh; },
+  async buildOffhandVisual(key) {
+    const visual=await buildToolPlaneMesh(key);
+    if(visual)visual.scale.x=1; // Independent offhand never inherits the main weapon mirror flag.
+    return visual;
+  },
+  disposeOffhandVisual: disposeToolPlaneMesh,
   // Offhand idle authoring: where the visible offhand copy's origin sits relative to the saved (hidden source) pose,
   // in the pose's own un-rotated units. Rotation sliders use it to turn the weapon you see in place.
   offhandPivotPoseOffset() {
@@ -3291,6 +3299,10 @@ async function restoreCoreHistoryState(snapshot) {
     await setToolSprite(snapshot.toolSprite);
   }
   if (snapshot.toolMirrored != null) setMirroredPreview(snapshot.toolMirrored === true);
+  const offhandSelect=$('handOffhandPreview'); // Restore preview context as part of existing undo/redo.
+  if(offhandSelect&&snapshot.offhandPreview!=null){
+    offhandSelect.value=snapshot.offhandPreview;offhandSelect.dispatchEvent(new Event('change',{bubbles:true}));
+  }
 
   const speciesChanged = snapshot.avatarSpecies && $('avatarSpecies').value !== snapshot.avatarSpecies;
   const genderChanged = snapshot.avatarGender && $('avatarGender').value !== snapshot.avatarGender;
@@ -3335,6 +3347,7 @@ window.HobunjiAttackEditorState = Object.freeze({
       editPhase,
       toolSprite: $('toolSpriteSelect').value,
       toolMirrored,
+      offhandPreview: window.HobunjiShieldEquipment?.getPreview?.() || '',
       avatarSpecies: $('avatarSpecies').value,
       avatarGender: $('avatarGender').value,
       neckStrength: Number($('neckStrength').value),

@@ -3454,6 +3454,41 @@
   const WEAPON_HEIGHT_PRESET='weapon-height-inactive-20261126-v1'; // Reset existing weapon settings once; later explicit edits remain authorable.
   const KYLIE_SCALE_PRESET = 'kylie-scale-20261128-v1'; // One-time Kylie-only migration for saved grip drafts.
   function defaultHeightMultiplier(key){return key==='kylie'?DEFAULT_DATA.tools.kylie.heightMultiplier:isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
+  // Shared item-shape calibration; distinct from main-hand grips and attack keyframes.
+  const OFFHAND_DEFAULTS = {
+    roundshield: {x:0,y:0,z:.045,pitch:90,yaw:0,roll:0,scale:1},
+    dagger: {x:0,y:0,z:0,pitch:0,yaw:0,roll:0,scale:1,independentGuard:true,
+      guard:{x:.18,y:.10,z:.22,pitch:-65,yaw:65,roll:25}},
+  }; // Provisional guard pose, authorable in the existing Grip tab.
+  const OFFHAND_CHANNELS = ['x','y','z','pitch','yaw','roll']; // Shared validation and editor controls.
+  function offhandNumber(v, fallback, min, max) {
+    return typeof v==='number'&&Number.isFinite(v)?Math.max(min,Math.min(max,v)):fallback;
+  }
+  function normalizeOffhandAttachments(raw) {
+    const result={};
+    for (const [key,base] of Object.entries(OFFHAND_DEFAULTS)) {
+      const input=raw?.[key]||{}, entry={};
+      for (const c of OFFHAND_CHANNELS) {
+        const limit=['x','y','z'].includes(c)?1.5:180;
+        entry[c]=offhandNumber(input[c],base[c],-limit,limit);
+      }
+      entry.scale=offhandNumber(input.scale,base.scale,.1,3);
+      if (base.guard) {
+        entry.independentGuard=typeof input.independentGuard==='boolean'?input.independentGuard:base.independentGuard;
+        entry.guard={};
+        for (const c of OFFHAND_CHANNELS) {
+          const limit=['x','y','z'].includes(c)?1.5:180;
+          entry.guard[c]=offhandNumber(input.guard?.[c],base.guard[c],-limit,limit);
+        }
+      }
+      result[key]=entry;
+    }
+    return result;
+  }
+  function offhandAttachmentForTool(value) {
+    const key=toolKeyFor(value);
+    return Object.prototype.hasOwnProperty.call(data.offhandAttachments,key)?data.offhandAttachments[key]:null;
+  }
   function normalizeData(raw) {
     const next = clone(raw || DEFAULT_DATA);
     const previousPrimaryRotationPreset = next.primaryRotationPreset; // Missing/older marker means saved grip rotations need the new authoritative weapon table once.
@@ -3466,6 +3501,7 @@
     const resetFluteGrip = next.fluteGripPreset !== FLUTE_GRIP_PRESET; // Previously saved flute grips adopt these exported coordinates only once.
     const resetAuthoredHandRotations = next.authoredHandRotationsPreset !== AUTHORED_HAND_ROTATIONS_PRESET; // Prior drafts get the corrected hand rotations once, without migrating tool placement.
     next.schema = SCHEMA;
+    next.offhandAttachments = normalizeOffhandAttachments(next.offhandAttachments);
     next.secondaryGripPreset = SECONDARY_GRIP_PRESET;
     next.twoHandSpanPreset = TWO_HAND_SPAN_PRESET;
     next.manualMeleeSpanPreset = MANUAL_MELEE_SPAN_PRESET;
@@ -4125,11 +4161,12 @@
   }
 
   function currentSecondaryGripAnimationState() {
-    if (inAttackEditor()) return editorAnimationGripState();
-    const state = runtimeAnimationGripState();
-    const shield = global.HobunjiShieldEquipment?.active?.(); // Player-only; NPC animation states remain actor-owned.
+    const state = inAttackEditor() ? editorAnimationGripState() : runtimeAnimationGripState();
+    const shield = global.HobunjiShieldEquipment?.presentation?.(); // Shared preview/local-player role; NPCs retain actor-owned grip state.
     if (!shield) return state;
     if (shield.profile.animation === 'hand') return { ...state, influence:0, dualWieldInfluence:0, dualWieldIdleBlend:0, offhandIdleBlend:1, offhandIdlePose:null, source:'shield-hand-idle' };
+    const attachment = offhandAttachmentForTool(shield.key);
+    if (attachment?.independentGuard) return { ...state, influence:0, dualWieldInfluence:0, dualWieldIdleBlend:0, offhandIdleBlend:1, offhandIdlePose:attachment.guard, source:'parrying-guard' };
     if (state.dualWieldInfluence <= 0.0001) return { ...state, offhandIdleBlend:1 };
     return state; // Preserve authored dual-wield motion for parrying weapons.
   }
@@ -4415,6 +4452,7 @@
   function editorToolChanged() {
     editorHandPreview = null;
     syncEditorSpanUi();
+    refreshOffhandEditor?.();
     patchEditorJsonView();
     if (isDualWieldWeapon(editorCurrentToolKey()) && editorSecondaryPoses.neutral.dualWield && editorGripContext() === 'melee') global.AttackIdleStanceEditor?.previewDualWieldMain?.();
   }
@@ -4499,6 +4537,61 @@
   function customGripAxisForTool(value) { return normalizeCustomGripAxis(ensureTool(value)?.customGripAxis); } // Public read-only copy for editor gizmos, previews and diagnostics.
 
   let editorUi = null;
+  let refreshOffhandEditor = null; // Event-driven refresh, never part of the per-frame grip UI loop.
+  function installOffhandEditor(host) {
+    const policy=global.HobunjiShieldEquipment;
+    if(!policy)return;
+    const panel=document.createElement('div');
+    panel.id='handOffhandAttachmentPanel';
+    panel.innerHTML=`
+      <div class="hr"></div><div class="poseGroupHead">Independent offhand item</div>
+      <div class="field"><label for="handOffhandPreview">Preview offhand equipment</label>
+        <select id="handOffhandPreview"><option value="">None / ordinary weapon grip</option><option value="roundshield">Round Shield</option><option value="dagger">Dagger (parrying)</option></select></div>
+      <div class="help" id="handOffhandStatus"></div>
+      <div id="handOffhandFields"><div class="help">Left-hand-relative position, rotation and scale. Shield values are absolute; dagger values correct its normal grip.</div></div>
+      <div id="handParryGuardFields"><div class="hr"></div><div class="poseGroupHead">Parrying guard stance</div>
+        <label class="fieldRow"><input id="handParryIndependentGuard" type="checkbox"> Use independent guard instead of paired-weapon motion</label>
+        <div class="help">Body-relative guard target during idle and attacks; ordinary dual wield is unchanged.</div><div id="handParryPoseFields"></div></div>
+      <div class="row"><button id="handOffhandReset" type="button" class="warn">Reset selected offhand</button></div>`;
+    host.appendChild(panel);
+    const get=id=>panel.querySelector('#'+id);
+    const select=get('handOffhandPreview'),status=get('handOffhandStatus'),fields=get('handOffhandFields');
+    const guardFields=get('handParryGuardFields'),independent=get('handParryIndependentGuard'),guardPose=get('handParryPoseFields'),reset=get('handOffhandReset');
+    const pairs={},guardPairs={}; // Slider/number pairs use the existing editor field factory.
+    const channels=[['x','X position',-1.5,1.5,.005],['y','Y position',-1.5,1.5,.005],['z','Z position',-1.5,1.5,.005],['pitch','X rotation°',-180,180,1],['yaw','Y rotation°',-180,180,1],['roll','Z rotation°',-180,180,1]];
+    for(const [key,label,min,max,step] of [...channels,['scale','Scale multiplier',.1,3,.01]]) {
+      pairs[key]=editorFieldPair(fields,'handOffhand_'+key,label,0,min,max,step,value=>{
+        if(select.value)mutate(next=>{next.offhandAttachments[select.value][key]=offhandNumber(value,OFFHAND_DEFAULTS[select.value][key],min,max);});
+      });
+    }
+    for(const [key,label,min,max,step] of channels) {
+      guardPairs[key]=editorFieldPair(guardPose,'handParryGuard_'+key,label,0,min,max,step,value=>{
+        mutate(next=>{next.offhandAttachments.dagger.guard[key]=offhandNumber(value,OFFHAND_DEFAULTS.dagger.guard[key],min,max);});
+      });
+    }
+    function refresh() {
+      const entry=offhandAttachmentForTool(select.value);
+      fields.style.display=entry?'':'none';guardFields.style.display=entry?.guard?'':'none';reset.disabled=!entry;
+      if(entry)for(const [key,pair] of Object.entries(pairs))pair.set(entry[key]);
+      if(entry?.guard){
+        independent.checked=entry.independentGuard;guardPose.style.display=entry.independentGuard?'':'none';
+        for(const [key,pair] of Object.entries(guardPairs))pair.set(entry.guard[key]);
+      }
+      status.textContent=!entry?'Ordinary grip behavior.':policy.presentation()?'Preview equipped. Save grip draft / Copy grip JSON includes these values.':'Preview stowed: select a compatible dual-wield melee weapon and the Melee grip set.';
+    }
+    refreshOffhandEditor=refresh;
+    select.addEventListener('change',()=>{
+      policy.setPreview(select.value);refresh();
+      global.HobunjiDualWieldWeaponVisuals?.syncNow?.();global.ProceduralHandFrameDriver?.syncNow?.();
+    });
+    independent.addEventListener('change',()=>mutate(next=>{next.offhandAttachments.dagger.independentGuard=independent.checked;}));
+    reset.addEventListener('click',()=>{if(select.value)mutate(next=>{next.offhandAttachments[select.value]=clone(OFFHAND_DEFAULTS[select.value]);});});
+    listeners.add(refresh);
+    document.getElementById('toolSpriteSelect')?.addEventListener('change',refresh);
+    document.getElementById('handGripContextSelect')?.addEventListener('change',refresh);
+    global.addEventListener?.('hobunji-attack-editor-tool-context-ready',refresh);
+    refresh();
+  }
 
   function syncEditorSpanUi() {
     if (!editorUi) return;
@@ -4728,6 +4821,7 @@
     spanEnabled.addEventListener('change', () => mutate(() => { currentSpan().enabled = spanEnabled.checked; }));
     editorUi = { scalePanel, scalePair, heightPair, lengthAuthor, panel, axisEnabled, axisFields, axisStatus, axisPairs, mainEnabled, mainStartPair, mainEndPair, spanEnabled, startPair, endPair, pose, status: panel.querySelector('#handSecondarySpanStatus') };
 
+    installOffhandEditor(host);
     document.getElementById('toolSpriteSelect')?.addEventListener('change', () => setTimeout(syncEditorSpanUi, 0));
     document.getElementById('handGripContextSelect')?.addEventListener('change', () => {
       syncEditorSpanUi();
@@ -4816,7 +4910,7 @@
     heldItemPlacementForTool, itemPointToHolder, holderPointToItem, applyHeldItemPlacement, DEFAULT_HEIGHT_MULTIPLIER, normalizeGripContext, currentGripContext,
     authoredPrimaryGripForTool, customGripAxisForTool, gripPointOnAxis, sampleFreeRightHand, primaryGripForTool, offhandPrimaryGripForTool, dualWieldOffhandGripOffsetForTool, spinPivotOffsetForTool, primaryGripSpanForTool, secondaryGripSpanForTool, secondaryGripForTool, dualWieldStateForTool, offhandIdleStateForTool, usesLegacyOffhandIdle,
     currentSecondaryGripAnimationState, currentDualWieldAnimationState, animationGripAt, gripModeForTool, setGripMode, replace, mutate, saveLocal, loadLocal, clearLocal, applyPrimaryGripVisuals, debugForTool,
-    editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
+    offhandAttachmentForTool, editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
     getDebug() {
       const snapshot = global.WeaponToolStances?.debugSnapshot?.() || null;
       const value = inAttackEditor() ? editorCurrentToolKey() : (snapshot?.itemKey || snapshot?.shape || '');

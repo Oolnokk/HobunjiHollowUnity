@@ -584,7 +584,7 @@
       teardown(key);
       return null;
     }
-    const shield = key === PLAYER_KEY && context.source === 'runtime' ? global.HobunjiShieldEquipment?.active?.() : null;
+    const shield = key === PLAYER_KEY ? global.HobunjiShieldEquipment?.presentation?.() : null; // Preview and player suppress the cloned offhand, never NPCs.
     context.shieldKey = shield?.key || null; // Rebuild only when the role or equipped item changes.
     const existing = states.get(key);
     if (existing && (existing.visual !== context.visual || existing.plane !== context.plane || existing.shieldKey !== context.shieldKey)) teardown(key);
