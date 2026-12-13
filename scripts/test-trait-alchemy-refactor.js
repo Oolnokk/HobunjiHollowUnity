@@ -190,7 +190,7 @@ let impactCount = 0;
 let shoulderView = false; // Switches the harness between legacy cursor aim and centered shoulder-ray aim.
 const flaskSfxCues = []; // Captures semantic audio placeholders without requiring AudioSystem or media files.
 const projectileCreationCounts = []; // Confirms the thrown sprite captures the outgoing batch color before the bag majority changes.
-window.AlchemyFlasks.init({
+const flaskDeps={
   THREE: window.THREE, TILE:64, inventory, getPlayer:() => player, getCurrentArea:() => 'farm', getActiveScene:() => scene,
   getAimAngle:() => 0, getGroundY:() => 0, getGroundYAtWorld:(x) => x * terrainSlope, getSelectedItemKey:() => heldKey,
   isShoulderView:() => shoulderView,
@@ -206,7 +206,8 @@ window.AlchemyFlasks.init({
   getSplashEntities:() => [player, victim], spawnImpactPresentation:() => { impactCount++; },
   emitSfxCue:cue => flaskSfxCues.push(cue.cueId),
   clampInventoryStack:key => { if (inventory[key] <= 0) delete inventory[key]; }, refreshItemScroll:()=>{}, refreshActionBar:()=>{}, saveMemberWorldData:()=>{},
-});
+};
+window.AlchemyFlasks.init(flaskDeps);
 player.x = 0; player.y = 0;
 assert.ok(window.AlchemyFlasks.beginAim(), 'first action must enter aim');
 const preview = scene.children.find(mesh => mesh.geometry?.innerRadius === 0); // Filled splash plane created by the actual owner.
@@ -552,3 +553,45 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  assert.equal(heldKey,otherFlask,'old equipment restoration cannot overwrite the new record');
  assert.equal(F.rangedFlaskDebug().lastThrow.reason,'character-changed');
  console.log('shared throwing flask charge, recharge and character-transition tests passed');
+
+// Drive the actual automatic pose adapter, including fractional strike and recovery.
+// Legacy fixture above also exercises independent aim and compatibility fallback.
+const samples=[];let sampledOrigin=null,poseCanContinue=true;
+flaskDeps.confirmThrowAnimation=()=>({durationS:1.04,strikeFrac:.57});
+flaskDeps.sampleThrowAnimation=(progress,atStrike,released)=>{samples.push({progress,atStrike,released});if(atStrike)sampledOrigin={x:1,y:2,z:3};};
+flaskDeps.getHeldWorldPosition=()=>sampledOrigin||{x:0,y:1,z:0};
+flaskDeps.canContinueFlaskThrow=()=>poseCanContinue;
+heldKey=flaskKey;inventory[flaskKey]=2;
+F.update(48);const countBeforeTap=inventory[flaskKey];
+assert(F.primaryAction(),'one ordinary tap commits a complete throw');
+assert.equal(F.diagnostics().tapProgress,0);
+assert.equal(F.primaryAction(),false,'cannot queue another tap during windup');
+F.update(.4);
+assert.equal(inventory[flaskKey],countBeforeTap,'neutral-to-windup spends nothing');
+assert.equal(samples.at(-1).released,false);
+F.update(.2);
+assert.equal(inventory[flaskKey],countBeforeTap-1,'authored strike alone consumes the bottle');
+assert.equal(F.chargeStatus().charges,5);
+assert.equal(samples.filter(s=>s.atStrike).length,1);
+assert.equal(samples.find(s=>s.atStrike).progress,.57);
+assert.equal(F.diagnostics().phase,'recovering');
+assert.equal(samples.at(-1).released,true,'hand returns empty');
+assert.equal(F.primaryAction(),false,'recovery blocks another tap');
+F.update(.44);
+assert.equal(samples.at(-1).progress,1);
+assert.equal(F.aiming,false);
+assert.equal(F.diagnostics().tapProgress,null);
+assert(F.assignRangedFlask(0,'woundingFlask'));assert(F.selectRangedFlask(0));
+inventory[otherFlask]=1;heldKey=flaskKey;sampledOrigin=null;
+assert(F.throwSelectedRangedFlask());
+F.update(.6);
+assert.equal(inventory[otherFlask]||0,0,'last bottle still completes recovery');
+assert.equal(heldKey,otherFlask,'ranged handoff is retained until neutral');
+assert.equal(F.diagnostics().phase,'recovering');
+F.update(.44);
+assert.equal(heldKey,flaskKey,'neutral recovery restores previous equipment');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,true);
+assert(F.primaryAction());F.update(.1);poseCanContinue=false;F.update(.5);poseCanContinue=true;
+assert.equal(inventory[flaskKey],1,'interrupted windup never spends the bottle');
+assert.equal(F.aiming,false);
+console.log('automated flask strike sampling, empty-hand recovery, cancellation and equipment handoff tests passed');
