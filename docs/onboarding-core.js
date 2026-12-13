@@ -1664,7 +1664,7 @@
       alcoholBottleSwigs: { ...(memberState.alcoholBottleSwigs || {}) },
       npcAlcoholState: { ...(memberState.npcAlcoholState || {}) },
       npcWardrobeState: { ...(memberState.npcWardrobeState || {}) },
-      publicIndecency: memberState.publicIndecency || null, // World-member custody deadline.
+      jailSentence: memberState.jailSentence || null, // World-member custody deadline.
       festivals:         { ...(memberState.festivals || {}) },
       npcDiscoveredGiftTraits: { ...(memberState.npcDiscoveredGiftTraits || {}) },
       alchemyKnownEffects: { ...(memberState.alchemyKnownEffects || {}) },
@@ -2077,7 +2077,7 @@
       playerData.alcoholBottleSwigs = { ...(memberState.alcoholBottleSwigs || {}) };
       playerData.npcAlcoholState = { ...(memberState.npcAlcoholState || {}) };
       playerData.npcWardrobeState = { ...(memberState.npcWardrobeState || {}) };
-      playerData.publicIndecency = memberState.publicIndecency || null;
+      playerData.jailSentence = memberState.jailSentence || null;
       playerData.festivals = { ...(memberState.festivals || {}) };
       playerData.npcDiscoveredGiftTraits = { ...(memberState.npcDiscoveredGiftTraits || {}) };
       playerData.alchemyKnownEffects = { ...(memberState.alchemyKnownEffects || {}) };
