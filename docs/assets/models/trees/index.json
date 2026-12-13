@@ -2,7 +2,7 @@
   "schema": "hobunji_tree_assets.v1",
   "basePath": "assets/models/trees/",
   "generatedBy": "docs/tools/tree-asset-exporter/index.html",
-  "note": "Near GLBs are used only within the immediate player vicinity. Far 90% LODs take over at lodSwitchDistance. Shadewoods that rolled a climbable perch use branchedFilename/branchedLodFilename while gameplay branch coordinates remain procedural.",
+  "note": "Near GLBs are used only within the immediate player vicinity. Far 90% LODs take over at lodSwitchDistance. Shadewoods that rolled a climbable perch use only branch-bearing GLBs with matching walkable coordinates; otherwise they use the procedural fallback.",
   "lodSwitchDistance": 3,
   "assets": [
     {

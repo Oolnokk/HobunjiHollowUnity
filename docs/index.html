@@ -437,7 +437,7 @@
   <script src="js/wildlife-food-web.js?v=20261213tacticCpuAudit1"></script>
   <!-- Procedural foliage / crop geometry -->
   <script src="js/ice-stalagmite-coverage.js?v=20261130spikeDepth1"></script>
-  <script src="js/foliage-generator.js?v=20261207hc6e8f8d"></script>
+  <script src="js/foliage-generator.js?v=20261213branchAudit3"></script>
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
@@ -473,7 +473,7 @@
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-generation"></script>
   <script src="js/foliage-furniture-renderer.js?v=20261208lungeStream1"></script>
-  <script src="js/foliage-furniture-runtime.js?v=20261207trunkAnchorAudit2"></script>
+  <script src="js/foliage-furniture-runtime.js?v=20261213branchLifecycle4"></script>
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of
        reserving one before generation; used by bandit camps. -->
@@ -755,7 +755,7 @@
        aside from deps injected via init(), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.ClimbSystem.init(...) during its own setup. -->
-  <script src="js/perch-support.js?v=20261105perchAudit7"></script>
+  <script src="js/perch-support.js?v=20261213branchLifecycle4"></script>
   <script src="js/flying-animal-flight.js?v=20261211quickConditionAudit2"></script> <!-- Shared Tzatzul-derived leg movement, heading and flight pose. -->
   <script src="js/attack-readiness.js?v=20261204hitLockAudit2"></script> <!-- Shared player-activity attack staging; other predator AIs may opt in without changing minigames. -->
   <script src="js/flying-combat-orbit.js?v=20261118circleFallback1"></script> <!-- Shared foe-centred aerial evasion geometry; flight owners still perform their own collision checks. --> <!-- Point/line perches and shared branch-fall release on prone, death, or knockback. -->
@@ -763,7 +763,7 @@
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
   <script src="js/player-jump.js?v=20261213battleTactics2"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
-  <script src="js/climb-system.js?v=20261206vaultTraining2"></script>
+  <script src="js/climb-system.js?v=20261213branchLifecycle4"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
   <script src="js/companion-follow-navigation.js?v=20261130wingDeathPit1"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->

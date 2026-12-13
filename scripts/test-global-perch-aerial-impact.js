@@ -29,10 +29,11 @@ load('docs/js/climb-system.js');
 const tile = 64; // Matches game logical pixel-to-tile conversion for the test scenarios.
 const mapId = 'map_northern_cliffs'; // Area-scoped Shadewood registry test must not depend on the current player map.
 const simulatedHostiles = []; // Live creature collection consumed by ClimbSystem's real chunk-replacement safety wrapper.
+const climbPlayer = {}; // Exercised as a standing or ascending player across chunk rebuilds.
 w.ClimbSystem.init({
   clamp: (x, a, b) => Math.max(a, Math.min(b, x)),
   TILE: tile, getCurrentArea: () => mapId, worldSurfaceY: () => 0,
-  player: {}, hostileObjects: simulatedHostiles, companionObjects: []
+  player: climbPlayer, hostileObjects: simulatedHostiles, companionObjects: []
 });
 const branch = { id: mapId + ':1,3', col: 1, row: 3,
   baseX: 96, baseY: 200, tipX: 160, tipY: 200,
@@ -132,6 +133,44 @@ w.ClimbSystem.registerBranch(mapId, { ...choppedTree, felled: true });
 assert.equal(w.PerchSupport.list(mapId).length, 0, 'reloading a felled tree cannot restore its perch');
 assert.match(read('docs/js/creature-death.js'), /PerchSupport\?\.release\?\.\(c, 'died on perch'\)/,
   'real corpse transition releases perched creatures');
+
+// The trunk owns the branch even when its projected base lies across a chunk seam.
+const crossing = { col: 7, row: 8, baseX: 8*tile+5, baseY: 8*tile+16,
+  tipX: 10*tile, tipY: 8*tile+16, baseWorldY: 4, tipWorldY: 5, length: 2*tile-5 };
+const trunkBounds = { colStart: 0, colEnd: 8, rowStart: 8, rowEnd: 16 };
+const neighborBounds = { colStart: 8, colEnd: 16, rowStart: 8, rowEnd: 16 };
+w.ClimbSystem.registerBranch(mapId, crossing);
+const cachedCrossing = w.PerchSupport.fromBranch(crossing);
+assert.equal(w.ClimbSystem.removeBranchesInBounds(mapId, neighborBounds), 0, 'adjacent chunk does not own overhanging branch');
+assert(w.PerchSupport.attach(branchAnimal, cachedCrossing, .5));
+Object.assign(climbPlayer, { climbing: true, _climbTargetBranch: crossing,
+  x: 7*tile, y: 8*tile, climbStartX: 7*tile, climbStartY: 8*tile,
+  climbSurfaceStartY: 0, climbSurfaceY: 2, climbEndX: crossing.baseX, climbEndY: crossing.baseY,
+  climbSurfaceEndY: crossing.baseWorldY });
+const defender = { health: 40, footing: 100, x: 7*tile, y: 8*tile,
+  _branchDefense: { branch: crossing, targetT: .5, t: .2 } };
+simulatedHostiles.push(defender);
+assert.equal(w.ClimbSystem.removeBranchesInBounds(mapId, trunkBounds), 1, 'trunk chunk removes overhanging branch');
+assert(!w.PerchSupport.attach(actor, cachedCrossing), 'cached descriptor cannot attach to streamed-out support');
+assert(!w.PerchSupport.register(mapId, cachedCrossing), 'cached descriptor cannot revive streamed-out support');
+const replacement = { ...crossing, baseX: crossing.baseX+10, tipX: crossing.tipX+10, baseWorldY: 6 };
+w.ClimbSystem.registerBranch(mapId, replacement);
+while (queuedMicrotasks.length) queuedMicrotasks.shift()();
+assert.equal(branchAnimal.onBranch, replacement, 'perched creature reattaches by owning tile');
+assert.equal(climbPlayer._climbTargetBranch, replacement, 'active ascent targets the new tree');
+assert.equal(climbPlayer.climbEndX, replacement.baseX);
+assert.equal(climbPlayer.climbSurfaceEndY, 6);
+assert.equal(defender._branchDefense.branch, replacement, 'defender ascent retargets live branch');
+assert.equal(defender._branchDefense.endX, (replacement.baseX+replacement.tipX)/2);
+w.ClimbSystem.resetAreaBranches(mapId);
+while (queuedMicrotasks.length) queuedMicrotasks.shift()();
+assert.equal(climbPlayer._climbTargetBranch, null, 'full reset cannot complete an ascent onto a missing branch');
+assert.equal(climbPlayer.climbEndX, 7*tile, 'missing branch cancels ascent toward the original ground position');
+assert.equal(climbPlayer.climbSurfaceEndY, 0);
+assert.equal(branchAnimal.onBranch, null);
+assert.equal(defender._branchDefense, null, 'removed defender target cannot become invisible perch');
+assert.equal(w.PerchSupport.list(mapId).length, 0);
+assert.equal(w.ClimbSystem.debugBranchesFor(mapId).length, 0);
 
 load('docs/js/combat/knockback-collision-impact.js');
 const collided = { health: 100, footing: 100 };

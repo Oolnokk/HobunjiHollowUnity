@@ -146,3 +146,27 @@ forEachDrawnTreeMesh(climbRoot, mesh => visited.push(mesh));
 assert.deepEqual(visited, [visibleMesh, nearLevel], 'hidden climb branches and non-first LOD levels are not instanced');
 
 console.log('ok - lite tree twins: same spines and parts, coarser tubes, leaves kept; wall instances drawn meshes only');
+
+// Copying a procedural yaw quaternion into a baked tree can change its
+// Euler representation. The registered segment must follow the same matrix
+// as the rendered branch, regardless of how the equivalent yaw is encoded.
+{
+  const procedural = generator.buildShadewoodMesh(4, 9, { forceClimbBranch: true });
+  for (const yaw of [0, 0.7, 2.3, 3.8, 5.5]) {
+    procedural.rotation.y = yaw;
+    const baked = new THREE.Group();
+    baked.quaternion.copy(procedural.quaternion);
+    baked.position.set(17.5, 2.25, 9.5);
+    baked.scale.copy(procedural.scale);
+    baked.userData.climbBranchLocal = procedural.userData.climbBranchLocal;
+    baked.updateMatrixWorld(true);
+    const actual = generator.getClimbBranchWorld(baked);
+    for (const end of ['a', 'b']) {
+      const p = baked.userData.climbBranchLocal[end];
+      const expected = baked.localToWorld(new THREE.Vector3(p.x, p.y, p.z));
+      assert.ok(expected.distanceTo(actual[end]) < 1e-9, 'perch follows rendered yaw ' + yaw + ' ' + end);
+    }
+    assert.equal(actual.radius, baked.userData.climbBranchLocal.radius * baked.scale.x);
+  }
+}
+console.log('PASS climb branch transform parity after quaternion copy');
