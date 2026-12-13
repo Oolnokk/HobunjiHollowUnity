@@ -318,7 +318,7 @@
 
     const selectedHat = overlay.querySelector('.ob-equip-sel[data-ob-equip-cat="hat"]')?.selectedOptions?.[0] || null;
     const kasaKind = kasaKindForOption(selectedHat);
-    return { kasaSelected: !!kasaKind, kasaKind };
+    return { kasaSelected: !!kasaKind && (window.ClothingDyeGroups?.groupFor(selectedHat?.value) || 'cloth') === 'cloth', kasaKind }; // Material hats no longer constrain ordinary cloth dyes.
   }
 
   function kasaRandomDyeButtonAllowed(button) {

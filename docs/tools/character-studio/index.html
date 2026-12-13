@@ -1576,7 +1576,7 @@ function renderCollections() {
     }
     const ownedItems = [...ownedMap.values()];
     const equippedItem = fullCatalog.find(c => c.id === equippedId);
-    const equippedDyeGroup = equippedItem?.dyeGroup || equippedItem?.material || 'cloth';
+    const equippedDyeGroup = window.ClothingDyeGroups?.groupFor(equippedItem || equippedId) || 'cloth'; // The actual article, not its whole wardrobe slot, owns the primary palette.
     const opts = [
       `<option value="">None</option>`,
       ...ownedItems.map(item =>
@@ -1593,7 +1593,7 @@ function renderCollections() {
       </div>`;
     if (isDyeOpen) {
       const [keyA, keyB, keyC] = slot.tintKeys;
-      const dyesForSlot = ownedDyes.filter(d => (d.group || 'cloth') === equippedDyeGroup);
+      const dyesForSlot = ownedDyes.filter(d => (d.group || 'cloth') === equippedDyeGroup || ((d.group || 'cloth') === 'cloth' && !!keyB)); // Cloth accents are independent of the material primary.
       const dyeRowHtml = (d) => {
         const color = d.color || { h: 0, s: 0, v: 0 };
         const style = d.hex ? `background:${d.hex}` : swatchStyle(window.SCRATCHBONES_CONFIG?.game?.dyes?.swatchBase, color.h, color.s, color.v);
@@ -1601,15 +1601,16 @@ function renderCollections() {
           <div class="dyeRow">
             <span class="dyeDot" style="${style}"></span>
             <span class="dyeName">${esc(d.label)}</span>
-            <button class="secondary applyBtn${appliedDyes[keyA] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${keyA}">A</button>
-            <button class="secondary applyBtn${appliedDyes[keyB] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${keyB}">B</button>
-            <button class="secondary applyBtn${appliedDyes[keyC] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${keyC}">C</button>
+            ${slot.tintKeys.map((key,index) => {
+              const channelGroup = index === 0 ? equippedDyeGroup : 'cloth';
+              return (d.group || 'cloth') === channelGroup ? `<button class="secondary applyBtn${appliedDyes[key] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${key}">${['A','B','C'][index]}</button>` : '';
+            }).join('')}
           </div>`;
       };
       let dyeRows = '';
       const categoriesById = new Map(dyeCategories.map(c => [c.id, c]));
       const sortDyes = list => [...list].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-      if (equippedDyeGroup === 'cloth' && dyeCategories.length) {
+      if (dyeCategories.length) {
         dyeRows = dyeCategories.map(category => {
           const categoryDyes = sortDyes(dyesForSlot.filter(d => d.dyeCategory === category.id));
           if (!categoryDyes.length) return '';

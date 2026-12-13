@@ -795,7 +795,7 @@
     let active = item?.furHood ? 'C' : 'A'; // Natural hides expose only dyed custom-pattern ink, never their inherited base coat.
     let pendingA = item.colorA?.dyeId || null;
     let pendingB = item.colorB?.dyeId || null;
-    let pendingC = item.colorC?.dyeId || (item?.furHood ? ownedGlobalDyes()[0]?.id : pendingA);
+    let pendingC = item.colorC?.dyeId || ((item?.furHood || window.ClothingDyeGroups?.groupFor(item) !== 'cloth') ? ownedGlobalDyes().find(dye => (dye.group || 'cloth') === 'cloth')?.id : pendingA); // Material A is never reused as a default ordinary accent.
     const getPending = () => active === 'A' ? pendingA : active === 'B' ? pendingB : pendingC;
     const setPending = id => { if (active === 'A') pendingA = id; else if (active === 'B') pendingB = id; else pendingC = id; };
     const worn = () => gear?.clothing?.[item.slot]?.uid === item.uid;
@@ -892,7 +892,8 @@
       const dyeA = window.DyeSystem?.getById?.(pendingA);
       const dyeB = hasSecondary ? window.DyeSystem?.getById?.(pendingB) : null;
       const dyeC = showPatternDye ? window.DyeSystem?.getById?.(pendingC) : null;
-      if ((!item?.furHood && !dyeA) || (showPatternDye && !dyeC) || (hasSecondary && !dyeB)) { equipmentDeps?.showToast?.('Pick every visible dye slot first.', false); return; }
+      const policy = window.ClothingDyeGroups; // The UI filter is not a substitute for validating the saved channels.
+      if ((!item?.furHood && (!dyeA || (policy && !policy.accepts(item, 'A', dyeA)))) || (showPatternDye && (!dyeC || (policy && !policy.accepts(item, 'C', dyeC)))) || (hasSecondary && (!dyeB || (policy && !policy.accepts(item, 'B', dyeB))))) { equipmentDeps?.showToast?.('Pick every visible dye slot first.', false); return; }
       if (!item?.furHood) item.colorA = window.DyeSystem.toClothingColor(dyeA);
       if (dyeB) item.colorB = window.DyeSystem.toClothingColor(dyeB);
       if (showPatternDye) item.colorC = window.DyeSystem.toClothingColor(dyeC);
@@ -1645,11 +1646,11 @@
     const crossPatternDyes = hasPattern && weavingUsesCrossDyePatterns(weaving); // Saved mode removes the need for a separate pattern ink.
     const needsDyeC = festivalMaskAccent(item) || (hasPattern && !crossPatternDyes) || (hasTrim && trimDyeSlot === 'C'); // Preserve the independently authored Grehlr accent.
     const needsDyeB = crossPatternDyes || (hasTrim && trimDyeSlot === 'B'); // Reweaving can introduce B for base motifs even on a base-only article.
-    if (needsDyeC && !patternDye) {
+    if (needsDyeC && (!patternDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'C', patternDye)))) {
       equipmentDeps?.showToast?.('Choose dye C first.', false);
       return false;
     }
-    if (needsDyeB && !secondaryDye) {
+    if (needsDyeB && (!secondaryDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'B', secondaryDye)))) {
       equipmentDeps?.showToast?.('Choose dye B first.', false);
       return false;
     }

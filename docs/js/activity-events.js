@@ -57,6 +57,7 @@
       creatureKey: c.def?.key || c.kind || null, label: c.def?.label || null,
       isBandit: !!c.isBandit && !isBarbarian, // Tribe hunters reuse the bandit combat actor but are not bandits.
       isBarbarian,
+      isAnimal: !c.isBandit && !isBarbarian && !c.rootledoot && !c.isRootledoot, // Material rewards exclude humanoids and rootledoots.
       selfDefense: isBarbarian && window.PorakanekiFactionRules?.killedInSelfDefense?.(c) === true,
       isPredator: !c.isBandit && !isBarbarian && !!c.def?.hostile && c.def?.diet !== 'herbivore',
     });
