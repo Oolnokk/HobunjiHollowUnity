@@ -348,6 +348,11 @@
       && typeof performance!=='undefined' && performance.now()-stamp<800)return false;
     const p=pile.group.getWorldPosition?.(pileProbePosition)||pile.group.position;
     if(!p)return false;
+    if(collider.shape==='oblate-spheroid') {
+      // Retain the crate's existing approximate extent, but use the cookie boundary.
+      const bounds={min:{x:p.x-.40,y:p.y+.03,z:p.z-.40},max:{x:p.x+.40,y:p.y+.67,z:p.z+.40}};
+      return window.Combat.oblateIntersectsBox(collider,bounds);
+    }
     const dx=p.x-collider.origin.x,dz=p.z-collider.origin.z;
     const radial=Math.hypot(dx,dz);
     if(radial>collider.horizontalRangeWorld+.40)return false;
