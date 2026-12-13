@@ -4,13 +4,13 @@
   const TACTICS = Object.freeze({
     vault: Object.freeze({label:'Vault',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',description:'Immobilize a grounded enemy and turn prevented knockback into bladed collision damage.',implemented:true}),
-    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · capture a weaker enemy.',implemented:false}),
+    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · lunge and capture a weaker enemy. Tap again to release.',implemented:true}),
     quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · throw the offhand weapon.',implemented:false}),
   });
   const POLE = new Set(['bshuakauitl','fishingspear','spear','hachututorchstaff']); // Shaft donors determine pole eligibility.
   const HOOKED = new Set(['hatchet','grappleflail']); // Only a hooked head confers this trait on a modular weapon.
   const TRAP = Object.freeze({radiusTiles:0.48,armedS:20,heldS:5}); // Provisional bounded trap tuning; no additional global frame loop.
-  let deps = null, vault = null, trap = null, lastEvent = null;
+  let deps = null, vault = null, trap = null, hook = null, lastEvent = null; // Hook owns at most one transient live actor.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
   function init(injected) { deps = injected; }
   function shapes(key, definition) {
@@ -70,6 +70,7 @@
   }
   function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
   function attackStarted(actor,action,pitch) {
+    hookStrikeStarted(actor,action);
     const s=validVault(actor);
     if(!s||s.attack||s.landingY!==null)return;
     s.attack=action;if(!s.transferred)s.downward=Number(pitch)<-0.12; // Deliberate downward aim; a near-horizontal swing is not a dive.
@@ -92,7 +93,8 @@
     window.PlayerJump.reset();
     return {y,downward:s.downward};
   }
-  function noteHit(actor,target,opts) {
+  function noteHit(actor,target,opts,amount,knockback) {
+    hookStrikeHit(actor,target,opts,amount,knockback);
     const s=validVault(actor);
     if(!s||!s.downward||!s.attack||s.strikeDone||s.hit||!target||opts?.ranged||opts?.environmentalImpact)return;
     s.hit=target; // First accepted victim owns the collision; a cleave cannot multiply one fall.
@@ -134,6 +136,103 @@
     trap=null;
   }
   function grounded(c){return !c.onBranch&&!c.onPerch&&!c.climbing&&!c._cliffClimb&&!c._knockbackLedgeFall&&!c.tzatzulCapturedBy&&!c._denHidden&&!c._downed&&!c.isCompanion&&!c.banditCompanion&&!c.def?.isFlyingSpecies&&c.health>0;}
+  const HOOK_LUNGE_S = .24; // Uses the existing combat lunge solver, not a teleport.
+  const HOOK_REACH_TILES = .9; // Contact allowance after the one-tile lunge; no distant capture.
+  function weakHookTarget(c) {
+    if (!c || !grounded(c) || c._deathTransitionStarted || c.combatTutorialTarget || c._attachment || c._inCutscene
+        || c.dodging || c._enemyDodge || c.isDenMother || c.veteran || c.isHarlyaoLich
+        || c.isGhoulShadowknight || c.mineWyrmWitchType || c.maskboundTroop) return false;
+    if (c.isBandit) {
+      const species = String(c.avatarRef?.speciesId || c.speciesId || '').toLowerCase();
+      if (c.isMinion || c.ruinSkeletonTheme) return true;
+      if (c.isMineGhoul || species === 'ghoul') return true;
+      return c.enemyClass === 'bandit' && c.banditRank !== 'lieutenant' && c.banditRank !== 'captain';
+    }
+    if (c.def?.swarm || !c.creatureKey) return false;
+    const size = deps?.creatureSize?.(c);
+    return size === 'small' || size === 'medium';
+  }
+  function hookOwnsMovement(c) { return !!hook && hook.target === c; }
+  function releaseHook(reason = 'released', target = null) {
+    const session = hook;
+    if (!session || (target && session.target !== target)) return false;
+    hook = null; // Release authority before damage/death callbacks can reenter.
+    if (session.target) deps.releaseHookTarget?.(session.target, session.lastSafe, reason);
+    lastEvent = {kind:'hook-release',reason,target:session.target?.id||null};
+    return true;
+  }
+  function startHook(actor) {
+    if (hook) return releaseHook('manual');
+    const key = deps.currentWeaponKey();
+    const tile = deps.TILE || 64;
+    if (!deps.startHookLunge?.(tile, HOOK_LUNGE_S)) return false;
+    hook = {actor,key,area:deps.getCurrentArea(),target:null,remaining:HOOK_LUNGE_S+.2,lastSafe:null,action:null,collateral:false,objectHit:false,previous:null};
+    lastEvent = {kind:'hook-lunge'};
+    return true;
+  }
+  function tickHook(dt,area) {
+    const session = hook;
+    if (!session) return;
+    if (session.area !== area || session.actor.health <= 0 || session.actor.prone || session.actor.dodging
+        || deps.currentWeaponKey() !== session.key || deps.hookEquipmentActive?.() !== true) {
+      releaseHook('interrupted');return;
+    }
+    if (session.target) {
+      if (session.target.health <= 0 || session.target._deathTransitionStarted || session.target.areaId !== area)
+        releaseHook('target-lost');
+      return;
+    }
+    session.remaining -= Math.max(0,dt);
+    if (session.actor.lunging && session.remaining > 0) return;
+    const target = deps.findHookTarget?.(HOOK_REACH_TILES * (deps.TILE || 64), weakHookTarget);
+    if (!weakHookTarget(target) || target.areaId !== area || deps.captureHookTarget?.(target) !== true) {
+      releaseHook('miss');return;
+    }
+    session.target = target;
+    session.lastSafe = {x:target.x,y:target.y}; // Release uses the most recent valid ground footprint.
+    lastEvent = {kind:'hook-caught',target:target.id||target.name||null};
+  }
+  function hookStrikeStarted(actor,action) {
+    if (hook?.actor !== actor || !hook.target || !action?.data?.meleeThreat) return;
+    hook.action=action;hook.collateral=false;hook.objectHit=false;hook.previous=null;
+  }
+  function hookStrikeHit(actor,target,opts,amount,knockback) {
+    const session=hook;
+    if (!session?.target || session.actor!==actor || !session.action || session.collateral
+      || session.target===target || opts?.ranged || opts?.environmentalImpact || opts?.hookCollateral) return;
+    session.collateral=true; // A sweeping hit may cleave several enemies, but one caught actor receives one strike.
+    const victim=session.target;
+    deps.damageHookTarget?.(victim,amount,knockback,opts);
+    lastEvent={kind:'hook-enemy-impact',target:victim.id||null,other:target?.id||null};
+  }
+  function hookVisualTick() {
+    const session=hook;
+    if (!session?.target) return;
+    const target=session.target;
+    const anchor=deps.getHookHead?.(session.key);
+    if (!anchor || ![anchor.x,anchor.y,anchor.z].every(Number.isFinite)) {
+      releaseHook('head-lost');return;
+    }
+    const tile=deps.TILE||64;
+    const x=anchor.x*tile,y=anchor.z*tile;
+    const previous=session.previous;
+    // Sweep the actual animated head, not the entire weapon or the player's position.
+    // Collision is active only during a committed attack, never walking or idling.
+    if (previous && session.action?.strikeFired && !session.action.cancelled && !session.objectHit) {
+      const hit=deps.hookObstacle?.(target,previous,anchor);
+      if(hit) {
+        session.objectHit=true;
+        deps.resolveHookObstacle?.(target,hit,session.action);
+        if(hook!==session)return;
+        lastEvent={kind:'hook-object-impact',target:target.id||null,obstacle:hit.descriptor?.label||null};
+      }
+    }
+    target.x=x;target.y=y;
+    if(deps.safeHookGround?.(target,x,y))session.lastSafe={x,y};
+    session.previous={x:anchor.x,y:anchor.y,z:anchor.z}; // Only one carried enemy has an active sweep.
+    if(deps.presentHookTarget?.(target,anchor)!==true)releaseHook('pose-lost');
+    if(session.action?.phase==='done'||session.action?.cancelled)session.action=null;
+  }
   function makeTrapVisual(x,y,z){
     const T=deps.THREE,scene=deps.getActiveScene?.();
     if(!T||!scene||!T.Group||!T.TorusGeometry)return null;
@@ -157,6 +256,7 @@
     lastEvent={kind:'trap-deployed',x,y};return true;
   }
   function tick(dt,area) {
+    tickHook(dt,area);
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
     if(!trap)return;
@@ -176,6 +276,7 @@
     return true;
   }
   function preventKnockback(c,speed,duration,fromX,fromY,credit){
+    if(hookOwnsMovement(c))return true; // The weapon owns displacement until release.
     if(!trap||trap.target!==c||!(speed>0)||!(duration>0))return false;
     const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
     const strength=speed*duration/(deps.TILE||64);
@@ -188,10 +289,10 @@
   function activateSelected(){
     const id=selected(),actor=deps?.getPlayer?.();
     if(!actor||!TACTICS[id]?.implemented||!eligibility(id)||deps.canActivate?.()!==true){deps?.showToast?.('Battle tactic unavailable');return false;}
-    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):false;
+    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):false;
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
   window.BattleTactics={init,TACTICS,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
-    hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();
