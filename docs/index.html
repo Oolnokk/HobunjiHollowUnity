@@ -315,7 +315,7 @@
        refresh, extracted out of game.js. Must load before game.js, which
        calls window.PlayerVitals.init(...) alongside the other
        window.*.init(...) calls. -->
-  <script src="js/player-vitals.js?v=20261212targetName1"></script>
+  <script src="js/player-vitals.js?v=20261212targetDebuffs2"></script>
   <!-- Processing-station recipe resolution, berry/dew/alcohol key & color
        derivation, and item-wheel eligibility, extracted out of game.js.
        Must load before game.js, which calls window.ItemProcessing.init(...)
@@ -343,7 +343,7 @@
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261212targetName1">
+  <link rel="stylesheet" href="style.css?v=20261212targetDebuffs2">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -577,7 +577,7 @@
   <!-- Shared timed-effect HUD, skill progression, food processing rules, and
        hearth cooking. These modules own their state/UI and expose narrow
        adapters to game.js. -->
-  <script src="js/effect-buff-bar.js?v=20261125idleGate2"></script>
+  <script src="js/effect-buff-bar.js?v=20261212targetDebuffs2"></script>
   <script src="js/skill-system.js?v=20261206worldSkillsAudit2"></script>
   <script src="js/perk-system.js?v=20261209additivePerkTrinkets1"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
@@ -1194,7 +1194,10 @@
 
   <!-- Compact, independent resource bars for the active combat lock. -->
   <div id="targetVitalsBar" role="group" aria-label="Locked enemy resources">
-    <div id="tvbTargetName"></div>
+    <div id="tvbTargetHeading">
+      <div id="tvbTargetName"></div>
+      <div id="tvbTargetDebuffs" aria-label="Enemy debuffs"></div>
+    </div>
     <div class="vb-row" id="tvbHealthRow" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
       <div class="vb-track"><div class="vb-fill vb-health" id="tvbHealthFill"></div><div class="vb-normal-segments" id="tvbHealthNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbHealthSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbHealthCap" hidden></div></div>
     </div>

@@ -183,23 +183,25 @@
     ensureAmmoState();
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
-    window.EffectBuffBar?.registerProvider?.('rangedImpact', () => {
-      const state = deps?.player?._rangedAmmoDebuffs;
-      if (!state) return [];
-      const now = performance.now(); // Shared monotonic clock for status countdowns and movement effects.
-      const entries = []; // Player-only HUD entries; hostile debuffs stay on the actor.
-      if (state.stickyUntil > now) entries.push({
-        key:'sticky',label:'Sticky · 20% movement speed',icon:'🍈',kind:'bane',
-        sourceLabel:'Soursap Fruit',description:'Movement speed is reduced to 20% while sticky.',timeBasis:'real',durationS:2.2,remainingS:(state.stickyUntil-now)/1000,
-      });
-      if (state.disorientUntil > now) entries.push({
-        key:'disorient',label:'Disoriented · reversed movement',icon:'💫',kind:'bane',
-        sourceLabel:'Concussive impact',description:'Movement controls are reversed while disoriented.',timeBasis:'real',durationS:DISORIENT_DURATION_MS/1000,
-        remainingS:(state.disorientUntil-now)/1000,
-      });
-      return entries;
-    });
+    window.EffectBuffBar?.registerProvider?.('rangedImpact', () => actorDebuffEntries(deps?.player));
     deps.debugLog?.('Ranged update: dungeon projectile targets activate when the live shot reaches them.');
+  }
+
+  function actorDebuffEntries(actor) {
+    const state = actor?._rangedAmmoDebuffs;
+    if (!state) return [];
+    const now = performance.now(); // Shared monotonic clock for status countdowns and movement effects.
+    const entries = []; // Shared player and selected-enemy HUD entries.
+    if (state.stickyUntil > now) entries.push({
+      key:'sticky',label:'Sticky · 20% movement speed',icon:'🍈',kind:'bane',
+      sourceLabel:'Soursap Fruit',description:'Movement speed is reduced to 20% while sticky.',timeBasis:'real',durationS:2.2,remainingS:(state.stickyUntil-now)/1000,
+    });
+    if (state.disorientUntil > now) entries.push({
+      key:'disorient',label:'Disoriented · reversed movement',icon:'💫',kind:'bane',
+      sourceLabel:'Concussive impact',description:'Movement controls are reversed while disoriented.',timeBasis:'real',durationS:DISORIENT_DURATION_MS/1000,
+      remainingS:(state.disorientUntil-now)/1000,
+    });
+    return entries;
   }
 
   function gear() { return window.CombatTutorial?.loanAmmo?.() || deps?.getGearInventory?.() || null; }
@@ -2791,6 +2793,7 @@
   function playerLockRangePx(itemKey) { return (defFor(itemKey)?.rangeTiles || 7) * (deps?.TILE || 64); }
 
   window.RangedWeapons = {
+    actorDebuffEntries,
     init, applyConfig, traceLiquidSegment, throwAdventuringTorch, startPlayerAction, cancelPlayerAction, playerActionLabel,
     triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold, playerAttackSpeed,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.

@@ -22,6 +22,7 @@
   const targetHudNodes = Object.create(null); // Independent DOM cache for the currently locked enemy.
   let targetHudRoot = null; // The compact top-center HUD under the compass.
   let targetHudName = null; // Cached name element in the locked enemy HUD.
+  let targetHudDebuffs = null; // Cached strip beside the name.
   let displayedTarget = null; // Identity of the enemy currently painted, never a second targeting authority.
   let targetHudUpdatedAt = -Infinity; // Throttles steady-target painting to 30 Hz, not target acquisition or loss.
   const TARGET_HUD_INTERVAL_MS = 1000 / 30;
@@ -706,6 +707,7 @@
       targetHudRoot = document.getElementById('targetVitalsBar');
       if (!targetHudRoot) return;
       targetHudName = document.getElementById('tvbTargetName');
+      targetHudDebuffs = document.getElementById('tvbTargetDebuffs');
       resolveResourceRows(targetHudNodes, 'tvb');
       setClass(targetHudRoot, 'vb-fx-names', appliedNames === true);
     }
@@ -726,6 +728,7 @@
     }
     if (!target) {
       if (targetHudName && targetHudName.textContent !== '') targetHudName.textContent = '';
+      window.EffectBuffBar?.refreshTarget?.(targetHudDebuffs, null);
       setClass(targetHudRoot, 'is-active', false);
       return;
     }
@@ -738,6 +741,7 @@
     const name = (actorName && actorName.toLowerCase() !== 'undefined' ? actorName : '') ||
       (speciesLabel && speciesLabel.toLowerCase() !== 'undefined' ? speciesLabel : '') || 'Enemy'; // Never display internal spawn IDs.
     if (targetHudName && targetHudName.textContent !== name) targetHudName.textContent = name;
+    window.EffectBuffBar?.refreshTarget?.(targetHudDebuffs, target);
     renderResourceHud(targetHudRoot, targetHudNodes, target, rs, true);
   }
 
@@ -793,6 +797,7 @@
         visible: !!targetHudRoot?.classList.contains('is-active'),
         target: displayedTarget?.id ?? displayedTarget?.def?.label ?? displayedTarget?.creatureKey ?? null,
         name: displayedTarget ? targetHudName?.textContent || '' : '',
+        debuffs: displayedTarget ? window.EffectBuffBar?.getTargetDebug?.() || [] : [],
         rows: Object.fromEntries(HUD_RESOURCES.map(spec => [spec.key, displayedTarget ? targetHudNodes[spec.key]?.row?.title || '' : ''])),
       },
     }),

@@ -297,8 +297,9 @@
     return entity === player() ? -movementRotationRad(entity) / DEG_TO_RAD : 0; // The camera's azimuth is opposite to its world-space forward bearing.
   }
 
-  function playerSymptoms() {
-    const p = player();
+  function playerSymptoms() { return actorSymptoms(player()); }
+
+  function actorSymptoms(p) {
     const resource = rs();
     if (!p || !resource) return [];
     return Object.entries(ICONS).flatMap(([id, icon]) => {
@@ -320,7 +321,7 @@
   window.addEventListener?.('hobunjiPlayerReady', ensureBuffProvider);
 
   window.FeyIllusions = Object.freeze({
-    EFFECTS, apply, potency, playerSymptoms, ensureBuffProvider,
+    EFFECTS, apply, potency, playerSymptoms, actorSymptoms, ensureBuffProvider,
     onStaminaSpent, onDementedChanged, onDodgeStarted, setActionDuration, onDodgeBlocked, onDodgeStep,
     dodgeTravelMultiplier: entity => panicRolls.get(entity)?.multiplier || 1, // One-shot movement budget for instant dodges.
     endDodge: entity => panicRolls.delete(entity),

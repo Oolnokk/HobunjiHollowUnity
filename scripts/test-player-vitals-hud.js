@@ -44,6 +44,9 @@ for (const resource of ['Health', 'Stamina', 'Footing']) {
 }
 elements.set('targetVitalsBar', element('targetVitalsBar'));
 elements.set('tvbTargetName', element('tvbTargetName'));
+const debuffStrip = element('tvbTargetDebuffs'); // Minimal DOM for the shared status renderer.
+debuffStrip.innerHTML = '';
+elements.set('tvbTargetDebuffs', debuffStrip);
 for (const resource of ['Health', 'Stamina', 'Footing']) {
   for (const part of ['Row', 'Fill', 'Segments', 'Normal', 'Cap']) {
     const id = 'tvb' + resource + part;
@@ -71,7 +74,7 @@ const hudDocument = context.document; // Restored after config initialization fo
 delete context.document;
 vm.runInContext(fs.readFileSync('docs/config/config.js', 'utf8'), context, { filename: 'docs/config/config.js' });
 context.document = hudDocument;
-for (const path of ['docs/js/combat/resource-system.js', 'docs/js/player-vitals.js']) {
+for (const path of ['docs/js/combat/resource-system.js', 'docs/js/effect-buff-bar.js', 'docs/js/player-vitals.js']) {
   vm.runInContext(fs.readFileSync(path, 'utf8'), context, { filename: path });
 }
 
@@ -492,6 +495,14 @@ refresh();
 assert.equal(shown('targetVitalsBar'), true);
 assert.equal(elements.get('tvbTargetName').textContent, 'Grand Rootledoot', 'actual actor name wins over species label');
 assert.equal(context.PlayerVitals.getDebug().targetHud.name, 'Grand Rootledoot');
+assert.equal(debuffStrip.style.display, 'none');
+context.ResourceSystem.applyTimedDebuff(enemy, 'exposed', 1, { stacks: 4 });
+hudNow += 40;
+refresh();
+assert.equal(debuffStrip.style.display, 'flex');
+assert.match(debuffStrip.innerHTML, /data-buff="combat:exposed"/);
+assert.match(debuffStrip.innerHTML, /buff-icon-stacks">4</);
+assert.equal(context.PlayerVitals.getDebug().targetHud.debuffs[0].label, 'Exposed');
 assert.equal(shown('vitalsBar'), false, 'enemy HUD does not reveal the fully recovered player HUD');
 for (const resource of ['Health', 'Stamina', 'Footing']) {
   assert.equal(shown('tvb' + resource + 'Row'), true, 'all target pools show even when full');
@@ -538,6 +549,8 @@ assert.equal(elements.get('tvbHealthSegments').children.length, 0, 'old target a
 assert.equal(elements.get('tvbStaminaFill').style.width, '100%');
 assert.equal(context.PlayerVitals.getDebug().targetHud.target, 'enemy-2');
 assert.equal(elements.get('tvbTargetName').textContent, 'Gar-wolf', 'switch updates immediately and uses the species label for an invalid name');
+assert.equal(debuffStrip.style.display, 'none', 'old enemy statuses vanish on switch');
+assert.equal(debuffStrip.innerHTML, '');
 nextEnemy.name = '<Veteran Gar-wolf>';
 refresh();
 assert.equal(elements.get('tvbTargetName').textContent, 'Gar-wolf', 'steady name updates share the existing throttle');
@@ -573,7 +586,8 @@ assert.equal(shown('targetVitalsBar'), true);
 context.PlayerVitals.refreshTargetVitalsHud(null);
 assert.equal(shown('targetVitalsBar'), false, 'paused camera owner can hide the target HUD without ticking resources');
 assert.equal(elements.get('tvbTargetName').textContent, '', 'pause clears the name');
-assert.match(html, /id="targetVitalsBar"[^>]*>\s*<div id="tvbTargetName"><\/div>\s*<div class="vb-row" id="tvbHealthRow"/, 'name is the first row of the same HUD');
+assert.equal(debuffStrip.style.display, 'none');
+assert.match(html, /id="targetVitalsBar"[^>]*>\s*<div id="tvbTargetHeading">\s*<div id="tvbTargetName"><\/div>\s*<div id="tvbTargetDebuffs"[^>]*><\/div>\s*<\/div>\s*<div class="vb-row" id="tvbHealthRow"/, 'name is the first row of the same HUD');
 assert.match(html, /id="navigationCompass"[\s\S]*?<div id="targetVitalsBar"/, 'target HUD follows the compass in the actual page');
 assert.match(css, /#targetVitalsBar \{\s*top: calc\(var\(--oy\) \+ 2 \* var\(--row\) \+ 40px\)/, 'target HUD is positioned below the compass');
 // Static layout contract; this unit harness has no CSS layout engine.
