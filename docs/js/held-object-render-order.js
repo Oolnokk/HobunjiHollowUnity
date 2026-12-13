@@ -1514,6 +1514,9 @@
     mesh.userData = mesh.userData || {};
     const already = waterOccludedMeshes.has(mesh); // A preloaded semantic tag is not registration; count it on the first real compositor adoption.
     mesh.userData.hobunjiWaterOccludedBySurface = true;
+    // Late-created skinned PNG pants share the existing surface registry adoption path. Their color
+    // draw can omit depth, so include their real alpha coverage in the shared outline/glyph depth replay.
+    if (mesh.userData.hobunjiPantsGarment === true) window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh);
     if (mesh.userData.hobunjiPantsPortraitPriority === true) {
       // Like shoulder-pet art, tint the paired garment with the portrait's colorless stencil/depth stamp.
       // A later foot color replay would undo the owner-over-pants stage order.

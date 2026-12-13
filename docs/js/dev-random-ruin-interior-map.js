@@ -116,14 +116,24 @@
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     const suppliedY = Number(point.y);
     const grounded = options.grounded !== false;
+    const checkpointTravel = grounded && options.checkpointTravel === true; // Only real checkpoint teleports cancel the old jump owner; rope landing and ordinary placement retain their contracts.
+    if (checkpointTravel && (!ruin || !Number.isFinite(suppliedY) || window.DevRandomRuinSimplePuzzles?.ownsPlayerMotion?.())) return false;
     let support = null;
     if (grounded) {
       const centerY = Number.isFinite(suppliedY) ? suppliedY : 0;
-      support = DS.sampleSupport?.(x, z, { minY:centerY - .45, maxY:centerY + .45, pad:.02 })
-        || DS.sampleSupport?.(x, z, { minY:-8, maxY:12, pad:.02 })
-        || null;
+      support = DS.sampleSupport?.(x, z, { minY:centerY - .45, maxY:centerY + .45, pad:.02 }) || null;
+      if (checkpointTravel && options.requireStorySupport === true && !support) {
+        const grid = shaftAt(x,z,centerY); // A structural shaft gallery can have voxel support without a separate dynamic surface record.
+        const level = grid?.yToLevel(centerY + 1e-5);
+        const col = grid?.xToCol(x), row = grid?.zToRow(z);
+        if (grid && Math.abs(grid.levelToY(level)-centerY) < .08 && grid.inBounds(col,row,level) && grid.canStand(col,row,level)) {
+          support = { id:`shaft:${col},${row},${level}`, y:centerY };
+        } else return false; // Never silently select the platform on the story below.
+      }
+      if (!support && !checkpointTravel) support = DS.sampleSupport?.(x, z, { minY:-8, maxY:12, pad:.02 }) || null;
     }
     const y = Number.isFinite(suppliedY) ? suppliedY : Number(support?.y) || 0;
+    if (checkpointTravel) window.PlayerJump?.reset?.(); // Clear old supported/airborne feet before committing the new story.
     deps.player.x = x * deps.TILE;
     deps.player.y = z * deps.TILE;
     deps.player.vx = 0;
@@ -135,6 +145,7 @@
       ruin.lastSafePx = { ...ruin.lastAcceptedPx };
       ruin.falling = null;
       ruin.obeliskFall=null;ruin.obeliskAttachedY=null;ruin.obeliskAttachedId=null;ruin.airPeakY=null; // Teleports cancel old fall state.
+      if (checkpointTravel) deps.player.physicalFeetY = y; // Rendering and the next physics tick start at the same destination elevation.
     }
     syncRuinPresentationHeight(y);
     if (options.snapCamera !== false) deps._snapCameraTarget?.();

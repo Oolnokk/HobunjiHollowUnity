@@ -1189,6 +1189,9 @@
     }
     const checkpointPlacement=window.DevRandomRuin?.getCheckpointState?.()?.checkpointPlacement; // On-demand fixture placement audit, not an extra gameplay loop.
     if(checkpointPlacement?.length)lines.push('Ruin checkpoint placement: '+JSON.stringify(checkpointPlacement));
+    const shaftTravel=window.DevRandomRuin?.getCheckpointState?.()?.shaftTravel; // Read only on probe capture.
+    if(shaftTravel)lines.push('Ruin shaft travel: '+JSON.stringify(shaftTravel));
+    if(window.PlayerJump?.debug)lines.push('Player jump: '+JSON.stringify(window.PlayerJump.debug));
     for(const hit of hits){
       let owner=hit.object; // Resolve the clicked brazier, partition, or chest to its optional puzzle.
       while(owner&&!owner.userData?.ruinSecretSnapshot)owner=owner.parent;
