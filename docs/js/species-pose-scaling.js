@@ -322,7 +322,7 @@
   // before the whole-character Y scale. The shoulder gap is a true 3D distance.
   // The part of the sphere that does not depend on where the character stands
   // or faces: shoulder midpoint (rig space), rig scales and the orbit scale.
-  function shoulderOrbitFrame(options = {}) {
+  function shoulderOrbitFrame(options = {}, reference = referenceOrbitRadius) {
     const speciesId = options.speciesId, gender = options.gender;
     const shoulders = shoulderTargetsFor(speciesId, gender);
     const reach = validScale(options.armLength);
@@ -339,6 +339,14 @@
     const shoulderGap = Math.hypot((left.x - right.x) * rigX, (left.y - right.y) * rigY, (left.z - right.z) * rigX);
     const finalArmLength = renderedArmReach(reach, options, shoulders.profile, rigX, rigY); // Complete 3D arm reach after X/Y rig scaling.
     const diameter = 2 * finalArmLength + shoulderGap;
+    const referenceRadius = reference();
+    if (!(referenceRadius > 0) || !(diameter > 0)) return null;
+    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius, scale: diameter / (2 * referenceRadius) };
+  }
+
+  // Rendered orbit radius of the canonical Mao'ao male: the denominator of every character's orbit scale.
+  // It depends on no caller input, only on live config. null when that config is incomplete.
+  function referenceOrbitRadius() {
     const reference = shoulderTargetsFor('mao-ao', 'male');
     const referenceHeight = portraitModelHeightFor('mao-ao', 'male');
     const referenceReach = validScale(window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterArmLength?.(
@@ -359,9 +367,7 @@
       portraitScaleMultiplier: reference?.profile?.anatomy?.portraitScale,
       portraitVerticalPlacementRatio: reference?.profile?.anatomy?.portraitVerticalPlacementRatio,
     }, reference.profile, refRigX, refRigY); // Reference must undergo the exact same 3D arm projection.
-    const referenceRadius = referenceArmLength + refGap / 2;
-    if (!(referenceRadius > 0) || !(diameter > 0)) return null;
-    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius, scale: diameter / (2 * referenceRadius) };
+    return referenceArmLength + refGap / 2;
   }
 
   function shoulderOrbitGeometry(options = {}, frame = shoulderOrbitFrame(options)) {
@@ -394,6 +400,13 @@
   function sameInput(a, b) {
     return Object.is(a, b) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))); // Object.is: an absent orbit scale arrives as NaN.
   }
+  // The reference radius for cached callers: shared by every character, refreshed on the same window.
+  let referenceRadiusAt = -Infinity, referenceRadiusValue = null;
+  function sharedReferenceRadius() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - referenceRadiusAt >= POSE_FRAME_CACHE_MS) { referenceRadiusValue = referenceOrbitRadius(); referenceRadiusAt = now; }
+    return referenceRadiusValue;
+  }
   // Fills cache with { orbit, axes, metrics, heightRatio } for these options, reusing it while still valid.
   function cachedPoseFrame(cache, options, rawHandY) {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -404,7 +417,7 @@
     for (let i = 0; i < POSE_FRAME_KEYS.length; i++) inputs[i] = options[POSE_FRAME_KEYS[i]];
     cache.rawHandY = rawHandY;
     cache.at = now;
-    cache.orbit = shoulderOrbitFrame(options);
+    cache.orbit = shoulderOrbitFrame(options, sharedReferenceRadius); // A drifting hand height rebuilds only the character's own reach.
     cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
     cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
     cache.heightRatio = cache.metrics.heightRatio;
@@ -422,7 +435,7 @@
   // retained for assets missing an attachment-rig shoulder pair.
   //
   // cache (optional): one plain object per character for callers that place a
-  // weapon every frame (bandits). The facing- and position-independent part
+  // weapon every frame (bandits, NPC held equipment, the player). The facing- and position-independent part
   // (shoulder sphere, rig scales, height metrics) is rebuilt only when the
   // character's inputs change or POSE_FRAME_CACHE_MS has passed, so live config
   // edits (rig author, orbit scales) still reach a fighter within that time.

@@ -72,4 +72,18 @@ same(place(opts, cache), before, 'inside the cache time the fighter keeps the ca
 now += 1100;
 same(place(opts, cache), fresh, 'live shoulder edit reaches a cached fighter within the cache time');
 
+// 5. The Mao'ao-male reference radius is shared by every cached character and follows the same window,
+//    including when another character rebuilds (hand height drift) inside it.
+const kenkari = options('kenkari', 'male', 1, 1, 0, 0.4), kenkariCache = {};
+place(kenkari, kenkariCache);
+const kenkariBefore = place(kenkari);
+profiles.rightHandShoulder.position.z += 0.08; // Edits only the reference character.
+const kenkariFresh = place(kenkari);
+assert.ok(Math.abs(kenkariFresh.x - kenkariBefore.x) + Math.abs(kenkariFresh.y - kenkariBefore.y) + Math.abs(kenkariFresh.z - kenkariBefore.z) > 1e-5, 'a reference edit moves other species too');
+now += 1100;
+same(place(kenkari, kenkariCache), kenkariFresh, 'reference edit reaches a cached character of another species');
+const drift = options('kenkari', 'male', 1, 1, 0, 0.4, { baseY: 1 + 0.37 });
+now += 16;
+same(place(drift, kenkariCache), place(drift), 'a hand-height rebuild with the shared reference matches the uncached result');
+
 console.log('species pose frame cache: OK');

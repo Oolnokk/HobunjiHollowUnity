@@ -26769,6 +26769,7 @@
       }
       // poseYawRad: facing of the frame the authored x/z were built in (vθ, i.e. facing + body yaw), so per-axis
       // species orbits scale the pose's own lateral/forward axes rather than world X/Z. Irrelevant for equal X/Z.
+      const _playerPoseFrameCache = {}; // Per-character pose-frame cache (species-pose-scaling.js): this runs several times per frame.
       function scaleToolWorldPointAroundPlayerCentroid(point, poseYawRad = 0) {
         if (!point) return point;
         const cx = playerMesh.position.x;
@@ -26778,7 +26779,6 @@
         const identity = playerPoseIdentity();
         _toolPoseCentroidDebug.rawWorld.x = point.x; _toolPoseCentroidDebug.rawWorld.y = point.y; _toolPoseCentroidDebug.rawWorld.z = point.z;
         const orbitScale = playerToolPoseCentroidScale();
-        const height = _speciesPoseScaling?.heightMetrics?.(identity.speciesId, identity.gender, playerAvatarModelHeight) || null;
         if (_speciesPoseScaling?.transformPosePoint) {
           _speciesPoseScaling.transformPosePoint(point, {
             cx, cy: floorY + playerPoseCentroidY, cz, floorY, baseY,
@@ -26788,11 +26788,13 @@
             armLength: playerArmLength,
             poseOrbitScale: playerPoseOrbitScale,
             yawRad: poseYawRad,
-          });
+          }, _playerPoseFrameCache);
         } else if (orbitScale !== 1) {
           // Compatibility fallback intentionally leaves Y alone; orbit settings never own vertical placement.
           point.set(cx + (point.x - cx) * orbitScale, point.y, cz + (point.z - cz) * orbitScale);
         }
+        // Height metrics for the debug readout: the cache's copy when transformPosePoint filled it (same 3-argument call).
+        const height = _playerPoseFrameCache.metrics || _speciesPoseScaling?.heightMetrics?.(identity.speciesId, identity.gender, playerAvatarModelHeight) || null;
         _toolPoseCentroidDebug.finalWorld.x = point.x; _toolPoseCentroidDebug.finalWorld.y = point.y; _toolPoseCentroidDebug.finalWorld.z = point.z;
         _toolPoseCentroidDebug.lastScale = orbitScale;
         _toolPoseCentroidDebug.heightScale = height?.heightRatio ?? 1;

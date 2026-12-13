@@ -1,5 +1,21 @@
 # Performance investigation log
 
+## 13 Dec 2026: NPC and player weapon placement use the bandit pose-frame cache; the reference sphere is shared
+
+**Setup.** Headless, town centre (`__hobunjiFurnitureDebug.enterTownDebug()`), 38 walkers of which 2 hold a weapon (the watchmen), plus the player with a held tool. Two 25 s CPU profiles each of the previous commit and this one, side by side.
+
+**Cause.** NPC held equipment (`npc-held-equipment-v4.js` `setHolderPose`) and the player's held tool (`scaleToolWorldPointAroundPlayerCentroid` in game.js, reached up to four times a frame from the stance/baseline matrix hooks) called `transformPosePoint` without the cache, so each call rebuilt the shoulder sphere. `setHolderPose` also re-ran `axesForPose` and `heightMetrics` every frame only to decide whether the pose map applies, and the player path re-ran `heightMetrics` for a debug field. One watchman rebuilt even with a cache: its hand height above its floor drifts a little every frame (0.3717 → 0.3650 over 12 frames), and that height is a real input of the arm reach, so it must stay in the cache key.
+
+**Fix.**
+- NPCs pass `avatar._poseFrameCache`; the needs-pose-map test is memoised per character on the same 1 s window; the hunched-spine unit vectors reuse scratch vectors. `avatarRootFor` keeps its last hit while it is still under the walker root instead of walking the subtree several times a frame.
+- The player passes one closure-level cache, and the debug height comes from it.
+- The Mao'ao-male reference radius, which depends on no caller input, is split out of `shoulderOrbitFrame` (`referenceOrbitRadius`). Cached callers share one copy refreshed on the same 1 s window, so a hand-height rebuild only recomputes the character's own reach. Uncached callers (editors, previews) still compute it live.
+- Tests: `scripts/test-species-pose-frame-cache.js` (a reference edit reaches a cached character of another species after the window; a rebuild with the shared reference equals the uncached result), `scripts/test-npc-held-equipment.js` (one cache per character reused across frames; needs-pose-map inputs memoised; fails on the old code), `scripts/test-enemy-mask-slots-and-rig.js` (player/enemy parity with the cache).
+
+**Result (25 s profiles, about 205 frames each, average of two):** `setHolderPose` 118 → 83 ms; the player's `scaleToolWorldPointAroundPlayerCentroid` 27 → 10 ms; all `transformPosePoint` 35 → 14 ms; `shoulderOrbitFrame` 30 → 3 ms; `heightMetrics` 28 → 2 ms. About 0.25 ms per frame here: small, because only two NPCs are armed. fps is unchanged within noise (7.6–8.0 both).
+
+**Next candidate, not changed:** about 70% of what is left in `setHolderPose` is `applyBodyYaw` calling `wrapper.updateWorldMatrix(true, true)`, which refreshes the NPC's whole upper-body subtree every frame even when the stance yaw is unchanged. The hand rig under that wrapper may rely on the refresh, so skipping it needs a check of those readers first.
+
 ## 13 Dec 2026: bandit weapon pose (`updateBanditToolMesh`) 1.06 → 0.65 ms per frame at 16 bandits
 
 **Setup.** Headless, 16 `bandit:grunt` in the Dev Testing Arena, 25 s CPU profiles of the previous commit and this one side by side.

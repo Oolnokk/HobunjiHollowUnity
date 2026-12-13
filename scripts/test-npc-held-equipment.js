@@ -208,7 +208,17 @@ function makeRuntimeWalker(id, name) {
     return root;
   }
 
+  // Records how the shared pose scaler is driven: the per-avatar frame cache must reach transformPosePoint,
+  // and the needsPoseMap inputs (axes, height) must not be recomputed every frame.
+  const scalerCalls = { axes: 0, height: 0, caches: [] };
+  const poseScaler = {
+    axesForPose() { scalerCalls.axes++; return { x: 1, y: 1, z: 1 }; },
+    heightMetrics() { scalerCalls.height++; return { heightRatio: 1.2, rigScaleY: 1 }; }, // != 1, so the pose map path runs.
+    transformPosePoint(point, options, cache) { scalerCalls.caches.push(cache); return point; },
+  };
+
   const runtimeWindow = {
+    HobunjiSpeciesPoseScale: poseScaler,
     THREE: { Group: TestGroup, Vector3: TestVector3, Quaternion: TestQuaternion, Euler: TestEuler },
     Combat: { deps: { makeToolPlaneMesh } },
     WeaponToolStances: {
@@ -259,6 +269,12 @@ function makeRuntimeWalker(id, name) {
   const watchmanHolders = runtimeScene.children.filter(child => child.userData?.npcWatchmanWeapon);
   assert.equal(watchmanHolders.length, 2, 'both watch guards must add their weapon holders to the live scene');
   assert.deepEqual(watchmanHolders.map(holder => holder.userData.toolKey).sort(), ['fishingspear', 'hatchet']);
+
+  for (let i = 0; i < 4; i++) { spearhead.update(1 / 60); oddclaw.update(1 / 60); }
+  assert.ok(scalerCalls.caches.length >= 8, 'watchman placement runs through transformPosePoint');
+  assert.ok(scalerCalls.caches.every(cache => cache && typeof cache === 'object'), 'every call passes a pose-frame cache');
+  assert.equal(new Set(scalerCalls.caches).size, 2, 'one cache per character, reused across frames');
+  assert.ok(scalerCalls.height <= 2 && scalerCalls.axes <= 2, `needsPoseMap inputs are memoised per character (height ${scalerCalls.height}, axes ${scalerCalls.axes})`);
 
   spearhead.area = 'map_i_temple_basement_hunundi'; // Exercise the same real actor used in the office, including an already-created outdoor spear.
   spearhead.update(1/60);

@@ -150,6 +150,7 @@ vm.runInContext(
 );
 context._speciesPoseScaling = pose;
 context._toolPoseCentroidDebug = { rawWorld: {}, finalWorld: {} };
+context._playerPoseFrameCache = {}; // Per-character pose-frame cache owned by the same game.js closure.
 context.playerPoseIdentity = () => context.identity;
 context.playerToolPoseCentroidScale = () =>
   pose.scaleForPose(context.playerPoseOrbitScale, context.playerArmLength);
