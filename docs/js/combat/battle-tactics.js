@@ -11,6 +11,7 @@
   const HOOKED = new Set(['hatchet','grappleflail']); // Only a hooked head confers this trait on a modular weapon.
   const TRAP = Object.freeze({radiusTiles:0.48,armedS:20,heldS:5}); // Provisional bounded trap tuning; no additional global frame loop.
   let deps = null, vault = null, trap = null, lastEvent = null;
+  let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
   function init(injected) { deps = injected; }
   function shapes(key, definition) {
     const modular = window.ModularWeapons?.decode?.(key);
@@ -71,7 +72,7 @@
   function attackStarted(actor,action,pitch) {
     const s=validVault(actor);
     if(!s||s.attack||s.landingY!==null)return;
-    s.attack=action;s.downward=Number(pitch)<-0.12; // Deliberate downward aim; a near-horizontal swing is not a dive.
+    s.attack=action;if(!s.transferred)s.downward=Number(pitch)<-0.12; // Deliberate downward aim; a near-horizontal swing is not a dive.
     lastEvent={kind:'vault-attack',downward:s.downward};
   }
   function vaultGravity(actor,flight,dt){
@@ -81,11 +82,12 @@
     flight.vaultHoverS=(flight.vaultHoverS||0)+dt;
     return flight.vaultHoverS<0.9?0.08:1;
   }
-  function takeVaultForLunge(actor) {
+  function takeVaultForLunge(actor,pitch) {
     const s=validVault(actor);
-    if(!s||!s.attack||actor.prone||actor._freeJump?.vault!==s)return null;
+    if(!s||actor.prone||actor._freeJump?.vault!==s)return null;
     const y=actor._freeJump.feetY;
     if(!Number.isFinite(y))return null;
+    if(!s.attack)s.downward=Number(pitch)<-0.12; // Existing combo/quick attack starts movement before registering the stage.
     s.transferred=true;noteVaultHeight(actor,y);
     window.PlayerJump.reset();
     return {y,downward:s.downward};
@@ -100,7 +102,7 @@
     vault=null;
     if(!s.downward||s.hit)return;
     const drop=Math.max(0,s.peakY-s.landingY);
-    if(drop>0)deps.resolveFall?.(actor,drop,false);
+    if(drop>0)pendingFall={actor,drop,area:s.area};
     lastEvent={kind:'vault-miss',drop};
   }
   function attackFinished(actor,action) {
@@ -119,6 +121,7 @@
     const s=validVault(actor);
     if(!s)return false;
     s.landingY=y;
+    if(!s.attack)s.strikeDone=true; // A movement-only handoff cannot leave an unresolved strike forever.
     const dive=s.downward;
     finishVault(actor,s);
     return dive; // A dive owns its cliff impact; ordinary falls continue through the native solver.
@@ -154,6 +157,7 @@
     lastEvent={kind:'trap-deployed',x,y};return true;
   }
   function tick(dt,area) {
+    if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
     if(!trap)return;
     if(trap.area!==area||!Number.isFinite(dt)||trap.target&&(trap.target.health<=0||trap.target.areaId!==area)){disposeTrap();return;}
@@ -166,7 +170,8 @@
     const ground=deps.getGroundY?.(c.x,c.y);
     if(!Number.isFinite(ground)||Math.abs(ground-trap.ground)>.45||Math.hypot(c.x-trap.x,c.y-trap.y)>TRAP.radiusTiles*(deps.TILE||64))return false;
     trap.target=c;trap.remaining=TRAP.heldS;
-    deps.stopTrappedActor?.(c);
+    resolvingTrapImpact=true;
+    try{deps.stopTrappedActor?.(c);}finally{resolvingTrapImpact=false;}
     lastEvent={kind:'trap-caught',target:c.id||c.name||null};
     return true;
   }
@@ -174,7 +179,9 @@
     if(!trap||trap.target!==c||!(speed>0)||!(duration>0))return false;
     const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
     const strength=speed*duration/(deps.TILE||64);
-    deps.resolveTrapImpact?.(c,descriptor,strength,fromX,fromY,credit);
+    if(resolvingTrapImpact)return true;
+    resolvingTrapImpact=true;
+    try{deps.resolveTrapImpact?.(c,descriptor,strength,fromX,fromY,credit);}finally{resolvingTrapImpact=false;}
     lastEvent={kind:'trap-impact',strength,target:c.id||c.name||null};
     return true;
   }
