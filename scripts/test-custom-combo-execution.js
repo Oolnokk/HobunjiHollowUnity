@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 (function runChecks(load, assert) {
   function fixture(custom=true) {
     const w={}, pending=[], visuals=[], hits=[], lunges=[], payments=[], xp=[], sounds=[]; // Observable effects of the real combat executor.
-    let time=1000, weapon='hatchet', area='farm', reject=false, hittable=true, heldMode='tool', tool='weapon', downed=false;
+    let time=1000, weapon='hatchet', area='farm', reject=false, hittable=true, heldMode='tool', tool='weapon', downed=false, receiptDistance=null; // Optional physics receipt, supplied only by pursuit tests.
     const bleedouts=[]; // Capture admitted special-finisher consumption separately from raw hit damage.
     const target={x:2,y:3,health:500,areaId:area,def:{label:'target'}};
     const player={angle:0,x:0,y:0,health:100};
@@ -23,7 +23,7 @@ const assert=require('node:assert/strict');
         weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),
         triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
         beginCombatLunge(d,t,s,g){lunges.push({d,t,g});return true;},
-        damageCreature(t,d,x,y,k,o){if(reject)return false;if(activeOutcome)activeOutcome.contact=true;hits.push({d,k,o});t.health-=d;return true;},
+        damageCreature(t,d,x,y,k,o){if(reject)return false;if(activeOutcome)activeOutcome.contact=true;hits.push({d,k,o});t.health-=d;if(receiptDistance!==null)t._knockbackCollisionImpact={intendedPx:typeof receiptDistance==='function'?receiptDistance(t):receiptDistance};return true;},
         awardWeaponMasteryXp(){xp.push(1);},playWeaponHitSfx(...args){sounds.push(args);},showToast(){}
       }
     };
@@ -46,7 +46,7 @@ const assert=require('node:assert/strict');
       if(!a.cancelled){a.phase='done';a.onComplete(a);}
       return a;
     }
-    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,bleedouts,sounds,target,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;},setHeldMode(v){heldMode=v;},setTool(v){tool=v;},setDowned(v){downed=v;},hideTarget(){target._denHidden=true;},replacePlayer(){w.Combat.deps.player={...player};}};
+    return {w,pending,visuals,hits,lunges,payments,xp,events,outcomes,bleedouts,sounds,target,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;},setHeldMode(v){heldMode=v;},setTool(v){tool=v;},setDowned(v){downed=v;},hideTarget(){target._denHidden=true;},replacePlayer(){w.Combat.deps.player={...player};},advanceTime(ms){time+=ms;},setReceipt(v){receiptDistance=v;},addTarget(t){w.Combat.deps.hostileObjects.push(t);}};
   }
   let x=fixture();
   x.abilities.swingCombo.onTap();assert(x.pending.length===1,'first stage begins');
@@ -98,6 +98,33 @@ const assert=require('node:assert/strict');
   x=fixture(false);x.abilities.swingCombo.onTap();
   assert(Math.abs(x.pending[0].windupS-.332)<1e-9,'legacy default impact time remains unchanged');
   x.resolve();assert(x.hits.length===1&&x.pending.length===0,'legacy default single strike');
+  // Real authored swing/poke values must match the loaded attack-values data.
+  const tuning=JSON.parse(fs.readFileSync('docs/config/combat/attack-values.json','utf8')).combo;
+  for(const id of ['swingCombo','pokeCombo']){
+    assert(x.w.Combat.comboData[id].every((step,i)=>step.knockbackMul===tuning[id][i].knockbackMul),'fallback/config knockback parity');
+    assert(tuning[id][0].knockbackMul<=.1&&tuning[id][1].knockbackMul<=.15,'opening two slots retain their low base impulse');
+  }
+  assert(tuning.swingCombo[2].knockbackMul===2.4&&tuning.pokeCombo[2].knockbackMul===2.85,'full finishers remain unchanged');
+  const near=(actual,expected,msg)=>assert(Math.abs(actual-expected)<1e-8,msg+': '+actual+' vs '+expected);
+  x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();
+  near(x.w.Combat.comboData.lastPursuit.earnedPx,192+180,'opener grants authored lunge and real displacement');
+  x.setReceipt(60);x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+180,'follow-up consumes one earned bonus');x.resolve();
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+60,'finisher replaces rather than stacks prior bonus');x.resolve();
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,192,'finisher never funds another chain');
+  x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.advanceTime(1801);
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,192,'expired combo restarts unboosted');
+  x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.setHittable(false);
+  x.abilities.swingCombo.onTap();x.resolve();x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96,'miss consumes bonus without renewing it');
+  x=fixture(false);x.target._knockbackCollisionImpact={intendedPx:9999};x.abilities.swingCombo.onTap();x.resolve();
+  near(x.w.Combat.comboData.lastPursuit.earnedPx,192,'an old collision receipt cannot fund pursuit');
+  x=fixture(false);x.setReject(true);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.abilities.swingCombo.onTap();
+  near(x.lunges.at(-1).d,96,'rejected opener earns no pursuit');
+  x=fixture();const second={...x.target,def:{label:'second'}};x.addTarget(second);
+  x.setReceipt(t=>t===second?90:30);x.abilities.swingCombo.onTap();x.resolve();near(x.lunges.at(-1).d,192*.55+90,'interior hit receives only displacement');x.resolve();
+  x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96*.2+192*.9+90,'Whirl earns one opener budget plus max, not summed, AoE knockback');
+  assert(x.lunges.at(-1).g.halfConeRad===Math.PI,'pursuit does not change circular hit geometry');
+  x=fixture();x.setHittable(false);x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.abilities.swingCombo.onTap();
+  near(x.lunges.at(-1).d,96*.2,'unearned Whirl retains short authored lunge');
   const variants=new Set(); // Distinct, finite authored forms, rather than duplicate placeholder animations.
   for(const def of x.w.ComboManeuvers.list().filter(d=>!d.isDefault))for(const form of def.forms){
     const pose=x.w.ComboManeuvers.poseFor(def.id,form);

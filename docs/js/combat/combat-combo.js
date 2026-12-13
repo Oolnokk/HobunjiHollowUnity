@@ -75,7 +75,7 @@
   // pick-shovel: thrust-animated but blunt). onTap now reads
   // deps.currentWeaponDamageType() instead, matching what the weapon's own
   // loadout/mastery screen already shows for its affliction options.
-  // Forehand/Backhand knockbackMul is deliberately low — a combo's own early
+  // Forehand/Backhand knockbackMul is deliberately very low — a combo's own early
   // hits used to shove a target most of the way out of the next step's
   // range/cone before it could land, which is what actually made 2nd/3rd
   // combo hits feel unreliable (more than cone width or auto-aim ever was).

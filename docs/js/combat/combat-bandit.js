@@ -1727,8 +1727,9 @@
     const comboEffectLedger=splitEnchantment?new WeakMap():null;
     const comboIgnitionReceipt=splitEnchantment?{}:null;
     const outcome=count>1?window.ResourceSystem?.createAttackOutcome?.(c):null; // A maneuver owns one hit/miss receipt.
-    let comboStepHit=false,ended=false;
+    let comboStepHit=false,opponentHit=false,ended=false; // A circular strike on someone else cannot fund pursuit of the missed intended opponent.
     let nextImpactPursuitPx=comboStep===0?0:banditComboPursuitPx(c,targetPlayer,loadout);
+    if (comboStep!==0 && !nextImpactPursuitPx) c._banditComboOpenerPx=0; // Expired or mismatched receipt cannot restore an old opener budget.
     let slotKnockbackPx=0;
     c._banditComboPursuit=null;
     if(comboStep===0){c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboOpenerPx=0;}
@@ -1750,7 +1751,7 @@
       const shouldRetreat=isFinalStep||!comboStepHit;
       c.attackCooldownT=shouldRetreat?def.attackCooldownS:BANDIT_COMBO_CHAIN_GAP_S/shapeStats.speed;
       if(shouldRetreat){c.retreatT=banditRetreatDurationS((c._banditComboLandCount||0)/steps.length);c._banditComboIndex=0;c._banditComboLandCount=0;c._banditComboImpactParity=0;c._banditComboPursuit=null;c._banditComboOpenerPx=0;}
-      else if (targetPlayer.health>0&&!targetPlayer._downed) c._banditComboPursuit={target:targetPlayer,loadout,px:(c._banditComboOpenerPx||0)+slotKnockbackPx,until:(window.SimClock?.now?.()??performance.now())+(comboData.COMBO_RESET_S??1.8)*1000};
+      else if (opponentHit&&targetPlayer.health>0&&!targetPlayer._downed) c._banditComboPursuit={target:targetPlayer,loadout,px:(c._banditComboOpenerPx||0)+slotKnockbackPx,until:(window.SimClock?.now?.()??performance.now())+(comboData.COMBO_RESET_S??1.8)*1000};
     }
     function runImpact(index){
       if(customChain&&!valid()){finish(true);return false;}
@@ -1800,13 +1801,13 @@
           const hitOpts={rangePx,halfConeRad,yaw:c.facing,pitch:c._banditAimPitch||0};
           const probe=!staged&&circular?window.Combat?.createMeleeStrikeProbe?.(c,hitOpts):null; // Shared collider on a multi-target circular strike.
           const strikeTarget=target=>{
-            if(!target||target.health<=0||target._denHidden||target._downed||target._inCutscene)return false;
+            if(!target||target.health<=0||target._denHidden||target._downed||target._inCutscene||(!staged&&Number(target.invulnUntil)>performance.now()))return false;
             const landed=staged?window.NpcDuelStaging.strikeLands(c,target,rangePx,halfConeRad):(probe?probe(target):window.Combat?.meleeHit?.(c,target,hitOpts));
             if(!landed)return false;
             const previousKnockback=target._knockbackCollisionImpact,hitX=target.x,hitY=target.y;
             const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag: def.attackTag, enchantmentSlot: 'tap1', comboFinisher: isFinalStep&&finalImpact,perkHeavy:!!step.heavy,...(staged?{stagedDuel:true}:{afflictionBonuses:scaled,footingDamageMultiplier:maneuver?.footingScale??1, ...(splitEnchantment?{enchantmentMetadata:{comboImpactCount:count,comboEffectScale:budget,comboEffectLedger,comboIgnitionReceipt}}:{})})});
             if(accepted===false)return false;
-            if(target===targetPlayer)impactKnockbackPx=Math.max(impactKnockbackPx,comboData.landedKnockbackDistance?.(target,previousKnockback,hitX,hitY)||0);
+            if(target===targetPlayer){opponentHit=true;impactKnockbackPx=Math.max(impactKnockbackPx,comboData.landedKnockbackDistance?.(target,previousKnockback,hitX,hitY)||0);}
             window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,sfxPitch, ['small', 'medium', 'large'][comboStep], false, target);
             return true;
           };
