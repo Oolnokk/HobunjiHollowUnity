@@ -415,7 +415,7 @@ target.knockbackT = .2;
 let pursuitChecks = 0;
 windowStub.Combat.comboData = {
   knockbackWillLeaveRange(attacker, victim, range, remaining) {
-    assert.equal(attacker, player);
+    assert.equal(attacker.x, 64, 'projection uses the candidate contact position');
     assert.equal(victim, target);
     assert.equal(range, 32);
     assert.equal(remaining, .4);
@@ -428,8 +428,8 @@ player.x = 64;
 windowStub.Combat.update(.016);
 assert.equal(player.lunging, true, 'outgoing knockback cannot prematurely cancel earned pursuit');
 assert.equal(player.x, 64, 'the swept stop cannot rewind earned travel');
-assert.equal(pursuitChecks, 1, 'project knockback once per candidate, not per sweep sample');
-assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLungeSweepWork.candidates, 0);
+assert.equal(pursuitChecks, 1, 'project only the intersecting sample, not every sweep sample');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLungeSweepWork.stopped, false);
 target.knockbackT = 0;
 player.x = 80;
 windowStub.Combat.update(.016);
