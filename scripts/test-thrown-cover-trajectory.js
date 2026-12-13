@@ -124,8 +124,7 @@ assert(indexSource.indexOf('throw-cover-trajectory.js')<indexSource.indexOf('sha
 for (const [name,content] of [['flask',flaskSource],['burden',burdenSource]]) {
   assert.match(content,/ThrowCoverTrajectory\?\.resolve/,'both throw systems use the shared height-aware resolver: '+name);
   assert.match(content,/ThrowCoverTrajectory\?\.sweep/,'both throw systems test in-flight cover: '+name);
-  assert.match(content,/ThrowCoverTrajectory\?\.attachOutline/,'both target rings receive black contours: '+name);
-  assert.match(content,/ThrowCoverTrajectory\?\.projectOutline/,'both black contours follow live terrain: '+name);
+  assert.match(content,/ThrowCoverTrajectory\?\.makeSpherePreview/,'both throws use the common spherical preview: '+name);
 }
 
 // Exercise AlchemyFlasks' *real* aim/release entry points with the shared

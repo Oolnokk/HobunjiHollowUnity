@@ -355,7 +355,7 @@
   function makeLandingShadow(record) {
     const make = window.CharacterGroundShadow?.make; // Shared character-shadow material (color/opacity from config).
     const scene = deps.getActiveScene?.();
-    if (!make || !scene) return null;
+    if (!make || !scene || Math.abs(record.target.y-groundAt(record.target.x,record.target.z)) > .15) return null; // Do not draw a ground shadow at a wall/ceiling impact.
     const config = window.CharacterGroundShadow.config(); // Player shadow footprint the cue shrinks toward.
     const mesh = make('flask_landing_shadow');
     const radiusTiles = splashRadius(record.definition, record.playerOwned !== false, record.flaskmasterRadius); // Same radius as the aim ring and impact query.
@@ -479,12 +479,11 @@
     const playerOwned = projectile.playerOwned !== false; // Existing release-time ownership; NPC throws cannot claim local credit.
     const responsibleActor = projectile.sourceEntity || (playerOwned ? deps.getPlayer?.() : null); // Thrower persists through flight and splash.
     const killCreditAttacker = responsibleActor; // Existing reward authority independently filters non-team sources.
-    if(projectile.definition.application==='groundFire'){
-      window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,
-        z:projectile.target.z,y:projectile.target.y,
-        radius:Number(projectile.definition.splashRadius)||1.6,source:'fireFlask',killCreditAttacker});
-    }
     const radiusTiles = splashRadius(projectile.definition, playerOwned, projectile.flaskmasterRadius); // NPCs have no trinket, while player flight retains release-time potency.
+    if(projectile.definition.application==='groundFire'){
+      window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,z:projectile.target.z,y:projectile.target.y,
+        radius:radiusTiles,spherical:true,source:'fireFlask',killCreditAttacker});
+    }
     const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
     const applySplash = () => entities.forEach(entity => {
@@ -497,7 +496,7 @@
       window.ResourceSystem.withAttackOutcome(projectile.attackOutcome, applySplash);
       window.ResourceSystem.finishAttackOutcome(projectile.attackOutcome); // Only initial actual harmful application counts; persistent fire ticks do not renew it.
     } else applySplash();
-    deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Presentation-only burst.
+    if (Math.abs(projectile.target.y-groundAt(projectile.target.x,projectile.target.z))<.15) deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Legacy ground-only embellishment must not render below a wall blast. // Presentation-only burst.
     spawnImpactEffect(projectile, radiusTiles);
     emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
     lastImpact = { recipeId: projectile.definition.id, x, y, height:projectile.target.y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
@@ -537,7 +536,7 @@
     const colors = projectile.definition.particleColors?.length ? projectile.definition.particleColors.slice(0, 2) : ['#55ff82', '#d9ffe2']; // Recipe-authored two-tone burst.
     const intensity = Math.max(0.8, Number(projectile.definition.particleIntensity) || 1); // Authored dramatic multiplier.
     const group = new THREE.Group(); // One removable root prevents orphaned transient meshes.
-    group.position.set(projectile.target.x, projectile.target.y + 0.035, projectile.target.z);
+    group.position.set(projectile.target.x, projectile.target.y, projectile.target.z);
     const clouds = colors.map((color, index) => makePointCloud(color, Math.round((30 + index * 14) * intensity), radiusTiles, index ? 0.35 : 1.15)); // Fast droplets plus slower rising mist.
     clouds.forEach(cloud => group.add(cloud.object));
     const rings = [0, 0.11, 0.22].map((delay, index) => {

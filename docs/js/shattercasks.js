@@ -1707,7 +1707,7 @@
     const previewRadius=profile?window.HronalWitchBombs.BLAST_RADIUS:held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
     if(throwRing.name==='throw_reticle_spherical_preview'){
       const factor=held?.kind==='shattercask'||held?.kind==='flameShattercask'?flaskmasterFactor('shatterRadius'):1;
-      throwRing.position.set(target.x,target.y,target.z);throwRing.scale.setScalar(previewRadius*factor);throwRing.visible=true;return;
+      throwRing.position.set(target.x,target.y,target.z);throwRing.scale.setScalar(previewRadius*factor);throwRing.userData.radius=previewRadius*factor;throwRing.visible=true;return;
     }
     const changed=throwRing.userData.targetX!==target.x||throwRing.userData.targetZ!==target.z
       ||throwRing.userData.groundY!==groundY
@@ -1798,7 +1798,7 @@
     if(backCarried)setHeldRearXray(backCarried);
     prompt();deps()?.refreshActionBar?.(); // Return the ordinary actions when the thrown cask leaves the hand.
     const distanceTiles=Math.hypot(target.x-origin.x,target.z-origin.z);
-    flight={vase:c,origin,target,distanceTiles,profile,
+    flight={vase:c,origin,target,distanceTiles,profile,surfaceHit:!!raw.surfaceHit,
       duration:window.AlchemyFlasks?.flightDuration?.(distanceTiles)
         ??Math.min(.9,Math.max(.42,.42+distanceTiles*.034)),t:0};
     try{c.onThrow?.(c,active);}catch(error){console.warn('[burden] throw callback failed',error);}
@@ -1854,7 +1854,10 @@
       // There is no heldHandTarget after launch: hands stay on the player.
       if(ratio>=1) {
         flight=null;
-        if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
+        if(f.profile&&f.surfaceHit){
+          c.flying=false;
+          if(!releaseBurdenDownward(c,'throw-surface'))resolveDownwardImpact(c,'throw-ground-impact',f.target.y);
+        }else if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
         else {
           detonate(c,'throw-impact'); // Other custom Burdens may also remain intact on ordinary ground.
           if(!c.exploded){c.flying=false;c.col=Math.floor(c.group.position.x);c.row=Math.floor(c.group.position.z);refreshMeshBounds(c);}
@@ -2253,13 +2256,13 @@
     if(!pileHistory.has(mapId))pileHistory.set(mapId,new Map());
     pileHistory.get(mapId).set(id,{col,row,kind,woodKey,oreKey,x,z}); // Persist once after the full blast, not once per pile.
   }
-  function destroyTerrain(mapId,rec,x,z) {
+  function destroyTerrain(mapId,rec,x,z,height=null) {
     // A blast may remove dozens of adjacent cave-wall tiles: regenerate their fused
     // geometry once after the complete destruction pass, not after every tile.
     const batch=window.CavernOreRocks?.withBatchedCuts;
-    return batch ? batch(()=>destroyTerrainTiles(mapId,rec,x,z)) : destroyTerrainTiles(mapId,rec,x,z);
+    return batch ? batch(()=>destroyTerrainTiles(mapId,rec,x,z,height)) : destroyTerrainTiles(mapId,rec,x,z,height);
   }
-  function destroyTerrainTiles(mapId,rec,x,z) {
+  function destroyTerrainTiles(mapId,rec,x,z,height=null) {
     const g=grid(),types=deps()?.TileType || {};
     if(!g)return 0;
     let count=0;
@@ -2276,6 +2279,9 @@
       // nodes, explodable separators, and harvestable trees may be destroyed.
       if(kind==='rock'&&tile.rockKind!=='diggableRockOre'&&!tile.caveSeparator)continue;
       const floor=baseHeight(col,row);
+      const top=window.ProjectileTileCover?.coverTop?.(tile,col,row); // Test the terrain feature's vertical extent, not an infinite column.
+      const dy=Number.isFinite(height)?Math.max(floor-height,height-(Number.isFinite(top)?Math.max(floor,top):floor+1),0):0;
+      if(Math.hypot(col+.5-x,dy,row+.5-z)>RADIUS)continue;
       const priorType=tile.type;
       const oreKey=kind==='rock'?tile.oreKey||null:null; // Mine/zone ore nodes keep their ore in the rubble instead of vanishing.
       tile.type=types.GRASS||'grass';
@@ -2556,10 +2562,10 @@
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
       killCreditAttacker,responsibleActor,sourceId:cask.id,afflictionScale:flaskmasterPower,
       ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26*flaskmasterPower}:{})});
-    if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y:baseHeight(Math.floor(x),Math.floor(z)),
-      radius:2.3,seconds:12,source:'flameShattercask',killCreditAttacker});
+    if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y,
+      radius:2.3,seconds:12,spherical:true,source:'flameShattercask',killCreditAttacker});
     lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',actorId:responsibleActor?.id||null,power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
-    const cleared=destroyTerrain(cask.mapId,rec,x,z); // The environmental terrain-clearing radius remains at its unmodified setting.
+    const cleared=destroyTerrain(cask.mapId,rec,x,z,y); // The environmental terrain-clearing radius remains at its unmodified setting.
     triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker,y); // A marked-exploded root cannot recursively detonate twice.
     lastEvent='blast '+cask.id+' via '+cause+', terrain='+cleared;
     window.__farmLog?.('[shattercask] '+lastEvent,'world');
@@ -3006,7 +3012,7 @@
         activePileDrawCalls:records.get(area())?.pileVisuals.size||0,
         activeDebrisInstances:[...(records.get(area())?.pileVisuals.values()||[])].reduce((sum,state)=>sum+state.mesh.count,0),
         cachedPlacementAreas:placementCache.size},
-      throwPreview:{visible:!!throwRing?.visible,radius:throwRing?.userData?.radius??RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
+      throwPreview:{visible:!!throwRing?.visible,spherical:throwRing?.name==='throw_reticle_spherical_preview',radius:throwRing?.userData?.radius??RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
       throwAim:aimingThrow?{phase:aimingThrow.phase,target:aimingThrow.target,manual:!!aimingThrow.manualTarget,
         heading:throwHeading(),sharedPose:aimingThrow.sharedPose,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
       throwFlight:flight?{origin:{x:flight.origin.x,y:flight.origin.y,z:flight.origin.z},target:flight.target,

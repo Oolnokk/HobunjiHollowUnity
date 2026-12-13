@@ -121,7 +121,7 @@
     return null;
   }
   function tileCount(){let count=0;for(const zone of zones)count+=zone.cells.size;return count;}
-  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null}={}) {
+  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,spherical=false}={}) {
     const px=Number(x),pz=Number(z),floorY=Number(y);
     if(!String(area||'')||![px,pz,floorY].every(Number.isFinite)||String(area)!==String(deps?.getCurrentArea?.()||''))return false;
     area=String(area);source=String(source);
@@ -139,7 +139,12 @@
     let touched=0;
     for(let tz=centerZ-extent;tz<=centerZ+extent;tz++)for(let tx=centerX-extent;tx<=centerX+extent;tx++){
       if(!square3x3&&(tx!==centerX||tz!==centerZ)&&Math.hypot(tx+.5-px,tz+.5-pz)>range)continue;
-      const sy=supportY(area,tx,tz,floorY);
+      // Spherical impacts ignite only real surfaces intersecting the blast, never an imaginary floor at wall height.
+      const terrain=deps?.getGroundYAtWorld?.(tx+.5,tz+.5);
+      const support=spherical?window.DynamicSurfaces?.sampleSupport?.(tx+.5,tz+.5,{area,minY:floorY-range,maxY:floorY+range,pad:.02}):null;
+      const candidate=spherical&&Number.isFinite(support?.y)?support.y:spherical&&Number.isFinite(terrain)?terrain:floorY;
+      const sy=supportY(area,tx,tz,candidate);
+      if(spherical&&Math.hypot(tx+.5-px,sy-floorY,tz+.5-pz)>range)continue;
       if(!Number.isFinite(sy)||area==='map_i_dev_random_ruin'&&window.DevRandomRuinTileOccupancy?.solidAt?.(tx+.5,tz+.5,.05,sy+.35))continue;
       const old=lookupCell(area,tx,tz,sy);
       if(old){

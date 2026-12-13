@@ -310,7 +310,7 @@
     const rootCount = scene.children.length;
     lastSurfaceHitsDeferred = false;
     if (
-      surfaceRayCache
+      !exact && surfaceRayCache
       && surfaceRayCache.scene === scene
       && surfaceRayCache.raySignature === raySignature
       && surfaceRayCache.rootCount === rootCount

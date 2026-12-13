@@ -685,19 +685,15 @@ async function arenaScenario() {
   const aimSnapshot=game.Shattercasks.debugSnapshot().throwAim;
   assert(aimSnapshot.target.x>player.x/64+1,
     'low camera angle can hit ground behind the player, but the Shattercask reticle stays forward');
-  const ring=activeScene.children.find(node=>node.name==='shattercask_ground_projected_throw_reticle'); // Actual reusable aim mesh.
-  assert(ring?.visible,'holding throw displays a ground preview');
-  assert.equal(ring.geometry.innerRadius,0,'filled footprint includes the landing point');
-  assert.equal(ring.geometry.radialSegments,6,'interior rings allow uneven ground projection');
+  const ring=activeScene.children.find(node=>node.name==='throw_reticle_spherical_preview');
+  assert(ring?.visible,'holding throw displays a spherical preview');
   assert.equal(ring.scale.x,game.Shattercasks.RADIUS,'preview matches actual blast radius');
-  assert.equal(ring.renderOrder,40,'preview draws above raised terrain covers like flasks');
-  assert.equal(groundProjectionBinds,1,'raised-surface projection is bound once');
+  assert.equal(ring.scale.y,ring.scale.x,'vertical radius matches horizontal radius');
+  assert.equal(ring.renderOrder,40);
   deps.getGroundYAtWorld=(x,z)=>.2*x-.1*z;
   game.Combat.update(.1);
-  assert(Math.abs(ring.geometry.heights[1]-.2)<1e-6,'preview outer edge follows rising terrain');
-  assert(Math.abs(ring.geometry.heights[2]-.1)<1e-6,'ground rotation uses the correct Z sign');
-  assert(ring.geometry.boundsUpdated,'terrain changes refresh culling bounds');
-  assert.equal(game.Shattercasks.debugSnapshot().throwPreview.terrainProjected,true,'mobile diagnostics report projection');
+  assert.equal(ring.position.y,game.Shattercasks.debugSnapshot().throwAim.target.y,'preview center follows the actual target height');
+  assert.equal(game.Shattercasks.debugSnapshot().throwPreview.spherical,true,'mobile diagnostics report sphere');
   deps.getPlayerInteractionRay=()=>({origin:{x:player.x/64,y:1,z:player.y/64},direction:{x:1,y:-.1,z:0}});
   assert(game.WorldActionInputClaims.dispatch('action1','release',{source:'controller'}),
     'Action 1 release completes the original claimed aim');
