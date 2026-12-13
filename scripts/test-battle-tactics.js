@@ -183,3 +183,17 @@ assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.ma
 assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
 assert.equal(B.UNLOCK_ITEMS.hook,undefined);
 console.log('Authored bronze trap and A/B pose metadata tests passed');
+
+const collisionWindow={ResourceSystem:{spendFooting:(_actor,amount)=>amount,addAffliction:(_actor,_id,amount)=>amount}};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/knockback-collision-impact.js','utf8'),{window:collisionWindow});
+const collision=collisionWindow.KnockbackCollisionImpact;
+const body={health:100,name:'body'};
+const damageHooks={dealHealthDamage:(_actor,amount)=>({applied:amount,lethal:false})};
+const ordinary=collision.resolveStrength(body,{kind:'body'},2,64,damageHooks,{mode:'hook-throw'});
+assert.equal(ordinary.effects.health,8);assert.equal(ordinary.effects.footing,14);assert.equal(ordinary.effects.bruisedHealth,8);
+const modified=collision.resolveStrength(body,{kind:'body'},2,64,damageHooks,{mode:'hook-throw',afflictionMultiplier:1.5,afflictionBonuses:{bruisedHealth:.5,bleedingHealth:2}});
+assert.equal(modified.effects.health,8);assert.equal(modified.effects.footing,14);assert.equal(modified.effects.bruisedHealth,18);
+assert.equal(modified.effects.bleedingHealth,undefined,'boost does not invent a status absent from the collision profile');
+const blade=collision.resolveStrength(body,{bladedHazard:true,kind:'metal'},2,64,damageHooks,{mode:'hook-throw',afflictionBonuses:{bleedingHealth:.5}});
+assert.equal(blade.effects.health,20);assert.equal(blade.effects.bleedingHealth,33);
+console.log('Hook collision deficit, body profile, and surface-specific affliction bonuses passed');

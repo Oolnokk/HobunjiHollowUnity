@@ -456,6 +456,7 @@ window.SCRATCHBONES_CONFIG = {
         // not a larger attack layered on top of the hit that caused the knockback.
         "fallback": { "footing": 6 },
         "stone": { "health": 4, "footing": 10, "shatteredStamina": 5, "bruisedHealth": 4 },
+        "body": { "health": 4, "footing": 7, "bruisedHealth": 4 }, // Living-body impact per untraveled tile; same shared resolver as terrain.
         "wood": { "footing": 7, "bleedingHealth": 4, "woundedStamina": 4 },
         "bladed": { "health": 10, "bleedingHealth": 11, "woundedStamina": 7 },
         "fire": { "burningHealth": 9 },

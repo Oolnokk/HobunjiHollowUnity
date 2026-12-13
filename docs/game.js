@@ -6022,9 +6022,9 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
-        const hooked=window.BattleTactics?.hookOwnsMovement?.(c); // The held enemy receives the explicit collateral strike, not a second ordinary melee contact.
+        const hooked=window.BattleTactics?.hookOwnsMovement?.(c); // A held or airborne enemy is not a second normal melee victim.
         if(hooked && !dmgOpts?.hookCollateral && !dmgOpts?.environmentalImpact && !dmgOpts?.ranged && dmgOpts?.attacker===player)return false;
-        const hookBaseDamage=amount; // Preserve pre-mitigation damage for the separately resolved captive strike.
+        const preMitigationDamage=amount; // Preserve the existing battle tactic hit notification's raw payload.
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // Spectators cannot damage duelists; duelists cannot harm spectators.
@@ -6096,7 +6096,7 @@
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
         else c.health = Math.max(0, c.health - resourceDamage.health);
         const appliedHealth = Math.max(0, healthBeforeImpact - Math.max(0, Number(c.health) || 0)); // Actual Health lost, including clamped lethal damage and compatibility adapters.
-        if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts,hookBaseDamage,knockbackPxS);
+        if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts,preMitigationDamage,knockbackPxS);
         if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
         c.hitFlashT = 0.25;
@@ -29529,7 +29529,12 @@
           if (sitInteraction) return context?.worldOnly ? [] : window.GameplayInputRouter.projectControlOverflow(seatedControlButtons(),'seated'); // Seated controls own the arch before world or held-equipment providers.
           const ride=ridingRopeControl(); // Rope rides exclusively own Action 1/2 before world, torch, or equipment providers.
           if(ride)return context?.worldOnly?[]:window.GameplayInputRouter.ropeControlButtons(ride);
-          const supplied = computeActionButtonsImpl(context);
+          let supplied = computeActionButtonsImpl(context);
+          if(!context?.worldOnly&&heldMode==='tool'&&activeTool==='weapon'&&window.BattleTactics?.hookOwnsAttacks?.()){
+            // Retain world prompts and navigation; replace both melee attack descriptors with the one legal throw.
+            supplied=supplied.filter(button=>!toolActions.weapon.includes(button.action));
+            supplied.push(hookThrowButton());
+          }
           const localDoor = areaNavigationButton(context); // Independent of NPC, held-tool and object early returns.
           const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
             ? (supplied.find(button => button.navigationAction) || window.DevRandomRuinInteractions?.getDoorActionButtons?.()[0]) : null;
@@ -29993,7 +29998,9 @@
         return btns.concat(equipment);
       }
 
+      function hookThrowButton(){return {icon:'↗',label:'Throw Captive',action:toolActions.weapon[0],style:'primary',allowed:!window.Combat?.hasPlayerStagedAction?.()};}
       function equippedActionButtons(reticle, tile) {
+        if(heldMode==='tool'&&activeTool==='weapon'&&window.BattleTactics?.hookOwnsAttacks?.())return [hookThrowButton()];
         const btns = []; // Used by the action bar and by independent equipment presses beside a world target.
         // 1. Tool's own actions (suppressed in item mode)
         if (heldMode === 'tool') {
@@ -33938,7 +33945,7 @@
         const distance=Math.min(TILE*24,TILE+kb*KNOCKBACK_DUR_S+raw*TILE/10); // Provisional conversion: one extra tile per 10 raw damage, bounded for collision work.
         const speed=C.playerAttackSpeed?.(1,1)||1,duration=.72/Math.max(.1,speed);
         window.ResourceSystem?.spendStamina?.(player,8*(1+(effects.stats.staminaCostMul||0)),'Hook throw',{actionKind:'combatCombo',abilityId:combo});
-        triggerWeaponSwingVisual(duration,{anim:'swing',pose,windupFrac:.42,strikeFrac:.68,power:1});
+        (C.deps?.triggerWeaponSwingVisual||triggerWeaponSwingVisual)(duration,{anim:'sweep',pose,windupFrac:.42,strikeFrac:.68,power:1}); // Preserve the shared hand/stance timing wrapper.
         return C.beginStagedAction({playerAttackTiming:true,windupS:duration*.68,strikeS:0,recoverS:duration*.32,data:{attacker:player,hookThrow:true},
           onStrike:()=>onRelease({distance,aim:currentPlayerMeleeAimDirection(),afflictionMultiplier:ctx.modifiers?.affliction??1,afflictionBonuses:ctx.afflictionBonuses||effects.afflictions}),
           onCancel});
