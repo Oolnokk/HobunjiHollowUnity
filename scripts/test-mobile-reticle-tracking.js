@@ -7,9 +7,18 @@ const core = fs.readFileSync('docs/js/combat/combat-core.js','utf8'); // Actual 
 class Vector {
   set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
   applyMatrix4(matrix){return this.set(...matrix.localTarget(this));}
+  lerp(v,f){return this.set(this.x+(v.x-this.x)*f,this.y+(v.y-this.y)*f,this.z+(v.z-this.z)*f);}
 } // Projection seam: production camera errors use real angular geometry below.
 function tracker(distance=5) {
   const context={THREE:{Vector3:Vector},TILE:10,player:{x:0,y:0},mobileArchCombatAim:null,meleeAttackFacingCommit:null,meleeAttackCurrentlyActive:()=>false,_screenCenterNDC:{x:0,y:0},findAutoTarget:()=>context.target,autoTargetVisible:()=>!context.target.blocked,isDesktop:false,desktopLockOnActive:false,releaseLockOn:()=>false,autoTargetPlatformAllowed:()=>!context.isDesktop||context.desktopLockOnActive,menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},cameraAzimuthOffsetDeg:0,cameraAngleOffsetDeg:0,desiredYaw:0.6,desiredPitch:0.2,camera:{updateMatrixWorld(){}},wrapAzimuthDeg:value=>((value+540)%360)-180,clampCameraPitchOffsetDeg:value=>Math.max(-80,Math.min(80,value)),window:{},activeSurfaceYAtWorld:()=>0,_cachedPerspectiveTargetAt:1,target:{x:distance*10,y:0}}; // Deterministic geometry isolates the tracker from camera collision/layout.
+  context.cameraModeConfig=()=>({angleFromGroundDeg:32.73});
+  context.activeCameraMode='default';
+  context.activeCameraAzimuthRad=()=>context.cameraAzimuthOffsetDeg*Math.PI/180;
+  context.angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+  context.gameFrameSerial=0;
+  context._lastCameraLookPoint=new Vector().set(0,0.55,0);
+  context.camera.lookAt=(x,y,z)=>{context.lookedAt={x,y,z};};
+  context.manualAutoTarget=null;context.invalidateAutoTargetCache=()=>{};
   context.camera.matrixWorldInverse={localTarget(){const yaw=context.desiredYaw+context.cameraAzimuthOffsetDeg*Math.PI/180,pitch=context.desiredPitch+context.cameraAngleOffsetDeg*Math.PI/180;return [Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)];}};
   context.THREE.MathUtils={degToRad:d=>d*Math.PI/180,clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),lerp:(a,b,t)=>a+(b-a)*t};
   context.performance={now:()=>0};
@@ -60,6 +69,30 @@ orbit.camera.matrixWorldInverse.localTarget=(point)=>{
 for(let i=0;i<240;i++)orbit.updateMobileAutoTargetCamera(1/60);
 const local=orbit.camera.matrixWorldInverse.localTarget({x:5,y:0.4,z:0}); // Reticle center must actually converge on the prey with the real orbit geometry.
 assert(Math.abs(Math.atan2(local[0],-local[2]))<0.01&&Math.abs(Math.atan2(local[1],Math.hypot(local[0],local[2])))<0.01,'camera orbit centers prey horizontally and vertically');
+
+// An elevated creature follows its actual collider, rather than the ground tile.
+const elevated=tracker(0); // Directly above the player has no stable azimuth.
+elevated.window.RangedWeapons={actorHitbox: actor=>({center: actor===elevated.player?{x:0,y:0.55,z:0}:{x:0,y:4,z:0}})};
+elevated.cameraAzimuthOffsetDeg=37;
+for(let i=0;i<120;i++){
+  elevated.gameFrameSerial++;
+  elevated.updateMobileAutoTargetCamera(1/60);
+  assert(elevated.applyElevatedAutoTargetLook({x:0,y:1,z:0,lookAtX:0,lookAtZ:0},0.55,37*Math.PI/180));
+}
+assert.equal(elevated.cameraAzimuthOffsetDeg,37,'directly overhead keeps the existing yaw');
+assert(elevated.lookedAt.y>3.95,'elevated look converges on the live body rather than terrain');
+assert(Math.hypot(elevated.lookedAt.x,elevated.lookedAt.z)>0.2,'vertical look retains a finite horizontal bearing');
+assert(Math.abs(32.73+elevated.cameraAngleOffsetDeg)<80,'lock-on cannot pin the orbit at a vertical pole');
+elevated.target.blocked=true;
+for(let i=0;i<90;i++)elevated.updateMobileAutoTargetCamera(1/60);
+assert.equal(vm.runInContext('mobileAutoElevatedTarget',elevated),null,'persistent obstruction clears the elevated lock view');
+elevated.target.blocked=false;
+elevated.target.y=20;
+elevated.window.RangedWeapons.actorHitbox=actor=>({center: actor===elevated.player?{x:0,y:0.55,z:0}:{x:0.2,y:-3,z:2}});
+elevated.updateMobileAutoTargetCamera(1/60);
+assert.equal(vm.runInContext('mobileAutoElevation',elevated),-3.55,'lower targets use actual negative elevation');
+const offsetPoint=elevated.resolveAutoTargetAimPoint(elevated.target,new Vector());
+assert.deepEqual([offsetPoint.x,offsetPoint.y,offsetPoint.z],[0.2,-3,2],'animal aim uses the complete world collider center');
 
 const rayFixture=tracker(); // Actual attacks must keep using the existing fixed-center camera ray.
 rayFixture.updateMobileAutoTargetCamera(1/60);
