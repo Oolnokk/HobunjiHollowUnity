@@ -506,9 +506,11 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  assert.equal(F.chargeStatus().charges,6);
  const chargeProps = {}; // Observe synchronized UI variables without a browser.
  document.documentElement = {style:{setProperty:(key,value)=>{chargeProps[key]=value;}}};
- const otherFlask = A.ensureRecipeItemDef('woundingFlask',0);
+ const otherFlask = A.ensureRecipeItemDef('blastingFlask',0); // Exercise actual new recipe alongside venom on the common charge owner.
+ let playerBlastCalls=0; // Verify each committed ranged blast resolves once with the player as its source.
+ window.Shattercasks={blastFromFlask:(_area,_x,_z,options)=>{assert.strictEqual(options.responsibleActor,player);assert.strictEqual(options.terrainRadius,2);playerBlastCalls++;return 1;}};
  inventory[flaskKey]=12; inventory[otherFlask]=12;
- assert.equal(F.assignRangedFlask(1,'woundingFlask'),true);
+ assert.equal(F.assignRangedFlask(1,'blastingFlask'),true);
  assert.equal(F.selectRangedFlask(1),true);
  heldKey=flaskKey;
  assert.equal(F.beginAim(),true);
@@ -541,6 +543,7 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  F.update(16);
  assert.equal(F.chargeStatus().charges,3,'elapsed simulation time restores successive charges');
  F.update(24);
+ assert.equal(playerBlastCalls,3,'three ranged blasting flasks resolve exactly once each');
  assert.equal(F.chargeStatus().charges,6);
  assert.equal(chargeProps['--flask-charge-visible'],'0');
  assert.equal(F.rangedFlaskEntries()[1].flaskCharge,true);
@@ -557,7 +560,7 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  // A character switch during windup must not spend the new record's charges
  // or restore the old character's equipment.
  const beforeSwitch=inventory[otherFlask];
- assert.equal(F.assignRangedFlask(0,'woundingFlask'),true);
+ assert.equal(F.assignRangedFlask(0,'blastingFlask'),true);
  assert.equal(F.selectRangedFlask(0),true);
  assert.equal(F.throwSelectedRangedFlask(),true);
  rangedFlaskGear={};
@@ -569,6 +572,7 @@ assert.equal(F.rangedLoadout().slots[2],'venomFlask','depletion does not erase l
  assert.equal(F.isQuickFlaskActive(),false);
  assert.equal(heldKey,otherFlask,'old equipment restoration cannot overwrite the new record');
  assert.equal(F.rangedFlaskDebug().lastThrow.reason,'character-changed');
+ delete window.Shattercasks;
  console.log('shared throwing flask charge, recharge and character-transition tests passed');
 
 // Drive the actual automatic pose adapter, including fractional strike and recovery.
