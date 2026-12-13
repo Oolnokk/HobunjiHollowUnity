@@ -2269,6 +2269,7 @@
 
   // `source` (optional, the dead entity) lets a Maskbound's mask keep the exact random procedural pattern it was generated with.
   function banditWornClothingItems(roster, source = null) {
+    roster = window.ClothingDyeGroups?.normalizeRoster?.(roster) || roster; // Legacy saved rosters retain the visible material shade as loot.
     const catalog = deps.getDyeCatalog();
     const items = [];
     const forcedBySlot = roster?.clothingPatterns?.forcedOverpassBySlot || {};

@@ -260,7 +260,9 @@
       equippedCosmetics.push(id);
       cosmeticSlots[id] = slot;
       const tintSlot = BANDIT_TINT_SLOT_BY_SLOT[slot];
-      const dyeId = _banditRollDyeId(cfg);
+      const group = window.ClothingDyeGroups?.groupFor(id) || 'cloth'; // Natural material palette replaces the gang's ordinary hue roll on these pieces.
+      const palette = group !== 'cloth' ? window.ClothingDyeGroups.palette(group) : [];
+      const dyeId = palette.length ? palette[Math.floor(deps.rnd() * palette.length)].id : _banditRollDyeId(cfg);
       if (tintSlot && dyeId) appliedDyes[tintSlot] = dyeId;
       return true;
     };
@@ -305,6 +307,8 @@
 
   function applyRosterDyesToProfile(profile, roster) {
     if (!profile || !roster) return {}; // Shared hostile portrait guard; callers still retain the untinted profile if no roster exists.
+    const normalized = window.ClothingDyeGroups?.normalizeRoster?.(roster);
+    if (normalized && normalized !== roster) roster.appliedDyes = normalized.appliedDyes; // The exact converted shade is retained on the corpse roster.
     const accountCatalog = window.ScratchbonesAccount?.getDyeCatalog?.() || []; // Preferred live account catalog when it has finished initializing.
     const configCatalog = window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []; // Full authored fallback remains available even if the account shim momentarily reports an empty list.
     const catalog = accountCatalog.length ? accountCatalog : configCatalog; // Same authored dye definitions the inventory/loot presentation uses.

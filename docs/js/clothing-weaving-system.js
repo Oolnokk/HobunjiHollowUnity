@@ -847,7 +847,7 @@
 
     function renderGroups() {
       groupsEl.innerHTML = '';
-      const groups = window.DyeSystem?.ownedByHue?.(item?.furHood ? ownedGlobalDyes().map(dye => dye.id) : (item.articleDyeIds || [])) || [];
+      const groups = window.DyeSystem?.ownedByHue?.(item?.furHood ? ownedGlobalDyes().map(dye => dye.id) : (item.articleDyeIds || []), window.ClothingDyeGroups?.groupFor(item, active) || 'cloth') || [];
       for (const group of groups) {
         const section = document.createElement('div');
         section.className = 'dye-hue-group';
@@ -1020,7 +1020,8 @@
       equipmentDeps?.showToast?.('Obtain a cloth garment before using it as a loom template.', false);
       return false;
     }
-    const dyes = ownedGlobalDyes();
+    const allDyes = ownedGlobalDyes(); // Global collection now includes material finishes.
+    const dyes = allDyes.filter(dye => (dye.group || 'cloth') === 'cloth'); // Trim and pattern ink remain ordinary dye.
     if (!dyes.length) {
       if (!reweaveUid && window.FurHoodLeatherworking?.openLoom) return window.FurHoodLeatherworking.openLoom(equipmentDeps, { advanced }); // Natural hides need no dyes or prior dye unlocks.
       equipmentDeps?.showToast?.('No unlocked dyes are available.', false);
@@ -1201,7 +1202,7 @@
     const selectedMaterial = () => isReweave ? reweaveMaterial : (MATERIALS[state.materialId] || MATERIALS.light);
     const patternRoles = () => patternRolesForLayers(state.layers); // Gives front/back sprites sharing one cloth role a single loom pattern control.
     const hasSecondary = () => !!festivalMaskMaterial(selectedBlueprint()) || (!reweaveItem?.furTrimColorName && layersUseSecondaryDye(state.layers)); // Shows Trim only when this garment actually has a palette-B cloth layer.
-    const dyeById = id => window.DyeSystem?.getById?.(id) || dyes.find(dye => dye.id === id) || dyes[0];
+    const dyeById = id => id ? (window.DyeSystem?.getById?.(id) || allDyes.find(dye => dye.id === id) || null) : null;
     const selectedPrimaryHex = () => isReweave && !hybridCap && !reweaveItem?.furTrimColorName ? clothingColorHex(reweaveItem.colorA) : dyeById(state.dyeA)?.hex;
     const selectedSecondaryHex = () => {
       const trimUsesB = state.trimEnabled && normalizeTrimDyeSlot(state.trimDyeSlot) === 'B'; // Lets a normally single-color garment preview a newly-added B-colored trim during reweave.
@@ -1439,6 +1440,15 @@
     async function refreshPreview() {
       const revision = ++state.previewRevision; // Every awaited stage below validates this before committing UI.
       const bp = selectedBlueprint();
+      const primaryGroup = window.ClothingDyeGroups?.groupFor(bp, 'A') || 'cloth'; // Per-article primary palette.
+      const primaryDyes = allDyes.filter(dye => (dye.group || 'cloth') === primaryGroup);
+      const primarySelect = overlay.querySelector('[data-field="dyeA"]');
+      if (!primaryDyes.some(dye => dye.id === state.dyeA)) state.dyeA = primaryDyes[0]?.id || '';
+      if (primarySelect.dataset.materialDyeGroup !== primaryGroup) {
+        primarySelect.innerHTML = dyeOptionHtml(primaryDyes, state.dyeA);
+        primarySelect.dataset.materialDyeGroup = primaryGroup;
+        overlay.querySelector('[data-primary-field] label').textContent = primaryGroup === 'cloth' ? 'Dye A — primary' : window.ClothingDyeGroups.labelFor(primaryGroup) + ' — primary';
+      }
       const blueprintId = bp.baseCosmeticId; // Used to reject a render for a template that is no longer selected.
       const material = selectedMaterial();
       const weaving = weavingFromState(); // One immutable snapshot drives stats, controls, and pixels for this refresh.
@@ -1564,7 +1574,8 @@
     const dyeA = dyeById(state.dyeA);
     const dyeB = needsDyeB ? dyeById(state.dyeB) : null;
     const dyeC = needsDyeC ? dyeById(state.dyeC) : null;
-    if (!dyeA || (needsDyeB && !dyeB) || (needsDyeC && !dyeC)) {
+    const policy = window.ClothingDyeGroups; // Validate all channels before consuming ingredients.
+    if (!dyeA || (needsDyeB && !dyeB) || (needsDyeC && !dyeC) || (policy && (!policy.accepts(bp, 'A', dyeA) || (needsDyeB && !policy.accepts(bp, 'B', dyeB)) || (needsDyeC && !policy.accepts(bp, 'C', dyeC))))) {
       equipmentDeps?.showToast?.('Choose all required dyes.', false);
       return false;
     }
