@@ -339,7 +339,8 @@
       const slotPair = document.createElement('div'); // Single top container requested for tool slots left + clothing slots right.
       slotPair.className = 'gear-slot-pair';
       slotPair.append(toolSlots, clothingSlots);
-      summary.replaceChildren(slotPair, toolStats, outfitStats);
+      const flaskLoadout=summary.querySelector('.gear-flask-loadout'); // Preserve the equipped flask slots in the left rail during compact reparenting.
+      summary.replaceChildren(slotPair, ...(flaskLoadout?[flaskLoadout]:[]), toolStats, outfitStats);
       summary.classList.add('gear-summary-panel');
     }
     // classList.add() rewrites the class attribute even when the token is already

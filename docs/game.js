@@ -11310,15 +11310,15 @@
         return true;
       }
 
-      function performDodge() {
+      function performDodge(backwardWhenIdle = false) {
         if (window.JailSystem?.active?.()) return false; // No roll/vault escape during custody.
         if (window.PlayerDowned?.isDowned?.()) return false; // A downed player can only crawl.
         if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return false; // Mounted movement owns cliff leaps; on-foot rolls cannot finish while riding.
-        if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
+        if (backwardWhenIdle !== true && window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
         // While prone, the automatic get-up owns the normal recovery. Keep
         // dodge input routed to the same in-place recovery arc so an input on
         // the exact eligible frame never starts an ordinary moving dodge.
-        if (player.prone) return beginSomersaultRecovery();
+        if (player.prone) return backwardWhenIdle === true ? false : beginSomersaultRecovery();
         if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
         const escapingStagger = window.Combat?.isStaggered?.(player) === true; // A stagger escape bypasses only the ordinary cooldown.
         if (player.dodging || (!escapingStagger && player.dodgeCooldownT > 0)) return false;
@@ -11327,8 +11327,8 @@
           dirX = player.inputX;
           dirY = player.inputY;
         } else {
-          const aimAngle = player.angle;
-          // A no-input dodge is a forward dodge, matching the direction used
+          const aimAngle = player.angle + (backwardWhenIdle === true ? Math.PI : 0); // Flask Holster escapes backward when stationary.
+          // An ordinary no-input dodge is a forward dodge, matching the direction used
           // to enter a climb instead of unexpectedly zipping backward.
           const intent = window.ResourceSystem?.movementIntent?.(player, Math.cos(aimAngle), Math.sin(aimAngle)); // A forward roll without input still inherits steering afflictions.
           dirX = intent?.x ?? Math.cos(aimAngle);
@@ -34178,6 +34178,7 @@
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!_quickHeldDrink&&!_heldDrinkPhase&&!_heldThrowAimT&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools')&&!window.GameplayInputRouter?.isAttackBlocked?.()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.()&&!(window.Combat?.attackStartDelayS?.()>0)&&!window.FeyHypedAttacks?.isReplaying?.(player),
         canStartTactic:()=>!window.Combat?.input?.hasPendingAttack?.(), // A buffered or physically held attack has first claim.
+        dodgeForFlaskTactic:()=>!quickHeldDrinkInterrupted()&&performDodge(true), // Native dodge costs, cooldown, affliction steering and invulnerability.
         getVaultHeight:key=>{
           const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
           const profile=C?.quickAttackData?.getReachProfile?.(C.deps,slot,null,null,null,{weaponKey:key,aimPitch:0});

@@ -233,14 +233,14 @@
       if(!deps.inventoryItems.some(entry=>entry.key===item.key))deps.inventoryItems.push({key:item.key,icon:item.icon,label:item.label.toUpperCase(),max:99});
     }
   }
-  function heldBattleTacticItem(){
-    const active=selectedHeldBagItem();
-    const id=itemDeps?.ITEM_DEFS?.[active?.key]?.battleTacticUnlock;
+  function ownedBattleTacticItem(key){
+    const id=itemDeps?.ITEM_DEFS?.[key]?.battleTacticUnlock;
     const item=battleTacticItem(id);
-    return item&&item.key===active?.key&&Number(itemDeps?.inventory?.[item.key])>0?{id,...item}:null;
+    return item&&item.key===key&&Number(itemDeps?.inventory?.[key])>0?{id,...item}:null;
   }
-  function consumeBattleTacticItem(){
-    const held=heldBattleTacticItem();
+  function heldBattleTacticItem(){return ownedBattleTacticItem(selectedHeldBagItem()?.key);}
+  function consumeBattleTacticItem(key=selectedHeldBagItem()?.key){
+    const held=ownedBattleTacticItem(key); // Direct inventory use and held Item Action share the same validated debit.
     if(!held||isBattleTacticUnlocked(held.id)||!window.BattleTactics?.TACTICS?.[held.id]?.implemented)return false;
     itemDeps.inventory[held.key]=Math.max(0,Number(itemDeps.inventory[held.key])-1);
     itemDeps.clampInventoryStack?.(held.key);clearManualHeldBagItem(held.key);

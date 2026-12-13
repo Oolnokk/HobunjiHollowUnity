@@ -70,7 +70,7 @@ assert.match(gameSource, /tile\?\.type === TileType\.SHRUB[\s\S]{0,500}kind: 'wo
   'tree\/stump\/log\/bush collision is assigned the wood profile');
 assert.match(gameSource, /_banditTentCollisionId[\s\S]{0,100}kind: 'wood'/,
   'tent collision is assigned the wood profile');
-const rollStart = gameSource.indexOf('function performDodge()');
+const rollStart = gameSource.indexOf('function performDodge(backwardWhenIdle = false)');
 const rollEnd = gameSource.indexOf('// Dodge owns evasion', rollStart);
 assert(rollStart >= 0 && rollEnd > rollStart);
 const roller = {stamina:100,angle:0};

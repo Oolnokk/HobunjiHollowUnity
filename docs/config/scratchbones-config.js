@@ -3818,6 +3818,7 @@ window.SCRATCHBONES_CONFIG = {
           },
           "ruinCoffinShriek": { "url": "assets/audio/sfx/utterances/sfx_skeletonshriek_1.ogg", "volume": 0.86, "preload": true }, // Spatial one-shot as the wall coffin starts opening.
           "witchBombGroundHit": { "url": "assets/audio/sfx/combat/sfx_blunt_hit_large.mp3", "volume": 0.96, "preload": true }, // Runtime supplies the exact -9-semitone pitch shift.
+          "beastTrapMechanism": { "url": "assets/audio/sfx/combat/sfx_loading_mechanism.m4a", "volume": 0.42, "preload": true }, // Crossbow's rangedLoad recording via the positional, duration-preserving object mixer.
           "climbStep": {
             "url": "assets/audio/sfx/farming/sfx_climb_step.mp3",
             "placeholderUrls": [

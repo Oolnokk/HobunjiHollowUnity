@@ -204,7 +204,7 @@ console.log('Prone recovery timing passed.');
   const gameFunctions=[
     slice(gameSource,'function proneRecoveryFootingTarget(entity)','// A prone actor must keep its existing descent authority.'),
     slice(gameSource,'function proneRecoveryReady(entity)','// Called from updateHostiles once a prone creature'),
-    slice(gameSource,'function updateProneState(dt)','function performDodge()'),
+    slice(gameSource,'function updateProneState(dt)','function performDodge(backwardWhenIdle = false)'),
   ].join('\n');
   const arcFunctions=[
     slice(playbackSource,'function beginRecoveryArc(durationS','function updateTumble('),

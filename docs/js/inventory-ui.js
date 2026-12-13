@@ -198,6 +198,10 @@
       /* Gear: current loadout is deliberately a different shape than the owned collection beneath it. */
       #mpInventory .inv-equip-section { display:block; padding:calc(.6 * var(--inv-gap)) var(--inv-pad); border-radius:var(--inv-radius); background:#00000013; overflow-y:auto; }
       #mpInventory .gear-loadout-grid { display:grid; grid-template-columns:minmax(54px,.62fr) minmax(112px,1.38fr) minmax(54px,.62fr) minmax(112px,1.38fr); gap:calc(1.2 * var(--inv-gap)); min-height:calc(12.2 * var(--inv-row)); padding-bottom:calc(1.4 * var(--inv-gap)); border-bottom:1px solid #ffffff1a; }
+      #mpInventory .gear-flask-loadout { grid-column:1 / -1; min-width:0; width:100%; box-sizing:border-box; align-self:start; flex:0 0 auto; display:grid; gap:3px; margin:0; padding:calc(.5 * var(--inv-gap)); border:1px solid #ffffff17; border-radius:var(--inv-radius); background:#0000001c; }
+      #mpInventory .gear-flask-loadout .gear-loadout-heading { margin:0; min-height:0; font-size:var(--inv-font-xs); }
+      #mpInventory .gear-flask-slot { display:grid; grid-template-columns:2ch minmax(0,1fr); gap:4px; align-items:center; min-width:0; font-size:var(--inv-font-xs); }
+      #mpInventory .gear-flask-slot select { width:100%; min-width:0; max-width:100%; box-sizing:border-box; font-size:inherit; text-overflow:ellipsis; }
       #mpInventory .gear-loadout-column { min-width:0; display:flex; flex-direction:column; gap:var(--inv-gap); }
       #mpInventory .gear-loadout-heading { min-height:calc(1.45 * var(--inv-row)); display:flex; align-items:center; color:#f9e28ae6; font-size:var(--inv-font-xs); font-weight:800; letter-spacing:.10em; text-transform:uppercase; }
       #mpInventory .gear-slot-column .inv-equip-label { display:none; }
@@ -692,10 +696,12 @@
     const ownedClothingRow = ownedClothingHeader.nextElementSibling;
     const toolsArchive = directChild(section, 'gear-tools-archive'); // Keeps optional tool storage in its own Gear collection after layout reparenting.
     const clothingArchive = directChild(section, 'gear-clothing-archive'); // Keeps stored garments alongside Owned Clothing, not at the bottom of the pane.
+    const flaskLoadout = directChild(section, 'gear-flask-loadout'); // Keep the flask controls with equipped gear, not as an orphan workspace grid child.
     const trinketGroup = directChild(section, 'gear-owned-trinkets'); // Moves the existing trinket renderer into the same scrollable owned-gear inventory.
     if (!toolRow || !ownedToolRow || !clothingRow || !ownedClothingRow) return;
 
     const used = new Set([toolHeader, toolRow, ownedToolHeader, ownedToolRow, clothingHeader, clothingRow, ownedClothingHeader, ownedClothingRow]);
+    if (flaskLoadout) used.add(flaskLoadout);
     if (trinketGroup) used.add(trinketGroup);
     if (toolsArchive) used.add(toolsArchive);
     if (clothingArchive) used.add(clothingArchive);
@@ -723,6 +729,7 @@
     placeholder.textContent = 'Outfit-wide stat system in development. This space is reserved for the final combined outfit modifiers.';
     outfitStats.appendChild(placeholder);
     loadout.appendChild(outfitStats);
+    if (flaskLoadout) loadout.appendChild(flaskLoadout);
 
     const ownedSection = document.createElement('div');
     ownedSection.className = 'gear-owned-section';
