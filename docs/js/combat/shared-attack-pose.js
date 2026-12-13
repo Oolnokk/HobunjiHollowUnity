@@ -733,7 +733,7 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // Reused per-holder scratch, no geometry or collision work.
-  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, rollDeg:0, leadDeg:5, pivotPercent:100, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
+  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:100, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
   function shoulderLeadDeg(value) {
     const n=Number(value ?? 5);
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
@@ -748,7 +748,7 @@
   function shoulderAngularCorrection(dot,lead=0) {
     return Math.max(0,lead-shoulderPlaneClearance(dot));
   }
-  // Signed shortest world-Y rotation that puts the horizontal haft behind
+  // Signed character-Y rotation that puts the horizontal haft behind
   // the head's horizontal facing plane. A clear pose returns exactly zero.
   function shoulderYawCorrection(sx,sz,nx,nz,lead,side=1) {
     if(Math.hypot(sx,sz)<1e-7||Math.hypot(nx,nz)<1e-7)return 0;
@@ -760,6 +760,33 @@
     // passes directly over the shaft; shortest-arc sign would flip there.
     const sign=Math.sign(side)||Math.sign(bearing)||1;
     return sign*(limit-sign*bearing);
+  }
+  // After character yaw, solve the remaining signed clearance using only
+  // backward character pitch (-X). The dot product along that rotation is
+  // C+A*cos(t)+B*sin(t), so no sampling or collision search is required.
+  function shoulderPitchCorrection(shaft,normal,lead) {
+    const target=-Math.sin(lead);
+    const c=shaft.x*normal.x;
+    const a=shaft.y*normal.y+shaft.z*normal.z;
+    const b=shaft.z*normal.y-shaft.y*normal.z;
+    const original=c+a;
+    if(original<=target+1e-7)return 0;
+    const radius=Math.hypot(a,b);
+    if(radius<1e-7)return 0;
+    // Never flip the upper end of the haft below horizontal. Limit large
+    // corrections to a quarter turn, and prefer the best achievable clearance
+    // if the fixed pitch axis cannot quite reach the requested margin.
+    const max=Math.max(0,Math.min(Math.PI/2,Math.PI/2-Math.atan2(-shaft.z,shaft.y)));
+    if(max<1e-7)return 0;
+    const phase=Math.atan2(b,a);
+    const minAngle=(phase+Math.PI+2*Math.PI)%(2*Math.PI);
+    const best=minAngle<=max?minAngle:(c+a*Math.cos(max)+b*Math.sin(max)<original?max:0);
+    if(best<1e-7)return 0;
+    const bestDot=c+a*Math.cos(best)+b*Math.sin(best);
+    if(bestDot>=original-1e-7)return 0;
+    if(bestDot>target)return best;
+    const root=(phase+Math.acos(Math.max(-1,Math.min(1,(target-c)/radius)))+2*Math.PI)%(2*Math.PI);
+    return root<=best+1e-7?Math.min(root,best):best;
   }
   // Rotate about a point expressed in the holder's parent space. Unlike a
   // grip pivot, the shoulder is fixed while both hands follow the weapon.
@@ -850,13 +877,13 @@
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
     if(!pose?.shoulderRested||!neck||!body||!plane||!holder?.parent){
       shoulderRestStats.lastReason=pose?.shoulderRested?'waiting-for-rig':'off';
-      shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.rollDeg=0;
+      shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
       return false;
     }
     let s=shoulderRestCache.get(holder);
     if(!s){
-      s={...createShoulderHaftScratch(THREE),parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),bodyForward:new THREE.Vector3(),
-        shaft:new THREE.Vector3(),normal:new THREE.Vector3(),headRight:new THREE.Vector3(),axis:new THREE.Vector3(),
+      s={...createShoulderHaftScratch(THREE),parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),worldToBody:new THREE.Quaternion(),bodyToParent:new THREE.Quaternion(),
+        shaft:new THREE.Vector3(),normal:new THREE.Vector3(),axis:new THREE.Vector3(),
         deltaQ:new THREE.Quaternion(),offset:new THREE.Vector3()};
       shoulderRestCache.set(holder,s);
     }
@@ -864,60 +891,53 @@
     s.worldToParent.copy(s.parentQ).invert();
     s.holderWorldQ.copy(s.parentQ).multiply(holder.quaternion);
     neck.getWorldQuaternion(s.headQ);
-    s.normal.set(0,0,1).applyQuaternion(s.headQ).normalize();
-    s.headRight.set(1,0,0).applyQuaternion(s.headQ).normalize();
+    body.getWorldQuaternion(s.bodyQ);
+    s.worldToBody.copy(s.bodyQ).invert();
+    s.bodyToParent.copy(s.worldToParent).multiply(s.bodyQ);
+    s.normal.set(0,0,1).applyQuaternion(s.headQ).applyQuaternion(s.worldToBody).normalize();
     if(!shoulderHaftEndpoints(mesh,toolKey,s.haftStart,s.haftEnd)){
       shoulderRestStats.lastReason='haft-not-ready';return false;
     }
     s.shaftLocal.copy(s.haftEnd).sub(s.haftStart).multiply(holder.scale).normalize();
-    s.shaft.copy(s.shaftLocal).applyQuaternion(s.holderWorldQ);
+    s.shaft.copy(s.shaftLocal).applyQuaternion(s.holderWorldQ).applyQuaternion(s.worldToBody);
     // The haft is a line, so use the upward end for both mirrored art and
     // deliberate end flips. Keep its local axis consistent with that sign.
     const shaftSign=s.shaft.y<0?-1:1; // Preserve orientation after resolving the finite pivot.
     if(shaftSign<0){s.shaft.negate();s.shaftLocal.negate();}
     const lead=shoulderLeadDeg(pose.shoulderLeadDeg)*Math.PI/180;
     const authoredClearance=shoulderPlaneClearance(s.shaft.dot(s.normal));
-    body.getWorldQuaternion(s.bodyQ);
-    s.bodyForward.set(0,0,1).applyQuaternion(s.bodyQ);
-    const outwardSign=Math.sign(s.shaft.x*s.bodyForward.z-s.shaft.z*s.bodyForward.x)||Math.sign(sideHint)||1;
+    const outwardSign=Math.sign(s.shaft.x)||Math.sign(sideHint)||1;
     const yaw=shoulderYawCorrection(s.shaft.x,s.shaft.z,s.normal.x,s.normal.z,lead,outwardSign);
-    // Evaluate pitch after yaw. Local roll changes the blade's orientation,
-    // not the haft line; project the remaining pitch response onto the
-    // actual longitudinal axis rather than inventing a world-pitch tilt.
+    // Both calculations are in the character's frame, not the camera,
+    // world, head or weapon frame. Pitch acts after yaw about character -X.
     s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(0,1,0),yaw));
-    const pitchResidual=shoulderAngularCorrection(s.shaft.dot(s.normal),lead);
-    const horizontalNormal=Math.hypot(s.normal.x,s.normal.z);
-    const headPitch=Math.atan2(s.normal.y,horizontalNormal);
-    const roll=headPitch>1e-7 ? -pitchResidual*s.shaft.dot(s.headRight) : 0;
+    const pitch=shoulderPitchCorrection(s.shaft,s.normal,lead);
+    s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(-1,0,0),pitch));
     const percent=shoulderPivotPercent(pose.shoulderPivotPercent);
     shoulderRestStats.samples++;
     shoulderRestStats.leadDeg=lead*180/Math.PI;
     shoulderRestStats.pivotPercent=percent;
     shoulderRestStats.clearanceDeg=authoredClearance*180/Math.PI;
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
-    shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.rollDeg=0;
-    if(Math.abs(yaw)<=1e-7&&Math.abs(roll)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
+    shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
+    if(Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
-    // The projection resolver restores the native axis; match the upward-end
-    // sign used when computing the signed roll above.
-    if(shaftSign<0)s.shaftLocal.negate();
-    // Yaw is about actual world up, converted to the holder parent's frame.
+    // Both axes pass through the identical neutral material point. Convert
+    // them into the holder parent once; neither is carried by the first turn.
     if(Math.abs(yaw)>1e-7){
-      s.axis.set(0,1,0).applyQuaternion(s.worldToParent);
+      s.axis.set(0,1,0).applyQuaternion(s.bodyToParent);
       rotateShoulderAtPoint(holder,s.pivot,s.axis,yaw,s.deltaQ,s.offset);
     }
-    // Local roll is around the weapon's true longitudinal axis, through
-    // the same selected shoulder point, after world yaw has been applied.
-    if(Math.abs(roll)>1e-7){
-      s.axis.copy(s.shaftLocal).applyQuaternion(holder.quaternion);
-      rotateShoulderAtPoint(holder,s.pivot,s.axis,roll,s.deltaQ,s.offset);
+    if(pitch>1e-7){
+      s.axis.set(-1,0,0).applyQuaternion(s.bodyToParent);
+      rotateShoulderAtPoint(holder,s.pivot,s.axis,pitch,s.deltaQ,s.offset);
     }
-    shoulderRestStats.lastReason='shoulder-yaw-roll';
+    shoulderRestStats.lastReason='shoulder-character-yaw-pitch';
     shoulderRestStats.yawDeg=yaw*180/Math.PI;
-    shoulderRestStats.rollDeg=roll*180/Math.PI;
-    shoulderRestStats.angleDeg=Math.hypot(yaw,roll)*180/Math.PI;
+    shoulderRestStats.pitchDeg=pitch*180/Math.PI;
+    shoulderRestStats.angleDeg=Math.hypot(yaw,pitch)*180/Math.PI;
     shoulderRestStats.finalClearanceDeg=shoulderPlaneClearance(s.shaft.dot(s.normal))*180/Math.PI;
     shoulderRestStats.pivotX=s.pivot.x;shoulderRestStats.pivotY=s.pivot.y;shoulderRestStats.pivotZ=s.pivot.z;
     return true;
@@ -926,7 +946,7 @@
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
