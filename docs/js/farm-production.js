@@ -281,9 +281,11 @@
     if (!entry) return { ok: false, message: 'Building not found.' };
     const outputs = outputsFor(entry.key, itemKey); // Same recipe resolver used by furniture stations and UI eligibility.
     if (!outputs) return { ok: false, message: 'That ingredient cannot be processed here.' };
+    if (!['bag', 'storage'].includes(source)) return { ok: false, message: 'Invalid ingredient source.' };
     const stock = source === 'storage' ? deps.loadStorage() : deps.inventory; // Queue takes custody of raw input before it starts processing.
     if (!Number.isSafeInteger(count) || count < 1 || count > (Number(stock[itemKey]) || 0)) return { ok: false, message: 'Enter a quantity you own.' };
-    const previousQueue = workerId ? copy(entry.queue) : null, previousAt = entry.nextAt; // Family batches can undo the reservation if the layout write fails.
+    const needsLayoutCommit = !!workerId || source === 'storage'; // Storage reservations (manual or family) must be refunded if their queue cannot be saved.
+    const previousQueue = needsLayoutCommit ? copy(entry.queue) : null, previousAt = entry.nextAt; // Used to restore the queue and clock after a rejected write.
     const originalStock = source === 'storage' ? { ...stock } : null;
     if (source === 'storage' && deps.saveStorage({ ...stock, [itemKey]: stock[itemKey] - count }) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
     for (let index = 0; index < count; index++) {
@@ -294,12 +296,12 @@
       else entry.queue.push({ itemKey, count: 1, stars, outputs: copy(outputs) });
     }
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;
-    if (workerId && deps.saveFarmLayout() === false) {
+    if (needsLayoutCommit && deps.saveFarmLayout() === false) {
       entry.queue = previousQueue; entry.nextAt = previousAt;
-      if (originalStock && deps.saveStorage(originalStock) === false) deps.debugLog?.('Family processor rollback could not restore storage; check saved farm data.','error');
-      return { ok: false, message: 'Could not save family processing queue.' };
+      if (originalStock && deps.saveStorage(originalStock) === false) deps.debugLog?.('Processor rollback could not restore storage; check saved farm data.','error');
+      return { ok: false, message: workerId ? 'Could not save family processing queue.' : 'Could not save processing queue.' };
     }
-    deps.saveMemberWorldData(); if (!workerId) deps.saveFarmLayout();
+    deps.saveMemberWorldData(); if (!needsLayoutCommit) deps.saveFarmLayout();
     return { ok: true, message: 'Queued ' + count + ' ingredients.' };
   }
   function tick() {
@@ -396,7 +398,7 @@
     button('Close', () => modal.remove()).setAttribute('data-ctrl-cancel', '');
     const debug = document.createElement('details'); // Mobile-readable state; contains the most recent feature change.
     const heading = document.createElement('summary'); heading.textContent = 'Production diagnostics'; heading.setAttribute('tabindex', '0'); debug.append(heading);
-    const text = document.createElement('pre'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; text.textContent = JSON.stringify({ mostRecentChange: 'Starting-specialization barns, mills, silos and processor buildings now stay wholly west of the north farm entrance; farmhouse placement is unchanged.', starterPlacement: { westOfColumn: STARTER_ENTRANCE_WEST_COL, firstRow: STARTER_SCAN_ROW }, worldTime: now(), building: serialize().find(record => record.id === id), lastError }, null, 2); debug.append(text); panel.append(debug);
+    const text = document.createElement('pre'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; text.textContent = JSON.stringify({ mostRecentChange: 'Manual storage-fed processor queues refund rejected layout saves; seed makers reserve shared ingredients before consuming Pack ingredients.', starterPlacement: { westOfColumn: STARTER_ENTRANCE_WEST_COL, firstRow: STARTER_SCAN_ROW }, worldTime: now(), building: serialize().find(record => record.id === id), lastError }, null, 2); debug.append(text); panel.append(debug);
     modal.append(panel); document.body.append(modal);
   }
   function connectedCrops(entry, grid) {
@@ -484,7 +486,7 @@
     const family = crops?.produceFamily?.(first?.itemKey);
     if (!family || (second && crops.produceFamily(second.itemKey) !== family))
       return { ok: false, message: 'Choose harvested crops of the same kind. Different crop species cannot cross.' };
-    const storage = deps.loadStorage(); // One working storage snapshot prevents a double-spend on two parents.
+    const storage = { ...deps.loadStorage() }; // Detached snapshot: a rejected write must not mutate the live storage object.
     const choices = [first, ...(second ? [second] : [])];
     const needed = new Map(); // Source/key counters validate duplicates atomically before moving any item.
     for (const choice of choices) {
@@ -500,12 +502,13 @@
     const offspring = second ? crops.breed(first.itemKey, second.itemKey, rng)
       : crops.ensure(first.itemKey) || { seedKey: deps.cropData[family]?.seedKey, label: deps.cropData[family]?.label };
     if (!offspring?.seedKey) return { ok: false, message: 'No compatible seeds were produced.' };
-    const quality = []; // Bag-grown input quality is consumed normally; storage crops use a neutral 3★.
+    const storageChoices = choices.filter(choice => choice.source === 'storage'); // Reserve all shared parents before touching personal stock or the queue.
+    for (const choice of storageChoices) storage[choice.itemKey]--;
+    if (storageChoices.length && deps.saveStorage(storage) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
+    const quality = []; // Bag-grown input quality is consumed normally; storage crops use a neutral 3★ until storage grades are migrated.
     for (const choice of choices) {
-      if (choice.source === 'bag') quality.push(Number(deps.consumeInput(choice.itemKey)) || 3);
-      else { storage[choice.itemKey]--; quality.push(3); }
+      quality.push(choice.source === 'bag' ? (Number(deps.consumeInput(choice.itemKey)) || 3) : 3);
     }
-    if (choices.some(choice => choice.source === 'storage')) deps.saveStorage(storage);
     entry.queue.push({ itemKey: first.itemKey, count: 1, stars: Math.min(...quality),
       outputs: [{ key: offspring.seedKey, label: offspring.label + ' Seeds' }] }); // Queue snapshots preserve the generated seed key across saves.
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;
