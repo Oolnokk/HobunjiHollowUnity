@@ -3127,7 +3127,7 @@
         barrelAging: 'aging', vaseAging: 'aging',
       };
 
-      function addProcessedOutputs(outputs, inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false) { // Family vat workers preserve their own usefulness stars at completion.
+      function resolveProcessedBatch(inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false) { // Roll once, even if the bag cannot accept the completed batch yet.
         const methodClass = PROCESSING_METHOD_CLASSES[methodId] || 'quick';
         // Output quality evolves from the input's actual quality rather than
         // being rerolled from scratch — see the processing-quality-resolution
@@ -3141,13 +3141,15 @@
         const efficientProcessingRank = fixedFamilyQuality ? 0 : (window.PerkSystem?.rank('farming', 'efficientProcessing') || 0); // Family batches do not receive player perk bonuses.
         const bonusChance = Math.min(0.15, efficientProcessingRank * 0.03);
         const bonusUnit = bonusChance > 0 && (window.GameRandom?.random?.() ?? Math.random()) < bonusChance ? 1 : 0;
+        return { stars: outputStars, units: (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)) };
+      }
+
+      function addProcessedOutputs(outputs, inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false, plan = resolveProcessedBatch(inputStars, methodId, yieldMultiplier, fixedFamilyQuality)) {
         outputs.forEach(output => {
           window.ItemProcessing.ensureProcessedItemDef(output);
-          const previousCount = inventory[output.key] || 0; // Used to keep quality buckets aligned when an output stack is full.
-          inventory[output.key] = Math.min(window.InventoryStacks.MAX_TOTAL, previousCount + (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)));
-          window.CookingSystem?.recordItemQuality?.(output.key, outputStars, inventory[output.key] - previousCount);
+          window.CookingSystem.addQualityStock(output.key, plan.stars, plan.units);
         });
-        return outputStars;
+        return plan.stars;
       }
 
       function makeProcessingFurniture(col, row, furnitureKey, savedJob, rotYDeg = 0) {
@@ -3164,6 +3166,7 @@
         // Production jobs all use the monotonic in-game hour clock. Legacy
         // saved readyDay/readyAtMs jobs migrate once, preserving progress.
         let job = savedJob ? { ...savedJob, kind: savedJob.kind || (savedJob.readyDay != null ? 'aging' : 'timed'), inputStars: Number(savedJob.inputStars) || 3 } : null;
+        if (job && Array.isArray(job.outputs)) job.outputs = job.outputs.map(output => window.ItemProcessing?.migrateQueuedOutput?.(output) ?? output); // Rekey old completed/pending batches without touching existing bag stock.
         if (job && !Number.isFinite(job.readyAtGameHour)) {
           const durationHours = baseProcessingHours(def.method); // Used for legacy-to-hour conversion without applying perks.
           const elapsedToday = Math.max(0, Number(calendar.time01) || 0) * (NIGHT_HOUR - MORNING_HOUR); // Old aging jobs were collectible as soon as the ready day began.
@@ -3227,18 +3230,32 @@
           if (!job?.outputs?.length) return false;
           const counts = new Map(); // Combined output keys must fit, even when a recipe repeats a key.
           const possibleBonus = job.source === 'family' || familyBatch() ? 0 : (window.PerkSystem?.rank('farming', 'efficientProcessing') > 0 ? 1 : 0);
-          const units = (1 + possibleBonus) * Math.max(1, Math.floor(Number(job.yieldMultiplier) || 1));
+          const units = job.collectionPlan?.units ?? ((1 + possibleBonus) * Math.max(1, Math.floor(Number(job.yieldMultiplier) || 1))); // A finished batch uses its exact saved yield, not a fresh perk roll.
           for (const output of job.outputs) counts.set(output.key, (counts.get(output.key) || 0) + units);
           for (const [key, count] of counts) if ((inventory[key] || 0) + count > window.InventoryStacks.MAX_TOTAL) return false;
           return true;
         }
+        function prepareJobCollection() {
+          const fixed = job.source === 'family' || familyBatch(); // Worker batches never receive the player's perks.
+          if (!job.collectionPlan) job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier, fixed);
+          if (familyOutputFits()) return true;
+          if (!job.awaitingCollection) {
+            job.awaitingCollection = true; // Stop automatic collection attempts until the player explicitly collects.
+            window.FarmEditor.saveFarmLayout(); // Persist the rolled result so save/reload cannot reroll it.
+          }
+          return false;
+        }
         function finishTimedJob(notify = true) {
           if (job?.kind !== 'timed') return null;
-          if (familyBatch() && !familyOutputFits()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
+          if (!prepareJobCollection()) {
+            const message = 'Make room in your bag to collect this batch.';
+            if (notify) showToast(message);
+            return { ok: false, message };
+          }
           const finished = job;
           job = null;
           if (finished.source === 'family-chore' && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; } // Do not grant goods for a batch that is still saved as ready.
-          const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore');
+          const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore', finished.collectionPlan);
           window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
           if (finished.source !== 'family-chore') window.FarmEditor.saveFarmLayout();
           saveMemberWorldData();
@@ -3250,7 +3267,7 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.kind === 'timed' && !familyBatch() && jobRemainingHours() <= 0) finishTimedJob(); // Family batches wait for an actual collection claim.
+          if (job?.kind === 'timed' && !familyBatch() && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3359,14 +3376,14 @@
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
               if (job.kind === 'timed') return finishTimedJob(false);
-              if (familyBatch() && !familyOutputFits()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
+              if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
               const outputs = job.outputs;
               const inputStars = job.inputStars;
               const fixedFamilyQuality = familyBatch();
               const finished = job; // Retain the ready aging batch if persistence refuses to clear it.
               job = null;
               if (fixedFamilyQuality && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
-              const outputStars = addProcessedOutputs(outputs, inputStars, def.method, 1, fixedFamilyQuality);
+              const outputStars = addProcessedOutputs(outputs, inputStars, def.method, finished.yieldMultiplier, fixedFamilyQuality, finished.collectionPlan);
               if (!fixedFamilyQuality) window.FarmEditor.saveFarmLayout();
               saveMemberWorldData();
               window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig()[PROCESSING_SFX_KEY[furnitureKey]]);
@@ -10691,9 +10708,10 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
-      function saveMemberWorldData(saveClock = false, includeGear = false) {
+      function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null) { // Optional food transfer commits world storage and member inventory in the same canonical save.
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
+          if (storageTransfer) return false; // A storage transaction cannot be deferred or replayed after its live inventory is rolled back.
           if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
             if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
             saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
@@ -10705,9 +10723,17 @@
           const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
+          const capture = value => { // Uses the same serializer and pending metadata receipt handling as every member save.
+            if (storageTransfer) {
+              const world = (value.worlds || []).find(entry => entry.id === _tothalWorldId());
+              if (!world || JSON.stringify(world.storage || {}) !== JSON.stringify(storageTransfer.expected)) throw new Error('Farm storage changed before the transfer could commit.');
+              world.storage = storageTransfer.next; // A single metadata write now contains both sides of the transaction.
+            }
+            return captureMemberWorldData(value, saveClock, includeGear);
+          };
           if (window.CharacterMetaSave?.commitWithPending) {
-            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock, includeGear), { baselineRaw: raw }) === false) return false;
-          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock, includeGear)));
+            if (window.CharacterMetaSave.commitWithPending(meta, capture, { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(capture(meta)));
           saveMemberWorldData.startupPending = null;
           if (saveClock) _lastWorldClockPersistAt = Date.now(); // The hourly calendar flush can skip a redundant full rewrite.
           // A receipt-cleanup failure must not report a committed transaction as failed.
@@ -19836,7 +19862,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl) { emptyEl.style.display = ''; emptyEl.textContent = message; }
-        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; } // Clear preview/action identity when no Pack item is shown.
+        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; } // Clear preview/action identity when no Pack item is shown.
       }
 
       function buildInventoryGrid() {
@@ -19927,12 +19953,7 @@
       // for it via reconcileQuality's migration fallback, which is meant
       // for real quality-bearing stacks, not a passive detail-panel view.
       function isQualityTrackedItem(def) {
-        if (!def) return false;
-        if (def.cat === 'crop' || def.cat === 'processed' || def.isCookedFood) return true;
-        if (def.cookingDefaultStars != null || def.cookingCategories?.length) return true;
-        if (window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(def)) return true;
-        const tags = (def.tags || []).map(t => String(t).toLowerCase());
-        return tags.includes('meat') || tags.includes('fish');
+        return window.CookingSystem?.isQualityTrackedItem?.(def) === true; // Pack and Farm Storage share the same quality eligibility authority.
       }
 
       function starGlyphs(stars) {
@@ -20028,7 +20049,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl)  emptyEl.style.display  = 'none';
-        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; } // Item identity and kind keep preview actions attached to the displayed stack.
+        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
 
         const set = (id, val) => { const el = document.getElementById(id); if (el) el[typeof val === 'string' ? 'textContent' : 'innerHTML'] = val; };
         set('iiIcon',  itemIconForKey(key));
@@ -20092,13 +20113,6 @@
               window.CookingSystem?.setHeldQuality?.(isHeld ? null : key, stack?.stars);
               setManualHeldItem(isHeld ? null : { kind: 'bagItem', key });
               selectInventoryItem(key, skipGridUpdate);
-            });
-          }
-          if (def.isCookedFood && count > 0) {
-            mkBtn('🍲 Eat', 'equip', () => {
-              const result = window.CookingSystem.eat(key, stack?.stars);
-              showToast(result.message, result.ok !== false);
-              if (result.ok !== false) { buildInventoryGrid(); window.HudUpdate.refreshItemScroll(); refreshActionBar(); saveMemberWorldData(); }
             });
           }
           if (def.sellPrice > 0 && count > 0) {
@@ -22959,9 +22973,8 @@
         }
         if (activeAction === 'consume_food_item') {
           const held = getActiveInventoryItem();
-          const result = window.CookingSystem.eat(held?.key);
-          showToast(result.message, result.ok !== false);
-          refreshActionBar();
+          // Stale legacy action IDs may only dispatch through the same held-action owner and locks.
+          if (held && ITEM_DEFS[held.key]?.isCookedFood) window.HobunjiDrunkGameplayBridge?.consumeHeldItemImmediate?.();
           return;
         }
         if (activeAction === 'play_instrument') {
@@ -30205,7 +30218,6 @@
             if (flaskActions.length) return flaskActions;
             const consumeAction = window.HobunjiDrunkGameplayBridge?.getHeldItemAction?.();
             if (consumeAction) return [consumeAction];
-            if (heldItem && ITEM_DEFS[heldItem.key]?.isCookedFood) return [{ icon: '🍲', label: `Eat ${ITEM_DEFS[heldItem.key].label}`, action: 'consume_food_item', style: 'primary', allowed: (inventory[heldItem.key] || 0) > 0 }];
             if (heldItem && TOOL_ITEM_DEFS[heldItem.key]?.slots?.includes('instrument')) return [{ icon: '🎵', label: 'Play', action: 'play_instrument', style: 'primary', allowed: !!window.MusicMinigame?.getEquippedInstrument?.() }]; // Playing requires the Instrument gear slot (bag copies must be transferred first).
           }
           return [];
@@ -30373,7 +30385,6 @@
         if (flaskActions.length) flaskActions.slice().reverse().forEach(action => btns.unshift(action));
         const consumeAction = window.HobunjiDrunkGameplayBridge?.getHeldItemAction?.();
         if (!flaskActions.length && consumeAction) btns.unshift(consumeAction);
-        else if (heldItem && ITEM_DEFS[heldItem.key]?.isCookedFood) btns.unshift({ icon: '🍲', label: `Eat ${ITEM_DEFS[heldItem.key].label}`, action: 'consume_food_item', style: 'primary', allowed: (inventory[heldItem.key] || 0) > 0 });
         else if (heldItem && TOOL_ITEM_DEFS[heldItem.key]?.slots?.includes('instrument')) btns.unshift({ icon: '🎵', label: 'Play', action: 'play_instrument', style: 'primary', allowed: !!window.MusicMinigame?.getEquippedInstrument?.() });
         else if (heldItem && heldItem.key === 'campfireKitFurniture') btns.unshift({ icon: '🔥', label: 'Set Up Campfire', action: 'place_campfire_kit', style: 'primary', allowed: !!window.WildernessCampfire?.supportsArea?.(currentArea) && (inventory[heldItem.key] || 0) > 0 });
 
@@ -34704,6 +34715,7 @@
         spGold,
         _loadWorldStorage,
         _saveWorldStorage,
+        commitFoodStorage: (next, expected) => saveMemberWorldData(false, false, { next, expected }), // Atomic Pack/world storage transfer, not two separate saves.
         ITEM_DEFS,
         dewItemKey: window.ItemProcessing.dewItemKey,
         clampInventoryStack,

@@ -85,21 +85,23 @@ window.ItemProcessing.init({
 
 const butter = window.ItemProcessing.getProcessingOutputs('churning', 'garWolfMilk');
 assert.equal(butter?.length, 1, 'white milk produces exactly one churn output');
-assert.equal(butter[0].key, 'butter', 'white milk churns into butter');
+assert.equal(butter[0].processingProductKey, 'butter', 'white milk churns into butter');
+assert.match(butter[0].key, /^butter__p/);
 assert(butter[0].cookingCategories.includes('butter'), 'butter occupies the shared butter recipe category');
 
 const dewButter = window.ItemProcessing.getProcessingOutputs('churning', 'uumkaoiiWhiteDewMilk');
-assert.equal(dewButter?.[0]?.key, 'butter', 'white milk variants use the same butter recipe');
+assert.equal(dewButter?.[0]?.processingProductKey, 'butter', 'white milk variants use the same butter recipe');
+assert.notEqual(dewButter[0].key, butter[0].key, 'distinct milk sources never overwrite the same stack');
 
 const margarine = window.ItemProcessing.getProcessingOutputs('churning', 'shadewoodNutOil');
 assert.equal(margarine?.length, 1, 'cooking oil produces exactly one churn output');
-assert.equal(margarine[0].key, 'margarine', 'cooking oil churns into margarine');
+assert.equal(margarine[0].processingProductKey, 'margarine', 'cooking oil churns into margarine');
 assert.equal(margarine[0].spriteColor, 0x765B36, 'processed output prefers semantic ingredientColor over the source sprite tint');
 assert(margarine[0].cookingCategories.includes('butter'), 'margarine can substitute anywhere a butter-category ingredient is accepted');
 assert(!margarine[0].cookingCategories.includes('oil'), 'margarine is a butter substitute, not merely the unchanged raw-oil ingredient');
 
 const stinkButter = window.ItemProcessing.getProcessingOutputs('churning', 'grehlrStinkOil');
-assert.equal(stinkButter?.[0]?.key, 'stinkButter', 'Grehlr stink oil has the special Stink Butter result');
+assert.equal(stinkButter?.[0]?.processingProductKey, 'stinkButter', 'Grehlr stink oil has the special Stink Butter result');
 assert.equal(stinkButter[0].label, 'Stink Butter', 'special stink-fat output is displayed as Stink Butter, not margarine');
 assert(stinkButter[0].cookingCategories.includes('butter'), 'Stink Butter also works in normal butter recipe slots');
 assert.equal(window.ItemProcessing.getProcessingOutputs('churning', 'rock'), null, 'unrelated materials cannot be churned');
@@ -107,9 +109,9 @@ assert.equal(window.ItemProcessing.getProcessingOutputs('churning', 'rock'), nul
 window.ItemProcessing.ensureProcessedItemDef(butter[0]);
 window.ItemProcessing.ensureProcessedItemDef(margarine[0]);
 window.ItemProcessing.ensureProcessedItemDef(stinkButter[0]);
-assert(itemDefs.butter.cookingCategories.includes('butter'), 'registered Butter keeps the butter cooking category');
-assert(itemDefs.margarine.cookingCategories.includes('butter'), 'registered Margarine keeps the butter cooking category');
-assert(itemDefs.stinkButter.cookingCategories.includes('butter'), 'registered Stink Butter keeps the butter cooking category');
+assert(itemDefs[butter[0].key].cookingCategories.includes('butter'), 'registered Butter keeps the butter cooking category');
+assert(itemDefs[margarine[0].key].cookingCategories.includes('butter'), 'registered Margarine keeps the butter cooking category');
+assert(itemDefs[stinkButter[0].key].cookingCategories.includes('butter'), 'registered Stink Butter keeps the butter cooking category');
 assert(window.ItemProcessing.isWheelEligible('garWolfMilk'), 'milk is selectable while it can feed the churn');
 assert(window.ItemProcessing.isWheelEligible('shadewoodNutOil'), 'oil is selectable while it can feed the churn');
 assert(window.ItemProcessing.isWheelEligible('grehlrStinkOil'), 'stink oil is selectable while it can feed the churn');

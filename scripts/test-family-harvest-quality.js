@@ -32,13 +32,13 @@ const processingContext = {
     GameRandom: { random: () => 0.99 },
     ItemProcessing: { ensureProcessedItemDef() {} },
     InventoryStacks: { MAX_TOTAL: 999 },
-    CookingSystem: { recordItemQuality: (item, stars, count) => recorded.push({ item, stars, count }) },
+    CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) recorded.push({ item, stars, count: amount }); return amount; } },
   },
 };
-const addProcessedOutputs = vm.runInNewContext('(' +
-  extractFunction('      function addProcessedOutputs(', '\n      function makeProcessingFurniture(') + ')', processingContext);
+const addProcessedOutputs = vm.runInNewContext(
+  extractFunction('      function resolveProcessedBatch(', '\n      function makeProcessingFurniture(') + '\naddProcessedOutputs;', processingContext);
 
-assert.match(game, /addProcessedOutputs\(finished\.outputs, finished\.inputStars, def\.method, finished\.yieldMultiplier, finished\.source === 'family' \|\| finished\.source === 'family-chore'\)/,
+assert.match(game, /addProcessedOutputs\(finished\.outputs, finished\.inputStars, def\.method, finished\.yieldMultiplier, finished\.source === 'family' \|\| finished\.source === 'family-chore', finished\.collectionPlan\)/,
   'timed vat completions pass their saved family source through to the quality resolver');
 assert.equal(addProcessedOutputs([{ key: 'milk' }], 1, 'squeezing', 2, true), 1,
   'family toddler output remains 1★ despite a 5★ player-processing roll');
@@ -64,13 +64,13 @@ const processorWindow = {
   FarmEditor: { saveFarmLayout: () => allowLayout },
   RomanceFamily: { rollWorkQuality: () => 2, isFamilyWorkUnavailable: id => id === 'carried' },
   DewVats: { assignedWorkerForVat: () => vatWorker },
-  CookingSystem: { recordItemQuality: (...args) => processorQuality.push(args) },
+  CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (processorInventory[item] || 0)); processorInventory[item] = (processorInventory[item] || 0) + amount; if (amount) processorQuality.push([item, stars, amount]); return amount; } },
   PerkSystem: { rank: () => 5 },
   LootRolling: { starRatingText: n => n+'★' },
   HudUpdate: { refreshItemScroll() {} }
 };
 const factory = vm.runInNewContext(
-  extractFunction('      function addProcessedOutputs(', '\n      function placeProcessingFurniture(') + '\nmakeProcessingFurniture;', {
+  extractFunction('      function resolveProcessedBatch(', '\n      function placeProcessingFurniture(') + '\nmakeProcessingFurniture;', {
     window: processorWindow, inventory: processorInventory,
     PROCESSING_METHOD_CLASSES: {mashing:'quick',barrelAging:'aging',squeezing:'quick'},
     PROCESSING_FURNITURE_DEFS: {
@@ -121,6 +121,38 @@ assert.equal(vat.startFamilyJob('fruit','worker').ok,false,'vat requires a dedic
 vatWorker={id:'carried',familyWorker:true};assert.equal(vat.startFamilyJob('fruit','worker').ok,false);
 vatWorker={id:'available',familyWorker:true};assert.equal(vat.startFamilyJob('fruit','worker').ok,true);
 assert.equal(factory(4,4,'tea').familyEligible,false,'three-input tea recipes remain manual');
+
+// Manual and livestock batches must also retain their exact completed yield until it fits.
+let manualRolls = 0; // Blocked collection and reload must not reroll the product.
+processorWindow.SkillSystem = { rollProcessingQuality: () => { manualRolls++; return 4; } };
+processorWindow.GameRandom = { random: () => 0 }; // Guaranteed extra output at rank five.
+const fullManual = factory(5,5,'pestle');
+processorInventory.juice = 998; // One free slot, but this batch actually produced two.
+assert(fullManual.startTimedJob({ outputs: [{key:'juice',label:'Juice'}], inputStars: 3, inputLabel:'Fruit', source:'manual' }).ok);
+gameHour += 2; fullManual.update(1);
+assert.equal(processorInventory.juice,998);
+assert.equal(fullManual.getJob().collectionPlan.units,2);
+assert.equal(fullManual.getJob().collectionPlan.stars,4);
+assert.equal(fullManual.getJob().awaitingCollection,true);
+assert.equal(manualRolls,1);
+for (let i=0;i<20;i++) fullManual.update(1);
+assert.equal(manualRolls,1,'blocked batch never retries the roll in the frame loop');
+const readySnapshot = JSON.parse(JSON.stringify(fullManual.getJob())); // Simulates saving a completed batch while the Pack is full.
+const reloadedManual = factory(5,5,'pestle',readySnapshot);
+assert.equal(reloadedManual.onAction('obj_process_pestle').ok,false);
+processorInventory.juice=997;
+assert.equal(reloadedManual.onAction('obj_process_pestle').ok,true);
+assert.equal(processorInventory.juice,999);
+assert.equal(reloadedManual.getJob(),null);
+assert.equal(manualRolls,1);
+assert.deepEqual(processorQuality.at(-1),['juice',4,2]);
+const readyAging = factory(6,6,'barrel',{kind:'aging',outputs:[{key:'juice',label:'Juice'}],inputStars:3,inputLabel:'Fruit',readyAtGameHour:gameHour-1});
+assert.equal(readyAging.onAction('obj_process_barrel').ok,false);
+assert.ok(readyAging.getJob());
+processorInventory.juice=997;
+assert.equal(readyAging.onAction('obj_process_barrel').ok,true);
+assert.equal(processorInventory.juice,999);
+assert.equal(manualRolls,2,'aging collection rolls once as well');
 
 // Run the real family-grid callback instead of a stub in test-npc-farm-plots.
 const tile = { type: 'tilled', crop: 'needlegrain', cropAge: 4, cropReady: true, fertilized: true };

@@ -120,6 +120,16 @@ const recipeDebug = bridge.getDebug().heldItemAction; // Used as the mobile-frie
 assert.equal(recipeDebug.key, recipeKey, 'held-item diagnostics retain the selected recipe key');
 assert.equal(recipeDebug.keyedRecipeScrollId, 'healingPotion', 'held-item diagnostics expose key-derived recipe recognition');
 
+// Real shared classifier: a cooked meal is an animated held action, not a fallback that survives an action lock.
+for (const file of ['docs/js/cooking-data.js', 'docs/js/cooking-system.js']) vm.runInNewContext(read(file), context);
+activeItem = { key: 'wineStew', label: 'Wine Stew', isCookedFood: true };
+inventory.wineStew = 1;
+assert.equal(bridge.getHeldItemAction()?.holdToCommit, true);
+assert.match(bridge.getHeldItemAction()?.label || '', /^Eat Wine Stew$/);
+windowStub.CharacterActionLocks = { isLocked: () => true };
+assert.equal(bridge.getHeldItemAction(), null);
+assert.equal(bridge.consumeHeldItemImmediate(), false);
+assert.equal(inventory.wineStew, 1);
 assert.match(combat, /consumeBottleSwig[\s\S]*?RS\.addDrunkenness/,
   'every alcohol swig still applies the existing full drunkenness effect');
 assert.match(alcoholUi, /alcohol-swig-badge[\s\S]*?status\.remaining.*status\.total/,

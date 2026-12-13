@@ -39,8 +39,10 @@ assert.match(perks, /cooking:\s*\[\s*\{ id: 'increaseCookingYield', name: 'Incre
 assert.match(perks, /cooking: \{ label: 'Cooking', icon: '🍲' \}/, 'Cooking perk tree is rendered in the shared perk UI');
 assert.match(cooking, /rank\?\.\('cooking', 'increaseCookingYield'\)/, 'cooking output reads the character Cooking perk rank');
 assert.match(cooking, /const servings = 1 \+/, 'Cooking Yield resolves an extra-serving roll per completed cook');
-assert.match(cooking, /inventory\[key\].*\+ servings/, 'extra cooking yield increases the output stack');
-assert.match(cooking, /recordItemQuality\(key, stars, servings\)/, 'extra serving quantity is tracked in food quality buckets');
+// Actual yield, capped inventory and quality accounting are exercised together in test-skill-and-hearth-cooking.js.
+assert.match(cooking, /const admitted = Math\.min\(servings,/, 'extra cooking yield is limited by available capacity');
+assert.match(cooking, /addQualityStock\(key, stars, admitted\)/, 'cooking routes admitted servings through shared stock and quality mutation');
+assert.match(cooking, /recordItemQuality\(key, stars, admitted\)/, 'shared quality buckets track the same admitted servings');
 assert.match(cooking, /Cooking Yield perk:/, 'mobile cooking diagnostics expose the yield rank and chance');
 
 console.log('advanced loom + cooking yield regression passed');

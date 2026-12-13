@@ -223,7 +223,7 @@ assert.equal(itemProcessor.getProcessingOutputs('squeezing', 'oldFishOil'), null
 assert.equal(itemProcessor.getProcessingOutputs('squeezing', 'oldRiverFishOil'), null, 'legacy fish oil recognized from key suffix cannot enter the vat');
 const churnedRiverFish = itemProcessor.getProcessingOutputs('churning', pressedRiverFish.key)[0];
 itemProcessor.ensureProcessedItemDef(churnedRiverFish);
-assert.equal(churnedRiverFish.key, 'margarine', 'processed fish oil may go to a different station once');
+assert.equal(churnedRiverFish.processingProductKey, 'margarine', 'processed fish oil may go to a different station once');
 assert.equal(itemProcessor.getProcessingOutputs('churning', churnedRiverFish.key), null, 'the same processing method cannot be repeated after churning');
 const savedProcessed = JSON.parse(JSON.stringify(itemProcessor.serializeProcessedDefinitions()));
 const obsoleteFishOil = {
@@ -364,4 +364,155 @@ assert.deepEqual(Array.from(generatedDish.definition.ingredientKeys), [generated
 assert(!noodleSystem.listIngredientDefinitions('noodleBase').some(entry => entry.key === generatedDish.key), 'the actually cooked dish cannot become another noodle base');
 assert.match(noodleDetail.innerHTML, /data-cook-now disabled/, 'the spent saved combination cannot be cooked again');
 
+// A full cooked-output stack must not spend its ingredients or award a phantom serving.
+noodleInventory.needlegrainFlour = 2;
+noodleInventory.nelkEggs = 1;
+noodleInventory[generatedNoodle.key] = noodleContext.window.InventoryStacks.MAX_TOTAL;
+assert(noodleSystem.loadFavorite(noodleSystem.favoriteRecipes.find(entry => entry.recipeId === 'basicNoodles').id));
+noodleSystem.openAtHearth();
+noodleCookClick();
+assert.equal(typeof pendingNoodleBatch, 'function');
+pendingNoodleBatch();
+assert.equal(noodleInventory.needlegrainFlour, 2, 'a full output stack preserves flour');
+assert.equal(noodleInventory.nelkEggs, 1, 'a full output stack preserves eggs');
+assert.equal(noodleInventory[generatedNoodle.key], noodleContext.window.InventoryStacks.MAX_TOTAL);
+// Force the real perk's extra-serving roll, with normal, partial and zero capacity.
+noodleContext.window.PerkSystem = { rank: (skill, perk) => skill === 'cooking' && perk === 'increaseCookingYield' ? 1 : 0 };
+noodleContext.window.FestivalSystem = { fortuneBonus: () => 0.2 };
+let yieldRoll = 0; // The production output-quality roll stays at 0.5, the yield roll succeeds, ingredient-saving rolls fail.
+const yieldToasts = []; // Used to verify the visible serving count.
+let yieldAwards = 0; // A rejected full stack must not award cooking XP.
+noodleContext.window.SkillSystem = { award() { yieldAwards++; }, craftIngredientSaveChance: () => 0 };
+noodleSystem.init({
+  ITEM_DEFS: noodleDefs, inventory: noodleInventory, inventoryItems: [],
+  random: () => [0.5, 0.1, 0.9, 0.9][yieldRoll++ % 4], clampInventoryStack: noopNoodle,
+  refreshItemScroll: noopNoodle, buildInventoryGrid: noopNoodle, refreshActionBar: noopNoodle,
+  saveMemberWorldData: noopNoodle, showToast: (message, ok) => yieldToasts.push({ message, ok }),
+});
+for (const [before, expected] of [[0, 2], [998, 1], [999, 0]]) {
+  // Restore the same input quality and a fully reconciled output stack each time.
+  noodleInventory.needlegrainFlour = 2;
+  noodleInventory.nelkEggs = 1;
+  noodleInventory[generatedNoodle.key] = before;
+  const snapshot = noodleSystem.serialize();
+  snapshot.qualityBuckets = {};
+  noodleSystem.restore(snapshot);
+  yieldRoll = 0;
+  const priorAwards = yieldAwards;
+  assert(noodleSystem.loadFavorite(noodleSystem.favoriteRecipes.find(entry => entry.recipeId === 'basicNoodles').id));
+  noodleSystem.openAtHearth();
+  noodleCookClick();
+  pendingNoodleBatch();
+  assert.equal(noodleInventory[generatedNoodle.key], before + expected);
+  assert.equal(noodleSystem.availableQualityEntries(generatedNoodle.key).reduce((sum, entry) => sum + entry.count, 0), before + expected);
+  assert.equal(Object.values(noodleSystem.serialize().qualityBuckets[generatedNoodle.key] || {}).reduce((sum, count) => sum + count, 0), before + expected);
+  assert.equal(noodleInventory.needlegrainFlour, expected ? 1 : 2);
+  assert.equal(noodleInventory.nelkEggs, expected ? 0 : 1);
+  assert.equal(yieldAwards - priorAwards, expected ? 1 : 0);
+  assert.equal(yieldToasts.at(-1).ok, !!expected);
+  assert.equal(yieldToasts.at(-1).message.includes('×2 yield'), expected === 2);
+}
 console.log('skill and hearth cooking tests passed');
+
+  // Regression: raw ingredients, processing and meals share effects, stock and a monotonic clock.
+  {
+    const foodWindow = {}; // Independent real cooking system, with no world/rendering dependencies.
+    const foodDocument = { getElementById: () => ({}) };
+    new Function('window', 'document', fs.readFileSync('docs/js/cooking-data.js', 'utf8'))(foodWindow, foodDocument);
+    new Function('window', 'document', fs.readFileSync('docs/js/cooking-system.js', 'utf8'))(foodWindow, foodDocument);
+    let absoluteHour = 23.75; // Simulates crossing midnight, dawn and save/load.
+    foodWindow.CalendarSystem = { isInitialized: () => true, getAbsoluteGameHour: () => absoluteHour, getHour: () => absoluteHour % 24 };
+    const inventory = { redberries: 3, juiceTest: 1, mealTest: 1, seedTest: 1, prepTest: 1, perfumeTest: 1 };
+    const defs = {
+      juiceTest: { label: 'Redberry Juice', cat: 'processed', cookingCategories: ['juice'], cookingPrimaryEffect: 'fortitude', cookingBaseBoost: 1, cookingProcessMultiplier: 1.5, cookingProcessSteps: [{ multiplier: 1.5 }] },
+      seedTest: { label: 'Seed', cat: 'seed', cookingCategories: ['seeds'], cookingPrimaryEffect: 'farming' },
+      prepTest: { label: 'Preparation only', cat: 'food', requiresPreparation: true },
+      perfumeTest: { label: 'Perfume', cat: 'processed', useMode: 'gift' },
+    };
+    const owner = foodWindow.CookingSystem;
+    owner.init({ ITEM_DEFS: defs, inventory, inventoryItems: [], clampInventoryStack() {} });
+    owner.registerCookedDefinition('mealTest', { label: 'Cooked meal', foodEffects: { fortitude: 7 }, cookingDefaultStars: 4 });
+    owner.recordItemQuality('redberries', 1, 1);
+    owner.recordItemQuality('redberries', 3, 1);
+    owner.recordItemQuality('redberries', 5, 1);
+    owner.recordItemQuality('juiceTest', 3);
+    owner.recordItemQuality('mealTest', 4);
+    const expectedRaw = owner.ingredientEffectTotals(defs.redberries, 5); // Exact Pack-visible formula.
+    const raw = owner.consumeFood('redberries', 5);
+    assert.equal(raw.ok, true);
+    assert.deepEqual(raw.effects, expectedRaw);
+    assert.equal(owner.consumeFood('redberries', 5).ok, false, 'an exhausted selected tier cannot consume another tier');
+    assert.equal(owner.consumeFood('redberries').stars, 1, 'automatic consumption protects better stock');
+    owner.setHeldQuality('redberries', 3);
+    assert.equal(owner.consumeFood('redberries').stars, 3);
+    assert.equal(inventory.redberries, 0);
+    const juice = owner.consumeFood('juiceTest', 3);
+    assert.equal(juice.ok, true);
+    assert.match(juice.message, /^Drank/);
+    assert.deepEqual(juice.effects, owner.ingredientEffectTotals(defs.juiceTest, 3));
+    assert.equal(owner.eat('mealTest', 4).effects.fortitude, 7, 'cooked effects are not multiplied twice');
+    for (const key of ['seedTest', 'prepTest', 'perfumeTest']) {
+      assert.equal(owner.consumeFood(key).ok, false);
+      assert.equal(inventory[key], 1);
+    }
+    for (const key of ['needlegrainSeeds', 'grassSeeds']) {
+      inventory[key] = 1;
+      assert.equal(owner.foodUseKind(defs[key]), null, 'planting stock cannot be eaten even with cooking metadata');
+      assert.equal(owner.consumeFood(key).ok, false);
+      assert.equal(inventory[key], 1);
+    }
+    assert.equal(owner.foodUseKind(defs.blackMustardSeed), 'food', 'authored culinary seeds remain food');
+    inventory.legacyPotion = 1;
+    defs.legacyPotion = { label: 'Legacy potion', cat: 'food', useMode: 'drink' };
+    foodWindow.AlchemySystem = { getPotionEffectsFromKey: key => key === 'legacyPotion' ? { legacyEffects: ['speed'] } : null };
+    assert.equal(owner.consumeFood('legacyPotion').ok, false, 'legacy potions cannot bypass the alchemy owner');
+    assert.equal(inventory.legacyPotion, 1);
+    inventory.redberries = 1;
+    assert.equal(owner.consumeFood('redberries', 0).ok, false);
+    assert.equal(inventory.redberries, 1);
+    // Old untracked stock must retain default stars when new graded stock arrives.
+    inventory.redberries = 4;
+    const oldCount = owner.availableQualityEntries('redberries').reduce((sum, entry) => sum + entry.count, 0);
+    foodWindow.InventoryStacks = { MAX_TOTAL: 6 };
+    assert.equal(oldCount, 4);
+    assert.equal(owner.addQualityStock('redberries', 5, 4), 2);
+    assert.equal(inventory.redberries, 6);
+    assert.equal(owner.availableQualityEntries('redberries').find(entry => entry.stars === 5).count, 2);
+    assert.equal(owner.addQualityStock('redberries', 1, 1), 0);
+    for (const invalid of [-1, 0, 1.5, NaN, Infinity]) {
+      assert.equal(owner.addQualityStock('redberries', 1, invalid), 0);
+      assert.equal(owner.consumeQuality('redberries', 5, invalid), false);
+      assert.equal(owner.consumeQualityByPolicy('redberries', invalid), null);
+    }
+    assert.equal(inventory.redberries, 6);
+    assert.equal(owner.consumeQualityByPolicy('redberries', 7), null);
+    assert.equal(inventory.redberries, 6);
+    const taken = owner.consumeQualityByPolicy('redberries', 3, 'highest');
+    assert.equal(taken.groups[0].stars, 5);
+    assert.equal(taken.groups[0].amount, 2);
+    assert.equal(inventory.redberries, 3);
+    assert.equal(owner.availableQualityEntries('redberries').reduce((sum, entry) => sum + entry.count, 0), 3);
+    // UI dataset stars must not appear twice in the atomic withdrawal plan.
+    defs.legacyFresh = { label: 'Untracked legacy stock', cookingDefaultStars: 3 };
+    inventory.legacyFresh = 4;
+    assert.equal(owner.addQualityStock('legacyFresh', 5, 1), 1); // No preceding quality query: the add operation reconciles the old stock itself.
+    assert.deepEqual(owner.availableQualityEntries('legacyFresh'), [{ stars: 5, count: 1 }, { stars: 3, count: 4 }]);
+    owner.setHeldQuality('legacyFresh', '5');
+    const selectedGroup = owner.consumeQualityByPolicy('legacyFresh', 2);
+    assert.deepEqual(selectedGroup.groups, [{ stars: 5, amount: 1 }, { stars: 3, amount: 1 }]);
+    assert.equal(inventory.legacyFresh, 3);
+    assert.equal(owner.consumeQuality('legacyFresh', '3', 1), true);
+    assert.equal(inventory.legacyFresh, 2);
+    owner.setHeldQuality(null);
+    const active = owner.getFoodEffectStacks('fortitude');
+    assert.ok(active >= 10);
+    absoluteHour = 24.25;
+    assert.equal(owner.getFoodEffectStacks('fortitude'), active, 'midnight never expires food or extends it by a day');
+    const saved = owner.serialize();
+    assert.ok(saved.activeFoodEffects.every(effect => effect.remainingHours === 23.5));
+    absoluteHour = 100;
+    owner.restore(saved);
+    assert.equal(owner.getFoodEffectStacks('fortitude'), active);
+    absoluteHour += 23.5;
+    assert.equal(owner.getFoodEffectStacks('fortitude'), 0);
+  }

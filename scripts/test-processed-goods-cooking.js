@@ -80,4 +80,84 @@ assert.equal(jerky.cookingCategories.join(), 'meat');
   window.ItemProcessing.ensureProcessedItemDef(staleSnapshot);
   assert.equal(ITEM_DEFS[smokedKey].cookingCategories.join(), 'fish', 'a queued batch from an older save registers with cooking categories');
 }
+// Shared product names retain independent source/processing snapshots across registration and save/load.
+{
+  const processor = window.ItemProcessing;
+  ITEM_DEFS.mootMilk = { label: 'Moot Milk', cat: 'food', tags: ['Milk'], cookingCategories: ['whiteMilk'], cookingPrimaryEffect: 'fortitude', cookingBaseBoost: 2 };
+  ITEM_DEFS.butter = { label: 'Legacy Butter', cookingCategories: ['butter'], cookingPrimaryEffect: 'vigor' };
+  const legacy = JSON.stringify(ITEM_DEFS.butter); // Existing generic stacks must not change when a new batch is made.
+  const wolf = outputFor('churning', 'garWolfMilk');
+  const moot = outputFor('churning', 'mootMilk');
+  assert.notEqual(wolf.key, moot.key);
+  assert.equal(processor.getProcessingOutput('churning', 'garWolfMilk').key, wolf.key);
+  assert.equal(outputFor('churning', 'garWolfMilk').key, wolf.key, 'identical batches stack deterministically');
+  processor.ensureProcessedItemDef(wolf);
+  const first = JSON.stringify(ITEM_DEFS[wolf.key]);
+  processor.ensureProcessedItemDef(moot);
+  assert.equal(JSON.stringify(ITEM_DEFS[wolf.key]), first);
+  assert.equal(JSON.stringify(ITEM_DEFS.butter), legacy);
+  assert.ok(cooking.ingredientEffectTotals(ITEM_DEFS[wolf.key], 3).strength > 0);
+  assert.ok(cooking.ingredientEffectTotals(ITEM_DEFS[moot.key], 3).fortitude > 0);
+  assert.deepEqual(Array.from(ITEM_DEFS[moot.key].giftIngredientKeys), ['mootMilk']);
+  ITEM_DEFS.mootMilk.cookingBaseBoost = 3;
+  const changed = outputFor('churning', 'mootMilk');
+  assert.notEqual(changed.key, moot.key, 'changed source metadata cannot rewrite already produced butter');
+  processor.ensureProcessedItemDef(changed);
+  assert.equal(ITEM_DEFS[moot.key].cookingBaseBoost, 2);
+  assert.equal(ITEM_DEFS[changed.key].cookingBaseBoost, 3);
+  const rawOil = outputFor('squeezing', 'riverFish');
+  processor.ensureProcessedItemDef(rawOil);
+  const smokedFish = outputFor('smoking', 'riverFish');
+  processor.ensureProcessedItemDef(smokedFish);
+  const smokedOil = outputFor('squeezing', smokedFish.key);
+  processor.ensureProcessedItemDef(smokedOil);
+  const rawMargarine = outputFor('churning', rawOil.key);
+  const smokedMargarine = outputFor('churning', smokedOil.key);
+  assert.notEqual(rawMargarine.key, smokedMargarine.key);
+  assert.equal(rawMargarine.cookingProcessSteps.length, 2);
+  assert.equal(smokedMargarine.cookingProcessSteps.length, 3);
+  processor.ensureProcessedItemDef(rawMargarine);
+  processor.ensureProcessedItemDef(smokedMargarine);
+  assert.ok(cooking.ingredientEffectTotals(ITEM_DEFS[smokedMargarine.key], 3).fishing > cooking.ingredientEffectTotals(ITEM_DEFS[rawMargarine.key], 3).fishing);
+  for (const [key, effect] of [['redDewCurds', 'strength'], ['blueDewCurds', 'fishing']]) {
+    ITEM_DEFS[key] = { label: key, cat: 'processed', cookingCategories: ['curds'], cookingPrimaryEffect: effect, cookingBaseBoost: 2 };
+  }
+  const redCheese = outputFor('vaseAging', 'redDewCurds');
+  const blueCheese = outputFor('vaseAging', 'blueDewCurds');
+  assert.notEqual(redCheese.key, blueCheese.key);
+  assert.equal(processor.getProcessingOutput('vaseAging', 'redDewCurds').key, redCheese.key);
+  for (const cheese of [redCheese, blueCheese]) {
+    assert(cheese.cookingCategories.includes('cheese'));
+    assert(cheese.cookingCategories.includes('uumkaoiiCheese'));
+    processor.ensureProcessedItemDef(cheese);
+  }
+  const variants = [wolf, moot, changed, rawMargarine, smokedMargarine, redCheese, blueCheese];
+  const snapshot = JSON.parse(JSON.stringify(processor.serializeProcessedDefinitions()));
+  const before = variants.map(output => JSON.stringify(ITEM_DEFS[output.key]));
+  variants.forEach(output => delete ITEM_DEFS[output.key]);
+  processor.restoreProcessedDefinitions(snapshot);
+  variants.forEach((output, index) => {
+    assert.equal(ITEM_DEFS[output.key].processingProductKey, output.processingProductKey);
+    assert.equal(JSON.stringify(ITEM_DEFS[output.key]), before[index], 'save/load keeps the exact variant metadata');
+  });
+  assert.equal(JSON.stringify(ITEM_DEFS.butter), legacy);
+  const { processingProductKey, ...oldButter } = wolf; // Simulate the old generic key plus the original completed output snapshot.
+  oldButter.key = processingProductKey;
+  const migrated = processor.migrateQueuedOutput(JSON.parse(JSON.stringify(oldButter)));
+  assert.equal(migrated.key, wolf.key, 'old queued product with matching provenance joins its corresponding new stack');
+  const ready = processor.migrateQueuedOutput({ ...oldButter, stars: 5, count: 42 });
+  assert.equal(ready.key, migrated.key, 'grade and quantity are not part of identity');
+  assert.equal(ready.stars, 5);
+  assert.equal(ready.count, 42);
+  assert.equal(processor.migrateQueuedOutput(ready), ready, 'migration is idempotent');
+  const unknown = { key:'butter', label:'Old Butter' };
+  assert.equal(processor.migrateQueuedOutput(unknown), unknown, 'unrecoverable provenance is never invented');
+  const oldCheese = { ...redCheese, key:'uumkaoiiCheese', cookingCategories:['curds'] };
+  delete oldCheese.processingProductKey;
+  const fixedCheese = processor.migrateQueuedOutput(oldCheese);
+  assert.equal(fixedCheese.key, redCheese.key);
+  assert.equal(fixedCheese.cookingPrimaryEffect, redCheese.cookingPrimaryEffect);
+  assert.ok(fixedCheese.cookingCategories.includes('cheese'));
+  assert.equal(JSON.stringify(ITEM_DEFS.butter), legacy, 'migration itself does not modify legacy bag definitions');
+}
 console.log('processed goods cooking ok');

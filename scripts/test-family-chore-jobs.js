@@ -27,7 +27,7 @@ const win = {
   AuthoredFurniture: { load: async () => null },
   InventoryStacks: { MAX_TOTAL: 99 },
   ItemProcessing: { getProcessingOutputs: (_method, key) => key === 'fruit' ? [{ key: 'juice', label: 'Juice' }] : null, ensureProcessedItemDef() {} },
-  CookingSystem: { recordItemQuality: (...args) => quality.push(args) },
+  CookingSystem: { recordItemQuality: (...args) => quality.push(args), addQualityStock(item, stars, count) { const amount = Math.min(count, 99 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) quality.push([item, stars, amount]); return amount; } },
   CalendarSystem: { getHour: () => hour },
   NpcPathfinding: { isNpcTileWalkable: () => true },
   RomanceFamily: { familyChores: () => config, usefulnessInfo: id => id === 'worker' ? { level: 2 } : null, rollWorkQuality: () => 2, awardWork: (id, job) => xp.push([id,job]), isFamilyWorkUnavailable: () => carried },
@@ -82,6 +82,19 @@ assert.equal(stock.fruit,2,'other schedule cannot complete a background chore');
 delete walker.currentScheduleTarget;
 walker.area='town'; finish(); assert.equal(stock.fruit,2,'off-map worker cannot create goods remotely');
 walker.area='farm';
+// Manual storage loads must use the same durable reservation as family loads.
+const manualProcessor = win.FarmProduction.entries()[0];
+const initialManualDeadline = manualProcessor.nextAt;
+failStorage=true;
+assert.equal(win.FarmProduction.enqueue(manualProcessor.id, 'fruit', 1, 'storage').ok,false);
+assert.equal(stock.fruit,2);
+assert.equal(manualProcessor.queue.length,0);
+failStorage=false; failLayout=true;
+assert.equal(win.FarmProduction.enqueue(manualProcessor.id, 'fruit', 1, 'storage').ok,false);
+assert.equal(stock.fruit,2,'manual layout failure refunds shared stock');
+assert.equal(manualProcessor.queue.length,0,'manual layout failure restores the queue');
+assert.equal(manualProcessor.nextAt,initialManualDeadline,'manual layout failure restores the deadline');
+failLayout=false;
 assert.match(approach().activity, /loading/); failStorage=true; finish();
 assert.equal(stock.fruit,2,'failed large processor debit is rejected');
 failStorage=false;
