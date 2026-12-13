@@ -196,6 +196,7 @@
       const lesson = def.masteryUnlock; // Exact damage family, rank and mastery effect.
       return window.CombatProgression?.hasEffectUnlock?.(lesson.type, lesson.rank, lesson.effectId) === false;
     }
+    if (def.battleTacticUnlock) return window.TechniqueScrolls?.isBattleTacticUnlocked?.(def.battleTacticUnlock) === false;
     if (def.combatManualAbilityId) return window.TechniqueScrolls?.isUnlocked?.(def.combatManualAbilityId) === false;
     const tier = techniqueScrollTier(key, def); // Randomized scrolls glow only if their roll can still teach something.
     if (tier > 0) return window.TechniqueScrolls?.hasUnlearnedTechniqueForTier?.(tier) === true;
@@ -218,6 +219,11 @@
       const lesson = def.masteryUnlock; // Use the same unlock owner as the mastery spend boundary.
       const learned = !!window.CombatProgression?.hasEffectUnlock?.(lesson.type, lesson.rank, lesson.effectId); // The learned bonus persists, but reading consumes one copy.
       return { key, kind: 'masteryUnlock', verb: learned ? 'Already learned' : 'Read', icon: def.icon, itemLabel: def.label || key, allowed: !learned };
+    }
+    if (def.battleTacticUnlock) {
+      const learned=window.TechniqueScrolls?.isBattleTacticUnlocked?.(def.battleTacticUnlock); // Preserve known duplicate lessons like mastery scrolls.
+      const item=window.BattleTactics?.UNLOCK_ITEMS?.[def.battleTacticUnlock];
+      return {key,kind:'battleTactic',verb:learned?'Already learned':item?.verb||'Read',icon:def.icon,itemLabel:def.label||key,allowed:learned===false&&!!window.TechniqueScrolls?.consumeBattleTacticItem};
     }
     if (def.combatManualAbilityId) {
       const learned = !!window.TechniqueScrolls?.isUnlocked?.(def.combatManualAbilityId); // Used to disable a manual whose exact technique is already known.
@@ -299,6 +305,9 @@
     } else if (action.kind === 'masteryUnlock') {
       ownerHandlesFeedback = true;
       result = { ok: !!window.CombatProgression?.readMasteryItem?.(key), message: '' };
+    } else if (action.kind === 'battleTactic') {
+      ownerHandlesFeedback = true;
+      result = {ok:!!window.TechniqueScrolls?.consumeBattleTacticItem?.(key),message:''};
     } else if (action.kind === 'combatManual') {
       ownerHandlesFeedback = true;
       result = { ok: !!withTemporaryManualBagItem(key, () => window.TechniqueScrolls?.consumeManual?.()), message: '' };
