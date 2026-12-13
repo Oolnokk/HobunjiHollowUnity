@@ -19,7 +19,7 @@ assert(Renderer, 'renderer did not install');
   const end = garmentSource.indexOf('      } else {', start);
   assert(start >= 0 && end > start, 'garment creation block is available for the x-ray integration test');
   const createMesh = new Function('THREE', 'handle', 'material', 'avatarGroup', 'global', 'MESH_NAME',
-    garmentSource.slice(start, end) + '      }\nreturn handle.mesh;');
+    'const PORTRAIT_PRIORITY_PANTS_ORDER=1.9;\n' + garmentSource.slice(start, end) + '      }\nreturn handle.mesh;');
   const attached = []; // Tracks meshes made visible before the compositor receives their registration.
   const avatarGroup = { add(mesh) { attached.push(mesh); mesh.parent = this; } };
   const MockMesh = class {
@@ -414,4 +414,22 @@ for (const gender of ['male','female']) {
   delete rigs.characters[key];
   assert.strictEqual(Renderer.resolveCharacter('kenkari',gender),rigs.automaticCharacters[key]);
   rigs.characters[key]=authored;
+}
+
+// Paired priority is a family policy, independent of authored waist records.
+for (const species of ['kenkari','rakakoan',"rakako'an",'porakaneki']) assert(Renderer.portraitPriorityFor(species));
+for (const species of ['mao-ao','tletingan','engh-sho','omgurku','unknown']) assert(!Renderer.portraitPriorityFor(species));
+{
+  const source=fs.readFileSync('docs/js/pants-garment-renderer.js','utf8');
+  const start=source.indexOf('function installPortraitPriorityColor('), end=source.indexOf('  const characterKey',start);
+  const install=new Function('global',source.slice(start,end)+'\nreturn installPortraitPriorityColor;')({});
+  const mesh={}, material={depthWrite:true,depthTest:true,colorWrite:true}, camera={layers:{mask:1}};
+  const restore=install(mesh);
+  mesh.onBeforeRender({}, {}, camera, null, material);
+  assert.strictEqual(material.depthWrite,false,'paired garment defers depth only during color submission');
+  assert.strictEqual(material.depthTest,true,'ordinary world depth test retained');
+  mesh.onAfterRender(); assert.strictEqual(material.depthWrite,true);
+  material.colorWrite=false;mesh.onBeforeRender({}, {}, camera, null, material);assert.strictEqual(material.depthWrite,true,'colorless depth stamp unaffected');mesh.onAfterRender();
+  material.colorWrite=true;camera.layers.mask=8;mesh.onBeforeRender({}, {}, camera, null, material);assert.strictEqual(material.depthWrite,true,'private depth/outline layer unaffected');mesh.onAfterRender();
+  camera.layers.mask=1;mesh.onBeforeRender({}, {}, camera, null, material);restore();assert.strictEqual(material.depthWrite,true,'explicit cleanup after interruption');
 }

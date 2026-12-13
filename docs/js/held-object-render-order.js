@@ -972,7 +972,7 @@
     if (data.hobunjiProceduralHand === true || data.hobunjiPortraitOccludedWingLayer === true) return 'actor.hands';
     if (data.hobunjiProceduralFoot === true) return 'actor.feet';
     if (data.hobunjiHeldObjectPlane === true || data.hobunjiWeaponAssemblyPart === true) return heldPriorityLayer(); // Shared hand priority by default, separable in Dev Companion.
-    if (data.hobunjiPantsGarment === true) return 'garment.pants';
+    if (data.hobunjiPantsGarment === true) return 'garment.pants'; // Paired Kenkari garments retain this diagnostic category.
     if (/hat_xray|headwear|hat_plane/.test(name)) return 'garment.headwear';
     if (/skinned_front_material/.test(materialName) || /avatar_front_plane/.test(name)) return 'actor.front';
     if (/skinned_back_material/.test(materialName) || /avatar_back_plane/.test(name)) return 'actor.rear';
@@ -1061,6 +1061,7 @@
       if (!rankCache.has(item)) {
         const value = babyForegroundItem(item) ? 10000
           : pairFace(item) ? petManualRankAnchor + drawOrder(item) * 0.001
+          : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01
           : window.XrayHierarchy.layerRank(visualLayerFor(item));
         rankCache.set(item, value);
       }
@@ -1115,7 +1116,7 @@
       if (!actorSortKeyCache.has(item)) {
         const actor = actorRank(item);
         const face = pairFace(item);
-        const category = babyForegroundItem(item) ? 10000 : window.XrayHierarchy.layerRank(visualLayerFor(item));
+        const category = babyForegroundItem(item) ? 10000 : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01 : window.XrayHierarchy.layerRank(visualLayerFor(item));
         actorSortKeyCache.set(item, actor && Number.isFinite(actor.depth)
           ? {
               primary: petManualRankAnchor, depth: -actor.depth,
@@ -1177,6 +1178,11 @@
     camera.updateMatrixWorld();
     const playerWorld = player.matrixWorld.elements;
     const actors = new Map(); // A front/rear pair and any split materials share the same camera-depth key.
+    const priorityOwners = new Set(); // Include paired hostile wearers as well as ordinary player/NPC portraits.
+    for (const mesh of portraits) if (mesh.userData?.hobunjiPantsPortraitPriority === true) {
+      const owner = portraitStencilOwner(mesh, scene);
+      if (owner) priorityOwners.add(owner);
+    }
     const ranks = new Map();
     const orderAll = xrayRule('actors.order') !== 'near';
     for (const portrait of portraits) {
@@ -1185,7 +1191,7 @@
       for (let node = portrait; node && node !== scene; node = node.parent) {
         if (node.userData?.hobunjiShoulderPetLayering) { owner = player; break; }
       }
-      if (!owner || (owner !== player && !String(owner.name).startsWith('npc_walker_'))) continue;
+      if (!owner || (owner !== player && !String(owner.name).startsWith('npc_walker_') && !priorityOwners.has(owner))) continue;
       if (!actors.has(owner)) {
         owner.updateWorldMatrix(true, false);
         const world = owner.matrixWorld.elements;
@@ -1193,14 +1199,14 @@
         // in front of a distant NPC's garment just because that NPC was outside the crossing radius.
         // Only actors close enough to cross planes with the player take part when actors.order is 'near'.
         const close = Math.hypot(world[12] - playerWorld[12], world[13] - playerWorld[13], world[14] - playerWorld[14]) <= PORTRAIT_SORT_DISTANCE;
-        const depth = (close || orderAll) ? portraitSortPoint.set(world[12], world[13], world[14])
+        const depth = (close || orderAll || priorityOwners.has(owner)) ? portraitSortPoint.set(world[12], world[13], world[14])
           .applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix).z : NaN; // actors.order 'near' ranks only actors within the crossing radius.
         actors.set(owner, Number.isFinite(depth) ? { owner, depth, close } : null);
       }
       const rank = actors.get(owner);
-      if (rank) ranks.set(portrait, rank);
+      if (rank && portrait.userData?.hobunjiPantsPortraitPriority !== true) ranks.set(portrait, rank);
     }
-    if (!actors.get(player)) return null;
+    if (!actors.get(player) && !priorityOwners.size) return null;
     let nearest = null;
     let count = 0;
     for (const rank of actors.values()) {
@@ -1215,9 +1221,10 @@
     // more distant actor's pants never paint over a nearer actor's portrait; the portraits must ALSO
     // retain their normal depth writes so the owner's own front/back art can occlude its pants.
     const extras = new Map();
-    if (xrayRule('pants.sortWithActor') !== 'off') for (const handle of window.PantsGarmentRenderer?.liveHandles?.() || []) {
+    for (const handle of window.PantsGarmentRenderer?.liveHandles?.() || []) {
       const mesh = handle?.mesh;
       if (!mesh?.parent || mesh.visible === false) continue; // Only an actually displayed cuff needs a solid-depth portrait.
+      if (xrayRule('pants.sortWithActor') === 'off' && mesh.userData?.hobunjiPantsPortraitPriority !== true) continue;
       const rank = actors.get(portraitStencilOwner(mesh, scene));
       if (rank) extras.set(mesh, rank);
     }
@@ -1499,6 +1506,12 @@
     mesh.userData = mesh.userData || {};
     const already = waterOccludedMeshes.has(mesh); // A preloaded semantic tag is not registration; count it on the first real compositor adoption.
     mesh.userData.hobunjiWaterOccludedBySurface = true;
+    if (mesh.userData.hobunjiPantsPortraitPriority === true) {
+      // Like shoulder-pet art, tint the paired garment with the portrait's colorless stencil/depth stamp.
+      // A later foot color replay would undo the owner-over-pants stage order.
+      waterPortraitRegistry.add(mesh, knownScene);
+      return true;
+    }
     waterOccludedMeshes.add(mesh);
     waterOccludedRegistry.add(mesh, knownScene);
     if (!hasLayer(mesh, FOOT_WATER_MASK_LAYER)) mesh.layers.enable(FOOT_WATER_MASK_LAYER); // Retain compatibility for diagnostic/older foot consumers.
@@ -3761,7 +3774,7 @@
       const world = portrait.matrixWorld?.elements;
       if (!world) continue;
       const scope = { col: Math.floor(world[12]), row: Math.floor(world[14]), root: portrait }; // Cache tile neighborhoods for each live card.
-      const deformed = portrait.isSkinnedMesh || !!portrait.__hobunjiXrayBoundParity; // Rest-pose AABBs cannot reject an animated neck, body or pet.
+      const deformed = portrait.isSkinnedMesh || !!portrait.__hobunjiXrayBoundParity || portrait.userData?.hobunjiPantsPortraitPriority === true; // Rest-pose AABBs cannot reject an animated neck, body or pet.
       let wet = false;
       const tileKey = scope.col + ',' + scope.row;
       if (!nearbyByTile.has(tileKey)) nearbyByTile.set(tileKey, covers.filter(cover => tintCoverNearActor(cover, [scope], boundsCache)));
@@ -3797,6 +3810,7 @@
     let write = 0; // Compact the ordinary list in place; selected parts must not be suppressed from their own overlay.
     for (const mesh of others) {
       const data = mesh.userData;
+      if (data?.hobunjiPantsPortraitPriority === true) { others[write++] = mesh; continue; } // No later pants color draw over its own portrait.
       const lowerBody = data?.hobunjiProceduralFoot === true || data?.hobunjiPantsGarment === true || data?.hobunjiWaterOccludedBySurface === true;
       const gear = !!held && (data?.hobunjiHeldObjectPlane === true || data?.hobunjiProceduralHand === true || data?.hobunjiWeaponAssemblyPart === true);
       if ((!lowerBody && !gear) || (nearPlayer && !nearPlayer(mesh))) { others[write++] = mesh; continue; }

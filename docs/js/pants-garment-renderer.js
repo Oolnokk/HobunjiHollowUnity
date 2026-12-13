@@ -37,6 +37,36 @@
   const normalizeSpecies = value => String(value || '').trim().toLowerCase().replace(/_/g, '-');
   const isPantlessSpecies = speciesId => PANTLESS_SPECIES.has(normalizeSpecies(speciesId));
   const normalizeGender = value => String(value || '').trim().toLowerCase();
+  const PORTRAIT_PRIORITY_SPECIES = new Set(['kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Kenkari clothing/portrait inheritors share this intra-actor layer.
+  const portraitPriorityFor = species => PORTRAIT_PRIORITY_SPECIES.has(normalizeSpecies(species));
+  const PORTRAIT_PRIORITY_PANTS_ORDER = 1.9; // Below both owner face stages (including the shoulder-pet stack); not a world-depth exemption.
+
+  // The shoulder-pet color stack uses depth-tested, depth-write-free art to
+  // let the later owner face win over a geometrically nearer paired sprite.
+  // Scope the same state to the pants' native color draw, so all tools use
+  // it without needing the gameplay compositor or an extra render pass.
+  function installPortraitPriorityColor(mesh) {
+    const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+    let pending = null; // The exact drawn material and its original flag (wardrobe/material replacement safe).
+    const restore = () => { if (pending) { pending.material.depthWrite = pending.depthWrite; pending = null; } };
+    mesh.onBeforeRender = function portraitPriorityPantsBefore(renderer, scene, camera, geometry, material, group) {
+      restore(); // Recover even if the previous native draw failed before its after hook.
+      before?.call(this, renderer, scene, camera, geometry, material, group);
+      if (!material || scene?.overrideMaterial || !(Number(camera?.layers?.mask) & 1)
+          || material.colorWrite === false || material.stencilWrite === true || material.depthTest === false) return;
+      const frame = global.RenderHooks?.currentWorldFrame?.();
+      const pass = frame?.renderer === renderer && frame.scene === scene ? global.WorldRenderPipeline?.currentPass?.() : null;
+      if (pass && pass !== 'main' && pass !== 'idle') return; // Never modify dedicated depth/shell/ID draws.
+      if (material.depthWrite) {
+        pending = { material, depthWrite: material.depthWrite };
+        material.depthWrite = false; // Only this garment, only while its color is submitted.
+      }
+    };
+    mesh.onAfterRender = function portraitPriorityPantsAfter(...args) {
+      try { restore(); } finally { after?.apply(this, args); }
+    };
+    return restore; // Also restored by handle disposal or a material replacement.
+  }
   
   const characterKey = (speciesId, gender) => `${normalizeSpecies(speciesId)}::${normalizeGender(gender)}`;
 
@@ -708,6 +738,7 @@
     const handle = {
       localPoseLimit, invalidPoseFrames: 0, invalidRestSamples: 0, invalidWaistSamples: 0, invalidCuffSamples: 0, // Existing mobile diagnostic snapshot exposes rejected inputs.
       name, garmentId, legHandle, model: avatarGroup, nodes, mesh: null, disposed: false, texture: null, material: null,
+      portraitPriority: portraitPriorityFor(speciesId), // Intra-character color ordering, independent of authored fit and terrain X-ray.
       segments: segmentsForBudget(meshBudget), geometry: data.geometry, basePositions: data.basePositions, weights: data.weights, bones2D: data.bones2D,
       beltCenter: data.beltCenter, beltEnds: data.beltEnds, beltFit: data.beltFit, torsoAlphaFit: torsoFit ? { source: torsoFit.source, row: torsoFit.row, width: torsoFit.width, authoredWidth: torsoFit.authoredWidth } : null, planeNormal: data.planeNormal, rings: data.rings, splineSpec: data.splines, debugLines: null, showSplines: !!debugSplines,
       legRollGain: Math.min(4, Math.max(1, Number(character.legRollGain) || 2)),
@@ -828,9 +859,10 @@
       if (!handle.mesh) {
         const mesh = new THREE.Mesh(handle.geometry, material);
         mesh.name = MESH_NAME;
-        mesh.renderOrder = 28;
+        mesh.renderOrder = handle.portraitPriority ? PORTRAIT_PRIORITY_PANTS_ORDER : 28;
         mesh.frustumCulled = false;
         mesh.userData.hobunjiPantsGarment = true;
+        if (handle.portraitPriority) mesh.userData.hobunjiPantsPortraitPriority = true; // The world compositor keeps this garment in the paired body color pass.
         mesh.userData.hobunjiPantsPreview = true; // Also keeps the editor's Apply-to-NPC mesh builder from mistaking this for the portrait plane.
         mesh.userData.hobunjiXrayDeformPadding = 0.8; // Conservative GPU-leg-posed scissor margin consumed by held-object-render-order.js, in local garment units.
         avatarGroup.add(mesh);
@@ -843,6 +875,8 @@
         handle.texture?.dispose?.();
         handle.mesh.material = material;
       }
+      if (handle.portraitPriority && !handle.restorePriorityColor) handle.restorePriorityColor = installPortraitPriorityColor(handle.mesh);
+      handle.restorePriorityColor?.(); // Safe across asynchronous material swaps.
       handle.texture = texture;
       handle.material = material;
       handle.ready = true;
@@ -1275,6 +1309,7 @@
     handle.dispose = () => {
       if (handle.disposed) return;
       handle.disposed = true;
+      handle.restorePriorityColor?.();
       handles.delete(handle);
       if (legHandle.pants === handle) { legHandle.pants = null; legHandle.setFootDepthPush?.(0); } // Removing the garment also removes its render-only foot displacement.
       handle.mesh?.parent?.remove?.(handle.mesh);
@@ -1585,11 +1620,12 @@
     gpuSkinningEnabled: () => gpuSkinGlobal,
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
     resolveCharacter,
+    portraitPriorityFor, // Shared policy exposed for diagnostics and regression fixtures.
     fitBeltToVisibleTorso, // Pure portrait-alpha fitting entry for the in-file mobile diagnostics and regression harness.
     portraitSourceCanvas, // Mobile and headless diagnostics for nested NPC canvas lookup.
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0 })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation.' }),
   });
 })(window);

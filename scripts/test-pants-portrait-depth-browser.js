@@ -216,6 +216,14 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       camera.lookAt(cx, cy, 0);
       camera.updateProjectionMatrix();
       const back = read();
+      // Deliberately place the whole garment CLOSER than its owner, from each side.
+      // The paired color stage must still show the owner; depth must remain ordinary for world cover.
+      pants.mesh.position.z = -0.12;
+      const priorityBack = read();
+      camera.position.set(cx, cy, 3); camera.lookAt(cx, cy, 0);
+      pants.mesh.position.z = 0.12;
+      const priorityFront = read();
+      pants.mesh.position.z = 0;
       // A DIFFERENT actor's solid portrait is just 0.004 units in front of this actor's
       // pants. The previous +0.012 pants placement defeated that nearer silhouette.
       portrait.visible = false;
@@ -230,7 +238,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       const other = read();
       scene.remove(otherActor);
       const result = {
-        revision: T.REVISION, unoccluded, front, back, other, restZ: pants.basePositions[2],
+        revision: T.REVISION, unoccluded, front, back, priorityFront, priorityBack, other, restZ: pants.basePositions[2],
         restBoundsInvalidated,
         material: { depthTest: mat.depthTest, depthWrite: mat.depthWrite,
           offset: mat.polygonOffset, factor: mat.polygonOffsetFactor, units: mat.polygonOffsetUnits },
@@ -248,6 +256,8 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       'front portrait blocks every coplanar pants pixel: ' + JSON.stringify(result));
     assert(result.back.red > 50 && result.back.cyan === 0,
       'rear-facing portrait blocks every coplanar pants pixel: ' + JSON.stringify(result));
+    assert(result.priorityFront.red > 50 && result.priorityFront.cyan === 0 && result.priorityBack.red > 50 && result.priorityBack.cyan === 0,
+      'Kenkari own portrait wins even with physically nearer pants in both views: ' + JSON.stringify(result));
     assert(result.other.red > 50 && result.other.cyan === 0,
       'an independent actor portrait 0.004 nearer to the camera blocks another actor\'s pants: ' + JSON.stringify(result));
     assert(Math.abs(result.restZ) < 1e-6, 'neutral garment has no +0.012 portrait penetration');
