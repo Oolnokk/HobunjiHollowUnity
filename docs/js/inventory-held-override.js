@@ -233,7 +233,8 @@
     if (def.mysteryDyePoolId) return { key, kind: 'mysteryDye', verb: 'Use', icon: def.icon || '🎨', itemLabel: def.label || key, allowed: true };
     if (def.isCookedFood) {
       const kind = window.CookingSystem?.foodUseKind?.(def); // Cooked tea shares the food owner but displays Drink.
-      return { key, kind: 'cookedFood', verb: kind === 'foodDrink' ? 'Drink' : 'Eat', icon: def.icon || '🍲', itemLabel: def.label || key, allowed: def.edible !== false && !def.requiresPreparation };
+      if (!kind) return null; // Match held classification, including preparation and use-mode restrictions.
+      return { key, kind: 'cookedFood', verb: kind === 'foodDrink' ? 'Drink' : 'Eat', icon: def.icon || '🍲', itemLabel: def.label || key, allowed: true };
     }
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return { key, kind: 'rawReagent', verb: 'Eat', icon: def.icon || '🌿', itemLabel: def.label || key, allowed: true };
     if (recipeScrollId(key, def)) return { key, kind: 'recipe', verb: 'Read', icon: def.icon || '📜', itemLabel: def.label || key, allowed: true };

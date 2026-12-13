@@ -407,6 +407,21 @@ console.log('skill and hearth cooking tests passed');
       assert.equal(owner.consumeFood(key).ok, false);
       assert.equal(inventory[key], 1);
     }
+    for (const key of ['needlegrainSeeds', 'grassSeeds']) {
+      inventory[key] = 1;
+      assert.equal(owner.foodUseKind(defs[key]), null, 'planting stock cannot be eaten even with cooking metadata');
+      assert.equal(owner.consumeFood(key).ok, false);
+      assert.equal(inventory[key], 1);
+    }
+    assert.equal(owner.foodUseKind(defs.blackMustardSeed), 'food', 'authored culinary seeds remain food');
+    inventory.legacyPotion = 1;
+    defs.legacyPotion = { label: 'Legacy potion', cat: 'food', useMode: 'drink' };
+    foodWindow.AlchemySystem = { getPotionEffectsFromKey: key => key === 'legacyPotion' ? { legacyEffects: ['speed'] } : null };
+    assert.equal(owner.consumeFood('legacyPotion').ok, false, 'legacy potions cannot bypass the alchemy owner');
+    assert.equal(inventory.legacyPotion, 1);
+    inventory.redberries = 1;
+    assert.equal(owner.consumeFood('redberries', 0).ok, false);
+    assert.equal(inventory.redberries, 1);
     const active = owner.getFoodEffectStacks('fortitude');
     assert.ok(active >= 10);
     absoluteHour = 24.25;

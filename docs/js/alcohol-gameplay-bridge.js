@@ -46,7 +46,7 @@
   const lerp = (a, b, t) => a + (b - a) * t;
 
   function isAlcoholDef(def) {
-    if (!def) return false;
+    if (!def || def.isCookedFood || def.edible === false || def.requiresPreparation || (def.useMode && def.useMode !== 'drink')) return false; // A wine-flavored meal or gift bottle is not alcohol.
     const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
     return /\b(alcohol|wine|sake|vodka|nectar|airag|liquor|spirits?|beer|ale|mead|cider)\b/
       .test(`${def.label || ''} ${tags.join(' ')}`.toLowerCase());
@@ -547,6 +547,7 @@
   }
 
   function isFood(def) {
+    if (!def || def.useMode === 'gift') return false; // Gift bottles never enter a generic food fallback.
     return !!window.CookingSystem?.foodUseKind?.(def);
   }
 

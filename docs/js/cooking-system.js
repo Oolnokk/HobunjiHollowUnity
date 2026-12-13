@@ -677,6 +677,7 @@
     if (definition.seedFor || definition.cat === 'seed') return null;
     if (definition.isCookedFood) return definition.useMode === 'drink' || /\btea\b/i.test(definition.label || '') ? 'foodDrink' : 'food';
     const categories = definition.cookingCategories || []; // Authored ingredient categories identify edible processed goods.
+    if (definition.edible !== true && categories.includes('seeds') && categories.every(category => category === 'seeds' || category === 'grain')) return null; // Planting stock must not become edible merely because it is registered as an ingredient.
     const tags = (definition.tags || []).map(tag => String(tag).toLowerCase()); // Legacy foods without cooking metadata remain consumable.
     const edible = definition.edible === true || definition.useMode === 'eat' || definition.useMode === 'drink' ||
       categories.some(category => !NON_INGREDIENT_CATEGORIES.has(category)) ||
@@ -706,9 +707,10 @@
     const definition = deps?.ITEM_DEFS?.[key]; // Canonical registry, not a transient item-wheel entry.
     const kind = foodUseKind(definition); // Reject materials and target-dependent items before changing stock.
     if (!kind || window.AlchemySystem?.REAGENT_DEFS?.[key] || window.AlchemySystem?.POTION_ITEMS?.[key] ||
-        window.AlchemySystem?.parseBrewedItemKey?.(key) ||
+        window.AlchemySystem?.parseBrewedItemKey?.(key) || window.AlchemySystem?.getPotionEffectsFromKey?.(key) ||
         (!definition.isCookedFood && window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(definition)) ||
         !(deps.inventory[key] > 0)) return { ok: false, message: 'Nothing edible is selected.' };
+    if (selectedStars != null && (!Number.isInteger(selectedStars) || selectedStars < 1 || selectedStars > 5)) return { ok: false, message: 'Invalid food quality.' };
     const quality = selectedStars ?? peekLowestQuality(key); // Explicit Pack/Hold tier wins; automatic use protects the best stock.
     const effects = ingredientEffectTotals(definition, quality); // Exact same contribution displayed in the Pack and hearth.
     const now = currentGameHour(); // Validate expiry clock before spending a food that has effects.

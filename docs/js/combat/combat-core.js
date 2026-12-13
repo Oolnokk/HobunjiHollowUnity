@@ -1501,10 +1501,11 @@
   }
 
   function alcoholProfileForDef(def) {
-    if (!def) return null;
+    if (!def || def.isCookedFood || def.edible === false || def.requiresPreparation || (def.useMode && def.useMode !== 'drink')) return null; // Never route cooked meals or non-drink items into drunkenness.
     const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
     const haystack = `${tags.join(" ")} ${String(def.label || "").toLowerCase()}`;
-    const alcoholic = tags.some(tag => ALCOHOL_TAGS.has(tag)) || /\b(wine|sake|vodka|nectar|airag|liquor|spirit|alcohol|beer|ale|mead|cider)\b/.test(haystack);
+    const classifier = window.HobunjiDrunkGameplayBridge?.isAlcoholDef; // Same predicate used by held and Pack actions.
+    const alcoholic = classifier ? classifier(def) : tags.some(tag => ALCOHOL_TAGS.has(tag)) || /\b(wine|sake|vodka|nectar|airag|liquor|spirit|alcohol|beer|ale|mead|cider)\b/.test(haystack);
     if (!alcoholic) return null;
     if (haystack.includes("vodka") || haystack.includes("spirit") || haystack.includes("liquor")) return { footing: 32, health: 14, strength: "strong" };
     if (haystack.includes("sake")) return { footing: 24, health: 11, strength: "medium" };

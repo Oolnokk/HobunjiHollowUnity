@@ -82,6 +82,7 @@ const windowStub = {
   HudUpdate: { init() {}, refreshItemScroll() {} },
   CookingSystem: {
     init() {},
+    foodUseKind(def) { return def?.isCookedFood && !def.requiresPreparation && def.edible !== false ? 'food' : null; },
     consumeFood(key) {
       if (!(inventory[key] > 0)) return { ok: false, message: 'Nothing edible is selected.' };
       const def = ITEM_DEFS[key]; // Fixture for the shared food owner, not a duplicate inventory implementation.
