@@ -522,6 +522,29 @@ async function scenario(reloading=false,coop=false,mineGround=null) {
     'retired pottery particle instances reset before the reused effect is rendered');
   assert(game.Shattercasks.debugSnapshot().performance.burstPoolHits>=1,
     'another blast reuses a retired instanced mesh');
+  if(coop) {
+    // Use the actual shared destruction system, away from the earlier rubble fixture.
+    tiles[9][9]={type:'rock',rockKind:'diggableRockOre',oreKey:'tinOre'};
+    tiles[9][10]={type:'tree',treeKind:'pine'};
+    tiles[10][9]={type:'rock'}; // Immutable shell.
+    tiles[9][6]={type:'rock',rockKind:'diggableRockOre'}; // Outside the two-tile radius.
+    tiles[8][9]={type:'rock',rockKind:'diggableRockOre',surfaceY:10}; // Same horizontal range, different elevation.
+    const before=game.Shattercasks.debugSnapshot(); // Verify one save and one rubble rebuild for multiple cuts.
+    const opts={y:0,radius:2,terrainRadius:2,damage:18,minimumDamage:4,responsibleActor:player};
+    assert.equal(game.Shattercasks.blastFromFlask('map_elsewhere',9.5,9.5,opts),0);
+    assert.equal(tiles[9][9].type,'rock','off-area flasks cannot cut the active grid');
+    game.Shattercasks.blastFromFlask(area,9.5,9.5,opts);
+    assert.equal(tiles[9][9].type,'grass','blasting flask breaks mineable ore');
+    assert.equal(tiles[9][10].type,'grass','blasting flask fells harvestable trees');
+    assert.equal(tiles[10][9].type,'rock','immutable rock is preserved');
+    assert.equal(tiles[9][6].type,'rock','terrain outside flask radius is preserved');
+    assert.equal(tiles[8][9].type,'rock','terrain above the blast sphere is preserved');
+    const after=game.Shattercasks.debugSnapshot();
+    assert.equal(after.rubble.length,before.rubble.length+2);
+    assert.equal(after.performance.blastPersistenceWrites,before.performance.blastPersistenceWrites+1);
+    assert.equal(after.performance.blastRubbleRebuilds,before.performance.blastRubbleRebuilds+1);
+    assert.equal(JSON.parse(storage.get(savedPileKey))[area].rock_9_9.oreKey,'tinOre','flask rubble retains persisted ore identity');
+  }
 }
 async function arenaScenario() {
   let currentArea='map_dev_arena',modelBuilds=0;
