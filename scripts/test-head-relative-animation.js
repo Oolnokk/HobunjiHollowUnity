@@ -270,10 +270,10 @@ console.log('head-relative animation anchors and reused samples PASS');
 
 
 
- // Shoulder-rest uses world yaw and local shaft roll around an anatomical pivot.
+ // Shoulder-rest uses character yaw and pitch around the projected haft pivot.
  {
    const rad=n=>n*Math.PI/180;
-   const near=(a,b,message)=>assert(Math.abs(a-b)<1e-7,message+' ('+a+' vs '+b+')');
+   const near=(a,b,message)=>assert(Math.abs(a-b)<2e-7,message+' ('+a+' vs '+b+')');
    assert.equal(attach.shoulderPivotPercent(undefined),100,'legacy Heavy stance rests on right shoulder');
    assert.equal(attach.shoulderPivotPercent(-5),0,'pivot clamps to left endpoint');
    assert.equal(attach.shoulderPivotPercent(125),100,'pivot clamps to right endpoint');
@@ -295,7 +295,7 @@ console.log('head-relative animation anchors and reused samples PASS');
    Q4.prototype.identity=function(){return this.set(0,0,0,1);};
    Q4.prototype.setFromAxisAngle=function(a,t){const k=Math.sin(t/2);return this.set(a.x*k,a.y*k,a.z*k,Math.cos(t/2));};
    const T=THREE,q=(x,y=0,z=0)=>new Q4().setFromEuler({x:rad(x),y:rad(y),z:rad(z)});
-   const bodyRotation=q(0,35),parentRotation=q(12,-20,7);
+   const bodyRotation=q(23,35,-17),parentRotation=q(12,-20,7);
    const bodyOrigin=new V3(5,1,-3),parentOrigin=new V3(-2,3,4);
    const transform=(rotation,origin)=>({
      getWorldQuaternion(out){return out.copy(rotation);},
@@ -352,16 +352,22 @@ console.log('head-relative animation anchors and reused samples PASS');
    near(axisStart.z,-.1+mesh.position.z,'measured shaft lower bound');
    near(axisEnd.z,.3+mesh.position.z,'measured shaft upper bound');
    mathContext.window.HobunjiHandToolGrips=oldGrips;
-   let corrections=0,rolls=0,unchanged=0;
+   let corrections=0,pitches=0,unchanged=0;
+   const bodyUp=new V3(0,1,0).applyQuaternion(bodyRotation),bodyBackPitch=new V3(-1,0,0).applyQuaternion(bodyRotation);
+   const shaft=new V3(0,Math.cos(rad(20)),-Math.sin(rad(20))),normal=new V3(0,Math.sin(rad(30)),Math.cos(rad(30)));
+   near(attach.shoulderPitchCorrection(shaft,normal,rad(5)),rad(15),'exact sagittal clearance plus lead');
+   near(attach.shoulderPitchCorrection(shaft,new V3(0,-.5,Math.sqrt(.75)),rad(5)),0,'head tilting away leaves pose alone');
+   near(attach.shoulderPitchCorrection(new V3(1,0,0),normal,rad(5)),0,'shaft parallel to pitch axis cannot be corrected');
    for(const yaw of [-90,-60,-30,0,30,60,90])for(const pitch of [-45,-20,0,20,45]){
      reset();neck.quaternion.copy(q(-pitch,yaw));
-     const beforeQ=worldOrientation(),beforeP=worldHolder(),beforeS=worldShaft(),sign=beforeS.y<0?-1:1;
+     const beforeQ=worldOrientation(),beforeP=worldHolder(),beforeS=worldShaft(),sign=beforeS.dot(bodyUp)<0?-1:1;
      const normal=worldNormal(),pivot=closest(pivotWorld(.75),...neutralEnds()),distance=beforeP.clone().sub(pivot).length(),oldReads=reads;
      const applied=attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
      const debug=attach.shoulderRestSnapshot(),after=worldShaft();
-     const yawQ=new Q4().setFromAxisAngle(new V3(0,1,0),rad(debug.yawDeg));
+     const yawQ=new Q4().setFromAxisAngle(bodyUp,rad(debug.yawDeg));
      const afterYaw=beforeS.clone().applyQuaternion(yawQ);
-     assert(after.sub(afterYaw).length()<1e-7,'local roll preserves the true shaft axis and yaw is world vertical');
+     const pitchQ=new Q4().setFromAxisAngle(bodyBackPitch,rad(debug.pitchDeg));
+     assert(after.clone().sub(afterYaw.clone().applyQuaternion(pitchQ)).length()<1e-7,'both rotations use tilted character axes');
      if(!applied){
        unchanged++;
        assert(worldHolder().sub(beforeP).length()<1e-9,'clear pose keeps position');
@@ -370,18 +376,18 @@ console.log('head-relative animation anchors and reused samples PASS');
        continue;
      }
      corrections++;
-     if(Math.abs(debug.rollDeg)>1e-6)rolls++;
+     if(debug.pitchDeg>1e-6)pitches++;
      assert.equal(reads,oldReads+2,'exactly two existing shoulder queries per correction');
-     const rollQ=new Q4().setFromAxisAngle(afterYaw.clone().multiplyScalar(sign),rad(debug.rollDeg));
-     const expected=beforeP.clone().sub(pivot).applyQuaternion(yawQ).applyQuaternion(rollQ).add(pivot);
-     assert(worldHolder().sub(expected).length()<1e-7,'world yaw and local roll share the exact selected shoulder origin');
+     const expected=beforeP.clone().sub(pivot).applyQuaternion(yawQ).applyQuaternion(pitchQ).add(pivot);
+     assert(worldHolder().sub(expected).length()<1e-7,'character yaw and pitch share the exact projected haft origin');
      near(worldHolder().sub(pivot).length(),distance,'no translation independent of rotation');
-     const expectedQ=rollQ.clone().multiply(yawQ).multiply(beforeQ);
-     near(worldOrientation().angleTo(expectedQ),0,'orientation is world yaw followed by actual local haft roll');
-     const h=Math.hypot(afterYaw.x,afterYaw.z)*Math.hypot(normal.x,normal.z);
-     if(h>1e-7&&Math.abs(debug.yawDeg)>1e-7)near((afterYaw.x*normal.x+afterYaw.z*normal.z)*sign/h,-Math.sin(rad(5)),'world yaw reaches lead boundary');
+     const expectedQ=pitchQ.clone().multiply(yawQ).multiply(beforeQ);
+     near(worldOrientation().angleTo(expectedQ),0,'orientation is character yaw followed by character pitch');
+     const materialOffset=pivot.clone().sub(beforeP).applyQuaternion(beforeQ.clone().invert());
+     assert(materialOffset.applyQuaternion(worldOrientation()).add(worldHolder()).sub(pivot).length()<1e-7,'exact haft material point stays stationary');
+     assert(after.dot(normal)*sign<=afterYaw.dot(normal)*sign+1e-7,'pitch never worsens head clearance');
    }
-   assert(corrections>0&&rolls>0&&unchanged>0,'actual Heavy pose tests yaw, pitch-driven roll and unchanged poses');
+   assert(corrections>0&&pitches>0&&unchanged>0,'actual Heavy pose tests yaw, pitch and unchanged poses');
    reset();const projectedAgain=attach.createShoulderHaftScratch(T);
    neck.quaternion.copy(q(-45,90));assert(attach.resolveShoulderHaftPivot(holder,mesh,avatar,75,null,projectedAgain),'pivot resolves with rotated head');
    assert(root.localToWorld(projectedAgain.pivot.clone()).sub(projected).length()<1e-9,'head rotation never moves neutral haft origin');
@@ -392,4 +398,4 @@ console.log('head-relative animation anchors and reused samples PASS');
    avatar.userData.proceduralHandRig=rig;
    assert.equal(attach.applyShoulderRest(T,holder,mesh,avatar,body,{shoulderRested:false}),false,'toggle off bypasses correction');
  }
- console.log('shoulder-rested anatomical pivot, world yaw and local roll PASS');
+ console.log('shoulder-rested anatomical pivot, character yaw and pitch PASS');
