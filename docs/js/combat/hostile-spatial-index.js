@@ -8,6 +8,7 @@
   'use strict';
   const START_SIZE=48, STOP_SIZE=24; // Hysteresis: small rosters are cheaper to scan and do not need coordinate observers.
   const HOT_QUERIES=8, HOT_FRAMES=4, COOL_QUERIES=4, COOL_FRAMES=12, RETRY_FRAMES=120; // Demand gate: maintenance is not worthwhile for one ordinary query/frame.
+  const compareOrder=(a,b)=>a.order-b.order; // Shared comparator for native Set insertion-order parity.
   let current=null,enabled=true,forced=false; // Persisted settings may be applied before the game constructs its roster.
   class SpatialRoster extends Set {
     constructor(cellSize, adaptive) {
@@ -47,7 +48,9 @@
       return this.enabled;
     }
     setForced(value) {
-      this.forced=value===true;
+      const next=value===true; // Persisted settings may be reapplied without changing the actual mode.
+      if (this.forced===next) return next;
+      this.forced=next;
       if (!this.forced && this.adaptive) { this.deactivate(); this.resetDemand(); }
       return this.forced;
     }
@@ -182,7 +185,7 @@
       const margin=4*Number.EPSILON*Math.max(1,Math.abs(x),Math.abs(y),radius),size=this.cellSize;
       const x0=Math.floor((x-radius-margin)/size),x1=Math.floor((x+radius+margin)/size);
       const y0=Math.floor((y-radius-margin)/size),y1=Math.floor((y+radius+margin)/size);
-      if (![x0,x1,y0,y1].every(Number.isSafeInteger) || (x1-x0+1)*(y1-y0+1)>this.size/2) return this.linear();
+      if (!Number.isSafeInteger(x0)||!Number.isSafeInteger(x1)||!Number.isSafeInteger(y0)||!Number.isSafeInteger(y1) || (x1-x0+1)*(y1-y0+1)>this.size/2) return this.linear();
       if(this.adaptive&&!this.forced){
         this.frameQueries++;
         if(!this.active&&(this.hotFrames<HOT_FRAMES||this.retryFrames>0))return this.linear();
@@ -201,11 +204,13 @@
         }
       }
       for (const record of this.unknown) candidates.push(record);
-      candidates.sort((a,b)=>a.order-b.order); // Same native Set insertion order, including exact tie-breaking.
+      if(candidates.length>1)candidates.sort(compareOrder); // Same native Set insertion order, including exact tie-breaking.
       this.stats.indexedQueries++;
       if(this.adaptive&&!this.forced)this.frameHits++;
       this.stats.candidatesReturned+=candidates.length;
-      return candidates.map(record=>record.actor);
+      // Convert the owned snapshot in place; no second array or per-query map callback.
+      for(let i=0;i<candidates.length;i++)candidates[i]=candidates[i].actor;
+      return candidates;
     }
     snapshot() {
       return {enabled:this.enabled,forced:this.forced,adaptive:this.adaptive,active:this.active,hotFrames:this.hotFrames,coolFrames:this.coolFrames,retryFrames:this.retryFrames,actors:this.size,tracked:this.records.size-this.unknown.size,unknown:this.unknown.size,columns:this.rows.size,cellSize:this.cellSize,...this.stats};

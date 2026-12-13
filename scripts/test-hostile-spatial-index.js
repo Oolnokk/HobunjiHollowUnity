@@ -53,6 +53,15 @@ for(let f=0;f<20;f++){adaptive.querySquare(0,0,32);adaptive.advanceFrame();}
 assert.equal(adaptive.snapshot().active,false);
 for(let f=0;f<6;f++){for(let q=0;q<10;q++)adaptive.querySquare(q*16,0,32);adaptive.advanceFrame();}
 assert.equal(adaptive.snapshot().active,true);
+const beforeReapply=adaptive.snapshot();
+index.setForced(false);
+assert.equal(adaptive.snapshot().active,true,'reapplying unchanged force setting must not retire a useful index');
+assert.equal(adaptive.snapshot().deactivations,beforeReapply.deactivations);
+const owned=adaptive.querySquare(0,0,32);
+assert.notEqual(owned,adaptive,'fixture must exercise an indexed snapshot');
+const saved=[...owned];
+adaptive.querySquare(500,500,32);
+assert.deepEqual(owned,saved,'subsequent queries cannot overwrite a previous candidate snapshot');
 for(let f=0;f<12;f++)adaptive.advanceFrame();
 assert.equal(adaptive.snapshot().active,false);
 assert(Object.getOwnPropertyDescriptor(actors[0],'x').writable);
