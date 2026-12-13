@@ -4363,7 +4363,7 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
 }
 #smithyShopControls .pattern-quick-controls input { min-width: 0; max-width: 100%; }
 /* Smith pages: tab bar, picture pickers, compact recipe/detail cards (js/smithy-menu-ui.js). */
-#smithyShopControls .smithy-tabs { position: sticky; top: 0; z-index: 2; padding: 4px 0; background: var(--glass-2, #181b1e); margin-bottom: 6px; }
+#smithyShopControls .smithy-tabs { padding: 4px 0; margin-bottom: 6px; }
 #smithyShopControls .smithy-tab { font-size: clamp(10px, 1.6vmin, 13px); min-height: 40px; }
 #smithyShopControls .smithy-tab-panel { display: grid; gap: 8px; min-width: 0; }
 #smithyShopControls .smithy-picker-label,

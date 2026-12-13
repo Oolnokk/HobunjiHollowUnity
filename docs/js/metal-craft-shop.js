@@ -439,7 +439,9 @@
       items: shapes.map(key => {
         const shape = deps.TOOL_SHAPE_DEFS[key];
         const owned = ownedIn(key);
-        return { key, label: shape.label, sprite: shape.baseSprite, icon: shape.baseSprite ? '' : shape.icon, note: owned ? `${owned}/${metals.length} metals` : '' };
+        const recipe = deps.craftedToolItemKey(key, forgeMetal); // Thumbnail is the real forged sprite in the chosen metal, flail heads included.
+        return { key, label: shape.label, icon: shape.icon, note: owned ? `${owned}/${metals.length} metals` : '',
+          ...(deps.TOOL_ITEM_DEFS[recipe] ? { visual: () => toolPreview(recipe, undefined, true) } : { sprite: shape.baseSprite || shape.sprite }) };
       }),
       value: metalCraftActiveShape,
       onPick: key => { metalCraftActiveShape = key; renderMetalCraftShopPage(); window.SmithyItemPreview?.saved('forge-recipe'); },
@@ -482,6 +484,23 @@
     info.appendChild(ui.el('div', 'sh-name', def.label));
     info.appendChild(ui.el('div', 'sh-desc', `Mastery ${deps.toolMasteryLevel(itemKey)}/5 · ${materialSummary(def.metalKey)}`));
 
+    // Reforge: one rank at a time, with what is still missing spelled out.
+    const reforge = ui.el('div', 'smithy-subsection');
+    reforge.appendChild(ui.el('div', 'smithy-subsection-title', 'Reforge'));
+    const next = nextReforge(itemKey); // The one affordable-or-unaffordable step shown in the shop.
+    if (reinforcement) reforge.appendChild(ui.el('div', 'smithy-current', `Now: ${reinforcement.label} (${reinforcement.displayRank}/${reinforcement.maxRank + 1}) · Power ${reinforcement.multiplier.toFixed(3)}×`));
+    if (next) {
+      const oreLabel = window.MetalReinforcement.MATERIAL_BY_KEY[next.oreKey]?.label || next.oreKey;
+      const oreOwned = stock(oreItemKey(next.oreKey));
+      const barsOwned = stock(deps.metalBarItemKey(def.metalKey));
+      reforge.appendChild(ui.el('div', 'sh-desc', `Next: ${next.label} → ${next.multiplier.toFixed(3)}× · ${oreLabel} Ore ${oreOwned}/${next.oreCount} · ${deps.METAL_DEFS[def.metalKey].label} bars ${barsOwned}/${next.bars} · ${next.gold}g`));
+      const button = ui.el('button', 'shop-buy-btn mc-reinforce-btn', `Reforge to ${next.label}`);
+      button.type = 'button';
+      button.onclick = () => { window.SmithyItemPreview?.saved(previewKey); reinforceMetalTool(itemKey); };
+      reforge.appendChild(button);
+    } else reforge.appendChild(ui.el('div', 'sh-desc', 'No further reforge is possible yet.'));
+    info.appendChild(reforge);
+
     // Finish: the dropdown starts on what the weapon has NOW, so Apply never
     // silently reverts a pattern to plain verdigris.
     const finish = ui.el('div', 'smithy-subsection');
@@ -492,7 +511,8 @@
     const others = Object.keys(deps.METAL_DEFS).filter(k => k !== def.metalKey);
     const patternEligible = deps.toolVerdigrisPatternEligible(itemKey);
     const library = patternEligible ? (window.PatternLibrary?.listAvailable?.() || []).map(entry => ({ value: 'library-pattern:' + entry.id, label: entry.label || entry.id })) : [];
-    if (current.startsWith('library-pattern:') && !library.some(option => option.value === current)) library.unshift({ value: current, label: 'Current pattern' });
+    const currentLabel = current.startsWith('library-pattern:') ? window.PatternLibrary?.getById?.(current.slice('library-pattern:'.length))?.label : null;
+    if (current.startsWith('library-pattern:') && !library.some(option => option.value === current)) library.unshift({ value: current, label: currentLabel ? 'Current: ' + currentLabel : 'Current pattern' });
     const motes = Math.max(0, Number(gearInventory?.motesOfProwess) || 0);
     const chooser = window.SmithyMenuUI.finishChooser({
       ariaLabel: 'Weapon finish',
@@ -504,12 +524,14 @@
         ] },
         { label: 'Metal finishes (unlocked)', options: others.filter(k => unlocked.has(k)).map(k => ({ value: 'cosmetic:' + k, label: deps.METAL_DEFS[k].label })) },
         { label: `Unlock a finish (${COSMETIC_FINISH_MOTE_COST} motes · you have ${motes})`, options: others.filter(k => !unlocked.has(k)).map(k => ({ value: 'unlock:' + k, label: deps.METAL_DEFS[k].label })) },
-        { label: patternEligible ? 'Verdigris patterns' : 'Verdigris patterns (unlock at Mastery 5)', options: patternEligible
-          ? [...(current === 'keep' ? [{ value: 'keep', label: 'Current pattern (adjusted)' }] : []), ...library, { value: 'pattern', label: 'Draw / edit a pattern…' }]
-          : [{ value: 'pattern-locked', label: 'Reach Mastery 5 to strip patterns', disabled: true }] },
+        { label: patternEligible ? 'Verdigris patterns' : 'Verdigris patterns (unlock at Mastery 5)', options: [
+          ...(current === 'keep' ? [{ value: 'keep', label: 'Current pattern (adjusted)' }] : []),
+          ...library, // Includes the current library pattern even below Mastery 5, so the dropdown never opens blank.
+          ...(patternEligible ? [{ value: 'pattern', label: 'Draw / edit a pattern…' }] : [{ value: 'pattern-locked', label: 'Reach Mastery 5 to strip new patterns', disabled: true }]),
+        ] },
       ],
       describe: value => value === 'pattern' ? { label: 'Open pattern editor…' }
-        : value === current || value === 'keep' ? { label: 'Current finish', disabled: true }
+        : !value || value === current || value === 'keep' || value === 'pattern-locked' ? { label: 'Current finish', disabled: true }
         : value === 'clear' ? { label: 'Strip back to live verdigris' }
         : value.startsWith('unlock:') ? { label: `Unlock — ${COSMETIC_FINISH_MOTE_COST} motes`, disabled: motes < COSMETIC_FINISH_MOTE_COST }
         : value.startsWith('cosmetic:') ? { label: `Apply — ${PLATE_LABOR_GOLD}g` }
@@ -549,22 +571,6 @@
     }
     info.appendChild(finish);
 
-    // Reforge: one rank at a time, with what is still missing spelled out.
-    const reforge = ui.el('div', 'smithy-subsection');
-    reforge.appendChild(ui.el('div', 'smithy-subsection-title', 'Reforge'));
-    const next = nextReforge(itemKey); // The one affordable-or-unaffordable step shown in the shop.
-    if (reinforcement) reforge.appendChild(ui.el('div', 'smithy-current', `Now: ${reinforcement.label} (${reinforcement.displayRank}/${reinforcement.maxRank + 1}) · Power ${reinforcement.multiplier.toFixed(3)}×`));
-    if (next) {
-      const oreLabel = window.MetalReinforcement.MATERIAL_BY_KEY[next.oreKey]?.label || next.oreKey;
-      const oreOwned = stock(oreItemKey(next.oreKey));
-      const barsOwned = stock(deps.metalBarItemKey(def.metalKey));
-      reforge.appendChild(ui.el('div', 'sh-desc', `Next: ${next.label} → ${next.multiplier.toFixed(3)}× · ${oreLabel} Ore ${oreOwned}/${next.oreCount} · ${deps.METAL_DEFS[def.metalKey].label} bars ${barsOwned}/${next.bars} · ${next.gold}g`));
-      const button = ui.el('button', 'shop-buy-btn mc-reinforce-btn', `Reforge to ${next.label}`);
-      button.type = 'button';
-      button.onclick = () => { window.SmithyItemPreview?.saved(previewKey); reinforceMetalTool(itemKey); };
-      reforge.appendChild(button);
-    } else reforge.appendChild(ui.el('div', 'sh-desc', 'No further reforge is possible yet.'));
-    info.appendChild(reforge);
     card.appendChild(info);
     window.SmithyItemPreview?.register(card, previewKey, choice => toolPreview(itemKey, choice));
     panel.appendChild(card);

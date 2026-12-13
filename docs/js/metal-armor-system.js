@@ -982,7 +982,7 @@
           { label: 'Verdigris patterns', options: [...(current === 'keep' ? [{ value: 'keep', label: 'Current pattern (adjusted)' }] : []), ...library, { value: 'pattern', label: 'Draw / edit a pattern…' }] },
         ],
         describe: value => value === 'pattern' ? { label: 'Open pattern editor…' }
-          : value === current || value === 'keep' ? { label: 'Current finish', disabled: true }
+          : !value || value === current || value === 'keep' ? { label: 'Current finish', disabled: true }
           : value === 'clear' ? { label: 'Remove treatment (bar refunded)' }
           : { label: `Apply — ${TREATMENT_BAR_COST} bar + ${TREATMENT_LABOR_GOLD}g` },
         onPreview: value => window.SmithyItemPreview?.choose(previewKey, value),
