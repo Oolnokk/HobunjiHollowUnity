@@ -1859,10 +1859,17 @@
     }
   }
 
+  function transferFoodStorage(store, key, amount, direction, stars) {
+    const food = window.CookingSystem; // Only the cooking owner can move graded items.
+    if (!food?.isFarmFoodStock?.(store, key)) return null;
+    if (typeof deps.commitFoodStorage !== 'function') return { ok: false, message: 'Food storage is not ready.' };
+    return food.transferFarmFood(store, key, amount, direction, deps.commitFoodStorage, stars);
+  }
+
   function finishFoodStorageTransfer(result) {
     if (!result) return false;
     if (!result.ok) { deps.showToast?.(result.message, false); return true; }
-    deps.saveMemberWorldData(); // World stock and grade metadata were committed together before the Pack changed.
+    // The food transfer callback already committed both inventories in one metadata write.
     renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
     window.HudUpdate?.refreshItemScroll?.(); // Held-item wheel and quality selections reflect the transfer immediately.
     return true;
@@ -1873,7 +1880,7 @@
     const n = Math.min(amount, deps.inventory[key] || 0);
     if (n <= 0) return;
     const store = deps._loadWorldStorage(); // World-level stock holds provenance even when another character withdraws it.
-    if (finishFoodStorageTransfer(window.CookingSystem?.transferFarmFood?.(store, key, n, 'deposit', deps._saveWorldStorage, stars))) return;
+    if (finishFoodStorageTransfer(transferFoodStorage(store, key, n, 'deposit', stars))) return;
     const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Only authored alchemy stacks require the provenance sidecar.
     if (potion) {
       const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Reserved world-storage metadata ignored by ordinary item rows.
@@ -1893,7 +1900,7 @@
     const room = Math.max(0, (window.InventoryStacks?.MAX_TOTAL || 9999) - (deps.inventory[key] || 0)); // Do not discard bottles when a bag is already full.
     const n = Math.min(amount, store[key] || 0, room);
     if (n <= 0) return;
-    if (finishFoodStorageTransfer(window.CookingSystem?.transferFarmFood?.(store, key, n, 'withdraw', deps._saveWorldStorage, stars))) return;
+    if (finishFoodStorageTransfer(transferFoodStorage(store, key, n, 'withdraw', stars))) return;
     const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Restore the original colors instead of treating returned potions as newly found.
     if (potion) {
       const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Persist the shared stock's remaining ingredient counts.

@@ -418,7 +418,7 @@
     if (!Number.isSafeInteger(amount) || amount <= 0 || !['deposit', 'withdraw'].includes(direction)) return fail('Invalid food transfer.');
     const selected = stars == null ? null : Number(stars); // Exact tier selected by the Farm Storage row.
     if (selected != null && !QUALITY_TIERS.includes(selected)) return fail('Invalid food quality.');
-    const next = { ...store }; // No shared-state mutation before the storage write succeeds.
+    const next = { ...store }; // The pending storage snapshot is committed together with the planned Pack delta.
     let groups;
     if (direction === 'deposit') {
       const definition = storageDefinition(key); // Freeze generated meal or processed-product identity beside its grades.
@@ -438,16 +438,24 @@
       groups = takeStorageQuality(next, key, amount, selected);
       if (!groups) return fail('Not enough stored food of that quality.');
     }
+    const priorCount = deps.inventory[key]; // Rollback restores the exact key presence as well as quantity.
+    const priorBucket = Object.hasOwn(qualityBuckets, key) ? { ...qualityBuckets[key] } : null; // Snapshot only the affected ledger entry.
     try {
-      if (save(next) === false) return fail('Could not save farm storage.');
-    } catch (_) { return fail('Could not save farm storage.'); }
-    if (direction === 'deposit') {
-      const bucket = reconcileQuality(key); // Synchronous storage write succeeded; apply the exact planned debit.
-      for (const group of groups) bucket[group.stars] -= group.amount;
-      deps.inventory[key] -= amount;
-      deps.clampInventoryStack(key);
-    } else {
-      for (const group of groups) addQualityStock(key, group.stars, group.amount);
+      if (direction === 'deposit') {
+        const bucket = reconcileQuality(key); // Stage the exact Pack debit before the canonical save captures both sides.
+        for (const group of groups) bucket[group.stars] -= group.amount;
+        deps.inventory[key] -= amount;
+        deps.clampInventoryStack(key);
+      } else {
+        for (const group of groups) {
+          if (addQualityStock(key, group.stars, group.amount) !== group.amount) throw new Error('Pack capacity changed during transfer.');
+        }
+      }
+      if (save(next, store) === false) throw new Error('Food transfer save rejected.');
+    } catch (_) {
+      if (priorCount === undefined) delete deps.inventory[key]; else deps.inventory[key] = priorCount;
+      if (priorBucket === null) delete qualityBuckets[key]; else qualityBuckets[key] = priorBucket;
+      return fail('Could not save food transfer; your stock was restored.');
     }
     return (lastStorageTransfer = { ok: true, key, direction, groups, amount });
   }

@@ -150,3 +150,98 @@ assert.equal(seed.queue[0].stars, 5);
 assert.equal(world.fruitTest, 0);
 assert.equal(world.__foodStock.fruitTest, undefined);
 console.log('Shared food storage quality, identities, transfer failures and production reservations: ok');
+
+// Atomic save callback must observe the staged Pack count and grade ledger,
+// and a rejected or throwing commit must restore both without a second write.
+{
+  const person = character({ fruitTest: 2 });
+  person.owner.recordItemQuality('fruitTest', 5, 2);
+  let committed = { fruitTest: 1 }; // Simulates the authoritative world snapshot.
+  let calls = 0;
+  const commit = (next, expected) => {
+    calls++;
+    assert.deepEqual(expected, committed);
+    assert.equal(person.inventory.fruitTest, 1, 'canonical serializer sees the staged Pack debit');
+    assert.deepEqual(person.owner.availableQualityEntries('fruitTest'), [{ stars: 5, count: 1 }]);
+    committed = copy(next);
+    return true;
+  };
+  assert.equal(person.owner.transferFarmFood(copy(committed), 'fruitTest', 1, 'deposit', commit, 5).ok, true);
+  assert.equal(calls, 1);
+  assert.deepEqual(committed.__foodStock.fruitTest.quality, { 3: 1, 5: 1 });
+  const saved = copy(committed);
+  const rejected = person.owner.transferFarmFood(copy(committed), 'fruitTest', 1, 'withdraw', (next, expected) => {
+    calls++;
+    assert.deepEqual(expected, saved);
+    assert.equal(person.inventory.fruitTest, 2);
+    assert.deepEqual(person.owner.availableQualityEntries('fruitTest'), [{ stars: 5, count: 2 }]);
+    return false;
+  }, 5);
+  assert.equal(rejected.ok, false);
+  assert.equal(calls, 2, 'no compensating storage write is needed after an atomic rejection');
+  assert.equal(person.inventory.fruitTest, 1);
+  assert.deepEqual(person.owner.availableQualityEntries('fruitTest'), [{ stars: 5, count: 1 }]);
+  assert.deepEqual(committed, saved);
+  assert.equal(person.owner.transferFarmFood(copy(committed), 'fruitTest', 1, 'deposit', () => { throw new Error('quota'); }, 5).ok, false);
+  assert.equal(person.inventory.fruitTest, 1);
+  assert.deepEqual(person.owner.availableQualityEntries('fruitTest'), [{ stars: 5, count: 1 }]);
+  const fresh = character();
+  assert.equal(fresh.owner.transferFarmFood(copy(committed), 'fruitTest', 1, 'withdraw', () => false, 5).ok, false);
+  assert.equal(Object.hasOwn(fresh.inventory, 'fruitTest'), false, 'failed withdrawal restores absent Pack key');
+  assert.equal(Object.hasOwn(fresh.owner.serialize().qualityBuckets, 'fruitTest'), false, 'failed withdrawal does not leave phantom grade stock');
+}
+
+// Exercise the real canonical save wrapper (not a second mock implementation).
+{
+  const game = read('docs/game.js');
+  const begin = game.indexOf('      function saveMemberWorldData(');
+  const end = game.indexOf('      saveMemberWorldData.includesPendingCharacterMeta', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const owner = character({ fruitTest: 2 });
+  owner.owner.recordItemQuality('fruitTest', 4, 2);
+  let raw = JSON.stringify({ worlds: [{ id: 'farm', storage: { fruitTest: 1 }, members: {} }] });
+  let writes = 0, rejected = false, captureCalls = 0;
+  const win = { __hobunjiGameStarted: true, CharacterMetaSave: {
+    commitWithPending(meta, capture) { const result = capture(meta); storage.setItem('hobunjiSaveMeta', JSON.stringify(result)); return true; }
+  } };
+  const storage = { getItem: () => raw, setItem(_key, value) { if (rejected) throw new Error('quota'); raw = value; writes++; } };
+  const capture = meta => {
+    captureCalls++;
+    meta.worlds[0].members.test = { nonGearInventory: copy(owner.inventory), cookingState: owner.owner.serialize() };
+    return meta;
+  };
+  const saveMember = new Function('window', 'localStorage', '_tothalWorldId', 'captureMemberWorldData',
+    'let pendingLootMemberSave = false, _lastWorldClockPersistAt = 0;\n' + game.slice(begin, end) + '\nreturn saveMemberWorldData;')(win, storage, () => 'farm', capture);
+  const commit = (next, expected) => saveMember(false, false, { next, expected });
+  const initial = { fruitTest: 1 };
+  assert.equal(owner.owner.transferFarmFood(initial, 'fruitTest', 1, 'deposit', commit, 4).ok, true);
+  assert.equal(writes, 1);
+  let persisted = JSON.parse(raw).worlds[0];
+  assert.equal(persisted.storage.fruitTest, 2);
+  assert.equal(persisted.members.test.nonGearInventory.fruitTest, 1);
+  assert.equal(persisted.members.test.cookingState.qualityBuckets.fruitTest[4], 1);
+  assert.deepEqual(persisted.storage.__foodStock.fruitTest.quality, { 3: 1, 4: 1 });
+  const before = raw;
+  assert.equal(owner.owner.transferFarmFood(initial, 'fruitTest', 1, 'deposit', commit, 4).ok, false, 'stale storage snapshot is rejected');
+  assert.equal(raw, before);
+  assert.equal(writes, 1);
+  rejected = true;
+  assert.equal(owner.owner.transferFarmFood(copy(persisted.storage), 'fruitTest', 1, 'withdraw', commit, 4).ok, false);
+  assert.equal(raw, before);
+  assert.equal(owner.inventory.fruitTest, 1);
+  assert.equal(captureCalls, 2, 'stale snapshot rejected before member capture');
+  rejected = false;
+  win.__hobunjiGameStarted = false;
+  assert.equal(owner.owner.transferFarmFood(copy(persisted.storage), 'fruitTest', 1, 'withdraw', commit, 4).ok, false);
+  assert.equal(saveMember.startupPending, null, 'rejected food transfer is never queued as a deferred startup save');
+  assert.equal(writes, 1);
+  assert.equal(owner.inventory.fruitTest, 1);
+  win.__hobunjiGameStarted = true;
+  delete win.CharacterMetaSave;
+  assert.equal(owner.owner.transferFarmFood(copy(persisted.storage), 'fruitTest', 1, 'withdraw', commit, 4).ok, true);
+  assert.equal(writes, 2, 'fallback canonical writer also uses one write');
+  persisted = JSON.parse(raw).worlds[0];
+  assert.equal(persisted.storage.fruitTest, 1);
+  assert.equal(persisted.members.test.nonGearInventory.fruitTest, 2);
+}
+console.log('Atomic food transfers and canonical member save: ok');

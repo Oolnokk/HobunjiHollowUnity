@@ -10708,9 +10708,10 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
-      function saveMemberWorldData(saveClock = false, includeGear = false) {
+      function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null) { // Optional food transfer commits world storage and member inventory in the same canonical save.
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
+          if (storageTransfer) return false; // A storage transaction cannot be deferred or replayed after its live inventory is rolled back.
           if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
             if (!saveMemberWorldData.startupPending) window.__farmLog?.('[member-save] Deferred save until player state is hydrated.', 'warn');
             saveMemberWorldData.startupPending = { saveClock: saveClock === true || !!saveMemberWorldData.startupPending?.saveClock }; // Coalesce startup migrations into one complete post-hydration write.
@@ -10722,9 +10723,17 @@
           const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
+          const capture = value => { // Uses the same serializer and pending metadata receipt handling as every member save.
+            if (storageTransfer) {
+              const world = (value.worlds || []).find(entry => entry.id === _tothalWorldId());
+              if (!world || JSON.stringify(world.storage || {}) !== JSON.stringify(storageTransfer.expected)) throw new Error('Farm storage changed before the transfer could commit.');
+              world.storage = storageTransfer.next; // A single metadata write now contains both sides of the transaction.
+            }
+            return captureMemberWorldData(value, saveClock, includeGear);
+          };
           if (window.CharacterMetaSave?.commitWithPending) {
-            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock, includeGear), { baselineRaw: raw }) === false) return false;
-          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock, includeGear)));
+            if (window.CharacterMetaSave.commitWithPending(meta, capture, { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(capture(meta)));
           saveMemberWorldData.startupPending = null;
           if (saveClock) _lastWorldClockPersistAt = Date.now(); // The hourly calendar flush can skip a redundant full rewrite.
           // A receipt-cleanup failure must not report a committed transaction as failed.
@@ -19941,12 +19950,7 @@
       // for it via reconcileQuality's migration fallback, which is meant
       // for real quality-bearing stacks, not a passive detail-panel view.
       function isQualityTrackedItem(def) {
-        if (!def) return false;
-        if (def.cat === 'crop' || def.cat === 'processed' || def.isCookedFood) return true;
-        if (def.cookingDefaultStars != null || def.cookingCategories?.length) return true;
-        if (window.HobunjiDrunkGameplayBridge?.isAlcoholDef?.(def)) return true;
-        const tags = (def.tags || []).map(t => String(t).toLowerCase());
-        return tags.includes('meat') || tags.includes('fish');
+        return window.CookingSystem?.isQualityTrackedItem?.(def) === true; // Pack and Farm Storage share the same quality eligibility authority.
       }
 
       function starGlyphs(stars) {
@@ -34680,6 +34684,7 @@
         spGold,
         _loadWorldStorage,
         _saveWorldStorage,
+        commitFoodStorage: (next, expected) => saveMemberWorldData(false, false, { next, expected }), // Atomic Pack/world storage transfer, not two separate saves.
         ITEM_DEFS,
         dewItemKey: window.ItemProcessing.dewItemKey,
         clampInventoryStack,
