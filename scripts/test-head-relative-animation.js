@@ -362,6 +362,25 @@ console.log('head-relative animation anchors and reused samples PASS');
      if(lastMoving!==null)assert(Math.abs(d.correction-lastMoving)<=rad(.25)+1e-7,'neck crossing keeps same authored yaw branch');
      lastMoving=d.correction;
    }
+   // The authored stance is the zero point, including stances that
+   // intentionally start inside the conservative clearance envelope.
+   let calibrated=0;
+   for(const authored of [-160,-104,-45,0,45,104,160])for(const x of [-.2,-.08,.08,.2])for(const z of [-.1,.1]){
+     const reference=rad(authored),neck={x,z},state={},restState={};
+     const neutralHead=rad(15),lead=rad(5);
+     const pointsAt=heading=>[-.1125,.1125].map(cx=>({x:x+cx*Math.cos(heading),z:z-cx*Math.sin(heading)}));
+     const neutralPoints=pointsAt(neutralHead),side=Math.sin(Math.atan2(x,z)-reference)>=0?1:-1;
+     let prev=null;
+     for(let offset=-90;offset<=90;offset+=.25){
+       const desired=reference+rad(offset);
+       const d=attach.shoulderAuthoredYawLimit(reference,reference,desired,neck,pointsAt(neutralHead+rad(offset)),neutralPoints,lead,state,restState,side);
+       const final=desired+d.correction;
+       if(offset===0)near(d.correction,0,'authored neutral stance is never moved by a generic clearance limit');
+       if(prev!==null)assert(Math.abs(final-prev)<rad(3),'calibrated yaw bounds remain continuous for independently authored stances');
+       prev=final;calibrated++;
+     }
+   }
+   assert(calibrated===40376,'all authored stance and displaced pivot cases exercised');
    V3.prototype.clone=function(){return new V3().copy(this);};
    V3.prototype.multiply=function(v){return this.set(this.x*v.x,this.y*v.y,this.z*v.z);};
    V3.prototype.lengthSq=function(){return this.x*this.x+this.y*this.y+this.z*this.z;};
@@ -513,6 +532,7 @@ console.log('head-relative animation anchors and reused samples PASS');
      const d=attach.shoulderRestSnapshot();
      assert(d.neckPivotDistance>.1,'actual neck-pivot separation reaches solver');
      if(d.offsetYawLimited)offsetLimited++;
+     if(turn===0){near(d.yawDeg,0,'neutral head keeps authored yaw');near(d.offsetYawDeg,0,'offset guard does not recenter authored stance');}
      const materialOffset=pivot.clone().sub(beforeP).applyQuaternion(beforeQ.clone().invert());
      assert(materialOffset.applyQuaternion(worldOrientation()).add(worldHolder()).sub(pivot).length()<1e-7,'offset correction also keeps material point fixed');
      const shaftBody=worldShaft().applyQuaternion(bodyRotation.clone().invert());
@@ -531,6 +551,16 @@ console.log('head-relative animation anchors and reused samples PASS');
    }
    }
    assert(offsetLimited>0,'production offset guard actually limits rotation');
+   // Starting preview on an extreme head turn must not establish a new
+   // neutral pose. Return to rest in the same holder cache and compare.
+   reset();neck.quaternion.copy(q(0,93));neck.rotation.y=rad(93);
+   attach.invalidateShoulderRest(holder);
+   attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
+   reset();neck.quaternion.copy(q(0,3));neck.rotation.y=rad(3);
+   attach.applyShoulderRest(T,holder,mesh,avatar,body,pose);
+   const restored=attach.shoulderRestSnapshot();
+   near(restored.yawDeg,0,'rest yaw is independent of first sampled head turn');
+   near(restored.offsetYawDeg,0,'rest offset limit is independent of first sampled head turn');
    delete neck.getWorldPosition;
    delete avatar.userData.neckRig.headScaleJoint;
    delete avatar.userData.neckRig.headBoundsPx;
