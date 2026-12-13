@@ -733,7 +733,7 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // Reused per-holder scratch, no geometry or collision work.
-  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, yawSlackDeg:0, headYawDeg:0, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
+  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, yawSlackDeg:0, headYawDeg:0, offsetYawDeg:0, offsetYawLimited:false, offsetYawFeasible:true, neckPivotDistance:0, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
   function shoulderLeadDeg(value) {
     const n=Number(value ?? 5);
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
@@ -801,6 +801,72 @@
     if(bestDot>target)return best;
     const root=(phase+Math.acos(Math.max(-1,Math.min(1,(target-c)/radius)))+2*Math.PI)%(2*Math.PI);
     return root<=best+1e-7?Math.min(root,best):best;
+  }
+  // A directed shaft line through its own pivot must keep the head on the
+  // same side as in the authored rest. Work in the character XZ plane:
+  // each head landmark gives an interval of allowed shaft bearings, and
+  // intersecting those intervals gives the exact angular limit for this proxy.
+  // No triangle tests, sampled blend grids, or temporal branch switching.
+  function shoulderOffsetYawLimit(referenceYaw,desiredYaw,neck,points,lead,result) {
+    const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+    const distance=Math.hypot(neck.x,neck.z);
+    result.distance=distance;result.feasible=true;result.correction=0;
+    if(distance<1e-6){result.feasible=false;return result;}
+    const neckBearing=Math.atan2(neck.x,neck.z);
+    // The neutral line chooses the half-plane, never the live head turn.
+    const side=Math.sin(neckBearing-referenceYaw)>=0?1:-1;
+    const anchor=referenceYaw+wrap(neckBearing-referenceYaw-side*Math.PI/2)+side*Math.PI/2;
+    const center=anchor-side*Math.PI/2;
+    const neckLo=center-Math.PI/2+lead,neckHi=center+Math.PI/2-lead;
+    let lo=neckLo,hi=neckHi;
+    for(const point of points){
+      const radius=Math.hypot(point.x,point.z);
+      if(radius<1e-6){result.feasible=false;continue;}
+      const bearing=anchor+wrap(Math.atan2(point.x,point.z)-anchor);
+      const middle=bearing-side*Math.PI/2;
+      lo=Math.max(lo,middle-Math.PI/2+lead);
+      hi=Math.min(hi,middle+Math.PI/2-lead);
+    }
+    // When the projected head surrounds the pivot there is no yaw-only
+    // solution. Use the center of the conflicting bounds within the
+    // neck-safe interval, rather than jumping to the opposite half-plane.
+    if(lo>hi){
+      result.feasible=false;
+      lo=hi=Math.max(neckLo,Math.min(neckHi,(lo+hi)/2));
+    }
+    const desired=referenceYaw+wrap(desiredYaw-referenceYaw);
+    const bounded=Math.max(lo,Math.min(hi,desired));
+    result.correction=bounded-desired;
+    result.lo=lo;result.hi=hi;result.side=side;
+    return result;
+  }
+  // The head is a flat skinned portrait. Use its existing head-scale bone
+  // and authored head rectangle as a rigid angular envelope, not a
+  // per-frame pixel/mesh scan. The live bone already includes head size,
+  // neck position, pitch and yaw. Include the neck even for legacy rigs.
+  function shoulderHeadEnvelope(avatar,neck,pivotWorld,worldToBody,s) {
+    neck.getWorldPosition(s.neckOffset);
+    s.neckOffset.sub(pivotWorld).applyQuaternion(worldToBody);
+    const rig=avatar.userData?.neckRig,data=avatar.userData;
+    const bounds=rig?.headBoundsPx,pivot=rig?.neckLocal;
+    const canvas=data?.sourceCanvas;
+    const width=Number(data?.portraitModelWidth),height=Number(data?.portraitModelHeight);
+    const pxW=Number(canvas?.naturalWidth||canvas?.width),pxH=Number(canvas?.naturalHeight||canvas?.height);
+    const joint=rig?.headScaleJoint||neck;
+    s.headPoints.length=0;
+    if(!bounds||!pivot||!(width>0&&height>0&&pxW>0&&pxH>0)||!joint?.localToWorld)return;
+    const flip=window.PNGPlaneAvatar?.getPortraitsFlipped?.()===true;
+    joint.updateWorldMatrix?.(true,false);
+    for(let i=0;i<4;i++){
+      const x=i&1?bounds.right:bounds.left,y=i&2?bounds.bottom:bounds.top;
+      if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+      const point=s.headCorners[i];
+      point.set((flip?pxW-x:x)/pxW*width-width/2-pivot.x,
+        height/2-y/pxH*height-pivot.y,-(pivot.z||0));
+      joint.localToWorld(point);
+      point.sub(pivotWorld).applyQuaternion(worldToBody);
+      s.headPoints.push(point);
+    }
   }
   // Rotate about a point expressed in the holder's parent space. Unlike a
   // grip pivot, the shoulder is fixed while both hands follow the weapon.
@@ -898,7 +964,8 @@
     if(!s){
       s={...createShoulderHaftScratch(THREE),parentQ:new THREE.Quaternion(),worldToParent:new THREE.Quaternion(),holderWorldQ:new THREE.Quaternion(),headQ:new THREE.Quaternion(),bodyQ:new THREE.Quaternion(),worldToBody:new THREE.Quaternion(),bodyToParent:new THREE.Quaternion(),
         shaft:new THREE.Vector3(),normal:new THREE.Vector3(),pitchShaft:new THREE.Vector3(),pitchNormal:new THREE.Vector3(),axis:new THREE.Vector3(),
-        deltaQ:new THREE.Quaternion(),offset:new THREE.Vector3()};
+        deltaQ:new THREE.Quaternion(),offset:new THREE.Vector3(),pivotWorld:new THREE.Vector3(),neckOffset:new THREE.Vector3(),
+        headCorners:Array.from({length:4},()=>new THREE.Vector3()),headPoints:[],yawLimit:{}};
       shoulderRestCache.set(holder,s);
     }
     holder.parent.getWorldQuaternion(s.parentQ);
@@ -945,10 +1012,27 @@
     shoulderRestStats.clearanceDeg=authoredClearance*180/Math.PI;
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
-    if(Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
+    shoulderRestStats.offsetYawDeg=0;shoulderRestStats.offsetYawLimited=false;shoulderRestStats.offsetYawFeasible=true;
     if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
+    // Account for the distinct neck and weapon rotation centers AFTER the
+    // existing yaw and pitch response. Limit the final shaft bearing, so
+    // pitch cannot move the shaft across the same angular boundary.
+    s.pivotWorld.copy(s.pivot);holder.parent.localToWorld(s.pivotWorld);
+    let offsetYaw=0;
+    if(neck.getWorldPosition&&Math.hypot(s.shaft.x,s.shaft.z)>1e-7){
+      shoulderHeadEnvelope(avatar,neck,s.pivotWorld,s.worldToBody,s);
+      const referenceYaw=Math.atan2(s.pitchShaft.x,s.pitchShaft.z);
+      const desiredYaw=Math.atan2(s.shaft.x,s.shaft.z);
+      const limit=shoulderOffsetYawLimit(referenceYaw,desiredYaw,s.neckOffset,s.headPoints,lead,s.yawLimit);
+      offsetYaw=limit.correction;
+      shoulderRestStats.neckPivotDistance=limit.distance;
+      shoulderRestStats.offsetYawDeg=offsetYaw*180/Math.PI;
+      shoulderRestStats.offsetYawLimited=Math.abs(offsetYaw)>1e-7;
+      shoulderRestStats.offsetYawFeasible=limit.feasible;
+    }
+    if(Math.abs(yaw)<=1e-7&&pitch<=1e-7&&Math.abs(offsetYaw)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     // Both axes pass through the identical neutral material point. Convert
     // them into the holder parent once; neither is carried by the first turn.
     if(Math.abs(yaw)>1e-7){
@@ -959,10 +1043,15 @@
       s.axis.set(-1,0,0).applyQuaternion(s.bodyToParent);
       rotateShoulderAtPoint(holder,s.pivot,s.axis,pitch,s.deltaQ,s.offset);
     }
+    if(Math.abs(offsetYaw)>1e-7){
+      s.axis.set(0,1,0).applyQuaternion(s.bodyToParent);
+      rotateShoulderAtPoint(holder,s.pivot,s.axis,offsetYaw,s.deltaQ,s.offset);
+      s.shaft.applyQuaternion(s.deltaQ.setFromAxisAngle(s.axis.set(0,1,0),offsetYaw));
+    }
     shoulderRestStats.lastReason='shoulder-character-yaw-pitch';
     shoulderRestStats.yawDeg=yaw*180/Math.PI;
     shoulderRestStats.pitchDeg=pitch*180/Math.PI;
-    shoulderRestStats.angleDeg=Math.hypot(yaw,pitch)*180/Math.PI;
+    shoulderRestStats.angleDeg=Math.hypot(yaw+offsetYaw,pitch)*180/Math.PI;
     shoulderRestStats.finalClearanceDeg=shoulderPlaneClearance(s.shaft.dot(s.normal))*180/Math.PI;
     shoulderRestStats.pivotX=s.pivot.x;shoulderRestStats.pivotY=s.pivot.y;shoulderRestStats.pivotZ=s.pivot.z;
     return true;
@@ -971,7 +1060,7 @@
   function shoulderRestSnapshot() { return { ...shoulderRestStats }; }
 
   window.SharedAttackPose = Object.freeze({
-    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
+    applyShoulderRest, invalidateShoulderRest, shoulderRestSnapshot, shoulderLeadDeg, shoulderPivotPercent, shoulderPlaneClearance, shoulderAngularCorrection, shoulderYawCorrection, shoulderOffsetYawLimit, shoulderYawSlack, shoulderNeutralYawCorrection, shoulderPitchCorrection, resolveShoulderPivot, createShoulderHaftScratch, resolveShoulderHaftPivot, closestShoulderHaftPoint, shoulderHaftEndpoints, rotateShoulderAtPoint,
     headAnchor, headFrame, placeAtMouth, anchorScaleAtPoint, poseFromHolderWorld, setToolEdgeOnDeadzone, toolEdgeOnDeadzoneDeg, setCameraProvider, getCameraPosition, createHeadFrame, mouthPixel, referenceHeadScale,
     version: 1,
     POSE_KEYS,
