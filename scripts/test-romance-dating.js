@@ -631,7 +631,27 @@ const beforeDreamCountdownCheck = clock.rawDay; // Restores the same simulated d
 clock.rawDay = dream.nextDreamRawDay + 1;
 assert.match(familyPanel.render().summary, /Adoption dream eligible/, 'the panel distinguishes a ready dream from an arriving visitor');
 clock.rawDay = beforeDreamCountdownCheck;
-fam.getFamily().pendingAdoption = { spouseId: 'tooth_hatayap' }; // A finished dream queues Father Hunundi without an exact timestamp.
+const sentAdoptionLetters = []; // Capture the real family completion hook's handoff to the mail owner.
+let mailAvailable = false;
+W.MailDelivery = {
+  registerSeries(template) { assert.equal(template.body, ''); assert.equal(template.from, 'Father Hunundi Hodu'); },
+  sendSeries(prefix, instance) {
+    assert.equal(prefix, 'hunundi-adoption');
+    if (!mailAvailable) return {ok:false};
+    sentAdoptionLetters.push(instance);
+    return {ok:true};
+  },
+};
+assert.equal(sentAdoptionLetters.length,0,'postponing or merely offering a dream never sends mail');
+assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),true);
+assert.equal(fam.completeDream(dream,{speciesId:'mao-ao',gender:'female'}),false,'duplicate creator callback cannot enqueue twice');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,1,'failed enqueue is saved for retry');
+mailAvailable = true;
+fam.flushAdoptionMail();
+fam.flushAdoptionMail();
+assert.equal(sentAdoptionLetters.length,1,'successful retry sends exactly one letter');
+assert.equal(W.RomanceFamily.serialize().adoptionMailOutbox.length,0,'mail ownership transfers to the mail system');
+delete W.MailDelivery;
 assert.match(familyPanel.render().summary, /Adoption visit queued/, 'finished dream reports the queued doorstep visit');
 assert.match(familyPanel.render().note, /Exit the farmhouse/, 'the visitor depends on a farmhouse exit');
 W.DoorstepVisits = {
@@ -652,6 +672,16 @@ assert.match(familyPanel.render().rows.find(([key]) => key === 'Status')[1], /Aw
 fam.getFamily().pendingBaby.bornRawDay = null; // A malformed legacy save must not imply a child arrived on raw day zero.
 assert.equal(familyPanel.render().rows.find(([key]) => key === 'Arrival date')[1], 'Not recorded');
 fam.getFamily().pendingBaby = null;
+const legacyDream = {spouseId:'tooth_hatayap',kind:'adoption',announced:true,born:false,dueRawDay:clock.rawDay+28,nextDreamRawDay:clock.rawDay+56};
+fam.getFamily().pregnancy = legacyDream;
+const previousSpecies = W.__hobunjiPlayerProfile.appearance.speciesId;
+W.__hobunjiPlayerProfile.appearance.speciesId = 'mao-ao';
+fam.migrateAdoptionPlan(legacyDream);
+assert.equal(legacyDream.kind,'spouse_live','uncompleted old Yubashi adoption plan migrates to pregnancy');
+assert.equal(legacyDream.announced,false);
+assert.equal(legacyDream.nextDreamRawDay,undefined);
+assert.equal(legacyDream.dueRawDay,clock.rawDay+28,'migration preserves due date');
+W.__hobunjiPlayerProfile.appearance.speciesId = previousSpecies;
 fam.getFamily().pregnancy = priorPlan;
 player.area = oldArea;
 
