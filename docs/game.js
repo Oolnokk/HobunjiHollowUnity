@@ -31700,10 +31700,15 @@
         window.DevRandomRuinInteractions?.refreshInputClaims?.();
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
         window.NpcCommandWheel?.refreshInputClaims?.();
-        if (window.GameplayInputRouter.isClaimed(actionId)) return true;
+        const router = window.GameplayInputRouter;
+        const claimed = router.isClaimed(actionId); // Keep the original fast path unless a downed companion can own the displayed Interact row.
+        if (claimed && !window.CompanionDowned?.hasDowned?.()) return true;
         const buttons = computeActionButtons({ worldOnly: true });
-        return buttons.find(button => button.allowed !== false
-          && worldInputForButton(button, -1) === actionId && window.GameplayInputRouter.canOfferWorldAction(button)) || null;
+        const candidate = buttons.find(button => button.allowed !== false
+          && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
+        // The displayed direct revive outranks a nearby NPC/ruin claim. Other explicit claims retain their normal precedence.
+        if (claimed && !(candidate?.action === 'corpse_hold_loot' && candidate.holdTargetId?.startsWith('companion-revive:'))) return true;
+        return candidate || null;
       }
 
       let heldWorldInputSource = null; // Used by the original world-hold timer and its physical release.
