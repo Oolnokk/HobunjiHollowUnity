@@ -367,8 +367,8 @@ const THREE = {Group:Node,Mesh,SkinnedMesh,InstancedMesh,Object3D,Vector3,Euler,
 const stoneArt={geometry:new Geometry(),material:new Material({})}; // Verify rock piles request the shared textured stone asset.
 const storage = new Map();
 const localStorage = {getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
-async function scenario(reloading=false,coop=false,mineGround=null) {
-  const area=mineGround===null?'map_i_den_shattercask_test':'map_i_town_mine_f_01'; // Exercise real procedural mine placement separately from the persisted cave-wall fixture.
+async function scenario(reloading=false,coop=false,mineGround=null,flameOnly=false) {
+  const area=flameOnly?'map_i_den_flame_bubbles_test':mineGround===null?'map_i_den_shattercask_test':'map_i_town_mine_f_01'; // Exercise real procedural mine placement separately from the persisted cave-wall fixture.
   const tiles=Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass',surfaceY:mineGround??0})));
   tiles[3][5]={type:'rock',rockKind:'diggableRockOre',caveSeparator:true};
   tiles[3][6]={type:'tree',treeKind:'pine'};
@@ -389,7 +389,7 @@ async function scenario(reloading=false,coop=false,mineGround=null) {
     Combat:{deps,init(){},update(){},beginStagedAction(options){return options;},
       spawnMeleeTrail(){},meleeColliderVolume(){return null;}},
     GridTileAccessors:{getActiveScene:()=>scene,getActiveGrid:()=>tiles},
-    CaveSiteSystem:{__test:{plansByMapId:new Map(mineGround===null?[[area,{shattercasks:[{id:'wall-charge',col:4,row:3}]}]]:[])}},
+    CaveSiteSystem:{__test:{plansByMapId:new Map(mineGround===null?[[area,{shattercasks:[{id:'wall-charge',col:4,row:3,kind:flameOnly?'flameShattercask':'shattercask'}]}]]:[])}},
     AuthoredFurniture:{load:async()=>asset,buildGroup:authoredGroup},
     DevSpawner:{init(){}},ResourceSystem:{spendFooting(){}},
     requestIdleCallback:cb=>deferredSaves.push(cb), // Browser path defers a pile-only storage write instead of blocking pickup.
@@ -414,6 +414,43 @@ async function scenario(reloading=false,coop=false,mineGround=null) {
   // microtask turns in Node's vm context; yield a full event-loop turn.
   await new Promise(resolve=>setImmediate(resolve));
   const casks=game.Shattercasks.debugSnapshot();
+  if(flameOnly){
+    assert.equal(casks.vases.length,1,'procedural fire-sconce charge spawns through the normal cave plan');
+    const flame=game.Shattercasks.getBurden(casks.vases[0].id,area);
+    assert.equal(flame.kind,'flameShattercask');
+    assert(!flame.group.children.some(node=>node.name==='flame_shattercask_indicator'));
+    vm.runInContext(fs.readFileSync(path.join(root,'docs/js/alchemy-system.js'),'utf8'),game,{filename:'alchemy-system.js'});
+    const itemDefs={}; // Real provenance-free loot item definition, independent of player-brewed stacks.
+    game.AlchemySystem.init({ITEM_DEFS:itemDefs,inventory:{}});
+    const key=game.AlchemySystem.ensureRecipeItemDef('fireFlask',0);
+    const expected=[itemDefs[key].spriteColor,itemDefs[key].spriteSecondaryColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+    const effects=[]; // Count creation, ticking, culling and disposal of both mouth streams.
+    game.AuthoredFurniture.createEmitterVisual=(group,record,cap)=>{
+      const fx={record,cap,points:{visible:false},ticks:0,disposals:0,update(){this.ticks++;this.points.visible=true;},dispose(){this.disposals++;}};
+      effects.push(fx);return fx;
+    };
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert.equal(effects.length,2);
+    assert.deepEqual(effects.map(fx=>fx.record.colorA),expected);
+    assert.deepEqual(effects.map(fx=>fx.record.colorB),expected);
+    assert(effects.every(fx=>fx.cap===24&&fx.ticks>0));
+    assert.deepEqual(Array.from(game.Shattercasks.debugSnapshot().vases[0].flameBubbleColors),expected);
+    const previousX=player.x; // Move outside the existing 18-tile particle budget.
+    player.x=40*64;
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert(effects.every(fx=>!fx.points.visible),'offscreen mouth streams are hidden');
+    const ticks=effects.map(fx=>fx.ticks);
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert.deepEqual(effects.map(fx=>fx.ticks),ticks,'culled streams do not simulate');
+    player.x=previousX;
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert.equal(effects.length,2,'returning to view reuses both existing effects');
+    assert(effects.every((fx,i)=>fx.points.visible&&fx.ticks>ticks[i]));
+    assert(game.Shattercasks.discardBurden(flame));
+    assert(effects.every(fx=>fx.disposals===1),'discard disposes both streams once');
+    assert.equal(game.Shattercasks.debugSnapshot().vases.length,0);
+    return;
+  }
   if(mineGround!==null){
     assert.equal(casks.vases.length,1,'one real procedural mine charge');
     assert.equal(scene.children.find(node=>node.name==='shattercask_mine_charge')?.position.y,mineGround,'mine charge root follows the authoritative tile surface');
@@ -761,6 +798,40 @@ async function arenaScenario() {
   const flameMesh=flame.group.userData.meshById.values().next().value; // Registered ceiling/ground variant also writes solid depth.
   assert.equal(flameMesh.material.transparent,false);
   assert.equal(flameMesh.material.alphaTest,.1);
+  // Exercise the real lazy emitter path with the actual found-flask recipe.
+  const originalEmitters=JSON.stringify(asset.particleEmitters); // Shared furniture data must never be recolored in place.
+  const createdEmitters=[]; // Capture the exact authored records passed to the shared particle renderer.
+  game.AuthoredFurniture.createEmitterVisual=(group,record,cap)=>{
+    const fx={points:{visible:true},update(){},dispose(){}};
+    createdEmitters.push({group,record,cap,fx});
+    return fx;
+  };
+  const regular=game.Shattercasks.activeBurdenRecords().find(v=>v.kind==='shattercask');
+  game.Combat.update(.1);
+  game.Combat.update(.1);
+  assert.equal(flame.emitters,null,'flame bubbles wait for the standard alchemy palette rather than caching the wrong colors');
+  assert.equal(regular.emitters.length,2,'normal bubbles are unaffected by alchemy availability');
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/alchemy-system.js'),'utf8'),game,{filename:'alchemy-system.js'});
+  game.Combat.update(.1);
+  const flameStreams=createdEmitters.filter(entry=>entry.group===flame.group); // Each mouth retains its own emitter.
+  const foundPalette=game.AlchemySystem.throwingFlaskColors(game.AlchemySystem.standardRecipeFor('fireFlask'));
+  const expectedColors=[foundPalette.primaryColor,foundPalette.afflictColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+  assert.equal(flameStreams.length,2);
+  assert.notEqual(expectedColors[0],expectedColors[1]);
+  for(let i=0;i<2;i++){
+    assert.equal(flameStreams[i].cap,24);
+    assert.equal(flameStreams[i].record.colorA,expectedColors[i]);
+    assert.equal(flameStreams[i].record.colorB,expectedColors[i]);
+    assert.equal(JSON.stringify(flameStreams[i].record),JSON.stringify({...asset.particleEmitters[i],colorA:expectedColors[i],colorB:expectedColors[i]}),'only the opening colors change');
+  }
+  assert.deepEqual(Array.from(flame.flameBubbleColors),expectedColors);
+  assert.equal(JSON.stringify(asset.particleEmitters),originalEmitters);
+  const regularStreams=createdEmitters.filter(entry=>entry.group===regular.group);
+  assert.equal(regularStreams.length,2);
+  assert(regularStreams.every((entry,i)=>entry.record===asset.particleEmitters[i]),'normal charges retain original authored emitters');
+  game.Combat.update(.1);
+  assert.equal(createdEmitters.filter(entry=>entry.group===flame.group).length,2,'existing visible bubbles are not rebuilt each frame');
+  assert(!code.includes('flame_shattercask_indicator'),'no floating cone mesh in the procedural spawn path');
   assert(game.Shattercasks.pickUp(flame));
   assert(game.Shattercasks.stowOnBack());
   const reverseLegacy=game.Shattercasks.registerHangingBurden({id:'legacy-reverse-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
@@ -864,6 +935,7 @@ async function arenaScenario() {
 }
 (async()=>{
   await arenaScenario();
+  await scenario(false,false,null,true); // Real procedural Flame Shattercask and loot palette lifecycle.
   await scenario(false,false,.32);
   await scenario(false,false,-.12);
   await scenario(false);
