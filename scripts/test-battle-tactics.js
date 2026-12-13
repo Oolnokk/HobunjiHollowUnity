@@ -5,7 +5,8 @@ const vm=require('node:vm');
 const gear={},player={x:0,y:0,angle:0,health:100},fall=[],impacts=[];
 let area='farm',key='pole',ready=true,stopped=0;
 const defs={pole:{shapeKey:'fishingspear'},axe:{shapeKey:'hatchet'},ordinary:{shapeKey:'workhammer'},torch:{shapeKey:'hachutuTorchStaff'},dagger:{shapeKey:'dagger',slots:['weapon','ranged']}};
-const window={HobunjiHandToolGrips:{isDualWieldWeapon:k=>k==='dagger'},PlayerJump:{
+const learned=new Set();
+const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},HobunjiHandToolGrips:{isDualWieldWeapon:k=>k==='dagger'},PlayerJump:{
   startVault(height,session){player._freeJump={phase:'air',vault:session,feetY:0,vy:1};session.launchY=0;session.peakY=0;return true;},
   reset(){player._freeJump=null;},
 }, ModularWeapons:{
@@ -22,10 +23,12 @@ assert.equal(B.eligibility('vault','reverse'),false);
 assert.equal(B.eligibility('hook','mixed'),true);
 assert.equal(B.eligibility('hook','reverse'),false);
 assert.equal(B.eligibility('hook','axe'),true);
+assert.equal(B.assign('quickThrow'),false,'tactics begin locked');
+learned.add('quickThrow');learned.add('vault');learned.add('beastTrap');
 assert.equal(B.assign('quickThrow'),true);
 assert.equal(B.eligibility('quickThrow','dagger'),true);
 assert.equal(B.eligibility('quickThrow','pole'),false);
-assert.equal(B.assign('hook'),true);
+assert.equal(B.assign('hook'),false,'Hook is disabled even if learned');
 assert.equal(B.assign('vault'),true);
 key='ordinary';assert.equal(B.activateSelected(),false);
 key='pole';assert.equal(B.activateSelected(),true);
@@ -71,23 +74,12 @@ for(const banditRank of ['lieutenant','captain'])assert.equal(B.weakHookTarget({
 assert.equal(B.weakHookTarget({...captive,isMineGhoul:true}),true);
 for(const exclusion of [{isGhoulShadowknight:true},{mineWyrmWitchType:'witch'},{isHarlyaoLich:true},{isDenMother:true},{veteran:true}])assert.equal(B.weakHookTarget({...captive,...exclusion}),false);
 for(const size of ['small','medium','large'])assert.equal(B.weakHookTarget({health:100,creatureKey:'wolf',size}),size!=='large');
-key='axe';assert.equal(B.assign('hook'),true);assert.equal(B.activateSelected(),true);
-assert.equal(lunges[0][0],64);B.tick(.1,area);assert.equal(B.hookOwnsMovement(captive),false);
-player.lunging=false;B.tick(.15,area);assert.equal(B.hookOwnsMovement(captive),true);
-B.hookVisualTick();assert.equal(captive.x,head.x*64);assert.equal(captive.y,head.z*64);
-const strike={id:'swing',data:{meleeThreat:{}},strikeFired:true,phase:'strike'};
-B.attackStarted(player,strike,0);
-B.noteHit(player,victim,{attacker:player},10,320);B.noteHit(player,victim,{attacker:player},10,320);
-assert.equal(contacts.length,1);assert.equal(contacts[0][0],captive);
-obstacle={descriptor:{label:'rock'}};head={...head,x:1.5};B.hookVisualTick();
-assert.equal(objects.length,1);assert.equal(objects[0][3],false,'collision must not repeat direct damage');
-B.hookVisualTick();assert.equal(objects.length,1);
-B.attackStarted(player,{...strike,id:'next'},0);head={...head,x:2};B.hookVisualTick();
-assert.equal(objects.length,2);assert.equal(objects[1][3],true,'object-only strike deals direct damage');
-assert.equal(B.activateSelected(),true);assert.equal(B.hookOwnsMovement(captive),false);assert.equal(released[0][2],'manual');
-assert.equal(B.activateSelected(),true);player.lunging=false;B.tick(.25,area);key='ordinary';B.tick(.01,area);
-assert.equal(released[1][2],'interrupted');assert.equal(B.hasHook(),false);
-console.log('Hook capture, eligibility, movement, damage deduplication and release tests passed');
+key='axe';learned.add('hook');gear.battleTactic='hook';
+assert.equal(B.selected(),null,'legacy Hook slot cannot activate while disabled');
+assert.equal(B.assign('hook'),false);
+assert.equal(B.activateSelected(),false);
+assert.equal(lunges.length,0);assert.equal(B.hasHook(),false);
+console.log('Hook is disabled; legacy selection and unlock cannot activate it');
 
 const quickThrows=[];let accepted=false,visualRefresh=0,throwReady=true;
 B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>throwReady,launchQuickThrow:k=>{quickThrows.push(k);assert.equal(B.quickThrowGesture().to,'strike');assert.equal(B.quickThrowGesture().t,1);return accepted;},refreshQuickThrowVisual:()=>{visualRefresh++;}});

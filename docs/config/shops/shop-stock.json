@@ -16,6 +16,15 @@
       },
       "goods": [
         {
+          "key": "battleTacticBeastTrap",
+          "icon": "🪤",
+          "name": "Beast Trap",
+          "desc": "Use once to permanently unlock the Beast Trap battle tactic.",
+          "price": 180,
+          "gives": { "battleTacticBeastTrap": 1 },
+          "conditions": {}
+        },
+        {
           "key": "workhammer_nativeCopper",
           "icon": "🔨",
           "name": "Copper Work Hammer",

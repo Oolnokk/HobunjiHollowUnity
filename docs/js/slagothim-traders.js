@@ -741,6 +741,9 @@
         icon: '👒', label: 'Bowl-Kasa', desc: 'A carved wooden bowl-kasa with a fitted crown.',
         note: 'Imported headwear' });
     }
+    // Separate late roll preserves all existing seeded caravan wares; one rare Monastic scroll per successful stock roll.
+    const vaultItem=window.BattleTactics?.UNLOCK_ITEMS?.vault;
+    if(vaultItem&&deps.ITEM_DEFS?.[vaultItem.key]&&rng()<.08)stock.push(itemEntry(vaultItem.key,1,300,{note:'Rare monastic teaching',rare:true}));
     return stock;
   }
 

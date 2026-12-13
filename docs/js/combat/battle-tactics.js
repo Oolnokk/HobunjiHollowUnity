@@ -4,9 +4,14 @@
   const TACTICS = Object.freeze({
     vault: Object.freeze({label:'Vault',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',description:'Immobilize a grounded enemy and turn prevented knockback into bladed collision damage.',implemented:true}),
-    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · lunge and capture a weaker enemy. Tap again to release.',implemented:true}),
+    hook: Object.freeze({label:'Hook',description:'Hooked weapon head · lunge and capture a weaker enemy. Tap again to release.',implemented:false}),
     quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
+  const UNLOCK_ITEMS = Object.freeze({
+    beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'misc',source:'General Store',verb:'Use',sellPrice:90}),
+    vault:Object.freeze({key:'battleTacticVaultScroll',label:'Monastic Technique: Vault',icon:'📜',cat:'scroll',source:'Rare Slagothim caravan stock',verb:'Read',sellPrice:120}),
+    quickThrow:Object.freeze({key:'battleTacticQuickThrowScroll',label:'Technique: Quick-throw',icon:'📜',cat:'scroll',source:'Buried chests or Gullet Fish',verb:'Read',sellPrice:120}),
+  }); // These unique consumables are deliberately outside the ordinary technique-manual pools.
   const POLE = new Set(['bshuakauitl','fishingspear','spear','hachututorchstaff']); // Shaft donors determine pole eligibility.
   const HOOKED = new Set(['hatchet','grappleflail']); // Only a hooked head confers this trait on a modular weapon.
   const TRAP = Object.freeze({radiusTiles:0.48,armedS:20,heldS:5}); // Provisional bounded trap tuning; no additional global frame loop.
@@ -98,10 +103,11 @@
     s.remaining-=dt;
     if(s.remaining<=1e-6)clearQuickThrow('quick-throw-retrieved');
   }
-  function selected() { const id=deps?.getGearInventory?.()?.battleTactic; return TACTICS[id]?id:null; }
+  function isUnlocked(id){return TACTICS[id]?.implemented===true&&window.TechniqueScrolls?.isBattleTacticUnlocked?.(id)===true;}
+  function selected() { const id=deps?.getGearInventory?.()?.battleTactic; return isUnlocked(id)?id:null; }
   function assign(id) {
     const gear=deps?.getGearInventory?.();
-    if(!gear || (id!==null && !TACTICS[id]?.implemented))return false;
+    if(!gear || (id!==null && !isUnlocked(id)))return false;
     if(id!=='hook'&&hook)releaseHook('tactic-changed');
     gear.battleTactic=id; deps.saveGearInventory?.(); return true;
   }
@@ -110,10 +116,10 @@
     const row=document.createElement('section');row.className='loadout-slot';
     const title=document.createElement('h3');title.textContent='Battle Tactic';row.appendChild(title);
     const picker=document.createElement('select');picker.setAttribute('aria-label','Battle tactic');
-    for(const id of [null,...Object.keys(TACTICS)]) {
+    for(const id of [null,...Object.keys(TACTICS).filter(id=>TACTICS[id].implemented)]) {
       const option=document.createElement('option');option.value=id||'';
-      option.textContent=id?TACTICS[id].label+(TACTICS[id].implemented?'':' (in development)'):'None';
-      option.disabled=!!id&&!TACTICS[id].implemented;picker.appendChild(option);
+      option.textContent=id?TACTICS[id].label+(isUnlocked(id)?'':' — Locked: '+UNLOCK_ITEMS[id].source):'None';
+      option.disabled=!!id&&!isUnlocked(id);picker.appendChild(option);
     }
     const info=document.createElement('p');info.className='loadout-slot-combo-note';
     function sync(){const id=selected();picker.value=id||'';info.textContent=id?TACTICS[id].description+(eligibility(id)?'':' — incompatible equipped weapon'):'Tap the combat input with a melee weapon drawn.';}
@@ -364,6 +370,6 @@
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
-  window.BattleTactics={init,TACTICS,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
+  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
     quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();
