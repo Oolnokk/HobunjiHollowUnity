@@ -130,9 +130,14 @@ const begin = rangedCode.indexOf('  function applySpecialAmmoDebuff(');
 const end = rangedCode.indexOf('  function updateEntityAmmoDebuffs(entity) {', begin);
 assert(begin > 0 && end > begin, 'ranged ammo exposes the canonical status implementation');
 let now = 1000;
-const statuses = vm.runInNewContext(rangedCode.slice(begin,end) +
-  '\n({applySpecialAmmoDebuff,applySticky,movementDirectionMultiplier,movementSpeedMultiplier})',
+const hudBegin = rangedCode.indexOf('  function actorDebuffEntries('); // Actual shared status provider.
+const hudEnd = rangedCode.indexOf('  function gear()', hudBegin);
+const cleanupEnd = rangedCode.indexOf('  function updateAmmoDebuffs()', end);
+assert(hudBegin > 0 && hudEnd > hudBegin && cleanupEnd > end);
+const statuses = vm.runInNewContext(rangedCode.slice(begin,cleanupEnd) + rangedCode.slice(hudBegin,hudEnd) +
+  '\n({applySpecialAmmoDebuff,applySticky,movementDirectionMultiplier,movementSpeedMultiplier,actorDebuffEntries,updateEntityAmmoDebuffs})',
   {performance:{now:()=>now},DISORIENT_DURATION_MS:3000,SHRAPNEL_DURATION_MS:5000,
+    SPECIAL_AMMO_TYPES:{shrapnel:{icon:'🩸',desc:'Movement builds afflictions'}},deps:{TILE:64},window:{},
     activeAmmoDebuffActors:new Set()}); // Extracted ammo functions share the production active-affliction registry.
 const actor = {x:0,y:0,health:100};
 statuses.applySpecialAmmoDebuff(actor,'concussive');
@@ -157,9 +162,26 @@ statuses.applySpecialAmmoDebuff(headshotVictim,'shrapnel',2);
 assert.equal(headshotVictim._rangedAmmoDebuffs.disorientUntil,16000,'headshot Concussive lasts exactly six seconds');
 assert.equal(headshotVictim._rangedAmmoDebuffs.shrapnelUntil,20000,'headshot Shrapnel lasts exactly ten seconds');
 now=13100;
+const headshotEntries = statuses.actorDebuffEntries(headshotVictim); // HUD reports the actual extended window rather than the nominal default.
+assert.equal(headshotEntries.find(effect=>effect.key==='disorient').durationS,6);
+assert.equal(headshotEntries.find(effect=>effect.key==='shrapnel').durationS,10);
+assert.equal(headshotEntries.find(effect=>effect.key==='shrapnel').remainingS,6.9);
+statuses.applySpecialAmmoDebuff(headshotVictim,'shrapnel');
+assert.equal(headshotVictim._rangedAmmoDebuffs.shrapnelUntil,20000,'a shorter reapplication cannot shorten the existing timer');
+assert.equal(statuses.actorDebuffEntries(headshotVictim).find(effect=>effect.key==='shrapnel').durationS,10);
 assert.equal(statuses.movementDirectionMultiplier(headshotVictim),-1,'headshot Concussive outlasts the normal three-second effect');
 now=16001;
 assert.equal(statuses.movementDirectionMultiplier(headshotVictim),1,'headshot Concussive still expires');
+assert.equal(statuses.actorDebuffEntries(headshotVictim).length,1,'only the still-active Shrapnel icon remains');
+statuses.updateEntityAmmoDebuffs(headshotVictim);
+assert.equal(headshotVictim._rangedAmmoDebuffs.disorientDurationMs,undefined,'expired countdown metadata is removed');
+now=20001;
+assert.equal(statuses.actorDebuffEntries(headshotVictim).length,0);
+statuses.updateEntityAmmoDebuffs(headshotVictim);
+assert.equal(headshotVictim._rangedAmmoDebuffs,undefined,'all expired metadata is cleaned with the status store');
+statuses.applySticky(headshotVictim,6000);
+assert.equal(statuses.actorDebuffEntries(headshotVictim)[0].durationS,6,'custom Sticky duration is visible');
+assert.equal(statuses.actorDebuffEntries({ _rangedAmmoDebuffs:{stickyUntil:now+1100} })[0].durationS,2.2,'legacy Sticky uses its default duration');
 
 // Exercise real Burden-stage functions with focused fake scene/physics owners.
 // This catches regressions that only checking the Cloud Forest action labels would miss.

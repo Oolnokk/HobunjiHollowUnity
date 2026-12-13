@@ -503,6 +503,15 @@ assert.equal(debuffStrip.style.display, 'flex');
 assert.match(debuffStrip.innerHTML, /data-buff="combat:exposed"/);
 assert.match(debuffStrip.innerHTML, /buff-icon-stacks">4</);
 assert.equal(context.PlayerVitals.getDebug().targetHud.debuffs[0].label, 'Exposed');
+// Advance the same authoritative clock while retaining the same lock.
+hudNow += 1000;
+refresh();
+assert.equal(debuffStrip.style.display, 'none', 'timed debuff expires without a target switch');
+assert.equal(context.PlayerVitals.getDebug().targetHud.debuffs.length, 0);
+context.ResourceSystem.applyTimedDebuff(enemy, 'exposed', 10, { stacks: 4 });
+hudNow += 40;
+refresh();
+assert.match(debuffStrip.innerHTML, /combat:exposed/, 'status can be reapplied after expiry');
 assert.equal(shown('vitalsBar'), false, 'enemy HUD does not reveal the fully recovered player HUD');
 for (const resource of ['Health', 'Stamina', 'Footing']) {
   assert.equal(shown('tvb' + resource + 'Row'), true, 'all target pools show even when full');

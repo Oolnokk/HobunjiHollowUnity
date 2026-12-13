@@ -192,13 +192,19 @@
     if (!state) return [];
     const now = performance.now(); // Shared monotonic clock for status countdowns and movement effects.
     const entries = []; // Shared player and selected-enemy HUD entries.
+    const durationS = (key, fallback) => Math.max(.001, (Number(state[key + 'DurationMs']) || fallback) / 1000); // Legacy states retain the authored default.
+    if (state.shrapnelUntil > now) entries.push({
+      key:'shrapnel',label:'Shrapnel',icon:SPECIAL_AMMO_TYPES.shrapnel.icon,kind:'bane',
+      sourceLabel:'Shrapnel Ammo',description:SPECIAL_AMMO_TYPES.shrapnel.desc,timeBasis:'real',
+      durationS:durationS('shrapnel', SHRAPNEL_DURATION_MS),remainingS:(state.shrapnelUntil-now)/1000,
+    });
     if (state.stickyUntil > now) entries.push({
       key:'sticky',label:'Sticky · 20% movement speed',icon:'🍈',kind:'bane',
-      sourceLabel:'Soursap Fruit',description:'Movement speed is reduced to 20% while sticky.',timeBasis:'real',durationS:2.2,remainingS:(state.stickyUntil-now)/1000,
+      sourceLabel:'Soursap Fruit',description:'Movement speed is reduced to 20% while sticky.',timeBasis:'real',durationS:durationS('sticky', 2200),remainingS:(state.stickyUntil-now)/1000,
     });
     if (state.disorientUntil > now) entries.push({
       key:'disorient',label:'Disoriented · reversed movement',icon:'💫',kind:'bane',
-      sourceLabel:'Concussive impact',description:'Movement controls are reversed while disoriented.',timeBasis:'real',durationS:DISORIENT_DURATION_MS/1000,
+      sourceLabel:'Concussive impact',description:'Movement controls are reversed while disoriented.',timeBasis:'real',durationS:durationS('disorient', DISORIENT_DURATION_MS),
       remainingS:(state.disorientUntil-now)/1000,
     });
     return entries;
@@ -1826,11 +1832,11 @@
     const now = performance.now();
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
     if (ammoId === 'shrapnel') {
-      entity._rangedAmmoDebuffs.shrapnelUntil = Math.max(entity._rangedAmmoDebuffs.shrapnelUntil || 0, now + SHRAPNEL_DURATION_MS * multiplier);
+      extendAmmoDebuff(entity._rangedAmmoDebuffs, 'shrapnel', now, SHRAPNEL_DURATION_MS * multiplier);
       entity._rangedAmmoDebuffs.shrapnelX = entity.x;
       entity._rangedAmmoDebuffs.shrapnelY = entity.y;
     } else if (ammoId === 'concussive') {
-      entity._rangedAmmoDebuffs.disorientUntil = Math.max(entity._rangedAmmoDebuffs.disorientUntil || 0, now + DISORIENT_DURATION_MS * multiplier);
+      extendAmmoDebuff(entity._rangedAmmoDebuffs, 'disorient', now, DISORIENT_DURATION_MS * multiplier);
     }
     if (Object.keys(entity._rangedAmmoDebuffs).length) activeAmmoDebuffActors.add(entity); // Activation is event-driven.
   }
@@ -1839,8 +1845,16 @@
     if (!entity) return;
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
     const duration = Math.max(0, Math.min(15000, Number(durationMs) || 0)); // Used to bound impact Sticky duration.
-    entity._rangedAmmoDebuffs.stickyUntil = Math.max(entity._rangedAmmoDebuffs.stickyUntil || 0, performance.now() + duration);
+    extendAmmoDebuff(entity._rangedAmmoDebuffs, 'sticky', performance.now(), duration);
     if (duration > 0) activeAmmoDebuffActors.add(entity); // Sticky cleanup runs only while the actor is affected.
+  }
+  function extendAmmoDebuff(state, key, now, durationMs) {
+    const untilKey = key + 'Until'; // Existing authoritative expiry field used by movement and cleanup.
+    const expiry = now + durationMs; // Only a longer application replaces the effective window.
+    if (expiry > (state[untilKey] || 0)) {
+      state[untilKey] = expiry;
+      state[key + 'DurationMs'] = durationMs; // HUD denominator for this actual application, including headshots.
+    }
   }
   function movementSpeedMultiplier(entity) {
     return entity?._rangedAmmoDebuffs?.stickyUntil > performance.now() ? .2 : 1;
@@ -1865,11 +1879,12 @@
       state.shrapnelY = entity.y;
     } else {
       delete state.shrapnelUntil;
+      delete state.shrapnelDurationMs;
       delete state.shrapnelX;
       delete state.shrapnelY;
     }
-    if (!(state.disorientUntil > now)) delete state.disorientUntil;
-    if (!(state.stickyUntil > now)) delete state.stickyUntil;
+    if (!(state.disorientUntil > now)) { delete state.disorientUntil; delete state.disorientDurationMs; }
+    if (!(state.stickyUntil > now)) { delete state.stickyUntil; delete state.stickyDurationMs; }
     if (!Object.keys(state).length) delete entity._rangedAmmoDebuffs;
   }
 

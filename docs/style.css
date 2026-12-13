@@ -518,6 +518,7 @@
     }
     #tvbTargetDebuffs .buff-icon-glyph { font-size: 12px; }
     #tvbTargetDebuffs .buff-icon-track { height: 3px; }
+    #tvbTargetDebuffs .buff-icon-fill { transition: none; } /* Switching between equal-status enemies must not animate from the previous timer. */
     #tvbTargetDebuffs .buff-icon-stacks { top: 0; right: 0; margin: -4px -4px 0 0; min-width: 10px; padding: 0 2px; font-size: 8px; }
     /* Each lower resource track is 90% as long as the one above it. */
     #targetVitalsBar .vb-row { margin-inline: auto; }

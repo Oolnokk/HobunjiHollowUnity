@@ -127,7 +127,8 @@
       durationS: effect.durationS, remainingS: effect.remainingS, stacks: effect.stacks,
     })), true);
     appendEntries(entries, 'rangedImpact', window.RangedWeapons?.actorDebuffEntries?.(actor), true);
-    appendEntries(entries, 'fey-illusions', window.FeyIllusions?.actorSymptoms?.(actor), true);
+    appendEntries(entries, 'fey-illusions', (window.FeyIllusions?.actorSymptoms?.(actor) || []).map(effect =>
+      effect.timeBasis === 'conditional' ? { ...effect, persistent: true } : effect), true);
     return entries;
   }
 
