@@ -818,11 +818,17 @@
     const anchor=referenceYaw+wrap(neckBearing-referenceYaw-side*Math.PI/2)+side*Math.PI/2;
     const center=anchor-side*Math.PI/2;
     const neckLo=center-Math.PI/2+lead,neckHi=center+Math.PI/2-lead;
-    let lo=neckLo,hi=neckHi;
+    let lo=neckLo,hi=neckHi,ambiguous=0;
     for(const point of points){
       const radius=Math.hypot(point.x,point.z);
-      if(radius<1e-6){result.feasible=false;continue;}
-      const bearing=anchor+wrap(Math.atan2(point.x,point.z)-anchor);
+      if(radius<1e-6){result.feasible=false;ambiguous=1;continue;}
+      const relative=wrap(Math.atan2(point.x,point.z)-anchor);
+      // Near an antipodal bearing the pivot lies on/inside the head proxy.
+      // Fade toward the fixed neck-normal fallback across this impossible
+      // sector so crossing +/-pi cannot select the opposite branch.
+      const fade=Math.max(lead,Math.PI/180);
+      ambiguous=Math.max(ambiguous,Math.max(0,Math.min(1,(Math.abs(relative)-(Math.PI-fade))/fade)),Math.max(0,1-radius/(distance*.025)));
+      const bearing=anchor+relative;
       const middle=bearing-side*Math.PI/2;
       lo=Math.max(lo,middle-Math.PI/2+lead);
       hi=Math.min(hi,middle+Math.PI/2-lead);
@@ -834,8 +840,12 @@
       result.feasible=false;
       lo=hi=Math.max(neckLo,Math.min(neckHi,(lo+hi)/2));
     }
-    const desired=referenceYaw+wrap(desiredYaw-referenceYaw);
-    const bounded=Math.max(lo,Math.min(hi,desired));
+    const desired=desiredYaw;
+    let bounded=Math.max(lo,Math.min(hi,desired));
+    if(ambiguous>0){
+      result.feasible=false;
+      bounded+=(center-bounded)*ambiguous;
+    }
     result.correction=bounded-desired;
     result.lo=lo;result.hi=hi;result.side=side;
     return result;
@@ -863,7 +873,8 @@
       const point=s.headCorners[i];
       point.set((flip?pxW-x:x)/pxW*width-width/2-pivot.x,
         height/2-y/pxH*height-pivot.y,-(pivot.z||0));
-      joint.localToWorld(point);
+      if(joint.matrixWorld&&point.applyMatrix4)point.applyMatrix4(joint.matrixWorld);
+      else joint.localToWorld(point);
       point.sub(pivotWorld).applyQuaternion(worldToBody);
       s.headPoints.push(point);
     }
@@ -1013,6 +1024,7 @@
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
     shoulderRestStats.offsetYawDeg=0;shoulderRestStats.offsetYawLimited=false;shoulderRestStats.offsetYawFeasible=true;
+    if(!neck.getWorldPosition&&Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
     }
@@ -1024,7 +1036,9 @@
     if(neck.getWorldPosition&&Math.hypot(s.shaft.x,s.shaft.z)>1e-7){
       shoulderHeadEnvelope(avatar,neck,s.pivotWorld,s.worldToBody,s);
       const referenceYaw=Math.atan2(s.pitchShaft.x,s.pitchShaft.z);
-      const desiredYaw=Math.atan2(s.shaft.x,s.shaft.z);
+      const expectedYaw=referenceYaw+yaw-neutralYawFit;
+      const rawYaw=Math.atan2(s.shaft.x,s.shaft.z);
+      const desiredYaw=rawYaw+2*Math.PI*Math.round((expectedYaw-rawYaw)/(2*Math.PI)); // Keep the known yaw branch through pitch and angle wrap.
       const limit=shoulderOffsetYawLimit(referenceYaw,desiredYaw,s.neckOffset,s.headPoints,lead,s.yawLimit);
       offsetYaw=limit.correction;
       shoulderRestStats.neckPivotDistance=limit.distance;
