@@ -824,6 +824,22 @@
     return held?.group?.parent&&held.group.parent===carryDeps()?.playerMesh
       ?{holder:held.group,mode:'authored-world',handTargets:held.data?.carryable?.handTargets||{},itemKey:held.kind,groundPoseIdle:!aimingThrow&&held.kind!=='familyBaby'}:null; // Static burdens can lift with both grips; the living infant and committed throw own their own pose.
   }
+  function createBurdenEmitters(vase) {
+    const authored=window.AuthoredFurniture; // Existing renderer and per-emitter particle budget.
+    let colors=null; // Flame charges alone borrow the canonical found-flask palette.
+    if(vase.kind==='flameShattercask'){
+      const alchemy=window.AlchemySystem; // Read standard recipe colors, never the player's current brewed stack.
+      if(!alchemy?.standardRecipeFor||!alchemy?.throwingFlaskColors)return null; // Retry lazy creation if alchemy has not loaded yet.
+      const palette=alchemy.throwingFlaskColors(alchemy.standardRecipeFor('fireFlask'));
+      colors=[palette.primaryColor,palette.afflictColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+      vase.flameBubbleColors=colors; // Mobile diagnostics report the exact two opening colors.
+    }
+    let bubbleIndex=0; // Each enabled bubble opening gets its own solid flask color.
+    return (vase.data?.particleEmitters||[]).filter(e=>e.enabled!==false).map(e=>{
+      const color=colors&&e.type==='bubbles'?colors[bubbleIndex++]:null; // Preserve other emitter types and any extra authored openings.
+      return authored.createEmitterVisual(vase.group,color?{...e,colorA:color,colorB:color}:e,24);
+    });
+  }
   function updateEmitters(dt,mapId,targetScene){
     const rec=records.get(mapId);
     if(rec?.scene!==targetScene||!targetScene)return;
@@ -849,8 +865,7 @@
     for(const vase of rec.vases.values()){
       if(vase.exploded||!vase._emitterVisible)continue;
       if(!vase.emitters&&window.AuthoredFurniture?.createEmitterVisual)
-        vase.emitters=(vase.data?.particleEmitters||[]).filter(e=>e.enabled!==false)
-          .map(e=>window.AuthoredFurniture.createEmitterVisual(vase.group,e,24));
+        vase.emitters=createBurdenEmitters(vase);
       for(const fx of vase.emitters||[])fx.update(dt,true);
     }
   }
@@ -917,12 +932,6 @@
     const vase=new Burden({...p,group,data,meshColliders:collectMeshColliders(group),
       meshBounds:THREE.Box3?new THREE.Box3():null,
       emitters:null,exploded:false,carried:false});
-    if(vase.kind==='flameShattercask'){
-      const flame=new THREE.Mesh(new THREE.ConeGeometry(.11,.27,6),
-        new THREE.MeshBasicMaterial({color:0xff8a2a,transparent:true,opacity:.75,depthWrite:false}));
-      flame.name='flame_shattercask_indicator';
-      flame.position.y=.88;group.add(flame); // Visually distinguishes the volatile fire variant without modifying shared pottery textures.
-    }
     if(vase.meshBounds)refreshMeshBounds(vase);
     rec.vases.set(p.id,vase);
     return vase;
@@ -2996,8 +3005,8 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Spherical blast targeting preserves wall height and projects lingering flames downward; ordinary burdens retain ground aim and Witch-bombs retain their fuse.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
-      vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Flame Shattercask openings use the two standard looted Fire Flask colors instead of a floating flame indicator.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+      vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null,flameBubbleColors:v.flameBubbleColors||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),
       savedLooseFruit:[...(looseFruitHistory.get(area())?.keys()||[])],
