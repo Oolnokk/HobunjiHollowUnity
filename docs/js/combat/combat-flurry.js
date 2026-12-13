@@ -8,7 +8,7 @@
     return;
   }
 
-  let FIRST_STRIKE_DELAY_S = 0.38;
+  let FIRST_STRIKE_DELAY_S = 0.38; // NPC-only preparation telegraph; player holds already pass the input threshold.
   let COST_BASE = 5, COST_PER_STRIKE = 1.5;
   let DAMAGE_MUL_BASE = 0.43, DAMAGE_MUL_PER_STRIKE = 0.17;
   let KNOCKBACK_MUL_BASE = 0.255, KNOCKBACK_MUL_PER_STRIKE = 0.054;
@@ -245,8 +245,7 @@
       count = 0;
       nextLungeMultiplier = 1;
       startedAt = now();
-      const openingShapeSpeed = window.WeaponShapeStats?.current?.()?.speed || 1; // No unpaid Furious/Hyped bonus on the initial wait.
-      nextStrikeAt = startedAt + FIRST_STRIKE_DELAY_S / (window.Combat.playerAttackSpeed?.(openingShapeSpeed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (openingShapeSpeed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1)));
+      nextStrikeAt = startedAt; // No additional player startup delay; the first hold update can commit through the normal strike guards.
       debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 };
       setGlow(0);
       window.Combat.setMovementSpeedMul(speedMul);

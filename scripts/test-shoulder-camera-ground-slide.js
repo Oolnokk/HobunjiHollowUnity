@@ -17,6 +17,7 @@ const context = vm.createContext({
   performance: { now: () => 1000 },
   THREE: { MathUtils: { degToRad: degrees => degrees * Math.PI / 180 } },
   clampCameraPitchOffsetDeg: (value, baseAngleDeg = 9) => Math.max(-90 - baseAngleDeg, Math.min(90 - baseAngleDeg, Number(value) || 0)), // Mirrors the production absolute-vertical clamp for the extracted camera update.
+  applyElevatedAutoTargetLook: () => false, // Isolated collision fixtures model manual camera ownership; lock-on is exercised separately.
   window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) } },
   _cameraOcclusionOriginVec: { set() { return this; } },
   _cameraOcclusionDirVec: { set() { return this; } },
