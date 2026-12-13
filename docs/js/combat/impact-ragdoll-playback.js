@@ -286,10 +286,53 @@
     return true;
   }
 
+  // Hook holds a compact recorded impact pose independently of Footing/prone.
+  // Reuse the authored tucked leg rather than inventing another animation bank.
+  const HOOK_POSE_TIME_S = .6013; // Right-impact recording: deepest authored folded knee.
+  function clearCreatureHookPose(entity) {
+    const state=entity?._hookRagdollPose;
+    if(!state)return false;
+    entity._hookRagdollPose=null;
+    releaseCreaturePose(state);
+    return true;
+  }
+
+  function holdCreatureHookPose(entity) {
+    if(!entity||entity._deathRecordedThrow||!(entity.health>0))return false;
+    const old=entity._hookRagdollPose;
+    if(old&&isCurrentCreaturePoseRig(entity,old)&&(!old.poseSession||old.poseSession.owns()))return true;
+    clearCreatureHookPose(entity);
+    const clip=window.ImpactBlendLibrary?.getClip('impact','right');
+    if(!clip?.frames?.length)return false;
+    stopCreature(entity);
+    const pivot=ensureCreatureImpactPivot(entity);
+    if(!pivot)return false;
+    const poseSession=createCreaturePoseSession(pivot,'impact-creature-hook');
+    if(poseSession===false)return false;
+    const state={pivot,poseSession,baseBodyY:Number(clip.frames[0]?.ragdoll?.body?.localPosition?.y)||0,
+      heightScale:Math.max(.05,Number(entity.halfHeight)*2||CREATURE_REFERENCE_HEIGHT)/CREATURE_REFERENCE_HEIGHT};
+    entity._hookRagdollPose=state;
+    const [a,b,t]=findBracket(clip.frames,HOOK_POSE_TIME_S);
+    if(!applyCreatureFrame(state,a,b,t)){clearCreatureHookPose(entity);return false;}
+    const legs=entity.avatarRef?.legs;
+    if(legs?.applyRecordedLegPose&&a.ragdoll.ik?.right&&b.ragdoll.ik?.right){
+      const folded=sampleLeg(a.ragdoll.ik.right,b.ragdoll.ik.right,t);
+      // Reflect the same authored knee fold for the opposite limb around
+      // its local sagittal plane. Both legs tuck around the weapon head.
+      const reflect=q=>new THREE.Quaternion(q.x,-q.y,-q.z,q.w);
+      const opposite={...folded,thighQuaternion:reflect(folded.thighQuaternion),calfLocalQuaternion:reflect(folded.calfLocalQuaternion)};
+      legs.applyRecordedLegPose('right',folded);
+      legs.applyRecordedLegPose('left',opposite);
+      legs.pants?.update?.();
+    }
+    return true;
+  }
+
   // Death owns an independent, persistent sample of the same recorded prone
   // throw used by zero-Footing hits. Unlike a living impact it isn't updated by
   // updateCreatureMesh(), and it must never return to the standing pose.
   function startCreatureDeath(entity, direction = 'front') {
+    clearCreatureHookPose(entity);
     stopCreature(entity);
     const mappedDirection = CREATURE_DIRECTION_QUARTER_TURN[direction] || 'front';
     const clip = window.ImpactBlendLibrary?.getClip('breakThrow', mappedDirection);
@@ -408,6 +451,7 @@
   }
 
   function triggerCreature(entity, bank, direction, opts = {}) {
+    if (entity?._hookRagdollPose) return 0; // The carried pose, not a new stagger, owns the pivot.
     if (entity?._deathRecordedThrow) return 0; // A live impact never displaces an already owned corpse pose.
     if (bank === 'breakThrow' && entity?.prone)
       entity._pronePortraitDirection = direction; // Retained when its visible animal/NPC rig streams out and back in.
@@ -553,6 +597,7 @@
   }); // Presentation only: never advances AI, physics, Footing, or a non-prone hit reaction.
 
   function updateCreature(entity, dt) {
+    if(entity?._hookRagdollPose)return holdCreatureHookPose(entity);
     let state = entity?._impactRagdollPlayback;
     const prone = !!entity?.prone;
     if (state && state.bank === 'impact' && prone) {
@@ -800,6 +845,7 @@
     currentDirection,
     triggerCreature,
     startCreatureDeath, sampleCreatureDeath, stopCreatureDeath,
+    holdCreatureHookPose, clearCreatureHookPose,
     updateCreature,
     stopCreature,
     getDebug,
