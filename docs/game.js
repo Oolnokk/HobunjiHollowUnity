@@ -30526,7 +30526,7 @@
         });
         // Dynamic providers (including the asynchronously loaded consumable
         // bridge) can change the resolved arch without changing tile/item state.
-        const actionButtonKey = btns.map(button => `${button.action}:${button.allowed !== false ? 1 : 0}:${button.label}:${button.icon}:${button.swigFraction || ''}:${button.holdLabel || ''}`).join(',');
+        const actionButtonKey = btns.map(button => `${button.action}:${button.allowed !== false ? 1 : 0}:${button.label}:${button.icon}:${button.swigFraction || ''}:${button.holdLabel || ''}:${button.holdTargetId || ''}`).join(',');
         // window.Fishing?.state?.phase (not just .active) must be in this key:
         // computeActionButtons() returns different button sets across the
         // cast/waiting/bite/active/caught sequence (empty until 'bite', the
@@ -30603,6 +30603,8 @@
           const touchSlot = archLayout.slots.indexOf(b); // Used to project the logical interaction onto the current touch button.
           const worldInput = worldInputForButton(b, touchSlot) || '';
           if (el.dataset.worldInput !== worldInput) el.dataset.worldInput = worldInput;
+          const holdTargetId = b.holdTargetId || ''; // Pin target-specific touch gestures to the displayed target.
+          if (el.dataset.holdTargetId !== holdTargetId) el.dataset.holdTargetId = holdTargetId;
           const keyLabel = b.controlState==='rope' ? window.ActionPromptUI.actionPromptGlyph(b.inputAction,null,'desktop') : DESK_KEYS[originalIdx]; // Rope has a sparse, remappable physical slot rather than a list index.
           const keyBadge = isDesktop && !worldInput && keyLabel
             ? `<span class="abt-key">[${keyLabel}]</span>` : '';
@@ -30765,10 +30767,10 @@
               }
               const claimInput = el.dataset.worldInput || physicalInputAction;
               // Hive holds use the same validated target and ownership as a bound Interact press, never the legacy drag/fire gesture.
-              if (act === 'hive_harvest') {
+              if (act === 'hive_harvest' || (act === 'corpse_hold_loot' && el.dataset.holdTargetId?.startsWith('companion-revive:'))) {
                 _seatedPressExecutor = () => true; // Consume blocked/stale presses and prevent generic touch drag/release from firing.
                 const target = window.GameplayInputRouter.isWorldInput(claimInput) ? prepareWorldInput(claimInput) : null;
-                if (target?.action === act && target.holdTargetId && !el.classList.contains('blocked')) {
+                if (target?.action === act && target.holdTargetId && (act === 'hive_harvest' || target.holdTargetId === el.dataset.holdTargetId) && !el.classList.contains('blocked')) {
                   const source = 'touch-arch:' + ev.pointerId;
                   if (beginRoutedWorldHold(target, claimInput, source)) _seatedPressExecutor = (_action, phase) => finishOverflowWorldHold(claimInput, source, phase);
                 }
@@ -35836,6 +35838,14 @@
               || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
           const reticle = getReticleTile();
           return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || null;
+        },
+        getAimedHoldRevive: () => {
+          // A captured revive can survive combat-state changes, not actual action locks or invalid aim.
+          if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || ridingRopeControl() || sceneTransDir !== 0 || areaLoadingGeneration()
+              || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
+              || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
+          const reticle = getReticleTile();
+          return window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row) || null;
         },
         getAimedHoldCorpse: () => {
           if (window.PlayerDowned?.isDowned?.()) return null; // A downed player cannot loot, harvest or revive.
