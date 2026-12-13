@@ -21074,6 +21074,73 @@
         window.AudioSystem?.playFootstepSfx(currentArea, tile, 1);
       }
 
+      // Shared logical heading authority: movement ownership must not freeze the leg frame.
+      function updatePlayerLocomotionFacing(dt, ix, iy, inputStrength) {
+        // The normal facing resolver is independent of the physical movement owner.
+        if (characterViewMode.enabled) {
+          facingAngle = characterViewMode.lockedFacingAngle;
+          player.angle = characterViewMode.lockedPlayerAngle;
+        } else if (Number.isFinite(mobileArchDragAngle)) {
+          facingAngle = mobileArchDragAngle;
+          player.angle = mobileArchDragAngle;
+          targetAimAngle = mobileArchDragAngle;
+          lastMoveAngle = mobileArchDragAngle;
+        } else if (activeCameraMode === SHOULDER_SURF_MODE) {
+          // Camera look alone owns neutral armed facing. Unarmed free-look
+          // retains its neck allowance regardless of whether the player walks.
+          // Nothing in this branch writes camera rotation.
+          const cameraFacing = cameraFacingAngleRad(); // Stable look yaw, independent of strafe displacement and camera-follow lag.
+          const perspectiveAuthority = shoulderBodyPerspectiveAuthority(cameraFacing);
+          const meleeFacingOverride = meleeAttackBodyFacingOverride();
+          if (Number.isFinite(meleeFacingOverride) && perspectiveAuthority === 'attack') {
+            facingAngle = meleeFacingOverride;
+          } else if (perspectiveAuthority === 'attack') {
+            facingAngle = shoulderPerspectiveFacingAngle(); // Deliberate strikes retain their existing reticle convergence.
+          } else if (perspectiveAuthority === 'camera-weapon') {
+            facingAngle = cameraFacing;
+            targetAimAngle = cameraFacing;
+          } else if (perspectiveAuthority === 'idle-neck-catchup') {
+            const rootFromPointDiff = angleDiff(facingAngle, cameraFacing);
+            const targetFacing = cameraFacing + window.FormatUtils.clamp(rootFromPointDiff, -SHOULDER_SURF_BODY_FREE_LOOK_RAD, SHOULDER_SURF_BODY_FREE_LOOK_RAD);
+            const catchupDiff = angleDiff(targetFacing, facingAngle);
+            facingAngle += catchupDiff * Math.min(1, SHOULDER_SURF_BODY_CATCHUP_RATE * dt);
+          }
+          player.angle = facingAngle;
+          if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
+        } else {
+          if (controllerLookActive) {
+            const diff = angleDiff(controllerLookAngle, facingAngle);
+            facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
+            player.angle = facingAngle;
+            if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
+          } else if (isDesktop && mouseLookActive) {
+            if (performance.now() - lastMouseMoveTime > MOUSE_IDLE_MS) {
+              mouseLookActive = false;
+            } else {
+              const diff = angleDiff(mouseLookAngle, facingAngle);
+              facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
+              player.angle = facingAngle;
+              if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
+            }
+          }
+
+          if (!controllerLookActive && (!mouseLookActive || !isDesktop)) {
+            if (inputStrength > 0.001) {
+              lastMoveAngle = Math.atan2(iy, ix);
+              cardinalHoldTimer = CARDINAL_HOLD;
+              const diff = angleDiff(lastMoveAngle, facingAngle);
+              facingAngle += diff * Math.min(1, FACING_LERP * dt);
+            } else if (cardinalHoldTimer > 0) {
+              cardinalHoldTimer -= dt;
+              const card = window.PerpRotation.nearestCardinalAngle(lastMoveAngle);
+              const diff = angleDiff(card, facingAngle);
+              facingAngle += diff * Math.min(1, FACING_LERP * 2 * dt);
+            }
+            player.angle = facingAngle;
+          }
+        }
+      }
+
       function updateMovement(dt) {
         player._cookieFinalSweep = false; // A skipped Combat.update cannot leak the previous frame's completion receipt.
         if (player.tzatzulCapturedBy) {
@@ -21171,7 +21238,24 @@
 
         const _fsPrevX = player.x, _fsPrevY = player.y;
 
-        if (window.PlayerJump?.tick?.(dt)) return; // Free-jump movement owns its physical elevation without impersonating a wall climb.
+        const jumpFacingState = player._freeJump; // Snapshot the movement owner before tick can land, transfer or reset it.
+        if (window.PlayerJump?.tick?.(dt)) {
+          // Native air and raised-support travel bypass the ordinary walk branch indefinitely.
+          // Keep its logical aim live without rerunning translation or stealing a rope/climb pose.
+          if (jumpFacingState && !jumpFacingState.external &&
+              (jumpFacingState.phase === 'air' || jumpFacingState.phase === 'supported') &&
+              !player.prone && player.health > 0 && !player.climbing && !player.onBranch &&
+              !player.onCliffBalcony && !player.onClimbSurface &&
+              !window.DevRandomRuinSimplePuzzles?.isRidingRope?.() &&
+              (!player._freeJump || player._freeJump === jumpFacingState)) {
+            // The jump solver already published its resolved input, including Disorient and Demented steering.
+            // Reuse it instead of resampling the camera, keyboard or resource compositor.
+            const ix = player.inputX || 0, iy = player.inputY || 0, inputStrength = player.inputStrength || 0;
+            if (activeCameraMode !== SHOULDER_SURF_MODE && !Number.isFinite(mobileArchDragAngle) && inputStrength >= (Number(window.SCRATCHBONES_CONFIG?.game?.input?.targeting?.inputAimDeadzone) || 0.08) && !controllerLookActive && !(isDesktop && mouseLookActive)) targetAimAngle = Math.atan2(iy, ix);
+            updatePlayerLocomotionFacing(dt, ix, iy, inputStrength);
+          }
+          return; // Jump remains the exclusive owner of physical elevation and travel.
+        }
         if (player.climbing) {
           window.ClimbSystem.updateClimb(dt);
           return;
@@ -21562,69 +21646,7 @@
 
         // ── Facing ────────────────────────────────────────────
         btnWeaponSwitch?.classList.toggle('active', heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged'));
-        // Melee aim assist is intentionally invisible and exists only immediately before windup.
-        if (characterViewMode.enabled) {
-          facingAngle = characterViewMode.lockedFacingAngle;
-          player.angle = characterViewMode.lockedPlayerAngle;
-        } else if (Number.isFinite(mobileArchDragAngle)) {
-          facingAngle = mobileArchDragAngle;
-          player.angle = mobileArchDragAngle;
-          targetAimAngle = mobileArchDragAngle;
-          lastMoveAngle = mobileArchDragAngle;
-        } else if (activeCameraMode === SHOULDER_SURF_MODE) {
-          // Camera look alone owns neutral armed facing. Unarmed free-look
-          // retains its neck allowance regardless of whether the player walks.
-          // Nothing in this branch writes camera rotation.
-          const cameraFacing = cameraFacingAngleRad(); // Stable look yaw, independent of strafe displacement and camera-follow lag.
-          const perspectiveAuthority = shoulderBodyPerspectiveAuthority(cameraFacing);
-          const meleeFacingOverride = meleeAttackBodyFacingOverride();
-          if (Number.isFinite(meleeFacingOverride) && perspectiveAuthority === 'attack') {
-            facingAngle = meleeFacingOverride;
-          } else if (perspectiveAuthority === 'attack') {
-            facingAngle = shoulderPerspectiveFacingAngle(); // Deliberate strikes retain their existing reticle convergence.
-          } else if (perspectiveAuthority === 'camera-weapon') {
-            facingAngle = cameraFacing;
-            targetAimAngle = cameraFacing;
-          } else if (perspectiveAuthority === 'idle-neck-catchup') {
-            const rootFromPointDiff = angleDiff(facingAngle, cameraFacing);
-            const targetFacing = cameraFacing + window.FormatUtils.clamp(rootFromPointDiff, -SHOULDER_SURF_BODY_FREE_LOOK_RAD, SHOULDER_SURF_BODY_FREE_LOOK_RAD);
-            const catchupDiff = angleDiff(targetFacing, facingAngle);
-            facingAngle += catchupDiff * Math.min(1, SHOULDER_SURF_BODY_CATCHUP_RATE * dt);
-          }
-          player.angle = facingAngle;
-          if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
-        } else {
-          if (controllerLookActive) {
-            const diff = angleDiff(controllerLookAngle, facingAngle);
-            facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
-            player.angle = facingAngle;
-            if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
-          } else if (isDesktop && mouseLookActive) {
-            if (performance.now() - lastMouseMoveTime > MOUSE_IDLE_MS) {
-              mouseLookActive = false;
-            } else {
-              const diff = angleDiff(mouseLookAngle, facingAngle);
-              facingAngle += diff * Math.min(1, FACING_LERP * 2.5 * dt);
-              player.angle = facingAngle;
-              if (inputStrength > 0.001) lastMoveAngle = Math.atan2(iy, ix);
-            }
-          }
-
-          if (!controllerLookActive && (!mouseLookActive || !isDesktop)) {
-            if (inputStrength > 0.001) {
-              lastMoveAngle = Math.atan2(iy, ix);
-              cardinalHoldTimer = CARDINAL_HOLD;
-              const diff = angleDiff(lastMoveAngle, facingAngle);
-              facingAngle += diff * Math.min(1, FACING_LERP * dt);
-            } else if (cardinalHoldTimer > 0) {
-              cardinalHoldTimer -= dt;
-              const card = window.PerpRotation.nearestCardinalAngle(lastMoveAngle);
-              const diff = angleDiff(card, facingAngle);
-              facingAngle += diff * Math.min(1, FACING_LERP * 2 * dt);
-            }
-            player.angle = facingAngle;
-          }
-        }
+        updatePlayerLocomotionFacing(dt, ix, iy, inputStrength);
 
         // ── Boundary clamp ────────────────────────────────────
         player.x = window.FormatUtils.clamp(player.x, window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS);

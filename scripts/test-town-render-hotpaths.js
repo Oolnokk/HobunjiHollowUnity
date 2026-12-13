@@ -762,8 +762,10 @@ const footLayerSet = new Set([0]);
 const garmentLayerSet = new Set([0]); // Tracks the same registration layers for a pants garment.
 const mockFoot = { isMesh: true, userData: {}, layers: { enable(layer) { footLayerSet.add(layer); } } };
 const registeredFootScenes = new Map(); // Observes the production registrar's scene handoff as well as its layer effects.
-const markFoot = new Function('waterOccludedMeshes', 'waterOccludedRegistry', 'FOOT_WATER_MASK_LAYER', 'HELD_OVERLAY_LAYER', 'hasLayer', 'waterOccludedMeshCount', 'pantsXrayRegistrations',
+const registeredPngDepth = new Set(); // Browser depth registry mock for the isolated registrar test.
+const markFoot = new Function('window', 'waterOccludedMeshes', 'waterOccludedRegistry', 'FOOT_WATER_MASK_LAYER', 'HELD_OVERLAY_LAYER', 'hasLayer', 'waterOccludedMeshCount', 'pantsXrayRegistrations',
   heldRender.slice(footRegistrarStart, footRegistrarEnd) + '\nreturn markWaterOccludedMesh;')(
+    { PngPlaneOutlineOccluder: { registerDepthMesh(mesh) { registeredPngDepth.add(mesh); } } },
     new WeakSet(), { add(mesh, scene) { registeredFootScenes.set(mesh, scene); } }, 26, 29,
     (mesh, layer) => (mesh === mockFoot ? footLayerSet : garmentLayerSet).has(layer), 0, 0);
 const footScene = { isScene: true }; // Full scene classifications supply this known root.
@@ -787,6 +789,9 @@ const oldTaggedPants = { isMesh: true, userData: {
 assert.equal(markFoot(oldTaggedPants), true,
   'semantic fallback tags still receive their first real registry entry and counted registration');
 assert.equal(markFoot(oldTaggedPants), false, 'late-adopted pants stay idempotent');
+assert.equal(registeredPngDepth.size, 2, 'only the two garment meshes join the PNG depth registry');
+assert(registeredPngDepth.has(mockPants) && registeredPngDepth.has(oldTaggedPants) && !registeredPngDepth.has(mockFoot),
+  'late-adopted pants receive depth coverage without changing procedural foot registration');
 
 
 const participantStart = heldRender.indexOf('  function isReplayParticipant(');

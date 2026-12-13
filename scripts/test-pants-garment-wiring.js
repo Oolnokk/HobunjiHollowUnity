@@ -549,3 +549,25 @@ for (const species of ['mao-ao','tletingan','engh-sho','omgurku','unknown']) ass
   assert.equal(interruptedCalls,2);assert.equal(owner.footOcclusion.lastMode,'unsafe-stencil');
   console.log('Owner-local pants/foot stencil: PASS');
 }
+
+// A late-loaded garment must join the actual PNG depth replay independently of
+// the species-specific portrait/feet water ordering. Exercise the production
+// surface adoption function rather than just checking for a registration string.
+{
+  const source=fs.readFileSync('docs/js/held-object-render-order.js','utf8');
+  const start=source.indexOf('  function markWaterOccludedMesh('),end=source.indexOf('  function enforceGroundMesh(',start);
+  assert(start>=0&&end>start);
+  const registered=new Set(),waterMeshes=new Set(),priorityMeshes=new Set();
+  const ctx={window:{PngPlaneOutlineOccluder:{registerDepthMesh:mesh=>registered.add(mesh)}},
+    waterOccludedMeshes:waterMeshes,waterOccludedRegistry:{add(){}},waterPortraitRegistry:priorityMeshes,
+    hasLayer:()=>true,FOOT_WATER_MASK_LAYER:8,HELD_OVERLAY_LAYER:9,waterOccludedMeshCount:0,pantsXrayRegistrations:0};
+  const mark=new Function(...Object.keys(ctx),source.slice(start,end)+'\nreturn markWaterOccludedMesh;')(...Object.values(ctx));
+  const normal={isMesh:true,userData:{hobunjiPantsGarment:true}};
+  const priority={isMesh:true,userData:{hobunjiPantsGarment:true,hobunjiPantsPortraitPriority:true}};
+  const foot={isMesh:true,userData:{hobunjiProceduralFoot:true}};
+  mark(normal);mark(priority);mark(foot);mark(normal);
+  assert.equal(registered.size,2,'only actual PNG garments join the shared depth replay');
+  assert(registered.has(normal)&&registered.has(priority)&&!registered.has(foot));
+  assert(waterMeshes.has(normal)&&waterMeshes.has(foot)&&!waterMeshes.has(priority),'ordinary water/feet registration remains unchanged');
+  assert(priorityMeshes.has(priority),'paired pants retain their portrait-priority water path');
+}
