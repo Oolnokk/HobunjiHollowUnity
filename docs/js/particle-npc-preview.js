@@ -35,7 +35,7 @@
   "js/procedural-feet-outline-parity.js?v=20261127screenMaskParity1",
   "js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2",
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
-  "js/sprite-recolor.js?v=20261204h9b4821f",
+  "js/sprite-recolor.js?v=20261213hookSweep1",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261213materialColors2",
   "js/npc-wardrobe.js?v=20261213materialColors2",
