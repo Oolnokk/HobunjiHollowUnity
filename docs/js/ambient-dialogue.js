@@ -1091,7 +1091,9 @@
       || (walker.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(walker.rec.id)?.mapId === area)); // Carried infants may be in a new zone while their hidden walker is still by the basket.
     const player = state.deps.getPlayerPosition?.();
     window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
-    if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return; // Witness reactions use this existing 5 Hz scan; no new NPC loop.
+    window.JailSystem?.scan?.(now, area, player); // Shared custody enforcement runs at the existing 5 Hz cadence.
+    if (window.GuardSystem?.scan?.(now, area, walkers, player)) return;
+    if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return;
     if (player) {
       for (const walker of walkers) {
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
