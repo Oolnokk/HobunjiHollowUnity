@@ -83,7 +83,7 @@
   }
   function takeVaultForLunge(actor) {
     const s=validVault(actor);
-    if(!s||!s.attack||actor._freeJump?.vault!==s)return null;
+    if(!s||!s.attack||actor.prone||actor._freeJump?.vault!==s)return null;
     const y=actor._freeJump.feetY;
     if(!Number.isFinite(y))return null;
     s.transferred=true;noteVaultHeight(actor,y);
@@ -110,7 +110,7 @@
     if(s.downward&&s.hit) {
       const target=s.hit;const ground=deps.getGroundY?.(target.x,target.y);
       const drop=Math.max(0,s.peakY-(Number.isFinite(ground)?ground:s.launchY));
-      if(target.health>0&&target.areaId===s.area&&drop>0)deps.resolveFall?.(target,drop,true);
+      if(target.health>0&&(target.areaId==null||target.areaId===s.area)&&drop>0)deps.resolveFall?.(target,drop,true);
       lastEvent={kind:'vault-hit',target:target.id||target.name||null,drop};
     }
     finishVault(actor,s);
@@ -154,7 +154,7 @@
     lastEvent={kind:'trap-deployed',x,y};return true;
   }
   function tick(dt,area) {
-    if(vault&&(!validVault(vault.actor)||(!vault.transferred&&vault.landingY===null&&vault.actor._freeJump?.vault!==vault)))vault=null;
+    if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
     if(!trap)return;
     if(trap.area!==area||!Number.isFinite(dt)||trap.target&&(trap.target.health<=0||trap.target.areaId!==area)){disposeTrap();return;}
     trap.remaining-=Math.max(0,dt);if(trap.remaining<=0)disposeTrap();
@@ -186,5 +186,5 @@
     return ok;
   }
   window.BattleTactics={init,TACTICS,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
-    hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();
