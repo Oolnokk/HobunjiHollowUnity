@@ -126,6 +126,42 @@ assert.equal(elevated.applyElevatedAutoTargetLook(safePose,0.55,0),false,'cutsce
 delete elevated.window.RangedWeapons.actorHitbox;
 assert.equal(elevated.resolveAutoTargetAimPoint({x:0,y:0,onBranch:{},branchSurfaceY:7},new Vector()).y,7.4,'missing avatar falls back to actual branch support');
 
+// Exercise the actual cached sight probe when a branch hides the center of a perched body.
+{
+  class SightVector extends Vector {
+    sub(v){return this.set(this.x-v.x,this.y-v.y,this.z-v.z);}
+    length(){return Math.hypot(this.x,this.y,this.z);}
+    normalize(){const l=this.length();return this.set(this.x/l,this.y/l,this.z/l);}
+  }
+  const sight=tracker();
+  const perched={x:20,y:0,onBranch:{},branchSurfaceY:3};
+  let casts=0, fullyBlocked=false, now=0, hiddenParent=false, obstacleArea='farm';
+  const obstruction={name:'branch',visible:true,parent:{visible:true}};
+  Object.assign(sight,{currentArea:'farm',autoTargetSightFrame:-1,autoTargetSightArea:null,autoTargetSightBlocker:null,autoTargetSightOffsetY:0,autoTargetSightObstacles:[],autoTargetSightHits:[],
+    autoTargetSightOrigin:new SightVector(),autoTargetSightDirection:new SightVector(),
+    currentAreaOcclusionMeshes:()=>{obstacleArea=sight.currentArea;return [obstruction];},
+    performance:{now:()=>now},
+    autoTargetSightRay:{set(origin,direction){this.direction=direction;},intersectObjects(meshes,recursive,out){casts++;obstruction.parent.visible=!hiddenParent;if(fullyBlocked||this.direction.y<0.80)out.push({object:obstruction});}}
+  });
+  sight.window.RangedWeapons={actorHitbox:actor=>actor===sight.player?{center:{x:0,y:0.55,z:0}}:{center:{x:2,y:3,z:0},height:1}};
+  const begin=game.indexOf('      const AUTO_TARGET_SIGHT_REUSE_MS');
+  // The tracker already supplies the cache. Load the real sight functions against it.
+  vm.runInContext(game.slice(begin,game.indexOf('      // Ranged reticle friction',begin)).replace(/      const autoTargetSightCache = new WeakMap\(\);[^\n]*\n/,''),sight);
+  assert.equal(sight.autoTargetVisible(perched),true,'exposed upper body makes a partially obscured perched target visible');
+  assert.equal(casts,2,'one failed center and one exposed sample, not a per-frame fan of rays');
+  assert.equal(sight.autoTargetSightCache.get(perched).offsetY,0.35);
+  assert.equal(sight.autoTargetVisible(perched),true);
+  assert.equal(casts,2,'cached sight result prevents repeat raycasts');
+  now=110;fullyBlocked=true;
+  assert.equal(sight.autoTargetVisible(perched),false,'solid obstruction still blocks the creature');
+  assert.equal(sight.autoTargetSightCache.get(perched).blocker,'branch');
+  now=220;hiddenParent=true;
+  assert.equal(sight.autoTargetVisible(perched),true,'hidden parent geometry does not occlude');
+  sight.currentArea='cave';
+  assert.equal(sight.autoTargetVisible(perched),true);
+  assert.equal(obstacleArea,'cave','same-frame area change refreshes obstacle list');
+}
+
 const rayFixture=tracker(); // Actual attacks must keep using the existing fixed-center camera ray.
 rayFixture.updateMobileAutoTargetCamera(1/60);
 rayFixture.activeCameraMode='orbit';rayFixture.SHOULDER_SURF_MODE='shoulder';rayFixture.heldMode='tool';rayFixture.activeTool='weapon';rayFixture.equipmentSlots={weapon:'sword'};
