@@ -1,0 +1,76 @@
+'use strict';
+const fs=require('node:fs');
+const vm=require('node:vm');
+const assert=require('node:assert/strict');
+(function runChecks(load, assert) {
+  function fixture(custom=true) {
+    const w={}, pending=[], visuals=[], hits=[], lunges=[], payments=[], xp=[]; // Observable effects of the real combat executor.
+    let time=1000, weapon='hatchet', area='farm', reject=false, hittable=true;
+    const target={x:2,y:3,health:500,areaId:area,def:{label:'target'}};
+    const player={angle:0,x:0,y:0,health:100};
+    const abilities={};
+    w.Combat={
+      abilities:{register(id,def){abilities[id]=def;}}, isStaggered:()=>false,
+      loadout:{getComboManeuvers:()=>custom?['comboRapidOpener','comboWhirl','comboFinalBarrage']:w.ComboManeuvers.defaults},
+      beginStagedAction(opts){
+        const action={...opts,phase:'windup',cancel(){this.cancelled=true;this.phase='done';this.onCancel?.(this);}};
+        pending.push(action);return action;
+      },
+      playerMeleeThreat:()=>null,meleeHit:()=>hittable,
+      deps:{player,TILE:64,hostileObjects:[target],currentWeaponKey:()=>weapon,getCurrentArea:()=>area,currentWeaponDamageType:()=> 'sharp',
+        weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),
+        triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
+        beginCombatLunge(d,t,s,g){lunges.push({d,t,g});return true;},
+        damageCreature(t,d,x,y,k,o){if(reject)return false;hits.push({d,k,o});t.health-=d;return true;},
+        awardWeaponMasteryXp(){xp.push(1);},playWeaponHitSfx(){},showToast(){}
+      }
+    };
+    w.ResourceSystem={spendStamina(p,c){payments.push(c);},getExhaustionSpeed:()=>1};
+    w.CombatProgression={getEffects:()=>({afflictions:{bleedingHealth:2},stats:{}})};
+    const clock={now:()=>time}; // Shared deterministic clock, advanced to each authored impact.
+    for(const p of ['combo-maneuvers.js','attack-pose-templates.js','combat-combo.js'])load('docs/js/combat/'+p,w,clock);
+    function resolve(){
+      const a=pending.shift();assert(!!a,'missing staged action');
+      time+=a.windupS*1000;a.onStrike(a);
+      if(!a.cancelled){a.phase='done';a.onComplete(a);}
+      return a;
+    }
+    return {w,pending,visuals,hits,lunges,payments,xp,abilities,resolve,setWeapon(v){weapon=v;},setArea(v){area=v;},setReject(v){reject=v;},setHittable(v){hittable=v;}};
+  }
+  let x=fixture();
+  x.abilities.swingCombo.onTap();assert(x.pending.length===1,'first stage begins');
+  x.abilities.swingCombo.onTap();assert(x.pending.length===1,'input cannot interrupt a committed slot');
+  x.resolve();assert(x.pending.length===1,'second impact follows');
+  x.resolve();assert(x.pending.length===0&&x.hits.length===2&&x.payments.length===1&&x.xp.length===1,'double opener pays and awards once');
+  assert(x.lunges[1].d>x.lunges[0].d,'progressive lunge');
+  assert(x.visuals[0].o.dirSign===1&&x.visuals[1].o.dirSign===-1,'alternating impact mirrors');
+  assert(x.hits[0].o.afflictionBonuses.bleedingHealth+x.hits[1].o.afflictionBonuses.bleedingHealth===2,'affliction budget conserved');
+  x.abilities.swingCombo.onTap();x.resolve();assert(x.lunges[2].g.halfConeRad===Math.PI,'Whirl uses circular geometry');
+  x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.resolve();
+  assert(x.hits.length===6&&x.payments.length===3&&x.xp.length===3,'three inputs, six impacts');
+  assert(x.hits.slice(3).every(h=>h.o.specialComboFinisher),'finisher qualification uses landed targets across slots');
+  assert(x.hits.slice(3).filter(h=>h.o.appliesDeathMark).length===1,'one heavy death mark');
+  assert(x.hits.slice(3).filter(h=>h.o.consumeHealthVulnerability).length===1,'one health-vulnerability consumption per target');
+  for(const cancel of [f=>f.setWeapon('other'),f=>f.setArea('other')]){
+    x=fixture();x.abilities.swingCombo.onTap();x.resolve();cancel(x);x.resolve();
+    assert(x.hits.length===1&&x.pending.length===0,'weapon/area change cancels remaining impacts');
+  }
+  x=fixture();x.abilities.swingCombo.onTap();x.resolve();x.pending.shift().cancel();
+  x.abilities.swingCombo.onTap();x.resolve();x.resolve();assert(x.payments.length===2&&x.hits.length===3,'cancelled chain restarts at opener');
+  x=fixture();x.setReject(true);x.abilities.swingCombo.onTap();x.resolve();x.resolve();assert(x.xp.length===0,'rejected damage never grants mastery');
+  x.setReject(false);x.abilities.swingCombo.onTap();x.resolve();x.abilities.swingCombo.onTap();x.resolve();x.resolve();x.resolve();
+  assert(x.hits.every(h=>!h.o.specialComboFinisher),'rejected opener does not seed qualification');
+  x=fixture(false);x.abilities.swingCombo.onTap();
+  assert(Math.abs(x.pending[0].windupS-.415)<1e-9,'legacy default impact time remains unchanged');
+  x.resolve();assert(x.hits.length===1&&x.pending.length===0,'legacy default single strike');
+  const variants=new Set(); // Distinct, finite authored forms, rather than duplicate placeholder animations.
+  for(const def of x.w.ComboManeuvers.list().filter(d=>!d.isDefault))for(const form of def.forms){
+    const pose=x.w.ComboManeuvers.poseFor(def.id,form);
+    assert(pose?.style===form,'authored form '+def.id+' '+form);
+    for(const key of ['x','y','z','pitch','yaw','bodyYaw','roll'])assert(Number.isFinite(pose.strike[key]),'finite '+key);
+    if(def.id==='comboWhirl'||def.id==='comboCyclone')assert(pose.strike.bodyYaw-pose.windup.bodyYaw===360,'complete spin');
+    variants.add(JSON.stringify(pose));
+  }
+  assert(variants.size===22,'22 unique authored variants');
+})((path,window,performance)=>vm.runInNewContext(fs.readFileSync(path,'utf8'),{window,performance,console},{filename:path}), (condition,message)=>assert.ok(condition,message));
+console.log('custom combo staged impacts, cancellation, finishers, and authored forms OK');
