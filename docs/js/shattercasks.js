@@ -1634,7 +1634,9 @@
     profile=profile||throwSurfaceProfile(held,hand?.y); // Resolve the same physical landing profile during preview and at release.
     const groundAt=profile?.groundAt||thrownGround;
     const landingAt=profile?.landingAt||groundAt;
-    const requested={x:target.x,y:target.surfaceHit?target.y:landingAt(target.x,target.z),z:target.z};
+    const landingY=landingAt(target.x,target.z); // Fuse bombs retain their authored center height on a real floor.
+    const floorHit=profile&&target.surfaceHit&&Math.abs(target.y-(landingY-profile.centerHeight))<=.08;
+    const requested={x:target.x,y:target.surfaceHit&&!floorHit?target.y:landingY,z:target.z};
     const result=window.ThrowCoverTrajectory?.resolve?.(hand,requested,{
       deps:d,tile:tileSize(),groundAt,landingAt,radius:profile?.radius,preserveContact:!!target.surfaceHit,
       flightPosition:window.AlchemyFlasks?.flightPosition,
@@ -2496,7 +2498,7 @@
     fruit.group.updateWorldMatrix?.(true,true);
     const world=fruit.group.getWorldPosition(new THREE.Vector3());
     const carrierImpact=backCarrierPosition(fruit);
-    if(carrierImpact){world.x=carrierImpact.x;world.z=carrierImpact.z;backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
+    if(carrierImpact){world.x=carrierImpact.x;world.y=carrierImpact.y;world.z=carrierImpact.z;backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
     if(held===fruit){held=null;cancelShatterAim();setHeldRearXray(null);if(backCarried)setHeldRearXray(backCarried);prompt();deps()?.refreshActionBar?.();}
     fallingFruits.delete(fruit.id);
     looseFruitHistory.get(fruit.mapId)?.delete(fruit.id);
@@ -2541,7 +2543,8 @@
     const rec=records.get(cask.mapId);
     const carrierImpact=backCarrierPosition(cask); // Hit-triggered charges explode at the carrier's exact tile position.
     const impact={x:cask.group.position.x,y:cask.group.position.y,z:cask.group.position.z};
-    if((cask.carried||cask.flying||cask.plinthAttached)&&cask.group.getWorldPosition&&carriedWorldPosition){
+    if((cask.carried||cask.flying||cask.plinthAttached||cask.hanging)&&cask.group.getWorldPosition&&carriedWorldPosition){
+      cask.group.updateWorldMatrix?.(true,false);
       const world=cask.group.getWorldPosition(carriedWorldPosition);
       impact.x=world.x;impact.y=world.y;impact.z=world.z;
     }
@@ -2552,7 +2555,7 @@
     rec?.vases.delete(cask.id);
     saveConsumed(cask.mapId+':'+cask.id);
     const x=impact.x,z=impact.z;
-    const y=(cask.carried||cask.flying||cask.plinthAttached)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
+    const y=(carrierImpact||cask.carried||cask.flying||cask.plinthAttached||cask.hanging)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
     if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,cask.mapId,y,{earshotTiles:18}); // Shared positional HRTF and environmental wet bus, with no extra echo copy.
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
     window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),cask.mapId,undefined,'medium',false,y); // The actual blast owns the impact cue, not the visible area's renderer.

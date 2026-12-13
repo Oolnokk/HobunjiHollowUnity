@@ -149,7 +149,8 @@
         const support=sample?.(tx+.5,tz+.5,{area,maxY,pad:.02});
         const terrain=deps?.getGroundYAtWorld?.(tx+.5,tz+.5);
         const ground=Number.isFinite(terrain)&&terrain<=maxY?supportY(area,tx,tz,terrain):null;
-        sy=Number.isFinite(support?.y)&&support.y<=maxY?Math.max(support.y,Number.isFinite(ground)?ground:-Infinity):ground;
+        const validGround=Number.isFinite(ground)&&ground<=maxY?ground:null;
+        sy=Number.isFinite(support?.y)&&support.y<=maxY?Math.max(support.y,validGround??-Infinity):validGround;
       }else sy=supportY(area,tx,tz,floorY);
       if(!Number.isFinite(sy)||area==='map_i_dev_random_ruin'&&window.DevRandomRuinTileOccupancy?.solidAt?.(tx+.5,tz+.5,.05,sy+.35))continue;
       const old=lookupCell(area,tx,tz,sy);

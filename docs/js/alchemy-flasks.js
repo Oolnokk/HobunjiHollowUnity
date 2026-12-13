@@ -418,8 +418,9 @@
     // stack's majority must retain the color of the bottle that was thrown.
     const origin = deps.getHeldWorldPosition?.() || { x: deps.getPlayer().x / (deps.TILE || 64), y: 1, z: deps.getPlayer().y / (deps.TILE || 64) }; // Hand/source transform.
     const tile = deps.TILE || 64; // Target conversion.
-    const finalAim = coveredTarget(state.requestedX ?? state.targetX, state.requestedY ?? state.targetY, origin, state.requestedHeight); // Release-frame socket is authoritative even if the held animation moved.
-    const target = Number.isFinite(state.requestedHeight) ? finalAim.raw : { x: finalAim.x / tile, y:finalAim.height, z: finalAim.y / tile }; // Preview and in-flight destination use the identical height-aware cover resolver.
+    const target = Number.isFinite(state.requestedHeight)
+      ? {x:state.requestedX/tile,y:state.requestedHeight,z:state.requestedY/tile} // Live flight performs the contact sweep; do not resolve the same full arc again at launch.
+      : (()=>{const aim=coveredTarget(state.requestedX ?? state.targetX,state.requestedY ?? state.targetY,origin);return {x:aim.x/tile,y:aim.height,z:aim.y/tile};})(); // Preview and in-flight destination use the identical height-aware cover resolver.
     const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Scales flight time/arc for the extended shoulder range.
     const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
     const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.

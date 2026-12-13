@@ -286,13 +286,15 @@
     }
   }
   function actorsWithin(mapId,x,z,radius,y) {
-    const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64,list=[];
+    const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64,list=[],seen=new Set();
     const consider=actor=>{
-      if (!actor||actor.health<=0) return;
+      if (!actor||actor.health<=0||seen.has(actor)||window.ActorRegistry?.isElsewhere?.(actor,mapId)) return;
+      seen.add(actor);
       if ((actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId)) return;
       if ((window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y,z},TILE,deps)??Math.hypot(Number(actor.x)/TILE-x,Number(actor.y)/TILE-z))<=radius) list.push(actor);
     };
-    consider(deps?.player);
+    const players=window.ActorRegistry?.getPlayers?.();
+    if(players?.length)for(const actor of players)consider(actor);else consider(deps?.player);
     for (const actor of deps?.hostileObjects||[]) consider(actor);
     return list;
   }

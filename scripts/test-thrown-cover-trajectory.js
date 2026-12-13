@@ -172,6 +172,7 @@ window.AlchemyFlasks.init({
   getPlayer:()=>flaskPlayer,getAimAngle:()=>0,
   getCurrentArea:()=> 'test',getActiveScene:()=>flaskScene,
   getSelectedItemKey:()=> 'testThrow',
+  getPlayerInteractionRay:()=>({origin:{x:0,y:1,z:.5},direction:{x:1,y:0,z:0}}),
   getGroundYAtWorld:()=>0,worldSurfaceY:()=>0,
   getHeldWorldPosition:()=>({x:.5,y:1.15,z:.5}),
   canOccupyAt:opts.deps.canOccupyAt,
@@ -198,5 +199,14 @@ const expectedX=.5+(actualRing.position.x-.5)*ratio;
 assert(Math.abs(launched.position.x-expectedX)<0.03,
   'the launched flask follows the reticle-clipped endpoint, not the original distant aim');
 state.coverTop=null;
-
-console.log('Shared thrown-cover clipping, flight sweep, and black-ring-outline regression passed.');
+window.HobunjiRangedCameraFocus={firstSurfacePoint:()=>({x:4,y:5,z:.5})};
+assert(window.AlchemyFlasks.beginAim(),'second aim uses a wall point');
+const wallAim=window.AlchemyFlasks.diagnostics();
+assert.equal(wallAim.target.height,5,'live flask aim retains exact vertical coordinate');
+assert.equal(actualRing.position.y,5,'sphere is centered at wall height');
+window.AlchemyFlasks.setTarget(128,128);
+assert.equal(window.AlchemyFlasks.diagnostics().target.height,5,'manual input cannot overwrite an active ray hit');
+assert(window.AlchemyFlasks.confirmThrow());
+assert.equal(window.AlchemyFlasks.diagnostics().target.height,5,'release freezes the same height');
+window.AlchemyFlasks.cancelAim();
+console.log('Shared thrown-cover clipping, flight sweep, and spherical preview regression passed.');

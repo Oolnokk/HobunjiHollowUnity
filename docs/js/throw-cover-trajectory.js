@@ -79,7 +79,7 @@
       const expectedGround = Number(opts?.groundAt?.(x, z)); // Same elevation used to place the ground reticle.
       const isLandingSupport = Number.isFinite(expectedGround)
         && Math.abs(height - expectedGround) <= 0.08
-        && start.y > height + radius + 0.01;
+        && start.y >= height - 0.01 && end.y <= start.y + 0.00001; // Descending onto the supporting plane is not hitting its underside.
       if (!support || !Number.isFinite(height)
         || height <= terrainY(x, z, opts) + 0.08 || isLandingSupport) continue;
       if (low > height + radius + 0.01 || high < height - radius - 0.01) continue;
@@ -233,10 +233,12 @@
     const body = window.RangedWeapons?.actorHitbox?.(actor)?.center;
     const x = Number.isFinite(body?.x) ? body.x : Number(actor?.x)/tile;
     const z = Number.isFinite(body?.z) ? body.z : Number(actor?.y)/tile;
-    const base = Number.isFinite(actor?.physicalFeetY) ? actor.physicalFeetY : deps?.getActorWorldY?.(actor);
-    const terrain = deps?.worldSurfaceY?.(actor?.x,actor?.y); // Fallback for offscreen/unrendered actors, not the blast's height.
-    const y = Number.isFinite(body?.y) ? body.y : Number.isFinite(base) ? base + 0.45
-      : Number.isFinite(terrain) ? terrain + 0.45 : 0.45;
+    let y = body?.y;
+    if (!Number.isFinite(y)) { // Resolve fallback heights only when the shared hitbox is unavailable.
+      const base = Number.isFinite(actor?.physicalFeetY) ? actor.physicalFeetY : deps?.getActorWorldY?.(actor);
+      const terrain = Number.isFinite(base) ? base : deps?.worldSurfaceY?.(actor?.x,actor?.y);
+      y = Number.isFinite(terrain) ? terrain + 0.45 : 0.45;
+    }
     return Math.hypot(x-center.x,y-center.y,z-center.z);
   }
 
