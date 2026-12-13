@@ -5789,6 +5789,7 @@
       }
 
       function despawnCreature(c) {
+        window.BattleTactics?.releaseHook?.('despawn',c); // Release before disposal invalidates the carried rig.
         window.FestivalDuels?.removed?.(c); // Area cleanup invalidates the transient bout without reviving a disposed rig.
         window.NpcCombatProfiles?.detach(c);
         if (c?.trainingWalker) { c.trainingWalker.combatTutorialSuspended=false; c.trainingWalker.root.visible=c.trainingWalkerVisible; c.trainingWalker=null; } // Release civilian ownership even on zone cleanup.
@@ -5954,6 +5955,7 @@
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
+        window.BattleTactics?.releaseHook?.('target-death',c); // Restore the recorded pose and ground position before corpse ownership.
         c._deathTransitionStarted = true; // Prevent duplicate rewards and corpse creation from overlapping lethal events.
         // Allocated only on death. Optional callbacks cannot strand a dead actor outside both registries.
         const deathStep = (phase, fn) => {
@@ -6020,6 +6022,9 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
+        const hooked=window.BattleTactics?.hookOwnsMovement?.(c); // The held enemy receives the explicit collateral strike, not a second ordinary melee contact.
+        if(hooked && !dmgOpts?.hookCollateral && !dmgOpts?.environmentalImpact && !dmgOpts?.ranged && dmgOpts?.attacker===player)return false;
+        const hookBaseDamage=amount; // Preserve pre-mitigation damage for the separately resolved captive strike.
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // Spectators cannot damage duelists; duelists cannot harm spectators.
@@ -6090,7 +6095,7 @@
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
         else c.health = Math.max(0, c.health - resourceDamage.health);
         const appliedHealth = Math.max(0, healthBeforeImpact - Math.max(0, Number(c.health) || 0)); // Actual Health lost, including clamped lethal damage and compatibility adapters.
-        if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts);
+        if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts,hookBaseDamage,knockbackPxS);
         if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
         c.hitFlashT = 0.25;
@@ -8034,6 +8039,10 @@
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
+            continue;
+          }
+          if(window.BattleTactics?.hookOwnsMovement?.(c)) {
+            tickCreatureResources(c,dt,false); // Keep real afflictions and death progression; no AI or locomotion overwrites the captive pose.
             continue;
           }
           if(window.BattleTactics?.hasTrap?.() && window.BattleTactics.trapOwnsMovement(c,currentArea)) {
@@ -29034,6 +29043,7 @@
         // so those other writers cannot hide the player or invalidate the next
         // frame's pose checkpoint. The two dancers are finalized together.
         window.FestivalWheelDanceRuntime?.update?.(dt,worldPaused(),currentArea); // NPC dance progress follows the world clock, not one player's menu.
+        if(!worldPaused())window.BattleTactics?.hookVisualTick?.(); // Final hand/stance/flail transforms are available at this single gameplay-frame boundary.
         worldPopupRuntime?.update(now); // Billboards use the final camera and portrait poses for this frame, including during pause.
 
         // ── Render active scene ──────────────────────────────────
@@ -33811,10 +33821,136 @@
         cancel(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','cancel');}
       });
 
+      // Hook adapters reuse live weapon artwork and the existing collision/pose owners.
+      let hookHeadLocal=null; // Cached rigid head coordinate for the currently carried weapon geometry.
+      const hookPlaneNormalCorrection=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2); // Creature cards face local X, weapon sprites face local Z.
+      function getHookHead(key) {
+        const visual=toolMeshMap.weapon;
+        const source=visual?.userData?.toolPlane;
+        if(!visual||!source||!visual.parent)return null;
+        const main=window.HobunjiDualWieldWeaponVisuals?.editorMainCopy?.();
+        const plane=main?.parent?.visible&&main.visible!==false?main:source;
+        const head=plane.children?.find(n=>String(n.name).endsWith('_flail_head'))
+          ||visual.children?.find(n=>String(n.name).endsWith('_flail_head'));
+        if(head?.visible!==false&&head){
+          const position=head.getWorldPosition(new THREE.Vector3()); // Live flexible head, not the handle or rope anchor.
+          position.quaternion=head.getWorldQuaternion(new THREE.Quaternion());
+          return position;
+        }
+        const api=window.ModularWeapons;
+        const parts=api?.decode?.(key);
+        const def=TOOL_ITEM_DEFS[key];
+        const geometry=window.HeldGroundPose?.originalGeometryFor?.(plane.geometry)||plane.geometry;
+        if(!geometry)return null;
+        if(!hookHeadLocal||hookHeadLocal.key!==key||hookHeadLocal.geometry!==geometry){
+          const cfg=api?.getConfig?.();
+          const donor=parts?cfg?.heads?.[parts.head]:Object.values(cfg?.heads||{}).find(h=>h.sourceShape===(def?.shapeKey||key));
+          const mount=donor?.mount;
+          if(!mount)return null;
+          let x=(mount.start.x+mount.end.x)/2,y=(mount.start.y+mount.end.y)/2;
+          if(parts){
+            const rig=api.attachmentRig(cfg.shafts[parts.shaft],donor,api.settings(parts.shaft,parts.head));
+            const m=rig?.children?.[0]?.children?.[0]?.worldMatrix; // Exact authored mounted-head affine transform.
+            if(!m)return null;
+            const nx=m.a*x+m.c*y+m.e;y=m.b*x+m.d*y+m.f;x=nx;
+          }
+          const unit=TOOL_MODEL_WIDTH/450; // The composition uses the original 450 × 1204 authored tool frame.
+          hookHeadLocal={key,geometry,point:new THREE.Vector3((x-225)*unit,(602-y)*unit,0)};
+        }
+        const position=plane.localToWorld(hookHeadLocal.point.clone());
+        position.quaternion=plane.getWorldQuaternion(new THREE.Quaternion());
+        return position;
+      }
+      function findHookTarget(reach,eligible) {
+        const aim=currentPlayerMeleeAimDirection();
+        const length=Math.hypot(aim.x,aim.z)||1;
+        let best=null,bestDist=reach;
+        for(const c of hostileObjects){
+          if(c.areaId!==currentArea||!eligible(c))continue;
+          const dx=c.x-player.x,dy=c.y-player.y,dist=Math.hypot(dx,dy);
+          if(dist>bestDist||dx*aim.x/length+dy*aim.z/length<dist*.45)continue;
+          if(window.RangedWeapons?.canMeleeReach?.(player,c,.4)===false||window.RangedWeapons?.hasLineOfSight?.(player,c,true)===false)continue;
+          best=c;bestDist=dist;
+        }
+        return best;
+      }
+      function captureHookTarget(c){
+        updateWildlifeVisualLod(c,0);
+        const group=c.avatarRef?.group;
+        if(!group?.parent||c._wildlifeVisualsReleased||!getHookHead(currentWeaponKey()))return false;
+        if(window.ImpactRagdollPlayback?.holdCreatureHookPose?.(c)!==true)return false;
+        c._hookPresentation={group,quaternion:group.quaternion.clone(),shadowVisible:c.groundShadow?.visible}; // Restore the original rig rather than creating a replacement.
+        if(c.groundShadow)c.groundShadow.visible=false;
+        window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
+        window.Combat?.cancelStagedForAttacker?.(c);window.EnemyDodge?.cancel?.(c);
+        c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
+        c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;
+        window.KnockbackCollisionImpact?.cancel?.(c);
+        return true;
+      }
+      function presentHookTarget(c,anchor){
+        const group=c.avatarRef?.group;
+        if(!group?.parent||c._hookPresentation?.group!==group||window.ImpactRagdollPlayback?.holdCreatureHookPose?.(c)!==true)return false;
+        group.position.set(anchor.x,anchor.y,anchor.z);
+        if(anchor.quaternion)group.quaternion.copy(anchor.quaternion).multiply(hookPlaneNormalCorrection);
+        group.updateMatrixWorld(true);
+        return true;
+      }
+      function releaseHookTarget(c,point,reason){
+        const saved=c._hookPresentation;
+        c._hookPresentation=null;
+        window.ImpactRagdollPlayback?.clearCreatureHookPose?.(c);
+        hookHeadLocal=null;
+        if(saved?.group===c.avatarRef?.group)saved.group.quaternion.copy(saved.quaternion);
+        if(c.groundShadow&&saved)c.groundShadow.visible=saved.shadowVisible!==false;
+        if(point&&Number.isFinite(point.x)&&Number.isFinite(point.y)){
+          c.x=point.x;c.y=point.y;
+          if(reason!=='despawn'&&c.areaId===currentArea&&c.avatarRef?.group){
+            const ground=activeSurfaceYAtWorld(c.x/TILE,c.y/TILE);
+            c.avatarRef.group.position.set(c.x/TILE,ground+(c.groundLift??c.halfHeight),c.y/TILE);
+          }
+        }
+      }
+      function hookObstacle(c,previous,anchor){
+        const dx=anchor.x-previous.x,dz=anchor.z-previous.z,dy=anchor.y-previous.y;
+        const distance=Math.hypot(dx,dy,dz);
+        if(distance<.01)return null;
+        const radius=Math.max(.08,Math.min(.30,(c.visualModelWidth||c.def?.modelWidth||.5)*.18)); // Compact carried-body collider, bounded regardless of portrait width.
+        const start=new THREE.Vector3(previous.x,previous.y,previous.z),end=new THREE.Vector3(anchor.x,anchor.y,anchor.z);
+        const hit=window.NearbyVolumeCollision?.segmentHit?.(start,end,radius);
+        let point=hit?start.clone().lerp(end,hit.t):null;
+        if(!point){
+          const steps=Math.min(12,Math.max(1,Math.ceil(distance/.12)));
+          if(!canOccupyAt(previous.x*TILE,previous.z*TILE,radius*TILE,previous.y,'projectile'))return null;
+          for(let i=1;i<=steps;i++){
+            const t=i/steps,x=previous.x+dx*t,y=previous.y+dy*t,z=previous.z+dz*t;
+            if(!canOccupyAt(x*TILE,z*TILE,radius*TILE,y,'projectile')){point=new THREE.Vector3(x,y,z);break;}
+          }
+        }
+        if(!point)return null;
+        const dirLength=Math.hypot(dx,dz)||1,dirX=dx/dirLength,dirY=dz/dirLength;
+        return {descriptor:knockbackCollisionDescriptorAt(point.x*TILE,point.z*TILE,radius*TILE,dirX,dirY),dirX,dirY};
+      }
+
       window.BattleTactics?.init({
         THREE,TILE,getPlayer:()=>player,getCurrentArea:()=>currentArea,getActiveScene:window.GridTileAccessors.getActiveScene,
         currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory,
         showToast:message=>showToast(message,false),
+        creatureSize:c=>window.CreatureGenetics?.creatureSizeClass?.(c.creatureKey,c.genotype) || c.genotype?.sizeClass || c.def?.defaultSizeClass,
+        startHookLunge:(distance,duration)=>beginCombatLunge(distance,duration,0),
+        hookEquipmentActive:()=>heldMode==='tool'&&activeTool==='weapon'&&toolHolder.visible,
+        findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,hookObstacle,
+        safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
+        damageHookTarget:(c,amount,knockback,opts)=>{
+          if(Number.isFinite(amount)&&amount>0)damageCreature(c,amount,player.x,player.y,knockback,{...opts,attacker:player,hookCollateral:true,noStagger:true});
+        },
+        resolveHookObstacle:(c,hit,action)=>{
+          const abil=weaponAbility('cut');
+          const damage=Number(action.attackContext?.damage??abil?.damage)||0;
+          const knockback=Number(action.attackContext?.knockbackPxS??abil?.knockbackPxS)||0;
+          damageCreature(c,damage,player.x,player.y,0,{attacker:player,hookCollateral:true,noStagger:true,tag:currentWeaponDamageType()});
+          if(c.health>0)window.KnockbackCollisionImpact?.resolveStrength?.(c,hit.descriptor,knockback*KNOCKBACK_DUR_S/TILE,TILE,knockbackImpactHooks(c,hit.descriptor,hit.dirX,hit.dirY),{mode:'hook',popupCredit:true});
+        },
         canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
         getVaultHeight:key=>{
           const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
