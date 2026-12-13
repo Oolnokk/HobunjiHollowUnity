@@ -287,39 +287,51 @@
     const restLeft = new THREE.Vector3(), restLocal = new THREE.Vector3();
     const restSurface = new THREE.Vector3(), restFlat = new THREE.Vector3();
     rig.shoulderRestWorldPoints = (percent, neutralWorld, liveWorld, pixel) => {
-      const left = rawShoulderInParent('left');
-      if (!left) return false;
-      restLeft.copy(left);
-      const right = rawShoulderInParent('right');
-      if (!right) return false;
-      restLocal.copy(restLeft).multiplyScalar(1-percent).add(right.multiplyScalar(percent));
-      parent.localToWorld(neutralWorld.copy(restLocal)); // Bind-space landmark; independent of head rotation.
       const api = global.PNGPlaneAvatar;
       const portrait = api?.resolveSkinnedPortraitRoot?.(avatarRoot);
       const plane = portrait?.userData?.neckRig?.skinnedPlane;
       const data = portrait?.userData, canvas = data?.sourceCanvas;
       const width = Number(data?.portraitModelWidth), height = Number(data?.portraitModelHeight);
       const pxW = Number(canvas?.naturalWidth || canvas?.width), pxH = Number(canvas?.naturalHeight || canvas?.height);
-      if (plane && api?.resolveSkinnedPixelWorldPosition && width>0 && height>0 && pxW>0 && pxH>0) {
-        restSurface.copy(neutralWorld);
-        plane.worldToLocal(restSurface);
-        const x = (restSurface.x/width+.5)*pxW;
-        const y = (.5-restSurface.y/height)*pxH;
-        // Raw hand anchors are physical coordinates; undo UV reflection once
-        // before passing the source pixel to the canonical skin sampler.
-        pixel.x = api.getPortraitsFlipped?.() ? pxW-x : x;
-        pixel.y = y;
-        if (x>=0 && x<=pxW && y>=0 && y<=pxH && api.resolveSkinnedPixelWorldPosition(portrait,pixel,liveWorld)) {
-          // Preserve any authored depth offset from the portrait surface.
-          restFlat.set(restSurface.x,restSurface.y,0);
-          plane.localToWorld(restFlat);
-          liveWorld.add(restSurface.copy(neutralWorld).sub(restFlat));
-          return true;
+      const flipped=api?.getPortraitsFlipped?.()===true;
+      // Bind the source coordinate once per anatomical setup, not per pose.
+      // A moving / stretching spine must never select another source pixel.
+      if(pixel.owner!==rig||pixel.percent!==percent||pixel.plane!==plane||pixel.flipped!==flipped||
+         pixel.width!==width||pixel.height!==height||pixel.pxW!==pxW||pixel.pxH!==pxH){
+        const left = rawShoulderInParent('left');
+        if (!left) return false;
+        restLeft.copy(left);
+        const right = rawShoulderInParent('right');
+        if (!right) return false;
+        restLocal.copy(restLeft).multiplyScalar(1-percent).add(right.multiplyScalar(percent));
+        pixel.raw ||= new THREE.Vector3(); // Undeformed shoulder coordinate in the hand-parent frame.
+        pixel.raw.copy(restLocal);
+        pixel.owner=rig;pixel.percent=percent;pixel.plane=plane;pixel.flipped=flipped;
+        pixel.width=width;pixel.height=height;pixel.pxW=pxW;pixel.pxH=pxH;
+        pixel.x=pixel.y=null;pixel.depth=0;
+        if(plane&&width>0&&height>0&&pxW>0&&pxH>0){
+          parent.localToWorld(restSurface.copy(restLocal));
+          plane.worldToLocal(restSurface);
+          const x=(restSurface.x/width+.5)*pxW,y=(.5-restSurface.y/height)*pxH;
+          if(x>=0&&x<=pxW&&y>=0&&y<=pxH){
+            // The raw hand anchors are physical coordinates. Convert once
+            // to source-image coordinates for the shared UV-aware sampler.
+            pixel.x=flipped?pxW-x:x;pixel.y=y;pixel.depth=restSurface.z;
+          }
         }
       }
-      // Rigid / not-yet-ready portraits still follow the anatomical spine.
-      pixel.x=pixel.y=null;
-      liveWorld.copy(spineLowered(restLocal));
+      parent.localToWorld(neutralWorld.copy(pixel.raw)); // Undeformed reference for initial haft projection.
+      if(plane&&pixel.x!==null&&api?.resolveSkinnedPixelWorldPosition?.(portrait,pixel,liveWorld)){
+        // Depth is a fixed material offset from the skinned surface.
+        if(pixel.depth){
+          plane.localToWorld(restSurface.set(0,0,pixel.depth));
+          plane.localToWorld(restFlat.set(0,0,0));
+          liveWorld.add(restSurface.sub(restFlat));
+        }
+        return true;
+      }
+      // Rigid / not-yet-ready portraits follow their existing anatomical spine.
+      liveWorld.copy(spineLowered(restLocal.copy(pixel.raw)));
       parent.localToWorld(liveWorld);
       return true;
     };
