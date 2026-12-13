@@ -67,6 +67,8 @@
     return String(Math.round(n));
   }
 
+  let saveBlobLengthCache = { revision: null, length: 0 }; // Profiler overlay's save-size line, keyed by HobunjiStorageQuota's save revision.
+
   function ensureProfilerOverlay() {
     let el = document.getElementById('perfProfilerOverlay');
     if (el) return el;
@@ -77,7 +79,11 @@
       padding: '8px 10px', borderRadius: '8px', pointerEvents: 'none',
       background: 'rgba(3,8,16,.82)', color: '#dbeafe', border: '1px solid rgba(125,211,252,.3)',
       font: '11px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
-      whiteSpace: 'pre', textShadow: '0 1px 2px #000', minWidth: '230px'
+      whiteSpace: 'pre-wrap', textShadow: '0 1px 2px #000', minWidth: '230px',
+      // Bounded so it never covers the game: lists are capped in the overlay
+      // text (overlayList), long lines wrap, and anything past the box is clipped.
+      // Copy current (HobunjiCacheAudit) still reports everything.
+      maxWidth: 'min(560px, 48vw)', maxHeight: '58vh', overflow: 'hidden', fontSize: '10px'
     });
     document.body.appendChild(el);
     return el;
@@ -340,6 +346,13 @@
     };
   }
 
+  const OVERLAY_TIMED_ROWS = 12; // On-screen rows per list; the lists accumulate every name ever seen.
+  const OVERLAY_CALLER_ROWS = 4;
+  function overlayList(rows, limit) {
+    if (rows.length <= limit) return rows;
+    return [...rows.slice(0, limit), `  … +${rows.length - limit} more (Copy current has all)`];
+  }
+
   function profilerText() {
     const avgRender = perfState.renderSamples ? perfState.renderCpuMs / perfState.renderSamples : 0;
     const geom = Object.entries(perfState.geometryCategories).sort((a,b) => b[1] - a[1]);
@@ -410,13 +423,13 @@
       // the same 2ms average firing hundreds of times is a real per-second
       // budget problem the plain average alone can't distinguish.
       subsystems.length
-        ? `Timed (≥${SUBSYSTEM_DISPLAY_FLOOR_MS}ms):\n${subsystems.map(([name, value]) => `  ${name} ${value.avg.toFixed(2)} ms  ×${value.samples}`).join('\n')}`
+        ? `Timed (≥${SUBSYSTEM_DISPLAY_FLOOR_MS}ms):\n${overlayList(subsystems.map(([name, value]) => `  ${name} ${value.avg.toFixed(2)} ms  ×${value.samples}`), OVERLAY_TIMED_ROWS).join('\n')}`
         : 'Timed subsystems: none above the display floor',
       ...(livestockCallers.length
-        ? [`_loadWorldLivestock cache-miss callers:\n${livestockCallers.map(([name, value]) => `  ${name.slice('_loadWorldLivestock miss caller: '.length)}  ×${value.samples}`).join('\n')}`]
+        ? [`_loadWorldLivestock cache-miss callers:\n${overlayList(livestockCallers.map(([name, value]) => `  ${name.slice('_loadWorldLivestock miss caller: '.length)}  ×${value.samples}`), OVERLAY_CALLER_ROWS).join('\n')}`]
         : []),
       ...(currentLivestockCallers.length
-        ? [`currentLivestock() (livestock-nursery.js) callers:\n${currentLivestockCallers.map(([name, value]) => `  ${name.slice('currentLivestock miss caller: '.length)}  ×${value.samples}`).join('\n')}`]
+        ? [`currentLivestock() (livestock-nursery.js) callers:\n${overlayList(currentLivestockCallers.map(([name, value]) => `  ${name.slice('currentLivestock miss caller: '.length)}  ×${value.samples}`), OVERLAY_CALLER_ROWS).join('\n')}`]
         : []),
       wildlifeLod ? `LOD bandits ${wildlifeLod.activeBandits}/${wildlifeLod.totalBandits} active · wildlife ${wildlifeLod.visuallyActiveWildlife}/${wildlifeLod.totalWildlife} visible` : 'LOD counts unavailable',
       // longTaskMs is the browser's OWN measured total main-thread-blocking
@@ -457,18 +470,34 @@
       // reads its live size directly to confirm or rule that out.
       (() => {
         try {
-          const raw = root.localStorage?.getItem('hobunjiSaveMeta');
-          return raw ? `Save blob (hobunjiSaveMeta): ${(raw.length / 1e6).toFixed(2)} MB (${formatCount(raw.length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
+          // Re-read only when the storage guard reports a new save revision: a
+          // multi-MB getItem twice a second was itself a visible overlay cost.
+          const revision = root.HobunjiStorageQuota?.getSaveMetaRevision?.();
+          if (revision === undefined || revision !== saveBlobLengthCache.revision) {
+            const raw = root.localStorage?.getItem('hobunjiSaveMeta');
+            saveBlobLengthCache = { revision, length: raw ? raw.length : 0 };
+          }
+          const length = saveBlobLengthCache.length;
+          return length ? `Save blob (hobunjiSaveMeta): ${(length / 1e6).toFixed(2)} MB (${formatCount(length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
         } catch (_) { return 'Save blob (hobunjiSaveMeta): unavailable'; }
       })(),
     ].join('\n');
+  }
+
+  // Periodic text updates change the existing text node in place. Replacing it
+  // (textContent =) is a child-list change, which makes Chrome re-check :has()
+  // rules on its ancestors; a character-data change does not.
+  function setTextInPlace(element, text) {
+    const node = element.firstChild;
+    if (node && node.nodeType === 3 && !node.nextSibling) { if (node.data !== text) node.data = text; }
+    else if (element.textContent !== text) element.textContent = text;
   }
 
   function updatePerformanceUI(now) {
     const fpsEl = document.getElementById('fpsCounter');
     if (fpsEl) {
       fpsEl.style.display = fpsEnabled ? 'block' : 'none';
-      if (fpsEnabled) fpsEl.textContent = `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`;
+      if (fpsEnabled) setTextInPlace(fpsEl, `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`);
     }
     const overlay = document.getElementById('perfProfilerOverlay');
     if (profilerEnabled) {
@@ -478,7 +507,7 @@
       }
       const target = overlay || ensureProfilerOverlay();
       target.style.display = 'block';
-      target.textContent = profilerText();
+      setTextInPlace(target, profilerText());
       perfState.renderCpuMs = 0;
       perfState.renderSamples = 0;
       perfState.longTasks = 0;

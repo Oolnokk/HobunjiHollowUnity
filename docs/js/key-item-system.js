@@ -138,6 +138,12 @@
         fragment.appendChild(button);
       }
       list.replaceChildren(fragment);
+      // mail-delivery.js keys its menu-path pulse off this body class. It used to be
+      // body:has(#invKeyList .mail-unread), and that descendant :has() made Chrome
+      // restyle extra elements on unrelated DOM text writes. Written only on change.
+      const hasUnread = !!list.querySelector('.mail-unread');
+      const body = document.body;
+      if (body && body.classList.contains('mail-unread-present') !== hasUnread) body.classList.toggle('mail-unread-present', hasUnread);
       const badge = list.parentElement?.querySelector?.('.inv-key-badge'); // The original world-only badge must describe the player-save section too.
       if (badge && badge.textContent !== 'Character + world') badge.textContent = 'Character + world'; // Avoid unnecessary MutationObserver churn on repeated menu renders.
       return true;

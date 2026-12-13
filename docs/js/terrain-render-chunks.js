@@ -160,7 +160,10 @@
   // to identity), so for farm tiles (userData.hobunjiFarmTile: their materials
   // are never disposed on replacement, only removed from the scene) one clone
   // per (source, wall) is shared while the source is unchanged (same material
-  // version and map). Every other caller keeps independent ownership, because
+  // version and map). Plateau mesa tiers opt in the same way
+  // (userData.terrainJigsawShareMaterial, set by zone-plateau-mesa.js): their
+  // rebuilds only release owned clones, and sharing lets the mesa batcher merge
+  // them. Every other caller keeps independent ownership, because
   // wilderness chunk cleanup disposes the materials it owns.
   const ownedJigsawClones = new WeakSet();
   const jigsawMaterialCache = new WeakMap(); // source material -> { wall, flat } of { version, map, clone }
@@ -613,7 +616,7 @@
     if(uploadResult==='rejected')return null; // Source stays visible and retains its original material and geometry.
     try {
       const mats=Array.isArray(mesh.material)?mesh.material.slice():[mesh.material];
-      for(let i=0;i<mats.length;i++)if(materialEligible(mats[i]))mats[i]=cloneJigsawMaterial(mats[i],!!wallByMaterial.get(i), options.shareChunkTexture === true, mesh.userData?.hobunjiFarmTile === true);
+      for(let i=0;i<mats.length;i++)if(materialEligible(mats[i]))mats[i]=cloneJigsawMaterial(mats[i],!!wallByMaterial.get(i), options.shareChunkTexture === true, mesh.userData?.hobunjiFarmTile === true || mesh.userData?.terrainJigsawShareMaterial === true);
       const oldGeo=mesh.geometry;mesh.geometry=next;mesh.material=Array.isArray(mesh.material)?mats:mats[0];
       mesh.userData.terrainGeometryRevision=(Number(mesh.userData.terrainGeometryRevision)||0)+1;
       if(options.disposeSource!==false){try{oldGeo.dispose?.();}catch(_){}}
@@ -1233,7 +1236,9 @@
     }
   }
 
-  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,bakeMeshStaged, setStagedEnabled(on){stagedUvEnabled=on!==false;return stagedUvEnabled;},setStagedGpuUploadEnabled(on){stagedUvGpuUploadEnabled=on!==false;return stagedUvGpuUploadEnabled;},scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,stagedUvEnabled,stagedUvGpuUploadEnabled,stagedUv:{...uvStageStats},edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
+  // True when the render-time scan would bake this mesh on a later frame; lets a background owner (the mesa batcher) bake it early, with the same baker.
+  function isAutoBakeCandidate(mesh){return !!mesh?.parent?.isScene&&mesh.parent.userData?.terrainJigsawDisableAuto!==true&&isLikelyTerrainMesh(mesh);}
+  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,bakeMeshStaged,isAutoBakeCandidate, setStagedEnabled(on){stagedUvEnabled=on!==false;return stagedUvEnabled;},setStagedGpuUploadEnabled(on){stagedUvGpuUploadEnabled=on!==false;return stagedUvGpuUploadEnabled;},scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,stagedUvEnabled,stagedUvGpuUploadEnabled,stagedUv:{...uvStageStats},edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
   const chunkApi={installed:true,scanScene:scanChunkScene,snapshot(){return{sourceMeshesChunked,chunksCreated,sourceTrianglesChunked,chunkTiles:CHUNK_TILES,chunkWorldSize:CHUNK_WORLD,chunkCoordinateUnits:'tiles',rejectedTooFewBuckets,rejectedTooManyBuckets};}};
 
   window.TerrainRenderChunks = chunkApi;

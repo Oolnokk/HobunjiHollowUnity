@@ -13,6 +13,7 @@
   const STABLE_HEADING_ID = 'farmStableBreedingHeading';
   const WORLD_IDENTITY_SENTINEL_ID = 'farmWorldLivestockIdentitySentinel';
   const NURSERY_SCROLL_CLASS = 'farm-nursery-scroll';
+  const NURSERY_WORKSPACE_CLASS = 'farm-nursery-workspace-open'; // On #mpFarm while the Nursery sub-tab is selected (replaces descendant :has()).
   const SPECIES_SELECT_ID = 'farmRosterSpeciesFilter'; // The same filter applies to farm livestock and personal-Stable breeding candidates.
   const FILTER_EMPTY_ID = 'farmFilteredAnimalsEmpty'; // Explains an empty species result without altering underlying animal data.
   let selectedSpecies = ''; // Persists the selected filter across FarmPanel's fresh row render cycles.
@@ -267,10 +268,14 @@
         margin: 5px 0;
       }
       /* The Nursery's existing local sub-tab gets the whole Farm workspace.
-         CSS follows navigator state, so Back/pointer input restore the overview. */
-      #mpFarm .farm-pane:has(#livestockNurserySection.ctrl-nav-subtab-selected) > .farm-header,
-      #farmSectionLivestock:has(#livestockNurserySection.ctrl-nav-subtab-selected) > :not(#farmLivestockList),
-      #farmLivestockList:has(> #livestockNurserySection.ctrl-nav-subtab-selected) > :not(#livestockNurserySection) {
+         CSS follows navigator state, so Back/pointer input restore the overview.
+         The state arrives as a class on #mpFarm (syncNurseryWorkspaceClass), not
+         as a descendant :has() test for the selected Nursery, which made Chrome
+         restyle ~4,500 elements on unrelated DOM text writes anywhere in the page
+         (113 ms each in a player trace). See performance-investigation-log.md. */
+      #mpFarm.${NURSERY_WORKSPACE_CLASS} .farm-pane > .farm-header,
+      #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmSectionLivestock > :not(#farmLivestockList),
+      #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmLivestockList > :not(#livestockNurserySection) {
         display: none !important;
       }
       #${WORKSPACE_ID} > .farm-section.ctrl-nav-subtab-selected {
@@ -278,12 +283,12 @@
         flex: 1 0 auto;
         min-height: 100%;
       }
-      #farmSectionLivestock:has(#livestockNurserySection.ctrl-nav-subtab-selected) {
+      #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmSectionLivestock {
         display: flex;
         flex-direction: column;
         padding-top: 0;
       }
-      #farmLivestockList:has(> #livestockNurserySection.ctrl-nav-subtab-selected) {
+      #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmLivestockList {
         flex: 1 0 auto;
       }
       #farmLivestockList > #livestockNurserySection.ctrl-nav-subtab-selected {
@@ -596,6 +601,15 @@
     });
   }
 
+  // Mirrors the controller navigator's selection of the Nursery sub-tab onto
+  // #mpFarm so the workspace CSS needs no :has(). Written only on change.
+  function syncNurseryWorkspaceClass() {
+    const pane = document.getElementById('mpFarm');
+    if (!pane) return;
+    const open = !!document.getElementById('livestockNurserySection')?.classList.contains('ctrl-nav-subtab-selected');
+    if (pane.classList.contains(NURSERY_WORKSPACE_CLASS) !== open) pane.classList.toggle(NURSERY_WORKSPACE_CLASS, open);
+  }
+
   function applyLayout() {
     if (applying || typeof document === 'undefined') return;
     const pane = document.querySelector('#mpFarm .farm-pane');
@@ -611,6 +625,7 @@
       decorateNurseryRows();
       organizeLivestockCandidates();
       restoreNurseryFocus();
+      syncNurseryWorkspaceClass();
     } finally {
       applying = false;
     }
@@ -636,6 +651,7 @@
       workspace: !!document.getElementById(WORKSPACE_ID),
       sections: [...document.querySelectorAll('#' + WORKSPACE_ID + ' > .farm-section')].map(section => section.dataset.farmMenuKind || classifySection(section)),
       nurseryPageActive: !!nurserySection?.classList.contains('ctrl-nav-subtab-selected'),
+      nurseryWorkspaceClass: !!document.getElementById('mpFarm')?.classList.contains(NURSERY_WORKSPACE_CLASS),
       rosterDirectRows: directRows.length,
       worldCandidateRows: directRows.filter(row => row.dataset.nurseryWorldLivestockId).length,
       stableCandidateRows: directRows.filter(row => !row.dataset.nurseryWorldLivestockId).length,
@@ -680,6 +696,11 @@
       if (!pane || observer) return;
       observer = new MutationObserver(() => scheduleApply());
       observer.observe(pane, { childList: true, subtree: true });
+      // Class-only watch for the Nursery's selected state; the layout observer above
+      // stays childList-only so ordinary class churn never reruns applyLayout.
+      new MutationObserver(records => {
+        if (records.some(record => record.target.id === 'livestockNurserySection')) syncNurseryWorkspaceClass();
+      }).observe(pane, { subtree: true, attributes: true, attributeFilter: ['class'] });
       scheduleApply();
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', beginObserving, { once: true });

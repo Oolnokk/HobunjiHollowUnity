@@ -19,9 +19,26 @@
   const MENU_READABILITY_ROOTS = '#menuPanel, #houseLayoutModal'; // Main menu plus its full-screen House Layout editor.
   const TOOL_MASTERY_XP_THRESHOLDS = Object.freeze([40, 90, 150, 220, 300]); // Mirrors the canonical per-tool XP thresholds; UI-only fallback if the runtime does not expose them.
 
+  // Mirrors #mpInventory.active onto #menuPanel as .inv-pane-active for the sizing rules in installStyles().
+  let inventoryPaneClassObserver = null;
+  function syncInventoryPaneClass() {
+    const panel = document.getElementById('menuPanel');
+    if (!panel) return;
+    const active = !!document.getElementById('mpInventory')?.classList.contains('active');
+    if (panel.classList.contains('inv-pane-active') !== active) panel.classList.toggle('inv-pane-active', active);
+  }
+  function installInventoryPaneClassSync() {
+    syncInventoryPaneClass();
+    const pane = document.getElementById('mpInventory');
+    if (inventoryPaneClassObserver || !pane || typeof MutationObserver !== 'function') return;
+    inventoryPaneClassObserver = new MutationObserver(syncInventoryPaneClass);
+    inventoryPaneClassObserver.observe(pane, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function init(injectedDeps = {}) {
     deps = injectedDeps;
     installStyles();
+    installInventoryPaneClassSync();
     installCategoryScroll();
     installObserver();
     installMenuReadability();
@@ -42,20 +59,23 @@
         left:calc(50vw - var(--menu-fluid-width) * .5);
         width:var(--menu-fluid-width);
       }
-      /* Inventory also gets two extra virtual rows vertically; its own sizing unit follows the real fluid panel width. */
-      #menuPanel:has(#mpInventory.active) {
+      /* Inventory also gets two extra virtual rows vertically; its own sizing unit follows the real fluid panel width.
+         .inv-pane-active mirrors #mpInventory.active (syncInventoryPaneClass). It replaced a descendant :has() on
+         #menuPanel: once the inventory had been opened, that rule made every DOM text write in the page (e.g. the
+         FPS counter, twice a second) restyle ~800 elements in a player trace. */
+      #menuPanel.inv-pane-active {
         top:calc(var(--oy) + 1 * var(--row));
         height:calc(16 * var(--row));
       }
-      #menuPanel:has(#mpInventory.active) #mpInventory {
+      #menuPanel.inv-pane-active #mpInventory {
         container-type:inline-size; /* Inventory geometry uses the actual pane width, not an assumed outer-menu width. */
         --inv-col:calc(100cqw / 54);
         --inv-row:calc((16 * var(--row) - 1.18 * var(--row)) / 28);
         --inv-font-xs:11px;
         --inv-font-sm:clamp(11px,calc(.23 * var(--row)),14px);
       }
-      #menuPanel:has(#mpInventory.active) #mpInventory .iib-icon { font-size:clamp(18px,calc(.64 * var(--row)),30px); }
-      #menuPanel:has(#mpInventory.active) #mpInventory .ii-icon { font-size:clamp(28px,calc(.98 * var(--row)),46px); }
+      #menuPanel.inv-pane-active #mpInventory .iib-icon { font-size:clamp(18px,calc(.64 * var(--row)),30px); }
+      #menuPanel.inv-pane-active #mpInventory .ii-icon { font-size:clamp(28px,calc(.98 * var(--row)),46px); }
 
       #mpInventory { --inv-ui-accent:rgba(249,226,138,.92); --inv-font-xs:11px; --inv-font-sm:clamp(11px,calc(.23 * var(--row)),14px); }
       #mpInventory .inv-wallet { border:1px solid rgba(240,208,64,.26); border-radius:999px; background:rgba(240,208,64,.07); font-weight:700; text-shadow:0 1px 2px #0008; }
