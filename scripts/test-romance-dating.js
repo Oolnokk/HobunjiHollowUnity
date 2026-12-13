@@ -86,6 +86,7 @@ const run = file => vm.runInContext(read(file), context, { filename: file });
 run('docs/js/activity-events.js');
 run('docs/js/world-action-input-claims.js');
 run('docs/config/romance-config.js');
+run('docs/config/romance-family-reproduction.js');
 run('docs/js/npc-scheduling.js');
 run('docs/js/npc-social-relationship-bridge-v2.js');
 run('docs/js/romance-family.js');
