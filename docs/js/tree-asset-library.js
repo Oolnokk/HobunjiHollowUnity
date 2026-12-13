@@ -355,9 +355,9 @@
       if (!materials.some(m => m && m.visible !== false && m.opacity !== 0)) return;
       for (let node = child; node && node !== template; node = node.parent) {
         if (node.visible === false) return;
-        node.updateMatrix?.(); // Loaded nodes are static; validate once before cloning.
+        if (node.matrixAutoUpdate !== false) node.updateMatrix?.(); // Respect imported manual matrices.
         const e = node.matrix?.elements;
-        if (!e || e.some((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) > 1e-7)) return;
+        if (!e || e.some((v, i) => !Number.isFinite(v) || Math.abs(v - (i % 5 === 0 ? 1 : 0)) > 1e-7)) return;
       }
       if (template.visible === false) return;
       const local = child.userData?.climbBranchLocal || template.userData?.climbBranchLocal;
