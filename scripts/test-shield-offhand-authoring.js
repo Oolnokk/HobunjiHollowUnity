@@ -10,6 +10,9 @@ for(const path of ['docs/js/hand-tool-grips.js','docs/js/shield-equipment.js'])v
 const G=root.HobunjiHandToolGrips,S=root.HobunjiShieldEquipment;
 assert.equal(G.offhandAttachmentForTool('roundshield_nativeCopper').z,.045);
 assert.equal(G.offhandAttachmentForTool('dagger_tinBronze').independentGuard,true);
+const authoredGuard=G.offhandAttachmentForTool('dagger').guard; // Author's six neutral channels; independent of provisional elbows.
+for(const [axis,value] of Object.entries({x:.18,y:.05,z:.005,pitch:0,yaw:130,roll:36}))assert.equal(authoredGuard[axis],value);
+assert.equal(authoredGuard.elbow.y,-.14);
 assert.equal(G.offhandAttachmentForTool('hatchet'),null);
 assert.equal(G.offhandAttachmentForTool('__proto__'),null);
 assert.equal(G.currentSecondaryGripAnimationState().dualWieldInfluence,1);

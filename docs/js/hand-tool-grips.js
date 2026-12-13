@@ -3461,10 +3461,10 @@
       counterWindup:{x:.05,y:.19,z:.23,pitch:-70,yaw:-50,roll:10,elbow:{x:.04,y:-.13,z:.09}},
       counterStrike:{x:.03,y:.20,z:.27,pitch:-65,yaw:-45,roll:10,elbow:{x:.04,y:-.12,z:.11}}},
     dagger: {x:0,y:0,z:0,pitch:0,yaw:0,roll:0,scale:1,independentGuard:true,
-      guard:{x:.18,y:.10,z:.22,pitch:-65,yaw:65,roll:25,elbow:{x:.04,y:-.14,z:.05}},
+      guard:{x:.18,y:.05,z:.005,pitch:0,yaw:130,roll:36,elbow:{x:.04,y:-.14,z:.05}},
       counterWindup:{x:.06,y:.19,z:.30,pitch:-30,yaw:50,roll:65,elbow:{x:.03,y:-.12,z:.10}},
       counterStrike:{x:.04,y:.17,z:.32,pitch:-20,yaw:40,roll:75,elbow:{x:.03,y:-.12,z:.12}}},
-  }; // Provisional guard pose, authorable in the existing Grip tab.
+  }; // Dagger neutral pose from the author's Grip JSON; elbows and counter phases remain provisional.
   const OFFHAND_CHANNELS = ['x','y','z','pitch','yaw','roll']; // Shared validation and editor controls.
   function offhandNumber(v, fallback, min, max) {
     return typeof v==='number'&&Number.isFinite(v)?Math.max(min,Math.min(max,v)):fallback;
