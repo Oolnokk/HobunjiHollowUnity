@@ -370,7 +370,14 @@
   // Wait, or a sleep anywhere but a farmhouse bed can never deliver a baby or open the adoption dream.
   function onTimePassage(event) {
     const detail = event?.detail || {};
-    if (Number(detail.actualHours) > 0) resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
+    if (Number(detail.actualHours) > 0) {
+      resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
+      const plan = fam.pregnancy; // Passage completion also covers Wait and non-farmhouse sleep crossing the announcement date.
+      if (plan && !plan.born && plan.kind === 'adoption' && plan.spouseId === R?.getSpouse?.()?.npcId) {
+        migrateFamilyPlan(plan);
+        if (checkedLegacyPlan === plan) announceAdoption(plan, Number(detail.to?.day));
+      }
+    }
     const me = Array.isArray(detail.participants) ? detail.participants.find(participant => participant.local) : null;
     if (!me || me.kind !== 'sleep' || !(Number(detail.actualHours) > 0)) return;
     if (Number.isFinite(detail.id)) { if (detail.id <= lastDreamCompletionId) return; lastDreamCompletionId = detail.id; }
@@ -378,10 +385,10 @@
     const p = fam.pregnancy;
     if (!p || p.born || !Number.isFinite(day) || day < p.dueRawDay) return;
     migrateFamilyPlan(p); // A qualifying sleep may complete before the first post-load lifecycle tick.
+    if (checkedLegacyPlan !== p) return; // Never deliver a child before both parent identities are available.
     if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
     if (me.bed?.areaId !== 'interior') return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
     if (p.kind === 'adoption') {
-      announceAdoption(p, day); // Catch up if a passage crossed the announcement day before the lifecycle tick.
       setTimeout(() => { if (fam.pregnancy === p && !p.born) openDreamDecision(); }, 900);
       return;
     }
