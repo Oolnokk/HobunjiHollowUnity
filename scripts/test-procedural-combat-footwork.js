@@ -346,6 +346,12 @@ assert.equal(lurch.legs.getStandingPoseDebug().motionMode, 'suppressed', 'death/
 lunge.legs.update(NaN, Infinity, false);
 assert.strictEqual(lunge.legs.getStandingPoseDebug().motionMode, 'idle');
 assert.strictEqual(lunge.legs.getStandingPoseDebug().gait.strideLength, 0);
+// At impact, the actual solved ankle (including sole clearance) must be a full anatomical leg length from the rotated hip.
+function assertKickExtended(pose, side) {
+  const foot = pose[side], hip = pose.footOrientation.kickHipAnchors[side];
+  const length = Math.max(.001, pose.posteriorY - foot.contactY);
+  near(Math.hypot(foot.targetX - hip.x, foot.targetY + pose.groundSupport[side].offsetY - hip.y, foot.targetZ - hip.z), length);
+}
 // Kick footwork uses the same live rig and external combat clock, without a new animation timer.
 for (const height of [0.5, 1, 2]) {
   for (const side of ['left', 'right']) {
@@ -358,12 +364,14 @@ for (const height of [0.5, 1, 2]) {
     near(entry[side].targetZ, before[side].targetZ);
     const chamber = sample(.30);
     const strike = sample(.48);
+    assertKickExtended(strike, side);
     assert(strike[side].targetZ > chamber[side].targetZ);
     assert(strike[side].targetY > chamber[side].targetY);
     near(strike[support].targetY, strike[support].contactY);
     near(strike.gait.cadenceHz, 0);
     near(actor.legs.getRunLean(), 0);
     const hold = sample(.62);
+    assertKickExtended(hold, side);
     near(hold[side].targetZ, strike[side].targetZ);
     const retracted = sample(.65 + (1 - .65) * .55);
     near(retracted[side].targetY, chamber[side].targetY); // Re-chamber before planting.
@@ -378,7 +386,7 @@ for (const height of [0.5, 1, 2]) {
     assert(resumed.gait.cadenceHz > 0);
     sample(.3);
     const custom = sample(.7, { wf: .5, sf: .7, hf: .8, height: .6, reach: .7 });
-    near(custom[side].targetZ, custom.gait.legLength * .7);
+    assertKickExtended(custom, side);
     actor.legs.update(1 / 60, 0, false);
     const idle = actor.legs.getStandingPoseDebug();
     assert.equal(idle.motionMode, 'idle');
@@ -462,6 +470,8 @@ for (let i = 0; i < 2; i++) {
   const chamber = sideSample(i, .3);
   const strike = sideSample(i, .48);
   const hold = sideSample(i, .62);
+  assertKickExtended(strike, sides[i]);
+  assertKickExtended(hold, sides[i]);
   near(strike[support].targetY, strike[support].contactY);
   for (const axis of ['pitch', 'yaw', 'roll']) {
     assert(Math.abs(strike.kick.bodyRotationDeg[axis]) > Math.abs(chamber.kick.bodyRotationDeg[axis]));
@@ -567,9 +577,12 @@ assert(Number.isFinite(len) && len>0, 'standing length available for authored ta
 near(customChamber.right.targetX-customNeutral.right.targetX,.18*len);
 near(customChamber.right.targetY-customNeutral.right.targetY,.55*len);
 near(customChamber.right.targetZ,-.12*len);
-near(customStrike.right.targetX-customNeutral.right.targetX,-.25*len);
+assertKickExtended(customStrike, 'right');
 near(customStrike.right.targetY-customNeutral.right.targetY,.8*len);
-near(customStrike.right.targetZ,.65*len);
+const strikeHip = customStrike.footOrientation.kickHipAnchors.right; // Horizontal direction of the authored endpoint is preserved from the rotated socket.
+const authoredDx = customNeutral.right.targetX - .25*len - strikeHip.x;
+const authoredDz = .65*len - strikeHip.z;
+near((customStrike.right.targetX-strikeHip.x)*authoredDz, (customStrike.right.targetZ-strikeHip.z)*authoredDx);
 for(const key of ['targetX','targetY','targetZ']) near(customStrike.left[key],customNeutral.left[key]);
 sampleCustom(.92);
 const seekBack=sampleCustom(.25);
@@ -609,6 +622,7 @@ scrubActor.legs.dispose();
       q.forEach((v,i)=>near(v,i===3?1:0));
       assert(Math.abs(d.footOrientation[supportKey][0])+Math.abs(d.footOrientation[supportKey][2])>.1,'support foot counter-levels the non-neutral shin');
       near(d.groundSupport[side].offsetY,0);
+      if (progress >= .5) assertKickExtended(d, side);
     }
     const landing=sample(.99999);
     assert(landing.footOrientation.kickShinFollow[side]<.001,'landing returns to floor orientation');
@@ -623,6 +637,39 @@ scrubActor.legs.dispose();
 
 // Drive the actual controls with DOM-shaped fields, not a copy of the event handlers.
 const editorHtml = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
+// Execute the real global key handler and playback callback against minimal focused controls.
+{
+  const playbackSource = editorHtml.slice(editorHtml.indexOf('function togglePreviewPlayback()'), editorHtml.indexOf("$('resetPreviewBtn').onclick"));
+  const button = { textContent: '' };
+  let keyHandler;
+  const playback = new Function('$', 'window', 'let playing = false, gizmoMode = "translate"; function setGizmoMode(mode) { gizmoMode = mode; }\n' + playbackSource + '\nreturn () => ({ playing, gizmoMode });')(
+    () => button, { addEventListener(type, callback, capture) { assert.equal(type, 'keydown'); assert.equal(capture, true); keyHandler = callback; } }
+  );
+  function press(overrides = {}) {
+    const event = { code: 'Space', key: ' ', preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...overrides };
+    keyHandler(event);
+    return event;
+  }
+  for (const tagName of ['CANVAS', 'INPUT', 'SELECT', 'TEXTAREA', 'BUTTON']) {
+    const before = playback().playing;
+    const event = press({ target: { tagName } });
+    assert(event.prevented && event.stopped);
+    assert.equal(playback().playing, !before);
+    assert.equal(playback().gizmoMode, 'off');
+    assert.equal(button.textContent, playback().playing ? '⏸ Pause' : '▶ Play');
+    const repeat = press({ repeat: true });
+    assert(repeat.prevented && repeat.stopped);
+    assert.equal(playback().playing, !before);
+  }
+  for (const overrides of [{shiftKey:true}, {ctrlKey:true}, {altKey:true}, {metaKey:true}, {isComposing:true}, {code:'KeyA',key:'a'}]) {
+    const before = playback().playing;
+    assert(!press(overrides).prevented);
+    assert.equal(playback().playing, before);
+  }
+  const before = playback().playing;
+  button.onclick();
+  assert.equal(playback().playing, !before);
+}
 const authorFields = new Map();
 function authorField(id, type, dataset = {}) {
   const events = {}; // Minimal DOM event registration allows the actual bind callbacks to execute.
@@ -665,6 +712,12 @@ for (const action of standaloneActions) {
     assert(preset[phase].rightHand.enabled && !preset[phase].secondaryGrip.enabled && !preset[phase].dualWield.enabled);
     near(preset[phase].bodyYaw,0);
   }
+  const presetRig = rig(); // Every standalone kick uses the same full-extension rule at strike and hold.
+  for (const progress of [preset.strikeFrac, (preset.strikeFrac + preset.holdFrac)/2, preset.holdFrac]) {
+    const pose = tick(presetRig.legs, 0, {kick: {...preset.kick, progress, wf:preset.windupFrac, sf:preset.strikeFrac, hf:preset.holdFrac, previewFromNeutral:true}}, 1);
+    assertKickExtended(pose, preset.kick.side);
+  }
+  presetRig.legs.dispose();
   const height=preset.kick.height;
   preset.kick.height=999;
   preset.neutral.rightHand.x=999;
