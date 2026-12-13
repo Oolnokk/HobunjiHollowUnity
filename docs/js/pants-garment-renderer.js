@@ -16,10 +16,10 @@
   if (global.PantsGarmentRenderer) return;
 
   const HOOP_CORE = 0.03, HOOP_FADE = 0.07; // Distance (garment units) around an ankle spline that is fully rigid, and where that fades out.
-  const DEFAULT_SEGMENTS = 64; // Vertices per side of the garment grid: fine enough that weight transitions deform smoothly instead of faceting.
+  const DEFAULT_SEGMENTS = 24; // Standalone full-grid fallback: 576 triangles per leg, near the default player portrait's 616.
   const PANTS_REST_PLANE_Z = 0; // Garment rest art shares the portrait plane, rather than protruding through its front pixels.
-  const NPC_SEGMENTS = 32; // Fallback for meshBudget:'npc' when PNGPlaneAvatar.meshBudget is absent; its table is the one place to tune this.
-  const segmentsForBudget = mode => (mode === 'npc' ? (global.PNGPlaneAvatar?.meshBudget?.table?.npc?.pantsSegments || NPC_SEGMENTS) : DEFAULT_SEGMENTS);
+  const NPC_SEGMENTS = 18; // Standalone NPC-grid fallback: 324 triangles per leg, near the default NPC portrait's 320.
+  const segmentsForBudget = mode => global.PNGPlaneAvatar?.meshBudget?.resolve?.(mode)?.pantsSegments || (mode === 'npc' ? NPC_SEGMENTS : DEFAULT_SEGMENTS); // Shared budget owns both modes when loaded.
   const NPC_DEFAULT_PANTS_DYE = 'dye:CLOTH:brown'; // Same dye-reference format as the NPC overwear dye (appliedDyes.CLOTH).
   const PANTLESS_SPECIES = new Set(['omgurku', 'nohuknuk']); // Anatomies without ordinary humanoid pants geometry.
   const NO_DEFAULT_PANTS = new Set([...PANTLESS_SPECIES, 'kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Species that retain bare legs unless explicitly dressed.
@@ -37,6 +37,121 @@
   const normalizeSpecies = value => String(value || '').trim().toLowerCase().replace(/_/g, '-');
   const isPantlessSpecies = speciesId => PANTLESS_SPECIES.has(normalizeSpecies(speciesId));
   const normalizeGender = value => String(value || '').trim().toLowerCase();
+  const PORTRAIT_PRIORITY_SPECIES = new Set(['kenkari', 'rakakoan', 'rakako-an', "rakako'an", 'rakako’an', 'porakaneki']); // Kenkari clothing/portrait inheritors share this intra-actor layer.
+  const portraitPriorityFor = species => PORTRAIT_PRIORITY_SPECIES.has(normalizeSpecies(species));
+  const PORTRAIT_PRIORITY_PANTS_ORDER = 1.9; // Below both owner face stages (including the shoulder-pet stack); not a world-depth exemption.
+
+  // The shoulder-pet color stack uses depth-tested, depth-write-free art to
+  // let the later owner face win over a geometrically nearer paired sprite.
+  // Scope the same state to the pants' native color draw, so all tools use
+  // it without needing the gameplay compositor or an extra render pass.
+  // Borrow the retired floor-reset bit for one owner's foot draw only.
+  // Bit 0 remains water tint; bits 2–7 remain shared owner/ruin masks.
+  const PANTS_FOOT_BIT = 0x02;
+  const footStencilKeys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
+  const pantsStampKeys = ['colorWrite','depthWrite','depthTest','depthFunc',...footStencilKeys];
+  let pendingFootOcclusion = null; // Synchronous direct-draw cleanup, never a scene-wide mask.
+  const unsafeFootMaskRenderers = global.HobunjiOwnerStencilUnsafeRenderers ||= new WeakSet(); // A failed GPU release must not affect the next owner's feet.
+  function pantsVisibleInFootPass(pants, camera) {
+    const layers = pants.layers.mask; // World membership survives shell and water-only portrait passes.
+    const overlay = 1 << (global.HobunjiRenderLayers?.HELD_OVERLAY ?? 29);
+    return (layers & 1) !== 0 || (layers & overlay & (camera?.layers?.mask ?? 0)) !== 0;
+  }
+  function finishFootOcclusion() {
+    // All existing world-pass cleanup sites already call this shared scratch-bit owner.
+    global.HobunjiOverwearHandOcclusion?.finish?.();
+    pendingFootOcclusion?.();
+  }
+  function beginFootOcclusion(THREE, handle, renderer, scene, camera, foot, drawMaterial) {
+    finishFootOcclusion();
+    if (!handle?.ready || handle.disposed || handle.footOcclusionSuspended || !drawMaterial) return false;
+    const pants = handle.mesh, source = pants?.material; // Live skinned sprite, including its alpha and overlay mask.
+    if (!source?.map || source === drawMaterial || source.visible === false || !pants.parent || !pantsVisibleInFootPass(pants, camera)) return false;
+    let node = pants; // Reject hidden or detached clothing.
+    while (node && node !== scene) { if (node.visible === false) return false; node = node.parent; }
+    if (node !== scene) return false;
+    const override = scene.overrideMaterial; // Only the actual foot or its generated outline may borrow the mask.
+    if (override && (drawMaterial !== override || !(override.userData?.hobunjiGeneratedShellOutline || override.userData?.hobunjiScreenOutlineMask))) return false;
+    if (!override && drawMaterial !== foot.material && !foot.material?.includes?.(drawMaterial)) return false;
+    const stats = handle.footOcclusion ||= {maskedDraws:0,releases:0,fallbacks:0,failures:0,lastMode:'none'};
+    const fallback = mode => { stats.fallbacks++; stats.lastMode=mode; return false; };
+    if (unsafeFootMaskRenderers.has(renderer)) return fallback('unsafe-stencil');
+    const gpu = typeof renderer.drawObjectNow === 'function'; // Existing WebGPU direct-draw bridge.
+    const target = renderer.getRenderTarget?.(); // Inspect the active framebuffer.
+    if (target ? !target.stencilBuffer : gpu ? renderer.stencil === false : !renderer.getContext?.()?.getContextAttributes?.()?.stencil) return fallback('no-stencil');
+    if (!gpu && (!renderer.renderBufferDirect || !renderer.state?.buffers?.stencil)) return fallback('no-direct-draw');
+    if (drawMaterial.stencilWrite && drawMaterial.stencilFunc !== THREE.AlwaysStencilFunc) return fallback('other-stencil-test');
+    const saved = Object.fromEntries(footStencilKeys.map(key => [key, drawMaterial[key]])); // Preserve water replay's writes.
+    const stamp = release => {
+      const prior = Object.fromEntries(pantsStampKeys.map(key => [key, source[key]])); // Restore garment flags even on failure.
+      try {
+        Object.assign(source,{colorWrite:false,depthWrite:false,depthTest:!release,depthFunc:THREE.LessEqualDepth,
+          stencilWrite:true,stencilWriteMask:PANTS_FOOT_BIT,stencilFunc:THREE.AlwaysStencilFunc,
+          stencilRef:PANTS_FOOT_BIT,stencilFuncMask:PANTS_FOOT_BIT,stencilFail:THREE.KeepStencilOp,
+          stencilZFail:THREE.KeepStencilOp,stencilZPass:release?THREE.ZeroStencilOp:THREE.ReplaceStencilOp});
+        if (gpu) return renderer.drawObjectNow(pants,source,scene,camera) !== false;
+        pants.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,pants.matrixWorld);
+        pants.normalMatrix.getNormalMatrix(pants.modelViewMatrix);
+        renderer.renderBufferDirect(camera,scene,pants.geometry,source,pants,null);
+        return true;
+      } finally { Object.assign(source,prior); }
+    };
+    const clearFailedMask = () => {
+      // Recover only the borrowed bit after an exceptional WebGL draw.
+      if (gpu) return false; // Full GPU clear would destroy other owners' stencil bits.
+      const buffer=renderer.state?.buffers?.stencil;
+      if (!buffer) return false;
+      try { buffer.setMask(PANTS_FOOT_BIT); buffer.setClear(0); renderer.clear(false,false,true); }
+      finally { buffer.setMask(0xff); buffer.setTest(false); }
+      return true;
+    };
+    pendingFootOcclusion = () => {
+      pendingFootOcclusion = null;
+      Object.assign(drawMaterial,saved);
+      try {
+        if (!stamp(true)) throw Error('pants stencil release unavailable');
+        stats.releases++;
+      } catch (_) {
+        stats.failures++; stats.lastMode='release-failed';
+        let cleared = false; // Only successful masked clear makes the bit reusable.
+        try { cleared = clearFailedMask(); } catch (_) {}
+        if (!cleared) unsafeFootMaskRenderers.add(renderer);
+      }
+    };
+    try {
+      if (!stamp(false)) { pendingFootOcclusion=null; return fallback('direct-draw-unavailable'); } // No submission to release.
+      Object.assign(drawMaterial,{stencilWrite:true,stencilWriteMask:saved.stencilWrite?(saved.stencilWriteMask & ~PANTS_FOOT_BIT):0,
+        stencilFunc:THREE.NotEqualStencilFunc,stencilRef:(saved.stencilWrite?saved.stencilRef & ~PANTS_FOOT_BIT:0)|PANTS_FOOT_BIT,
+        stencilFuncMask:PANTS_FOOT_BIT,stencilFail:THREE.KeepStencilOp,
+        stencilZFail:saved.stencilWrite?saved.stencilZFail:THREE.KeepStencilOp,
+        stencilZPass:saved.stencilWrite?saved.stencilZPass:THREE.KeepStencilOp});
+      stats.maskedDraws++; stats.lastMode='owner-mask';
+      return true;
+    } catch (_) { stats.failures++; finishFootOcclusion(); return fallback('mask-failed'); }
+  }
+
+  function installPortraitPriorityColor(mesh) {
+    const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+    let pending = null; // The exact drawn material and its original flag (wardrobe/material replacement safe).
+    const restore = () => { if (pending) { pending.material.depthWrite = pending.depthWrite; pending = null; } };
+    mesh.onBeforeRender = function portraitPriorityPantsBefore(renderer, scene, camera, geometry, material, group) {
+      restore(); // Recover even if the previous native draw failed before its after hook.
+      before?.call(this, renderer, scene, camera, geometry, material, group);
+      if (!material || scene?.overrideMaterial || !(Number(camera?.layers?.mask) & 1)
+          || material.colorWrite === false || material.stencilWrite === true || material.depthTest === false) return;
+      const frame = global.RenderHooks?.currentWorldFrame?.();
+      const pass = frame?.renderer === renderer && frame.scene === scene ? global.WorldRenderPipeline?.currentPass?.() : null;
+      if (pass && pass !== 'main' && pass !== 'idle') return; // Never modify dedicated depth/shell/ID draws.
+      if (material.depthWrite) {
+        pending = { material, depthWrite: material.depthWrite };
+        material.depthWrite = false; // Only this garment, only while its color is submitted.
+      }
+    };
+    mesh.onAfterRender = function portraitPriorityPantsAfter(...args) {
+      try { restore(); } finally { after?.apply(this, args); }
+    };
+    return restore; // Also restored by handle disposal or a material replacement.
+  }
   
   const characterKey = (speciesId, gender) => `${normalizeSpecies(speciesId)}::${normalizeGender(gender)}`;
 
@@ -46,8 +161,10 @@
   }
 
   function resolveCharacter(speciesId, gender) {
-    const characters = rigConfig().characters || {};
-    return characters[characterKey(speciesId, gender)] || characters[FALLBACK_CHARACTER_KEY] || null;
+    const config = rigConfig(), key = characterKey(speciesId, gender); // Same normalized key for authored and automatic profiles.
+    const seed = config.automaticCharacters?.[key], fallback = config.characters?.[FALLBACK_CHARACTER_KEY];
+    const authored = config.characters?.[key];
+    return authored ? { ...(seed || fallback), ...authored } : seed || fallback || null;
   }
 
   // The pants render parent can be a wrapper: find its child portrait's actual front canvas once at attachment.
@@ -146,7 +263,9 @@
     return { posterior: hipP, ankleY: ankleP.y, legLength: Math.hypot(ankleP.x - hipP.x, ankleP.y - hipP.y) };
   }
 
-  const hasAuthoredCharacter = (speciesId, gender) => !!(rigConfig().characters || {})[characterKey(speciesId, gender)];
+  // A missing or invalid waist spline is not an authored waist, even if other fit properties exist.
+  const hasAuthoredWaist = record => !!core()?.validateFivePointSpline(record?.portraitBeltSpline)
+    && Math.max(...record.portraitBeltSpline.map(p => p.x)) - Math.min(...record.portraitBeltSpline.map(p => p.x)) > 1e-6;
 
   // The species' posterior (hip pivot) height as a portrait-canvas y: the live thigh origin through the portrait plane.
   function posteriorPortraitY(THREE, model, plane, nodes) {
@@ -206,6 +325,67 @@
       return { x: point.x, y: point.y };
     };
     return core().portraitMapping(corner(0, 0), corner(1, 0), corner(0, 1));
+  }
+
+  // Preserve every authored vertex, UV and triangle. Only the occupied index
+  // prefix is submitted; the unused suffix retains topology for CPU normals.
+  function compactGarmentAlphaIndices(segments, fullIndex, width, height, rgba) {
+    const cells = segments * segments; // Original left-half then right-half traversal.
+    if (!rgba || width <= 0 || height <= 0 || rgba.length !== width * height * 4)
+      return { indices: fullIndex, count: fullIndex.length };
+    const keep = new Uint8Array(cells); // Conservative occupancy of each bilinear-filtered UV cell.
+    let cell = 0, kept = 0;
+    for (const [from, to] of [[0, segments >> 1], [segments >> 1, segments]]) {
+      for (let row = 0; row < segments; row++) {
+        const y0 = Math.max(0, Math.floor(row * height / segments) - 1);
+        const y1 = Math.min(height - 1, Math.ceil((row + 1) * height / segments) + 1);
+        for (let col = from; col < to; col++, cell++) {
+          const x0 = Math.max(0, Math.floor(col * width / segments) - 1);
+          const x1 = Math.min(width - 1, Math.ceil((col + 1) * width / segments) + 1);
+          let occupied = false;
+          for (let y = y0; y <= y1 && !occupied; y++) {
+            for (let x = x0; x <= x1; x++) {
+              if (rgba[(y * width + x) * 4 + 3] !== 0) { occupied = true; break; }
+            }
+          }
+          if (occupied) { keep[cell] = 1; kept++; }
+        }
+      }
+    }
+    // Empty/placeholder canvas: fail open and avoid zero-index GPU draws.
+    if (!kept || kept === cells) return { indices: fullIndex, count: fullIndex.length };
+    const indices = new fullIndex.constructor(fullIndex.length); // Same index type and vertex IDs.
+    let visible = 0, hidden = kept * 6;
+    for (let i = 0; i < cells; i++) {
+      const start = i * 6, dest = keep[i] ? visible : hidden;
+      for (let j = 0; j < 6; j++) indices[dest + j] = fullIndex[start + j];
+      if (keep[i]) visible += 6; else hidden += 6;
+    }
+    return { indices, count: kept * 6 };
+  }
+
+  function updateGarmentAlphaDrawRange(THREE, handle, canvas, texture) {
+    const geometry = handle.geometry, index = geometry.getIndex();
+    if (!index || index.count !== handle.segments * handle.segments * 6) return;
+    // Canonical PNGs use linear filtering, clamped UVs and no mipmaps.
+    // Unreadable or other samplers retain the full grid instead.
+    let rgba = null;
+    const width = canvas?.width || 0, height = canvas?.height || 0;
+    if (texture?.generateMipmaps === false && texture.minFilter === THREE.LinearFilter
+        && texture.magFilter === THREE.LinearFilter && texture.wrapS === THREE.ClampToEdgeWrapping
+        && texture.wrapT === THREE.ClampToEdgeWrapping && texture.flipY !== false) {
+      try { rgba = canvas.getContext('2d')?.getImageData(0, 0, width, height).data || null; }
+      catch (_) { /* Tainted or unsupported canvas: full coverage. */ }
+    }
+    const full = handle.fullGarmentIndex ||= index.array.slice(); // Restore original order for later appearances.
+    const next = compactGarmentAlphaIndices(handle.segments, full, width, height, rgba);
+    // Reuse the GPU index buffer; no geometry or attribute churn in the foot draw.
+    if (index.array.some((value, i) => value !== next.indices[i])) {
+      index.array.set(next.indices);
+      index.needsUpdate = true;
+    }
+    geometry.setDrawRange(0, next.count);
+    handle.alphaDrawTriangles = next.count / 3; // Existing mobile debug owner reports submitted grid size.
   }
 
   // Static part of the garment for one avatar: rest vertices, weights, 2D bones in avatar-local space.
@@ -392,6 +572,18 @@
       }
     }
     return Number.isFinite(front) ? Math.max(0, Math.min(0.3, front - PANTS_REST_PLANE_Z + 0.01)) : 0;
+  }
+
+  // A cached homogeneous neck sample stores two weighted rest points (neck and head-scale child).
+  // Apply the rotation-only matrix difference, leaving leg animation and the authored spine shift intact.
+  function weightedNeckDelta(samples, offset, matrices, axis) {
+    let delta = 0; // One model-space coordinate of the garment displacement.
+    for (let bone = 0; bone < 2; bone++) {
+      const s = offset + bone * 4, m = bone * 16 + axis;
+      delta += samples[s] * matrices[m] + samples[s+1] * matrices[m+4]
+        + samples[s+2] * matrices[m+8] + samples[s+3] * matrices[m+12];
+    }
+    return delta;
   }
 
   // ── GPU skinning ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -657,7 +849,10 @@
     if (!characterRecord && isPantlessSpecies(speciesId)) return null; // The author's live preview (explicit records) can still show them.
     const Core = core();
     const garment = garmentRecord || rigConfig().garments?.[garmentId]; // The editor passes its live, unsaved authoring records here.
-    let character = characterRecord || resolveCharacter(speciesId, gender);
+    const config = rigConfig(), key = characterKey(speciesId, gender); // Resolve fit policy independently from the merged defaults.
+    const authoredRecord = characterRecord || config.characters?.[key];
+    const autoSeed = config.automaticCharacters?.[key];
+    let character = characterRecord ? { ...(resolveCharacter(speciesId, gender) || {}), ...characterRecord } : resolveCharacter(speciesId, gender);
     const plane = findPortraitPlane(avatarGroup);
     const nodes = findLegNodes(legHandle);
     if (!THREE || !Core || !garment || !character || !plane || !nodes) return null;
@@ -667,9 +862,10 @@
       const x = Number(factors?.x), y = Number(factors?.y); // Body width/height scales from the existing character-rig owner.
       return x > 0 && y > 0 && Number.isFinite(x) && Number.isFinite(y) ? (x + y) / (2 * x) : 1;
     };
-    const authoredWaist = !!characterRecord || hasAuthoredCharacter(speciesId, gender); // Explicit and registry fits own the waistband; only missing profiles auto-fit.
-    if (!authoredWaist) { // No authored beltline for this species: default to its posterior height (or the image edge if that is below the image).
-      character = { ...character, portraitBeltSpline: Core.defaultBeltAtPosterior(posteriorPortraitY(THREE, avatarGroup, plane, nodes)) };
+    const authoredWaist = hasAuthoredWaist(authoredRecord); // Explicit valid waistlines win; missing values automatically fit the torso.
+    if (!authoredWaist) {
+      const seedSpline = hasAuthoredWaist(autoSeed) ? autoSeed.portraitBeltSpline : Core.defaultBeltAtPosterior(posteriorPortraitY(THREE, avatarGroup, plane, nodes)); // Reuse historical anatomical starting proportions when available.
+      character = { ...character, portraitBeltSpline: seedSpline };
     }
     const authoredXs = authoredWaist ? character.portraitBeltSpline.map(point => point.x) : null; // Normalized authored horizontal limits, reused on neutral rebinds.
     const authoredBounds = authoredXs ? { left: Math.min(...authoredXs), right: Math.max(...authoredXs) } : null; // Explicit width and centre are authoritative.
@@ -678,7 +874,8 @@
     // Keep the authored character fit as the baseline; apply a separate width field to the torso, not the entire trousers.
     const feet = (footObjects || ['left_foot', 'right_foot'].map(foot => legHandle.group?.getObjectByName?.(foot))).filter(Boolean); // The procedural foot models.
     const footLift = footFrontLift(THREE, avatarGroup, feet);
-    const data = buildGarmentData(THREE, Core, avatarGroup, plane, garment, character, segmentsForBudget(meshBudget));
+    const segments = segmentsForBudget(meshBudget); // Resolve once for geometry construction and all later sampling.
+    const data = buildGarmentData(THREE, Core, avatarGroup, plane, garment, character, segments);
     if (!data) return null;
     const dims = portraitDimensions(avatarGroup, plane); // Loose character-sized envelope, independent of map position.
     const localPoseLimit = 8 * Math.max(dims.width, dims.height, 0.05); // Reject grossly invalid local samples, not normal animations.
@@ -688,7 +885,8 @@
     const handle = {
       localPoseLimit, invalidPoseFrames: 0, invalidRestSamples: 0, invalidWaistSamples: 0, invalidCuffSamples: 0, // Existing mobile diagnostic snapshot exposes rejected inputs.
       name, garmentId, legHandle, model: avatarGroup, nodes, mesh: null, disposed: false, texture: null, material: null,
-      segments: segmentsForBudget(meshBudget), geometry: data.geometry, basePositions: data.basePositions, weights: data.weights, bones2D: data.bones2D,
+      portraitPriority: portraitPriorityFor(speciesId), // Intra-character color ordering, independent of authored fit and terrain X-ray.
+      segments, geometry: data.geometry, basePositions: data.basePositions, weights: data.weights, bones2D: data.bones2D,
       beltCenter: data.beltCenter, beltEnds: data.beltEnds, beltFit: data.beltFit, torsoAlphaFit: torsoFit ? { source: torsoFit.source, row: torsoFit.row, width: torsoFit.width, authoredWidth: torsoFit.authoredWidth } : null, planeNormal: data.planeNormal, rings: data.rings, splineSpec: data.splines, debugLines: null, showSplines: !!debugSplines,
       legRollGain: Math.min(4, Math.max(1, Number(character.legRollGain) || 2)),
       openingWidthScale: 1, // Last applied X compensation; independent foot axes can change even without changing leg length.
@@ -754,6 +952,7 @@
       let bias=handle.depthBiasBase||0; // Restores normal pants coverage automatically when animation scopes release.
       for(const value of depthBiasLimits.values())bias=Math.min(bias,value);
       appliedFootDepthBias=bias;
+      handle.footOcclusionSuspended=depthBiasLimits.size>0 && bias===0; // Honor exact-contact animation scopes.
       handle.maskUniforms.uPantsDepthBias.value=bias;
       legHandle.setFootDepthPush?.(bias); // Do not move the garment or the physical foot placement.
     };
@@ -765,7 +964,7 @@
       applyFootDepthBias();
       return true;
     };
-    handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()]}); // Diagnostic snapshot on mobile.
+    handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()],footOcclusion:handle.footOcclusion||null}); // Diagnostic snapshot on mobile.
     const createMesh = canvas => {
       const surface = global.HobunjiSpritePngSurface;
       const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
@@ -805,12 +1004,14 @@
       } catch (error) { console.warn('[PantsGarmentRenderer] could not render garment art', error); return false; }
       if (handle.disposed || token !== handle.renderToken) return false;
       const { texture, material } = createMesh(canvas);
+      updateGarmentAlphaDrawRange(THREE, handle, canvas, texture); // Once per appearance, not per stamp or frame.
       if (!handle.mesh) {
         const mesh = new THREE.Mesh(handle.geometry, material);
         mesh.name = MESH_NAME;
-        mesh.renderOrder = 28;
+        mesh.renderOrder = handle.portraitPriority ? PORTRAIT_PRIORITY_PANTS_ORDER : 28;
         mesh.frustumCulled = false;
         mesh.userData.hobunjiPantsGarment = true;
+        if (handle.portraitPriority) mesh.userData.hobunjiPantsPortraitPriority = true; // The world compositor keeps this garment in the paired body color pass.
         mesh.userData.hobunjiPantsPreview = true; // Also keeps the editor's Apply-to-NPC mesh builder from mistaking this for the portrait plane.
         mesh.userData.hobunjiXrayDeformPadding = 0.8; // Conservative GPU-leg-posed scissor margin consumed by held-object-render-order.js, in local garment units.
         avatarGroup.add(mesh);
@@ -819,13 +1020,17 @@
         if (!global.HeldObjectRenderOrder?.markWaterOccludedMesh?.(mesh)) mesh.userData.hobunjiWaterOccludedBySurface = true;
         handle.mesh = mesh;
       } else {
+        handle.restorePriorityColor?.(); // Restore an interrupted color draw before releasing the old material.
         handle.material?.dispose?.();
         handle.texture?.dispose?.();
         handle.mesh.material = material;
       }
+      if (handle.portraitPriority && !handle.restorePriorityColor) handle.restorePriorityColor = installPortraitPriorityColor(handle.mesh);
+      handle.restorePriorityColor?.(); // Safe across asynchronous material swaps.
       handle.texture = texture;
       handle.material = material;
       handle.ready = true;
+      legHandle.setPantsFootOcclusion?.(handle); // Bind the ready garment to its own rig.
       return true;
     };
 
@@ -1007,9 +1212,15 @@
     // portrait's lower edge (no seam, no separate plane), and everything at or below the posterior, where the curve is pinned to the root, is
     // unchanged. The overlay mask that keeps arm/overwear art in front of the pants lives in portrait space, so the shader samples it at the
     // vertex's un-displaced position (pantsSpineShift) to stay lined up with the portrait art, which has moved the same way.
+    let neckPortraitRoot = global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(handle.model); // Current live portrait, if this garment has a humanoid skin.
+    const neckCache = { mesh: null, geometry: null, weightVersion: -1, baseVersion: -1, entries: [], last: null, applied: false }; // Recompile only on a rest fit or actual portrait-weight change.
+    let neckScratch = null; // Lazily allocated only for garments whose waist has nonzero neck influence.
+    let spineBaseShift = null; // Unturned spine displacement, retained independently of the combined shader attribute.
     const spineProfile = () => (typeof handle.spineSource === 'function' ? handle.spineSource() : handle.spineSource) || handle.model.userData?.hobunjiSpine || global.HobunjiCharacterSpine?.fromRoot?.(handle.model) || null;
     const rebuildSpineShift = profile => {
       handle.spineCurve = profile?.curve || null;
+      spineBaseShift = null;
+      neckCache.last = null; neckCache.applied = false;
       const count = handle.basePositions.length / 3;
       const maskAttribute = handle.geometry.getAttribute('pantsSpineShift');
       maskAttribute.array.fill(0);
@@ -1030,7 +1241,91 @@
         shifts[i * 3] = shift.x; shifts[i * 3 + 1] = shift.y; shifts[i * 3 + 2] = shift.z;
         maskAttribute.array[i * 3] = shift.x; maskAttribute.array[i * 3 + 1] = shift.y; maskAttribute.array[i * 3 + 2] = shift.z;
       }
-      handle.spineShift = shifts;
+      handle.spineShift = spineBaseShift = shifts;
+    };
+
+    const restoreNeckShift = () => {
+      if (!neckCache.applied) return false;
+      const attr = handle.geometry.getAttribute('pantsSpineShift');
+      if (spineBaseShift) attr.array.set(spineBaseShift); else attr.array.fill(0);
+      attr.needsUpdate = true; handle.spineShift = spineBaseShift;
+      neckCache.applied = false; neckCache.last = null;
+      return true;
+    };
+    const updateNeckShift = () => {
+      if (!neckPortraitRoot) return restoreNeckShift();
+      if (neckPortraitRoot !== handle.model && !neckPortraitRoot.parent) {
+        neckPortraitRoot = global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(handle.model); // Only revisit the hierarchy if the cached portrait detached.
+      }
+      const rig = neckPortraitRoot?.userData?.neckRig, mesh = rig?.skinnedPlane, neck = rig?.neckJoint;
+      const geo = mesh?.geometry, sample = global.PNGPlaneAvatar?.compilePortraitNeckTurnSample;
+      if (!sample || !geo || !neck?.parent || !mesh.skeleton?.boneInverses) return restoreNeckShift();
+      const attr = handle.geometry.getAttribute('pantsSpineShift');
+      let changed = false;
+      const version = geo.getAttribute('skinWeight')?.version ?? 0;
+      if (neckCache.mesh !== mesh || neckCache.geometry !== geo || neckCache.weightVersion !== version || neckCache.baseVersion !== handle.baseVersion) {
+        changed = restoreNeckShift();
+        Object.assign(neckCache, { mesh, geometry: geo, weightVersion: version, baseVersion: handle.baseVersion, last: null });
+        handle.model.updateWorldMatrix?.(true, false);
+        mesh.updateWorldMatrix?.(true, false);
+        const toPlane = new THREE.Matrix4().copy(mesh.matrixWorld).invert().multiply(handle.model.matrixWorld);
+        const point = new THREE.Vector3(), weighted = new Float64Array(8);
+        const indices = [], samples = []; // Cached rest samples: only vertices in the existing waistband-to-knee fade.
+        for (let i = 0; i < handle.waistWidthInfluence.length; i++) {
+          const fade = handle.waistWidthInfluence[i];
+          if (!(fade > 0)) continue;
+          point.fromArray(handle.basePositions, i * 3).applyMatrix4(toPlane);
+          if (!sample(neckPortraitRoot, point, weighted)) continue;
+          indices.push(i);
+          for (let k = 0; k < 8; k++) samples.push(weighted[k] * fade);
+        }
+        neckCache.entries = indices;
+        handle.neckTurnSampleCount = indices.length; // Mobile diagnostic, updated only when the weight recipe changes.
+        neckCache.samples = new Float64Array(samples);
+      }
+      // Most native waists are below the neck band. No per-frame vertex work,
+      // skeleton traversal, buffer upload or new matrix scratch for those.
+      if (!neckCache.entries.length) return changed;
+      const q = neck.quaternion;
+      if (Math.hypot(q.x, q.y, q.z) < 1e-8) return restoreNeckShift() || changed;
+      neckScratch ||= {
+        modelInverse: new THREE.Matrix4(), neutral: new THREE.Matrix4(), correction: new THREE.Matrix4(),
+        toModel: new THREE.Matrix4(), bone: new THREE.Matrix4(), posed: new THREE.Matrix4(), unturned: new THREE.Matrix4(),
+        identity: new THREE.Quaternion(), current: new Float64Array(32),
+      };
+      const s = neckScratch;
+      // The same attached-bind matrix update used by portrait landmark queries.
+      handle.model.updateWorldMatrix?.(true, false);
+      neckPortraitRoot.updateWorldMatrix?.(true, false);
+      mesh.updateMatrixWorld?.(true);
+      s.modelInverse.copy(handle.model.matrixWorld).invert();
+      s.toModel.copy(s.modelInverse).multiply(mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
+      // Remove only the live neck rotation in its real parent frame. Both the
+      // rotation bone and its scaled child inherit this exact affine correction.
+      s.neutral.compose(neck.position, s.identity, neck.scale).premultiply(neck.parent.matrixWorld);
+      s.correction.copy(neck.matrixWorld).invert().premultiply(s.neutral);
+      s.current.fill(0);
+      const bones = mesh.skeleton.bones;
+      for (let channel = 0; channel < 2; channel++) {
+        const bone = channel === 0 ? neck : rig.headScaleJoint;
+        const index = bones.indexOf(bone);
+        if (index < 0) continue;
+        s.bone.copy(bone.matrixWorld).multiply(mesh.skeleton.boneInverses[index]).multiply(mesh.bindMatrix);
+        s.posed.copy(s.toModel).multiply(s.bone);
+        s.unturned.copy(s.toModel).multiply(s.correction).multiply(s.bone);
+        for (let k = 0; k < 16; k++) s.current[channel * 16 + k] = s.posed.elements[k] - s.unturned.elements[k];
+      }
+      if (!s.current.every(Number.isFinite)) return changed;
+      if (neckCache.last && s.current.every((value, i) => Math.abs(value - neckCache.last[i]) < 1e-7)) return changed;
+      neckCache.last ||= new Float64Array(32);
+      neckCache.last.set(s.current);
+      const dst = attr.array, entries = neckCache.entries;
+      for (let n = 0; n < entries.length; n++) {
+        const i = entries[n] * 3;
+        for (let axis = 0; axis < 3; axis++) dst[i+axis] = (spineBaseShift?.[i+axis] || 0) + weightedNeckDelta(neckCache.samples, n * 8, s.current, axis);
+      }
+      attr.needsUpdate = true; handle.spineShift = dst; neckCache.applied = true;
+      return true;
     };
     handle.update = (renderOnly = false) => { // Render-time joint offsets must skin the final visible pose without rebinding the neutral stance.
       const SEGMENTS = handle.segments;
@@ -1067,6 +1362,7 @@
       }
       const spine = spineProfile();
       if ((spine?.curve || null) !== handle.spineCurve) { rebuildSpineShift(spine); handle.dirty = true; } // A hunch applied (or changed) after attach reshapes the garment too.
+      if (updateNeckShift()) handle.dirty = true; // Neck-only motion must invalidate the garment even if the legs are idle.
       const gpu = gpuSkinUsable(handle);
       // Only the authored GPU material can use the padded-rest-bounds replay optimization.
       // Foreign/CPU materials deform the position buffer itself, so they use exact live bounds.
@@ -1082,7 +1378,7 @@
       hasLastPose = true;
       handle.dirty = false;
       const transforms = handle.scratch.transforms; // Channel order is Core.WEIGHT_CHANNELS: belt, leftThigh, leftCalf, rightThigh, rightCalf.
-      transforms[0] = null; // The waistband is rigid, exactly as authored.
+      transforms[0] = null; // Rigid relative to the legs; the separate portrait shift carries the waistband through neck/spine deformation.
       transforms[1] = boneTransform('left', 'hip', 'knee', aim);
       transforms[2] = boneTransform('left', 'knee', 'ankle', aim);
       transforms[3] = boneTransform('right', 'hip', 'knee', aim);
@@ -1164,6 +1460,8 @@
     handle.dispose = () => {
       if (handle.disposed) return;
       handle.disposed = true;
+      legHandle.setPantsFootOcclusion?.(null,handle); // Old garments cannot unbind replacements.
+      handle.restorePriorityColor?.();
       handles.delete(handle);
       if (legHandle.pants === handle) { legHandle.pants = null; legHandle.setFootDepthPush?.(0); } // Removing the garment also removes its render-only foot displacement.
       handle.mesh?.parent?.remove?.(handle.mesh);
@@ -1308,7 +1606,7 @@
         const xs = samples.map(sample => Core.sampleGridX(handle.basePositions, SEGMENTS, sample));
         return Math.max(...xs) - Math.min(...xs);
       };
-      handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
+      handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : autoSeed ? 'automatic-seed' : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
       const restPosition = handle.geometry.getAttribute('position'); // CPU/debug preview also sees the latest rest hem immediately.
       restPosition.array.set(handle.basePositions);
       restPosition.needsUpdate = true;
@@ -1459,6 +1757,7 @@
   }
 
   global.PantsGarmentRenderer = Object.freeze({
+    beginFootOcclusion, finishFootOcclusion,
     attach,
     attachToLegs,
     syncPresentation,
@@ -1474,11 +1773,14 @@
     gpuSkinningEnabled: () => gpuSkinGlobal,
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
     resolveCharacter,
+    portraitPriorityFor, // Shared policy exposed for diagnostics and regression fixtures.
+    segmentsForBudget, // Shared runtime and standalone-tool density diagnostic.
+    compactGarmentAlphaIndices, // Pure alpha-index regression entry.
     fitBeltToVisibleTorso, // Pure portrait-alpha fitting entry for the in-file mobile diagnostics and regression harness.
     portraitSourceCanvas, // Mobile and headless diagnostics for nested NPC canvas lookup.
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.() })), lastChange: 'Authored waistbands retain width and centre; torso alpha fitting is reserved for missing profiles. Cuffs still fit the feet.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, alphaDrawTriangles: h.alphaDrawTriangles ?? null, fullGridTriangles: 2 * h.segments * h.segments, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation. Pants use roughly two default portraits worth of triangles; transparent cells are omitted from color and owner-foot stencil submissions.' }),
   });
 })(window);

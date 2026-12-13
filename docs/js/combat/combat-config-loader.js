@@ -80,7 +80,7 @@
   const modules = [
     ['js/text-entry-keybind-guard.js?v=20260901a', () => !!window.HobunjiTextInputGuard],
     ['js/controller-modern-flow-bridge.js?v=20261204seatControl1', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
-    ['js/player-body-transform-composer.js?v=20261210h5e37e40', () => !!window.PlayerBodyTransformComposer],
+    ['js/player-body-transform-composer.js?v=20261212dialogueBodyYaw3', () => !!window.PlayerBodyTransformComposer],
     ['js/player-body-attachment-bridge.js?v=20261210smoothstrideMerge1', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],
     ['js/hat-xray-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiHatXrayHeadFacing],
@@ -111,7 +111,7 @@
     ['js/npc-gifting.js?v=20261202greatCamp1', () => !!window.NpcGifting],
     ['js/favor-heart-balance.js?v=20261122tribalHeldMerge1', () => Number(window.NpcFavorBalance?.version) >= 1],
     ['config/npcs/clothing-patterns.js?v=20260924npcweave1', () => Number(window.HobunjiNpcClothingPatterns?.version) >= 1],
-    ['js/npc-wardrobe.js?v=20261212starterPantsAudit3', () => !!window.NpcWardrobe],
+    ['js/npc-wardrobe.js?v=20261212overwearHandAudit2', () => !!window.NpcWardrobe],
     ['js/clothing-weaving-npc-compat.js?v=20261105commissionaccept1', () => Number(window.ClothingWeavingNpcCompat?.version) >= 1],
     ['js/npc-furniture-wardrobe-bridge-v5.js?v=20261101spousewardrobe2', () => Number(window.NpcFurnitureWardrobes?.version) >= 5],
     ['config/npcs/social-relations.js?v=20261210ananPew4', () => !!window.HobunjiNpcSocialRelationsConfig],

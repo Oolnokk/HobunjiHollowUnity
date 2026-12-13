@@ -430,8 +430,9 @@
     rt.depthTexture = new THREE.DepthTexture(w, h);
     if (needsStencil) {
       // HeldObjectRenderOrder uses two stencil bits while rendering the
-      // gameplay scene into this offscreen target: bit 1 protects held
-      // weapons/hands, while bit 0 identifies feet that water may repaint.
+      // gameplay scene into this offscreen target: bit 1 is temporary owner
+      // pants/foot coverage, bit 0 identifies water tint, and bits 2–7
+      // carry the held-object portrait owner IDs.
       // A plain DepthTexture leaves WebGLRenderTarget with no stencil
       // attachment, so those masks silently cannot work while outlines are on.
       rt.depthTexture.format = THREE.DepthStencilFormat;
@@ -774,7 +775,7 @@
       camera.layers.set(SHELL_LAYER);
       withMainPassMatrices(scene, () => renderer.render(scene, camera));
     } finally {
-      window.MinionCombat?.finishRuinFrontOcclusion?.(); // Recover an interrupted owner-mask draw before switching targets.
+      window.PantsGarmentRenderer?.finishFootOcclusion?.(); window.MinionCombat?.finishRuinFrontOcclusion?.(); // Recover an interrupted owner-mask draw before switching targets.
       scene.overrideMaterial = oldMaterial;
       scene.background = oldBackground;
       camera.layers.mask = oldMask;
@@ -880,7 +881,7 @@
     const rpMainPerf = PerfProfiler?.begin('render: main scene');
     renderer.setRenderTarget(_mainRT);
     try { renderer.render(activeScene, camera); mainPassMatricesFresh = activeScene; } // Later outline passes may draw with these matrices.
-    finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); PerfProfiler?.end(rpMainPerf); }
+    finally { window.PantsGarmentRenderer?.finishFootOcclusion?.(); window.MinionCombat?.finishRuinFrontOcclusion?.(); PerfProfiler?.end(rpMainPerf); }
 
     // Preserve the colour/depth result while PNG silhouettes add only the
     // missing occlusion depth needed by both outline systems.
@@ -912,13 +913,13 @@
       camera.layers.set(SHELL_LAYER);
       const endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
       try { withMainPassMatrices(activeScene, () => renderer.render(activeScene, camera)); }
-      finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
+      finally { window.PantsGarmentRenderer?.finishFootOcclusion?.(); window.MinionCombat?.finishRuinFrontOcclusion?.(); endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
     } else if (generatedOutlineMode === 'screen') {
       pass('screenOutlineMask');
       const maskPerf = PerfProfiler?.begin('render: screen outline mask');
       const endMaskPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
       try { renderScreenOutlineMask(renderer, camera, activeScene); }
-      finally { endMaskPrune?.(); PerfProfiler?.end(maskPerf); }
+      finally { window.PantsGarmentRenderer?.finishFootOcclusion?.(); endMaskPrune?.(); PerfProfiler?.end(maskPerf); }
     }
 
     if (targetMeshes.length > 0) {
@@ -1001,7 +1002,7 @@
       pass('main');
       renderer.setRenderTarget(null);
       try { renderer.render(activeScene, camera); mainPassMatricesFresh = activeScene; }
-      finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); }
+      finally { window.PantsGarmentRenderer?.finishFootOcclusion?.(); window.MinionCombat?.finishRuinFrontOcclusion?.(); }
       pass('actorProbes');
       const actorProbePerf = PerfProfiler?.begin('render: actor occlusion probes');
       window.ActorRenderOcclusion?.probeAfterBase?.(); // Same visibility checks even with all shell outlines disabled.

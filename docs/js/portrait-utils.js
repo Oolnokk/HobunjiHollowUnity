@@ -1641,6 +1641,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const omitHeadSpriteAndCosmetics = renderOptions?.omitHeadSpriteAndCosmetics === true;
   const headCosmeticsOnly = renderOptions?.headCosmeticsOnly === true; // Front-view alpha source for the 'mask' head gate: the head sprite plus every head-slot cosmetic, without arms, torso, clothing or pauldrons.
   const skipHeadSprite = renderOptions?.skipHeadSprite === true; // Headless characters (Imlao): the head sprite is simply not drawn, so everything it would have hidden shows through.
+  const onlyOverwear = renderOptions?.onlyOverwear === true; // Actual fitted overwear alpha for owner-local wing occlusion, not a color-difference approximation.
   const onlyTorsoSprite = renderOptions?.onlyTorsoSprite === true; // Unoccluded base torso art, before arms, clothing, skull or hair layers.
   const onlyHeadSprite = renderOptions?.onlyHeadSprite === true; // Used below to render an alpha mask from the fighter's undecorated base head only.
   const renderBehindView = renderOptions?.portraitView === 'behind' || renderOptions?.view === 'behind';
@@ -1953,7 +1954,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const hatOnlyUrls = hatOnly ? [...hatOnlyBackLayers, ...hatUnderLayers, ...hatOverLayers].map(({ layer }) => layer.url).filter(Boolean) : null;
   let imgMap;
   // Fast synchronous path: all images already resolved in cache — avoid async overhead.
-  const _allUrls = onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
+  const _allUrls = onlyOverwear ? [...new Set(overwearLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
   const _allResolved = _allUrls.every(url => layerImageOverrides?.has(url) || IMG_CACHE.get(url) instanceof Image);
   if (_allResolved) {
     imgMap = new Map(_allUrls.map(url => [url, layerImageOverrides?.get(url) || IMG_CACHE.get(url)]));
@@ -1999,7 +2000,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
   // Load mouth expression sprite separately — it may not exist for all species/gender combos.
   let mouthImg = null;
-  if (!onlyHeadSprite && !hatOnly && mouthSpriteUrl && renderHeadSprite) { // Head masks have no separate expression mouth.
+  if (!onlyOverwear && !onlyHeadSprite && !hatOnly && mouthSpriteUrl && renderHeadSprite) { // Head masks have no separate expression mouth.
     const _mouthCached = IMG_CACHE.get(mouthSpriteUrl);
     if (_mouthCached instanceof Image) {
       mouthImg = _mouthCached;
@@ -2010,7 +2011,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   // Capture current time after image loading so blink-state timing is accurate.
   const nowMs = Date.now();
-  const headBlinkState = getBlinkState(headUrl);
+  const headBlinkState = onlyOverwear ? null : getBlinkState(headUrl); // Clothing-only bakes must not change shared head blink capabilities.
   if (headBlinkState) {
     headBlinkState.supported = false;
     for (const blinkUrl of blinkOverlayUrlsByBase.values()) {
@@ -2027,7 +2028,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // forceEyesOpen callers: makeNpcWalker/refreshPlayerAvatar's world avatar
   // builds). A continuously-refreshed canvas (dialogue portraits, cutscenes)
   // doesn't set this and blinks normally.
-  const isBlinkFrame = !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
+  const isBlinkFrame = !onlyOverwear && !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
   const resolveXform = (layer) => layer.frame
     ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame, rearMirrored: layer.rearMirrored === true } // Padded PNG: see _portraitLayerDrawRect.
     : layer.xformPreset
@@ -2171,6 +2172,13 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   if (renderOptions?.kanthicFaceMask === 'hood' || renderOptions?.kanthicFaceMask === 'eyes') {
     if(renderOptions.kanthicFaceMask==='hood') drawBreathingLayers(hoodLayers);
     else drawEmoteLayers(eyesLayers.filter(entry=>entry.layer.pixelDyeOnly));
+    if (_needsScale) ctx.restore();
+    return;
+  }
+
+  if (onlyOverwear) {
+    drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite.
+    canvas.hobunjiOverwearOnly = true; // Reject stale renderer versions that would return a full portrait as a mask.
     if (_needsScale) ctx.restore();
     return;
   }

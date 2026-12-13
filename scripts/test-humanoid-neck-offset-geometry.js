@@ -30,6 +30,8 @@ vm.runInContext(fs.readFileSync('docs/js/character-spine.js', 'utf8'), ctx);
 vm.runInContext(`const OFFSET_BONE = 7, NECK_BONE = 8, HEAD_BONE = 9;
 const spineNodeWeightsAt = (y, base, height, posterior) => window.HobunjiCharacterSpine.nodeWeightsAt(y, base, height, posterior);`, ctx);
 vm.runInContext(extract('buildSkinnedPlaneGeometry'), ctx);
+for (const name of ['portraitAlphaBounds', 'unionPortraitBounds', 'portraitCoverageBounds', 'portraitFitsBounds', 'findPortraitSurfaceTriangle']) vm.runInContext(extract(name), ctx);
+vm.runInContext('const portraitSpeciesBounds = new Map(); const portraitCoverageStats = {checkedPixels:0};', ctx);
 
 class Attribute {
   constructor(values, itemSize) { this.array = values; this.itemSize = itemSize; this.count = values.length / itemSize; }
@@ -122,3 +124,72 @@ assert.match(fs.readFileSync('docs/js/character-rig-scale.js', 'utf8'), /spineAp
   'spine-capable characters redistribute head-height and scale changes through their real spine before hunch');
 assert.match(fs.readFileSync('docs/js/combat/combat-bandit.js', 'utf8'), /avatarRef\.headOffsetJoint\?\.front/, 'hostile offsets use their separate placement bones');
 console.log('Head rotation/offset: skin weights, two faces, UVs, portrait density and offset-fold cases PASS', JSON.stringify(cases));
+
+ // A crop is an exact subset of the original triangles, not a resampled grid.
+{
+function alphaCanvas(width, height, rectangles) {
+  return { width, height, getContext() { return { getImageData(x,y,w,h) {
+    const data = new Uint8ClampedArray(w*h*4);
+    for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)if(rectangles.some(r=>x+xx>=r[0]&&x+xx<r[2]&&y+yy>=r[1]&&y+yy<r[3]))data[(yy*w+xx)*4+3]=1;
+    return {data};
+  }};} };
+}
+const front = alphaCanvas(200,200,[[80,35,122,153]]);
+const rear = alphaCanvas(200,200,[[70,32,116,150]]);
+const envelope = ctx.portraitCoverageBounds([front,rear],'test-species','female');
+assert.deepEqual({...envelope},{left:64,right:136,top:26,bottom:159},'union includes low-alpha pixels, rear and mirrored front with margin');
+const opts = {pixelWidth:200,pixelHeight:200,segmentsX:20,segmentsY:30,spineBaseY:.11,posteriorY:-.35,headBoundsPx:{left:70,right:125}};
+const neck = {x:0,y:.12,z:0};
+const full = ctx.buildSkinnedPlaneGeometry(THREE,1,1,neck,opts);
+const crop = ctx.buildSkinnedPlaneGeometry(THREE,1,1,neck,{...opts,cropBoundsPx:envelope});
+assert.equal(crop.userData.coverageMode,'bounded-png-plane');
+assert.ok(crop.userData.planeCellCount < full.userData.planeCellCount);
+assert.ok(crop.userData.planeBoundsPx.left <= envelope.left && crop.userData.planeBoundsPx.right >= envelope.right);
+assert.ok(crop.userData.planeBoundsPx.top <= envelope.top && crop.userData.planeBoundsPx.bottom >= envelope.bottom);
+const signatures = new Set();
+function signature(g,i){return ['position','normal','uv','skinIndex','skinWeight'].map(k=>{const a=g.attributes[k];return a.array.slice(i*a.itemSize,(i+1)*a.itemSize).join(',');}).join('|');}
+for(let i=0;i<full.attributes.position.count;i++) signatures.add(signature(full,i));
+for(let i=0;i<crop.attributes.position.count;i++) assert.ok(signatures.has(signature(crop,i)),'each retained vertex is equivalent to the full grid');
+assert.equal(crop.groups[0].count,crop.userData.planeCellCount*6);
+assert.equal(crop.groups[1].start,crop.groups[0].count);
+for(const [u,v] of [[.413,.27],[.531,.62],[.643,.4]]){
+  const a=ctx.findPortraitSurfaceTriangle(full,u,v),b=ctx.findPortraitSurfaceTriangle(crop,u,v);
+  assert.ok(a && b,'both grids resolve visible pixel');
+  for(let k=0;k<3;k++) assert.equal(signature(full,a.first+k),signature(crop,b.first+k),'same original triangle and weights');
+  for(const key of ['a','b','c']) assert.ok(Math.abs(a[key]-b[key])<1e-7);
+}
+assert.equal(ctx.findPortraitSurfaceTriangle(crop,.01,.5),null,'transparent omitted strip never aliases a visible triangle');
+assert.equal(ctx.portraitFitsBounds(front,crop.userData.planeBoundsPx,200,200),true);
+assert.equal(ctx.portraitFitsBounds(alphaCanvas(200,200,[[5,50,6,51]]),crop.userData.planeBoundsPx,200,200),false,'a new cosmetic pixel triggers growth');
+const expanded = ctx.portraitCoverageBounds([alphaCanvas(200,200,[[30,30,125,180]])],'test-species','female');
+assert.ok(expanded.left < envelope.left && expanded.bottom > envelope.bottom);
+assert.deepEqual({...ctx.portraitCoverageBounds([front],'test-species','female')},{...expanded},'species cache never shrinks after outfit change');
+assert.equal(ctx.portraitCoverageBounds([{width:200,height:200,getContext(){throw Error('unreadable');}}],'test-species','female'),null,'unreadable alpha selects full fallback');
+const single = ctx.buildSkinnedPlaneGeometry(THREE,1,1,neck,{...opts,cropBoundsPx:envelope,frontOnly:true});
+assert.equal(single.attributes.position.count,single.userData.planeCellCount*6);
+console.log('Bounded portrait coverage, exact retained geometry, original UV lookup, mirrored margins and growth guard passed');
+}
+
+// A cropped rear card retains geometry-space triangle lookup despite reversed texture U.
+{
+  const g = ctx.buildSkinnedPlaneGeometry(THREE, 1, 1, {x:0,y:.1,z:0}, {pixelWidth:200,pixelHeight:200,segmentsX:20,segmentsY:26,frontOnly:true,reversePortraitU:true,cropBoundsPx:{left:20,right:180,top:15,bottom:185}});
+  const u=.32, v=.55, t=ctx.findPortraitSurfaceTriangle(g,u,v);
+  assert.ok(t, 'rear UV reversal retains the cropped geometric triangle');
+  const p=g.getAttribute('position');
+  const x=p.getX(t.first)*t.a+p.getX(t.first+1)*t.b+p.getX(t.first+2)*t.c;
+  assert.ok(Math.abs(x-(u-.5))<1e-6,'rear triangle samples correct geometric X');
+}
+vm.runInContext(extract('compilePortraitNeckTurnSample'),ctx);
+{
+  const neck={},head={};
+  const g=ctx.buildSkinnedPlaneGeometry(THREE,1,1,{x:0,y:.1,z:0},{pixelWidth:200,pixelHeight:200,segmentsX:20,segmentsY:26});
+  const root={userData:{portraitModelWidth:1,portraitModelHeight:1,sourceCanvas:{width:200,height:200},neckRig:{neckLocal:{x:0,y:.1},neckJoint:neck,headScaleJoint:head,skinnedPlane:{geometry:g,skeleton:{bones:[{},{},{},{},{},{},{},{},neck,head]}}}}};
+  const out=new Float64Array(8);
+  assert.equal(ctx.compilePortraitNeckTurnSample(root,{x:0,y:-.6,z:0},out),false,'native band leaves distant garment alone');
+  g.userData.previewNeckWeight={radius:2,strength:4};
+  assert.equal(ctx.compilePortraitNeckTurnSample(root,{x:0,y:-.6,z:0},out),true,'preview curve extends beyond the portrait image');
+  assert.ok(out[3]>0 && out[7]===0,'outside art uses neck rotation without head scaling');
+  assert.ok(Math.abs(out[1]+.6*out[3])<1e-9,'homogeneous sample preserves rest point');
+  assert.equal(ctx.compilePortraitNeckTurnSample(root,{x:0,y:.3,z:.01},out),true,'inside image samples actual skin triangle');
+  assert.ok(Math.abs(out[3]+out[7]-1)<1e-6);
+}

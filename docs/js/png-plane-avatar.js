@@ -659,11 +659,10 @@
     return out;
   }
 
-  // Builds the complete rectangular PNG plane as one two-sided SkinnedMesh.
-  // Every grid vertex receives root/head weights regardless of the texel alpha
-  // beneath it. Cosmetics, separated silhouettes, and transparent space are
-  // therefore deformed by one coherent rig instead of becoming disconnected
-  // alpha-shaped islands.
+  // Builds a continuous rectangular PNG plane as one two-sided SkinnedMesh.
+  // Every retained grid vertex receives root/head weights regardless of its
+  // texel alpha; only complete exterior rows/columns may be omitted. Cosmetics
+  // and separate silhouettes still deform as one coherent rig.
   // The character spline (js/character-spine.js): SPLINE_NODE_COUNT node bones from the posterior (node 0, the root) to the neck pivot (the last
   // node), chained by offset, with the head-turn bone (index NECK_BONE) and head-scale bone (HEAD_BONE) hanging off the last node. They are the
   // only body bones: no torso bone, no spine bone. Every skinned portrait carries them at rest so a hunch can be applied after build; without the
@@ -696,9 +695,14 @@
   // Mesh budgets: baseline vertex limits for character and animal meshes. 'full' is the higher-detail player mode;
   // 'npc' caps town NPCs, enemies, livestock and animals. Skinned humanoid portraits additionally use the density scale below.
   // Pants grid size is read from here by js/pants-garment-renderer.js so there is one place to tune detail.
+  const portraitSpeciesBounds = new Map(); // Growing species/gender envelopes in original source pixels.
+  const portraitCoverageRoots = new WeakMap(); // Texture owner -> extracted hostile meshes.
+  const hostileCoverageRecipes = new WeakMap(); // Both converted faces share one variant-array scan, discarded with that build.
+  const portraitCoverageStats = { checks: 0, expansions: 0, checkedPixels: 0, checkMs: 0 }; // Developer diagnostics.
+  // Fixed pants grids approximate twice the default 40%-density two-sided portrait budget, with even left/right halves.
   const MESH_BUDGETS = Object.freeze({
-    full: Object.freeze({ planeSegmentsX: 28, planeSegmentsY: 36, hostileMaskX: 48, hostileMaskY: 60, animalSegments: 72, pantsSegments: 64 }),
-    npc: Object.freeze({ planeSegmentsX: 20, planeSegmentsY: 26, hostileMaskX: 34, hostileMaskY: 44, animalSegments: 30, pantsSegments: 32 }),
+    full: Object.freeze({ planeSegmentsX: 28, planeSegmentsY: 36, hostileMaskX: 48, hostileMaskY: 60, animalSegments: 72, pantsSegments: 24 }),
+    npc: Object.freeze({ planeSegmentsX: 20, planeSegmentsY: 26, hostileMaskX: 34, hostileMaskY: 44, animalSegments: 30, pantsSegments: 18 }),
   });
   const PLAYER_BUDGET_KEY = 'hobunji_player_mesh_budget_v1'; // 'npc' | 'full'; per-device display preference, never part of a save.
   let playerBudgetMode = 'full';
@@ -1137,7 +1141,7 @@
   }
 
   function portraitDensityDebug() {
-    let tracked = 0, triangles = 0, animalFaces = 0; // Diagnostics distinguish the animal skins that now share the slider.
+    let tracked = 0, triangles = 0, animalFaces = 0, croppedMeshes = 0, savedTriangles = 0; // Actual live savings.
     for (const ref of portraitMeshRefs) {
       const mesh = ref.deref();
       if (!mesh) { portraitMeshRefs.delete(ref); continue; }
@@ -1146,9 +1150,17 @@
       if (portraitMeshBuilds.get(mesh)?.animal) animalFaces++;
       const geometry = mesh.geometry; // Indexed animal PlaneGeometry stores its triangle topology in the index buffer, unlike non-indexed humanoid skins.
       triangles += (geometry.getIndex?.()?.count ?? geometry.index?.count ?? geometry.getAttribute?.('position')?.count ?? 0) / 3;
+      const grid = geometry.userData;
+      if (grid?.coverageMode === 'bounded-png-plane') {
+        croppedMeshes++;
+        savedTriangles += (grid.fullSegmentsX * grid.fullSegmentsY - grid.segmentsX * grid.segmentsY)
+          * (portraitMeshBuilds.get(mesh)?.options.frontOnly ? 2 : 4);
+      }
     }
     return { percent: portraitDensityPercent, player: portraitGrid(playerBudgetMode), npc: portraitGrid('npc'),
-      hostileMask: portraitGrid('npc', true), tracked, animalFaces, triangles, lastRebuilt: lastPortraitRebuilds,
+      hostileMask: portraitGrid('npc', true), tracked, animalFaces, triangles, croppedMeshes, savedTriangles,
+      coverageChecks: portraitCoverageStats.checks, coverageExpansions: portraitCoverageStats.expansions,
+      coverageCheckedPixels: portraitCoverageStats.checkedPixels, coverageCheckMs: portraitCoverageStats.checkMs, lastRebuilt: lastPortraitRebuilds,
       wireframe: portraitWireframeEnabled };
   }
 
@@ -1168,7 +1180,8 @@
       if (!spec || !mesh.geometry) continue;
       const target = spec.resolveGrid?.() || portraitGrid(spec.mode, spec.hostileMask); // Animal head rigs supply aspect-correct geometry rather than humanoid grid dimensions.
       const old = mesh.geometry;
-      if (old.userData?.segmentsX === target.segmentsX && old.userData?.segmentsY === target.segmentsY) continue;
+      if ((old.userData?.fullSegmentsX ?? old.userData?.segmentsX) === target.segmentsX
+          && (old.userData?.fullSegmentsY ?? old.userData?.segmentsY) === target.segmentsY) continue;
       let nextGeometry = replacements.get(old);
       if (!nextGeometry) {
         nextGeometry = spec.buildGeometry
@@ -1232,14 +1245,103 @@
       return true;
     },
   };
+  // Alpha bounds include even faint fringes. Unknown/read-protected sources
+  // fail open to full coverage; a transparent face is not a read failure.
+  function portraitAlphaBounds(canvas) {
+    const width = canvas?.width, height = canvas?.height;
+    if (!(width > 0 && height > 0)) return null;
+    try {
+      const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+      if (data.length !== width * height * 4) return null;
+      let left = width, right = 0, top = height, bottom = 0; // Exclusive right/bottom.
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        if (!data[(y * width + x) * 4 + 3]) continue;
+        left = Math.min(left, x); right = Math.max(right, x + 1);
+        top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+      }
+      return { left, right, top, bottom, empty: right <= left || bottom <= top };
+    } catch (_) { return null; }
+  }
+
+  function unionPortraitBounds(a, b) {
+    if (!a || !b) return null; // Unknown coverage means full canvas.
+    return { left: Math.min(a.left, b.left), right: Math.max(a.right, b.right),
+      top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) };
+  }
+
+  function portraitCoverageBounds(canvases, speciesId, gender) {
+    const width = canvases[0]?.width, height = canvases[0]?.height;
+    if (!(width > 0 && height > 0)) return null;
+    let bounds = null; // Union of front/rear and known expression variants.
+    for (const canvas of new Set(canvases)) {
+      if (canvas?.width !== width || canvas?.height !== height) return null;
+      const sample = portraitAlphaBounds(canvas);
+      if (!sample) return null;
+      if (!sample.empty) bounds = bounds ? unionPortraitBounds(bounds, sample) : sample;
+    }
+    if (!bounds) return null;
+    const marginX = Math.max(2, Math.ceil(width * .03)), marginY = Math.max(2, Math.ceil(height * .03)); // Safety for filtering/animation.
+    const left = Math.max(0, Math.min(bounds.left, width - bounds.right) - marginX); // Symmetric for the live portrait flip.
+    bounds = { left, right: width - left, top: Math.max(0, bounds.top - marginY), bottom: Math.min(height, bounds.bottom + marginY) };
+    if (speciesId) {
+      const key = JSON.stringify([speciesId, gender || '', width, height]); // Authored source coordinate space.
+      const previous = portraitSpeciesBounds.get(key);
+      if (previous) bounds = unionPortraitBounds(previous, bounds);
+      portraitSpeciesBounds.set(key, bounds);
+    }
+    return bounds;
+  }
+
+  // Validate the envelope on texture uploads, not on render frames. Only
+  // outside strips are read. Checking the recipe rather than the current
+  // grid also protects future slider increases at minimum subdivision counts.
+  function portraitFitsBounds(canvas, bounds, width, height) {
+    if (!canvas || canvas.width !== width || canvas.height !== height) return false;
+    const l = bounds.left > 0 ? Math.min(width, Math.ceil(bounds.left + 1)) : 0;
+    const r = bounds.right < width ? Math.max(0, Math.floor(bounds.right - 1)) : width;
+    const t = bounds.top > 0 ? Math.min(height, Math.ceil(bounds.top + 1)) : 0;
+    const b = bounds.bottom < height ? Math.max(0, Math.floor(bounds.bottom - 1)) : height;
+    if (r < l || b < t) return false;
+    try {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const clear = (x, y, w, h) => {
+        if (w <= 0 || h <= 0) return true;
+        const data = ctx.getImageData(x, y, w, h).data;
+        portraitCoverageStats.checkedPixels += w * h;
+        if (data.length !== w * h * 4) return false;
+        for (let i = 3; i < data.length; i += 4) if (data[i]) return false;
+        return true;
+      };
+      return clear(0, 0, width, t) && clear(0, b, width, height - b)
+        && clear(0, t, l, b - t) && clear(r, t, width - r, b - t);
+    } catch (_) { return false; }
+  }
+
   function buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, options = {}) {
-    const segmentsX = Math.max(4, Math.round(Number(options.segmentsX) || 28));
-    const segmentsY = Math.max(6, Math.round(Number(options.segmentsY) || 36));
-    const pixelWidth = Math.max(1, Number(options.pixelWidth) || 1); // Used below to map the overall PNG plane into model/UV space.
-    const pixelHeight = Math.max(1, Number(options.pixelHeight) || 1); // Used below to map the overall PNG plane into model/UV space.
-    const band = neckBlendBand(neckLocal.y, modelHeight, pixelHeight); // Broad visual blend around the unchanged short physical joint.
+    const fullSegmentsX = Math.max(4, Math.round(Number(options.segmentsX) || 28));
+    const fullSegmentsY = Math.max(6, Math.round(Number(options.segmentsY) || 36));
+    const pixelWidth = Math.max(1, Number(options.pixelWidth) || 1); // Original source size, never cropped dimensions.
+    const pixelHeight = Math.max(1, Number(options.pixelHeight) || 1);
+    const band = neckBlendBand(neckLocal.y, modelHeight, pixelHeight);
     const blendHeight = band.height;
-    const rowPixels = neckBlendRows(segmentsY, pixelHeight, band.topPx, band.bottomPx);
+    const fullRows = neckBlendRows(fullSegmentsY, pixelHeight, band.topPx, band.bottomPx);
+    // Only omit complete exterior cells of the ORIGINAL grid. Visible vertices
+    // keep their original positions, UVs, weights and neck-band spacing.
+    let firstColumn = 0, lastColumn = fullSegmentsX, firstRow = 0, lastRow = fullSegmentsY;
+    const bounds = options.cropBoundsPx; // Padded source-space envelope from the portrait owner.
+    if (bounds && [bounds.left, bounds.right, bounds.top, bounds.bottom].every(Number.isFinite)
+        && bounds.left >= 0 && bounds.right <= pixelWidth && bounds.left < bounds.right
+        && bounds.top >= 0 && bounds.bottom <= pixelHeight && bounds.top < bounds.bottom) {
+      const inset = Math.min(bounds.left, pixelWidth - bounds.right);
+      firstColumn = Math.max(0, Math.min(Math.floor(inset / pixelWidth * fullSegmentsX), Math.floor((fullSegmentsX - 4) / 2)));
+      lastColumn = fullSegmentsX - firstColumn;
+      while (firstRow + 1 < lastRow && fullRows[firstRow + 1] <= bounds.top) firstRow++;
+      while (lastRow - 1 > firstRow && fullRows[lastRow - 1] >= bounds.bottom) lastRow--;
+      while (lastRow - firstRow < 6) { if (firstRow > 0) firstRow--; else if (lastRow < fullSegmentsY) lastRow++; else break; }
+    }
+    const segmentsX = lastColumn - firstColumn, segmentsY = lastRow - firstRow;
+    const rowPixels = fullRows.slice(firstRow, lastRow + 1);
+    const cropped = segmentsX !== fullSegmentsX || segmentsY !== fullSegmentsY; // Actual savings at this density.
     // The seven real spine nodes still carry head-height placement. Blend rotation
     // and scale against those nodes, not against one long pseudo-neck bone.
     const headBoundsPx = options.headBoundsPx || null;
@@ -1260,8 +1362,8 @@
     };
 
     const appendCell = ({ column, row }, normalZ) => {
-      const x0 = column / segmentsX * pixelWidth;
-      const x1 = (column + 1) / segmentsX * pixelWidth;
+      const x0 = (firstColumn + column) / fullSegmentsX * pixelWidth;
+      const x1 = (firstColumn + column + 1) / fullSegmentsX * pixelWidth;
       const y0 = rowPixels[row];
       const y1 = rowPixels[row + 1];
       const front = [[x0, y1], [x1, y1], [x0, y0], [x1, y1], [x1, y0], [x0, y0]];
@@ -1292,12 +1394,78 @@
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
     geometry.userData = {
-      segmentsX, segmentsY, blendHeight, neckLocal: { ...neckLocal }, neckBandPx: { top: band.topPx, bottom: band.bottomPx }, neckPivotPx: band.pivotPx, portraitGridRows: Array.from(rowPixels, px => px / pixelHeight), spinePosteriorY: Number.isFinite(options.posteriorY) ? options.posteriorY : null, spineBaseY: Number.isFinite(options.spineBaseY) ? options.spineBaseY : null,
-      coverageMode: 'full-png-plane',
-      planeBoundsPx: { left: 0, right: pixelWidth, top: 0, bottom: pixelHeight },
+      segmentsX, segmentsY, fullSegmentsX, fullSegmentsY, blendHeight, neckLocal: { ...neckLocal }, neckBandPx: { top: band.topPx, bottom: band.bottomPx }, neckPivotPx: band.pivotPx, portraitGridRows: Array.from(rowPixels, px => px / pixelHeight), spinePosteriorY: Number.isFinite(options.posteriorY) ? options.posteriorY : null, spineBaseY: Number.isFinite(options.spineBaseY) ? options.spineBaseY : null,
+      portraitGridU0: firstColumn / fullSegmentsX, portraitGridU1: lastColumn / fullSegmentsX, portraitReverseU: options.reversePortraitU === true,
+      coverageMode: cropped ? 'bounded-png-plane' : 'full-png-plane',
+      planeBoundsPx: { left: firstColumn / fullSegmentsX * pixelWidth, right: lastColumn / fullSegmentsX * pixelWidth, top: rowPixels[0], bottom: rowPixels[segmentsY] },
       planeCellCount: segmentsX * segmentsY,
     };
     return geometry;
+  }
+
+  // Expand only on previously unseen alpha, keeping the live skeleton and
+  // materials. Tracked visitors sharing the buffer switch before disposal.
+  function expandPortraitCoverage(mesh, discoveredBounds) {
+    const spec = portraitMeshBuilds.get(mesh);
+    const old = mesh?.geometry;
+    if (!spec || !old || !spec.options.cropBoundsPx) return false;
+    const cropBoundsPx = unionPortraitBounds(spec.options.cropBoundsPx, discoveredBounds);
+    const nextOptions = { ...spec.options, cropBoundsPx }; // Never lose earlier outfit/overlay coverage.
+    const next = buildSkinnedPlaneGeometry(spec.THREE, spec.width, spec.height, spec.neckLocal,
+      { ...nextOptions, ...portraitGrid(spec.mode, spec.hostileMask) });
+    if (nextOptions.frontOnly) next.setDrawRange(0, next.groups[0].count);
+    for (const ref of portraitMeshRefs) {
+      const user = ref.deref();
+      if (user?.geometry !== old) continue;
+      const recipe = portraitMeshBuilds.get(user);
+      if (!recipe) continue;
+      recipe.options = nextOptions;
+      disposeFrozenPortrait(user);
+      user.geometry = next;
+    }
+    old.dispose();
+    portraitCoverageStats.expansions++;
+    return true;
+  }
+
+  function linkPortraitCoverageRoot(root, meshes) {
+    if (root && meshes?.length) portraitCoverageRoots.set(root, meshes.filter(Boolean));
+  }
+
+  function ensurePortraitCoverage(root) {
+    const rig = root.userData.neckRig;
+    const meshes = portraitCoverageRoots.get(root) || (rig?.skinnedPlane ? [rig.skinnedPlane] : []);
+    const front = root.userData.frontTexture?.image, rear = root.userData.backTexture?.image;
+    if (!front) return;
+    let common = null;
+    const bounded = []; // Recipes can be bounded even if the current low-density grid is not.
+    for (const mesh of meshes) {
+      const spec = portraitMeshBuilds.get(mesh), b = spec?.options.cropBoundsPx;
+      if (!b || (b.left === 0 && b.right === spec.options.pixelWidth && b.top === 0 && b.bottom === spec.options.pixelHeight)) continue;
+      common = common ? { left: Math.max(common.left, b.left), right: Math.min(common.right, b.right),
+        top: Math.max(common.top, b.top), bottom: Math.min(common.bottom, b.bottom) } : b;
+      bounded.push(mesh);
+    }
+    if (!common) return;
+    const started = typeof performance !== 'undefined' ? performance.now() : 0;
+    portraitCoverageStats.checks++;
+    const canvases = rear && rear !== front ? [front, rear] : [front];
+    try {
+      const sourceSizeMatches = bounded.every(mesh => {
+        const options = portraitMeshBuilds.get(mesh).options;
+        return front.width === options.pixelWidth && front.height === options.pixelHeight
+          && canvases.every(canvas => canvas.width === options.pixelWidth && canvas.height === options.pixelHeight);
+      }); // Unknown or resized sources must never use the previous pixel-space envelope.
+      if (sourceSizeMatches && canvases.every(canvas => portraitFitsBounds(canvas, common, front.width, front.height))) return;
+      const discovered = sourceSizeMatches ? portraitCoverageBounds(canvases, root.userData.speciesId, root.userData.gender) : null;
+      for (const mesh of bounded) expandPortraitCoverage(mesh, discovered);
+      if (rig?.skinnedPlane) {
+        rig.coverageMode = rig.skinnedPlane.geometry.userData.coverageMode;
+        rig.planeBoundsPx = rig.skinnedPlane.geometry.userData.planeBoundsPx;
+      }
+    } finally {
+      if (typeof performance !== 'undefined') portraitCoverageStats.checkMs += performance.now() - started;
+    }
   }
 
   // Builds the neck-rigged variant of the single-plane assembly: a
@@ -1330,9 +1498,12 @@
     const posteriorY = spinePosteriorLocalY(config.speciesId, config.gender, modelHeight, config.placementRatio, config.handAttachY);
     const spineBase = spineNeckBase(config.speciesId, config.gender, modelHeight, config.placementRatio, neckLocal, posteriorY, pxH); // The last spine node is 2.5 original portrait pixels below the real head bottom.
     const shoulderLocal = spineShoulderLocal(config.speciesId, config.gender, modelHeight, config.placementRatio, neckLocal, posteriorY); // Keep the original hand/weapon attachment line independently of skinning.
+    const cropBoundsPx = typeof WeakRef === 'function' ? portraitCoverageBounds(
+      [textures.frontOriginal.image, textures.backForOriginal.image], config.speciesId, config.gender) : null; // Only crop if live repair is supported.
     const geometry = buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, {
       pixelWidth: pxW,
       pixelHeight: pxH,
+      cropBoundsPx,
       headBoundsPx: gatedHeadBounds,
       posteriorY,
       spineBaseY: spineBase.y,
@@ -1378,7 +1549,7 @@
     const skeleton = new THREE.Skeleton([...splineNodes, headOffsetJoint, neckJoint, headScaleJoint]);
     skinnedPlane.bind(skeleton);
     registerSkinnedPortrait(skinnedPlane, THREE, modelWidth, modelHeight, neckLocal, {
-      pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: gatedHeadBounds, posteriorY, spineBaseY: spineBase.y,
+      pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: gatedHeadBounds, posteriorY, spineBaseY: spineBase.y, cropBoundsPx,
     }, config.meshBudget === 'npc' ? 'npc' : 'full', false, { freeze: config.freezePortrait === true });
 
     const group = new THREE.Group();
@@ -1466,8 +1637,16 @@
     const hostileMode = fallbackDimensions.meshBudget === 'full' ? 'full' : 'npc'; // Enemies default to the NPC budget.
     const hostileMasked = !!headBounds?.headMask; // Preserve the finer masked-head grid at every density.
     const neckLocal = { x: pivotLocalX, y: pivotLocalY, z: 0 };
+    const coverageCanvases = fallbackDimensions.coverageCanvases; // The front and rear calls receive the same set of known expression sources.
+    let cropBoundsPx = null;
+    if (typeof WeakRef === 'function' && coverageCanvases?.length) {
+      if (!hostileCoverageRecipes.has(coverageCanvases)) hostileCoverageRecipes.set(coverageCanvases,
+        portraitCoverageBounds(coverageCanvases, fallbackDimensions.speciesId, fallbackDimensions.gender));
+      cropBoundsPx = hostileCoverageRecipes.get(coverageCanvases);
+    }
     const skinOptions = {
       frontOnly: true, reversePortraitU: plane.userData?.hobunjiPortraitReverseU === true, posteriorY, spineBaseY: spineBase.y, pixelWidth, pixelHeight: sourceCanvas?.height || 1,
+      cropBoundsPx,
       headBoundsPx: headBounds && mirrorX ? { ...headBounds, left: pixelWidth - headBounds.right, right: pixelWidth - headBounds.left } : headBounds,
     };
     const weightedGeometry = buildSkinnedPlaneGeometry(THREE, planeWidth, planeHeight, neckLocal, {
@@ -1534,8 +1713,8 @@
     group.add(frontMesh);
 
     const backMesh = new THREE.Mesh(reversePortraitGeometryU(planeGeo.clone()), makeSpriteMaterial(THREE, config.textures.backForOriginal, 'npc_avatar_back_material'));
-    backMesh.name = 'npc_avatar_back_plane';
     backMesh.userData.hobunjiPortraitReverseU = true; // Split hostile skin upgrades must preserve the rotated card's mapping.
+    backMesh.name = 'npc_avatar_back_plane';
     backMesh.userData.noOutline = true; // Only the separate volumetric hands and feet need generated outlines.
     backMesh.position.z = config.anchorZ - (cfg().backPlaneOffsetZ ?? 0.001);
     backMesh.rotation.y = Math.PI;
@@ -1835,12 +2014,14 @@
   // Only attachment queries use this path; no extra per-frame traversal or mesh.
   function findPortraitSurfaceTriangle(geo,u,v){
     const grid=geo?.userData,rows=grid?.portraitGridRows,sx=grid?.segmentsX,sy=grid?.segmentsY;
-    if(!rows||rows.length!==sy+1||!sx||u<0||u>1||v<0||v>1||geo.index)return null;
+    const u0=grid?.portraitGridU0??0,u1=grid?.portraitGridU1??1; // UVs remain in original canvas space.
+    if(!rows||rows.length!==sy+1||!sx||!(u1>u0)||u<u0||u>u1||v<rows[0]||v>rows[sy]||geo.index)return null;
     const pos=geo.getAttribute?.('position'),uv=geo.getAttribute?.('uv'),indices=geo.getAttribute?.('skinIndex'),weights=geo.getAttribute?.('skinWeight');
     if(!pos||!uv||!indices||!weights||pos.count<sx*sy*6)return null;
     let lo=0,hi=sy;
     while(hi-lo>1){const mid=(lo+hi)>>1;if(v>=rows[mid])lo=mid;else hi=mid;}
-    const first=(lo*sx+Math.min(sx-1,Math.floor(u*sx)))*6;
+    const first=(lo*sx+Math.min(sx-1,Math.floor((u-u0)/(u1-u0)*sx)))*6;
+    if (grid.portraitReverseU) u = 1-u; // Locate cells in geometric X, but interpolate in the reversed rear card's texture U.
     for(let i=first;i<first+6;i+=3){
       const ax=uv.getX(i),ay=1-uv.getY(i),bx=uv.getX(i+1),by=1-uv.getY(i+1),cx=uv.getX(i+2),cy=1-uv.getY(i+2);
       const denom=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
@@ -1849,6 +2030,51 @@
       if(Math.min(a,b,c)>=-1e-5)return {first:i,a,b,c}; // Float32 UV seams may differ by a few ulps.
     }
     return null;
+  }
+
+  // Compile the rotation-owned portion of a rest-plane landmark. Store the
+  // homogeneous weighted point for each of the neck and its head-scale child,
+  // not just a scalar influence: this reproduces the actual triangle's
+  // interpolation of already-skinned vertices, including at a waistband seam.
+  // Outside the cropped mesh, extend the same falloff into attached clothing.
+  function compilePortraitNeckTurnSample(root, point, out) {
+    out.fill(0);
+    const rig = root?.userData?.neckRig, mesh = rig?.skinnedPlane, geo = mesh?.geometry;
+    const bones = mesh?.skeleton?.bones;
+    if (!geo || !bones || !rig.neckJoint || !rig.neckLocal) return false;
+    const neck = bones.indexOf(rig.neckJoint), scale = bones.indexOf(rig.headScaleJoint);
+    const width = Number(root.userData.portraitModelWidth), height = Number(root.userData.portraitModelHeight);
+    if (neck < 0 || !(width > 0 && height > 0) || ![point.x, point.y, point.z].every(Number.isFinite)) return false;
+    const u = point.x / width + .5, v = .5 - point.y / height;
+    const triangle = findPortraitSurfaceTriangle(geo, u, v);
+    if (triangle) {
+      const pos = geo.attributes.position, indices = geo.attributes.skinIndex, weights = geo.attributes.skinWeight;
+      for (let k = 0; k < 3; k++) {
+        const j = triangle.first + k, share = Math.max(0, k === 0 ? triangle.a : k === 1 ? triangle.b : triangle.c);
+        for (let slot = 0; slot < 4; slot++) {
+          const i = j * 4 + slot, bone = indices.array[i], w = weights.array[i] * share;
+          if (!(w > 0) || (bone !== neck && bone !== scale)) continue;
+          const o = bone === neck ? 0 : 4;
+          out[o] += pos.getX(j) * w; out[o+1] += pos.getY(j) * w;
+          out[o+2] += (pos.getZ(j) + point.z) * w; out[o+3] += w;
+        }
+      }
+    } else {
+      const nativeRadius = Number(geo.userData?.blendHeight) || neckBlendBand(rig.neckLocal.y, height).height;
+      const preview = geo.userData?.previewNeckWeight; // The editor's live diagnostic only; game meshes never set this.
+      const radius = preview?.radius || nativeRadius;
+      const raw = neckBlendWeight(point.y, rig.neckLocal.y, radius, height, true);
+      const pixelWidth = Number(root.userData.sourceCanvas?.width) || 1;
+      const headScale = scale >= 0 && u >= 0 && u <= 1 && v >= 0 && v <= 1
+        ? headScaleWeightAt(point.y, rig.neckLocal.y, height, u * pixelWidth, rig.headBoundsPx, raw, nativeRadius) : 0;
+      const total = Math.max(headScale, Math.min(1, raw * (preview?.strength ?? 1)));
+      const turn = total - headScale;
+      for (const [offset, weight] of [[0, turn], [4, headScale]]) {
+        out[offset] = point.x * weight; out[offset+1] = point.y * weight;
+        out[offset+2] = point.z * weight; out[offset+3] = weight;
+      }
+    }
+    return out[3] + out[7] > 1e-7;
   }
 
   function sampleSkinnedPortraitSurface(mesh,u,v,out,scratch){
@@ -2310,6 +2536,7 @@
       drawVariantCanvas(root.userData.backTexture.image, nextSource, { blackSilhouette: true });
       root.userData.backTexture.needsUpdate = true;
     }
+    ensurePortraitCoverage(root); // New cosmetics, expressions or other alpha cannot be clipped by an outdated recipe.
     return true;
   }
 
@@ -2361,6 +2588,8 @@
     makePortraitTexture: (THREE, canvas, name, face) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, canvas, name), face), // Follows the portrait flip setting like the body planes.
     makeSpriteMaterial,
     refreshSinglePlaneAvatarModel,
+    linkPortraitCoverageRoot,
+    portraitFaceMeshes: root => portraitCoverageRoots.get(root) || (root?.userData?.neckRig?.skinnedPlane ? [root.userData.neckRig.skinnedPlane] : (root?.userData?.portraitAssembly?.children || []).filter(mesh => mesh.isMesh)), // Exact live faces, including extracted hostile meshes.
     buildAnimalPlaneAvatarModel,
     animalSourceTextureSnapshot: () => {
       let avatars = 0; // Counts live references without retaining an avatar registry.
@@ -2394,6 +2623,7 @@
     resolveSkinnedPortraitRoot,
     resolveSkinnedPixelWorldPosition,
     resolveSkinnedPixelWorldFrame,
+    compilePortraitNeckTurnSample,
     makePortraitSurfaceSampler,
     makePortraitAnchorTracker,
     trackPortraitTexture,

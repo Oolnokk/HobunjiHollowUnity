@@ -12,6 +12,68 @@ for (const file of ['docs/config/pants-rigs.js', 'docs/js/pants-rig-core.js', 'd
 const Renderer = win.PantsGarmentRenderer;
 assert(Renderer, 'renderer did not install');
 
+// One leg gets approximately one complete two-sided portrait's default triangle budget.
+// Verify the actual shared budget table, plus the renderer's standalone fallbacks.
+{
+  const source = fs.readFileSync('docs/js/png-plane-avatar.js', 'utf8');
+  const tableStart = source.indexOf('  const MESH_BUDGETS = ');
+  const tableEnd = source.indexOf('  const PLAYER_BUDGET_KEY', tableStart);
+  const gridStart = source.indexOf('  function portraitGrid(');
+  const gridEnd = source.indexOf('  function animalGrid(', gridStart);
+  const density = Number(source.match(/const PORTRAIT_DENSITY_DEFAULT = (\d+)/)[1]);
+  const budget = new Function(source.slice(tableStart, tableEnd)
+    + 'let portraitDensityPercent = ' + density + ';\n' + source.slice(gridStart, gridEnd)
+    + 'return { table: MESH_BUDGETS, resolve: mode => MESH_BUDGETS[mode === "npc" ? "npc" : "full"], portraitGrid };')();
+  for (const [mode, expected] of [['full', 24], ['npc', 18], ['player', 24]]) {
+    assert.equal(Renderer.segmentsForBudget(mode), expected, 'standalone tool density');
+    const grid = budget.portraitGrid(mode);
+    const portraitTriangles = 4 * grid.segmentsX * grid.segmentsY;
+    assert.equal(expected % 2, 0, 'left/right legs use equal cell counts');
+    assert(Math.abs(expected ** 2 / portraitTriangles - 1) < 0.1, 'one pant leg costs approximately one full portrait');
+  }
+  win.PNGPlaneAvatar = { meshBudget: budget };
+  for (const mode of ['full', 'npc', 'player']) assert.equal(Renderer.segmentsForBudget(mode), budget.resolve(mode).pantsSegments);
+  win.PNGPlaneAvatar = { meshBudget: { resolve: () => ({ pantsSegments: 20 }) } };
+  assert.equal(Renderer.segmentsForBudget('player'), 20, 'full mode must honor the shared budget owner too');
+  delete win.PNGPlaneAvatar;
+  console.log('Pants portrait-relative mesh budgets: PASS');
+}
+
+
+// Preserve original triangles and left/right overlap order, including the
+// bilinear neighbor of a faint edge pixel. No triangle disappears from storage.
+{
+  const segments = Renderer.segmentsForBudget('full'), size = 256; // Real player density; synthetic transparent padding.
+  const full = new Uint16Array(segments * segments * 6);
+  let at = 0;
+  for (const [from, to] of [[0, segments >> 1], [segments >> 1, segments]]) {
+    for (let row = 0; row < segments; row++) for (let col = from; col < to; col++) {
+      const a = row * (segments + 1) + col, b = a + 1, c = a + segments + 1, d = c + 1;
+      full.set([a, c, b, b, c, d], at); at += 6;
+    }
+  }
+  const rgba = new Uint8Array(size * size * 4);
+  for (let y = 72; y < 160; y++) for (let x = 60; x < 180; x++) rgba[(y * size + x) * 4 + 3] = 255;
+  rgba[(4 * size + 251) * 4 + 3] = 1;
+  const compact = Renderer.compactGarmentAlphaIndices(segments, full, size, size, rgba);
+  assert(compact.count < full.length / 2, 'transparent padding must not be resubmitted with every owner-foot stamp');
+  assert.equal(compact.indices.length, full.length);
+  const cells = array => { const result = []; for (let i = 0; i < array.length; i += 6) result.push(Array.from(array.slice(i, i + 6)).join(',')); return result; };
+  const original = cells(full), visible = cells(compact.indices.slice(0, compact.count));
+  const visibleSet = new Set(visible);
+  assert.deepStrictEqual(visible, original.filter(cell => visibleSet.has(cell)));
+  assert.deepStrictEqual(cells(compact.indices).sort(), [...original].sort(), 'every original cell is retained once in storage');
+  const boundaryCell = original.find(cell => cell.startsWith(String(segments - 1) + ','));
+  assert(visibleSet.has(boundaryCell), 'bilinear neighbor of faint boundary pixel must remain');
+  for (const pixels of [null, new Uint8Array(rgba.length), new Uint8Array(rgba.length).fill(255)]) {
+    const restored = Renderer.compactGarmentAlphaIndices(segments, full, size, size, pixels);
+    assert.equal(restored.count, full.length, 'unreadable, empty, or solid appearance safely restores full draw');
+    assert.strictEqual(restored.indices, full);
+  }
+  console.log('Pants alpha index compaction: PASS');
+}
+
+
 // Real garment mesh creation: pants join the foot replay without changing global X-ray layer ranks.
 {
   const garmentSource = fs.readFileSync('docs/js/pants-garment-renderer.js', 'utf8'); // Executes the production mesh creation and registration path.
@@ -19,7 +81,7 @@ assert(Renderer, 'renderer did not install');
   const end = garmentSource.indexOf('      } else {', start);
   assert(start >= 0 && end > start, 'garment creation block is available for the x-ray integration test');
   const createMesh = new Function('THREE', 'handle', 'material', 'avatarGroup', 'global', 'MESH_NAME',
-    garmentSource.slice(start, end) + '      }\nreturn handle.mesh;');
+    'const PORTRAIT_PRIORITY_PANTS_ORDER=1.9;\n' + garmentSource.slice(start, end) + '      }\nreturn handle.mesh;');
   const attached = []; // Tracks meshes made visible before the compositor receives their registration.
   const avatarGroup = { add(mesh) { attached.push(mesh); mesh.parent = this; } };
   const MockMesh = class {
@@ -323,7 +385,7 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
   const prepare = new Function('handle', 'garment', 'LEG_SIDES', 'fitCuffs', source.slice(from, to));
   const install = new Function(source.slice(gpuFrom, gpuTo) + '; return installGpuSkin;')();
   const garment = rigs.garments.pants_basic, sides = ['left', 'right'];
-  for (const segments of [16, 32, 64]) {
+  for (const segments of [16, 18, 24, 32, 64]) {
     const stride = segments + 1, count = stride * stride;
     const sample = point => {
       const x = Math.min(segments - 1, Math.floor(point.x * segments)), y = Math.min(segments - 1, Math.floor(point.y * segments));
@@ -386,4 +448,104 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
   assert.strictEqual(foot.userData.contactRadiusY, 1, 'foot width measurement does not alter ground support');
   assert(fs.readFileSync('docs/js/pixel-probe.js', 'utf8').includes('Pants seam fit (neutral local units):'), 'measured widths are included in the mobile report');
   console.log('Pants isolated torso and foot vertex measurements: PASS');
+}
+
+// Both pants skin paths consume the same additive portrait shift, and a neck-only update invalidates a still garment.
+{
+const source = fs.readFileSync('docs/js/pants-garment-renderer.js', 'utf8');
+assert.match(source, /if \(updateNeckShift\(\)\) handle\.dirty = true/);
+assert.match(source, /compilePortraitNeckTurnSample/);
+assert.match(source, /weightedNeckDelta\(neckCache\.samples/);
+{
+  const start=source.indexOf('function weightedNeckDelta('), end=source.indexOf('// ── GPU skinning',start);
+  const delta=new Function(source.slice(start,end)+'\nreturn weightedNeckDelta;')();
+  const sample=[.2,.4,0,.2, .3,.6,0,.3]; // Two homogeneous weighted rest points.
+  const matrices=new Float64Array(32); matrices[12]=2; matrices[16+12]=4;
+  assert.ok(Math.abs(delta(sample,0,matrices,0)-1.6)<1e-10,'both rotation-owned bones contribute their weighted translation');
+  assert.equal(delta(sample,0,matrices,1),0,'unmodified axes remain unchanged');
+}
+}
+
+// New authored Kenkari waistlines win; removing a fit retains its reusable automatic starting profile.
+for (const gender of ['male','female']) {
+  const key='kenkari::'+gender;
+  const authored=rigs.characters[key];
+  assert(authored && Renderer.resolveCharacter('kenkari',gender).portraitBeltSpline === authored.portraitBeltSpline);
+  assert.strictEqual(authored.legThickness, 1);
+  assert.deepStrictEqual(Array.from(rigs.automaticCharacters[key].portraitBeltSpline,p=>p.x),[.34,.42,.5,.58,.66]);
+  delete rigs.characters[key];
+  assert.strictEqual(Renderer.resolveCharacter('kenkari',gender),rigs.automaticCharacters[key]);
+  rigs.characters[key]=authored;
+}
+
+// Paired priority is a family policy, independent of authored waist records.
+for (const species of ['kenkari','rakakoan',"rakako'an",'porakaneki']) assert(Renderer.portraitPriorityFor(species));
+for (const species of ['mao-ao','tletingan','engh-sho','omgurku','unknown']) assert(!Renderer.portraitPriorityFor(species));
+{
+  const source=fs.readFileSync('docs/js/pants-garment-renderer.js','utf8');
+  const start=source.indexOf('function installPortraitPriorityColor('), end=source.indexOf('  const characterKey',start);
+  const install=new Function('global',source.slice(start,end)+'\nreturn installPortraitPriorityColor;')({});
+  const mesh={}, material={depthWrite:true,depthTest:true,colorWrite:true}, camera={layers:{mask:1}};
+  const restore=install(mesh);
+  mesh.onBeforeRender({}, {}, camera, null, material);
+  assert.strictEqual(material.depthWrite,false,'paired garment defers depth only during color submission');
+  assert.strictEqual(material.depthTest,true,'ordinary world depth test retained');
+  mesh.onAfterRender(); assert.strictEqual(material.depthWrite,true);
+  material.colorWrite=false;mesh.onBeforeRender({}, {}, camera, null, material);assert.strictEqual(material.depthWrite,true,'colorless depth stamp unaffected');mesh.onAfterRender();
+  material.colorWrite=true;camera.layers.mask=8;mesh.onBeforeRender({}, {}, camera, null, material);assert.strictEqual(material.depthWrite,true,'private depth/outline layer unaffected');mesh.onAfterRender();
+  camera.layers.mask=1;mesh.onBeforeRender({}, {}, camera, null, material);restore();assert.strictEqual(material.depthWrite,true,'explicit cleanup after interruption');
+}
+
+// Owner-local pants/foot stencil: production transaction on both direct-draw interfaces.
+{
+  const R=win.PantsGarmentRenderer;
+
+  const T={AlwaysStencilFunc:1,NotEqualStencilFunc:2,KeepStencilOp:3,ReplaceStencilOp:4,ZeroStencilOp:5,LessEqualDepth:6}; // Mock enums for production transaction.
+  const mat=()=>({map:{},visible:true,colorWrite:true,depthWrite:true,depthTest:true,depthFunc:9,stencilWrite:false,stencilWriteMask:255,stencilFunc:1,stencilRef:0,stencilFuncMask:255,stencilFail:3,stencilZFail:3,stencilZPass:3});
+  const scene={},source=mat(),footMat=mat(),foot={material:footMat}; // Independent foot and garment materials.
+  const pants={parent:scene,visible:true,layers:{mask:1},material:source,geometry:{},matrixWorld:{},modelViewMatrix:{multiplyMatrices(){}},normalMatrix:{getNormalMatrix(){}}};
+  const owner={ready:true,mesh:pants},camera={matrixWorldInverse:{}},draws=[];
+  const renderer={getRenderTarget:()=>({stencilBuffer:true}),drawObjectNow(mesh,m){draws.push({mesh,...m});return true;}};
+  const initialSource={...source},initialFoot={...footMat};
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  assert.equal(draws[0].mesh,pants);assert.equal(draws[0].map,source.map);
+  assert.equal(draws[0].colorWrite,false);assert.equal(draws[0].depthWrite,false);assert.equal(draws[0].depthTest,true);
+  assert.equal(draws[0].stencilWriteMask,2);assert.equal(footMat.stencilFunc,2);assert.equal(footMat.stencilFuncMask,2);
+  assert.equal(footMat.depthTest,true);assert.equal(footMat.depthWrite,true);assert.equal(footMat.stencilWriteMask,0);
+  assert.deepEqual(source,initialSource);R.finishFootOcclusion();
+  assert.equal(draws[1].stencilZPass,5);assert.equal(draws[1].depthTest,false);assert.deepEqual(footMat,initialFoot);assert.deepEqual(source,initialSource);
+  Object.assign(footMat,{stencilWrite:true,stencilWriteMask:1,stencilRef:1,stencilZPass:4});
+  const water={...footMat}; // Water bit-0 writes must survive.
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  assert.equal(footMat.stencilWriteMask,1);assert.equal(footMat.stencilRef,3);assert.equal(footMat.stencilZPass,4);
+  R.finishFootOcclusion();assert.deepEqual(footMat,water);
+  const outline=mat();outline.userData={hobunjiGeneratedShellOutline:true};scene.overrideMaterial=outline;
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,outline));R.finishFootOcclusion();delete scene.overrideMaterial;
+  owner.footOcclusionSuspended=true;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));owner.footOcclusionSuspended=false;
+  assert(!R.beginFootOcclusion(T,owner,{...renderer,getRenderTarget:()=>({stencilBuffer:false})},scene,camera,foot,footMat));
+  footMat.stencilFunc=2;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));footMat.stencilFunc=1;
+  pants.visible=false;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));pants.visible=true;
+  const failing={...renderer,drawObjectNow(){throw Error('draw interrupted');}};
+  assert(!R.beginFootOcclusion(T,owner,failing,scene,camera,foot,footMat));assert.deepEqual(source,initialSource);assert.deepEqual(footMat,water);
+  assert.equal(owner.footOcclusion.maskedDraws,3);assert.equal(owner.footOcclusion.releases,3);
+  const glDraws=[];const gl={getRenderTarget:renderer.getRenderTarget,state:{buffers:{stencil:{}}},renderBufferDirect(c,s,g,m,o){glDraws.push({mesh:o,...m});}};
+  assert(R.beginFootOcclusion(T,owner,gl,scene,camera,foot,footMat));R.finishFootOcclusion();
+  assert.equal(glDraws.length,2);assert.equal(glDraws[0].mesh,pants);assert.deepEqual(footMat,water);
+
+  const privateLayer=1<<29; // Water replay pants are on a private layer.
+  pants.layers.mask=privateLayer;camera.layers={mask:privateLayer};
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));R.finishFootOcclusion();
+  camera.layers.mask=1;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  pants.layers.mask=0;camera.layers.mask=privateLayer;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  pants.layers.mask=1;camera.layers.mask=1;
+  let unavailableCalls=0;const unavailable={...renderer,drawObjectNow(){unavailableCalls++;return false;}};
+  assert(!R.beginFootOcclusion(T,owner,unavailable,scene,camera,foot,footMat));assert.equal(unavailableCalls,1);
+  unavailable.drawObjectNow=renderer.drawObjectNow;
+  assert(R.beginFootOcclusion(T,owner,unavailable,scene,camera,foot,footMat));R.finishFootOcclusion();
+  let interruptedCalls=0;const interrupted={...renderer,drawObjectNow(){return ++interruptedCalls===1;}};
+  assert(R.beginFootOcclusion(T,owner,interrupted,scene,camera,foot,footMat));R.finishFootOcclusion();
+  assert.deepEqual(footMat,water);assert.deepEqual(source,initialSource);
+  assert(!R.beginFootOcclusion(T,owner,interrupted,scene,camera,foot,footMat));
+  assert.equal(interruptedCalls,2);assert.equal(owner.footOcclusion.lastMode,'unsafe-stencil');
+  console.log('Owner-local pants/foot stencil: PASS');
 }

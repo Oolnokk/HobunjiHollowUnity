@@ -100,14 +100,33 @@ assert.match(editor, /Crossbow — Load/, 'editor must include crossbow load pre
 assert.match(editor, /Scatterbow — Fire/, 'editor must include scatterbow fire preset');
 assert.match(editor, /Tool scale \(uniform\)/, 'editor must expose neutral tool scale');
 assert.match(editor, /neutralOnly:\s*true/, 'tool scale must only be authored on the neutral pose');
-assert.match(editor, /id="neckStrength"[^>]*min="0"[^>]*max="2"[^>]*value="1"/, 'editor must expose a safe preview-only neck strength slider');
-assert.match(editor, /id="neckRadius"[^>]*min="0\.005"[^>]*max="0\.30"[^>]*value="0\.30"/,
+assert.match(editor, /id="neckStrength"[^>]*min="0"[^>]*max="4"[^>]*value="1"/, 'editor must expose the preview-only neck skin-weight strength slider');
+assert.match(editor, /id="neckRadius"[^>]*min="0\.005"[^>]*max="2\.00"[^>]*value="0\.30"/,
   'editor starts at the restored native 30% shoulder blend');
-assert.match(editor, /if \(neckPreviewRadiusCustomized && neckRig\.headOffsetJoint\)[\s\S]*weights\.setXYZW\(index, skin\.wa, skin\.turn, skin\.scale, skin\.wb\)/,
-  'only explicitly edited radii may rewrite the real spine/rotation/scale skin weights');
+assert.match(editor, /const overrideWeights = neckPreviewRadiusCustomized \|\| neckPreviewWeightStrength !== 1;/,
+  'either explicitly edited diagnostic may request a reversible weight override');
+assert.match(editor, /if \(overrideWeights && neckRig\.headOffsetJoint\)[\s\S]*weights\.setXYZW\(index, skin\.wa, skin\.turn, skin\.scale, skin\.wb\)/,
+  'only an explicit diagnostic edit rewrites the real spine/rotation/scale skin weights');
 assert.match(editor, /neckPreviewOriginalSkin\.get\(geometry\)[\s\S]*indices\.array\.set\(baseline\.indices\)[\s\S]*weights\.array\.set\(baseline\.weights\)/,
   'preview radius tweaks restore original four-slot indices and weights before reapplying');
-assert.match(editor, /neckJoint\.rotation\.y = [^\n]*-rig\.rotation\.y \* neckPreviewStrength/, 'neck strength preview must scale the automatic body-yaw counter-turn');
+assert.match(editor, /neckJoint\.rotation\.y = handCalibrationPresentationActive \? 0 : -rig\.rotation\.y;/,
+  'neck strength must not change the actual automatic body-yaw counter-turn');
+assert.match(editor, /applyNeckPreviewWeightStrength\(skin, rawTurn, neckPreviewWeightStrength, spineWeight\)/,
+  'strength changes real rotation skin weights independently of the neck angle');
+{
+  const start = editor.indexOf('function applyNeckPreviewWeightStrength(');
+  const end = editor.indexOf('\n}', start) + 2;
+  assert(start >= 0 && end > start, 'production preview weight function exists');
+  const apply = new Function(editor.slice(start, end) + '\nreturn applyNeckPreviewWeightStrength;')();
+  // Test the actual production arithmetic at zero, neutral, intermediate, and saturated influence.
+  for (const [strength, expected] of [[0, .2], [1, .4], [2, .8], [4, 1]]) {
+    const skin = apply({ scale: .2 }, .4, strength, .25);
+    assert(Math.abs(skin.turn + skin.scale - expected) < 1e-9, 'rotation weight scales and clamps');
+    assert.strictEqual(skin.scale, .2, 'painted scale influence is preserved');
+    assert(Math.abs(skin.wa + skin.wb + skin.turn + skin.scale - 1) < 1e-9, 'skin weights sum to one');
+    assert(Math.abs(skin.wb - (1 - expected) * .25) < 1e-9, 'remaining body weight preserves spine interpolation');
+  }
+}
 assert.match(editor, /id="showHeadSkinVertices"/, 'editor must expose a head-skinned vertex overlay toggle');
 assert.match(editor, /function rebuildHeadSkinVertexOverlay\(\)[\s\S]*neckTurnWeightAtVertex\(indices, weights, index\)[\s\S]*new THREE\.Points/,
   'head overlay must visualize only the rotating head bones, never the separate placement bone');
@@ -128,7 +147,9 @@ assert.match(sharedNeckRig, /y:\s*modelHeight \/ 2 - \(pivotPx\.y \/ pxH\) \* mo
 assert.doesNotMatch(sharedNeckRig, /neckLocal[\s\S]*- assemblyY/, 'shared neck pivot must not subtract the assembly placement twice');
 assert.match(portraitUtils, /onlyHeadSprite[\s\S]*fighter's undecorated base head only/, 'portrait renderer must support an undecorated base-head alpha mask');
 assert.match(pngAvatar, /function detectHeadRigPixels\([\s\S]*headMask\.centroidPx\.x[\s\S]*method: 'head-sprite-alpha-centroid'/, 'shared neck rig must derive its horizontal pivot from the base-head alpha centroid');
-assert.match(pngAvatar, /function buildSkinnedPlaneGeometry\([\s\S]*coverageMode: 'full-png-plane'/, 'shared neck geometry covers the full PNG plane grid');
+assert.match(pngAvatar, /function buildSkinnedPlaneGeometry\([\s\S]*coverageMode: cropped \? 'bounded-png-plane' : 'full-png-plane'/, 'shared neck geometry retains a full-plane fallback and reports bounded coverage');
+assert.match(pngAvatar, /const fullRows = neckBlendRows\(fullSegmentsY, pixelHeight, band\.topPx, band\.bottomPx\)/, 'bounded geometry starts with the original full-canvas neck-adaptive grid');
+assert.match(pngAvatar, /const x0 = \(firstColumn \+ column\) \/ fullSegmentsX \* pixelWidth/, 'bounded neck geometry preserves original source-space vertex positions');
 assert.match(pngAvatar, /planeBoundsPx:[\s\S]*planeCellCount:/, 'shared neck geometry must expose plane-coverage diagnostics');
 assert.match(pngAvatar, /const band = neckBlendBand\(neckLocal\.y, modelHeight, pixelHeight\)/,
   'shared player and NPC rigs anchor the broad blend to the exact species base-head bottom');

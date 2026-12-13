@@ -25,7 +25,7 @@ The **spine's top node** and the **head-turn pivot** remain distinct but **almos
 
 ## Mobile diagnostics and regression
 
-The Multi-Avatar Animation Author inspector displays each portrait's base-head bend top and bottom in source pixels. The Attack Animation Editor defaults to the restored 30% neck-radius preview; its radius slider is a **diagnostic override only**. Normal gameplay anchors the broad blend at the actual head sprite.
+The Multi-Avatar Animation Author inspector displays each portrait's base-head bend top and bottom in source pixels. The Attack Animation Editor defaults to the restored 30% neck-radius preview; its radius slider is a **diagnostic override only** (0.5–200% of portrait height; native remains 30%). The editor reports the effective turn band separately from its unchanged mesh row placement. A separate 0–400% neck weight strength diagnostic scales rotation influence within that band, redistributes remaining weight to the existing spine nodes, and preserves painted head-scale weights. It never scales the actual neck-turn angle. Normal gameplay anchors the broad blend at the actual head sprite.
 
 Use `node scripts/run-tests.js humanoid-neck-band humanoid-neck-offset-geometry animation-author-portrait-mesh-controls head-centroid-skinning skinned-pixel-output head-gate character-rig-scale character-spine hostile-presentation` for targeted checks. Tests cover distinct head positions, correct GPU/CPU landmark parity, adaptive neck rows, and independent head scaling.
 
@@ -38,3 +38,11 @@ The Attack Animation Editor diagnostic radius uses the same pivot-centered curve
 The multi-actor author's neck pivot now comes from the same alpha centroid and last opaque base-head row as gameplay, rather than its former independent bottom-row X estimate. Attachment vectors and frames can be constructed from the live mesh when Three is imported as an ES module.
 
 The runtime geometry and Attack Animation Editor now call `humanoidSpineSkinAt`; the independent three-bone Animation Author calls `humanoidBlendWeightsAt`. Both share the same turn, scale and placement calculation; only the actual bone layout differs. The spine projection uses the exported rotation falloff when available.
+
+## Bounded runtime portrait grids
+
+Runtime humanoid meshes retain the full source PNG coordinate system and original neck-adaptive grid. They omit only complete exterior cells outside the padded, symmetric union of the front/rear portrait and known expression variants. A species/gender/source-size envelope grows as additional appearances are built; existing meshes validate omitted strips on texture uploads and expand without changing bones or texture coordinates if new visible pixels appear. Unreadable canvases keep full coverage. The existing developer portrait-density readout reports actual cropped meshes, saved triangles, expansion counts, and mean upload-check cost. The independent three-bone author remains full-canvas; the full-spine gameplay/attack-editor geometry shares the bounded builder. Indexed geometry is intentionally a separate optimization.
+
+## Waistband neck turns
+
+The garment's existing portrait-space spine shift also carries the waist through neck rotation. The upper garment caches homogeneous neck/head-scale samples from the actual portrait skin triangles, with the same native or editor-override weight curve extended beyond the crop. A rotation-only bone-matrix difference adds displacement to the existing spine shift, fading via the established waistband-to-knee mask. Both GPU and CPU pants paths consume the same shift, including the pre-deformation overlay-mask coordinates. Ordinary waists outside the neck band compile to no active samples; unchanged rotations do not upload a new buffer. The editor applies its final neck rotation before the procedural legs update.

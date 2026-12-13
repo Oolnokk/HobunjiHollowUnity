@@ -1147,6 +1147,11 @@
   }
 
   global.ProceduralHandFrameDriver = {
+    refreshOverwearMask(avatarRoot, profile) {
+      // Wardrobe can finish before a pending hand rig is attached to the scene.
+      for (const record of pending) if (record.avatarRoot === avatarRoot) record.profile = profile;
+      return avatarRoot?.userData?.proceduralHandRig?.refreshOverwearMask?.(profile);
+    },
     groundPoseContext(holder, itemKey) {
       const preview=inAttackEditor();
       if(preview?holder!==global.HobunjiAttackEditorToolContext?.toolHolder:(!gameDeps?.playerMesh||holder!==gameDeps.toolHolder))return null;

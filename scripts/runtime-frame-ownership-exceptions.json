@@ -12,10 +12,10 @@
     "file": "docs/game.js",
     "owner": "SceneTransitionLoader",
     "classification": "one-shot",
-    "function": "loadBuildingScene",
+    "function": "buildBuildingScene",
     "reason": "Defers loading-label rendering to the next paints before worker-backed den carving, mine generation or their synchronous fallbacks; each deferral runs once per scene-load request.",
     "migrationStage": "not-planned",
-    "line": 16001
+    "line": 16085
   },
   {
     "file": "docs/game.js",
@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 37348
+    "line": 37458
   },
   {
     "file": "docs/game.js",
@@ -33,7 +33,7 @@
     "function": "runFade",
     "reason": "Defers writing the fade element's target opacity to the next paint so the CSS transition actually animates instead of jumping instantly; runs once per fade stage.",
     "migrationStage": "not-planned",
-    "line": 37504
+    "line": 37614
   },
   {
     "file": "docs/game.js",
@@ -42,7 +42,7 @@
     "function": "runZoom",
     "reason": "Eases the preview camera's zoom toward a target percentage over the stage's authored duration and stops once t reaches 1.",
     "migrationStage": "not-planned",
-    "line": 37523
+    "line": 37633
   },
   {
     "file": "docs/game.js",
@@ -51,7 +51,25 @@
     "function": "cutsceneRotationTick",
     "reason": "Eases previewed actors' facing every frame for the scene's lifetime, gated on the same running flag every other preview RAF loop checks, so stopping the preview stops it too.",
     "migrationStage": "not-planned",
-    "line": 37614
+    "line": 37724
+  },
+  {
+    "file": "docs/game.js",
+    "owner": "CutscenePreview",
+    "classification": "one-shot",
+    "function": "finish (live fade restoration)",
+    "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
+    "migrationStage": "not-planned",
+    "line": 37176
+  },
+  {
+    "file": "docs/game.js",
+    "owner": "CutscenePreview",
+    "classification": "one-shot",
+    "function": "runCutscenePreviewScene (failure fade restoration)",
+    "reason": "Defers the failed live-scene fade restoration to the next paint so gameplay cannot remain black.",
+    "migrationStage": "not-planned",
+    "line": 37755
   },
   {
     "file": "docs/js/action-arc-ui.js",
@@ -483,7 +501,7 @@
     "function": "frame (fallback branch inside the trailing if/else)",
     "reason": "This module also loads inside the standalone Attack Animation Editor and Animation Author tool pages (docs/tools/*), which never load RuntimeFrameScheduler. When the scheduler is absent this fallback keeps the original combined per-frame loop for that isolated editor/preview context. In the shipped game, RuntimeFrameScheduler.register('procedural-hand-attachment', ...) and RuntimeFrameScheduler.register('procedural-hand-pose-sync', { phase: 'pre-render' }, ...) run instead, with no raw RAF call site at all — attachment/discovery has no ordering dependency on simulation or rendering; pose-sync needs this frame's simulation state but must run before Three.js traverses the scene. The final exact tool/hand matrix stays entirely in ensureSyncSentinel's onBeforeRender hook, untouched by either migrated piece.",
     "migrationStage": "not-planned",
-    "line": 1190
+    "line": 1258
   },
   {
     "file": "docs/js/quick-potion-arc-ui.js",

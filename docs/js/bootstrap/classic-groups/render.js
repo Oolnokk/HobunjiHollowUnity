@@ -15,7 +15,7 @@
     "js/character-visuals.js?v=20261210windGustCombined1", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261210sw04a1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261212h06a1651", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/world-render-pipeline.js?v=20261212merge2693v1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261209movementReconcile1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261212hbc04fa7", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
@@ -29,7 +29,7 @@
     "js/wilderness-tree-instancer.js?v=20261205h4fc574d", // Render scope: drawn, non-fading procedural trees as InstancedMeshes (world-render-pipeline.js).
     "js/dense-forest-wall-batches.js?v=20261125staticWallBranch2", // Render scope: Cloud Forest dense wall chunk parts merged across chunks (world-render-pipeline.js).
     "js/hidden-static-matrix-skip.js?v=20261206hidStatic1", // Render hook: hidden static scenery subtrees skip the per-render matrix walk.
-    "js/shoulder-pet-attachment-runtime.js?v=20261202rigBodyDraw1", // Shared pin solver, before game.js starts.
+    "js/shoulder-pet-attachment-runtime.js?v=20261212portraitBounds1", // Shared pin solver, before game.js starts.
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261207freeControls1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.

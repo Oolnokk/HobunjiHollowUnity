@@ -1276,7 +1276,7 @@
       function updateDensityLabel() {
         const snapshot = portraitBudget.portraitDensityDebug();
         densityLabel.textContent = `Portrait + animal density: ${densitySlider.value}% per axis`;
-        densityStatus.textContent = `Player ${snapshot.player.segmentsX}×${snapshot.player.segmentsY} (${snapshot.player.segmentsX * snapshot.player.segmentsY * 4} triangles) · NPC ${snapshot.npc.segmentsX}×${snapshot.npc.segmentsY} (${snapshot.npc.segmentsX * snapshot.npc.segmentsY * 4} triangles) · ${snapshot.animalFaces} animal head faces · ${snapshot.tracked} live skins tracked`;
+        densityStatus.textContent = `Player ${snapshot.player.segmentsX}×${snapshot.player.segmentsY} (${snapshot.player.segmentsX * snapshot.player.segmentsY * 4} triangles) · NPC ${snapshot.npc.segmentsX}×${snapshot.npc.segmentsY} (${snapshot.npc.segmentsX * snapshot.npc.segmentsY * 4} triangles) · ${snapshot.animalFaces} animal head faces · ${snapshot.tracked} live skins tracked · ${snapshot.croppedMeshes ?? 0} cropped · ${snapshot.savedTriangles ?? 0} triangles saved · ${snapshot.coverageExpansions ?? 0} coverage expansions · upload checks ${((snapshot.coverageCheckMs || 0) / Math.max(1, snapshot.coverageChecks || 0)).toFixed(2)} ms avg`;
       }
       function applyDensity() {
         if (pendingDensityUpdate) { clearTimeout(pendingDensityUpdate); pendingDensityUpdate = 0; }

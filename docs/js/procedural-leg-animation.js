@@ -1079,6 +1079,7 @@
       stanceSplitBias: 0.35, // -1..1: which foot leads under a sunk stance (+1 = the right/+X foot forward, -1 = the left); fed from body yaw so the leg on the side away from the turn steps forward.
       stanceYawRad: 0, // The body's twist under the stance; the leading leg counter-rotates about its hip by this so its foot points forward.
       splitZ: { left: 0, right: 0 }, // Forward(+)/back(-) foot offsets currently applied, in root-local units.
+      pantsFootOcclusion: null, // Ready garment bound to this rig only.
       footDepthPush: 0, // World distance the feet are drawn farther from the camera (set by the worn pants, see installFootDepthPush).
       stanceDropAllowed: true, // Set every update(): false while seated/suppressed/airborne/hovering, so a sink request cannot override those poses.
       stanceDrop: 0, // Damped hip lowering actually applied: the hips sink while the feet stay planted, so the knees fold instead of the legs shortening.
@@ -1385,11 +1386,13 @@
         if (!mesh.isMesh || mesh.userData.hobunjiFootDepthPush) return;
         const saved = mesh.userData.hobunjiFootDepthPush = new Float32Array(16);
         const before = mesh.onBeforeRender, after = mesh.onAfterRender;
-        let pushed = false;
+        let pushed = false, masked = false; // Separate mask cleanup from legacy matrix bias.
         mesh.onBeforeRender = function footDepthPushBefore(renderer, scene, camera, ...rest) {
           before.call(this, renderer, scene, camera, ...rest);
           pushed = false;
           foot.userData.groundDepthFactor = 1; // Clear old diagnostic values when no bias is applied this draw.
+          masked = false;
+          if (!(externalFootTargets && externalFootExtendedReach) && state.pantsFootOcclusion && window.PantsGarmentRenderer?.beginFootOcclusion?.(THREE,state.pantsFootOcclusion,renderer,scene,camera,this,rest[1])) { masked=true; return; }
           if (!(state.footDepthPush > 0) || !camera?.isPerspectiveCamera || (externalFootTargets && externalFootExtendedReach)) return; // Exact-contact grapple soles must NOT be pushed behind the victim's opaque portrait by the normal pants-depth overlay.
           const e = this.matrixWorld.elements;
           pushCamera.setFromMatrixPosition(camera.matrixWorld);
@@ -1426,7 +1429,8 @@
           !before || before === THREE.Object3D?.prototype?.onBeforeRender;
         mesh.onAfterRender = function footDepthPushAfter(...args) {
           if (pushed) { const e = this.matrixWorld.elements; for (let i = 0; i < 16; i++) e[i] = saved[i]; pushed = false; }
-          after.apply(this, args);
+          try { if (masked) { masked=false; window.PantsGarmentRenderer?.finishFootOcclusion?.(); } }
+          finally { after.apply(this, args); }
         };
       });
     }
@@ -2111,6 +2115,7 @@
       },
       getStanceDropLimitFraction: () => state.stanceDropLimitFraction,
       getStanceDrop: () => state.stanceDrop,
+      setPantsFootOcclusion: (next,expected) => { if (!next && expected && state.pantsFootOcclusion!==expected) return false; state.pantsFootOcclusion=next||null; return true; },
       setFootDepthPush: distance => { state.footDepthPush = Math.max(0, Number(distance) || 0); },
       setStanceSplitBias: bias => { const next = Math.max(-1, Math.min(1, Number(bias) || 0)); if (Math.abs(next - state.stanceSplitBias) > 1e-6) { state.stanceSplitBias = next; if (!state.disposed && state.stanceDrop > 1e-6) applyStanceSplit(); } },
       setStanceYawDeg: deg => { // One call for both consequences of the body's twist: which leg leads, and the lead leg's counter-rotation.

@@ -81,3 +81,32 @@ assert.match(spine, /\(y - \(neckY - blend \* below\)\) \/ blend/,
 console.log('Species-specific pivots, restored blending, mesh rows, editor and spine contracts passed');
 
 assert.match(editor, /window\.PNGPlaneAvatar\.detectHeadRigPixels\(headCanvas, avatarCanvas, 12\)/, 'editor and gameplay use the same horizontal and vertical base-head pivot');
+
+// The attack editor can explore wider turn falloff without altering the native mesh default.
+const attackEditor = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
+assert.match(attackEditor, /id="neckRadius"[^>]*max="2\.00"[^>]*value="0\.30"/);
+assert.match(attackEditor, /Math\.min\(Number\(\$\('neckRadius'\)\.max\), Number\(\$\('neckRadius'\)\.value\)/);
+const belowShoulder = -.24; // Outside the native 16.5% below-pivot band, inside the wider 33% band.
+assert.equal(context.neckBlendWeight(belowShoulder, 0, .30, 1), 0);
+assert.ok(context.neckBlendWeight(belowShoulder, 0, .60, 1) > 0);
+assert.equal(context.neckBlendWeight(-.34, 0, .60, 1), 0);
+// At the expanded maximum, even a vertex 80% of portrait height below the pivot can turn.
+assert.ok(context.neckBlendWeight(-.80, 0, 2, 1) > 0);
+assert.equal(context.neckBlendWeight(-1.11, 0, 2, 1), 0);
+assert.ok(context.neckBlendWeight(.35, 0, 2, 1) < 1, "extremely broad symmetric blends also soften head rotation");
+
+// Execute the editor's actual strength remap, separate from its unchanged neck angle.
+vm.runInContext(extract(attackEditor, 'applyNeckPreviewWeightStrength'), context);
+const weightAt = (turn, scale, strength, spine = .25) => context.applyNeckPreviewWeightStrength({scale}, turn, strength, spine);
+for (const turn of [0, .1, .4, 1]) for (const scale of [0, .2, 1]) for (const strength of [0, .5, 1, 2, 4]) {
+  const w = weightAt(turn, scale, strength);
+  assert.equal(w.scale, scale, 'painted head-scale influence remains independent');
+  assert.ok([w.wa,w.wb,w.turn,w.scale].every(v => v >= 0 && v <= 1));
+  assert.ok(Math.abs(w.wa + w.wb + w.turn + w.scale - 1) < 1e-9, 'four normalized influences');
+  assert.ok(Math.abs(w.turn + w.scale - Math.max(scale, Math.min(1, turn * strength))) < 1e-9);
+}
+assert.equal(weightAt(.2, 0, 2).turn, .4);
+assert.equal(weightAt(0, 0, 4).turn, 0, 'strength never expands the radius');
+assert.match(attackEditor, /id="neckStrength"[^>]*max="4"[^>]*value="1"/);
+assert.match(attackEditor, /neckJoint\.rotation\.y = handCalibrationPresentationActive \? 0 : -rig\.rotation\.y;/);
+assert.match(attackEditor, /neckPreviewRadiusCustomized \|\| neckPreviewWeightStrength !== 1/);
