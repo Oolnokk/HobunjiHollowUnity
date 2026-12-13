@@ -1,11 +1,11 @@
 // Children after marriage (builds on js/romance-system.js's spouse state).
 //
 // 3 months after the wedding (and then on a recurring six-month birth cadence):
-//   • you male + spouse female, same species → spouse announces a pregnancy
+//   • you male + spouse female, biologically compatible species → spouse announces a pregnancy
 //     (Kenkari: an egg, and the spouse stays in bed with it until it hatches)
-//   • you female + spouse male, same species → you feel sick, bloated, and
+//   • you female + spouse male, biologically compatible species → you feel sick, bloated, and
 //     throw up (Kenkari: you lay an egg, and your spouse stays in bed with it)
-//   • any other pairing → nothing yet (see the dream below)
+//   • any other pairing → Hunundi's letter is queued (see the dream below)
 // The first time you sleep in your farmhouse bed 4 months after the wedding:
 //   • an egg hatches / a baby is born — case 1 babies mix both parents'
 //     colors, case 2 babies take colors near their same-gender parent
@@ -26,6 +26,8 @@
   const spawning = new Set(); // child ids whose walker build is in flight
   const vatWorkerPoses = new Map(); // Active vat ID → live child pose; never serialized.
   let lastRawDay = null;
+  let checkedLegacyPlan = null; // Inspect a restored adoption plan once, not every lifecycle tick.
+  let lastMailAttemptDay = null; // Retry a failed mail enqueue at most once per game day.
   let announceTimers = [];
   let doorstepRegistered = false;
   let frameRegistered = false;
@@ -38,7 +40,7 @@
   let registeredFriendIds = []; // Last linked friend IDs; also detects in-place authoring changes.
 
   function defaultFamily() {
-    return { pregnancy: null, children: [], pendingAdoption: null, pendingBaby: null, spouseUsefulness: null, farmChores: { livestock: '', processing: {} } };
+    return { pregnancy: null, children: [], pendingAdoption: null, pendingBaby: null, adoptionMailOutbox: [], spouseUsefulness: null, farmChores: { livestock: '', processing: {} } };
   }
   const cfg = () => H?.cfg?.()?.family || {};
   const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -211,14 +213,39 @@
   }
 
   // ── Pairing / case resolution ─────────────────────────────────────────
-  function isEggLayer(speciesId) { return (cfg().eggLayingSpecies || ['kenkari']).includes(speciesId); }
-  function resolveKind(spouseId) {
-    const you = H.playerAppearance();
-    const them = H.npcAppearance(spouseId);
-    const sameSpecies = !!you.speciesId && you.speciesId === them.speciesId;
-    if (sameSpecies && you.gender === 'male' && them.gender === 'female') return isEggLayer(them.speciesId) ? 'spouse_egg' : 'spouse_live';
-    if (sameSpecies && you.gender === 'female' && them.gender === 'male') return isEggLayer(you.speciesId) ? 'player_egg' : 'player_live';
+  function biologicalSpeciesId(value) {
+    const id = String(value || '').trim().toLowerCase().replace(/[_’']/g, '-'); // Normalize legacy spellings to actual registered newborn asset IDs.
+    if (id === 'rakako-an') return 'rakakoan';
+    if (id === 'mammakh') return 'mammakhbuur';
+    return id || null;
+  }
+  function isEggLayer(speciesId) { return (cfg().eggLayingSpecies || ['kenkari', 'rakakoan']).includes(biologicalSpeciesId(speciesId)); }
+  function compatibleSpecies(a, b) {
+    return !!a && !!b && (a === b || (cfg().biologicalSpeciesGroups || []).some(group => group.includes(a) && group.includes(b)));
+  }
+  function parentsReady(you, them) {
+    return !!you.speciesId && !!them.speciesId && ['male', 'female'].includes(you.gender) && ['male', 'female'].includes(them.gender);
+  }
+  function resolveKindFor(you, them) {
+    const compatible = compatibleSpecies(biologicalSpeciesId(you.speciesId), biologicalSpeciesId(them.speciesId)); // Biological family, independent of rig inheritance.
+    if (compatible && you.gender === 'male' && them.gender === 'female') return isEggLayer(them.speciesId) ? 'spouse_egg' : 'spouse_live';
+    if (compatible && you.gender === 'female' && them.gender === 'male') return isEggLayer(you.speciesId) ? 'player_egg' : 'player_live';
     return 'adoption';
+  }
+  function resolveKind(spouseId) { return resolveKindFor(H.playerAppearance(), H.npcAppearance(spouseId)); }
+  function migrateFamilyPlan(plan) {
+    if (!plan || plan.born || plan.awaitingChild || fam.pendingAdoption || fam.pendingBaby || checkedLegacyPlan === plan) return;
+    const you = H.playerAppearance(), them = H.npcAppearance(plan.spouseId); // Wait for both complete identities on load.
+    if (!parentsReady(you, them)) return;
+    checkedLegacyPlan = plan;
+    const kind = resolveKindFor(you, them); // Old adoption plans and Rakako'an live-birth plans may need correction.
+    const becameBiological = plan.kind === 'adoption' && kind !== 'adoption'; // Never rewrite accepted adoptions.
+    const becameEgg = (plan.kind === 'player_live' && kind === 'player_egg') || (plan.kind === 'spouse_live' && kind === 'spouse_egg');
+    if (!becameBiological && !becameEgg) return;
+    plan.kind = kind;
+    plan.announced = false; // Correct announcement and incubation state; original dates stay intact.
+    delete plan.nextDreamRawDay;
+    H.persist();
   }
   function ensurePlan() {
     const spouse = R.getSpouse();
@@ -226,7 +253,12 @@
     const existingChildren = fam.children.filter(child => child.otherParentId === spouse.npcId); // Existing children count toward a per-marriage limit.
     const childLimit = Math.floor(num(cfg().maxChildrenPerMarriage, 0));
     if (childLimit > 0 && existingChildren.length >= childLimit) return null;
-    if (fam.pendingAdoption || fam.pendingBaby || (fam.pregnancy?.spouseId === spouse.npcId && (!fam.pregnancy.born || fam.pregnancy.awaitingChild))) return fam.pregnancy;
+    if (fam.pendingAdoption || fam.pendingBaby || (fam.pregnancy?.spouseId === spouse.npcId && (!fam.pregnancy.born || fam.pregnancy.awaitingChild))) {
+      if (fam.pregnancy?.spouseId === spouse.npcId) migrateFamilyPlan(fam.pregnancy);
+      return fam.pregnancy;
+    }
+    const you = H.playerAppearance(), them = H.npcAppearance(spouse.npcId); // Do not permanently classify a missing NPC record as an adoption.
+    if (!parentsReady(you, them)) return null;
     const firstWeddingDay = num(spouse.marriedRawDay, H.rawDay());
     const latestBirth = existingChildren.length ? Math.max(...existingChildren.map(child => num(child.bornRawDay, 0))) : null;
     const firstDue = firstWeddingDay + num(cfg().birthAfterDays, 112);
@@ -234,12 +266,13 @@
     const conceptionDay = nextDue - num(cfg().birthAfterDays, 112); // Subsequent pregnancies are delayed until their own spaced due day.
     fam.pregnancy = {
       spouseId: spouse.npcId,
-      kind: resolveKind(spouse.npcId),
+      kind: resolveKindFor(you, them),
       announceRawDay: conceptionDay + num(cfg().announceAfterDays, 84),
       dueRawDay: nextDue,
       announced: false,
       born: false,
     };
+    checkedLegacyPlan = fam.pregnancy; // Newly created plans already used the current compatibility rule.
     H.persist();
     return fam.pregnancy;
   }
@@ -267,11 +300,17 @@
     for (const channel of ['A', 'B', 'C']) out[channel] = jitter(source?.[channel], 0.6);
     return out;
   }
+  function inheritedSpecies(a, b, random = Math.random) {
+    a = biologicalSpeciesId(a);
+    b = biologicalSpeciesId(b);
+    if (a && b && a !== b && compatibleSpecies(a, b)) return random() < 0.5 ? a : b;
+    return a || b || 'mao-ao';
+  }
   function babyFromParents(kind) {
     const you = H.playerAppearance();
     const them = H.npcAppearance(fam.pregnancy.spouseId);
     const gender = Math.random() < 0.5 ? 'male' : 'female';
-    const speciesId = you.speciesId || them.speciesId || 'mao-ao';
+    const speciesId = inheritedSpecies(you.speciesId, them.speciesId); // One parent's authored species ID; saved with the pending newborn.
     let bodyColors;
     if (kind === 'spouse_live' || kind === 'spouse_egg') bodyColors = mixedColors(you.bodyColors, them.bodyColors);
     else bodyColors = nearColors(gender === you.gender ? you.bodyColors : them.bodyColors); // Sexual dimorphism: colors near the same-gender parent.
@@ -282,11 +321,17 @@
   function clearAnnounceTimers() { announceTimers.forEach(clearTimeout); announceTimers = []; }
   function maybeAnnounce() {
     const p = fam.pregnancy;
-    if (!p || p.announced || H.rawDay() < p.announceRawDay) return;
+    if (!p || p.born || H.rawDay() < p.announceRawDay) return;
+    if (checkedLegacyPlan !== p) migrateFamilyPlan(p); // Old plans must be corrected before new mail or egg announcements.
+    if (checkedLegacyPlan !== p) return; // The spouse/player appearance is not available yet.
+    if (p.kind === 'adoption') {
+      announceAdoption(p, H.rawDay());
+      return;
+    }
+    if (p.announced) return;
     const d = deps();
     if (d.isDialogueOpen?.()) return;
     const spouseName = H.npcName(p.spouseId);
-    if (p.kind === 'adoption') { p.announced = true; H.persist(); return; }
     if (p.kind === 'spouse_live' || p.kind === 'spouse_egg') {
       const walker = H.findWalker(p.spouseId);
       const player = d.getPlayerTilePosition?.();
@@ -325,21 +370,30 @@
   // Wait, or a sleep anywhere but a farmhouse bed can never deliver a baby or open the adoption dream.
   function onTimePassage(event) {
     const detail = event?.detail || {};
-    if (Number(detail.actualHours) > 0) resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
+    if (Number(detail.actualHours) > 0) {
+      resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
+      const plan = fam.pregnancy; // Passage completion also covers Wait and non-farmhouse sleep crossing the announcement date.
+      if (plan && !plan.born && plan.kind === 'adoption' && plan.spouseId === R?.getSpouse?.()?.npcId) {
+        migrateFamilyPlan(plan);
+        if (checkedLegacyPlan === plan) announceAdoption(plan, Number(detail.to?.day));
+      }
+    }
     const me = Array.isArray(detail.participants) ? detail.participants.find(participant => participant.local) : null;
     if (!me || me.kind !== 'sleep' || !(Number(detail.actualHours) > 0)) return;
     if (Number.isFinite(detail.id)) { if (detail.id <= lastDreamCompletionId) return; lastDreamCompletionId = detail.id; }
     const day = Number(detail.to?.day); // The day the sleeper woke on: the due date is judged against it, not against whenever this handler happens to run.
     const p = fam.pregnancy;
     if (!p || p.born || !Number.isFinite(day) || day < p.dueRawDay) return;
+    migrateFamilyPlan(p); // A qualifying sleep may complete before the first post-load lifecycle tick.
+    if (checkedLegacyPlan !== p) return; // Never deliver a child before both parent identities are available.
     if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
     if (me.bed?.areaId !== 'interior') return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
-    if (!p.announced) p.announced = true;
-    const spouseName = H.npcName(p.spouseId);
     if (p.kind === 'adoption') {
       setTimeout(() => { if (fam.pregnancy === p && !p.born) openDreamDecision(); }, 900);
       return;
     }
+    if (!p.announced) p.announced = true;
+    const spouseName = H.npcName(p.spouseId);
     p.born = true;
     p.awaitingChild = true; // Prevents creating a new pregnancy while the birth naming UI is unresolved.
     const baby = babyFromParents(p.kind);
@@ -1049,6 +1103,42 @@
     H.persist();
     return true;
   }
+  function adoptionMailInstance(plan) {
+    const world = String(window.__hobunjiPlayerProfile?.worldId || 'local').replace(/[^a-zA-Z0-9_-]/g, '_'); // Distinguish character mail originating in different worlds.
+    return world.slice(0, 55) + '-' + String(plan.dueRawDay); // One durable letter per scheduled child, independent of appearance.
+  }
+  function flushAdoptionMail() {
+    if (!fam.adoptionMailOutbox.length || !window.MailDelivery?.sendSeries) return;
+    const template = cfg().adoptionLetter; // Shared authored body; no duplicated letter text per child.
+    if (!template) return;
+    window.MailDelivery.registerSeries(template);
+    const remaining = fam.adoptionMailOutbox.filter(instance => !window.MailDelivery.sendSeries(template.id, instance).ok);
+    if (remaining.length !== fam.adoptionMailOutbox.length) {
+      fam.adoptionMailOutbox = remaining;
+      H.persist();
+    }
+  }
+  function announceAdoption(p, day) {
+    if (p.kind !== 'adoption' || p.born || p.adoptionMailScheduled) return false;
+    const due = num(p.announceRawDay, num(p.dueRawDay) - (num(cfg().birthAfterDays, 112) - num(cfg().announceAfterDays, 84))); // Legacy plans use the same interval.
+    if (!Number.isFinite(day) || day < due) return false;
+    p.announced = true;
+    p.adoptionMailScheduled = true; // Distinguish old silent announcements from actual queued mail.
+    fam.adoptionMailOutbox.push(adoptionMailInstance(p)); // Persist intent before transferring ownership to MailDelivery.
+    H.persist();
+    flushAdoptionMail();
+    lastMailAttemptDay = H.rawDay();
+    return true;
+  }
+  function completeDream(p, choice) {
+    if (fam.pregnancy !== p || p.born || p.kind !== 'adoption') return false;
+    p.born = true; // Only commit when the player finishes character creation.
+    p.awaitingChild = true;
+    fam.pendingAdoption = { ...choice, spouseId: p.spouseId };
+    H.toast('You wake from a vivid dream of a child you have never met…', true);
+    H.persist();
+    return true;
+  }
   function openDreamDecision() {
     const p = fam.pregnancy;
     if (!p || p.kind !== 'adoption' || p.born || fam.pendingAdoption) return false;
@@ -1066,14 +1156,7 @@
       () => postponeDream(delays[button.dataset.rfPostpone] || 1)));
     root.querySelector('[data-rf-ready]').addEventListener('click', () => {
       closeUi();
-      const opened = openDreamPicker(choice => {
-        if (fam.pregnancy !== p || p.born) return;
-        p.born = true; // Only commit when the player finishes character creation.
-        p.awaitingChild = true; // The doorstep and naming events must finish before another birth is scheduled.
-        fam.pendingAdoption = { ...choice, spouseId: p.spouseId };
-        H.toast('You wake from a vivid dream of a child you have never met…', true);
-        H.persist();
-      });
+      const opened = openDreamPicker(choice => completeDream(p, choice));
       if (!opened) H.toast('The dream could not open. You can try again after another sleep.', false);
     });
     return true;
@@ -1218,11 +1301,13 @@
     };
 
     if (kind === 'adoption') {
+      const mailDay = savedDay(plan.announceRawDay); // Same authored calendar day as pregnancy or egg announcement.
+      const mailStatus = plan.adoptionMailScheduled ? (fam.adoptionMailOutbox.length ? 'Queued for retry' : 'Sent to courier') : mailDay == null ? 'Not recorded' : dateLabel(mailDay);
       const earliest = Math.max(due, savedDay(plan.nextDreamRawDay) ?? due); // Postponements affect dreams, not wedding or birth dates.
       const remaining = daysLeft(earliest); // Zero means eligible for a farmhouse sleep, not that the visitor has appeared.
       return {
         summary: remaining ? `Adoption dream in ${remaining} game day${remaining === 1 ? '' : 's'}` : 'Adoption dream eligible',
-        rows: [...rows, ['Earliest dream', dateLabel(earliest)], ['Time remaining', remaining ? `${remaining} game day${remaining === 1 ? '' : 's'}` : 'Ready for farmhouse sleep'], ['Visit', 'After accepting the dream and creating the child']],
+        rows: [...rows, ['Hunundi letter', mailStatus], ['Earliest dream', dateLabel(earliest)], ['Time remaining', remaining ? `${remaining} game day${remaining === 1 ? '' : 's'}` : 'Ready for farmhouse sleep'], ['Visit', 'After accepting the dream and creating the child']],
         note: 'Sleep in the farmhouse on or after the eligible day to receive the dream. Accept it and finish the child creator; Father Hunundi then visits on a farmhouse exit.',
       };
     }
@@ -1254,6 +1339,10 @@
     const day = H.rawDay();
     if (lastRawDay !== null && day !== lastRawDay) onNewDay();
     lastRawDay = day;
+    if (fam.adoptionMailOutbox.length && lastMailAttemptDay !== day) {
+      lastMailAttemptDay = day;
+      flushAdoptionMail();
+    }
     ensurePlan();
     maybeAnnounce();
     if (fam.pendingBaby && !pendingBabyPromptScheduled && !uiOverlay && !deps().isDialogueOpen?.()) promptPendingBaby();
@@ -1268,6 +1357,7 @@
   function init(romanceApi) {
     R = romanceApi;
     H = romanceApi.helpers;
+    if (cfg().adoptionLetter) window.MailDelivery?.registerSeries?.(cfg().adoptionLetter);
     unsubscribeObservationXp?.();
     unsubscribeObservationXp = window.SkillSystem?.onAward?.(awardObservationXp) || null;
     window.NpcScheduling?.registerTargetOverride?.('romance-family-vat', activeVatScheduleOverride, 20); // Below festival ceremony priority (100).
@@ -1306,6 +1396,9 @@
     fam = saved && typeof saved === 'object'
       ? { ...defaultFamily(), ...saved, children: Array.isArray(saved.children) ? saved.children.map(child => ({ ...child })) : [] }
       : defaultFamily();
+    if (!Array.isArray(fam.adoptionMailOutbox)) fam.adoptionMailOutbox = [];
+    checkedLegacyPlan = null;
+    lastMailAttemptDay = null;
     if (!fam.farmChores || typeof fam.farmChores !== 'object') fam.farmChores = { livestock: '', processing: {} }; // Legacy saves remain opt-in.
     for (const child of fam.children) {
       // Older saves may contain an unsaved hand/back slot; don't block ensureWalker on a nonexistent proxy.
@@ -1334,6 +1427,7 @@
     return {
       pregnancy: fam.pregnancy ? { ...fam.pregnancy } : null,
       pendingAdoption: !!fam.pendingAdoption,
+      adoptionMailOutbox: [...fam.adoptionMailOutbox], // Mobile diagnostics: pending enqueue, separate from courier flight.
       pendingBaby: !!fam.pendingBaby, // Mobile diagnostics reveal a naming prompt waiting to resume after reload.
       spouseUsefulness: R?.getSpouse?.()?.npcId ? usefulnessInfo(R.getSpouse().npcId) : null,
       lastUsefulnessPopup,
@@ -1355,7 +1449,7 @@
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
-    _test: { tickCarryRapport, resolveKind, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
+    _test: { tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateFamilyPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;
 })();

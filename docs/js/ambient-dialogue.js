@@ -1091,17 +1091,23 @@
       || (walker.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(walker.rec.id)?.mapId === area)); // Carried infants may be in a new zone while their hidden walker is still by the basket.
     const player = state.deps.getPlayerPosition?.();
     window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
+    window.JailSystem?.scan?.(now, area, player); // Shared custody enforcement runs at the existing 5 Hz cadence.
+    window.GuardSystem?.scan?.(now, area, walkers, player);
+    if (state.deps?.isDialogueOpen?.()) return; // Capture can open dialogue synchronously.
+    if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return;
     if (player) {
       for (const walker of walkers) {
+        if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
         const override = questLine ? { text: questLine } : null;
         if (tryGreeting(walker, { id: 'player', name: state.deps.getPlayerName?.() || 'neighbor', ...player }, now, day, override)) return;
       }
     }
     for (const walker of walkers) {
+      if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
       const friends = friendSetFor(walker.rec?.id);
       for (const other of walkers) {
-        if (walker === other || !friends.has(other.rec?.id)
+        if (walker === other || window.GuardSystem?.isPursuing?.(other.rec?.id) || !friends.has(other.rec?.id)
           || (other.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(other.rec.id))) continue; // Do not aim another NPC's conversation at a hidden baby walker.
         if (tryGreeting(walker, { id: other.rec.id, name: other.rec.name, rec: other.rec, x: other.root.position.x, z: other.root.position.z, root: other.root }, now, day)) return;
       }
@@ -1175,6 +1181,8 @@
       mode: 'chathead',
       durationMs: state.settings.durationMs,
       tone: response.accepted ? 'accept' : 'refuse',
+      vocabulary: response.vocabulary,
+      vocabularyProtectedNames: response.vocabularyProtectedNames,
       directedAtPlayer: true,
       faceWalker: walker,
       faceTarget: player || null,
@@ -1246,6 +1254,7 @@
         active: state.active.map(event => ({ speakerId: event.speakerId, greeting: event.greeting, directedAtPlayer: event.directedAtPlayer, faceMode: event.faceMode })),
         lastFacing: state.lastFacingDebug ? { ...state.lastFacingDebug } : null,
         lastAddress: state.lastAddressDebug ? { ...state.lastAddressDebug } : null, // Current address choice exposed through existing mobile diagnostics.
+        publicIndecency: window.PublicIndecency?.getDebug?.() || null,
         lastBabySpeech: state.lastBabySpeech ? { ...state.lastBabySpeech } : null, // Confirms the bubble used baby phonetics and followed the carried mesh.
         vocabulary: window.AmbientVocabulary?.getDebug?.() || null, // Mobile readout includes loaded status and latest synonym selection.
         spouseId: window.RomanceSystem?.getSpouse?.()?.npcId || null, // Mobile debug shows whether the wedding state was restored.

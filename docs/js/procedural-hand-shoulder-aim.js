@@ -412,6 +412,7 @@
       if (!socket || !shoulder) return false;
       socket.position.x = shoulder.x + (Number(fallbackPose?.position?.x) || 0); // Walk/idle poses author x = 0; gameplay poses (crawl) may reach sideways.
       socket.position.y = posteriorYInParent() + armLengthOffsetY() + (Number(fallbackPose?.position?.y) || 0);
+      if (fallbackPose?.targetLocal) socket.position.lerp(fallbackPose.targetLocal, Math.max(0, Math.min(1, Number(fallbackPose.targetWeight) || 0))); // Optional anatomical contact for free-hand gestures; target is already in socket-parent space.
       if(!fallbackPose?.overridden) global.HeldGroundPose?.constrainFreeHand?.(parent,socket,shoulder,rig.armLengthForSide?.(side),modelHeight);
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);

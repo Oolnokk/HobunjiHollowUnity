@@ -1281,6 +1281,51 @@
     }
   }
 
+  // Stage an ordinary catalog article; custody commits both changes atomically.
+  function issueIndecencyClothing() {
+    const gear = deps?.getGearInventory?.();
+    if (!gear?.clothing || Object.values(gear.clothing).some(item => item?.cosmeticId && !isClothingArchived(item))) return null;
+    const choices = ['pants_basic', 'appearance::hat::basic_headband', 'tankan_bodywrap']; // Equally likely garments.
+    const id = choices[Math.floor(Math.random() * choices.length)];
+    const def = (window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []).find(item => item.id === id);
+    if (!def || !CLOTHING_SLOTS.includes(def.category)) return null;
+    const oldCollection = gear.clothingItems; // Roll back the exact prior collection on failure.
+    const collection = Array.isArray(oldCollection) ? oldCollection : [];
+    let article = collection.find(item => !item?.cursed && item.slot === def.category && (item.baseCosmeticId || item.cosmeticId) === id);
+    const created = !article; // Only remove a new article on rollback.
+    if (created) {
+      const dye = { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' };
+      article = makeClothingGearEntry({ cosmeticId: id, slot: def.category, label: def.label, description: def.description, colorA: dye, colorB: { ...dye } });
+    }
+    if (!article) return null;
+    const previous = gear.clothing[article.slot], hadSlot = Object.prototype.hasOwnProperty.call(gear.clothing, article.slot);
+    const archived = article.archived, hadArchived = Object.prototype.hasOwnProperty.call(article, 'archived');
+    let settled = false; // Commit presentation or rollback exactly once.
+    gear.clothingItems = collection;
+    if (created) collection.push(article);
+    delete article.archived;
+    gear.clothing[article.slot] = article;
+    return {
+      article,
+      rollback() {
+        if (settled) return;
+        settled = true;
+        if (hadSlot) gear.clothing[article.slot] = previous;
+        else delete gear.clothing[article.slot];
+        if (hadArchived) article.archived = archived;
+        else delete article.archived;
+        if (created) { const at = collection.indexOf(article); if (at >= 0) collection.splice(at, 1); }
+        gear.clothingItems = oldCollection;
+      },
+      finish() {
+        if (settled) return;
+        settled = true;
+        deps.refreshPlayerAvatar?.();
+        buildEquipmentSlots();
+      },
+    };
+  }
+
   function equipGearClothing(uid) {
     ensureGearClothingCollection();
     const gearInventory = deps.getGearInventory();
@@ -1922,6 +1967,7 @@
     getPackClothingForWardrobe,
     festivalMaskForTrade, exchangeFestivalMask,
     grantPackClothing, // Quest clothing uses the canonical Pack-to-Gear lifecycle.
+    issueIndecencyClothing,
     beginFiveBlossomCrowning, awardFiveBlossomCrown, finishFiveBlossomCrowning, ownsFiveBlossomCrown, FIVE_BLOSSOM_CROWN_ART, FIVE_BLOSSOM_CROWN_ID,
     transferPackClothingToNpcWardrobe,
     ensureUniquePackClothingUids, // Save hydration uses the existing migration before Recent records the baseline.

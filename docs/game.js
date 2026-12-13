@@ -423,6 +423,7 @@
           await window.DialogueContent?.renderNpcDialoguePortrait(); // Updates the existing world-space avatar/expression texture only.
         }
 
+        if (opts?.guardCaptureValid && (!opts.guardCaptureValid() || !dialogueOpen || _dialogueWalker !== walker)) return false; // A stale arrest portrait load cannot reopen dialogue.
         if (opts?.openingFarmGuide && (!dialogueOpen || _dialogueWalker !== walker)) return false; // A canceled asynchronous portrait load must not reopen the invitation.
         _npcDialogueEl.classList.add('open');
         _npcDialogueEl.setAttribute('aria-hidden', 'false');
@@ -4092,6 +4093,21 @@
         };
       }
 
+      // All bed placements use the same Sleep action and pass their identity to CalendarSystem.
+      function makePlacedBedInteractable(o, area) {
+        const bed = { id: o.id ?? null, key: o.key, areaId: area, col: o.col, row: o.row, ownerPieceId: o.ownerPieceId ?? null };
+        const allowed = () => !sitInteraction && !dialogueOpen && !window.FarmAnimals.isHarvesting() && (window.Mounts?.rideState ?? 'none') === 'none';
+        return {
+          interactIcon: '😴', interactLabel: 'Sleep', bed,
+          getButtons: () => [{ icon: '😴', label: 'Sleep', action: 'obj_interact', style: 'primary', allowed: allowed() }],
+          onAction(action) {
+            if (action !== 'obj_interact' || !allowed()) return { ok: false, message: 'Cannot lie down right now.' };
+            const opened = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage?.({ bed });
+            return opened ? { ok: true, message: '', deferMemberSave: true } : { ok: false, message: 'Sleep is not available right now.' };
+          },
+        };
+      }
+
       function getInteriorInteractableAt(col, row) {
         const houseDoor = _farmhouseDoorInteractables.get(col + ',' + row); // A partition's opening uses the same wooden-door interaction as a town interior.
         if (houseDoor?.getButtons?.().length) {
@@ -4116,23 +4132,7 @@
         if (o.key === 'hearth') return makeCookingInteractable();
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
         if (o.key === 'advancedLoom') return makeLoomInteractable(true); // Advanced Loom opts the shared panel into overpass authoring and doubled overpass costs.
-        if (o.key === 'basicBed' || o.key === 'doubleBed' || o.key === 'bedroll') {
-          // The bed this Sleep action is: handed to the passage so the completion record can say which bed (and room) the
-          // sleeper used, instead of an anonymous global flag saying "some bed".
-          const bed = { id: o.id ?? null, key: o.key, areaId: o.area, col: o.col, row: o.row, ownerPieceId: o.ownerPieceId ?? null };
-          return {
-            interactIcon: '😴',
-            interactLabel: 'Sleep',
-            bed,
-            onAction(action) {
-              if (action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
-              if (sitInteraction || dialogueOpen || window.FarmAnimals.isHarvesting() || (window.Mounts?.rideState ?? 'none') !== 'none') return { ok: false, message: 'Cannot lie down right now.' };
-              // Every input, including generic Interact (controller A), must use the chosen-duration passage.
-              const opened = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage?.({ bed });
-              return opened ? { ok: true, message: '', deferMemberSave: true } : { ok: false, message: 'Sleep is not available right now.' };
-            },
-          };
-        }
+        if (o.key === 'basicBed' || o.key === 'doubleBed' || o.key === 'bedroll') return makePlacedBedInteractable(o, 'interior');
         const def = DECORATIVE_FURNITURE_DEFS[o.key];
         if (def?.sit) {
           const { fw, fd } = decorativeFurnitureSize(o.key, o.rotYDeg || 0, o);
@@ -10405,7 +10405,7 @@
       // directly, but under world.members[characterId] instead of the
       // character record — this is the data that stays behind in the world
       // when a character leaves, rather than following them.
-      function captureMemberWorldData(meta, saveClock = false) {
+      function captureMemberWorldData(meta, saveClock = false, includeGear = false) {
         // Both browser and direct-folder callers must wait for every member owner to hydrate.
         if (window.__hobunjiGameStarted !== true || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
           throw new Error('Member save capture blocked: player state is not authoritative yet.');
@@ -10416,6 +10416,11 @@
         const world = (meta?.worlds || []).find(w => w.id === worldId);
         if (!world) throw new Error('The active world is missing from the save snapshot.');
         if (!world.members) world.members = {};
+        if (includeGear) {
+          const character = (meta.characters || []).find(c => c.id === charId); // Arrest gear and custody share one save transaction.
+          if (!character || !gearInventory) throw new Error('Arrest gear owner is unavailable.');
+          character.gearInventory = gearInventory;
+        }
         if (window.FarmExpansion) world.farmExpansion = window.FarmExpansion.serialize(); // Shares the wallet's transaction.
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
@@ -10432,6 +10437,7 @@
         member.alcoholBottleSwigs = window.HobunjiDrunkGameplayBridge?.serializeBottleSwigs?.() || {};
         member.npcAlcoholState = window.HobunjiDrunkGameplayBridge?.serializeNpcAlcoholState?.() || {};
         member.npcWardrobeState = window.NpcWardrobe?.serialize?.() || {};
+        member.jailSentence = window.JailSystem?.serialize?.() || null; // World-member custody, saved with clock and location.
         if (window.FestivalSystem?.serialize) member.festivals = window.FestivalSystem.serialize(); // Missing script must not erase an existing festival ledger.
         window.LivestockItemGenotypePersistence?.captureStagedOffering?.(member); // Juvenile offerings and merchant acquisitions commit lineage with the bag.
         window.JubmirShop?.captureStagedStock?.(world); // The paid egg and world-scoped daily stock share the same commit.
@@ -10475,7 +10481,7 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
-      function saveMemberWorldData(saveClock = false) {
+      function saveMemberWorldData(saveClock = false, includeGear = false) {
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
           if (window.__hobunjiPlayerProfile?.characterId && window.__hobunjiPlayerProfile?.worldId) {
@@ -10490,8 +10496,8 @@
           const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
           if (window.CharacterMetaSave?.commitWithPending) {
-            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw }) === false) return false;
-          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+            if (window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock, includeGear), { baselineRaw: raw }) === false) return false;
+          } else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock, includeGear)));
           saveMemberWorldData.startupPending = null;
           if (saveClock) _lastWorldClockPersistAt = Date.now(); // The hourly calendar flush can skip a redundant full rewrite.
           // A receipt-cleanup failure must not report a committed transaction as failed.
@@ -11271,6 +11277,7 @@
       }
 
       function performDodge() {
+        if (window.JailSystem?.active?.()) return false; // No roll/vault escape during custody.
         if (window.PlayerDowned?.isDowned?.()) return false; // A downed player can only crawl.
         if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return false; // Mounted movement owns cliff leaps; on-foot rolls cannot finish while riding.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
@@ -11354,6 +11361,7 @@
       // Jump/Climb: the one deliberate vertical action (Space, pad A when nothing
       // else wants it, touch inner ring). Climbing used to be the forward dodge.
       function performJumpAction() {
+        if (window.JailSystem?.active?.()) return false; // No vaulting over the cell bars during a sentence.
         if (window.PlayerDowned?.isDowned?.() || player.prone) return false;
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Rope traversal: jump lets go, as dodge used to.
         if (window.ClimbSurfaces?.release?.()) return true; // Attached climbable wall: jump lets go.
@@ -13109,6 +13117,7 @@
       }
 
       function performTravel(t) {
+        if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
@@ -14795,7 +14804,7 @@
             const cfg = npcMovementConfig();
             const sobrietySpeedMul = window.NpcCharacterState?.movementSpeedMultiplier?.(rec?.id) ?? 1;
             const speciesSpeedTiles = this.animalDef ? (Number(this.animalDef.moveSpeed) || 0) * devGlobalSpeedMul / TILE : 0; // Named animals walk at their real creature speed before NPC catch-up/sobriety modifiers.
-            const runMultiplier = !this.animalDef && this._npcRunning ? (this._npcRunMode === 'follow' ? 1.35 : 1.9) : 1; // Only follow, retreat and flood-shelter movement may sprint.
+            const runMultiplier = !this.animalDef && this._npcRunning ? (this._npcRunMode === 'follow' ? 1.35 : 1.9) : 1; // Only follow, pursuit, retreat and flood-shelter movement may sprint.
             const speed = (this.animalDef ? speciesSpeedTiles : (cfg.speedTilesPerSecond ?? 1.25)) * this.catchup * sobrietySpeedMul * runMultiplier;
             const dx = tx - root.position.x, dz = tz - root.position.z;
             const d = Math.hypot(dx, dz);
@@ -14883,8 +14892,8 @@
             if (targetArea === this.area) target = npcSeatNavigationTarget(this, target, seatTransform);
             window.FurnitureTableSystem?.setSeatTarget(this.rec.id, target); // Publish the reservation before movement/arrival so later walkers cannot choose the same physical seat.
             this.currentScheduleTarget = target || null;
-            // Running remains limited to player-following, combat escape and flood evacuation.
-            this._npcRunMode = target?.floodShelter ? 'flood' : target?.activity === 'taking cover' ? 'cover' : target?.activity === 'following you' ? 'follow' : null;
+            // Running remains limited to player-following, guard pursuit, combat escape and flood evacuation.
+            this._npcRunMode = target?.floodShelter ? 'flood' : target?.overrideOwner === 'guard-pursuit' ? 'guard' : target?.activity === 'taking cover' ? 'cover' : target?.activity === 'following you' ? 'follow' : null;
             this._npcRunning = !this.animalDef && !!this._npcRunMode && (this._npcRunMode !== 'flood' || this.area === 'town')
               && (target?.run !== false || this._npcRunMode === 'flood')
               && (target?.floodShelter || target?.area !== this.area || Math.hypot(root.position.x - (target.c + 0.5), root.position.z - (target.r + 0.5)) > (npcMovementConfig().arrivalRadiusTiles ?? 0.18));
@@ -16640,7 +16649,9 @@
             // just works, unlike the old hardcoded-per-mapId spawn it replaced.
             const proposalDesk = mapId === 'map_i_temple_basement_hunundi' && f.id === 'f_tbhunundi_desk'; // Only Hunundi's authored desk owns the town's proposal letters.
             if (proposalDesk) window.TownProposals?.attachLetters(renderedFurniture, THREE);
-            const interactableFactory = proposalDesk ? () => window.TownProposals.makeInteractable() : BUILDING_FIXTURE_INTERACTABLES[f.itemKey];
+            const interactableFactory = proposalDesk ? () => window.TownProposals.makeInteractable()
+              : furnitureKey === 'bedroll' && window.JailSystem?.isBed?.(mapId, f.id) ? () => makePlacedBedInteractable(furnitureRecord, mapId)
+              : BUILDING_FIXTURE_INTERACTABLES[f.itemKey];
             if (interactableFactory) {
               const footprint = decorativeFurnitureSize(furnitureKey, f.rotY || 0); // Used so every occupied tile of a multi-cell fixture shares its interaction.
               for (let rowOffset = 0; rowOffset < footprint.fd; rowOffset++) {
@@ -25117,6 +25128,74 @@
         isPaused: () => paused,
         debugLog,
       });
+      // Shared custody and guard adapters bind to existing navigation, NPC scheduling, clock and dialogue.
+      const guardOwner = () => { const profile = window.__hobunjiPlayerProfile || _playerData; return JSON.stringify([profile?.worldId, profile?.characterId]); }; // Lease arrest to the exact world member.
+      const guardPlayerPosition = () => ({ x: player.x / TILE, z: player.y / TILE }); // Local player only; remote-authoritative arrests are not simulated by this client.
+      const canStartGuardArrest = () => gameStarted && !paused && !menuOpen && !dialogueOpen && !cutscenePreviewActive &&
+        sceneTransDir === 0 && !isPlayerInCombat() && !sitInteraction && !farmEditMode && !player.prone &&
+        !window.PlayerDowned?.isDowned?.() && (window.Mounts?.rideState ?? 'none') === 'none' &&
+        !window.CombatTutorial?.active?.() && !window.Fishing?.state?.active && !window.MusicMinigame?.state?.active &&
+        !window.CharacterActionLocks?.isLocked?.('player', 'movement');
+      const guardCanWitness = walker => {
+        const point = walker?.root?.position;
+        if (!point || !walker.root.parent || walker.root.visible === false || walker._npcLodFar || walker._bedLieActive ||
+            walker.currentScheduleTarget?.pose === 'lie' || window.NpcConversations?.isBusy?.(walker, player)) return false;
+        const observer = { x: point.x * TILE, y: point.z * TILE, health: 1, avatarGroup: walker.avatarGroup, root: walker.root, areaId: currentArea, walker };
+        return window.RangedWeapons?.hasLineOfSight?.(observer, player, true) === true;
+      };
+      window.JailSystem?.init({
+        hour: () => window.CalendarSystem.getAbsoluteGameHour(),
+        save: includeGear => saveMemberWorldData(true, includeGear === true), toast: showToast, owner: guardOwner,
+        canPlace: () => gameStarted && !paused && !menuOpen && !dialogueOpen && sceneTransDir === 0 && !cutscenePreviewActive,
+        prepareCell: async f => {
+          await loadBuildingScene(f.mapId);
+          const room = _buildingScenes.get(f.mapId);
+          return !!room && !room.fallback && !!window.InteriorDoorTiles?.debug?.().find(map => map.mapId === f.mapId)?.doors.some(door => door.jail && door.col === f.gateCol && door.row === f.gateRow);
+        },
+        enterCell: async (f, valid, boot) => {
+          await loadBuildingScene(f.mapId);
+          const room = _buildingScenes.get(f.mapId);
+          if (!valid() || !room || room.fallback) return false;
+          const enter = () => {
+            if (!valid()) return false;
+            if (sitInteraction) endSitInteraction();
+            enterBuilding(f.mapId, f.col, f.row);
+            farmPlayerSave = { x: (f.returnCol + .5) * TILE, y: (f.returnRow + .5) * TILE, angle: 0, area: f.returnArea }; // Facility-authored return destination.
+            return true;
+          };
+          if (boot) return enter();
+          if (sceneTransDir !== 0 || dialogueOpen) return false;
+          return await new Promise(resolve => startSceneTransition(() => resolve(enter())));
+        },
+      });
+      window.JailSystem?.registerFacility('watchhouse-west', {
+        mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
+        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'],
+      });
+      window.JailSystem?.registerFacility('watchhouse-east', {
+        mapId: 'map_i_watchhouse', col: 12, row: 4, gateCol: 12, gateRow: 6,
+        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'],
+      });
+      window.GuardSystem?.init({
+        area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness, owner: guardOwner,
+        catchDialogue: async (walker, line, valid) => {
+          if (!valid() || !canStartGuardArrest()) return false;
+          await openNpcDialogue(walker, { node: { type: 'line', text: line, next: null }, guardCaptureValid: valid });
+          return valid() && dialogueOpen && _dialogueWalker === walker;
+        },
+      });
+      window.PublicIndecency?.init({
+        ready: () => gameStarted && !cutscenePreviewActive, gear: () => gearInventory,
+        playerName: () => (_playerData || window.__hobunjiPlayerProfile)?.nickname || (_playerData || window.__hobunjiPlayerProfile)?.name || 'neighbor',
+        canArrest: canStartGuardArrest, canWitness: guardCanWitness, issueClothing: () => window.EquipmentPanel.issueIndecencyClothing(), toast: showToast,
+        isPublicExterior: area => area === 'town' || _isZoneArea(area), // Farm and farmhouse remain private.
+        publicOverride: area => _rawMapDataByMapId.get(area)?.publicIndecency, // Authored maps may opt in or out.
+      });
+      window.PixelProbeReports?.register?.('public-indecency', () => [
+        'Public indecency: ' + JSON.stringify(window.PublicIndecency?.getDebug?.()),
+        'Guard pursuit: ' + JSON.stringify(window.GuardSystem?.getDebug?.()),
+        'Jail: ' + JSON.stringify(window.JailSystem?.getDebug?.()),
+      ]);
       const playerSocialPoseRuntime = window.PlayerSocialPoses?.init({ player, playerMesh });
       const playerChatRuntime = window.PlayerChat?.init({
         getWorldId: () => (_playerData || window.__hobunjiPlayerProfile)?.worldId || 'local',
@@ -29390,6 +29469,7 @@
           || action === 'obj_ruin_site_door' || action === 'obj_ruin_hole' || String(action || '').startsWith('dev_ruin_world_door_');
       }
       function areaNavigationBlockReason() {
+        if (window.JailSystem?.active?.()) return 'jail-sentence';
         if (menuOpen || dialogueOpen || paused || farmEditMode) return 'game-menu-or-pause';
         if (areaLoadingGeneration() || sceneTransDir !== 0) return 'scene-transition';
         if (window.ControllerUI?.isActive?.()) return 'controller-panel';
@@ -35521,9 +35601,9 @@
       // A Sleep key/pointer press is intercepted by the bridge before the bed's own onAction runs; it asks which bed the Sleep
       // button currently targets (the interactable under the reticle) so every input path hands CalendarSystem the same bed.
       window.HobunjiSleepPassageActionBridge?.setSleepTargetProvider?.(() => {
-        if (currentArea !== 'interior') return null;
         const reticle = getReticleTile();
-        return getInteriorInteractableAt(reticle.col, reticle.row)?.bed || null;
+        return (currentArea === 'interior' ? getInteriorInteractableAt(reticle.col, reticle.row)
+          : _isBuildingArea(currentArea) ? _buildingInteractables.get(currentArea + ',' + reticle.col + ',' + reticle.row) : null)?.bed || null;
       });
       window.CalendarSystem?.onClockAdvance?.(record => {
         if (record.kind === 'advance' && record.source !== 'natural' && farmExpansion.active)
@@ -36297,6 +36377,9 @@
         window.HobunjiDrunkGameplayBridge?.restoreBottleSwigs?.(playerData.alcoholBottleSwigs);
         window.HobunjiDrunkGameplayBridge?.restoreNpcAlcoholState?.(playerData.npcAlcoholState);
         window.NpcWardrobe?.restore?.(playerData.npcWardrobeState);
+        window.JailSystem?.restore?.(playerData.jailSentence);
+        window.GuardSystem?.reset?.();
+        window.PublicIndecency?.reset?.();
         window.FestivalSystem?.restore?.(playerData.festivals);
         window.NpcGifting?.restoreDiscoveredPrefs?.(playerData.npcDiscoveredGiftTraits);
         packClothing = [...(playerData.packClothing || [])];
@@ -36492,8 +36575,10 @@
         const _resumeCampfire = window.WildernessCampfire?.serialize?.();
         // A Dev Companion quick load returns to the exact saved spot (any
         // area) instead of the login spawn — see js/quick-save.js.
-        const _quickResumed = !window.__hobunjiCutscenePreview && await window.HobunjiQuickSave?.restoreResume?.(playerData);
-        if (_quickResumed) {
+        const _quickResumed = !window.__hobunjiCutscenePreview && !window.JailSystem?.active?.() && await window.HobunjiQuickSave?.restoreResume?.(playerData);
+        if (!window.__hobunjiCutscenePreview && window.JailSystem?.active?.() && await window.JailSystem.place({ boot: true })) {
+          // A saved sentence takes precedence over ordinary and developer login placement.
+        } else if (_quickResumed) {
           // Placement already applied.
         } else if (!window.__hobunjiCutscenePreview && window.OpeningStoryCutscene?.needsTempleArrival?.(playerData)) {
           await placeOpeningPlayerOutsideTemple();
