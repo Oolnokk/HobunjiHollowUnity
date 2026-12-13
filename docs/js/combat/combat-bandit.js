@@ -2132,14 +2132,14 @@
   let banditReachCache = new WeakMap(); // Per-definition compiled reach; unloaded enemies are not retained.
   function invalidateReachCache() { banditReachCache = new WeakMap(); } // Called by attack tuning loaders and dependency replacement.
   function compileBanditReach(def, loadout) {
-    const combat = window.Combat, combo = combat?.comboData, qa = combat?.quickAttackData, cb = combat?.chargedBreakerData, f = combat?.flurryData;
+    const combat = window.Combat, combo = combat?.comboData, qa = combat?.quickAttackData, cb = combat?.chargedBreakerData, f = combat?.flurryData, catalog = window.ComboManeuvers;
     const old = banditReachCache.get(def);
     const tile = deps.TILE, range = def.attackRangePx, cost = def.attackStaminaCost;
     const shape = def.weaponShapeStats, mods = def.combatPerkModifiers, mastery = def.npcCombatMasteryEffects;
     const lunge = mods?.lunge ?? 1, staminaCost = mods?.staminaCost ?? 1, speed = shape?.speed || 1, efficiency = shape?.efficiency || 1;
     const choices = loadout?.comboManeuvers;
     if (old && old.tile===tile && old.range===range && old.cost===cost && old.speed===speed && old.efficiency===efficiency &&
-        old.lunge===lunge && old.staminaCost===staminaCost && old.mastery===mastery && old.combo===combo && old.qa===qa && old.cb===cb && old.f===f &&
+        old.lunge===lunge && old.staminaCost===staminaCost && old.mastery===mastery && old.catalog===catalog && old.combo===combo && old.qa===qa && old.cb===cb && old.f===f &&
         old.tap1===loadout?.tap1 && old.tap2===loadout?.tap2 && old.hold1===loadout?.hold1 &&
         old.opener===choices?.[0] && old.follow===choices?.[1] && old.finisher===choices?.[2]) return old;
     const tap1=loadout?.tap1,tap2=loadout?.tap2,hold1=loadout?.hold1; // Compile only the equipped abilities.
@@ -2164,7 +2164,7 @@
       const windupS=(cb.holdSecondsForPoseCharge?.(chargeT)??(cb.WINDUP_S*chargeT))/speed;
       heldReach=banditAbilitySafeReachPx(rangePx,lungePx,windupS,cb.STRIKE_S);
     }
-    const profile={tile,range,cost,speed,efficiency,lunge,staminaCost,mastery,combo,qa,cb,f,tap1,tap2,hold1,
+    const profile={tile,range,cost,speed,efficiency,lunge,staminaCost,mastery,catalog,combo,qa,cb,f,tap1,tap2,hold1,
       opener:choices?.[0],follow:choices?.[1],finisher:choices?.[2],reaches,quickReach,heldReach,
       openingCost:cost*(combo?.NPC_COST_MUL??.5)*(banditComboManeuver(loadout,0)?.staminaScale??1)*namedMasteryScale(def,tap1,'staminaCostMul'),
       heldCost:hold1==='acceleratingFlurry'?banditFlurryCost(def):cost};
@@ -2175,8 +2175,8 @@
     const profile=compileBanditReach(def,loadout);
     return profile.reaches[(c._banditComboIndex||0)%profile.reaches.length]??profile.range;
   }
-  function banditEngagementReachPx(c,def,loadout,targetPlayer) {
-    const profile=compileBanditReach(def,loadout),index=c._banditComboIndex||0;
+  function banditEngagementReachPx(c,def,loadout,targetPlayer,profile=compileBanditReach(def,loadout)) {
+    const index=c._banditComboIndex||0;
     let reach=profile.reaches[index%profile.reaches.length]??profile.range;
     // Only live, affordable attacks constrain approach. Prepared charges retain their reserved reach.
     const stamina=Number.isFinite(c.stamina)?c.stamina:Infinity;
@@ -2919,7 +2919,8 @@
     const unstack = banditPersonalSpaceAdjust(c, c, movementPoint, targetPlayer); // Only separate the bandit from other nearby allies, never its chosen opponent.
     if (Math.hypot(unstack.x - c.x, unstack.y - c.y) > 1) deps.moveCreatureToward(c, unstack.x, unstack.y, def.moveSpeed, dt);
 
-    const engageRangePx = banditEngagementReachPx(c, def, loadout, targetPlayer);
+    const attackProfile = compileBanditReach(def,loadout); // One cached profile read for both approach and opening affordability.
+    const engageRangePx = banditEngagementReachPx(c, def, loadout, targetPlayer, attackProfile);
     const slot = claimBanditAttackSlot(c, towardAngle, targetPlayer);
     const continuingCombo = c._banditComboIndex > 0; // Continue a successful flurry without letting the flanking behavior interrupt its next strike.
     const seekingBackstab = loadout.tap2 === 'backstabFlick' && !continuingCombo
@@ -2988,7 +2989,7 @@
     // hard-blocking on it first, matching how the player's own combo
     // (combat-combo.js) spends stamina unconditionally per step rather
     // than pre-checking it.
-    const comboOpeningCost = compileBanditReach(def,loadout).openingCost; // Used by the cheap combo gate; special openers still require their original budget.
+    const comboOpeningCost = attackProfile.openingCost; // Used by the cheap combo gate; special openers still require their original budget.
     const canStartSpecial = continuingCombo || c.stamina >= def.attackStaminaCost; // Preserve the existing mid-combo overspend exception, without making fresh specials cheaper.
     const readyToStrike = distToPlayer <= engageRangePx && !!slot && inSector && attackPermission && c.attackCooldownT <= 0
       && (continuingCombo || c.stamina >= comboOpeningCost);

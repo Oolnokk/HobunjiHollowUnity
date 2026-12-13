@@ -47,6 +47,8 @@ const assert=require('node:assert/strict');
   assert(!api.isUnlocked('comboTripleStrike'),'dev availability is not genuine ownership');
   assert(loadout.setComboManeuver('followUp','comboTripleStrike'),'temporary choice can equip');
   assert(loadout.getComboManeuvers()[1]==='comboTripleStrike','runtime uses temporary choice');
+  assert(loadout.setSlot('tap2','exhaustCutter'),'ordinary slot edit works during dev override');
+  assert(loadout.getComboManeuvers()[1]==='comboTripleStrike','ordinary slot write cannot clear temporary selections');
   assert(loadout.serialize().hatchet.comboManeuvers[1]==='comboWhirl','temporary choice never overwrites save');
   assert(!api.getUnlockedTechniqueIds().includes('comboTripleStrike'),'temporary access never serializes ownership');
   assert(api.rollComboManeuverManualKey({source:'buriedTreasure',random:()=>0})===api.manualKeyForAbility('comboAdvancingStrike'),'manual loot remains active in dev');

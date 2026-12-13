@@ -41,6 +41,20 @@ function run(read,assert) {
   assert(hits.at(-1).d>hits.at(-2).d&&hits.at(-2).d>hits.at(-3).d);
   assert.equal(c._banditAction,null);assert.ok(c._banditHold1CdT>0);
   c.stamina=0;assert.equal(B.fireFlurry(c,def,victim),false);
+  // Count geometry reads and prove tuning/loadout changes invalidate the compiled profile.
+  let rangeReads=0;Object.defineProperty(step,'rangeMul',{get(){rangeReads++;return 1;}});
+  loadout.hold1='acceleratingFlurry';c.stamina=100;c._banditHold1CdT=0;
+  B.invalidateReachCache();const ready=B.engagementReachPx(c,def,loadout,victim);
+  const reads=rangeReads;for(let i=0;i<100;i++)assert.equal(B.engagementReachPx(c,def,loadout,victim),ready);
+  assert.equal(rangeReads,reads,'100 repeated approach decisions do not recompile combo geometry');
+  c._banditHold1CdT=10;const cooling=B.engagementReachPx(c,def,loadout,victim);
+  assert.ok(cooling>=ready,'unavailable Flurry cannot restrict combo approach');
+  c._banditHold1CdT=0;c.stamina=0;assert.equal(B.engagementReachPx(c,def,loadout,victim),cooling,'unaffordable Flurry cannot restrict combo approach');
+  window.Combat.applyFlurryConfig({LUNGE_TILE_MUL:0.01});
+  c.stamina=100;assert.ok(B.engagementReachPx(c,def,loadout,victim)<=ready,'live tuning invalidates held reach');
+  assert.ok(rangeReads>reads,'config changes invalidate the compiled profile');
+  const oldReads=rangeReads;loadout.comboManeuvers[0]='comboAdvancingStrike';B.engagementReachPx(c,def,loadout,victim);
+  assert.ok(rangeReads>oldReads,'changing an equipped maneuver invalidates its cached geometry');
 }
 run(path=>fs.readFileSync(path,'utf8'),assert);
 console.log('NPC class combo execution: payment, sequence, finisher, split effects, cancellation and rejection OK');
