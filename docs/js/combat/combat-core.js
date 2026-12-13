@@ -442,7 +442,8 @@
   function oblateContainsOffset(collider, dx, dy, dz) {
     const r = collider.horizontalRangeWorld, h = collider.halfHeightWorld;
     if (!(r > 0) || !(h > 0)) return dx === 0 && dy === 0 && dz === 0;
-    return (dx / r) ** 2 + (dz / r) ** 2 + (dy / h) ** 2 <= 1 + 1e-12;
+    const scaledY = dy * (r === h * 2 ? 2 : r / h); // Authored 1:2 aspect ratio needs no division; preserve other ratios for tools.
+    return dx * dx + dz * dz + scaledY * scaledY <= r * r * (1 + 1e-12);
   }
 
   function oblateIntersectsBox(collider, box) {
@@ -551,7 +552,7 @@
       if (hit && opts.acceptPoint) {
         if (!meleeProbePoint) meleeProbePoint = new THREE.Vector3();
         const point = meleeProbePoint, o = collider.origin, min = targetBox.min, max = targetBox.max;
-        targetBox.clampPoint(o, point);
+        point.set(Math.max(min.x, Math.min(max.x, o.x)), Math.max(min.y, Math.min(max.y, o.y)), Math.max(min.z, Math.min(max.z, o.z))); // Plain targetable bounds and Three.js Box3 share this exact closest point.
         hit = opts.acceptPoint(o, point);
         for (let i = 0; !hit && i < 27; i++) {
           const ix = Math.floor(i / 9), iy = Math.floor(i % 9 / 3), iz = i % 3;
@@ -963,7 +964,7 @@
     else mesh.material.color = tint; // Minimal Three.js test doubles can represent colors as numbers.
 
     writeMeleeTrailRibbon(mesh.geometry.attributes.position, {
-      samples: 16, origin: solution.origin, direction: solution.direction,
+      samples: 16, origin: collider.origin, direction: collider.shape === 'oblate-spheroid' ? { x: Math.cos(collider.yaw), y: 0, z: Math.sin(collider.yaw) } : solution.direction, // Circular trail stays on the upright cookie's equator.
       rangeTiles: Math.max(0, Number(opts.rangePx) || 0) / (deps?.TILE || 64),
       halfConeRad: opts.halfConeRad,
       halfHeightWorld: collider.halfHeightWorld, // NPC swipe follows its own portrait-height collider.
@@ -1285,7 +1286,7 @@
     get retainedColliderCount() { return activeMeleeColliderDebug.size; }, // Passive diagnostic; does not prune the map while measuring cleanup.
     get activeTrails() { return activeMeleeTrails.map(trail => ({ actor: trail.actor, age: trail.age, pitchDeg: trail.pitchDeg })); },
     snapshot: () => ({
-      latestChange: 'Swing ribbons reuse their geometry while moving. Out-of-reach melee targets skip the detailed hitbox grid.',
+      latestChange: 'Circular melee uses a solid flattened sphere and an exact closest-box test, including aerial flight. Other attacks retain their pitched prism.',
       lastResult: lastMelee3DResult,
       activeTrailCount: activeMeleeTrails.length,
       pooledTrailCount: pooledMeleeTrailMeshes.length, // Mobile-visible saved draws and GPU buffers.
@@ -1296,7 +1297,7 @@
       strikeCpuMs: { player: { ...strikeCpuStats.player }, enemy: { ...strikeCpuStats.enemy } }, // Cheap mobile copy; does not enumerate the entire profiler subsystem map.
       activeColliders: debugMeleeColliders().map(collider => ({
         actor: collider.actor?.id || collider.actor?.name || (collider.actor === deps?.player ? 'player' : 'actor'),
-        shape: 'pie-prism',
+        shape: collider.shape,
         pitchDeg: THREE.MathUtils.radToDeg(collider.pitch),
         rangeWorld: collider.rangeWorld,
         heightWorld: collider.halfHeightWorld * 2,
