@@ -336,6 +336,22 @@ console.log('head-relative animation anchors and reused samples PASS');
      assert(attach.closestShoulderHaftPoint(point,a,b,out,work),'finite projection exists');near(out.z,z,'projection clamps to physical haft endpoints');near(out.x,0,'origin is on the shaft');
    }
    assert.equal(attach.closestShoulderHaftPoint(a,a,a,out,work),false,'zero-length haft cannot define a pivot');
+   // Weapon-specific centerlines override the generic sprite bounds.
+   const oldGrips=mathContext.window.HobunjiHandToolGrips;
+   mathContext.window.HobunjiHandToolGrips={
+     customGripAxisForTool(key){return key==='custom'?{enabled:true,start:{x:.12,y:.02,z:-.2},end:{x:.12,y:.02,z:.4}}:null;},
+     groundProfileForTool(){return {a:-.5,b:.5,segments:[{a:-.1,b:.3,x0:.04,x1:.12}]};}
+   };
+   const axisStart=new V3(),axisEnd=new V3();
+   assert(attach.shoulderHaftEndpoints(mesh,'custom',axisStart,axisEnd),'custom shaft endpoints resolve');
+   near(axisStart.x,.12+mesh.position.x,'custom X offset is preserved');
+   near(axisStart.y,.02+mesh.position.y,'custom depth is preserved');
+   near(axisEnd.z,.4+mesh.position.z,'custom endpoint follows physical shaft');
+   assert(attach.shoulderHaftEndpoints(mesh,'measured',axisStart,axisEnd),'measured shaft endpoints resolve');
+   near(axisStart.x,.08+mesh.position.x,'measured haft center, not blade bounding box center');
+   near(axisStart.z,-.1+mesh.position.z,'measured shaft lower bound');
+   near(axisEnd.z,.3+mesh.position.z,'measured shaft upper bound');
+   mathContext.window.HobunjiHandToolGrips=oldGrips;
    let corrections=0,rolls=0,unchanged=0;
    for(const yaw of [-90,-60,-30,0,30,60,90])for(const pitch of [-45,-20,0,20,45]){
      reset();neck.quaternion.copy(q(-pitch,yaw));
