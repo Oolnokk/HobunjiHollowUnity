@@ -492,6 +492,18 @@ console.log('skill and hearth cooking tests passed');
     assert.equal(taken.groups[0].amount, 2);
     assert.equal(inventory.redberries, 3);
     assert.equal(owner.availableQualityEntries('redberries').reduce((sum, entry) => sum + entry.count, 0), 3);
+    // UI dataset stars must not appear twice in the atomic withdrawal plan.
+    defs.legacyFresh = { label: 'Untracked legacy stock', cookingDefaultStars: 3 };
+    inventory.legacyFresh = 4;
+    assert.equal(owner.addQualityStock('legacyFresh', 5, 1), 1); // No preceding quality query: the add operation reconciles the old stock itself.
+    assert.deepEqual(owner.availableQualityEntries('legacyFresh'), [{ stars: 5, count: 1 }, { stars: 3, count: 4 }]);
+    owner.setHeldQuality('legacyFresh', '5');
+    const selectedGroup = owner.consumeQualityByPolicy('legacyFresh', 2);
+    assert.deepEqual(selectedGroup.groups, [{ stars: 5, amount: 1 }, { stars: 3, amount: 1 }]);
+    assert.equal(inventory.legacyFresh, 3);
+    assert.equal(owner.consumeQuality('legacyFresh', '3', 1), true);
+    assert.equal(inventory.legacyFresh, 2);
+    owner.setHeldQuality(null);
     const active = owner.getFoodEffectStacks('fortitude');
     assert.ok(active >= 10);
     absoluteHour = 24.25;

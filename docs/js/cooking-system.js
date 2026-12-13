@@ -173,7 +173,7 @@
     const bucket = qualityBuckets[key] || (qualityBuckets[key] = {}); // Used to hold tracked quantities by star tier.
     let tracked = [1, 2, 3, 4, 5].reduce((sum, stars) => sum + Math.max(0, Number(bucket[stars]) || 0), 0); // Used to detect legacy/untracked inventory.
     if (tracked < count) {
-      const fallback = Math.max(1, Math.min(5, Number(deps.ITEM_DEFS[key]?.cookingDefaultStars) || 3)); // Used to assign old stacks a reasonable quality.
+      const fallback = Math.max(1, Math.min(5, Math.round(Number(deps.ITEM_DEFS[key]?.cookingDefaultStars) || 3))); // Used to assign old stacks a reasonable quality.
       bucket[fallback] = (Number(bucket[fallback]) || 0) + count - tracked;
       tracked = count;
     }
@@ -190,7 +190,7 @@
   }
 
   function recordItemQuality(key, stars, amount = 1) {
-    if (!key || !(amount > 0)) return;
+    if (!key || !Number.isSafeInteger(amount) || amount <= 0) return;
     const safeStars = Math.max(1, Math.min(5, Math.round(Number(stars) || 3))); // Used to keep quality bucket keys supported.
     const bucket = qualityBuckets[key] || (qualityBuckets[key] = {}); // Used to create the first quality record lazily.
     bucket[safeStars] = (Number(bucket[safeStars]) || 0) + Math.floor(amount);
@@ -218,6 +218,7 @@
   }
 
   function consumeQuality(key, stars, amount = 1) {
+    stars = Number(stars); // Exact-star menu selections can originate from a string-valued dataset.
     if (!Number.isSafeInteger(amount) || amount <= 0 || !Number.isInteger(stars) || stars < 1 || stars > 5) return false;
     const bucket = reconcileQuality(key); // Used to make consumption safe for migrated inventories.
     if ((bucket[stars] || 0) < amount) return false;
@@ -235,7 +236,8 @@
   }
 
   function setHeldQuality(key, stars) {
-    heldQuality = key && stars >= 1 && stars <= 5 ? { key, stars } : null;
+    const tier = Number(stars); // Normalize menu dataset values before constructing a unique numeric withdrawal order.
+    heldQuality = key && Number.isInteger(tier) && tier >= 1 && tier <= 5 ? { key, stars: tier } : null;
   }
 
   function lowestQualityOrder(key) {
@@ -247,7 +249,7 @@
   function peekLowestQuality(key) {
     const bucket = reconcileQuality(key); // Used so callers can preview quality without consuming it (e.g. opening a fresh bottle).
     const tier = lowestQualityOrder(key).find(stars => (bucket[stars] || 0) > 0);
-    return tier || Math.max(1, Math.min(5, Number(deps.ITEM_DEFS[key]?.cookingDefaultStars) || 3));
+    return tier || Math.max(1, Math.min(5, Math.round(Number(deps.ITEM_DEFS[key]?.cookingDefaultStars) || 3)));
   }
 
   // Consumes `amount` units of `key`, filling from the requested end of the
