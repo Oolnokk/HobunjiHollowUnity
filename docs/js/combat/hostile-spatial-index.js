@@ -32,7 +32,7 @@
       if (!super.delete(actor)) return false;
       if (this.active) {
         this.untrack(actor);
-        if (this.size<=STOP_SIZE) this.deactivate();
+        if (this.size<=STOP_SIZE) { this.deactivate();this.resetDemand(); }
       }
       return true;
     }

@@ -142,6 +142,60 @@
     return { heading: Number.isFinite(playerHeading) ? playerHeading : 0, source: 'player-fallback' };
   }
 
+  const DEDUPE_DISTANCE = .75; // Existing strict suppression radius, in tiles.
+  let lastDedupe = { targets: 0, comparisons: 0, strategy: 'none' }; // On-demand mobile diagnostics.
+  function dedupeTargets(targets) {
+    let comparisons=0; // Exact distance checks rather than bucket probes.
+    const linear=()=>{
+      const result=targets.filter((target,index,all)=>!all.some((other,otherIndex)=>{
+        if(!(otherIndex<index&&other.priority<target.priority))return false;
+        comparisons++;
+        return Math.hypot(other.col-target.col,other.row-target.row)<DEDUPE_DISTANCE;
+      }));
+      lastDedupe={targets:targets.length,comparisons,strategy:'linear'};
+      return result;
+    };
+    if(targets.length<16)return linear(); // Avoid grid allocations for ordinary sparse displays.
+    const columns=new Map(); // One-tile cells: pairs less than .75 apart occupy neighboring cells.
+    const kept=[]; // Preserve original source/insertion order.
+    for(const target of targets){
+      const col=Number(target.col),row=Number(target.row);
+      if(!Number.isFinite(col)||!Number.isFinite(row)){kept.push(target);continue;}
+      const cx=Math.floor(col),cy=Math.floor(row);
+      if(!Number.isSafeInteger(cx-1)||!Number.isSafeInteger(cx+1)||!Number.isSafeInteger(cy-1)||!Number.isSafeInteger(cy+1)){
+        comparisons=0;return linear(); // Extreme coordinates cannot certify neighboring cells.
+      }
+      let suppressed=false;
+      for(let x=cx-1;x<=cx+1&&!suppressed;x++){
+        const rows=columns.get(x);
+        if(!rows)continue;
+        for(let y=cy-1;y<=cy+1&&!suppressed;y++){
+          const priorities=rows.get(y);
+          if(!priorities)continue;
+          for(const [priority,entries] of priorities){
+            if(!(priority<target.priority))continue;
+            for(const other of entries){
+              comparisons++;
+              if(Math.hypot(other.col-target.col,other.row-target.row)<DEDUPE_DISTANCE){suppressed=true;break;}
+            }
+            if(suppressed)break;
+          }
+        }
+      }
+      if(!suppressed)kept.push(target);
+      // The original full-prefix rule includes even suppressed markers as suppressors.
+      let rows=columns.get(cx);
+      if(!rows){rows=new Map();columns.set(cx,rows);}
+      let priorities=rows.get(cy);
+      if(!priorities){priorities=new Map();rows.set(cy,priorities);}
+      let entries=priorities.get(target.priority);
+      if(!entries){entries=[];priorities.set(target.priority,entries);}
+      entries.push(target);
+    }
+    lastDedupe={targets:targets.length,comparisons,strategy:'grid'};
+    return kept;
+  }
+
   function collectTargets(areaId) {
     const targets = [];
     let offAreaQuestTargets = 0; // Used to tell mobile diagnostics why an active quest has no current bearing marker.
@@ -191,10 +245,7 @@
         color: marker.kind === 'den' ? '#d7c59a' : '#ef6657', priority: 2,
       });
     }
-    const deduped = targets.filter((target, index, all) => !all.some((other, otherIndex) =>
-      otherIndex < index && other.priority < target.priority
-      && Math.hypot(other.col - target.col, other.row - target.row) < 0.75
-    ));
+    const deduped = dedupeTargets(targets);
     return { targets: deduped, offAreaQuestTargets, offAreaWaypoint };
   }
 
@@ -291,7 +342,7 @@
   });
   window.NavigationCompass = Object.freeze({
     update,
-    getDebug: () => ({ ...lastDebug, markers: lastDebug.markers.map(marker => ({ ...marker })) }),
-    _test: Object.freeze({ angleDiff, normalizeAngle, markerSize, headingFromDirection, headingFromCameraAzimuthDeg, currentHeading, collectTargets, renderIndicators }),
+    getDebug: () => ({ ...lastDebug, dedupe:{...lastDedupe}, markers: lastDebug.markers.map(marker => ({ ...marker })) }),
+    _test: Object.freeze({ angleDiff, normalizeAngle, markerSize, headingFromDirection, headingFromCameraAzimuthDeg, currentHeading, collectTargets, dedupeTargets, renderIndicators }),
   });
 })();
