@@ -1,4 +1,4 @@
-// Public indecency: one equipped-article rule, witnessed reactions and a world-member sentence.
+// Public indecency: offence policy and witnessed reactions; pursuit and custody are separate shared owners.
 (() => {
   'use strict';
   const CAPTAIN = 'spearhead_unumanuk';
@@ -90,7 +90,7 @@
     if (now < nextReactionAt) return false;
     for (const walker of walkers) {
       const id = walker.rec?.id;
-      if (window.GuardSystem?.getDebug?.()?.guard === id) continue;
+      if (window.GuardSystem?.isPursuing?.(id)) continue;
       if (now - (reactions.get(id) ?? -Infinity) < REACTION_COOLDOWN || !witnessed(walker, area, p) ||
           window.AmbientDialogue?.hasSpeechFor?.(id)) continue;
       const line = LINES[Math.floor(Math.random() * LINES.length)].replace('<playerName>', deps.playerName?.() || 'neighbor');
