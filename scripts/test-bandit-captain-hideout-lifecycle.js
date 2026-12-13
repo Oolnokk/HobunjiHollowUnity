@@ -13,6 +13,11 @@ async function main(){
    CalendarSystem:{civilDayForRawDay:()=>civilDay},
    BanditCombat:{loadGangConfig:async()=>cfg,loadCampLocaleDefs:async()=>[],makeEntity:async(config,rank,tier,x,y,opts)=>{
      builds++; if(fail){fail=false;return null;}
+     if(opts.prepareCampSpawn){
+       const placement=await opts.prepareCampSpawn({canvasBytes:800000});
+       if(!placement)return null;
+       x=placement.x;y=placement.y;opts={...opts,extra:{...opts.extra,...placement.extra}};
+     }
      return {id:'b'+(++nextId),health:100,maxHealth:100,x,y,areaId:opts.zoneId,name:opts.nameOverride||rank,
        banditRank:rank,rosterRecord:{appearance:{speciesId:'mao-ao',gender:config._enemyLoadoutGender||'male'}},...opts.extra};
    }},
@@ -162,6 +167,66 @@ async function main(){
  assert.equal(hostileObjects.has(other),true);
  assert.equal(camps.hasPendingCampCollapse(zone),false);
  camps.updateCampBanners(.5);assert.equal(released.length,1,'collapse is idempotent');
+ // Prepare an entire nearby reserve without publishing actors or claiming ranks.
+ area=zone;window.BanditCombat.supportsPreparedCampSpawn=true;
+ const warmTent={id:'warm-tent',type:'tent',x:2,y:2,w:2,h:2,burning:false};
+ const warm={zoneId:zone,instance:{id:'warm'},cfg,tier:1,props:[warmTent],homeX:1,homeY:1,
+   gangIds:new Set(),activeRanksById:new Map(),reserveByRank:{grunt:2,flasker:1,lieutenant:1,captain:1},captainName:'Warm captain'};
+ hydra.campInstances.set(zone,[warm]);hydra.zoneViews.delete(zone);
+ const prewarmBuilds=builds,prewarmActors=hostileObjects.size;
+ for(let i=0;i<5;i++){
+   clock+=1500;hydra.updatePreparedCamp();await settle();
+   const baked=builds;hydra.updatePreparedCamp();await settle();
+   assert.equal(builds,baked,'no extra speculative bake within the pacing window');
+ }
+ assert.equal(builds-prewarmBuilds,5,'one preparation per remaining rank slot');
+ assert.equal(hostileObjects.size,prewarmActors,'prepared reserves never enter live combat');
+ assert.deepEqual(warm.reserveByRank,{grunt:2,flasker:1,lieutenant:1,captain:1},'preparation does not consume reserves');
+ assert.equal(camps.preparedReserveSnapshot().prepared.filter(s=>s.ready).length,5);
+ assert.equal(camps.preparedReserveSnapshot().retainedCanvasBytes,4000000);
+ warmTent.burning=true;const warmBuilds=builds;
+ await hydra.queueTentEscape(warm,warmTent);
+ assert.equal(builds,warmBuilds,'mass release never requests fresh portrait builds');
+ const warmActors=[...hostileObjects].filter(a=>a.banditCampInstanceId==='warm');
+ assert.equal(warmActors.length,5);assert.ok(warmActors.every(a=>a.burning===35&&a.credited===35));
+ assert.deepEqual(warm.reserveByRank,{grunt:0,flasker:0,lieutenant:0,captain:0});
+ assert.equal(warm.captainSpawned,true);
+ // A prepared but unused camp releases its gate on travel without spending ranks.
+ const cancelled={...warm,instance:{id:'cancelled'},props:[{type:'tent'}],
+   reserveByRank:{grunt:1,flasker:0,lieutenant:0,captain:0},activeRanksById:new Map(),preparedReserve:[]};
+ hydra.campInstances.set(zone,[cancelled]);clock+=1500;
+ window.GameplayInputRouter={isInCombat:()=>true};hydra.updatePreparedCamp();await settle();
+ assert.equal(camps.preparedReserveSnapshot().prepared.length,0,'no speculative preparation while fighting');
+ window.GameplayInputRouter={isInCombat:()=>false};
+ hydra.updatePreparedCamp();await settle();
+ assert.equal(camps.preparedReserveSnapshot().prepared.length,1);
+ const beforeCancel=hostileObjects.size;area='town';hydra.updatePreparedCamp();await settle();
+ assert.equal(hostileObjects.size,beforeCancel);assert.equal(cancelled.reserveByRank.grunt,1);
+ assert.equal(camps.preparedReserveSnapshot().prepared.length,0);
+ assert.equal(camps.preparedReserveSnapshot().retainedCanvasBytes,0);
+ // Idle admission is single-ticket, refuses insufficient budget and invalidates stale travel callbacks.
+ area=zone;clock+=1500;let idleCallback=null,idleRequests=0;
+ window.requestIdleCallback=callback=>{idleCallback=callback;return ++idleRequests;};
+ window.cancelIdleCallback=()=>{};
+ hydra.updatePreparedCamp();hydra.updatePreparedCamp();
+ assert.equal(idleRequests,1,'only one pending idle request');
+ const beforeIdle=builds;idleCallback({timeRemaining:()=>2});await settle();
+ assert.equal(builds,beforeIdle,'insufficient idle budget does not start a bake');
+ hydra.updatePreparedCamp();const staleIdle=idleCallback;
+ area='town';hydra.updatePreparedCamp();staleIdle({timeRemaining:()=>20});await settle();
+ assert.equal(builds,beforeIdle,'stale callback cannot prepare after travel');
+ area=zone;hydra.updatePreparedCamp();idleCallback({timeRemaining:()=>20});await settle();
+ assert.equal(builds,beforeIdle+1,'one bake is admitted with spare idle time');
+ hydra.clearPreparedCamp();await settle();
+ delete window.requestIdleCallback;delete window.cancelIdleCallback;
+ // Actual production split: baking returns before any avatar model can be constructed.
+ const banditSource=fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
+ const bakeStart=banditSource.indexOf('async function buildBanditAvatar(');
+ const finishStart=banditSource.indexOf('async function finishBanditAvatar(');
+ assert.ok(bakeStart>=0&&finishStart>bakeStart);
+ const bakeSource=banditSource.slice(bakeStart,finishStart);
+ assert.match(bakeSource,/return bakeOnly \? baked : finishBanditAvatar/);
+ assert.ok(!bakeSource.includes('buildSinglePlaneAvatarModel('),'dormant canvases never register a model or hand rig');
  console.log('Captain bounty, cave gang persistence, safe tent escapes, faction rapport and midnight camp turnover regression passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -130,11 +130,14 @@ assert.equal(api.sync(), true, 'returning to Jubmir\'s area restores the pair');
 // Caravan members each own their own pair, without affecting the existing Jubmir pair.
 const trader = { ...walker, rec: { id: 'slagothim_trader:test:0', slagothimTrader: true },
   root: { ...walker.root, position: { x: 15, z: 25 } } };
+const fixedGenes = [{ base: { color: '#abcdef' } }, { base: { color: '#fedcba' } }]; // Simulates the exact caravan stock lineage authority.
+window.SlagothimTraders = { getHoundGenotypes: candidate => candidate === trader ? fixedGenes : undefined };
 window._npcWalkers.push(trader);
 assert.equal(api.sync(), true);
 assert.equal(companionObjects.size, 4);
 const traderPair = [...companionObjects].filter(hound => hound.npcCompanionOwnerId === trader.rec.id);
 assert.equal(traderPair.length, 2);
+assert(traderPair.every(hound => hound.genotype === fixedGenes[hound.npcCompanionSlot]), 'live escorts use the exact stock genotype per slot');
 assert.equal(traderPair[0].master.x, 480);
 assert.notEqual(traderPair[0].master, [...companionObjects].find(hound => hound.npcCompanionOwnerId === 'jubmir').master);
 assert.equal(api.sync(), true);
@@ -147,6 +150,8 @@ assert(traderPair.every(hound => hound.despawned));
 // Death owns the corpse; the entourage owns only its live pair.
 window._npcWalkers.push(trader);
 api.sync();
+assert([...companionObjects].filter(hound => hound.npcCompanionOwnerId === trader.rec.id).every(hound => hound.genotype === fixedGenes[hound.npcCompanionSlot]), 'rematerialization does not reroll trader hounds');
+delete window.SlagothimTraders; // Remaining legacy escort and rendering fixtures use the standalone fallback.
 const dying = [...companionObjects].find(hound => hound.npcCompanionOwnerId === trader.rec.id);
 dying.health = 0;
 dying._deathTransitionStarted = true;
