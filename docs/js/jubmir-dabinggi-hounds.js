@@ -17,7 +17,7 @@
     geneticsOverrideInstalled: false,
     lastError: null,
     duplicateBagsRemoved: 0, // Detached unexpected duplicate sack groups; visible in mobile diagnostics.
-    latestChange: 'Sack size follows the narrower rig axis (no humongous Longoran sack); front portrait planes draw over the sack from the front only.',
+    latestChange: 'Longoran sacks mount at the lower back using the authored hip and width-led sack height; other species retain their portrait-center mount.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
@@ -372,17 +372,33 @@
       xray.portrait = portraitRelative ? portrait : null; // Only a portrait-mounted sack can test which side of the plane the camera is on.
       xray.floor = walker.root || null; // Live floor height for the depth-push clamp.
     }
-    const profile = ud.neckRig?.appliedSpineProfile; // One solved spine curve, not one mount per bone or front/rear card.
+    const reference = Number(carryable.referenceCarrierHeight);
+    const ratio = reference > 0 ? (height + width) / (2 * reference) : 1; // Shared authored sack scale, before body-axis compensation.
+    const rig = ud.neckRig;
+    const profile = rig?.appliedSpineProfile; // One solved spine curve, not one mount per bone or front/rear card.
+    let planeY = 0; // Default carrier contact stays at the portrait center.
+    if (portraitRelative && ud.speciesId === 'longoran') {
+      const neckY = rig?.spineBase?.y; // Upper limit for the lower-back contact.
+      // The spline's first bone is fixed at the resolved rest hip, including the spine solver's fallback for missing/implausible authored posterior values.
+      const rootBone = Array.isArray(rig?.splineNodes) ? rig.splineNodes[0] : rig?.splineNodes?.front?.[0];
+      const hipY = Number.isFinite(rootBone?.position?.y) ? rootBone.position.y : rig?.spinePosteriorY;
+      if (Number.isFinite(hipY) && Number.isFinite(neckY) && neckY > hipY) {
+        // The sack's height is width-scaled, whereas the carrier's Y axis is stretched.
+        // Place the sack's bottom near the hip, not the portrait midpoint (which rises with the stretched torso).
+        const contactRise = Math.max(0, Number(back.position?.y) || 0) * ratio / (positive(back.size, 1)) * (rigidScale ? fit / rigY : 1);
+        planeY = Math.min(hipY + contactRise, (hipY + neckY) * .5);
+      }
+    }
     spineOffset.x = spineOffset.y = spineOffset.z = 0;
-    if (portraitRelative && profile?.curve) window.HobunjiCharacterSpine?.deformAt?.(profile, 0, spineOffset);
+    if (portraitRelative && profile?.curve) window.HobunjiCharacterSpine?.deformAt?.(profile, planeY, spineOffset);
     const cx = portraitRelative ? (Number(ud.visualCentroidLocalX) || 0) + (Number(spineOffset.x) || 0) : 0;
-    const cy = portraitRelative ? (Number(ud.visualCentroidLocalY) || 0) + (Number(spineOffset.y) || 0) : 0;
+    const cy = portraitRelative ? (Number(ud.visualCentroidLocalY) || 0) + planeY + (Number(spineOffset.y) || 0) : 0;
     const cz = portraitRelative ? (Number(ud.visualCentroidLocalZ) || 0) + (Number(spineOffset.z) || 0) : 0;
     const liveY = portraitRelative ? null : Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
     const old = entry.mount;
     if (entry.bag.parent === parent && old?.parent === parent && old.height === height && old.width === width && old.rigX === rigX && old.rigY === rigY && old.compensated === !!rigidScale && old.liveY === liveY &&
         old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY &&
-        old.cx === cx && old.cy === cy && old.cz === cz) return;
+        old.cx === cx && old.cy === cy && old.cz === cz && old.planeY === planeY) return;
     posterior ||= new THREE.Vector3();
     if (portraitRelative) posterior.set(cx, cy, cz); // Root-local visible plane center includes the authored portrait placement offset.
     else {
@@ -391,14 +407,12 @@
         modelHeight: height, handAttachY: ud.handAttachY, liveY });
     }
     if (entry.bag.parent !== parent) parent.add(entry.bag);
-    const reference = Number(carryable.referenceCarrierHeight);
-    const ratio = reference > 0 ? (height + width) / (2 * reference) : 1; // Median of the two model dimensions, relative to the authored carrier.
     const scaledOffset = value => ({ x: (Number(value?.x)||0)*ratio, y: (Number(value?.y)||0)*ratio, z: (Number(value?.z)||0)*ratio });
     // The shared solver adds both offsets; in portrait space only the portrait-local offset applies.
     api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
       size: (Number(back.size)||1)/ratio, posteriorOffset: portraitRelative ? {} : scaledOffset(back.posteriorOffset),
       portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
-    entry.mount = { parent, height, width, rigX, rigY, compensated: !!rigidScale, medianScale: ratio * fit, liveY, cx, cy, cz, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
+    entry.mount = { parent, height, width, rigX, rigY, compensated: !!rigidScale, medianScale: ratio * fit, liveY, cx, cy, cz, planeY, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 
   function sync() {
@@ -466,7 +480,7 @@
     return {
       ...status,
       coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
-      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, targetHounds: entry.houndCount, lostSlots: entry.lostSlots, bag: !!entry.bag, bagNodes: entry.bag?.parent?.children?.filter(child => child.userData?.npcOnlyBurden && child.userData?.authoredFurnitureKey === BAG_KEY).length || 0, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height, width: entry.mount.width, rigAxes: [entry.mount.rigX, entry.mount.rigY], medianScale: entry.mount.medianScale, compensated: entry.mount.compensated, centroid: [entry.mount.cx, entry.mount.cy, entry.mount.cz] } : null, area: entry.master.areaId })),
+      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, targetHounds: entry.houndCount, lostSlots: entry.lostSlots, bag: !!entry.bag, bagNodes: entry.bag?.parent?.children?.filter(child => child.userData?.npcOnlyBurden && child.userData?.authoredFurnitureKey === BAG_KEY).length || 0, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height, width: entry.mount.width, rigAxes: [entry.mount.rigX, entry.mount.rigY], medianScale: entry.mount.medianScale, compensated: entry.mount.compensated, centroid: [entry.mount.cx, entry.mount.cy, entry.mount.cz], planeY: entry.mount.planeY } : null, area: entry.master.areaId })),
       trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
         owner: hound.npcCompanionOwnerId,
         slot: hound.npcCompanionSlot,
