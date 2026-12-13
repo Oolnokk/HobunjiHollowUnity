@@ -733,7 +733,7 @@
   // head and body are separate frames; unlike a fixed body/neck midpoint,
   // a clear head angle contributes exactly zero movement.
   const shoulderRestCache = new WeakMap(); // Reused per-holder scratch, no geometry or collision work.
-  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, yawSlackDeg:0, headYawDeg:0, offsetYawDeg:0, offsetYawLimited:false, offsetYawFeasible:true, neckPivotDistance:0, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
+  const shoulderRestStats = { samples:0, angleDeg:0, yawDeg:0, pitchDeg:0, leadDeg:5, pivotPercent:70, yawNeutralDeg:0, yawSlackDeg:0, headYawDeg:0, offsetYawDeg:0, offsetYawLimited:false, offsetYawFeasible:true, neckPivotDistance:0, offsetYawConfidence:1, clearanceDeg:0, finalClearanceDeg:0, lastReason:'off' };
   function shoulderLeadDeg(value) {
     const n=Number(value ?? 5);
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
@@ -809,16 +809,19 @@
   // a corner reaches the pivot, rather than selecting a new angular branch.
   function shoulderOffsetYawLimit(referenceYaw,desiredYaw,neck,points,lead,result,restSide=0) {
     const distance=Math.hypot(neck.x,neck.z);
-    result.distance=distance;result.feasible=true;result.correction=0;
+    result.distance=distance;result.feasible=true;result.correction=0;result.confidence=0;
     if(distance<1e-6){result.feasible=false;return result;}
     const nx=neck.x/distance,nz=neck.z/distance;
     const neckBearing=Math.atan2(nx,nz);
     const side=restSide|| (Math.sin(neckBearing-referenceYaw)>=0?1:-1);
     const centerRaw=neckBearing-side*Math.PI/2;
-    const center=referenceYaw+Math.atan2(Math.sin(centerRaw-referenceYaw),Math.cos(centerRaw-referenceYaw));
+    const centerAnchor=Number.isFinite(result.center)?result.center:referenceYaw;
+    const center=centerAnchor+Math.atan2(Math.sin(centerRaw-centerAnchor),Math.cos(centerRaw-centerAnchor));
+    result.center=center;
     const half=Math.PI/2-lead;
-    let lo=-half,hi=half,confidence=1;
+    let lo=-half,hi=half,confidence=1,headRadius=0;
     for(const point of points){
+      headRadius=Math.max(headRadius,Math.hypot(point.x-neck.x,point.z-neck.z));
       const along=point.x*nx+point.z*nz;
       const across=point.x*nz-point.z*nx;
       // Half of the neck separation is a continuous transition band.
@@ -834,7 +837,13 @@
     if(confidence<1-1e-9)result.feasible=false;
     const bounded=center+Math.max(lo,Math.min(hi,desiredYaw-center));
     const final=center+(bounded-center)*confidence;
-    result.correction=final-desiredYaw;
+    // If the neck and haft pivots nearly coincide, their bearing is itself
+    // undefined. Fade the additional limit out over a fraction of head size.
+    // This is not a time filter, so a stopped head never leaves residual lag.
+    const t=headRadius>1e-7?Math.max(0,Math.min(1,distance/(headRadius*.35))):1;
+    const originWeight=t*t*(3-2*t);
+    if(originWeight<1-1e-9)result.feasible=false;
+    result.correction=(final-desiredYaw)*originWeight;
     result.lo=center+lo*confidence;result.hi=center+hi*confidence;result.side=side;
     result.confidence=confidence;
     return result;
@@ -1012,7 +1021,7 @@
     shoulderRestStats.clearanceDeg=authoredClearance*180/Math.PI;
     shoulderRestStats.finalClearanceDeg=shoulderRestStats.clearanceDeg;
     shoulderRestStats.angleDeg=shoulderRestStats.yawDeg=shoulderRestStats.pitchDeg=0;
-    shoulderRestStats.offsetYawDeg=0;shoulderRestStats.offsetYawLimited=false;shoulderRestStats.offsetYawFeasible=true;
+    shoulderRestStats.offsetYawDeg=0;shoulderRestStats.offsetYawLimited=false;shoulderRestStats.offsetYawFeasible=true;shoulderRestStats.offsetYawConfidence=1;shoulderRestStats.neckPivotDistance=0;
     if(!neck.getWorldPosition&&Math.abs(yaw)<=1e-7&&pitch<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     if(!resolveShoulderHaftPivot(holder,mesh,avatar,percent,toolKey,s,true)){
       shoulderRestStats.lastReason='shoulder-haft-not-ready';return false;
@@ -1028,12 +1037,25 @@
       const expectedYaw=referenceYaw+yaw-neutralYawFit;
       const rawYaw=Math.atan2(s.shaft.x,s.shaft.z);
       const desiredYaw=rawYaw+2*Math.PI*Math.round((expectedYaw-rawYaw)/(2*Math.PI)); // Keep the known yaw branch through pitch and angle wrap.
-      const limit=shoulderOffsetYawLimit(referenceYaw,desiredYaw,s.neckOffset,s.headPoints,lead,s.yawLimit);
+      // Lock the side of the rest to the authored pose, not to a live
+      // neck bearing. Re-select only when authoring/equipment changes.
+      // This prevents a 180-degree branch reversal when the neck crosses
+      // the neutral shaft line due to spine deformation.
+      const key=s.yawRestKey;
+      if(!key||key.avatar!==avatar||key.mesh!==mesh||key.toolKey!==toolKey||key.percent!==percent||key.lead!==lead||key.neutralYaw!==neutralYaw||key.x!==pose.x||key.y!==pose.y||key.z!==pose.z||key.pitch!==pose.pitch||key.yaw!==pose.yaw||key.roll!==pose.roll||key.scale!==pose.scale||key.bodyYaw!==pose.bodyYaw){
+        s.yawRestKey={avatar,mesh,toolKey,percent,lead,neutralYaw,x:pose.x,y:pose.y,z:pose.z,pitch:pose.pitch,yaw:pose.yaw,roll:pose.roll,scale:pose.scale,bodyYaw:pose.bodyYaw};
+        s.yawRestSide=0;s.yawLimit.center=undefined;
+      }
+      if(!s.yawRestSide&&Math.hypot(s.neckOffset.x,s.neckOffset.z)>1e-6){
+        s.yawRestSide=Math.sin(Math.atan2(s.neckOffset.x,s.neckOffset.z)-referenceYaw)>=0?1:-1;
+      }
+      const limit=shoulderOffsetYawLimit(referenceYaw,desiredYaw,s.neckOffset,s.headPoints,lead,s.yawLimit,s.yawRestSide);
       offsetYaw=limit.correction;
       shoulderRestStats.neckPivotDistance=limit.distance;
       shoulderRestStats.offsetYawDeg=offsetYaw*180/Math.PI;
       shoulderRestStats.offsetYawLimited=Math.abs(offsetYaw)>1e-7;
       shoulderRestStats.offsetYawFeasible=limit.feasible;
+      shoulderRestStats.offsetYawConfidence=limit.confidence;
     }
     if(Math.abs(yaw)<=1e-7&&pitch<=1e-7&&Math.abs(offsetYaw)<=1e-7){shoulderRestStats.lastReason='authored-clearance';return false;}
     // Both axes pass through the identical neutral material point. Convert
