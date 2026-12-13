@@ -11414,7 +11414,7 @@
       // covering the full distancePx) the instant a live hostile is inside
       // that cone, so the target is guaranteed to still be within the
       // collider at the point the lunge stops, never overshot past it.
-      function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null) {
+      function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
         if (durationS <= 0 || distancePx <= 0) return false;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
         distancePx *= heavyDistanceMul;
@@ -11447,7 +11447,7 @@
         player.lungeOriginMs = nowMs;
         const aimDirection = currentPlayerMeleeAimDirection(); // Used to pitch this lunge and its 3D hit cone from the centered reticle.
         const aimYaw = Math.atan2(aimDirection.z, aimDirection.x);
-        const aimPitch = Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1));
+        const aimPitch = horizontalOnly || hitTest?.horizontalOnly ? 0 : Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1)); // Circular maneuvers and Hook travel along their horizontal hit volume.
         const aimUsesDirectReticleFlight = aimPitch >= 0; // Forward/upward melee displacement follows the full 3D reticle vector; only below-forward aim keeps the old grounded/ballistic model.
         let lungeProfile = window.Combat?.meleeLungeProfile?.(
           distancePx,
@@ -21109,7 +21109,16 @@
           const lungeStartX = player.x, lungeStartY = player.y; // Wind costs only the actual committed lunge sweep.
           const vaultSweep=window.BattleTactics?.hasTransferredVault?.(player); // Only a vault borrows the native height-aware occupancy test.
           const sweepHeight=player.lungeFlightStartWorldY+player.lungeVerticalTravelUnits*eased;
-          const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultSweep?(x,y)=>canPlayerOccupyAtHeight(x,y,Math.max(activeSurfaceYAtWorld(x/TILE,y/TILE),sweepHeight)):canPlayerOccupy);
+          // Interpolate real flight height at each substep; never lift a dive to the obstacle's own top.
+          let vaultOccupy=null;
+          if(vaultSweep&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
+            const startY=player.lungeFlightWorldY,dx=desiredX-lungeStartX,dy=desiredY-lungeStartY,distSq=dx*dx+dy*dy; // Active vault only.
+            vaultOccupy=(x,y)=>{
+              const t=distSq>0?Math.max(0,Math.min(1,((x-lungeStartX)*dx+(y-lungeStartY)*dy)/distSq)):1;
+              return canPlayerOccupyAtHeight(x,y,startY+(sweepHeight-startY)*t);
+            };
+          }
+          const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultOccupy||canPlayerOccupy);
           player.x = lungeSwept.x; player.y = lungeSwept.y;
           commitComposedMovement(player, lungeMotion, Math.hypot(lungeMotion?.x || 0, lungeMotion?.y || 0), Math.hypot(player.x - lungeStartX, player.y - lungeStartY));
           if (player.prone) return;
@@ -33990,8 +33999,8 @@
         local.quaternion=scratch.quaternion;
         return local;
       }
-      function findHookTarget(reach,eligible) {
-        const aim=currentPlayerMeleeAimDirection();
+      function findHookTarget(reach,eligible,committedAim) {
+        const aim=committedAim||currentPlayerMeleeAimDirection(); // Capture along the committed lunge, not the later camera direction.
         const length=Math.hypot(aim.x,aim.z)||1,ax=aim.x/length,az=aim.z/length;
         let best=null,bestDistSq=reach*reach;
         for(const c of hostileObjects){
@@ -34057,18 +34066,21 @@
         const step=C.comboData?.swingCombo?.[0]; // Hook release always uses the authored forehand sweep, irrespective of the equipped combo.
         const pose=step&&(C.comboStepPose?.('swingCombo',step)||step.pose);
         if(!pose)return null;
+        // Hook is a single-captive throw, not a conventional cone strike. Pay first so enchantments see this resource transaction.
+        window.ResourceSystem?.spendStamina?.(player,8*(1+(effects.stats.staminaCostMul||0)),'Hook throw',{actionKind:'combatCombo',abilityId:combo});
+        const hypedTempo=window.FeyHypedAttacks?.speedMultiplierForNextAction?.(player,combo)||1;
+        window.FeyHypedAttacks?.clearCredit?.(player,combo); // One captive cannot be thrown twice; never leak its paid echo to a later combo.
         const ctx=window.CombatAttackEvents?.prepare?.({attacker:player,weaponKey:key,abilityId:combo,
           damage:base.damage*(1+(effects.stats.damageMul||0)),knockbackPxS:base.knockbackPxS*(1+(effects.stats.knockbackMul||0)),
           afflictionBonuses:effects.afflictions,lungePx:0})||{};
         const raw=Math.max(0,(ctx.damage??base.damage)*(ctx.modifiers?.damage??1)*(window.SkillSystem?.attackMultiplier?.()||1)*(window.AlchemySystem?.getOutgoingDamageMultiplier?.()||1)*(window.PerkSystem?.combatDamageMultiplier?.({abilityId:combo})||1)*(window.ResourceSystem?.timedDebuffModifier?.(player,'outgoingDamage')??1));
         const kb=Math.max(0,(ctx.knockbackPxS??base.knockbackPxS)*(ctx.modifiers?.knockback??1));
         const distance=Math.min(TILE*24,TILE+kb*KNOCKBACK_DUR_S+raw*TILE/10); // Provisional conversion: one extra tile per 10 raw damage, bounded for collision work.
-        const speed=Math.max(.1,C.playerAttackSpeed?.(1,1)||1); // Scale the native sweep and Hook's recovery on the same clock.
+        const speed=Math.max(.1,C.playerAttackSpeed?.(1,hypedTempo)||1); // Share the paid tempo with the authored Hook sweep.
         const windupS=step.windupS/speed,strikeS=step.strikeS/speed,recoverS=(step.returnS||.23)/speed; // Keep a release recovery for the standalone opener.
         const impactAtS=windupS+strikeS,duration=impactAtS+recoverS; // Release at the actual authored strike endpoint.
-        window.ResourceSystem?.spendStamina?.(player,8*(1+(effects.stats.staminaCostMul||0)),'Hook throw',{actionKind:'combatCombo',abilityId:combo});
         (C.deps?.triggerWeaponSwingVisual||triggerWeaponSwingVisual)(duration,{anim:step.anim,dirSign:step.dirSign,pose,windupFrac:windupS/duration,strikeFrac:impactAtS/duration,holdS:0,power:1}); // Same authored sweep as a normal combo; no lunge or ordinary melee hit.
-        return C.beginStagedAction({playerAttackTiming:true,windupS:impactAtS,strikeS:0,recoverS,data:{attacker:player,hookThrow:true},
+        return C.beginStagedAction({playerAttackTiming:true,windupS:impactAtS,strikeS:0,recoverS,attackContext:ctx,data:{attacker:player,hookThrow:true},
           onStrike:()=>onRelease({distance,aim:currentPlayerMeleeAimDirection(),afflictionMultiplier:ctx.modifiers?.affliction??1,afflictionBonuses:ctx.afflictionBonuses||effects.afflictions}),
           onCancel});
       }
@@ -34147,7 +34159,7 @@
         currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory, getCombatInputMode:()=>heldMode==='tool'?activeTool:null, getRangedFlaskIcon:()=>window.AlchemySystem?.RECIPE_DEFS?.[gearInventory?.rangedFlaskLoadout?.[gearInventory?.rangedFlaskSelected??0]]?.icon,
         showToast:message=>showToast(message,false),
         creatureSize:c=>window.CreatureGenetics?.creatureSizeClass?.(c.creatureKey,c.genotype) || c.genotype?.sizeClass || c.def?.defaultSizeClass,
-        startHookLunge:(distance,duration)=>beginCombatLunge(distance,duration,0),
+        startHookLunge:(distance,duration)=>beginCombatLunge(distance,duration,0,null,true),
         launchQuickThrow:key=>window.RangedWeapons?.launchQuickThrow?.(key,window.HobunjiDualWieldWeaponVisuals?.runtimeOffhandCopy?.(),findAutoTarget())===true,
         refreshQuickThrowVisual:()=>window.HobunjiDualWieldWeaponVisuals?.syncNow?.(), // Update immediately at release/recovery; normal pre-render sync retains ownership.
         hookEquipmentActive:()=>heldMode==='tool'&&activeTool==='weapon'&&toolHolder.visible,
@@ -34156,7 +34168,8 @@
         startHookThrowAction,beginHookFlight,presentHookFlight,sweepHookFlight,finishHookFlight,
         hookCollisionDiagnostics:()=>hookCollision?.debugSnapshot()||null,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),
-        canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.(),
+        canActivate:()=>heldMode==='tool'&&activeTool==='weapon'&&!quickHeldDrinkInterrupted()&&!_quickHeldDrink&&!_heldDrinkPhase&&!_heldThrowAimT&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')&&!window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools')&&!window.GameplayInputRouter?.isAttackBlocked?.()&&!player.lunging&&!player.lungeLandingPending&&(!player._freeJump||player._freeJump.phase==='supported')&&window.Mounts?.rideState!=='mounted'&&!window.Combat?.hasPlayerStagedAction?.()&&!(window.Combat?.attackStartDelayS?.()>0)&&!window.FeyHypedAttacks?.isReplaying?.(player),
+        canStartTactic:()=>!window.Combat?.input?.hasPendingAttack?.(), // A buffered or physically held attack has first claim.
         getVaultHeight:key=>{
           const C=window.Combat,slot=C?.loadout?.getSlot?.('tap2');
           const profile=C?.quickAttackData?.getReachProfile?.(C.deps,slot,null,null,null,{weaponKey:key,aimPitch:0});
@@ -34166,7 +34179,7 @@
         resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit}),
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(activeSurfaceYAtWorld(x/TILE,y/TILE)-activeSurfaceYAtWorld(player.x/TILE,player.y/TILE))<.25,
         stopTrappedActor:c=>{
-          window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
+          window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);window.Combat?.cancelStagedForAttacker?.(c);
           c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
           const impact=window.KnockbackCollisionImpact;
           if(c._knockbackCollisionImpact){

@@ -187,7 +187,7 @@
   // AFTER startHold already passed this check but before it releases).
   function blockedByActionLock() {
     return !!(window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools') || window.PlayerDowned?.isDowned?.() || window.Mounts?.rideState === 'climbLeap'
-      || window.FeyHypedAttacks?.isReplaying?.(window.Combat?.deps?.player)); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
+      || window.FeyHypedAttacks?.isReplaying?.(window.Combat?.deps?.player) || window.BattleTactics?.ownsAttackWindup?.()); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
   }
 
   function blockedByStagger() {
@@ -518,6 +518,7 @@
     abortAllPresses,
     fireTap,
     getState,
+    hasPendingAttack: () => queuedAttacks.size>0||slots[1].down||slots[2].down||!!slots[1].alignmentRequest||!!slots[2].alignmentRequest||slots[1].holdStarted||slots[2].holdStarted, // Shared reservation check, no snapshot allocation.
     queueSnapshot: () => [...queuedAttacks.keys()],
     autoTargetAvailable: MOBILE_AUTO_TARGET_AVAILABLE,
     isAutoTargetEnabled,

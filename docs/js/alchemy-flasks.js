@@ -818,7 +818,7 @@
       if (aimState.releaseT <= 0) releaseProjectile();
     }
     if (!aimState && !projectiles.length && !projectileTrails.length && !impactEffects.length) return; // Idle combat pays no flask presentation cost.
-    if(aimState){syncShoulderRayTarget();syncTargetRing();}
+    if(aimState?.phase==='aim'){syncShoulderRayTarget();syncTargetRing();} // Release/recovery uses the frozen target, not per-frame raycasts.
     for (let index = projectiles.length - 1; index >= 0; index--) {
       const projectile = projectiles[index]; // Active deterministic flight.
       if (deps.getCurrentArea?.() !== projectile.area) { disposeProjectile(projectile); projectiles.splice(index, 1); continue; } // Never render an old-area splash in the new scene.

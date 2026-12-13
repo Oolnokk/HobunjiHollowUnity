@@ -330,7 +330,9 @@
       playerAttackTiming: true,
       windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
-        ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}), // Echo belongs to the same paid maneuver's hit-or-miss receipt.
+        ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}),
+        ...(firstAction?.data?.vaultComboCommitment ? {vaultComboCommitment:firstAction.data.vaultComboCommitment} : {}), // Echo belongs to the same paid dive.
+        ...(context.metadata?.comboCircular ? {horizontalOnly:true} : {}), // Echo belongs to the same paid maneuver's hit-or-miss receipt.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
           yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), source: 'Hyped second strike',
         }) },
@@ -377,7 +379,7 @@
         lastEcho = { id: attack.id, skipped: 'prepared stage expired' };
         return nativeStaged.call(this, opts);
       }
-      if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
+      if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || opts?.data?.hookThrow || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
       attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;

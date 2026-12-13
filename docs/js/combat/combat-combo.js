@@ -539,7 +539,7 @@
         },
         onCancel: cancelSlot, // A stagger/cancel cannot preserve earned setup hits.
         data: {
-          comboId: id, comboStep, sfxPitch,
+          comboId: id, comboStep, sfxPitch, ...(circular ? {horizontalOnly:true} : {}),
           ...(vaultCommitment ? {vaultComboCommitment: vaultCommitment} : {}), // All paid impacts share one dive outcome.
           ...(attackOutcome ? {attackOutcome} : {}), // Shared ResourceSystem outcome is owned by this slot, not by the individual staged action.
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
