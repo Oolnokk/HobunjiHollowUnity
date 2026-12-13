@@ -3127,7 +3127,7 @@
         barrelAging: 'aging', vaseAging: 'aging',
       };
 
-      function addProcessedOutputs(outputs, inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false) { // Family vat workers preserve their own usefulness stars at completion.
+      function resolveProcessedBatch(inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false) { // Roll once, even if the bag cannot accept the completed batch yet.
         const methodClass = PROCESSING_METHOD_CLASSES[methodId] || 'quick';
         // Output quality evolves from the input's actual quality rather than
         // being rerolled from scratch — see the processing-quality-resolution
@@ -3141,11 +3141,15 @@
         const efficientProcessingRank = fixedFamilyQuality ? 0 : (window.PerkSystem?.rank('farming', 'efficientProcessing') || 0); // Family batches do not receive player perk bonuses.
         const bonusChance = Math.min(0.15, efficientProcessingRank * 0.03);
         const bonusUnit = bonusChance > 0 && (window.GameRandom?.random?.() ?? Math.random()) < bonusChance ? 1 : 0;
+        return { stars: outputStars, units: (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)) };
+      }
+
+      function addProcessedOutputs(outputs, inputStars, methodId, yieldMultiplier = 1, fixedFamilyQuality = false, plan = resolveProcessedBatch(inputStars, methodId, yieldMultiplier, fixedFamilyQuality)) {
         outputs.forEach(output => {
           window.ItemProcessing.ensureProcessedItemDef(output);
-          window.CookingSystem.addQualityStock(output.key, outputStars, (1 + bonusUnit) * Math.max(1, Math.floor(Number(yieldMultiplier) || 1)));
+          window.CookingSystem.addQualityStock(output.key, plan.stars, plan.units);
         });
-        return outputStars;
+        return plan.stars;
       }
 
       function makeProcessingFurniture(col, row, furnitureKey, savedJob, rotYDeg = 0) {
@@ -3225,18 +3229,32 @@
           if (!job?.outputs?.length) return false;
           const counts = new Map(); // Combined output keys must fit, even when a recipe repeats a key.
           const possibleBonus = job.source === 'family' || familyBatch() ? 0 : (window.PerkSystem?.rank('farming', 'efficientProcessing') > 0 ? 1 : 0);
-          const units = (1 + possibleBonus) * Math.max(1, Math.floor(Number(job.yieldMultiplier) || 1));
+          const units = job.collectionPlan?.units ?? ((1 + possibleBonus) * Math.max(1, Math.floor(Number(job.yieldMultiplier) || 1))); // A finished batch uses its exact saved yield, not a fresh perk roll.
           for (const output of job.outputs) counts.set(output.key, (counts.get(output.key) || 0) + units);
           for (const [key, count] of counts) if ((inventory[key] || 0) + count > window.InventoryStacks.MAX_TOTAL) return false;
           return true;
         }
+        function prepareJobCollection() {
+          const fixed = job.source === 'family' || familyBatch(); // Worker batches never receive the player's perks.
+          if (!job.collectionPlan) job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier, fixed);
+          if (familyOutputFits()) return true;
+          if (!job.awaitingCollection) {
+            job.awaitingCollection = true; // Stop automatic collection attempts until the player explicitly collects.
+            window.FarmEditor.saveFarmLayout(); // Persist the rolled result so save/reload cannot reroll it.
+          }
+          return false;
+        }
         function finishTimedJob(notify = true) {
           if (job?.kind !== 'timed') return null;
-          if (familyBatch() && !familyOutputFits()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
+          if (!prepareJobCollection()) {
+            const message = 'Make room in your bag to collect this batch.';
+            if (notify) showToast(message);
+            return { ok: false, message };
+          }
           const finished = job;
           job = null;
           if (finished.source === 'family-chore' && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; } // Do not grant goods for a batch that is still saved as ready.
-          const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore');
+          const outputStars = addProcessedOutputs(finished.outputs, finished.inputStars, def.method, finished.yieldMultiplier, finished.source === 'family' || finished.source === 'family-chore', finished.collectionPlan);
           window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
           if (finished.source !== 'family-chore') window.FarmEditor.saveFarmLayout();
           saveMemberWorldData();
@@ -3248,7 +3266,7 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.kind === 'timed' && !familyBatch() && jobRemainingHours() <= 0) finishTimedJob(); // Family batches wait for an actual collection claim.
+          if (job?.kind === 'timed' && !familyBatch() && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3357,14 +3375,14 @@
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
               if (job.kind === 'timed') return finishTimedJob(false);
-              if (familyBatch() && !familyOutputFits()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
+              if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
               const outputs = job.outputs;
               const inputStars = job.inputStars;
               const fixedFamilyQuality = familyBatch();
               const finished = job; // Retain the ready aging batch if persistence refuses to clear it.
               job = null;
               if (fixedFamilyQuality && window.FarmEditor.saveFarmLayout() === false) { job = finished; return { ok: false, message: 'Could not save collection.' }; }
-              const outputStars = addProcessedOutputs(outputs, inputStars, def.method, 1, fixedFamilyQuality);
+              const outputStars = addProcessedOutputs(outputs, inputStars, def.method, finished.yieldMultiplier, fixedFamilyQuality, finished.collectionPlan);
               if (!fixedFamilyQuality) window.FarmEditor.saveFarmLayout();
               saveMemberWorldData();
               window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig()[PROCESSING_SFX_KEY[furnitureKey]]);
