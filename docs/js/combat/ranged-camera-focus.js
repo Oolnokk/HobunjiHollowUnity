@@ -303,10 +303,10 @@
     }
   }
 
-  function cachedSurfaceHits(ray, scene = activeScene(), exact = false) {
+  function cachedSurfaceHits(ray, scene = activeScene(), exact = false, strict = false) {
     const THREE = three();
     if (!THREE?.Raycaster || !scene?.children || !ray) return [];
-    const raySignature = exact ? `${ray.origin.x},${ray.origin.y},${ray.origin.z}|${ray.direction.x},${ray.direction.y},${ray.direction.z}` : interactionRaySignature(ray);
+    const raySignature = exact || strict ? `${ray.origin.x},${ray.origin.y},${ray.origin.z}|${ray.direction.x},${ray.direction.y},${ray.direction.z}` : interactionRaySignature(ray);
     const rootCount = scene.children.length;
     lastSurfaceHitsDeferred = false;
     if (
@@ -315,12 +315,13 @@
       && surfaceRayCache.raySignature === raySignature
       && surfaceRayCache.rootCount === rootCount
       && surfaceRayCache.serial === surfaceInvalidationSerial
+      && (!strict || nowMs() - surfaceRayCache.at < 120) // Moving world surfaces must refresh even while the reticle is still.
     ) {
       surfaceCacheHitCount++;
       return surfaceRayCache.hits;
     }
     if (
-      !exact && surfaceRayCache
+      !exact && !strict && surfaceRayCache
       && surfaceRayCache.scene === scene
       && surfaceRayCache.serial === surfaceInvalidationSerial
       && nowMs() - surfaceRayCache.at < SURFACE_RESCAN_MIN_INTERVAL_MS
@@ -377,7 +378,7 @@
     direction.normalize();
     const ray = { origin:rayOrigin, direction };
     const along = (origin.x-rayOrigin.x)*direction.x + (origin.y-rayOrigin.y)*direction.y + (origin.z-rayOrigin.z)*direction.z;
-    const hits = cachedSurfaceHits(ray, activeScene(), exact);
+    const hits = cachedSurfaceHits(ray, activeScene(), exact, true);
     // Ignore camera-side geometry behind the thrower, not surfaces above them.
     const hit = hits.find(h => h.distance >= Math.max(0, along - 0.12));
     if (!hit) return null;

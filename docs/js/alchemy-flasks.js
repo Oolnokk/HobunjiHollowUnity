@@ -210,8 +210,17 @@
   }
 
   function syncShoulderRayTarget(exact = false) {
-    const target = interactionRayGroundTarget(exact); // Shoulder view owns aim continuously; top-down keeps cursor/stick input.
-    return target ? setCoveredAimTarget(target.x, target.y, target.height, exact) : false;
+    if (!aimState || aimState.phase !== 'aim') return false;
+    const now = performance.now(); // Bound expensive surface/trajectory scans while aiming, matching physical Burden polling.
+    const hasSurfaceAuthority = !!window.HobunjiRangedCameraFocus?.firstSurfacePoint;
+    if (hasSurfaceAuthority && !exact && now - (aimState.raySampleAt ?? -Infinity) < 75) return false;
+    aimState.raySampleAt = now;
+    const target = interactionRayGroundTarget(exact);
+    if (target) return setCoveredAimTarget(target.x, target.y, target.height, exact);
+    if (Number.isFinite(aimState.requestedHeight)) { // A ray miss must retire the previous wall hit, not throw at stale coordinates.
+      return setCoveredAimTarget(aimState.manualX ?? aimState.targetX, aimState.manualY ?? aimState.targetY, null, exact);
+    }
+    return false;
   }
 
   function groundAt(x, z) {
@@ -290,7 +299,9 @@
 
   function setTarget(worldX, worldY) {
     if (!aimState || aimState.phase !== 'aim' || !Number.isFinite(worldX) || !Number.isFinite(worldY)) return false;
-    setCoveredAimTarget(worldX, worldY); // Both the aim ring and the eventual projectile use the same cover-clipped landing.
+    aimState.manualX = worldX; aimState.manualY = worldY; // Retain the legacy cursor fallback without replacing an active 3D hit between ray samples.
+    if (Number.isFinite(aimState.requestedHeight)) return true;
+    setCoveredAimTarget(worldX, worldY);
     syncTargetRing();
     return true;
   }
@@ -319,8 +330,8 @@
   function confirmThrow() {
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     if (!aimState || aimState.phase !== 'aim') return false;
-    syncShoulderRayTarget(true); // Freeze the exact live camera hit on release.
-    setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY, aimState.requestedHeight, true);
+    if (!syncShoulderRayTarget(true)) setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY, aimState.requestedHeight, true); // Freeze the exact live hit once.
+    syncTargetRing();
     aimState.phase = 'releasing';
     aimState.releaseT = RELEASE_DELAY_S;
     deps.confirmThrowAnimation?.(aimState.itemKey);
@@ -482,13 +493,13 @@
     const radiusTiles = splashRadius(projectile.definition, playerOwned, projectile.flaskmasterRadius); // NPCs have no trinket, while player flight retains release-time potency.
     if(projectile.definition.application==='groundFire'){
       window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,z:projectile.target.z,y:projectile.target.y,
-        radius:radiusTiles,spherical:true,source:'fireFlask',killCreditAttacker});
+        radius:radiusTiles,projectDown:true,source:'fireFlask',killCreditAttacker});
     }
     const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
     const applySplash = () => entities.forEach(entity => {
       const distance = window.ThrowCoverTrajectory?.actorDistance?.(entity,projectile.target,tile);
-      if (Number.isFinite(distance) && distance > radiusTiles) return;
+      if (distance != null && (!Number.isFinite(distance) || distance > radiusTiles)) return;
       const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (projectile.flaskmasterPower || 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, responsibleActor, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
       if (result.ok) affected++;
     });
@@ -496,7 +507,7 @@
       window.ResourceSystem.withAttackOutcome(projectile.attackOutcome, applySplash);
       window.ResourceSystem.finishAttackOutcome(projectile.attackOutcome); // Only initial actual harmful application counts; persistent fire ticks do not renew it.
     } else applySplash();
-    if (Math.abs(projectile.target.y-groundAt(projectile.target.x,projectile.target.z))<.15) deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Legacy ground-only embellishment must not render below a wall blast. // Presentation-only burst.
+    if (deps.spawnImpactPresentation && Math.abs(projectile.target.y-groundAt(projectile.target.x,projectile.target.z))<.15) deps.spawnImpactPresentation({ x, y, radiusTiles, definition: projectile.definition }); // Legacy ground-only embellishment must not render below a wall blast.
     spawnImpactEffect(projectile, radiusTiles);
     emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
     lastImpact = { recipeId: projectile.definition.id, x, y, height:projectile.target.y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };

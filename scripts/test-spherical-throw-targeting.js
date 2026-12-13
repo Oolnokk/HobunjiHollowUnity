@@ -16,4 +16,17 @@ window.NearbyVolumeCollision={segmentSightHit:(a,b)=>b.x>=2?{t:0.5}:null};
 const blocked=api.resolve({x:0,y:1,z:0},point,{groundAt:()=>0,preserveContact:true});
 assert.equal(blocked.blocked,true);
 assert(blocked.target.y>1,'wall impact must retain height');
-console.log('spherical throw targeting passed');
+// Lingering fire uses the projected footprint, even many tiles below a high impact.
+const fireWindow={DynamicSurfaces:{sampleSupport(x,z,opts){
+  const y=x===2.5?4:20; return y<=opts.maxY?{y}:null;
+}}};
+vm.runInNewContext(fs.readFileSync('docs/js/persistent-ground-fire.js','utf8'),{window:fireWindow});
+const fire=fireWindow.PersistentGroundFire;
+fire.init({getCurrentArea:()=> 'test',getGroundYAtWorld:()=>0,canIgniteGroundTile:(_a,x)=>x!==3});
+assert(fire.ignite({area:'test',x:2.5,z:2.5,y:10,radius:1.6,projectDown:true}));
+const cells=fire.debugSnapshot().zones[0].tiles;
+assert(cells.some(c=>c.x===2&&c.y===4),'flames land on the highest platform below');
+assert(cells.some(c=>c.x===1&&c.y===0),'flames fall to ground outside the original sphere vertically');
+assert(!cells.some(c=>c.x===3),'water/void/invalid terrain never ignites');
+assert(!cells.some(c=>c.y===20),'a floor above the explosion never ignites');
+console.log('spherical throw targeting and projected fire passed');

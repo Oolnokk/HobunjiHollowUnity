@@ -1645,13 +1645,13 @@
   function throwTarget(exact=false){
     const p=playerPosition(),d=deps();
     if(!p)return null;
-    const profile=throwSurfaceProfile(held,held?.group?.getWorldPosition?.(new THREE.Vector3())?.y); // Project bomb aim onto the current story, not the ground story.
+    const hand=held?.group?.getWorldPosition?.(new THREE.Vector3())||{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}; // One socket sample per aim update.
+    const profile=throwSurfaceProfile(held,hand.y);
     const groundAt=profile?.groundAt||thrownGround;
     const heading=throwHeading();
     let x=p.x+heading.x*3,z=p.z+heading.z*3;
     const ray=d?.getPlayerInteractionRay?.()||carryDeps()?.getPlayerInteractionRay?.()
       ||window.__hitboxDebug?.interactionRay;
-    const hand=held?.group?.getWorldPosition?.(new THREE.Vector3())||{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z};
     const hit=window.ThrowCoverTrajectory?.surfaceTarget?.(ray,hand,MAX_THROW_RADIUS,exact);
     if(hit)return resolveShatterCover({...hit,surfaceHit:true},hand,profile);
     if(aimingThrow?.manualTarget)return resolveShatterCover(aimingThrow.manualTarget);
@@ -1701,14 +1701,15 @@
     }
     const active=scene();if(!active)return;
     if(throwRing.parent!==active)active.add(throwRing);
-    const profile=throwSurfaceProfile(held,held?.group?.getWorldPosition?.(new THREE.Vector3())?.y); // Reuse the bomb's floor-aware landing sampler for the ground decal.
-    const groundAt=profile?.groundAt||thrownGround;
-    const groundY=profile?target.y-profile.centerHeight:groundAt(target.x,target.z);
-    const previewRadius=profile?window.HronalWitchBombs.BLAST_RADIUS:held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
+    const isFuseBomb=window.HronalWitchBombs?.isWitchBombKind?.(held?.kind)&&held?.fallGroundY;
+    const previewRadius=isFuseBomb?window.HronalWitchBombs.BLAST_RADIUS:held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
     if(throwRing.name==='throw_reticle_spherical_preview'){
       const factor=held?.kind==='shattercask'||held?.kind==='flameShattercask'?flaskmasterFactor('shatterRadius'):1;
       throwRing.position.set(target.x,target.y,target.z);throwRing.scale.setScalar(previewRadius*factor);throwRing.userData.radius=previewRadius*factor;throwRing.visible=true;return;
     }
+    const profile=throwSurfaceProfile(held,held?.group?.getWorldPosition?.(new THREE.Vector3())?.y); // Legacy isolated preview fallback only.
+    const groundAt=profile?.groundAt||thrownGround;
+    const groundY=profile?target.y-profile.centerHeight:groundAt(target.x,target.z);
     const changed=throwRing.userData.targetX!==target.x||throwRing.userData.targetZ!==target.z
       ||throwRing.userData.groundY!==groundY
       ||throwRing.userData.radius!==previewRadius; // Resample only when the target or its terrain height changes.
@@ -1744,8 +1745,10 @@
     const length=Math.hypot(vx,vz)||1;
     const x=p.x+vx/length*range,z=p.z+vz/length*range;
     aimingThrow.manualTarget={x,y:thrownGround(x,z),z}; // Store raw drag aim; cover can change before release.
-    aimingThrow.target=resolveShatterCover(aimingThrow.manualTarget);
-    showThrowRing(aimingThrow.target);
+    if (!aimingThrow.target?.surfaceHit) {
+      aimingThrow.target=resolveShatterCover(aimingThrow.manualTarget);
+      showThrowRing(aimingThrow.target);
+    } // Manual drag is only the no-surface fallback.
   }
   function startShatterAim(){
     if(!held||aimingThrow)return false;
@@ -1786,8 +1789,7 @@
     }
     const profile=throwSurfaceProfile(c,origin.y); // Freeze the story reference at release; live cover still follows the ballistic arc.
     const raw=target.surfaceHit?{...target.requested,surfaceHit:true}:target;
-    target=resolveShatterCover(raw,origin,profile);
-    if(raw.surfaceHit)target=target.requested; // Fly toward the selected point; the swept arc stops at real contact. // Live release socket and current cover own the final physical impact point.
+    target=raw.surfaceHit?raw:resolveShatterCover(raw,origin,profile); // Live sweep resolves exact surface contact; avoid duplicating the entire arc at launch.
     const active=records.get(c.mapId)?.scene||scene();
     if(!active)return false;
     if(c.kind==='shattercask'||c.kind==='flameShattercask') c._flaskmasterSource = {power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:c.id,origin:'player-throw',responsibleActor:deps()?.player}; // Capture launch-time bonus before the equipment can change in flight.
@@ -1854,7 +1856,7 @@
       // There is no heldHandTarget after launch: hands stay on the player.
       if(ratio>=1) {
         flight=null;
-        if(f.profile&&f.surfaceHit){
+        if(f.profile&&f.surfaceHit&&Math.abs(f.target.y-f.profile.landingAt(f.target.x,f.target.z))>.08){
           c.flying=false;
           if(!releaseBurdenDownward(c,'throw-surface'))resolveDownwardImpact(c,'throw-ground-impact',f.target.y);
         }else if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
@@ -2563,7 +2565,7 @@
       killCreditAttacker,responsibleActor,sourceId:cask.id,afflictionScale:flaskmasterPower,
       ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26*flaskmasterPower}:{})});
     if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y,
-      radius:2.3,seconds:12,spherical:true,source:'flameShattercask',killCreditAttacker});
+      radius:2.3,seconds:12,projectDown:true,source:'flameShattercask',killCreditAttacker});
     lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',actorId:responsibleActor?.id||null,power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
     const cleared=destroyTerrain(cask.mapId,rec,x,z,y); // The environmental terrain-clearing radius remains at its unmodified setting.
     triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker,y); // A marked-exploded root cannot recursively detonate twice.

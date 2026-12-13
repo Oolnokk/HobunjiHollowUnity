@@ -525,7 +525,7 @@ async function scenario(reloading=false,coop=false,mineGround=null) {
 }
 async function arenaScenario() {
   let currentArea='map_dev_arena',modelBuilds=0;
-  let groundProjectionBinds=0; // Counts raised-surface binding of the reusable throw preview.
+  let groundProjectionBinds=0; // Spherical previews must not bind terrain projection.
   const tiles=Array.from({length:9},()=>Array.from({length:9},()=>({type:'grass',water:0})));
   tiles[2][3]={type:'rock',rockKind:'diggableRockOre'};
   tiles[3][2]={type:'water',water:1};
@@ -548,6 +548,7 @@ async function arenaScenario() {
   game.window=game;
   vm.createContext(game);
   vm.runInContext(claimsCode,game,{filename:'world-action-input-claims.js'});
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
   vm.runInContext(code,game,{filename:'shattercasks.js'});
   for(let i=0;i<4;i++){
     const p=await game.Shattercasks.spawnRandomInDevArena();
@@ -774,7 +775,8 @@ async function arenaScenario() {
   game.RangedWeapons={triggerPlayerVisual(){},cancelPlayerHold(){cancelledThrows++;}};
   assert(game.Shattercasks.toolArchTap(),'dropped charge can be picked up again');
   assert(game.Shattercasks.startShatterAim(),'aim can restart with the same preview');
-  assert.equal(groundProjectionBinds,1,'repeated aiming reuses the same projected mesh');
+  assert.equal(groundProjectionBinds,0,'spherical preview never binds ground projection');
+  assert.equal(activeScene.children.find(node=>node.name==='throw_reticle_spherical_preview'),ring,'repeated aim reuses the same sphere');
   const carried=game.Shattercasks.activeBurdenRecords().find(vase=>vase.carried); // Actual physical burden; its original tile is not its position while held.
   const rayAt=(sx,sy,sz,ex,ey,ez)=>game.Shattercasks.projectileHit({x:sx,y:sy,z:sz},{x:ex,y:ey,z:ez},0,1,currentArea);
   const world=carried.group.getWorldPosition(new Vector3()); // Weapon/portrait transforms move the carried geometry in world space.

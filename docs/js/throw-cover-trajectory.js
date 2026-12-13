@@ -147,7 +147,7 @@
     const distance = Math.hypot(target.x - origin.x, target.z - origin.z);
     const sweepDistance = Math.hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z); // Vertical throws need the same collision sampling density.
     const flightPosition = opts.flightPosition || fallbackFlight;
-    const steps = Math.max(1, Math.ceil(sweepDistance * (end - start) / AIM_STEP_TILES));
+    const steps = Math.max(1, Math.ceil((sweepDistance + Math.min(1.65,.72+distance*.065)*2) * (end - start) / AIM_STEP_TILES)); // Include the vertical arc even for near-zero displacement.
     let previous = flightPosition(origin, target, start, distance);
     for (let i = 1; i <= steps; i++) {
       const a = start + (end - start) * (i - 1) / steps;
@@ -233,9 +233,10 @@
     const body = window.RangedWeapons?.actorHitbox?.(actor)?.center;
     const x = Number.isFinite(body?.x) ? body.x : Number(actor?.x)/tile;
     const z = Number.isFinite(body?.z) ? body.z : Number(actor?.y)/tile;
-    const base = deps?.getActorWorldY?.(actor);
+    const base = Number.isFinite(actor?.physicalFeetY) ? actor.physicalFeetY : deps?.getActorWorldY?.(actor);
+    const terrain = deps?.worldSurfaceY?.(actor?.x,actor?.y); // Fallback for offscreen/unrendered actors, not the blast's height.
     const y = Number.isFinite(body?.y) ? body.y : Number.isFinite(base) ? base + 0.45
-      : Number.isFinite(actor?.physicalFeetY) ? actor.physicalFeetY + 0.45 : center.y;
+      : Number.isFinite(terrain) ? terrain + 0.45 : 0.45;
     return Math.hypot(x-center.x,y-center.y,z-center.z);
   }
 
