@@ -406,6 +406,16 @@
           return withResolvedCharacterProfile(rig, () => original(...args));
         };
       }
+      // Read the same effective species/age/portrait-placement anchor without
+      // temporarily editing the global rig profile. Used only when binding a
+      // weapon's fixed shoulder source pixel, never for each live skin sample.
+      rig.resolvePortraitBoundShoulder = (side, out) => {
+        const profile=characterProfileForRig(rig);
+        const name=side==='left'?'leftHandShoulder':'rightHandShoulder';
+        if(!profile?.anchors?.[name])return null;
+        const p=resolveAnchor(profile,name,metricsForAvatarRoot(rig.avatarRoot,profile));
+        return out.set(p.x,p.y,p.z);
+      };
       const originalDebug = rig.getDebug?.bind(rig);
       rig.getDebug = function portraitBoundShoulderDebug() {
         return { ...(originalDebug?.() || {}), characterPortraitAnchorSpace: effectiveAnchorDebug(rig) };
