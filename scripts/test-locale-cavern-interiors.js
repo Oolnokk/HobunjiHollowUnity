@@ -128,6 +128,58 @@ assert.deepStrictEqual(carveCall.options.entrance, { col: 10, row: 18, side: 'so
 assert.strictEqual(carveCall.floor.length, basement.floor.length);
 assert(!basement.mesh, 'authored input must remain serializable and unmodified');
 assert.strictEqual(context.CavernGenerator.synthesizeBuildingCavernMapData(basementBuilt), basementBuilt, 'already-generated rooms do not carve twice');
+// The mine lobby uses the actual small SDF carve, not a mocked shell:
+// verify that its preserved travel and furniture coordinates survive the rock rim.
+{
+  const lobby = require('../docs/config/maps/map_i_town_mine_safe.json'); // The only authored layout source for the permanent mine hub.
+  const wilderness = read('docs/js/wilderness-map-generator.js'); // Match the canonical production seed sequence.
+  const rngStart = wilderness.indexOf('  function hashSeed(text)');
+  const rngEnd = wilderness.indexOf('  function randFloat(', rngStart);
+  assert(rngStart >= 0 && rngEnd > rngStart);
+  const makeRng = new Function(wilderness.slice(rngStart, rngEnd) + '\nreturn makeRng;')();
+  const realWindow = {}; // Isolated production sculptor without replacing the other tests' fixtures.
+  const realContext = vm.createContext({ window: realWindow, WildernessMapGenerator: { makeRng } });
+  vm.runInContext(read('docs/js/cavern-sculptor.js'), realContext);
+  vm.runInContext(read('docs/js/cavern-generator.js'), realContext);
+  const carved = realWindow.CavernGenerator.synthesizeBuildingCavernMapData(lobby);
+  assert.strictEqual(carved.id, 'map_i_town_mine_safe');
+  assert.strictEqual(carved.wallStyle, 'mine', 'retain the mine lighting and runtime classification');
+  assert.strictEqual(carved.mineSafeRoom, true);
+  assert.strictEqual(carved.floor, lobby.floor);
+  assert.strictEqual(carved.exits, lobby.exits);
+  assert.strictEqual(carved.furniture, lobby.furniture);
+  assert.strictEqual(carved.cavernSeed, lobby.authoredCavern.seed);
+  assert.strictEqual(carved.mesh.surfaceMaterial, banubu.cavern.surfaceMaterial);
+  assert.deepStrictEqual(lobby.authoredCavern.generation, banubu.cavern.generation);
+  assert(carved.mesh.positions.length && carved.mesh.indices.length, 'real carved rock geometry must exist');
+  assert.strictEqual(carved.mesh.exteriorMouth.side, 'south');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(carved.mesh.exteriorMouth.tiles)), [[4, 6]]);
+  assert.strictEqual(Object.keys(carved.floorSurfaceByTile).length, lobby.floor.length);
+  assert(Object.values(carved.floorSurfaceByTile).every(Number.isFinite), 'all furniture and character grounding samples must be finite');
+  assert.strictEqual(lobby.exits.find(e => e.id === 'mine_ladder_floor_1').targetMap, 'map_i_town_mine_f_001');
+  assert(!carved.denMotherKind && !carved.creatureSpawns?.length && !carved.oreRocks?.length, 'safe room must not acquire generated encounters or ore');
+
+  const blocked = new Set(carved.colliders.map(tile => tile.join(','))); // Real SDF boundary obstructions.
+  const walkable = new Set(carved.floor.map(tile => tile.join(',')).filter(key => !blocked.has(key)));
+  const reached = new Set(['4,6']); // Existing town entrance, also the primary cavern opening.
+  assert(walkable.has('4,6'));
+  const queue = [[4,6]]; // Cardinal flood fill of the usable lobby.
+  for (let i = 0; i < queue.length; i++) {
+    const [c,r] = queue[i];
+    for (const [dc,dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const next = [c+dc,r+dr], key = next.join(',');
+      if (!walkable.has(key) || reached.has(key)) continue;
+      reached.add(key);
+      queue.push(next);
+    }
+  }
+  assert.strictEqual(reached.size, walkable.size, 'no walkable island may be isolated behind the carved rim');
+  assert(reached.has('4,3'), 'mine floors return to the existing safe-room arrival tile');
+  for (const exit of lobby.exits) for (const tile of exit.tiles) assert(reached.has(tile.join(',')), exit.id + ' must stay reachable');
+  for (const fixture of lobby.furniture) assert(reached.has([fixture.col, fixture.row].join(',')), fixture.id + ' must stay clear of carved rock');
+  assert.strictEqual(realWindow.CavernGenerator.synthesizeBuildingCavernMapData(carved), carved, 'already-carved rooms are not regenerated');
+  assert(!lobby.mesh, 'the authored map stays serializable');
+}
 const normalFootprintCarver = context.CavernSculptor.carveFootprintCavern; // Restore the fixture before testing Color Pools.
 context.CavernSculptor.carveFootprintCavern = () => ({
   // A single upward-facing rock slab covering a boundary tile, not the rest of the room.

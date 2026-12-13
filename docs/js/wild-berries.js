@@ -152,6 +152,7 @@
         if (berriesHeld >= stackMax) return { ok: false, message: 'Cannot carry more ' + (fruitDef?.label || berryKey) + '.' };
         deps.inventory[berryKey] = berriesHeld + 1;
         persisted.placements = persisted.placements.filter(p => !(p.col === col && p.row === row)); // Consume once, before optional seed rolls or events.
+        window.HobunjiActivityEvents?.emit('wild_plant_picked', { source: 'berries' });
         let seedMsg = '';
         if (Math.random() < WILD_BERRY_SEED_CHANCE) {
           const seedsHeld = Math.max(0, Number(deps.inventory[data.seedKey]) || 0); // Optional seed may be capped without blocking the fruit.

@@ -238,7 +238,7 @@
   <script src="js/world-action-input-claims.js?v=20261210hf3805f5"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
   <script src="js/interaction-targeting.js?v=20261204worldInputAudit1"></script>
-  <script src="js/activity-events.js?v=20261129captainHideouts1"></script>
+  <script src="js/activity-events.js?v=20261213materialAudit5"></script>
   <!-- Shared contextual prompt, controller binding hints, and physical action-arch layout extracted out of game.js;
        uses window.InputBindings.buttonLabel, so must load after it and
        before game.js, which calls window.ActionPromptUI.init(...). -->
@@ -333,12 +333,12 @@
   <script src="debug.js?v=20261212merge2693v1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
-  <script src="config/scratchbones-config.js?v=20261211tothalCadence2"></script>
+  <script src="config/scratchbones-config.js?v=20261213materialAudit4"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261211hd4123d6"></script>
   <script src="js/gpu-color-fill.js?v=20261211gpu1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261211h1e0824b"></script>
+  <script src="js/pixel-work-yield.js?v=20261213materialAudit3"></script>
   <script src="js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
@@ -359,7 +359,7 @@
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
   <script src="js/portrait-utils.js?v=20261212overwearBlink3"></script>
   <script src="js/portrait-breathing.js?v=20260831syllable4"></script>
-  <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
+  <script src="js/npc-avatar-preview-utils.js?v=20261213materialAudit4"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
   <script src="js/png-plane-avatar.js?v=20261212overwearHand1"></script>
@@ -373,7 +373,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261213ha934870"></script>
+  <script src="js/held-action-animations.js?v=20261213materialAudit4"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -461,7 +461,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261206h002a15d"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261213materialAudit3"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261128kanthicRopeAudit2"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -512,7 +512,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261212combinedRegression4"></script>
+  <script src="onboarding.js?v=20261213materialAudit3"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -564,7 +564,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261212campReserveAudit3"></script>
+  <script src="js/bandit-camps.js?v=20261213materialAudit3"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -611,7 +611,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls window.DyeSystem.init(...) during
        its own setup. -->
-  <script src="js/dye-system.js?v=20260807a"></script>
+  <script src="js/dye-system.js?v=20261213materialAudit4"></script>
   <!-- Uumkao'ii dew piles + livestock-to-vat assignment (window.DewVats) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -622,7 +622,7 @@
        deps injected via init(), so load order relative to the other
        systems above doesn't matter; must load before game.js, which
        calls window.WildBerries.init(...) during its own setup. -->
-  <script src="js/wild-berries.js?v=20261122forageGuards1"></script>
+  <script src="js/wild-berries.js?v=20261213materialAudit3"></script>
   <!-- Buried wilderness treasure (window.WildTreasure) — self-contained
        aside from deps injected via init(), and reads window.AlchemySystem/
        window.DyeSystem at roll time (both already global by then), so
@@ -677,7 +677,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.ReagentPlants.init(...) during
        its own setup. -->
-  <script src="js/reagent-plants.js?v=20261122mushroomAudit2"></script>
+  <script src="js/reagent-plants.js?v=20261213materialAudit3"></script>
   <!-- Jubmir the traveling trader: daily eggs + combat-manual stock (window.JubmirShop)
        — self-contained aside from deps injected via init(), and reads
        window.CreatureGenetics/window.FarmAnimals/window.ConditionRegistry at
@@ -703,7 +703,7 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261210trinketPackAudit3"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261204marchShelter1"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261213houndEggs3"></script>
+  <script src="js/slagothim-traders.js?v=20261213materialAudit3"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
@@ -815,7 +815,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls window.GeneralStore.init(...)
        during its own setup. -->
-  <script src="js/general-store.js?v=20261210trinketPackAudit3"></script>
+  <script src="js/general-store.js?v=20261213materialAudit3"></script>
   <!-- Carpenter's shop: barn plans + furniture blueprints
        (window.CarpenterShop) — self-contained aside from deps injected via
        init(), and reads window.ConditionRegistry at render time (already
@@ -852,7 +852,7 @@
   <!-- Banubu Color Pools: max-level Stable animal paint UI + cave pool visuals.
        Uses PatternAuthoring/PatternLibrary now; the shared weaving compositor
        is resolved at interaction/render time after combat-config-loader loads it. -->
-  <script src="js/color-pools-system.js?v=20261210exitLocale1"></script>
+  <script src="js/color-pools-system.js?v=20261213materialAudit3"></script>
   <!-- Sloomi/Kzubug's smithing counter (window.MetalCraftShop) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -996,7 +996,7 @@
   <!-- Crafting tab (Inventory panel's Crafting sub-tab, window.CraftingPanel)
        — furniture blueprints plus discovered ore-to-bar recipes; pure DOM/state,
        must load before game.js, which injects inventory and metallurgy data. -->
-  <script src="js/crafting-panel.js?v=20261202h292921e"></script>
+  <script src="js/crafting-panel.js?v=20261213materialAudit5"></script>
   <!-- Tool/weapon equipment-slot assignment and gear clothing (collection,
        equip/de-equip, redye panel — window.EquipmentPanel) — its
        buildEquipmentSlots() calls window.WhistleEquip.build() at render
@@ -1005,7 +1005,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261213hf602051"></script>
+  <script src="js/equipment-panel.js?v=20261213materialAudit4"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -3293,7 +3293,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261213rangedFrictionAudit1"></script>
+  <script src="game.js?v=20261213rangedFrictionMerge2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

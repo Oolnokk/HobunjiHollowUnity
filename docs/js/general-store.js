@@ -342,8 +342,11 @@
     const slots = deps.getGeneralStoreClothingSlots();
     for (let i = 0; i < slots; i++) {
       const piece   = pieces[Math.floor(deps.seededRandom(day * 97 + i * 31) * pieces.length)];
-      const dyeA    = catalog[Math.floor(deps.seededRandom(day * 53 + i * 71 + 13) * catalog.length)];
-      const dyeB    = piece.usesB ? catalog[Math.floor(deps.seededRandom(day * 113 + i * 43 + 7) * catalog.length)] : null;
+      const paletteA = window.ClothingDyeGroups?.palette(window.ClothingDyeGroups.groupFor(piece, 'A'), catalog) || catalog; // Primary material is selected by the article, not the shop.
+      const paletteB = window.ClothingDyeGroups?.palette('cloth', catalog) || catalog;
+      if (!paletteA.length || (piece.usesB && !paletteB.length)) continue;
+      const dyeA = paletteA[Math.floor(deps.seededRandom(day * 53 + i * 71 + 13) * paletteA.length)];
+      const dyeB = piece.usesB ? paletteB[Math.floor(deps.seededRandom(day * 113 + i * 43 + 7) * paletteB.length)] : null;
       const dyeLbl  = piece.usesB && dyeB ? (dyeA.label + ' & ' + dyeB.label) : dyeA.label;
       stock.push({
         uid: 'citem_gs_' + day + '_' + i,

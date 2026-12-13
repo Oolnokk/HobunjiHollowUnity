@@ -365,7 +365,7 @@
     const kindSelect = overlay.querySelector('[data-field="hood-kind"]'); // Selects the new color-only trim recipe versus the original species-art trophy hood.
     const dyeSelect = overlay.querySelector('[data-field="dye"]'); // Ordinary owned fabric dye colors only the simplehood sprite, never its fur trim.
     window.DyeSystem?.ensureCollection?.();
-    const dyes = (window.DyeSystem?.getCatalog?.() || []).filter(dye => window.DyeSystem?.owns?.(dye.id) && colorHex(dye.hex)); // No new dye unlock or special recipe is introduced.
+    const dyes = (window.DyeSystem?.getCatalog?.() || []).filter(dye => (dye.group || 'cloth') === 'cloth' && window.DyeSystem?.owns?.(dye.id) && colorHex(dye.hex)); // No new dye unlock or special recipe is introduced.
     for (const dye of dyes) {
       const option = document.createElement('option');
       option.value = dye.id;

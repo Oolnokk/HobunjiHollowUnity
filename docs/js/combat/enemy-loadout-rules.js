@@ -364,7 +364,7 @@
   }
   function applyRoster(kind, source, random, config = {}) {
     const rule = ruleFor(kind);
-    if (!Object.keys(rule).length) return source;
+    if (!Object.keys(rule).length) return window.ClothingDyeGroups?.normalizeRoster?.(source) || source;
     const roster = clone(source);
     roster.appearance ||= {};
     roster.appearance.cosmetics ||= {};
@@ -456,7 +456,7 @@
       } else if (id) roster.appliedDyes[slot] = id;
     }
     roster.enemyLoadoutKind = kind;
-    return roster;
+    return window.ClothingDyeGroups?.normalizeRoster?.(roster) || roster;
   }
   function applyDefinition(kind, source, random) {
     const attacks = ruleFor(kind).attacks;
