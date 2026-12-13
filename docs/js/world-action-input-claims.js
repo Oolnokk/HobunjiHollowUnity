@@ -80,18 +80,21 @@
     const id = typeof button === 'string' ? button : String(button?.action || '');
     return CHEST_ACTION_IDS.has(id) || button?.chestInteraction === true || (id.startsWith('dev_ruin_world_') && window.DevRandomRuinInteractions?.isChestAction?.(id) === true);
   }
+  function isCompanionReviveTarget(id) {
+    return typeof id === 'string' && id.startsWith('companion-revive:') && id.length > 'companion-revive:'.length;
+  }
   function canOfferWorldAction(button) {
     const actionId = typeof button === 'string' ? button : String(button?.action || '');
     const hold = WORLD_HOLD_ACTION_IDS.has(actionId) || (button && typeof button === 'object'
       && button.worldInteraction === true && (button.holdToCommit === true || button.requiresHold === true || Number(button.holdSeconds) > 0));
-    return isChestAction(button) || !hold || !isInCombat(); // Remove a combat-ineligible hold from Action 1/2, restoring normal attacks instead of trapping the player.
+    return isChestAction(button) || (actionId === 'corpse_hold_loot' && isCompanionReviveTarget(button?.holdTargetId)) || !hold || !isInCombat(); // Remove a combat-ineligible hold from Action 1/2, restoring normal attacks instead of trapping the player.
   }
 
   function canContinueHold(kind, held) {
     kind = String(kind || '').trim();
     if (!kind) return false;
     if (!held) { interruptedHolds.delete(kind); return false; }
-    if (isInCombat()) interruptedHolds.add(kind);
+    if (kind !== 'companion_revive' && isInCombat()) interruptedHolds.add(kind); // Rescue is legal in combat; looting and totem recall remain restricted.
     return !interruptedHolds.has(kind); // Combat ending mid-press must not let a previously interrupted loot hold resume.
   }
 
