@@ -424,7 +424,7 @@ console.log('desktop lock-on checks passed');
  // Execute the actual manual ranged friction owner; the fake camera-local transform is identity.
  {
    const c = { now: 0, paused: false, heldMode:'tool', activeTool:'ranged', equipmentSlots:{ranged:'bow'},
-     dialogueOpen:false, sitInteraction:null, farmEditMode:false, characterViewMode:{enabled:false},
+     menuOpen:false, dialogueOpen:false, sitInteraction:null, farmEditMode:false, characterViewMode:{enabled:false},
      window:{}, currentArea:'farm', hostileObjects:[], autoTargetRange:()=>100,
      mobileAutoTargetEnabled:()=>c.locked === true, performance:{now:()=>c.now},
      camera:{matrixWorldInverse:{},updateMatrixWorld(){}},
@@ -443,6 +443,9 @@ console.log('desktop lock-on checks passed');
    c.hostileObjects=[enemy]; c.now=66;
    assert.equal(sample(),0.5,'centered enemy halves manual camera speed');
    assert.equal(c.rangedFrictionSnapshot().target,'enemy');
+   const scanned = c.rangedFrictionSnapshot().scans;
+   for(let n=0;n<30;n++) assert.equal(sample(),0.5);
+   assert.equal(c.rangedFrictionSnapshot().scans,scanned,'high-rate mouse input never rescans within 65ms');
    enemy.point.x=1; // About 5.7 degrees from center.
    assert(sample()>0.5 && sample()<1,'outer assist feathers smoothly');
    enemy.point.x=2;
@@ -468,6 +471,16 @@ console.log('desktop lock-on checks passed');
    c.paused=false; c.currentArea='cave';
    assert.equal(sample(),1,'area change invalidates cached target');
    assert.equal(c.rangedFrictionSnapshot().target,null);
+   c.currentArea='farm'; c.menuOpen=true;
+   assert.equal(sample(),1,'menu ownership bypasses assist');
+   c.menuOpen=false; c.now+=200;
+   assert.equal(sample(),0.5,'first look after idle reacquires');
+   c.equipmentSlots.ranged='sling'; enemy.distance=110;
+   assert.equal(sample(),1,'weapon switch revalidates range immediately');
+   c.equipmentSlots.ranged='bow'; enemy.distance=30;
+   assert.equal(sample(),0.5);
+   c.activeTool='weapon';
+   assert.equal(c.rangedFrictionSnapshot().scale,1,'diagnostics do not report stale friction after switching tools');
    assert.match(game,/CAMERA_JOYSTICK_DEG_PER_SEC \* turnMultiplier \* rangedLookFriction\(\)/);
    assert.match(game,/CONTROLLER_LOOK_DEG_PER_SEC \* s_controllerLookSensitivity \* turnMultiplier \* rangedLookFriction\(\)/);
    assert.match(game,/cameraTrackingSpeed = 1\.75/);

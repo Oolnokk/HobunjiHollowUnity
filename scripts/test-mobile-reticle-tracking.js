@@ -44,7 +44,12 @@ sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetD
 sixty.window.__mapEditorOrbitActive=false;sixty.target=null;
 sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetDeg,blocked,'no target leaves the camera unchanged');
 const behind=tracker();behind.desiredYaw=2.5;behind.updateMobileAutoTargetCamera(1/60);
-assert(behind.cameraAzimuthOffsetDeg<0&&Math.abs(behind.cameraAzimuthOffsetDeg)<=20.000001,'behind-camera lock turns gradually without flipping');
+assert(behind.cameraAzimuthOffsetDeg<0&&Math.abs(behind.cameraAzimuthOffsetDeg)<=35.000001,'1.75x camera-only peak still bounds a behind-camera turn');
+const beforeFast = tracker(8); // Compare the camera turn with the unscaled production integrator.
+const rawStep = beforeFast.window.Combat.alignmentTurnStep;
+beforeFast.window.Combat.alignmentTurnStep = (error,dt,dist,multiplier) => rawStep(error,dt,dist,multiplier/(1.75-0.25/(1+dist)));
+beforeFast.updateMobileAutoTargetCamera(1/60);
+assert(Math.abs(far.cameraAzimuthOffsetDeg)>Math.abs(beforeFast.cameraAzimuthOffsetDeg),'camera tracking actually accelerates');
 
 const orbit=tracker(5); // Model the existing player-centered camera boom rather than an in-place camera rotation.
 orbit.camera.matrixWorldInverse.localTarget=(point)=>{

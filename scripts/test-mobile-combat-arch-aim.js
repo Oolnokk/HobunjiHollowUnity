@@ -18,6 +18,7 @@ function cameraContext(invert = false, free = true) {
     s_controllerLookSensitivity: 1.3, s_controllerInvertY: invert,
     lastMobileArchCombatAimEvent: null, invalidateMobileArchAimPerspectiveCache() {},
     cameraDragAllowed: () => true, desktopControlsConfig: () => ({ cameraRotateClampDeg: 45 }),
+    rangedLookFriction: () => ctx.friction ?? 1, // Manual camera applies the ranged-assist seam to both input devices.
     freeRotateCameraActive: () => free, wrapAzimuthDeg: v => ((v + 180) % 360 + 360) % 360 - 180,
     clampCameraPitchOffsetDeg: v => Math.max(-99, Math.min(81, v)),
     window: { FormatUtils: { clamp: (v, a, b) => Math.max(a, Math.min(b, v)) }, Combat: { postAttackTurnMultiplier: () => 0.6 } },
@@ -54,6 +55,16 @@ for (const invert of [false, true]) for (const free of [false, true]) for (const
   touch.applyControllerCameraLook(0.5);
   assert.equal(touch.cameraAzimuthOffsetDeg, azimuth, 'released arch no longer turns camera');
 }
+const assisted = cameraContext(), unassisted = cameraContext();
+assisted.friction = 0.5;
+for (const ctx of [assisted, unassisted]) { ctx.controllerCameraX = 0.6; ctx.controllerCameraY = -0.4; ctx.applyControllerCameraLook(1/60); }
+assert(Math.abs(assisted.cameraAzimuthOffsetDeg - unassisted.cameraAzimuthOffsetDeg * 0.5) < 1e-9, 'friction scales actual yaw input');
+assert(Math.abs(assisted.cameraAngleOffsetDeg - unassisted.cameraAngleOffsetDeg * 0.5) < 1e-9, 'friction scales actual pitch input');
+assisted.controllerCameraX = assisted.controllerCameraY = 0;
+const heldYaw = assisted.cameraAzimuthOffsetDeg, heldPitch = assisted.cameraAngleOffsetDeg;
+assisted.applyControllerCameraLook(1);
+assert.equal(assisted.cameraAzimuthOffsetDeg, heldYaw, 'no autonomous yaw');
+assert.equal(assisted.cameraAngleOffsetDeg, heldPitch, 'no autonomous pitch');
 const curve = cameraContext(); // Mid-throw remains precise while the outer rim still permits fast turning.
 const turnAt = throwFraction => {
   curve.setMobileArchCombatAim(7, throwFraction * 42, 0, 42, 'shoot');
