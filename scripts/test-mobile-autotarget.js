@@ -419,3 +419,56 @@ console.log('cave resident auto-target acquisition checks passed');
   assert.equal(targetContext.toggleLockOn(), false, 'nothing in front: no lock');
 }
 console.log('desktop lock-on checks passed');
+
+
+ // Execute the actual manual ranged friction owner; the fake camera-local transform is identity.
+ {
+   const c = { now: 0, paused: false, heldMode:'tool', activeTool:'ranged', equipmentSlots:{ranged:'bow'},
+     dialogueOpen:false, sitInteraction:null, farmEditMode:false, characterViewMode:{enabled:false},
+     window:{}, currentArea:'farm', hostileObjects:[], autoTargetRange:()=>100,
+     mobileAutoTargetEnabled:()=>c.locked === true, performance:{now:()=>c.now},
+     camera:{matrixWorldInverse:{},updateMatrixWorld(){}},
+     THREE:{Vector3:class { applyMatrix4(){return this;} }},
+     autoTargetCandidateValid:(a,range)=>!!a && a.health>0 && a.areaId===c.currentArea && a.distance<=range && !a.hidden && !a.companion,
+     autoTargetVisible:a=>!a.blocked,
+     resolveAutoTargetAimPoint:(a,out)=>Object.assign(out,a.point) };
+   const start=game.indexOf('      const rangedFrictionView =');
+   const end=game.indexOf('      function meleeWeaponOut()',start);
+   assert(start>=0 && end>start,'ranged assist production owner exists');
+   vm.createContext(c);
+   vm.runInContext(game.slice(start,end),c);
+   const enemy={id:'enemy',health:10,areaId:'farm',distance:30,point:{x:0,y:0,z:-10}};
+   const sample=()=>c.rangedLookFriction();
+   assert.equal(sample(),1,'no target means no friction');
+   c.hostileObjects=[enemy]; c.now=66;
+   assert.equal(sample(),0.5,'centered enemy halves manual camera speed');
+   assert.equal(c.rangedFrictionSnapshot().target,'enemy');
+   enemy.point.x=1; // About 5.7 degrees from center.
+   assert(sample()>0.5 && sample()<1,'outer assist feathers smoothly');
+   enemy.point.x=2;
+   assert.equal(sample(),1,'looking away restores speed before next scan');
+   enemy.point.x=0; enemy.blocked=true;
+   assert.equal(sample(),1,'obstruction releases friction');
+   enemy.blocked=false; enemy.health=0;
+   assert.equal(sample(),1,'dead cached target is never assisted');
+   enemy.health=10; enemy.point.z=10; c.now+=66;
+   assert.equal(sample(),1,'behind-camera target is excluded');
+   enemy.point.z=-10; enemy.distance=110; c.now+=66;
+   assert.equal(sample(),1,'outside weapon range is excluded');
+   enemy.distance=30; c.now+=66;
+   assert.equal(sample(),0.5);
+   c.locked=true;
+   assert.equal(sample(),1,'mounted lock-on does not stack friction');
+   c.locked=false;
+   assert.equal(sample(),0.5);
+   c.activeTool='weapon';
+   assert.equal(sample(),1,'melee remains unchanged');
+   c.activeTool='ranged'; c.paused=true;
+   assert.equal(sample(),1,'pause releases assist');
+   c.paused=false; c.currentArea='cave';
+   assert.equal(sample(),1,'area change invalidates cached target');
+   assert.equal(c.rangedFrictionSnapshot().target,null);
+   assert.match(game,/CAMERA_JOYSTICK_DEG_PER_SEC \* turnMultiplier \* rangedLookFriction\(\)/);
+   assert.match(game,/CONTROLLER_LOOK_DEG_PER_SEC \* s_controllerLookSensitivity \* turnMultiplier \* rangedLookFriction\(\)/);
+   assert.match(game,/cameraTrackingSpeed = 1\.75/);
+ }
