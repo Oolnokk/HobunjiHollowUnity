@@ -1285,6 +1285,7 @@
       knockbackMul: Number(ammoPayload?.knockbackMul) || 1,
       footingDamageMultiplier: Number(ammoPayload?.footingDamageMultiplier) || 0,
       damageScale: Number.isFinite(Number(shotOptions?.damageScale)) ? Math.max(0, Math.min(1, Number(shotOptions.damageScale))) : 1,
+      forceHeadshot: team==='player' && shotOptions?.forceHeadshot===true, // Quick-throw classifies only a physically accepted projectile impact as a headshot.
       stagedTarget: shotOptions?.stagedTarget || null, // NPC-vs-NPC staged duel: only this actor (and the player) can be struck.
       trailPoints: [{ x: spawnX / deps.TILE, y: worldY, z: spawnY / deps.TILE }],
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
@@ -1604,6 +1605,53 @@
   // of the portrait. Classify the incoming ray across that actor volume,
   // rather than demanding a tiny frame's sweep already reached the skull.
   // This never selects a different actor or advances the real projectile.
+  // Quick-throw is a single native projectile, not a direct hit or a ranged-slot swap.
+  function launchQuickThrow(itemKey, offhand, preferredTarget=null) {
+    const def=defFor(itemKey), owner=deps?.player;
+    if(!owner||owner.health<=0||def?.rangedType!=='thrown'||!offhand||playerAction)return false;
+    const origin=offhand.getWorldPosition(new THREE.Vector3());
+    if(![origin.x,origin.y,origin.z].every(Number.isFinite))return false;
+    const range=def.rangeTiles, area=deps.getCurrentArea();
+    const aim=deps.getPlayerAimAngle();
+    if(!Number.isFinite(range)||range<=0||!Number.isFinite(aim))return false;
+    const pointFor=target=>{
+      if(!target||target.health<=0||target.areaId!==area||target._denHidden||target._downed||target.isCompanion||target.banditCompanion)return null;
+      const point=headshotZone(target)?.center||actorHitbox(target)?.center;
+      if(!point||point.distanceTo(origin)>range||point.distanceToSquared(origin)<AIM_EPSILON)return null;
+      return point;
+    };
+    let target=preferredTarget,point=pointFor(target);
+    if(!point||!hasLineOfSight(owner,target,true)){
+      target=null;point=null;
+      let best=Infinity;
+      for(const candidate of deps.hostileObjects){
+        const at=pointFor(candidate);
+        if(!at)continue;
+        const dx=at.x-origin.x,dz=at.z-origin.z;
+        const error=Math.abs(Math.atan2(Math.sin(Math.atan2(dz,dx)-aim),Math.cos(Math.atan2(dz,dx)-aim)));
+        if(error>Math.PI/2)continue;
+        const score=error+at.distanceTo(origin)/range*.25; // Prefer the aimed-at actor, with distance as a bounded tie-breaker.
+        if(score>=best||!hasLineOfSight(owner,candidate,true))continue;
+        best=score;target=candidate;point=at;
+      }
+    }
+    if(!target||!point)return false;
+    const direction=point.clone().sub(origin).normalize();
+    const geometry=offhand.geometry?.parameters||{};
+    const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height};
+    const payload=playerAmmoPayload(itemKey);
+    const volley=spawnVolley(itemKey,owner.x,owner.y,Math.atan2(direction.z,direction.x),'player',owner,payload,Math.asin(THREE.MathUtils.clamp(direction.y,-1,1)),{
+      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,
+    });
+    if(!volley.some(Boolean))return false;
+    consumeSpecialAmmo(payload);
+    playRangedActionSfx(itemKey,'fire');
+    const enchantment=volley.find(p=>p?.rangedEnchantment)?.rangedEnchantment;
+    if(enchantment)window.EnchantmentSystem?.finishLivingGustImpact?.(enchantment);
+    lastEvent='player:'+itemKey+':quick-throw';
+    return true;
+  }
+
   function headshotForImpact(actor, start, end, radius) {
     const zone = headshotZone(actor);
     const body = zone && actorHitbox(actor);
@@ -1633,7 +1681,7 @@
   }
 
   function impactPower(p, actor, start, end, radius) {
-    const headshot = p.itemKey !== 'torch' && headshotForImpact(actor, start, end, radius);
+    const headshot = p.itemKey !== 'torch' && (p.forceHeadshot===true || headshotForImpact(actor, start, end, radius));
     const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
     lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius };
     return { headshot, multiplier, afflictionBonuses: headshot || (p.rangedEnchantment?.modifiers?.affliction ?? 1) !== 1
@@ -2809,7 +2857,7 @@
 
   window.RangedWeapons = {
     actorDebuffEntries,
-    init, applyConfig, traceLiquidSegment, throwAdventuringTorch, startPlayerAction, cancelPlayerAction, playerActionLabel,
+    init, applyConfig, traceLiquidSegment, throwAdventuringTorch, launchQuickThrow, startPlayerAction, cancelPlayerAction, playerActionLabel,
     triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold, playerAttackSpeed,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.

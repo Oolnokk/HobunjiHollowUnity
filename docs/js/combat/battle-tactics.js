@@ -5,11 +5,13 @@
     vault: Object.freeze({label:'Vault',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',description:'Immobilize a grounded enemy and turn prevented knockback into bladed collision damage.',implemented:true}),
     hook: Object.freeze({label:'Hook',description:'Hooked weapon head · lunge and capture a weaker enemy. Tap again to release.',implemented:true}),
-    quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · throw the offhand weapon.',implemented:false}),
+    quickThrow: Object.freeze({label:'Quick-throw',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const POLE = new Set(['bshuakauitl','fishingspear','spear','hachututorchstaff']); // Shaft donors determine pole eligibility.
   const HOOKED = new Set(['hatchet','grappleflail']); // Only a hooked head confers this trait on a modular weapon.
   const TRAP = Object.freeze({radiusTiles:0.48,armedS:20,heldS:5}); // Provisional bounded trap tuning; no additional global frame loop.
+  const QUICK_THROW_RECOVERY_S = 10; // Simulation-time replacement delay; independent of loadout and area transitions.
+  let quickThrow = null; // One local offhand replacement session, never a per-enemy timer.
   let deps = null, vault = null, trap = null, hook = null, lastEvent = null; // Hook owns at most one transient live actor.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
   function init(injected) { deps = injected; }
@@ -31,6 +33,34 @@
     if(!TACTICS[id]||!key)return false;
     const t=traits(key,deps?.getWeaponDefinition?.(key));
     return id==='vault'?t.pole:id==='hook'?t.hooked:id==='quickThrow'?t.throwable:true;
+  }
+  function quickThrowOffhandMissing(key=deps?.currentWeaponKey?.()) {
+    return !!quickThrow && quickThrow.actor===deps?.getPlayer?.() && quickThrow.key===key;
+  }
+  function meleeDamageMultiplier(actor) {
+    return quickThrow?.actor===actor && actor ? .5 : 1;
+  }
+  function startQuickThrow(actor) {
+    if(quickThrow)return false;
+    const key=deps.currentWeaponKey();
+    if(deps.launchQuickThrow?.(key)!==true)return false;
+    quickThrow={actor,key,remaining:QUICK_THROW_RECOVERY_S};
+    lastEvent={kind:'quick-throw',key};
+    deps.refreshQuickThrowVisual?.();
+    return true;
+  }
+  function tickQuickThrow(dt) {
+    if(!quickThrow)return;
+    if(quickThrow.actor!==deps.getPlayer()||quickThrow.actor.health<=0||quickThrow.actor._downed){
+      quickThrow=null;deps.refreshQuickThrowVisual?.();return;
+    }
+    if(!Number.isFinite(dt)||dt<=0)return;
+    quickThrow.remaining-=dt;
+    if(quickThrow.remaining>1e-6)return;
+    const key=quickThrow.key;
+    quickThrow=null;
+    lastEvent={kind:'quick-throw-retrieved',key};
+    deps.refreshQuickThrowVisual?.();
   }
   function selected() { const id=deps?.getGearInventory?.()?.battleTactic; return TACTICS[id]?id:null; }
   function assign(id) {
@@ -260,6 +290,7 @@
     lastEvent={kind:'trap-deployed',x,y};return true;
   }
   function tick(dt,area) {
+    tickQuickThrow(dt);
     tickHook(dt,area);
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
@@ -293,10 +324,10 @@
   function activateSelected(){
     const id=selected(),actor=deps?.getPlayer?.();
     if(!actor||!TACTICS[id]?.implemented||!eligibility(id)||deps.canActivate?.()!==true){deps?.showToast?.('Battle tactic unavailable');return false;}
-    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):false;
+    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):false;
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
   window.BattleTactics={init,TACTICS,traits,eligibility,selected,assign,renderControls,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
-    hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    quickThrowOffhandMissing,meleeDamageMultiplier,hookOwnsMovement,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>!!trap,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:.5}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.action?.id||null,objectHit:hook.objectHit}:null,trap:trap?{area:trap.area,remaining:trap.remaining,target:trap.target?.id||null}:null,vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

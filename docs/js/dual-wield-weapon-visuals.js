@@ -604,7 +604,8 @@
     else restoreOriginalMaterial(current);
     syncAssemblyLayers(current, active); // Includes newly loaded sprite overlays in both visible copies.
     current.mainRoot.visible = active;
-    current.offRoot.visible = active || invisible;
+    const thrownOffhand=key===PLAYER_KEY&&!inAttackEditor()&&global.BattleTactics?.quickThrowOffhandMissing?.()===true; // Keep hand sockets alive while the local offhand weapon is away.
+    current.offRoot.visible = (active || invisible) && !thrownOffhand;
     if (current.offMesh) {
       current.offMesh.visible = !invisible; // The offhand tool exists for hand placement only; nothing is drawn.
       current.offMesh.position.z = invisible ? 0 : HALF_Z_SEPARATION; // No bread-slice separation for a tool that is never seen.
@@ -854,6 +855,7 @@
       // A real dual weapon can become visible again; never allow that case.
       return child.visible===false||child.children.every(node=>node.visible===false);
     },
+    runtimeOffhandCopy: () => { const state=syncNow(); return !inAttackEditor()&&state?.offRoot?.visible&&!state.invisible&&state.influence>ACTIVE_EPSILON?state.offMesh:null; }, // Sample the live offhand at the one-shot release, not every projectile frame.
     editorMainCopy: () => { const state = states.get(PLAYER_KEY); return state && state.influence > ACTIVE_EPSILON ? state.mainMesh : null; }, // The visible main-hand weapon when Dual Wield is showing both copies.
     editorOffhandCopy: () => { const state = states.get(PLAYER_KEY); return state && editorOffhandAuthoring && state.influence > ACTIVE_EPSILON ? state.offMesh : null; }, // The visible offhand weapon the Attack Editor gizmo should pivot on.
     debugSnapshot,

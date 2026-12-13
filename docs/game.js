@@ -6068,7 +6068,8 @@
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(actorAttacker, amount, dmgOpts); // Shared NPC perk owner also covers ranged and special direct attacks.
           if (enemyPerkHit) { amount = enemyPerkHit.amount; dmgOpts = enemyPerkHit.options; }
           const damageSource = dmgOpts?.attacker || (sourceNearPlayer ? player : null); // Explicit NPC attacker wins; ordinary player melee/ranged still resolves from its existing source position.
-          amount *= window.ResourceSystem?.timedDebuffModifier?.(damageSource, 'outgoingDamage') ?? 1; // Enfeebled reduces the attacker's direct damage without altering target affliction buildup rules.
+          amount *= window.ResourceSystem?.timedDebuffModifier?.(damageSource, 'outgoingDamage') ?? 1;
+          if(damageSource===player&&!dmgOpts?.ranged&&activeMeleeStrike&&heldMode==='tool')amount*=window.BattleTactics?.meleeDamageMultiplier?.(player)??1; // Quick-throw affects direct melee damage, never projectile or environmental damage. // Enfeebled reduces the attacker's direct damage without altering target affliction buildup rules.
           if (c.isCompanion) amount *= window.CompanionResilience?.damageTakenMultiplier?.(c) ?? 1; // Thick Hide / Guardian Fury companion training (js/stable-companion-resilience.js).
           if (!actorAttacker) { // The player's skill, potion and perk multipliers only scale the player's own hits.
             amount *= window.SkillSystem?.attackMultiplier?.() || 1;
@@ -33949,6 +33950,8 @@
         showToast:message=>showToast(message,false),
         creatureSize:c=>window.CreatureGenetics?.creatureSizeClass?.(c.creatureKey,c.genotype) || c.genotype?.sizeClass || c.def?.defaultSizeClass,
         startHookLunge:(distance,duration)=>beginCombatLunge(distance,duration,0),
+        launchQuickThrow:key=>window.RangedWeapons?.launchQuickThrow?.(key,window.HobunjiDualWieldWeaponVisuals?.runtimeOffhandCopy?.(),findAutoTarget())===true,
+        refreshQuickThrowVisual:()=>window.HobunjiDualWieldWeaponVisuals?.syncNow?.(), // Update immediately at release/recovery; normal pre-render sync retains ownership.
         hookEquipmentActive:()=>heldMode==='tool'&&activeTool==='weapon'&&toolHolder.visible,
         findHookTarget,captureHookTarget,releaseHookTarget,presentHookTarget,getHookHead,hookObstacle,
         safeHookGround:(c,x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),

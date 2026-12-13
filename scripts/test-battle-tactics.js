@@ -4,8 +4,8 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const gear={},player={x:0,y:0,angle:0,health:100},fall=[],impacts=[];
 let area='farm',key='pole',ready=true,stopped=0;
-const defs={pole:{shapeKey:'fishingspear'},axe:{shapeKey:'hatchet'},ordinary:{shapeKey:'workhammer'},torch:{shapeKey:'hachutuTorchStaff'}};
-const window={PlayerJump:{
+const defs={pole:{shapeKey:'fishingspear'},axe:{shapeKey:'hatchet'},ordinary:{shapeKey:'workhammer'},torch:{shapeKey:'hachutuTorchStaff'},dagger:{shapeKey:'dagger',slots:['weapon','ranged']}};
+const window={HobunjiHandToolGrips:{isDualWieldWeapon:k=>k==='dagger'},PlayerJump:{
   startVault(height,session){player._freeJump={phase:'air',vault:session,feetY:0,vy:1};session.launchY=0;session.peakY=0;return true;},
   reset(){player._freeJump=null;},
 }, ModularWeapons:{
@@ -22,7 +22,9 @@ assert.equal(B.eligibility('vault','reverse'),false);
 assert.equal(B.eligibility('hook','mixed'),true);
 assert.equal(B.eligibility('hook','reverse'),false);
 assert.equal(B.eligibility('hook','axe'),true);
-assert.equal(B.assign('quickThrow'),false,'unfinished tactics cannot be equipped');
+assert.equal(B.assign('quickThrow'),true);
+assert.equal(B.eligibility('quickThrow','dagger'),true);
+assert.equal(B.eligibility('quickThrow','pole'),false);
 assert.equal(B.assign('hook'),true);
 assert.equal(B.assign('vault'),true);
 key='ordinary';assert.equal(B.activateSelected(),false);
@@ -86,3 +88,28 @@ assert.equal(B.activateSelected(),true);assert.equal(B.hookOwnsMovement(captive)
 assert.equal(B.activateSelected(),true);player.lunging=false;B.tick(.25,area);key='ordinary';B.tick(.01,area);
 assert.equal(released[1][2],'interrupted');assert.equal(B.hasHook(),false);
 console.log('Hook capture, eligibility, movement, damage deduplication and release tests passed');
+
+const quickThrows=[];let accepted=false,visualRefresh=0;
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>true,launchQuickThrow:k=>{quickThrows.push(k);return accepted;},refreshQuickThrowVisual:()=>{visualRefresh++;}});
+key='dagger';assert.equal(B.assign('quickThrow'),true);
+assert.equal(B.activateSelected(),false,'no accepted projectile means no penalty');
+assert.equal(B.meleeDamageMultiplier(player),1);
+accepted=true;assert.equal(B.activateSelected(),true);
+assert.equal(B.quickThrowOffhandMissing(),true);assert.equal(B.meleeDamageMultiplier(player),.5);
+assert.equal(B.meleeDamageMultiplier({}),1);assert.equal(B.activateSelected(),false,'cannot throw a missing offhand');
+key='ordinary';assert.equal(B.quickThrowOffhandMissing(),false);
+assert.equal(B.meleeDamageMultiplier(player),.5,'equipment switch cannot clear the penalty');
+area='town';B.tick(9.9,area);assert.equal(B.meleeDamageMultiplier(player),.5);
+key='dagger';B.tick(.1,area);assert.equal(B.meleeDamageMultiplier(player),1);
+assert.equal(B.quickThrowOffhandMissing(),false);assert.equal(visualRefresh,2);
+assert.equal(B.activateSelected(),true);player.health=0;B.tick(.1,area);
+assert.equal(B.quickThrowOffhandMissing(),false);assert.equal(B.meleeDamageMultiplier(player),1);
+player.health=100;
+const rangedSource=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
+const powerStart=rangedSource.indexOf('  function impactPower('),powerEnd=rangedSource.indexOf('  function actorDebugHitbox(',powerStart);
+assert(powerStart>=0&&powerEnd>powerStart);
+const impactPower=new Function('headshotForImpact','let lastHeadshot=null; const HEADSHOT_MULTIPLIER=2;\n'+rangedSource.slice(powerStart,powerEnd)+'\nreturn impactPower;')(()=>false);
+assert.equal(impactPower({itemKey:'dagger',forceHeadshot:true},null,null,null,0).multiplier,2);
+assert.equal(impactPower({itemKey:'dagger'},null,null,null,0).multiplier,1);
+assert.equal(impactPower({itemKey:'torch',forceHeadshot:true},null,null,null,0).multiplier,1);
+console.log('Quick-throw eligibility, failed launch, bounded recovery, swap persistence and native headshot power tests passed');
