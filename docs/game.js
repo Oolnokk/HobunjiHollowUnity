@@ -6443,7 +6443,7 @@
         const aimAngle = currentMeleeAimAngle();
         const maxDist = TILE * LOCK_ON_ACQUIRE_TILES;
         let best = null, bestScore = Infinity;
-        for (const c of hostileObjects) {
+        for (const c of (hostileObjects.querySquare?.(player.x, player.y, maxDist) || hostileObjects)) {
           if (!autoTargetCandidateValid(c, maxDist)) continue;
           const dx = c.x - player.x, dy = c.y - player.y;
           const error = Number.isFinite(aimAngle) ? Math.abs(angleDiff(Math.atan2(dy, dx), aimAngle)) : 0;
@@ -6831,7 +6831,7 @@
         if (!mobileAutoTargetEnabled() || (!rangedActive && !meleeWeaponOut()) || !Number.isFinite(aimAngle)) return false;
         const maxDist = autoTargetRange(); // Shares acquisition's authored weapon range.
         let best = null, bestScore = Infinity; // Angular priority picks the indicated enemy rather than a closer one off to the side.
-        for (const c of hostileObjects) {
+        for (const c of (hostileObjects.querySquare?.(player.x, player.y, maxDist) || hostileObjects)) {
           if (!autoTargetCandidateValid(c, maxDist)) continue;
           const dx = c.x - player.x, dy = c.y - player.y; // Candidate bearing is compared with the target stick's current direction.
           const dist = Math.hypot(dx, dy); // Small distance tie-break keeps directional selection deterministic.
