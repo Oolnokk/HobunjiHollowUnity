@@ -470,5 +470,20 @@ for (const species of ['mao-ao','tletingan','engh-sho','omgurku','unknown']) ass
   assert(R.beginFootOcclusion(T,owner,gl,scene,camera,foot,footMat));R.finishFootOcclusion();
   assert.equal(glDraws.length,2);assert.equal(glDraws[0].mesh,pants);assert.deepEqual(footMat,water);
 
+  const privateLayer=1<<29; // Water replay pants are on a private layer.
+  pants.layers.mask=privateLayer;camera.layers={mask:privateLayer};
+  assert(R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));R.finishFootOcclusion();
+  camera.layers.mask=1;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  pants.layers.mask=0;camera.layers.mask=privateLayer;assert(!R.beginFootOcclusion(T,owner,renderer,scene,camera,foot,footMat));
+  pants.layers.mask=1;camera.layers.mask=1;
+  let unavailableCalls=0;const unavailable={...renderer,drawObjectNow(){unavailableCalls++;return false;}};
+  assert(!R.beginFootOcclusion(T,owner,unavailable,scene,camera,foot,footMat));assert.equal(unavailableCalls,1);
+  unavailable.drawObjectNow=renderer.drawObjectNow;
+  assert(R.beginFootOcclusion(T,owner,unavailable,scene,camera,foot,footMat));R.finishFootOcclusion();
+  let interruptedCalls=0;const interrupted={...renderer,drawObjectNow(){return ++interruptedCalls===1;}};
+  assert(R.beginFootOcclusion(T,owner,interrupted,scene,camera,foot,footMat));R.finishFootOcclusion();
+  assert.deepEqual(footMat,water);assert.deepEqual(source,initialSource);
+  assert(!R.beginFootOcclusion(T,owner,interrupted,scene,camera,foot,footMat));
+  assert.equal(interruptedCalls,2);assert.equal(owner.footOcclusion.lastMode,'unsafe-stencil');
   console.log('Owner-local pants/foot stencil: PASS');
 }

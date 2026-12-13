@@ -51,12 +51,18 @@
   const footStencilKeys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
   const pantsStampKeys = ['colorWrite','depthWrite','depthTest','depthFunc',...footStencilKeys];
   let pendingFootOcclusion = null; // Synchronous direct-draw cleanup, never a scene-wide mask.
+  const unsafeFootMaskRenderers = new WeakSet(); // A failed GPU release must not affect the next owner's feet.
+  function pantsVisibleInFootPass(pants, camera) {
+    const layers = pants.layers.mask; // World membership survives shell and water-only portrait passes.
+    const overlay = 1 << (global.HobunjiRenderLayers?.HELD_OVERLAY ?? 29);
+    return (layers & 1) !== 0 || (layers & overlay & (camera?.layers?.mask ?? 0)) !== 0;
+  }
   function finishFootOcclusion() { pendingFootOcclusion?.(); }
   function beginFootOcclusion(THREE, handle, renderer, scene, camera, foot, drawMaterial) {
     finishFootOcclusion();
     if (!handle?.ready || handle.disposed || handle.footOcclusionSuspended || !drawMaterial) return false;
     const pants = handle.mesh, source = pants?.material; // Live skinned sprite, including its alpha and overlay mask.
-    if (!source?.map || source === drawMaterial || source.visible === false || !pants.parent || !(pants.layers.mask & 1)) return false;
+    if (!source?.map || source === drawMaterial || source.visible === false || !pants.parent || !pantsVisibleInFootPass(pants, camera)) return false;
     let node = pants; // Reject hidden or detached clothing.
     while (node && node !== scene) { if (node.visible === false) return false; node = node.parent; }
     if (node !== scene) return false;
@@ -65,6 +71,7 @@
     if (!override && drawMaterial !== foot.material && !foot.material?.includes?.(drawMaterial)) return false;
     const stats = handle.footOcclusion ||= {maskedDraws:0,releases:0,fallbacks:0,failures:0,lastMode:'none'};
     const fallback = mode => { stats.fallbacks++; stats.lastMode=mode; return false; };
+    if (unsafeFootMaskRenderers.has(renderer)) return fallback('unsafe-stencil');
     const gpu = typeof renderer.drawObjectNow === 'function'; // Existing WebGPU direct-draw bridge.
     const target = renderer.getRenderTarget?.(); // Inspect the active framebuffer.
     if (target ? !target.stencilBuffer : gpu ? renderer.stencil === false : !renderer.getContext?.()?.getContextAttributes?.()?.stencil) return fallback('no-stencil');
@@ -87,11 +94,12 @@
     };
     const clearFailedMask = () => {
       // Recover only the borrowed bit after an exceptional WebGL draw.
-      if (gpu) return;
+      if (gpu) return false; // Full GPU clear would destroy other owners' stencil bits.
       const buffer=renderer.state?.buffers?.stencil;
-      if (!buffer) return;
+      if (!buffer) return false;
       try { buffer.setMask(PANTS_FOOT_BIT); buffer.setClear(0); renderer.clear(false,false,true); }
       finally { buffer.setMask(0xff); buffer.setTest(false); }
+      return true;
     };
     pendingFootOcclusion = () => {
       pendingFootOcclusion = null;
@@ -99,10 +107,15 @@
       try {
         if (!stamp(true)) throw Error('pants stencil release unavailable');
         stats.releases++;
-      } catch (_) { stats.failures++; stats.lastMode='release-failed'; try { clearFailedMask(); } catch (_) {} }
+      } catch (_) {
+        stats.failures++; stats.lastMode='release-failed';
+        let cleared = false; // Only successful masked clear makes the bit reusable.
+        try { cleared = clearFailedMask(); } catch (_) {}
+        if (!cleared) unsafeFootMaskRenderers.add(renderer);
+      }
     };
     try {
-      if (!stamp(false)) { finishFootOcclusion(); return fallback('direct-draw-unavailable'); }
+      if (!stamp(false)) { pendingFootOcclusion=null; return fallback('direct-draw-unavailable'); } // No submission to release.
       Object.assign(drawMaterial,{stencilWrite:true,stencilWriteMask:saved.stencilWrite?(saved.stencilWriteMask & ~PANTS_FOOT_BIT):0,
         stencilFunc:THREE.NotEqualStencilFunc,stencilRef:(saved.stencilWrite?saved.stencilRef & ~PANTS_FOOT_BIT:0)|PANTS_FOOT_BIT,
         stencilFuncMask:PANTS_FOOT_BIT,stencilFail:THREE.KeepStencilOp,

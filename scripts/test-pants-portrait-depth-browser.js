@@ -272,6 +272,48 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
     assert(result.material.depthTest && result.material.depthWrite && result.material.offset
       && result.material.factor > 0 && result.material.units > 0,
     'pants use real depth and a rearward camera-independent coplanar offset');
+    // Actual WebGL framebuffer coverage with the production owner mask.
+    const footPixels = await page.evaluate(() => {
+      const T=window.THREE,R=window.PantsGarmentRenderer;
+      const renderer=new T.WebGLRenderer({antialias:false,stencil:true,preserveDrawingBuffer:true});
+      renderer.setSize(128,128,false);renderer.setClearColor(0,1);
+      const scene=new T.Scene(),camera=new T.OrthographicCamera(-1.2,1.2,1.2,-1.2,.1,10);
+      const art=Object.assign(document.createElement('canvas'),{width:16,height:16});
+      const ctx=art.getContext('2d');ctx.fillStyle='#00ffff';ctx.fillRect(0,0,8,16);
+      const texture=new T.CanvasTexture(art);texture.minFilter=texture.magFilter=T.NearestFilter;
+      const pants=new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:texture,alphaTest:.5,transparent:true,side:T.DoubleSide}));
+      pants.renderOrder=28;scene.add(pants);
+      const make=(size,color,x,y,order)=>{const m=new T.Mesh(new T.PlaneGeometry(size,size),new T.MeshBasicMaterial({color,side:T.DoubleSide}));m.position.set(x,y,0);m.renderOrder=order;scene.add(m);return m;};
+      const own=make(2,0xff00ff,0,0,1),foreign=make(.4,0xff0000,-.5,.5,2),cover=make(.4,0x00ff00,-.5,-.5,0);
+      const owner={ready:true,mesh:pants}; // Only this shoe uses the stencil.
+      own.onBeforeRender=(r,s,c,g,m)=>R.beginFootOcclusion(T,owner,r,s,c,own,m);
+      own.onAfterRender=()=>R.finishFootOcclusion();
+      const gl=renderer.getContext(),pixel=new Uint8Array(4);
+      const sample=(x,y)=>{
+        const p=new T.Vector3(x,y,0).project(camera);
+        gl.readPixels(Math.floor((p.x+1)*64),Math.floor((p.y+1)*64),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+        return Array.from(pixel.slice(0,3)).map(value=>value>127?1:0).join('');
+      };
+      const render=(side,layer)=>{
+        camera.position.set(0,0,side*3);camera.lookAt(0,0,0);camera.layers.set(layer);
+        for(const m of [pants,own,foreign,cover])m.layers.set(layer);
+        own.position.z=side*.2;foreign.position.z=cover.position.z=side*.4;
+        renderer.render(scene,camera);
+        return {masked:sample(-.8,0),hole:sample(.5,0),foreign:sample(-.5,.5),cover:sample(-.5,-.5)};
+      };
+      const front=render(1,0),rear=render(-1,0),overlay=render(1,29);
+      pants.layers.set(0);own.layers.set(1);camera.layers.set(1);
+      const shell=new T.MeshBasicMaterial({color:0xffff00,side:T.DoubleSide});shell.userData.hobunjiGeneratedShellOutline=true;
+      scene.overrideMaterial=shell;renderer.render(scene,camera);scene.overrideMaterial=null;
+      const outline={masked:sample(-.8,0),hole:sample(.5,0)};
+      const stats={...owner.footOcclusion};
+      for(const m of [pants,own,foreign,cover]){m.geometry.dispose();m.material.dispose();}
+      shell.dispose();texture.dispose();renderer.dispose();
+      return {front,rear,overlay,outline,stats};
+    });
+    for(const name of ['front','rear','overlay']) assert.deepEqual(footPixels[name],{masked:'011',hole:'101',foreign:'100',cover:'010'},name+' owner-only pants coverage: '+JSON.stringify(footPixels));
+    assert.deepEqual(footPixels.outline,{masked:'000',hole:'110'},'outline must not redraw the owner shoe through pants');
+    assert.equal(footPixels.stats.maskedDraws,4);assert.equal(footPixels.stats.releases,4);assert.equal(footPixels.stats.failures,0);
     for (const script of ['render-layers', 'render-hooks', 'social-action-r128-render-bridge',
       'surface-occlusion-composer', 'held-object-render-order']) {
       await page.addScriptTag({ path: path.join(root, 'docs/js', script + '.js') });

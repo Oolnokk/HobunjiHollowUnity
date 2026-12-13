@@ -430,8 +430,9 @@
     rt.depthTexture = new THREE.DepthTexture(w, h);
     if (needsStencil) {
       // HeldObjectRenderOrder uses two stencil bits while rendering the
-      // gameplay scene into this offscreen target: bit 1 protects held
-      // weapons/hands, while bit 0 identifies feet that water may repaint.
+      // gameplay scene into this offscreen target: bit 1 is temporary owner
+      // pants/foot coverage, bit 0 identifies water tint, and bits 2–7
+      // carry the held-object portrait owner IDs.
       // A plain DepthTexture leaves WebGLRenderTarget with no stencil
       // attachment, so those masks silently cannot work while outlines are on.
       rt.depthTexture.format = THREE.DepthStencilFormat;
