@@ -59,15 +59,24 @@ function sandbox(Worker = TestWorker) {
   assert.equal(timerYields, 0, 'worker jobs must not incur nested timer startup delays');
   assert.equal(input.getChannelData(0).length, 12000, 'transfer must preserve the cached decoded source');
   assert.equal(scope.AnimalVoiceIndependentPlayback.debugSnapshot().chargeRendering.worker.completed, 4);
+  const extendedOpts = {tailPadS:0,pitchSemitones:27,pitchMaxSemitones:30,tempo:.25}; // Exercise the new worker-generated filter and stretch cap on both channels.
+  const extended = await scope.AnimalVoiceIndependentPlayback.renderDecodedIndependentBuffer(input,{createBuffer:buffer},extendedOpts);
+  const extendedReference = scope.testDsp.processConstantAxes(input,.25,27,64,30,extendedOpts);
+  assert.equal(extended.buffer.sampleRate,11025);
+  assert(Math.abs(extended.durationS-input.duration/.25)<.001);
+  for(let channel=0;channel<2;channel++) assert.deepEqual(Array.from(extended.buffer.getChannelData(channel)),Array.from(extendedReference[channel]));
   const context = { createBuffer: buffer }; // Exercise production cache around the worker.
   const cached = await scope.testDsp.renderBufferFor('cached.wav', input, context, 1, 2);
   assert.equal(await scope.testDsp.renderBufferFor('cached.wav', input, context, 1, 2), cached);
-  assert.equal(scope.AnimalVoiceIndependentPlayback.debugSnapshot().chargeRendering.worker.completed, 5);
+  assert.equal(scope.AnimalVoiceIndependentPlayback.debugSnapshot().chargeRendering.worker.completed, 6);
 
   const blocked = sandbox(class { constructor() { throw new Error('CSP blocked worker'); } }); // Restricted browsers must retain correct audio.
   const fallback = await blocked.testDsp.processConstantAxesOffThread(input, 1, 0, {});
   assert.deepEqual(Array.from(fallback[0]), Array.from(blocked.testDsp.processConstantAxes(input, 1, 0)[0]));
   assert.equal(blocked.AnimalVoiceIndependentPlayback.debugSnapshot().chargeRendering.worker.failed, true);
+  const extendedFallback=await blocked.AnimalVoiceIndependentPlayback.renderDecodedIndependentBuffer(input,{createBuffer:buffer},extendedOpts);
+  assert.equal(extendedFallback.buffer.sampleRate,extended.buffer.sampleRate);
+  for(let channel=0;channel<2;channel++)assert.deepEqual(Array.from(extendedFallback.buffer.getChannelData(channel)),Array.from(extended.buffer.getChannelData(channel)));
 
   const crashed = sandbox(class { // Asynchronous worker failures must settle pending jobs and use the fallback.
     postMessage() { queueMicrotask(() => this.onerror({ message: 'crashed', preventDefault() {} })); }

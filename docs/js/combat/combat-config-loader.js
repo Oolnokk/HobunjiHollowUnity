@@ -101,7 +101,7 @@
     ['js/inventory-character-effects.js?v=20261212h1466f66', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261207quickAudit6', () => !!window.TechniqueScrolls],
-    ['js/combat/combat-vocalizations.js?v=20261211attackTiming1', () => Number(window.CombatVocalizations?.version) >= 8],
+    ['js/combat/combat-vocalizations.js?v=20261213rootledootVoice2', () => Number(window.CombatVocalizations?.version) >= 9],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20261202inputAudit5', () => !!window.HobunjiHeldSeedDesktopCapture],
     ['js/held-item-action-input.js?v=20261116holdReleaseAudit3', () => !!window.HeldItemActionInput],
