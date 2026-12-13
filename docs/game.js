@@ -31496,12 +31496,13 @@
       }
       let heldRangedCombatInput = null; // Original physical Q/RB hold owns the flask arch through release.
       function combatInputExecutor(source) {
-        let mode=null, timer=null, opened=false; // Pin equipment mode to the original physical press.
+        let mode=null, timer=null, opened=false, holdAttempted=false; // Pin equipment mode and distinguish a failed hold from a tap.
         const arc=()=>window._desktopSelectionArc;
         const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !sitInteraction && !ridingRopeControl()
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools');
         function openFlasks(){
+          holdAttempted=true;
           if(mode!=='ranged'||!eligible()||activeTool!==mode||arc()?.currentMode?.())return false;
           arc()?.openEntries?.('ranged-flasks',window.AlchemyFlasks?.rangedFlaskEntries?.()||[],{openerSource:source});
           opened=arc()?.currentMode?.()==='entries:ranged-flasks';
@@ -31526,7 +31527,7 @@
               if(phase==='release'&&sameMode)arc()?.releaseSelection?.();
               else arc()?.close?.();
             }
-          }else if(phase==='release'&&sameMode&&!arc()?.currentMode?.()){
+          }else if(phase==='release'&&!holdAttempted&&sameMode&&!arc()?.currentMode?.()){
             if(mode==='ranged'){
               if(window.AlchemyFlasks?.throwSelectedRangedFlask?.())interruptBandagingForAction('ranged-flask');
             }else window.BattleTactics?.activateSelected?.();
@@ -31535,6 +31536,24 @@
           return true;
         };
       }
+      const combatInputButton=document.getElementById('btnCombatInput'); // Touch equivalent of the same physical combat-input state machine.
+      let touchCombatExecutor=null;
+      if(combatInputButton)window.GameplayInputRouter.bindPointerGesture(combatInputButton,'combatInput','touch-combat',{
+        press(event){
+          if(touchCombatExecutor)return false;
+          const executor=combatInputExecutor('touch-combat:'+event.pointerId);
+          if(!executor('combatInput','press'))return false;
+          touchCombatExecutor=executor;
+          try{combatInputButton.setPointerCapture(event.pointerId);}catch(_){}
+          event.preventDefault();
+          return true;
+        },
+        move(event){
+          if(window._desktopSelectionArc?.currentMode?.()==='entries:ranged-flasks')window._desktopSelectionArc.movePointer(event.clientX,event.clientY);
+        },
+        release(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','release');},
+        cancel(){const executor=touchCombatExecutor;touchCombatExecutor=null;return executor?.('combatInput','cancel');}
+      });
       function physicalGameplayExecutor(actionId, source) {
         if(actionId==='combatInput')return combatInputExecutor(source);
         if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
