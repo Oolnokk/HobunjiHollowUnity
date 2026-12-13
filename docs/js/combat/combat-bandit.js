@@ -1601,6 +1601,11 @@
     c._banditLungeHopCurrent = (c._banditLungeHopUnits || 0) * Math.sin(eased * Math.PI);
     const swept = deps.sweptMove(c.x, c.y, desiredX, desiredY, (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32));
     const stepPx = Math.hypot(swept.x - c.x, swept.y - c.y);
+    if(window.BattleTactics?.hasTrap?.()){
+      const remaining=Math.max(0,c._banditLungeDistancePx-Math.hypot(c.x-c._banditLungeStartX,c.y-c._banditLungeStartY));
+      const trapHit=window.BattleTactics.interceptLunge(c,swept.x,swept.y,remaining,stepPx);
+      if(trapHit)return true; // Capture owns cancellation, movement and collision; no second wall/contact resolution.
+    }
     if(c.ruinSkeletonTheme==='hronal'||c.ruinSkeletonTheme==='kanthic')window.MinionCombat?.trailMovement?.(c,c.x,c.y,swept.x,swept.y,'lunge',deps.TILE);
     c.x = swept.x; c.y = swept.y;
     if (motion?.wind) window.ResourceSystem?.commitMovement?.(c, motion, Math.min(1, stepPx / Math.max(.00001, Math.hypot(motion.x, motion.y))), window.Combat?.deps?.movementFootingDepleted);

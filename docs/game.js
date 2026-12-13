@@ -34098,6 +34098,23 @@
         }
       }
 
+      // Generic owner offensive stats only: traps are independent of the currently held weapon or its attack category.
+      function trapImpactModifiers(){
+        const P=window.PerkSystem,R=window.ResourceSystem,T=window.TrinketSystem,A=window.AlchemySystem;
+        const grouped=typeof T?.combinedStatMultiplier==='function',opts=grouped?{trinketAttackPerksApplied:true}:{};
+        const gear=keys=>grouped?T.combinedStatMultiplier(player,keys):1;
+        const raw=(window.SkillSystem?.attackMultiplier?.()??1)*(A?.getOutgoingDamageMultiplier?.()??1)*(P?.combatDamageMultiplier?.(opts)??1)*(R?.timedDebuffModifier?.(player,'outgoingDamage')??1);
+        const health=raw*gear(['outgoingHealthDamage','perk:empowerRawDamage']);
+        const footing=raw*(A?.getFootingDamageMultiplier?.()??1)*(P?.footingDamageMultiplier?.(opts)??1)*gear(['outgoingFootingDamage','perk:empowerRawDamage','perk:increaseFootingDamage']);
+        const familyPerk={damage:'empowerDamageEffects',control:'empowerControlEffects',offensiveDebuff:'empowerOffensiveDebuffs',defensiveDebuff:'empowerDefensiveDebuffs'};
+        const afflictionMultipliers={}; // Collision-specific family perks; do not invent afflictions absent from the bladed profile.
+        for(const id of ['shatteredStamina','bruisedHealth','bleedingHealth','woundedStamina','burningHealth']){
+          const perk=familyPerk[R?.AFFLICTIONS?.[id]?.family];
+          afflictionMultipliers[id]=(1+(perk?(P?.purchasedRank?.('combat',perk)??0)*.12:0))*gear(perk?['outgoingAffliction','perk:'+perk]:['outgoingAffliction']);
+        }
+        const afflictionMultiplier=(R?.planarAmountMultiplier?.(player,'temperedFooting')??1)*(R?.timedDebuffModifier?.(player,'outgoingAfflictionPower')??1);
+        return {damageMultiplier:health,footingMultiplier:footing,afflictionMultiplier,afflictionMultipliers};
+      }
       window.BattleTactics?.init({
         THREE,TILE,getPlayer:()=>player,getCurrentArea:()=>currentArea,getActiveScene:window.GridTileAccessors.getActiveScene,
         currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory, getCombatInputMode:()=>heldMode==='tool'?activeTool:null, getRangedFlaskIcon:()=>window.AlchemySystem?.RECIPE_DEFS?.[gearInventory?.rangedFlaskLoadout?.[gearInventory?.rangedFlaskSelected??0]]?.icon,
@@ -34125,15 +34142,15 @@
           c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
           const impact=window.KnockbackCollisionImpact;
           if(c._knockbackCollisionImpact){
-            const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
+            const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true,footingHazard:true};
             const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
-            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,-Math.cos(a),-Math.sin(a)));
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,-Math.cos(a),-Math.sin(a)),{...trapImpactModifiers(),popupCredit:true});
           }
           c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;impact?.cancel?.(c);
         },
         resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
           const angle=Math.atan2(c.y-fromY,c.x-fromX);
-          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:credit});
+          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{...trapImpactModifiers(),mode:'beast-trap',popupCredit:true});
         },
         onActivated:id=>interruptBandagingForAction('battle-tactic:'+id),
       });

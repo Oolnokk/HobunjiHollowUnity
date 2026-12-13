@@ -668,12 +668,13 @@
   // rotation, repeat and fill all match now share one clone. Nothing mutates a
   // part texture after this point (the rope animation owns a separate loader),
   // and dispose() is a no-op because the cache owns these for the session.
-  const _sharedPartTextures = new Map(); // `${file}|${rotation}|${repeatU}|${repeatV}|${fill}` -> THREE.Texture
+  const _sharedPartTextures = new Map(); // `${file}|${rotation}|${repeatU}|${repeatV}|${fill}|${colorSpace}` -> THREE.Texture
   function applyPartTexture(mat, part) {
     const rotation = (part.materialRotationDeg || 0) * DEG;
     const repeatU = Math.max(.01, Number(part.materialRepeatU) || 1), repeatV = Math.max(.01, Number(part.materialRepeatV) || 1);
     const fill = part.materialFillMode !== 'never' && part.materialFillEnabled && /^#[0-9a-f]{6}$/i.test(part.materialFillColor || '') ? part.materialFillColor : null;
-    const key = [part.materialTexture, rotation.toFixed(5), repeatU, repeatV, fill || '-'].join('|');
+    const srgb = part.materialTextureColorSpace === 'srgb'; // Explicit authored color texture; keep legacy furniture encodings isolated.
+    const key = [part.materialTexture, rotation.toFixed(5), repeatU, repeatV, fill || '-', srgb ? 'srgb' : 'legacy'].join('|');
     let tex = _sharedPartTextures.get(key);
     if (!tex) {
       const entry = texEntry(part.materialTexture);
@@ -684,6 +685,7 @@
       tex.userData.furnitureTexture = part.materialTexture;
       tex.userData.furnitureFill = fill;
       tex.userData.furnitureShared = true;
+      if (srgb && THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace; // Recolored canvas bytes use the same sRGB interpretation as the sprite palette.
       if (!entry.loaded) entry.pendingClones.add(tex);
       else finishPartTexture(tex, entry.base.image);
       tex.repeat.set(repeatU, repeatV);

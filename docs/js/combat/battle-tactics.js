@@ -15,7 +15,7 @@
   }); // These unique consumables are deliberately outside the ordinary technique-manual pools.
   const POLE = new Set(['bshuakauitl','fishingspear','spear','hachututorchstaff']); // Shaft donors determine pole eligibility.
   const HOOKED = new Set(['hatchet','grappleflail']); // Only a hooked head confers this trait on a modular weapon.
-  const TRAP = Object.freeze({radiusTiles:0.36,armedS:20,heldS:5,maxCharges:3,maxActive:3,rechargeS:8}); // Authored trap footprint and simulation-time charge tuning.
+  const TRAP = Object.freeze({radiusTiles:0.18,armedS:20,heldS:5,maxCharges:3,maxActive:3,rechargeS:8}); // Authored trap footprint and simulation-time charge tuning.
   const QUICK_THROW_WINDUP_S = .22, QUICK_THROW_STRIKE_S = .10, QUICK_THROW_FOLLOW_S = .18, QUICK_THROW_RETRIEVE_S = .32; // Offhand-only gesture timeline in simulation seconds.
   const QUICK_THROW_RECOVERY_S = 10; // Simulation-time replacement delay; independent of loadout and area transitions.
   let quickThrow = null; // One local offhand replacement session, never a per-enemy timer.
@@ -431,6 +431,8 @@
     const owned=trappedBy(c); // An already held actor cannot trigger another overlapping trap.
     if(owned)return owned.area===area&&c.health>0;
     if(!grounded(c)||c.prone||c.dodging||c._enemyDodge||hookOwnsMovement(c))return false;
+    const special=c._animalAttack; // Committed lunges use swept interception to retain the untraveled budget.
+    if(c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge')return false;
     const radius=TRAP.radiusTiles*(deps.TILE||64),radiusSq=radius*radius;
     for(const trap of traps){
       if(trap.area!==area||trap.target)continue;
@@ -438,18 +440,56 @@
       if(!Number.isFinite(dx)||!Number.isFinite(dy)||dx*dx+dy*dy>radiusSq)continue; // Cheap bounded distance rejection before the surface query.
       const ground=deps.getGroundY?.(c.x,c.y);
       if(!Number.isFinite(ground)||Math.abs(ground-trap.ground)>.45)continue;
-      trap.target=c;trap.remaining=TRAP.heldS;
-      resolvingTrapImpact=true;
-      try{deps.stopTrappedActor?.(c);}finally{resolvingTrapImpact=false;}
-      lastEvent={kind:'trap-caught',target:c.id||c.name||null};
+      captureTrap(trap,c);
       return true;
     }
     return false;
   }
+  function captureTrap(trap,c){
+    trap.target=c;trap.remaining=TRAP.heldS;
+    resolvingTrapImpact=true;
+    try{deps.stopTrappedActor?.(c);}finally{resolvingTrapImpact=false;}
+    lastEvent={kind:'trap-caught',target:c.id||c.name||null};
+  }
+  // Segment versus the trap's whole tile, not the tiny standing contact radius.
+  function tileEntry(x,y,dx,dy,trap,tile){
+    const left=Math.floor(trap.x/tile)*tile,top=Math.floor(trap.y/tile)*tile;
+    let enter=0,exit=1; // Parametric segment interval, clipped against both tile axes.
+    for(let axis=0;axis<2;axis++){
+      const origin=axis?y:x,delta=axis?dy:dx,min=axis?top:left,max=min+tile;
+      if(delta===0){if(origin<min||origin>=max)return Infinity;continue;}
+      const a=(min-origin)/delta,b=(max-origin)/delta;
+      enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
+      if(enter>=exit)return Infinity;
+    }
+    return enter;
+  }
+  function interceptLunge(c,endX,endY,remainingPx,stepBudgetPx){
+    if(!traps.length||!c||c.areaId!==deps.getCurrentArea()||!grounded(c)||c._festivalDuel||c.combatTutorialTarget||c.prone||c.dodging||c._enemyDodge||hookOwnsMovement(c)||trappedBy(c))return null;
+    const x=c.x,y=c.y,dx=endX-x,dy=endY-y,tile=deps.TILE||64;
+    if(![x,y,dx,dy,remainingPx,stepBudgetPx].every(Number.isFinite)||remainingPx<=0||stepBudgetPx<=0||(!dx&&!dy))return null;
+    let chosen=null,entry=Infinity; // Earliest eligible tile along accepted terrain movement.
+    for(const trap of traps){
+      if(trap.target||trap.area!==c.areaId)continue;
+      const t=tileEntry(x,y,dx,dy,trap,tile);
+      if(t>=entry)continue;
+      const probe=Math.min(1,t+1e-7); // Probe just inside the tile even on negative-direction entry.
+      const ground=deps.getGroundY?.(x+dx*probe,y+dy*probe);
+      if(!Number.isFinite(ground)||Math.abs(ground-trap.ground)>.45)continue;
+      chosen=trap;entry=t;
+    }
+    if(!chosen)return null;
+    c.x=x+dx*entry;c.y=y+dy*entry;
+    const deficit=Math.max(0,remainingPx-stepBudgetPx*entry); // Only the untraveled portion of the committed lunge.
+    captureTrap(chosen,c);
+    if(c.health>0&&deficit>0)preventKnockback(c,deficit,1,x,y,true);
+    lastEvent={kind:'trap-lunge-impact',target:c.id||c.name||null,strength:deficit/tile,entry};
+    return {fraction:entry,deficitPx:deficit};
+  }
   function preventKnockback(c,speed,duration,fromX,fromY,credit){
     if(hookOwnsMovement(c))return true; // The weapon owns displacement until release.
     if(!traps.length||!c||!trappedBy(c)||!(speed>0)||!(duration>0))return false;
-    const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
+    const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true,footingHazard:true};
     const strength=speed*duration/(deps.TILE||64);
     if(resolvingTrapImpact)return true;
     resolvingTrapImpact=true;
@@ -464,6 +504,6 @@
     if(ok)deps.onActivated?.(id);else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
-  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,preventKnockback,
+  window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
     quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
 })();

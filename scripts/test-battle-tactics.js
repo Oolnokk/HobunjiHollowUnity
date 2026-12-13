@@ -63,6 +63,7 @@ assert.equal(B.activateSelected(),false,'fourth deployment needs a replenished c
 player.x=0;
 const trapped={x:41.6,y:0,health:100,areaId:area,id:'trapped'};
 assert.equal(B.trapOwnsMovement({...trapped,isCompanion:true},area),false);
+assert.equal(B.trapOwnsMovement({...trapped,x:trapped.x+12},area),false,'narrow trap cannot capture beyond half-width');
 assert.equal(B.trapOwnsMovement(trapped,area),true);
 assert.equal(stopped,1);assert.equal(B.trapOwnsMovement(trapped,area),true);assert.equal(stopped,1);
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),true);
@@ -98,6 +99,20 @@ assert.equal(B.trapChargeStatus().active,0,'area switch clears deployables');
 assert.equal(B.trapChargeStatus().charges,1,'area switch cannot refill charges');
 B.tick(16,area);assert.equal(B.trapChargeStatus().charges,3,'large dt refills sequential charges');
 area='farm';player.x=0;
+// Tile-wide sweep catches lunges crossing outside the smaller standing radius.
+player.x=64;assert.equal(B.activateSelected(),true);player.x=128;assert.equal(B.activateSelected(),true);
+const rusher={x:0,y:32,health:100,areaId:area,id:'rusher',_banditLunging:true};
+assert.equal(B.trapOwnsMovement(rusher,area),false);
+const rush=B.interceptLunge(rusher,256,32,320,256);
+assert.equal(rush.fraction,.25);assert.equal(rusher.x,64);assert.equal(rush.deficitPx,256);
+assert.equal(impacts.at(-1)[2],4);assert.equal(impacts.at(-1)[1].footingHazard,true);
+assert.equal(B.interceptLunge(rusher,256,32,320,192),null,'held actor cannot trigger a second trap');
+const missRush={x:0,y:80,health:100,areaId:area};
+assert.equal(B.interceptLunge(missRush,256,80,320,256),null);
+const reverseRush={x:256,y:32,health:100,areaId:area};
+assert.equal(B.interceptLunge(reverseRush,0,32,320,256).fraction,.25);
+assert.equal(reverseRush.x,192);
+B.tick(24,area);player.x=0;
 console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
 
 // The actual tactic module drives the same static arch nodes used by game.js.
@@ -239,6 +254,8 @@ const trapAsset=JSON.parse(fs.readFileSync('docs/config/furniture-authored/beast
 assert.equal(trapAsset.key,'beastTrap');assert.equal(trapAsset.puzzle.blocksMovement,false);
 assert.ok(trapAsset.parts.every(p=>p.materialTexture==='carved_smooth.png'&&p.materialFillEnabled&&p.materialFillColor==='#CD7F32'&&p.color==='#CD7F32'));
 assert.equal(trapAsset.parts.find(p=>p.id==='base').transform.sx,.54);
+assert.ok(trapAsset.parts.every(p=>p.materialTextureColorSpace==='srgb'),'bronze shade-fill canvas is interpreted as sRGB');
+for(const state of ['off','on'])assert.deepEqual(trapAsset.puzzle.motion[state].scale,{x:.5,y:1,z:.5},'root scale preserves the full jaw animation height');
 assert.equal(trapAsset.puzzle.motion.parts.left_jaw.off.x,-.2325);
 assert.equal(trapAsset.puzzle.motion.parts.left_jaw.on.rz,-78);
 assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
@@ -251,7 +268,28 @@ assert.doesNotMatch(hookAdapter,/HobunjiRangedWeaponArchetypes/);
 assert.match(hookAdapter,/strikeFrac:impactAtS\/duration/);
 assert.match(hookAdapter,/windupS:impactAtS,strikeS:0/);
 assert.match(hookAdapter,/lungePx:0/);
-console.log('Authored bronze trap and A/B pose metadata tests passed');
+// The actual shared furniture texture factory must separate legacy and sRGB
+// cache entries and preserve the RGB fill even when the PNG loads asynchronously.
+{
+  const src=fs.readFileSync('docs/js/procedural-furniture.js','utf8');
+  const textureSource=src.slice(src.indexOf('  const _texLoader ='),src.indexOf('  function buildFurnitureGroup('));
+  let onLoad,loads=0;const fills=[];
+  class Tex {
+    constructor(){this.image={raw:true};this.source={};this.center={set(){}};this.repeat={set(){}};this.userData={};}
+    clone(){return new Tex();}
+  }
+  const THREE={TextureLoader:class{load(_url,cb){loads++;onLoad=cb;return new Tex();}},RepeatWrapping:1,SRGBColorSpace:'srgb',Source:class{constructor(data){this.data=data;}}};
+  const textureWindow={getShadeFillCanvas:(_image,_key,tint)=>{fills.push(tint.rgb.join(','));return {filled:true};},getPortraitTintingConfig:()=>({})};
+  const apply=new Function('THREE','window','DEG',textureSource+'\nreturn applyPartTexture;')(THREE,textureWindow,Math.PI/180);
+  const makeMaterial=()=>({color:{set(v){this.value=v;}}});
+  const a=makeMaterial(),b=makeMaterial(),legacy=makeMaterial();
+  apply(a,trapAsset.parts[0]);apply(b,trapAsset.parts[1]);
+  assert.equal(a.map,b.map);assert.equal(loads,1);assert.equal(a.map.colorSpace,'srgb');assert.equal(a.color.value,0xffffff);
+  onLoad();assert.equal(fills[0],'205,127,50');assert.equal(a.map.source.data.filled,true);assert.equal(a.map.colorSpace,'srgb');
+  const oldPart={...trapAsset.parts[0]};delete oldPart.materialTextureColorSpace;apply(legacy,oldPart);
+  assert.notEqual(legacy.map,a.map);assert.equal(legacy.map.colorSpace,undefined);assert.equal(loads,1);
+}
+console.log('Authored bronze trap, A/B root scale and texture cache tests passed');
 
 const collisionWindow={ResourceSystem:{spendFooting:(_actor,amount)=>amount,addAffliction:(_actor,_id,amount)=>amount}};
 vm.runInNewContext(fs.readFileSync('docs/js/combat/knockback-collision-impact.js','utf8'),{window:collisionWindow});
@@ -263,6 +301,10 @@ assert.equal(ordinary.effects.health,8);assert.equal(ordinary.effects.footing,14
 const modified=collision.resolveStrength(body,{kind:'body'},2,64,damageHooks,{mode:'hook-throw',afflictionMultiplier:1.5,afflictionBonuses:{bruisedHealth:.5,bleedingHealth:2}});
 assert.equal(modified.effects.health,8);assert.equal(modified.effects.footing,14);assert.equal(modified.effects.bruisedHealth,18);
 assert.equal(modified.effects.bleedingHealth,undefined,'boost does not invent a status absent from the collision profile');
+const trapHit=collision.resolveStrength(body,{kind:'metal',bladedHazard:true,footingHazard:true},2,64,damageHooks,{mode:'beast-trap',damageMultiplier:2,footingMultiplier:3,afflictionMultiplier:1.5,afflictionMultipliers:{bleedingHealth:2,woundedStamina:.5}});
+assert.equal(trapHit.effects.health,40);assert.equal(trapHit.effects.footing,36);
+assert.equal(trapHit.effects.bleedingHealth,66);assert.equal(trapHit.effects.woundedStamina,10.5);
+assert.equal(collision.resolveStrength(body,{bladedHazard:true},2,64,damageHooks).effects.footing,undefined,'non-trap blades retain the old profile');
 const blade=collision.resolveStrength(body,{bladedHazard:true,kind:'metal'},2,64,damageHooks,{mode:'hook-throw',afflictionBonuses:{bleedingHealth:.5}});
 assert.equal(blade.effects.health,20);assert.equal(blade.effects.bleedingHealth,33);
 console.log('Hook collision deficit, body profile, and surface-specific affliction bonuses passed');

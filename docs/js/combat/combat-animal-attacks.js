@@ -209,6 +209,7 @@
     const deps = window.Combat.deps;
     if (aa.approach) {
       const reason = advanceConeLunge(c, aa.approach, elapsed, deps);
+      if(reason==='trapped'||c._animalAttack!==aa)return false; // Trap cancellation must not restart a captured attack.
       if (!reason) return true;
       window.__farmLog?.('[companion-lunge] ' + (c.id || c.creatureKey || 'animal') + ' stopped: ' + reason + ' after ' + (aa.approach.lungeTraveledPx / Math.max(1, deps.TILE)).toFixed(2) + ' tiles', 'wildlife');
       aa.approach = null;
@@ -218,6 +219,7 @@
     const busy = aa.outcome && window.ResourceSystem?.withAttackOutcome
       ? window.ResourceSystem.withAttackOutcome(aa.outcome, () => aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps)))
       : aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps)); // Retain contact until the whole special resolves.
+    if(c._animalAttack!==aa)return false; // The shared lunge interceptor may have synchronously cancelled this special.
     if (busy) return true;
     if (aa.hyped?.phase === 0 && replaySpecial(c, aa, deps)) return true;
     endAttackPresentation(c);
@@ -324,6 +326,10 @@
         if (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx)) {
           if (motion?.wind) rs.commitMovement?.(c, motion, i / splits, window.Combat?.deps?.movementFootingDepleted);
           return 'blocked';
+        }
+        if(window.BattleTactics?.hasTrap?.()){
+          const trapHit=window.BattleTactics.interceptLunge(c,nx,ny,state.lungeMaxDistancePx-state.lungeTraveledPx,step/splits);
+          if(trapHit){state.lungeTraveledPx+=step/splits*trapHit.fraction;return 'trapped';}
         }
         c.x = nx; c.y = ny;
         state.lungeTraveledPx += step / splits; // Authored progress, not extra wind distance: assisted lunges keep their original duration.
@@ -548,6 +554,7 @@
   function advanceLeap(c, state, dt, deps, afflictionBonuses) {
     const traveledBefore = state.lungeTraveledPx;
     const stopReason = advanceConeLunge(c, state, dt, deps);
+    if(stopReason==='trapped')return stopReason; // Do not restore the cancelled airborne pose.
     const leapProgress = state.lungeMaxDistancePx > 0.001 ? Math.min(1, state.lungeTraveledPx / state.lungeMaxDistancePx) : 1;
     c._banditLungeHopCurrent = (state.lungeProfile?.hopUnits || 0) * Math.sin(leapProgress * Math.PI);
     const movedPx = state.lungeTraveledPx - traveledBefore;
