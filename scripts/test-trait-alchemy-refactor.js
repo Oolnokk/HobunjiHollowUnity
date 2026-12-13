@@ -595,3 +595,28 @@ assert(F.primaryAction());F.update(.1);poseCanContinue=false;F.update(.5);poseCa
 assert.equal(inventory[flaskKey],1,'interrupted windup never spends the bottle');
 assert.equal(F.aiming,false);
 console.log('automated flask strike sampling, empty-hand recovery, cancellation and equipment handoff tests passed');
+
+// Recovery belongs to the explicit selection epoch, not the remaining bottle or current inventory index.
+let equipmentEpoch=0;
+flaskDeps.getEquipmentSelectionToken=()=>equipmentEpoch;
+const scopedChargeProps={};
+flaskDeps.getFlaskChargeStyles=()=>[{setProperty:(key,value)=>{scopedChargeProps[key]=value;}}];
+F.update(48);
+inventory[otherFlask]=1;heldKey=flaskKey;
+assert(F.throwSelectedRangedFlask());
+F.update(.6,0);
+assert.equal(inventory[otherFlask],1,'hit-stop cannot advance the player attack pose');
+F.update(.6,.6);
+assert.equal(inventory[otherFlask]||0,0,'strike consumes the bottle when the attack clock advances');
+assert.equal(F.diagnostics().phase,'recovering');
+assert.equal(scopedChargeProps['--flask-charge-fraction'],'"5/6"');
+const newSelection='explicit-manual-item';
+heldKey=newSelection;equipmentEpoch++;
+F.update(.44,.44);
+assert.equal(heldKey,newSelection,'recovery cannot overwrite a new manual selection');
+assert.equal(F.rangedFlaskDebug().lastThrow.restored,false);
+assert.equal(F.isQuickFlaskActive(),false);
+const openedStyle={};
+F.applyChargeStyle({setProperty:(key,value)=>{openedStyle[key]=value;}});
+assert.equal(openedStyle['--flask-charge-fraction'],'"5/6"','a newly opened arc inherits the current pool');
+console.log('Flask attack clock, scoped recharge styles and explicit selection ownership tests passed');

@@ -63,16 +63,19 @@ assert.equal(B.activateSelected(),false,'fourth deployment needs a replenished c
 player.x=0;
 const trapped={x:41.6,y:0,health:100,areaId:area,id:'trapped'};
 assert.equal(B.trapOwnsMovement({...trapped,isCompanion:true},area),false);
+assert.equal(B.trapOwnsMovement({...trapped,_festivalDuel:true},area),false,'standing contact honors duel exclusion');
+assert.equal(B.trapOwnsMovement({...trapped,combatTutorialTarget:true},area),false,'standing contact honors tutorial exclusion');
 assert.equal(B.trapOwnsMovement({...trapped,x:trapped.x+12},area),false,'narrow trap cannot capture beyond half-width');
 assert.equal(B.trapOwnsMovement(trapped,area),true);
 assert.equal(stopped,1);assert.equal(B.trapOwnsMovement(trapped,area),true);assert.equal(stopped,1);
+assert.equal(trapped._battleTrapHeld,true,'trap retains area ownership while captured');
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),true);
 assert.equal(impacts.length,1);assert.equal(impacts[0][1].bladedHazard,true);assert.equal(impacts[0][2],1);
 const second={...trapped,x:105.6,id:'second'};
 assert.equal(B.trapOwnsMovement(second,area),true,'separate trap holds a different enemy');
 assert.equal(B.trapChargeStatus().active,3);
 B.tick(4,area);assert.equal(B.trapChargeStatus().rechargeProgress,.5);
-B.tick(1.1,area);assert.equal(B.trapOwnsMovement(trapped,area),false);
+B.tick(1.1,area);assert.equal(B.trapOwnsMovement(trapped,area),false);assert.equal(trapped._battleTrapHeld,false,'expiry clears movement ownership');
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),false);
 assert.equal(B.trapChargeStatus().active,1);
 B.tick(2.9,area);assert.equal(B.trapChargeStatus().charges,1);
@@ -117,11 +120,11 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
 
 // The actual tactic module drives the same static arch nodes used by game.js.
 {
-  let mode='weapon', label='Battle tactic or ranged flask', level='', writes=0;
+  let mode='weapon', label='Battle tactic or ranged flask', level='', writes=0, domReads=0;
   let owner={battleTactic:'beastTrap'};
   const icon={textContent:'⚔️'},fraction={textContent:'',hidden:true},fill={hidden:true,style:{setProperty(_k,v){level=v;writes++;}}};
   const nodes={'.combat-tactic-icon':icon,'.combat-tactic-fraction':fraction,'.combat-tactic-level':fill};
-  const button={isConnected:true,querySelector:key=>nodes[key],getAttribute:()=>label,setAttribute:(_k,v)=>{label=v;}};
+  const button={isConnected:true,querySelector:key=>nodes[key],getAttribute:()=>{domReads++;return label;},setAttribute:(_k,v)=>{label=v;}};
   const hudWindow={TechniqueScrolls:{isBattleTacticUnlocked:()=>true}};
   vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window:hudWindow,document:{getElementById:()=>button}});
   const hud=hudWindow.BattleTactics;
@@ -129,7 +132,7 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
   hud.tick(0,area);
   assert.equal(icon.textContent,'🪤');assert.equal(fraction.textContent,'3/3');assert.equal(fill.hidden,true);
   assert.equal(hud.activateSelected(),true);assert.equal(fraction.textContent,'2/3');assert.equal(fill.hidden,false);
-  hud.tick(4,area);assert.equal(level,'50%');const before=writes;hud.tick(0,area);assert.equal(writes,before);
+  hud.tick(4,area);assert.equal(level,'50%');const before=writes,beforeReads=domReads;for(let i=0;i<120;i++)hud.tick(0,area);assert.equal(writes,before);assert.equal(domReads,beforeReads,'unchanged HUD frames never read DOM');
   mode='ranged';hud.tick(0,area);assert.equal(icon.textContent,'🍶');assert.equal(fraction.hidden,true);assert.equal(fill.hidden,true);
   hudWindow.AlchemyFlasks={chargeStatus:()=>({charges:4,maxCharges:6,rechargeProgress:.25})};
   hud.tick(0,area);assert.equal(fraction.textContent,'4/6');assert.equal(fraction.hidden,false);assert.equal(fill.hidden,false);assert.equal(level,'25%');
@@ -395,3 +398,26 @@ console.log('Hook collision deficit, body profile, and surface-specific afflicti
    glyph='';ui.render();assert.equal(get(tileId).querySelector('.loadout-glyph').textContent,'Unbound');
    console.log('Battle tactic tile, discovered-only dropdown, controller focus, remapping, compatibility, mounted context and Stats page tests passed');
  }
+
+// Repeated deployments use at most three actual furniture groups and restore the open A endpoint.
+{
+  const actor={x:0,y:0,angle:0,health:100};
+  let gearRecord={battleTactic:'beastTrap'},builds=0,disposed=0;
+  const visible=new Set(),asset={};
+  const scene={add(group){visible.add(group);group.parent=this;},remove(group){visible.delete(group);group.parent=null;}};
+  const vector=()=>({x:0,y:0,z:0,set(x,y,z){Object.assign(this,{x,y,z});return this;},clone(){return {...this};}});
+  const localWindow={TechniqueScrolls:{isBattleTacticUnlocked:()=>true},
+    AuthoredFurniture:{peek:()=>asset,buildGroup(){builds++;return {position:vector(),scale:vector(),quaternion:{identity(){},clone(){return {};}},userData:{furniturePuzzle:{motion:{durationSeconds:.12}},meshById:new Map()},traverse(cb){cb({geometry:{dispose(){disposed++;}}});}};}},
+    FurniturePuzzleRuntime:{applyMechanism(group,progress){group.progress=progress;}}};
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window:localWindow});
+  const tactics=localWindow.BattleTactics;
+  tactics.init({TILE:64,getPlayer:()=>actor,getGearInventory:()=>gearRecord,getCurrentArea:()=> 'farm',currentWeaponKey:()=> 'ordinary',getActiveScene:()=>scene,getGroundY:()=>0,canPlaceTrap:()=>true,canActivate:()=>true});
+  for(let i=0;i<3;i++){actor.x=i*64;assert(tactics.activateSelected());}
+  assert.equal(builds,3);assert.equal(visible.size,3);
+  tactics.tick(8,'farm');actor.x=192;assert(tactics.activateSelected());
+  assert.equal(builds,3,'fourth placement recycles rather than creates geometry');assert.equal(visible.size,3);
+  tactics.tick(48,'farm');assert.equal(visible.size,0);assert.equal(disposed,0);
+  assert(tactics.activateSelected());assert.equal(builds,3);assert.equal([...visible][0].progress,0,'recycled jaws begin open');
+  gearRecord={battleTactic:'beastTrap'};tactics.tick(0,'farm');assert.equal(visible.size,0);assert.equal(tactics.trapChargeStatus().charges,3);
+  console.log('Trap art pool cap, reuse and character cleanup tests passed');
+}
