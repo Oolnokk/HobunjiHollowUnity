@@ -79,7 +79,7 @@ const masteryAPI = vm.runInNewContext(masteryRegistration + '\n({ itemKey, regis
   window: { ObjectSpriteCatalog: { applyAll() {} } },
 });
 masteryAPI.registerItems(registeredItems);
-const tacticRegistration = between(techniqueSource, '  function registerBattleTacticItems(deps){', '  function heldBattleTacticItem(){');
+const tacticRegistration = between(techniqueSource, '  function registerBattleTacticItems(deps){', '  function ownedBattleTacticItem(key){');
 const techniqueRegistration = tacticRegistration + between(techniqueSource, '  function registerItems(deps) {', '  function captureItemDeps(deps) {');
 const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems', {
   SCROLLS: { 1: { key: 'techniqueScrollTier1', icon: '📜', label: 'Tier 1 Technique Scroll', desc: 'Learn a technique.' } },
@@ -87,7 +87,7 @@ const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems
   allComboManeuverManuals: () => [{ key: 'combatManualComboWhirl', icon: '📕', label: 'Whirl Combo Manual', abilityId: 'comboWhirl', desc: 'Learn a combo maneuver.' }],
   window: {
     CombatProgression: masteryAPI,
-    BattleTactics: { UNLOCK_ITEMS:{beastTrap:{key:'battleTacticBeastTrap',label:'Beast Trap',cat:'material',icon:'trap'},vault:{key:'battleTacticVaultScroll',label:'Vault Scroll',cat:'scroll',icon:'scroll'}}, TACTICS:{beastTrap:{label:'Beast Trap'},vault:{label:'Vault'}} }, // Verify registration and sorting of both item forms.
+    BattleTactics: { UNLOCK_ITEMS:{beastTrap:{key:'battleTacticBeastTrap',label:'Beast Trap',cat:'scroll',icon:'trap'},flaskHolster:{key:'battleTacticFlaskHolster',label:'Flask Holster',cat:'scroll',icon:'flask'},vault:{key:'battleTacticVaultScroll',label:'Vault Scroll',cat:'scroll',icon:'scroll'}}, TACTICS:{beastTrap:{label:'Beast Trap'},flaskHolster:{label:'Flask Holster'},vault:{label:'Vault'}} }, // Verify registration and sorting of both item forms.
     ObjectSpriteCatalog: { applyAll() {} },
     HobunjiInventoryActionMetadataBridge: { refresh() {} },
   },
@@ -95,11 +95,13 @@ const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems
 techniqueAPI(registeredItems);
 assert.equal(itemDefs.battleTacticBeastTrap.battleTacticUnlock,'beastTrap');
 assert.equal(itemDefs.battleTacticVaultScroll.battleTacticUnlock,'vault');
-assert(matches('material','battleTacticBeastTrap'));
+assert(!matches('material','battleTacticBeastTrap'));
+assert(matches('plans','battleTacticBeastTrap'));
+assert(matches('plans','battleTacticFlaskHolster'));
 assert(matches('plans','battleTacticVaultScroll'));
-const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick', 'combatManualComboWhirl'); // Captures all generated ranks/types plus both secondary literature classes.
+const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick', 'combatManualComboWhirl', 'battleTacticBeastTrap', 'battleTacticFlaskHolster', 'battleTacticVaultScroll'); // Captures all generated ranks/types plus both secondary literature classes.
 const retiredKeys = literatureKeys.filter(key => key.startsWith('mastery') && !itemDefs[key].masteryUnlock); // Legacy literature stays in the Pack but does not teach a lesson.
-assert.equal(literatureKeys.length, 33, '23 active literature items plus ten retired blunt tablets/scrolls');
+assert.equal(literatureKeys.length, 36, '23 active literature items, three tactic lessons and ten retired blunt tablets/scrolls');
 assert.equal(retiredKeys.length, 10, 'five retired ranks in both forms');
 for (const key of retiredKeys) {
   assert.ok(key.endsWith(':debuff_durationS_1_id_knockdown'));
