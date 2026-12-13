@@ -401,7 +401,7 @@
       return true;
     }
 
-    function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null) {
+    function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
       const player = liveDeps?.player;
       const wasLunging = !!player?.lunging;
       const exactReticleTarget = player
@@ -460,7 +460,7 @@
             }; // The reticle vector must be computed from the same body origin the melee collider uses, never from the head.
         const ray = point ? null : centeredCameraRay(rawInteractionRay, rawAimRay); // Compatibility fallback for older callers without the point dependency.
         const dx = point ? point.x - origin.x : Number(ray?.direction?.x);
-        const dy = point ? point.y - origin.y : Number(ray?.direction?.y);
+        const dy = horizontalOnly || hitTest?.horizontalOnly ? 0 : (point ? point.y - origin.y : Number(ray?.direction?.y)); // Circular attacks retain the native horizontal-only travel rule.
         const dz = point ? point.z - origin.z : Number(ray?.direction?.z);
         if (![dx, dy, dz].every(Number.isFinite)) return result;
         const vectorLength = Math.hypot(dx, dy, dz); // Normalizes the complete 3D origin-to-point ray before splitting travel/pitch.
@@ -599,7 +599,7 @@
     const combat = window.Combat;
     if (typeof combat?.meleeColliderVolume !== 'function') return null;
     const yaw = Math.atan2(Number(player.lungeDirY) || 0, Number(player.lungeDirX) || 0);
-    const pitch = Number(player.lungeAimPitch) || 0;
+    const pitch = hitTest?.horizontalOnly ? 0 : (Number(player.lungeAimPitch) || 0);
     // The real player doesn't move during the synchronous sweep/bisection.
     // Retain the original non-scratch core solution (including its rounding).
     const base = combat.meleeColliderVolume(player, {
@@ -616,19 +616,21 @@
     const willLeave = pursuit ? combat.comboData?.knockbackWillLeaveRange : null;
     const hookActive = window.BattleTactics?.hasHook?.() === true;
     for (const target of liveDeps?.hostileObjects || []) {
-      if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
+      if (!target || !(target.health > 0) || target.areaId !== currentArea || target._denHidden) continue;
       if (hookActive && window.BattleTactics.hookOwnsMovement(target)) continue;
       if (pursuit && (target._downed || target._deathTransitionStarted || target._inCutscene
-        || Number(target.invulnUntil) > strikeNow
-        || ((target.knockbackT > 0 || target.proneThrowT > 0) && willLeave?.(player, target, hitTest.rangePx, player.lungeT)))) continue;
-      candidates.push({ target, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
+        || Number(target.invulnUntil) > strikeNow)) continue;
+      const moving = !!willLeave && (target.knockbackT > 0 || target.proneThrowT > 0); // Only moving pursuit candidates need projection.
+      if (moving && willLeave(player, target, hitTest.rangePx, player.lungeT)) continue;
+      candidates.push({ target, moving, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }
     const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0, stopped: false };
     return {
       base, yaw, pitch, candidates, work,
       tile: Number(liveDeps?.TILE) || 64,
       rangePx: Math.max(0, Number(hitTest?.rangePx) || 0),
-      committedTarget: activeLungeTarget(),
+      committedTarget: hitTest?.horizontalOnly ? null : activeLungeTarget(), // A circular stop stays flat at every sweep sample.
+      willLeave, remainingS: player.lungeT, sampleAttacker: willLeave ? { x: 0, y: 0 } : null, // Recheck only geometrically intersecting moving targets at the actual clamp position.
       collider: { ...base, origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 0 } },
     }; // Owned by this one synchronous sweep, never reused across movement frames.
   }
@@ -667,6 +669,7 @@
   function hostileInsideLungeAt(sweep, sampleX, sampleY) {
     const collider = lungeColliderAt(sweep, sampleX, sampleY);
     sweep.work.samples++;
+    if (sweep.sampleAttacker) { sweep.sampleAttacker.x = sampleX; sweep.sampleAttacker.y = sampleY; }
     for (const candidate of sweep.candidates) {
       const { target } = candidate;
       let box = candidate.box; // Used immediately, never retain a custom provider's possibly shared scratch box.
@@ -678,7 +681,7 @@
       }
       if (box) {
         sweep.work.boxTests++;
-        if (colliderIntersectsBox(collider, box)) { sweep.contactTarget = target; return true; }
+        if (colliderIntersectsBox(collider, box) && (!candidate.moving || !sweep.willLeave(sweep.sampleAttacker, target, sweep.rangePx, sweep.remainingS))) { sweep.contactTarget = target; return true; }
         continue;
       }
       // Same compatibility fallback as combat-core.meleeHit when an actor's
@@ -688,7 +691,8 @@
       const distancePx = Math.hypot(dx, dz);
       const pointYaw = Math.atan2(dz, dx);
       const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - collider.yaw), Math.cos(pointYaw - collider.yaw)));
-      if (distancePx <= sweep.rangePx && yawDelta <= collider.halfConeRad) { sweep.contactTarget = target; return true; }
+      if (distancePx <= sweep.rangePx && yawDelta <= collider.halfConeRad
+        && (!candidate.moving || !sweep.willLeave(sweep.sampleAttacker, target, sweep.rangePx, sweep.remainingS))) { sweep.contactTarget = target; return true; }
     }
     return false;
   }
