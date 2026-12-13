@@ -10348,7 +10348,8 @@
         member.npcAlcoholState = window.HobunjiDrunkGameplayBridge?.serializeNpcAlcoholState?.() || {};
         member.npcWardrobeState = window.NpcWardrobe?.serialize?.() || {};
         if (window.FestivalSystem?.serialize) member.festivals = window.FestivalSystem.serialize(); // Missing script must not erase an existing festival ledger.
-        window.LivestockItemGenotypePersistence?.captureStagedOffering?.(member); // A juvenile offering commits its lineage with the bag and blessing, never in a separate write.
+        window.LivestockItemGenotypePersistence?.captureStagedOffering?.(member); // Juvenile offerings and merchant acquisitions commit lineage with the bag.
+        window.JubmirShop?.captureStagedStock?.(world); // The paid egg and world-scoped daily stock share the same commit.
         member.npcDiscoveredGiftTraits = window.NpcGifting?.serializeDiscoveredPrefs?.() || {};
         member.alchemyKnownEffects = window.AlchemySystem.serializeKnownEffects();
         member.alchemyKnownRecipes = window.AlchemySystem.serializeKnownRecipes();

@@ -124,6 +124,27 @@ async function run() {
     'the saved inventory count and saved lineage count agree after a festival sacrifice');
   assert.equal(persistence.consumeVariant('egg', 'other-gene', 1, () => { throw Error('must not consume'); }).ok,false,
     'stale selections cannot consume another animal accidentally');
-  console.log('inventory variants: exact lineage selection, persistence, qualities, festival offerings and cached head crops passed');
+  const beforePurchase = storage.hobunjiSaveMeta;
+  const failedPurchase = persistence.commitAcquisition('egg', carrier, () => {
+    const member = JSON.parse(beforePurchase).worlds[0].members.player;
+    persistence.captureStagedOffering(member);
+    assert.equal(member.livestockItemGenotypes.egg.length, 2);
+    return false;
+  });
+  assert.equal(failedPurchase, false);
+  assert.equal(storage.hobunjiSaveMeta, beforePurchase);
+  assert.equal(persistence.groupsFor('egg', 1)[0].count, 1);
+  inventory.egg++;
+  assert.equal(persistence.commitAcquisition('egg', carrier, () => {
+    const candidate = JSON.parse(storage.hobunjiSaveMeta);
+    const member = candidate.worlds[0].members.player;
+    persistence.captureStagedOffering(member);
+    member.nonGearInventory.egg = inventory.egg;
+    storage.hobunjiSaveMeta = JSON.stringify(candidate);
+    return true;
+  }), true);
+  persistence.reload();
+  assert.deepEqual(plain(persistence.groupsFor('egg', 2).map(group => group.genotype)), [coat, carrier]);
+  console.log('inventory variants: exact lineage selection, persistence, qualities, festival offerings, atomic purchases and cached head crops passed');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

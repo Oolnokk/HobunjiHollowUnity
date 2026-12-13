@@ -344,7 +344,7 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   window.JubmirDabinggiHounds = { escortCount: () => 2 };
   window.CreatureGenetics = { makeDefaultGenotype: () => JSON.parse(JSON.stringify(++rolls === 1 ? brown : black)) };
   window.InventoryStacks = { MAX_TOTAL: 9999, genotypeKey: JSON.stringify };
-  window.FarmAnimals = { queueItemGenotype: (key, genotype) => { queued.push({ key, genotype }); return true; } };
+  window.LivestockItemGenotypePersistence = { commitAcquisition: (key, genotype, save) => { save(); queued.push({ key, genotype }); return true; } };
   const walker = { _slagothimTrader: true, _slagothimCaravanId: caravan.id, rec: { id: `slagothim_trader:${caravan.id}:0` } };
   const genes = T.getHoundGenotypes(walker);
   assert.equal(genes.length, 2);
@@ -357,12 +357,12 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   const original = egg.qty;
   assert.equal(T.buy(caravan.id, egg.id, 2).ok, false, 'one lineage transaction at a time');
   const gold = inventory.gold;
-  window.FarmAnimals.queueItemGenotype = () => false;
+  window.LivestockItemGenotypePersistence.commitAcquisition = (key, genotype, save) => { assert.equal(inventory.gold, gold - egg.price); assert.equal(egg.qty, original - 1); return false; };
   assert.equal(T.buy(caravan.id, egg.id).ok, false);
   assert.equal(inventory.gold, gold);
   assert.equal(egg.qty, original);
   assert.equal(inventory.dabinggiHoundEgg, 0);
-  window.FarmAnimals.queueItemGenotype = (key, genotype) => { queued.push({ key, genotype }); return true; };
+  window.LivestockItemGenotypePersistence.commitAcquisition = (key, genotype, save) => { save(); queued.push({ key, genotype }); return true; };
   for (let n = 0; n < original; n++) assert.equal(T.buy(caravan.id, egg.id).ok, true);
   assert.equal(queued.length, original);
   assert.ok(queued.every(record => record.genotype.base.color === brown.base.color));

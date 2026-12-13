@@ -628,14 +628,16 @@
       }));
     }
     caravan.eggStockReady = true; // Keep zero-quantity rows and this flag so a sold-out visit cannot refill.
-    deps?.save?.();
     return true;
   }
 
   function getHoundGenotypes(walker) {
     const caravan = caravanForWalker(walker);
-    if (!caravan) return undefined; // Non-caravan escorts retain their existing behavior.
-    if (!ensureEggStock(caravan)) return null;
+    if (!caravan) return walker?._slagothimTrader ? null : undefined; // A retired caravan cannot roll a new unrelated escort.
+    if (!caravan.eggStockReady) {
+      if (!ensureEggStock(caravan)) return null;
+      deps?.save?.(); // Legacy/early escort initialization only; never a per-frame save.
+    }
     return caravan.members.find(member => walker.rec?.id === `slagothim_trader:${caravan.id}:${member.index}`)?.houndGenotypes || null;
   }
 
@@ -943,6 +945,7 @@
     const area = caravanArea(caravan);
     const route = legRoute(caravan);
     if (!area || !route || !deps?.makeNpcWalker || window.HarlyaoNightMarch?.suppressesExterior?.(area)) return;
+    if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Initialize older caravans before their walkers appear.
     caravan._building = true;
     const generation = caravan._generation = (caravan._generation || 0) + 1;
     const walkers = [];
@@ -1102,6 +1105,7 @@
     if (!gridForArea(CLOUD_FOREST)) { state.lastReason = 'cloud forest not generated yet'; return null; }
     const caravan = createCaravan(day);
     state.caravans.push(caravan);
+    ensureEggStock(caravan); // Included in the existing spawn save; no second full-world write.
     if (state.pendingTentRapport) {
       awardBanditTentRapport(state.pendingTentRapport);
       state.pendingTentRapport = 0;
@@ -1211,7 +1215,7 @@
   function openTrade(walker) {
     const caravan = caravanForWalker(walker) || state.caravans.find(c => c.id === openCaravanId);
     if (!caravan) return false;
-    ensureEggStock(caravan); // Also covers trade before the first escort poll and legacy visits.
+    if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Covers legacy visits before the first escort poll.
     openCaravanId = caravan.id;
     try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch (_) { /* ignore */ }
     ensurePanel().style.display = 'flex';
@@ -1267,17 +1271,25 @@
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > entry.qty || (entry.kind !== 'item' && quantity !== 1)) return { ok: false, reason: 'quantity' };
     if (gold < entry.price * quantity) { deps.showToast?.('Not enough ganang.', false); return { ok: false, reason: 'gold' }; }
     if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry))) { deps.showToast?.('You cannot carry that many.', false); return { ok: false, reason: 'full' }; }
-    if (entry.genotype && (quantity !== 1 || typeof window.FarmAnimals?.queueItemGenotype !== 'function')) return { ok: false, reason: 'genotype' };
-    let savedByClothingGrant = false; // Pack grant owns the atomic member save.
+    const lineage = window.LivestockItemGenotypePersistence; // Canonical atomic lineage writer; no independent queue save.
+    if (entry.genotype && (quantity !== 1 || typeof lineage?.commitAcquisition !== 'function')) return { ok: false, reason: 'genotype' };
+    let savedByGrant = false; // Clothing and lineage grants own the atomic member save.
     if (entry.kind === 'item') {
       const owned = num(deps.inventory[entry.key], 0);
       const maxTotal = num(window.InventoryStacks?.MAX_TOTAL, 9999); // Shared bag cap (js/inventory-stacks.js).
       if (owned + quantity > maxTotal) { deps.showToast?.('You cannot carry any more of that.', false); return { ok: false, reason: 'full' }; }
       deps.inventory[entry.key] = owned + quantity;
-      if (entry.genotype && window.FarmAnimals.queueItemGenotype(entry.key, JSON.parse(JSON.stringify(entry.genotype))) === false) {
-        deps.inventory[entry.key] = owned; // A failed durable lineage write must not grant a generic egg or debit stock.
-        deps.showToast?.('Could not save that egg lineage. Try again.', false);
-        return { ok: false, reason: 'genotype' };
+      if (entry.genotype) {
+        deps.inventory.gold = gold - entry.price * quantity;
+        entry.qty -= quantity;
+        if (!lineage.commitAcquisition(entry.key, entry.genotype, () => deps.save?.())) {
+          deps.inventory[entry.key] = owned;
+          deps.inventory.gold = gold;
+          entry.qty += quantity;
+          deps.showToast?.('Could not save that egg purchase. Try again.', false);
+          return { ok: false, reason: 'genotype' };
+        }
+        savedByGrant = true;
       }
       if (entry.key.startsWith('cv_')) window.CropVarieties?.refreshBrushes?.(); // Imported seed becomes a farm-editor option immediately after buying.
     } else if (entry.kind === 'clothing') {
@@ -1299,21 +1311,21 @@
         deps.showToast?.('That clothing is not available.', false);
         return { ok: false, reason: 'clothing' };
       }
-      savedByClothingGrant = true;
+      savedByGrant = true;
       window.EquipmentPanel?.buildPackClothingSection?.();
     } else if (entry.kind === 'trinket') {
       if (!window.TrinketSystem?.grant?.(entry.trinketId, 'slagothim', quantity)) { deps.showToast?.('That trinket is not available.', false); return { ok: false, reason: 'trinket' }; }
     } else if (entry.kind === 'relic') {
       if (!window.HarlyaoRelics?.grantBoundRelic?.(entry.relic)) { deps.showToast?.('That blade is not available.', false); return { ok: false, reason: 'relic' }; }
     }
-    if (!savedByClothingGrant) {
+    if (!savedByGrant) {
       deps.inventory.gold = gold - entry.price * quantity;
       entry.qty -= quantity;
     }
     deps.showToast?.(`Bought ${quantity}× ${entry.label} for ${entry.price * quantity}g.`, true);
     deps.buildInventoryGrid?.();
     deps.refreshActionBar?.();
-    if (!savedByClothingGrant) deps.save?.();
+    if (!savedByGrant) deps.save?.();
     if (openCaravanId === caravanId) renderPanel();
     return { ok: true };
   }

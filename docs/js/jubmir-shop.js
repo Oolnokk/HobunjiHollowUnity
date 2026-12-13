@@ -10,7 +10,13 @@
   // game.js on purpose — both are shared across every save-scoped shop and
   // loot-pool system, not owned by Jubmir alone — and come in through deps.
   let deps = null;
+  let stagedStock = null; // Only during an atomic purchase; captured into the same world as the member inventory.
   function init(injectedDeps) { deps = injectedDeps; }
+  function captureStagedStock(world) {
+    if (!stagedStock) return;
+    if (world.id !== stagedStock.worldId) throw new Error('Jubmir stock world changed during purchase');
+    world.jubmirStock = stagedStock.stock;
+  }
 
   function _loadJubmirStock() {
     const worldId = deps.tothalWorldId();
@@ -43,8 +49,8 @@
   function _jubmirEggEntry() {
     return (deps.getShopStock().jubmirWares?.goods || []).find(e => e.key === 'dabinggiHoundEgg') || {
       key: 'dabinggiHoundEgg', icon: '🥚', name: 'Dabinggi-hound Egg',
-      desc: 'A rare, non-native find. Matches Jubmir's hounds; two or three restocked daily.',
-      price: 200, givesGenotype: 'dabinggi-hound', restockDays: 1, maxPerRestock: 1,
+      desc: "A rare, non-native find. Matches Jubmir's hounds; two or three restocked daily.",
+      price: 200, givesGenotype: 'dabinggi-hound', restockDays: 1, maxPerRestock: 3,
     };
   }
 
@@ -83,20 +89,32 @@
     const gold = deps.inventory.gold || 0;
     if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry, stock))) { deps.showToast('Not enough ganang, stock or inventory space.', false); return; }
     const owned = deps.inventory[entry.key] || 0;
-    if (entry.givesGenotype && (!stock.eggGenotype || typeof window.FarmAnimals?.queueItemGenotype !== 'function')) return;
-    deps.inventory[entry.key] = owned + quantity;
-    if (entry.givesGenotype && window.FarmAnimals.queueItemGenotype(entry.key, JSON.parse(JSON.stringify(stock.eggGenotype))) === false) {
-      deps.inventory[entry.key] = owned;
-      deps.showToast('Could not save that egg lineage. Try again.', false);
+    const lineage = window.LivestockItemGenotypePersistence;
+    if (entry.givesGenotype && (!stock.eggGenotype || typeof lineage?.commitAcquisition !== 'function')) {
+      deps.showToast('Egg lineage is not ready yet.', false);
       return;
     }
+    deps.inventory[entry.key] = owned + quantity;
     deps.inventory.gold = gold - entry.price * quantity;
     stock.purchasedByKey[entry.key] = purchased + quantity;
-    _saveJubmirStock(stock);
+    if (entry.givesGenotype) {
+      let committed = false;
+      try {
+        stagedStock = { worldId: deps.tothalWorldId(), stock };
+        committed = lineage.commitAcquisition(entry.key, stock.eggGenotype, () => deps.saveMemberWorldData()) === true;
+      } finally { stagedStock = null; }
+      if (!committed) {
+        deps.inventory[entry.key] = owned;
+        deps.inventory.gold = gold;
+        stock.purchasedByKey[entry.key] = purchased;
+        deps.showToast('Could not save that egg purchase. Try again.', false);
+        return;
+      }
+    } else _saveJubmirStock(stock);
     deps.showToast(`Bought ${quantity}× ${entry.name} from Jubmir!`, true);
     renderJubmirShopPage();
     deps.buildInventoryGrid();
-    deps.saveMemberWorldData();
+    if (!entry.givesGenotype) deps.saveMemberWorldData(); // Egg acquisition already committed the complete snapshot.
   }
 
   function renderJubmirShopPage() {
@@ -134,5 +152,6 @@
     init,
     render: renderJubmirShopPage,
     getStock: getJubmirStock,
+    captureStagedStock,
   };
 })();
