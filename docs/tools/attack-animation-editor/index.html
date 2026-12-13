@@ -361,7 +361,8 @@ canvas{display:block;width:100%;height:100%}
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderPin1"></script>
+<script src="../../js/shoulder-pet-attachment-runtime.js?v=20261202rigBodyDraw1"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261212shoulderPin2"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -448,9 +449,11 @@ shoulderPivotDot.renderOrder=100;
 shoulderPivotDot.visible=false;
 rig.add(shoulderPivotDot);
 const shoulderReferenceDot=shoulderPivotDot.clone(); // Cyan anatomical reference, separate from the yellow rotation origin.
-shoulderReferenceDot.material=new THREE.MeshBasicMaterial({color:0x22d3ee,depthTest:false,depthWrite:false});
+shoulderReferenceDot.material=new THREE.MeshBasicMaterial({color:0x22d3ee,depthTest:false,depthWrite:false,wireframe:true});
+shoulderReferenceDot.scale.setScalar(1.45); // Both independent markers stay visible when exactly coincident.
 shoulderReferenceDot.name='editor_shoulder_reference_marker';
 rig.add(shoulderReferenceDot);
+const shoulderMarkerReadback={gap:0,valid:false}; // Actual world-space attachment error for the mobile debug panel.
 const shoulderPivotScratch=window.SharedAttackPose.createShoulderHaftScratch(THREE); // Reused for both marker positions.
 
 function avatarCfg() { return window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {}; }
@@ -592,7 +595,8 @@ function updateRotationPreview(dt, now) {
     const orbit = rotationPreviewHasCamera() ? ' · orbit ' + Math.floor(THREE.MathUtils.radToDeg(phase)) + '°' : '';
     const shoulder = shoulderRestPreviewSnapshot();
     const rest = shoulder ? ' · ' + shoulder.lastReason + ' · character yaw ' + (shoulder.yawDeg ?? 0).toFixed(1) + '° · character pitch ' + (shoulder.pitchDeg ?? 0).toFixed(1) + '° · offset yaw ' + (shoulder.offsetYawDeg ?? 0).toFixed(1) + '°' + (shoulder.offsetYawFeasible === false ? ' (near-pivot fallback, ' + Math.round(100*(shoulder.offsetYawConfidence ?? 0)) + '% confidence)' : '') + ' · authored yaw ' + (shoulder.authoredYawDeg ?? 0).toFixed(1) + '° · rest-relative bounds ' + (shoulder.authoredYawMinDeg?.toFixed(1) ?? '—') + '° to ' + (shoulder.authoredYawMaxDeg?.toFixed(1) ?? '—') + '° · neck gap ' + (shoulder.neckPivotDistance ?? 0).toFixed(3) + ' · shoulder ' + (shoulder.pivotPercent ?? 70).toFixed(0) + '%' : '';
-    $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit + rest;
+    const pin=shoulder&&shoulderMarkerReadback.valid?' · pin gap '+shoulderMarkerReadback.gap.toFixed(5)+' · UV '+(shoulder.sourcePixelX?.toFixed(1)??'—')+','+(shoulder.sourcePixelY?.toFixed(1)??'—')+' · haft '+((shoulder.haftFraction??0)*100).toFixed(2)+'% · binds '+(shoulder.sourceBinds??0)+'/'+(shoulder.haftBinds??0):'';
+    $('rotationPreviewStatus').textContent = rotationPreview.mode + head + orbit + rest + pin;
   }
 }
 for (const mode of rotationPreviewModes) {
@@ -2329,6 +2333,7 @@ function updateGroundPreviewStatus(now){
 }
 function applyPoseToRig(pose) {
   shoulderPivotDot.visible=shoulderReferenceDot.visible=false;
+  shoulderMarkerReadback.valid=false;
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
   applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw);
@@ -2419,16 +2424,18 @@ function applyPoseToRig(pose) {
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
   const primaryGrip = editorToolGrip(); // Scaling keeps its original main-hand pivot; shoulder rotations use the anatomical pivot.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, primaryGrip, toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
+  const shoulderPreviewActive=currentActionId==='heavy_idle'&&previewT<=.00001&&anim.poses.neutral.shoulderRested&&!anim.headRelative&&!handCalibrationPresentationActive&&!rotationPreview.captureActive;
+  const shoulderNeutralFrame=shoulderPreviewActive?SharedAttackPose.captureShoulderRestNeutralFrame(toolHolder):null;
   applyWeaponGroundPreview();
   // Only the still Heavy stance uses this cached corrective layer. Raw gizmo
   // authoring remains uncorrected so dragging does not bake avoidance into the pose.
-  if (currentActionId === 'heavy_idle' && previewT <= .00001 && anim.poses.neutral.shoulderRested && !anim.headRelative && !handCalibrationPresentationActive && !rotationPreview.captureActive) {
+  if (shoulderPreviewActive) {
     const neutral=anim.poses.neutral; // The live attachment and both markers share the same material point.
     let pin=null;
     if(gizmoMode==='off'){
-      SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,neutral,Math.sign(toolBase.position.x),currentToolKey,-rig.rotation.y*neckPreviewStrength);
+      SharedAttackPose.applyShoulderRest(THREE,toolHolder,toolPlaneMesh,avatarModel,rig,neutral,Math.sign(toolBase.position.x),currentToolKey,-rig.rotation.y*neckPreviewStrength,shoulderNeutralFrame);
       pin=SharedAttackPose.shoulderRestAttachmentFor(toolHolder);
-    }else if(SharedAttackPose.resolveShoulderRestAttachment(toolHolder,toolPlaneMesh,avatarModel,neutral.shoulderPivotPercent,currentToolKey,shoulderPivotScratch,neutral)){
+    }else if(SharedAttackPose.resolveShoulderRestAttachment(toolHolder,toolPlaneMesh,avatarModel,neutral.shoulderPivotPercent,currentToolKey,shoulderPivotScratch,neutral,false,shoulderNeutralFrame)){
       pin={point:shoulderPivotScratch.pinPoint,reference:shoulderPivotScratch.reference};
     }
     if(pin){
@@ -2436,6 +2443,8 @@ function applyPoseToRig(pose) {
       // independently transformed points must coincide, even during head turn.
       toolHolder.localToWorld(shoulderPivotDot.position.copy(pin.point));
       toolHolder.parent.localToWorld(shoulderReferenceDot.position.copy(pin.reference));
+      shoulderMarkerReadback.gap=shoulderPivotDot.position.distanceTo(shoulderReferenceDot.position);
+      shoulderMarkerReadback.valid=true;
       rig.worldToLocal(shoulderPivotDot.position);rig.worldToLocal(shoulderReferenceDot.position);
       shoulderPivotDot.visible=shoulderReferenceDot.visible=true;
     }
