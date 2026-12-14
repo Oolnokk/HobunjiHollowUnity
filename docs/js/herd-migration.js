@@ -213,7 +213,7 @@
     const perf=window.PerfProfiler?.begin('unobserved herd simulation');
     try{advanceUnloaded(worldKey,ordinal,spawn,restore);}
     finally{
-      window.HerdOffAreaSimulation.recordPass((typeof performance!=='undefined'?performance.now():Date.now())-started);
+      window.HerdOffAreaSimulation?.recordPass?.((typeof performance!=='undefined'?performance.now():Date.now())-started);
       window.PerfProfiler?.end(perf);
     }
   }

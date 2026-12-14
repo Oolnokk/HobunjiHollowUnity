@@ -7,14 +7,23 @@
   const metrics={active:0,pending:0,frames:0,lastMs:0,meanMs:0,peakMs:0}; // Pose-only CPU timing for mobile diagnostics.
   const now=()=>typeof performance!=='undefined'?performance.now():Date.now();
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-  function farthestPixel(data,w,h,frame){
-    if(!data||!w||!h||!frame)return null;
+  function frameBounds(w,h,frame){
     const x0=clamp(Math.floor(frame.x*w),0,w-1),x1=clamp(Math.ceil((frame.x+frame.width)*w),x0+1,w);
     const y0=clamp(Math.floor(frame.y*h),0,h-1),y1=clamp(Math.ceil((frame.y+frame.height)*h),y0+1,h);
+    return {x0,x1,y0,y1};
+  }
+  function farthestPixel(data,w,h,frame){
+    if(!data||!w||!h||!frame)return null;
+    const {x0,x1,y0,y1}=frameBounds(w,h,frame);
     // Native animal art faces left: scan the chathead crop only, not tails or unrelated opaque pixels.
     for(let x=x0;x<x1;x++){let sum=0,n=0;for(let y=y0;y<y1;y++)if(data[(y*w+x)*4+3]>=128){sum+=y;n++;}
       if(n){const mean=sum/n;let best=-1,dist=Infinity;for(let y=y0;y<y1;y++)if(data[(y*w+x)*4+3]>=128&&Math.abs(y-mean)<dist){best=y;dist=Math.abs(y-mean);}return {u:(x+.5)/w,v:(best+.5)/h};}}
     return null;
+  }
+  function readMouthAnchor(ctx,w,h,frame){
+    const {x0,x1,y0,y1}=frameBounds(w,h,frame),cw=x1-x0,ch=y1-y0; // Read only the chathead, not the entire body texture.
+    const uv=farthestPixel(ctx.getImageData(x0,y0,cw,ch).data,cw,ch,{x:0,y:0,width:1,height:1});
+    return uv?{u:(x0+uv.u*cw)/w,v:(y0+uv.v*ch)/h}:null;
   }
   function anchor(kind){
     const api=window.AnimalChatheadFrame;
@@ -27,7 +36,7 @@
         if(!w||!h||!frame)return;
         let ctx=source.getContext?.('2d');
         if(!ctx){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0);}
-        const uv=farthestPixel(ctx.getImageData(0,0,w,h).data,w,h,frame);
+        const uv=readMouthAnchor(ctx,w,h,frame);
         anchors.set(kind,uv);
       }).catch(error=>window.__farmLog?.('[hip grip pose] '+kind+': '+String(error?.message||error),'combat'));
     }
@@ -50,32 +59,40 @@
   function sample(plane,uv,out,tmp,mirror=false){
     const geo=plane?.geometry,skin=plane?.applyBoneTransform||plane?.boneTransform;
     if(!geo?.attributes?.position||!skin||!plane.skeleton)return false;
-    let cached=samples.get(geo); // No string allocation on the per-frame sampling path.
-    if(!cached||cached.u!==uv.u||cached.v!==uv.v||cached.mirror!==mirror){cached={u:uv.u,v:uv.v,mirror,triangle:triangleAt(geo,uv.u,uv.v,mirror)};samples.set(geo,cached);}
+    let pair=samples.get(geo); // Front/back can share geometry; independent entries avoid alternating cache misses.
+    if(!pair){pair=[null,null];samples.set(geo,pair);}
+    const slot=mirror?1:0;let cached=pair[slot];
+    if(!cached||cached.u!==uv.u||cached.v!==uv.v){cached={u:uv.u,v:uv.v,triangle:triangleAt(geo,uv.u,uv.v,mirror)};pair[slot]=cached;}
     const tri=cached.triangle;if(!tri)return false;
     plane.updateWorldMatrix(true,true);plane.skeleton.update();out.set(0,0,0);
-    for(let j=0;j<3;j++){const n=tri.indices[j];tmp.fromBufferAttribute(geo.attributes.position,n);skin.call(plane,n,tmp);plane.localToWorld(tmp);out.addScaledVector(tmp,tri.weights[j]);}
+    for(let j=0;j<3;j++){const n=tri.indices[j];tmp.fromBufferAttribute(geo.attributes.position,n);skin.call(plane,n,tmp);out.addScaledVector(tmp,tri.weights[j]);}
+    plane.localToWorld(out); // Affine transforms commute with barycentric interpolation; one world conversion rather than three.
     return Number.isFinite(out.x+out.y+out.z);
+  }
+  function findHipNodes(root,time=now()){
+    if(!root?.getObjectByName)return null;
+    let record=hipNodes.get(root);
+    if(record?.hips&&record.hips[0].parent&&record.hips[1].parent)return record.hips;
+    if(record&&!record.hips&&time<record.retryAt)return null; // Animals without these nodes must not scan their whole rig every frame.
+    const left=root.getObjectByName('left_hip'),right=root.getObjectByName('right_hip');
+    record={hips:left&&right?[left,right]:null,retryAt:time+1000};hipNodes.set(root,record);return record.hips;
   }
   function hipPoint(c,h,root,tile,out,first){
     const side=c._attachment.slot,angle=Number.isFinite(h.facing)?h.facing:Number(h.angle)||0;
     const sx=-Math.sin(angle),sz=Math.cos(angle);
-    if(root?.getObjectByName){
-      let hips=hipNodes.get(root);
-      if(!hips||!hips[0]?.parent||!hips[1]?.parent){hips=[root.getObjectByName('left_hip'),root.getObjectByName('right_hip')];if(hips.every(Boolean))hipNodes.set(root,hips);}
-      if(hips.every(Boolean)){
+    const hips=findHipNodes(root);
+    if(hips){
         hips[0].getWorldPosition(first);hips[1].getWorldPosition(out);
         const diff=(first.x-out.x)*sx+(first.z-out.z)*sz;
         // Both slots always select different hip bones, including a side-on portrait.
         if((diff>=0?1:-1)===side)out.copy(first);
         return true;
-      }
     }
     // Quadrupeds without humanoid hip bones retain a grounded body-side anchor.
     const width=Number(h.visualModelWidth||h.def?.modelWidth)||.75;
     const centerY=Number(root?.position?.y);
-    const ground=Number(window.Combat?.deps?.worldSurfaceY?.(h.x,h.y))||0;
-    out.set(h.x/tile+sx*side*width*.27,Number.isFinite(centerY)?centerY:ground+(Number(h.groundLift??h.halfHeight)||.4),h.y/tile+sz*side*width*.27);
+    const groundY=Number.isFinite(centerY)?centerY:(Number(window.Combat?.deps?.worldSurfaceY?.(h.x,h.y))||0)+(Number(h.groundLift??h.halfHeight)||.4); // No terrain query when the host rig supplies its height.
+    out.set(h.x/tile+sx*side*width*.27,groundY,h.y/tile+sz*side*width*.27);
     return true;
   }
   function release(c){const s=sessions.get(c);if(!s)return;s.session.release({restoreUnaffectedProperties:true});sessions.delete(c);}
@@ -151,5 +168,5 @@
       metrics.peakMs=Math.max(metrics.peakMs,metrics.lastMs);
     }else metrics.lastMs=0;
   }
-  window.HipGripPose=Object.freeze({pinVisuals,release,farthestPixel,triangleAt,snapshot:()=>({...last,...metrics})});
+  window.HipGripPose=Object.freeze({pinVisuals,release,farthestPixel,triangleAt,readMouthAnchor,findHipNodes,sampleMouth:sample,snapshot:()=>({...last,...metrics})});
 })();

@@ -21,4 +21,31 @@ const warpedTri=P.triangleAt(warped,.125,.75,true);
 assert.equal(warpedTri.weights[0],.5);assert.equal(warpedTri.weights[1],.25);assert.equal(warpedTri.weights[2],.25);
 w.HipGrip={forEachRider:()=>{}};P.pinVisuals('test',null,null);
 assert.equal(P.snapshot().active,0);assert.equal(P.snapshot().frames,0);assert.equal(P.snapshot().lastMs,0);
+// Verify the real readback is confined to the crop and returns the same original UV.
+let pixelsRead=0;
+const ctx={getImageData(x,y,w,h){pixelsRead=w*h;const crop=new Uint8Array(w*h*4);
+  for(let r=0;r<h;r++)for(let c=0;c<w;c++)crop[(r*w+c)*4+3]=rgba[((y+r)*8+x+c)*4+3];
+  return {data:crop};}};
+const cropPoint=P.readMouthAnchor(ctx,8,6,{x:.25,y:1/6,width:.5,height:5/6});
+assert.equal(pixelsRead,20);assert(Math.abs(cropPoint.u-point.u)<1e-10&&Math.abs(cropPoint.v-point.v)<1e-10);
+let searches=0,ready=false;
+const left={parent:{}},right={parent:{}},root={getObjectByName(name){searches++;return ready?(name==='left_hip'?left:right):null;}};
+for(let ms=0;ms<1000;ms+=16)assert.equal(P.findHipNodes(root,ms),null);
+assert.equal(searches,2,'missing hip nodes only search once per second');
+ready=true;assert.equal(P.findHipNodes(root,1000)[0],left);
+assert.equal(P.findHipNodes(root,1001)[1],right);assert.equal(searches,4,'late hip nodes resolve and are cached');
+let uvReads=0,worldConversions=0;
+const vertices=[[0,0,0],[1,0,0],[0,1,0],[1,1,0]];
+const geometry={...geo,attributes:{uv:{...geo.attributes.uv,getX:i=>{uvReads++;return geo.attributes.uv.getX(i);}},position:{}}};
+const vector=()=>({x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;},
+  fromBufferAttribute(a,i){return this.set(...vertices[i]);},
+  addScaledVector(v,s){this.x+=v.x*s;this.y+=v.y*s;this.z+=v.z*s;return this;}});
+const plane={geometry,skeleton:{update(){}},updateWorldMatrix(){},applyBoneTransform(){},localToWorld(v){worldConversions++;v.x+=4;v.y+=8;v.z+=12;}};
+const out=vector(),tmp=vector(),uv={u:.25,v:.75};
+assert(P.sampleMouth(plane,uv,out,tmp,false));assert.equal(out.x,4.25);assert.equal(out.y,8.25);assert.equal(out.z,12);
+assert(P.sampleMouth(plane,uv,out,tmp,true));
+const firstReads=uvReads;
+for(let i=0;i<10;i++)assert(P.sampleMouth(plane,uv,out,tmp,i%2===0));
+assert.equal(uvReads,firstReads,'front/back cache entries do not evict one another');
+assert.equal(worldConversions,12,'only one world transformation per interpolated mouth sample');
 console.log('PASS opaque chathead extremity, indexed, mirrored and warped UV interpolation, idle pose diagnostics');
