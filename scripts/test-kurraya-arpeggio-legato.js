@@ -201,6 +201,7 @@ const primedChannels = []; // Records which mobile voices require their first us
 const compatibility = {
   state:compatibilityState, AUTO_PICK_COMPAT_VOICES:8,PULSE_LOOKAHEAD_MS:90,
   nowMs: () => 500,
+  nextSharedBeatAt: () => 1000,
   canUseCompatibilitySampler:() => compatibilityState.playbackEngine === 'compat',
   primeGestureMediaChannel:key => {
     primedChannels.push(key);
@@ -227,4 +228,54 @@ assert.match(pulseSource,/nextAutomaticMediaChannel\(\)/,
   'automated notes and strums must use the rotating mobile media channels rather than one shared voice');
 assert.match(engine,/primeAutomaticMediaChannels\(\); \/\/ The human note press authorizes the entire mobile polyphony pool/,
   'mobile notes should prepare polyphony within the next real human gesture');
+// Exercise actual tap timing and scheduling with a deterministic shared clock.
+let gridNow = 0; // Simulated monotonic transport time for taps, release and lookahead.
+const gridTimers = []; // Captures the callback deadline rather than using wall-clock timers.
+const gridState = {game:{active:false},pluckInputMode:'arp-forward-16',pluckGeneration:1,pluckStep:0,pluckTimer:null,pluckNextPulseAt:0,autoReleaseTail:null};
+const gridHarness = {
+  state:gridState, PULSE_LOOKAHEAD_MS:90,
+  FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}},
+  nowMs:()=>gridNow,
+  sharedTransportData:()=>({transportElapsedMs:gridNow,quarterBeatMs:500,countInMs:0}),
+  pluckIntervalMs:mode=>mode==='arp-forward-8'?250:125,
+  automaticPatternDefinition:()=>({kind:'arp'}),
+  canUseCompatibilitySampler:()=>false,
+  setTimeout:(callback,delay)=>{gridTimers.push({callback,delay});return gridTimers.length;},
+  clearTimeout:()=>{}, playFrettedPluckPulse:()=>{},
+  automaticPluckLabel:()=> 'Forward Roll', noteMidi:()=>60, midiName:()=> 'C4',
+  refs:{transportStatus:{}}, log:()=>{}
+};
+vm.runInNewContext([
+  extractFunction('automaticTapTiming'),extractFunction('nextSharedBeatAt'),
+  extractFunction('nextAutomaticSubdivisionAt'),extractFunction('automaticPulseTimerDelay'),
+  extractFunction('armAutomaticPulseAt'),extractFunction('scheduleFrettedPluckContinuation'),
+  extractFunction('beginAutoReleaseTail')
+].join('\n')+'\nthis.timing=automaticTapTiming; this.schedule=scheduleFrettedPluckContinuation; this.release=beginAutoReleaseTail; this.delay=automaticPulseTimerDelay;',gridHarness);
+for (const [mode,pressedAt,expectedAttacks,expectedNext] of [
+  ['arp-forward-8',30,2,250],
+  ['arp-forward-8',310,1,500],
+  ['arp-forward-16',30,4,125],
+  ['arp-forward-16',140,3,250],
+  ['arp-forward-16',310,2,375],
+  ['arp-forward-16',440,1,500]
+]) {
+  gridNow=pressedAt;
+  Object.assign(gridState,{pluckInputMode:mode,pluckTimer:null,pluckNextPulseAt:0,autoReleaseTail:null});
+  const timing=gridHarness.timing(gridNow); // Nearest-beat scoring is independent of the playback anchor.
+  assert.equal(timing.beatAnchorAt,0,'even a late tap belongs to the current beat');
+  assert.equal(timing.errorMs,pressedAt<=250?pressedAt:pressedAt-500,'retain nearest-beat scoring');
+  const fret={noteIndex:0,modeOffset:0,pressedAt,beatAnchorAt:timing.beatAnchorAt,beatMs:timing.beatMs,tapErrorMs:timing.errorMs};
+  const scheduled=gridHarness.schedule(gridState.pluckGeneration,fret);
+  assert.equal(scheduled.totalTapAttacks,expectedAttacks,mode+' at '+pressedAt+'ms');
+  assert.equal(gridState.pluckNextPulseAt,expectedNext);
+  gridNow+=5;
+  assert.ok(gridHarness.release(fret,'tap'));
+  assert.equal(gridState.autoReleaseTail.stopAt,500,'a quick release must not extend into the following beat');
+  assert.equal(gridState.pluckNextPulseAt,expectedNext,'release preserves the next unplayed subdivision or silent cleanup');
+  if(expectedNext===500)assert.equal(gridTimers.at(-1).delay,500-gridNow,'boundary cleanup is not scheduled early');
+}
+gridNow=440;
+gridState.autoReleaseTail=null;
+assert.equal(gridHarness.delay(500),60,'held roll must not queue a new-beat attack before release is known');
+assert.equal(gridHarness.delay(625),95,'interior subdivisions retain Web Audio lookahead');
 console.log('Kurraya arpeggio legato regression checks passed.');
