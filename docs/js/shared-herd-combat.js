@@ -31,7 +31,7 @@
     const g=state(c);
     if(!g||!live(attacker,g.area)||attacker===c||attacker.herdKey===c.herdKey)return false;
     if(g.mode==='retreat')return true;
-    if(c.isHerdMother||kind(c)==='moot'||fighting(c)||opposing(c,attacker))begin(g,attacker,'attacked');
+    if(!fighting(c)&&(c.isHerdMother||kind(c)==='moot'||opposing(c,attacker)))begin(g,attacker,'attacked'); // A committed inter-herd battle does not switch factions on each incidental hit.
     return fighting(c);
   }
   function choose(c,candidates,area) {
@@ -86,12 +86,14 @@
     const active=new Map(); // One roster pass; pairwise checks are on groups, not every world actor.
     for(const c of actors||[])if(eligible(c)&&live(c,area)){
       const key=area+'|'+c.herdKey;let g=active.get(key);
-      if(!g){g=groups.get(key)||{key,area,herdKey:c.herdKey,mode:'idle',initial:0};g.members=[];active.set(key,g);groups.set(key,g);}
+      if(!g){g=groups.get(key)||{key,area,herdKey:c.herdKey,mode:'idle',initial:0};g.previous=g.members;g.members=[];active.set(key,g);groups.set(key,g);}
       g.members.push(c);c._sharedHerd=g;
     }
     for(const [key,g] of groups)if(g.area===area&&!active.has(key))groups.delete(key);
     const herdList=[...active.values()];
     for(const g of herdList){
+      if(g.previous?.length&&!g.members.some(c=>g.previous.includes(c))){g.mode='idle';g.initial=0;g.target=null;g.opponent=null;g.patchId=null;g.reason=null;} // A legacy midnight replacement reusing a slot is not the previous herd.
+      g.previous=null;
       g.initial=Math.max(g.initial,g.members.length);
       if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
       if(g.mode==='fight'&&g.members.length<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
@@ -125,14 +127,15 @@
     }
     for(const g of herdList)if(g.mode==='fight'&&g.opponent){
       const other=active.get(area+'|'+g.opponent);
-      if(other?.mode==='idle')begin(other,g.members[0],'herd defense');
+      if(!other||other.mode==='retreat')end(g);
+      else if(other.mode==='idle')begin(other,g.members[0],'herd defense');
     }
   }
   function apply(c,players) {
     const g=state(c);if(!g||g.mode==='idle')return false;
     window.HobunjiTerritorialWildlife?.yieldToHerd?.(c); // Remove any warning-only zero-speed and infinite-cost overrides before shared combat.
     if(g.mode==='retreat'){if(c.state!=='return'){clearCombat(c);c.state='return';}return true;}
-    if(!live(g.target,g.area))return false;
+    if(!live(g.target,g.area)&&!g.opponent)return false;
     if(window.Combat?.animalAttacks?.isBusy?.(c)||window.Combat?.telegraph?.isBusy?.(c))return true;
     const other=g.opponent?groups.get(g.area+'|'+g.opponent):null;
     const target=other?choose(c,other.members,g.area):g.target;if(!target)return false;
