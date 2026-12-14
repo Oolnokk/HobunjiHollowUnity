@@ -45,7 +45,7 @@ function recoverOver(id, seconds, framesPerSecond = 60) {
 
 for (const id of [
   'bruisedHealth', 'corrodedHealth', 'woundedStamina', 'infectedStamina',
-  'frostbittenStamina', 'shatteredStamina', 'scentMarkedHealth', 'drunkenHealth',
+  'frostbittenStamina', 'shatteredStamina', 'scentMarkedHealth', 'drunkenHealth', 'windblownStamina',
 ]) assert.equal(rs.getAfflictionNaturalRecoveryScale(id), .25, id + ' recovers at quarter speed');
 for (const id of [
   'congealedHealth', 'woundedHealth', 'windedStamina', 'drunkenFooting', 'shamblingFooting',
@@ -56,6 +56,7 @@ for (const id of ['bleedingHealth', 'burningHealth', 'kindlingHealth', 'poisoned
 approx(recoverOver('bruisedHealth', 1).recovered, .9);
 approx(recoverOver('congealedHealth', 1).recovered, 2.88);
 approx(recoverOver('windedStamina', 1).recovered, 3.6);
+approx(recoverOver('windblownStamina', 4).recovered, 4.5, .00001);
 
 // Amphibious Fish installs Wounded Health after ResourceSystem initialized.
 // It must still be in the cached generic-recovery loop.

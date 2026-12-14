@@ -193,7 +193,7 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   assert.equal(ResourceSystem.getAffliction(player, id), 32);
   assert.equal(ResourceSystem.movementDebug(player).windYawDeg, direction, 'one gust keeps its direction');
   tick(player, .5);
-  assert.equal(ResourceSystem.getAffliction(player, id), 29.8, 'lull allows normal recovery');
+  assert.equal(ResourceSystem.getAffliction(player, id), 31.5, 'lull allows quarter-speed recovery');
   assert.equal(playerApplications, 1);
   tick(player, .5);
   assert.equal(playerApplications, 2, 'next gust is one fresh application');
@@ -204,12 +204,12 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   fireSources = [{ x: 1, z: 1, y: 0, radius: 1.5 }];
   nowMs += 151;
   tick(player, 1);
-  assert(Math.abs(ResourceSystem.getAffliction(player, id) - (beforeFire - 13.5)) <= .11, 'nearby fire cancels buildup and triples passive recovery');
+  assert(Math.abs(ResourceSystem.getAffliction(player, id) - (beforeFire - 3.375)) <= .11, 'nearby fire cancels buildup and triples passive recovery');
   assert.equal(ResourceSystem.movementDebug(player).stormWindPhaseS, null, 'fire terminates the old gust');
   const beforeIndoor = ResourceSystem.getAffliction(player, id);
   area = 'map_i_test';
   tick(player, 1);
-  assert(Math.abs(ResourceSystem.getAffliction(player, id) - Math.max(0, beforeIndoor - 13.5)) <= .11, 'interior independently accelerates removal even during a storm');
+  assert(Math.abs(ResourceSystem.getAffliction(player, id) - Math.max(0, beforeIndoor - 3.375)) <= .11, 'interior independently accelerates removal even during a storm');
   area = 'farm'; fireSources = []; nowMs += 151;
   const previousApplications = playerApplications;
   tick(player, .5);
@@ -229,6 +229,32 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   }
   assert(amounts.every(amount => amount === 10.1), 'incoming affliction modifiers are accumulated before quantization at every tick rate');
   unregister();
+  // Check the original buildup rate against the reduced recovery over multiple gust/lull cycles.
+  for (const fps of [10, 30, 60, 144, 240]) {
+    const actor = makeEntity({ stamina: 100, x: 64, y: 64, lastAttackAttemptAt: nowMs - 4000, lastAttackReceivedAt: nowMs - 4000 });
+    windowStub.Combat.deps.player = actor;
+    strength = .12; // Authored onset intensity, even while quiet/rested.
+    for (let i = 0; i < fps * 9; i++) tick(actor, 1 / fps);
+    assert.equal(ResourceSystem.getAffliction(actor, id), 5.4, 'mild wind accumulates across two gust/lull cycles');
+    strength = 1;
+    for (let i = 0; i < fps * 18; i++) tick(actor, 1 / fps);
+    assert(ResourceSystem.getAffliction(actor, id) >= 98.8, 'original peak buildup reaches the cap despite rested recovery');
+  }
+  // Natural recovery is reduced globally, not just in weather; direct cleanses remain exact.
+  strength = 0;
+  for (const fps of [10, 60, 144, 240]) {
+    for (const rested of [false, true]) {
+      const actor = makeEntity({ stamina: 100, x: 64, y: 64, ...(rested ? { lastAttackAttemptAt: nowMs - 4000, lastAttackReceivedAt: nowMs - 4000 } : {}) });
+      windowStub.Combat.deps.player = actor;
+      ResourceSystem.addAffliction(actor, id, 40);
+      ResourceSystem.addAffliction(actor, 'leadboundStamina', 40);
+      for (let i = 0; i < fps * 4; i++) tick(actor, 1 / fps);
+      assert.equal(ResourceSystem.getAffliction(actor, id), rested ? 31 : 35.5, 'combat-inflicted Windblown recovers four times slower in clear weather');
+      assert.equal(ResourceSystem.getAffliction(actor, 'leadboundStamina'), rested ? 4 : 22, 'other affliction recovery is unchanged');
+      assert.equal(ResourceSystem.removeAffliction(actor, id, 10), 10, 'explicit cleanses are not slowed');
+    }
+  }
+  strength = 1;
   windowStub.Combat.deps.player = player;
   const offFloor = makeEntity({ stamina: 100, x: 64, y: 64, physicalFeetY: 3 });
   windowStub.Combat.deps.player = offFloor;

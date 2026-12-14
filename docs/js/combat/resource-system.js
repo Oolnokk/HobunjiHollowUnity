@@ -756,6 +756,7 @@
     bruisedHealth: .25, corrodedHealth: .25,
     woundedStamina: .25, infectedStamina: .25,
     frostbittenStamina: .25, shatteredStamina: .25,
+    windblownStamina: .25, // Shared passive recovery scale for combat Windblown, storm lulls and warmth.
     scentMarkedHealth: .25, drunkenHealth: .25,
     congealedHealth: .8, woundedHealth: .8,
     windedStamina: .8, drunkenFooting: .8,
