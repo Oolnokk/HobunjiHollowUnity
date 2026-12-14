@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261214predictPursuit2';
+import { EnemyPreview } from './preview.js?v=20261214camGeoPursuit1';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

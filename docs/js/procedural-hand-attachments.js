@@ -18,7 +18,6 @@
   const IDLE_MEDIAL_YAW_DEG = 90;
   const RIGHT_SHOULDER_AXIS_TWIST_DEG = 180; // Applied around the local Y axis line. Source hand GLBs point fingers along local -Y, so local +Y is the wrist/proximal direction used by elbow targeting.
   const OUTLINE_OCCLUDER_DEPTH_LAYER = globalThis.HobunjiRenderLayers?.PNG_OCCLUDER ?? 4; // Used by the game's pre-shell depth replay so the parrot body primitive can still produce a clean shell.
-  const PARROT_BODY_SHELL_Y_PADDING = 0.02; // Keeps the body-coloured shell just beyond the highest keratin digit, before the continuous mesh becomes the portrait-covered wing.
   let showGripGuides = false;
   let showPaperHandGuide = false; // Editor-only by use: no geometry is created until the Attack Animation Editor explicitly enables the locked reference.
   let gameDeps = null;
@@ -265,51 +264,7 @@
     return materials.filter(Boolean).map(material => material.userData?.hobunjiHandRole || null);
   }
 
-  function trimmedShellIndexBelowY(THREE, geometry, maxY) {
-    const position = geometry?.getAttribute?.('position'); // Supplies model-local Y values for separating the hand end of the continuous body/wing primitive.
-    const sourceIndex = geometry?.getIndex?.(); // Preserves the full index for colour and portrait-aware depth draws.
-    if (!position?.count || !sourceIndex?.array?.length || !Number.isFinite(maxY)) return null;
-
-    const kept = []; // Becomes the shell-only triangle list used during the inverted-hull render pass.
-    const source = sourceIndex.array;
-    for (let offset = 0; offset + 2 < source.length; offset += 3) {
-      const a = source[offset], b = source[offset + 1], c = source[offset + 2];
-      const triangleMaxY = Math.max(position.getY(a), position.getY(b), position.getY(c)); // Rejects shell triangles that cross upward into the portrait-covered arm/wing continuation.
-      if (triangleMaxY <= maxY) kept.push(a, b, c);
-    }
-    if (kept.length === 0 || kept.length === source.length) return null;
-
-    const IndexArray = source.constructor; // Retains the GLB's existing Uint16/Uint32 index width.
-    const shellIndex = new THREE.BufferAttribute(new IndexArray(kept), 1); // Swapped in only for this mesh's shell draw by procedural-hand-outline-parity.js.
-    geometry.setAttribute('hobunjiShellIndexStorage', shellIndex); // Keeps the alternate GPU buffer owned by/disposable with this cloned geometry.
-    return shellIndex;
-  }
-
-  function configureParrotBodyShell(THREE, root) {
-    let keratinMaxY = -Infinity; // Derives the hand/wing boundary from the highest modeled keratin digit instead of a hard-coded export coordinate.
-    root?.traverse?.(child => {
-      if (!child?.isMesh || !meshHandRoles(child).includes('keratin')) return;
-      child.geometry?.computeBoundingBox?.();
-      keratinMaxY = Math.max(keratinMaxY, Number(child.geometry?.boundingBox?.max?.y));
-    });
-    if (!Number.isFinite(keratinMaxY)) return null;
-
-    const maxShellY = keratinMaxY + PARROT_BODY_SHELL_Y_PADDING; // Leaves a small overlap above the digits so the hand shell closes beneath the portrait art.
-    let sourceTriangles = 0; // Diagnostic total for the continuous body/wing primitive before shell trimming.
-    let shellTriangles = 0; // Diagnostic total retained around the visible hand after trimming.
-    let trimmedMeshes = 0; // Diagnostic count; the current parrot export contains one body/wing primitive per hand.
-    root?.traverse?.(child => {
-      if (!child?.isMesh || !meshHandRoles(child).includes('body')) return;
-      const sourceIndex = child.geometry?.getIndex?.(); // Counts and preserves the full body/wing colour geometry.
-      const shellIndex = trimmedShellIndexBelowY(THREE, child.geometry, maxShellY); // Contains only the exposed hand end for shell rendering.
-      if (!sourceIndex || !shellIndex) return;
-      child.userData = { ...child.userData, hobunjiShellIndex: shellIndex };
-      sourceTriangles += sourceIndex.count / 3;
-      shellTriangles += shellIndex.count / 3;
-      trimmedMeshes++;
-    });
-    return trimmedMeshes > 0 ? { axis: 'local-y', maxShellY, sourceTriangles, shellTriangles, trimmedMeshes } : null;
-  }
+  // The parrot body/wing primitive keeps its full outline shell, wing included (a hand-only shell trim was removed).
 
   function loaderForThree(THREE) {
     if (typeof THREE?.GLTFLoader === 'function') return Promise.resolve(new THREE.GLTFLoader());
@@ -400,8 +355,6 @@
       child.receiveShadow = true;
       if (child.userData?.noOutline !== true) child.layers.enable(1);
     });
-    const parrotBodyShellTrim = modelKey === 'parrot' ? configureParrotBodyShell(THREE, clone) : null; // Used by runtime diagnostics to confirm geometry-level clothing protection.
-    if (parrotBodyShellTrim) clone.userData.parrotBodyShellTrim = parrotBodyShellTrim;
     return clone;
   }
 
@@ -440,7 +393,6 @@
     group.userData.canonicalFit = canonicalFit;
     group.userData.authoredOriginPreserved = true;
     group.userData.shoulderAxisTwistDeg = side === 'right' ? RIGHT_SHOULDER_AXIS_TWIST_DEG : 0;
-    group.userData.parrotBodyShellTrim = clone.userData.parrotBodyShellTrim || null;
     markOutline(group);
     return group;
   }
@@ -637,6 +589,7 @@
     };
 
     let overwearOcclusion = null, overwearProfile = options.profile; // Own the current outfit across live hand-model profile edits.
+    let cameraGeometry = null; // Camera-relative shoulder tilt + far-wing flattening owner (js/camera-relative-hand-geometry.js), created with the api below.
     function syncOverwearOcclusion(modelKey) {
       if (modelKey === 'parrot') {
         if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile) || null;
@@ -696,6 +649,7 @@
         rec.calibration.add(visual); // The visual is downstream of model calibration; socket orientation remains owned by grip/shoulder systems.
         markOutline(visual); // Reassert layer 1 after every visual replacement, including the left hand.
         visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh); });
+        cameraGeometry?.attach(visual); // Registers this visual's wing primitive(s); presentation only, applied over the solved pose.
         if (typeof options.onHandVisualReplaced === 'function') {
           try { options.onHandVisualReplaced(side, visual); } // Handles async fallback-to-GLB swaps without a permanent preview polling loop.
           catch (error) { console.warn('[ProceduralHandAttachments] visual replacement callback failed:', error); }
@@ -956,7 +910,7 @@
         return out;
       },
       refreshModelProfile,
-      refreshOverwearMask(profile) { overwearProfile = profile; return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
+      refreshOverwearMask(profile) { overwearProfile = profile; cameraGeometry?.refresh(profile); return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
       setPaperHandGuideVisible, // Public only so the standalone editor can lazily toggle its locked x-ray reference.
       placePaperHandGuideWorld, // Frame driver supplies the UNCALIBRATED primary-grip frame so calibration sliders move the GLB against this fixed scaffold.
       hidePaperHandGuideTarget,
@@ -965,6 +919,7 @@
         state.disposed = true;
         state.loadGeneration++;
         overwearOcclusion?.dispose();
+        cameraGeometry?.dispose();
         unsubscribe?.();
         activeRigs.delete(api);
         parent.remove(root);
@@ -999,8 +954,8 @@
           rightShoulderAxisTwistDeg: RIGHT_SHOULDER_AXIS_TWIST_DEG,
           parrotBodyLayerPortraitOcclusion: 'ordinary-depth+owner-overwear-stencil',
           overwearOcclusion: overwearOcclusion?.debug() || null, // Mobile diagnostics report mask readiness, draws and safe fallbacks.
+          cameraGeometry: cameraGeometry?.debug() || null, // Camera-relative tilt per side, wing primitives and overwear-mask status.
           latestChange: 'Parrot body/wing geometry uses physical depth except for the owner\'s isolated overwear alpha.',
-          parrotBodyShellTrim: activeVisual?.userData?.parrotBodyShellTrim || null,
           bodySurfaceTexture: 'wavy_surface.png',
           paperHandGuide: {
             visible: !!paperGuide?.visible,
@@ -1013,6 +968,10 @@
         };
       },
     };
+    if (options.avatarRoot) {
+      cameraGeometry = global.HobunjiCameraRelativeHandGeometry?.create(THREE, { root: options.avatarRoot, rig: api, profile: overwearProfile }) || null;
+      for (const side of ['left', 'right']) if (sockets[side]?.visual) cameraGeometry?.attach(sockets[side].visual); // Visuals installed before the api existed.
+    }
     activeRigs.add(api);
     return api;
   }

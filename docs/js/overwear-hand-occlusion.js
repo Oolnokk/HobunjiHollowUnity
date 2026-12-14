@@ -20,7 +20,7 @@
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
-    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0};
+    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0};
     function releaseFaces(){
       finish();
       if(faces)for(const face of Object.values(faces)){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
@@ -97,6 +97,7 @@
     }
     function begin(renderer,scene,camera,material){
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
+      if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
       finish();
       global.PantsGarmentRenderer?.finishFootOcclusion?.(); // The scratch bit is never shared by overlapping draws.
       if(material.colorWrite===false&&material.depthWrite===false)return; // Nothing to occlude in this submission.
