@@ -21,7 +21,14 @@ class Vec {
   distanceTo(p){return Math.sqrt(this.distanceToSquared(p));}
   fromBufferAttribute(a,i){return this.set(a.getX(i),a.getY(i),a.getZ(i));}
 }
-const THREE={Vector3:Vec};
+class Box {
+  constructor(min,max){this.min=min;this.max=max;}
+  clone(){return new Box(this.min.clone(),this.max.clone());}
+  union(other){for(const k of ['x','y','z']){this.min[k]=Math.min(this.min[k],other.min[k]);this.max[k]=Math.max(this.max[k],other.max[k]);}return this;}
+  getSize(out){return out.set(this.max.x-this.min.x,this.max.y-this.min.y,this.max.z-this.min.z);}
+  getCenter(out){return out.set((this.min.x+this.max.x)/2,(this.min.y+this.max.y)/2,(this.min.z+this.max.z)/2);}
+}
+const THREE={Vector3:Vec,Box3:Box};
 const deps={TILE:1,player:{health:100}};
 const box={min:new Vec(-1,0,-1),max:new Vec(1,3,1)};
 const body={box,width:2,height:3,depth:2};
@@ -71,6 +78,41 @@ const fallbackHostile = {...hostile,avatarRef:{group:buildHostileRig(window,{met
 assert(!shot(fallbackHostile,0,2.5),'fallback pivot is not a real hostile head');
 const missingHostile = {...hostile,avatarRef:{group:buildHostileRig(window,null,{x:50,y:25})}};
 assert(!shot(missingHostile,0,2.5),'missing head mask cannot award a headshot');
+
+// Run the actual cached broad-phase builder with a separately placed rider.
+// No render or GPU skinning is needed for the coarse component volumes.
+{
+  const broadStart=source.indexOf('  function avatarNodeForActor('), broadEnd=source.indexOf('  // Cache the five authored UV samples',broadStart);
+  assert(broadStart>=0&&broadEnd>broadStart);
+  const broadDeps={TILE:1,player:{},getFrameSerial:()=>1};
+  const broad=new Function('THREE','deps','performance','const AIM_EPSILON=1e-6,HITBOX_MIN_DEPTH_TILES=.2,ACTOR_HITBOX_CACHE_MS=16,actorHitboxCache=new WeakMap();let actorHitboxReuses=0,actorHitboxBuilds=0;'+source.slice(broadStart,broadEnd)+';return {actorHitbox,segmentHitboxInterval};')(THREE,broadDeps,{now:()=>1});
+  const group={isObject3D:true,userData:{portraitModelWidth:1,portraitModelHeight:1,portraitVerticalPlacementRatio:.5},position:new Vec(0,.5,0),scale:new Vec(1,1,1),getWorldPosition(out){return out.set(this.position.x,this.position.y,this.position.z);},getWorldScale(out){return out.set(1,1,1);}};
+  const rider={userData:{portraitModelWidth:1,portraitModelHeight:1},position:new Vec(1.5,2,0),scale:new Vec(1,1,1),parent:group};
+  const riderPlane={parent:rider,position:new Vec(),scale:new Vec(1,1,1),getWorldPosition(out){return out.set(rider.position.x,rider.position.y,rider.position.z);},getWorldScale(out){return out.set(1,1,1);}};
+  rider.userData.neckRig={...hostile.avatarRef.group.userData.neckRig,skinnedPlane:riderPlane};
+  const mounted={health:100,isBandit:true,avatarRef:{group,riderMount:{upper:rider}}};
+  const first=broad.actorHitbox(mounted);
+  assert.equal(first.parts.length,2);
+  const crosses=(x,y,hitbox)=>broad.segmentHitboxInterval(new Vec(x,y,-2),new Vec(x,y,2),hitbox,.01);
+  assert(crosses(1.5,2,first),'elevated rider receives projectile contacts');
+  assert(crosses(0,.5,first),'existing lower body remains hittable');
+  assert(!crosses(.75,1.25,first),'gap between components does not register a phantom hit');
+  assert.equal(broad.actorHitbox(mounted),first,'unchanged compound pose reuses cache');
+  rider.position.y=3;
+  const moved=broad.actorHitbox(mounted);
+  assert(moved!==first,'rider pose changes invalidate even within the same frame');
+  assert(crosses(1.5,3,moved));
+  assert(!crosses(1.5,2,moved));
+  const realResolver=window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition;
+  window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition=(root,p)=>{
+    assert.equal(root,rider,'head sampling uses the real upper-body root');
+    return new Vec(rider.position.x+(p.x-50)/50,rider.position.y+(25-p.y)/50,0);
+  };
+  const mountedGeometry=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber','const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2;let lastHeadshot=null;'+block+';return {headshotForImpact};')(window,THREE,broadDeps,broad.actorHitbox,actorNode,(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
+  assert(mountedGeometry.headshotForImpact(mounted,new Vec(1.5,3,-2),new Vec(1.5,3,-.49),.01),'actual elevated rider head is classified');
+  assert(!mountedGeometry.headshotForImpact(mounted,new Vec(0,.5,-2),new Vec(0,.5,-.49),.01),'lower-body shot is not a rider headshot');
+  window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition=realResolver;
+}
 
 assert(!shot(humanoid,0,1.4),'torso is not a headshot');
 assert(!shot(humanoid,.6,2.5),'off-center shot is not a headshot');
