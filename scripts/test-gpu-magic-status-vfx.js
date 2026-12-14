@@ -6,6 +6,7 @@ const context={console,navigator:{},self:{}};context.window=context;vm.createCon
 function load(path){vm.runInContext(fs.readFileSync(path,'utf8'),context,{filename:path});}
 load('docs/vendor/three/three.webgpu.global.min.js');
 load('docs/config/gpu-aura-layout.js');
+load('docs/js/ice-stalagmite-coverage.js');
 load('docs/js/gpu-magic-status-vfx.js');
 const T=context.THREE,G=context.GpuMagicStatusVfx;
 // Use the real eye store and anatomy resolver for both authored and inherited portraits.
@@ -43,13 +44,13 @@ for(const id of G.ids){assert.ok(registry.some(e=>e.id===id),id+' must correspon
 assert.ok(!G.has('bleedingHealth')&&!G.has('woundedStamina')&&!G.has('blackStamina'));
 for(const nodeMaterials of [false,true]){
  context.HobunjiRenderer={nodeMaterials};
- const batch=G.createBatch(scene,4);const mesh=scene.children[0];
+ const batch=G.createBatch(scene,2);const mesh=scene.children[0];
  assert.ok(mesh.isInstancedMesh&&mesh.material.depthTest&&!mesh.material.depthWrite);
- batch.begin(camera,1);batch.add('frostbittenStamina',anatomy);batch.end();
- assert.equal(mesh.count,4);assert.equal(batch.debugSnapshot().uploadBytes,368+(nodeMaterials?4*88:0));
+ batch.begin(camera,1);batch.add('currentStamina',anatomy);batch.end();
+ assert.equal(mesh.count,2);assert.equal(batch.debugSnapshot().uploadBytes,184+(nodeMaterials?2*88:0));
  const colorVersion=mesh.geometry.getAttribute('magicTint').version,styleVersion=mesh.geometry.getAttribute('magicStyle').version;
- batch.begin(camera,2);batch.add('frostbittenStamina',anatomy);batch.add('guardianHealth',anatomy);batch.end();
- assert.equal(batch.debugSnapshot().dropped,1);assert.equal(batch.debugSnapshot().uploadBytes,256+(nodeMaterials?4*88:0));
+ batch.begin(camera,2);batch.add('currentStamina',anatomy);batch.add('guardianHealth',anatomy);batch.end();
+ assert.equal(batch.debugSnapshot().dropped,1);assert.equal(batch.debugSnapshot().uploadBytes,128+(nodeMaterials?2*88:0));
  assert.equal(mesh.geometry.getAttribute('magicTint').version,colorVersion);
  assert.equal(mesh.geometry.getAttribute('magicStyle').version,styleVersion);
  const pos=new T.Matrix4();mesh.getMatrixAt(0,pos);assert.ok(pos.elements[12]<0&&pos.elements[14]>0);
@@ -74,8 +75,9 @@ const planar=G.createBatch(scene,32);planar.begin(camera,1);
 planar.add('windblownStamina',anatomy,0,{x:1,y:0});
 planar.add('moralizedStamina',anatomy);planar.add('pactHealth',anatomy);
 for(let i=0;i<6;i++)planar.add('furiousStamina',anatomy);
+for(let i=0;i<4;i++)planar.add(i%2?'kindlingHealth':'burningHealth',anatomy);
 planar.end();const stats=planar.debugSnapshot();
-assert.equal(stats.warpAnchors,4);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
+assert.equal(stats.warpAnchors,2);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
 const main=scene.children.find(x=>x.name==='gpu_magic_status_batch'),warp=scene.children.find(x=>x.name==='gpu_magic_warp_batch'),rocks=scene.children.find(x=>x.name==='gpu_magic_pebbles_batch');
 assert.ok(warp&&rocks&&rocks.geometry.getAttribute('pebbleIndex').count>0);
 assert.equal(stats.pebblesPerAura,36);assert.equal(stats.pebbles,432);
@@ -105,28 +107,39 @@ const limbRoot=new T.Group(),limbGeo=new T.BoxGeometry(.18,.25,.13),sourceMesh=n
 limbRoot.position.set(.3,.4,0);limbRoot.rotation.z=.4;limbRoot.scale.x=-1;
 const limbAnatomy={...anatomy,surfaceNode:id=>id==='leftHand'?limbRoot:null};
 context.HobunjiRenderer={nodeMaterials:true};
-const limbBatch=G.createBatch(scene,8);limbBatch.begin(camera,1);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();
+const limbBatch=G.createBatch(scene,8);limbBatch.begin(camera,1);limbBatch.add('frostbittenStamina',limbAnatomy,0,null,0,null,'hands');limbBatch.end();
 assert.equal(limbBatch.debugSnapshot().limbAnchors,1);assert.equal(limbBatch.debugSnapshot().limbDraws,1);assert.equal(limbBatch.debugSnapshot().limbWarpDraws,1);
 const surface=scene.children.find(o=>o.name==='gpu_magic_limb_light_tsl'),surfaceWarp=scene.children.find(o=>o.name==='gpu_magic_limb_refraction_tsl');
 assert.equal(surface.geometry,limbGeo);assert.equal(surfaceWarp.geometry,limbGeo);assert.ok(surface.matrix.determinant()<0);assert.ok(surface.matrix.elements[12]>.2);
 for(const object of [surface,surfaceWarp]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
-limbRoot.position.x=.8;limbBatch.begin(camera,2);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.ok(surface.matrix.elements[12]>.7);
+limbRoot.position.x=.8;limbBatch.begin(camera,2);limbBatch.add('frostbittenStamina',limbAnatomy,0,null,0,null,'hands');limbBatch.end();assert.ok(surface.matrix.elements[12]>.7);
 limbBatch.begin(camera,2.5);limbBatch.add('furiousStamina',limbAnatomy);limbBatch.end();
 const shapedRocks=scene.children.find(o=>o.name==='gpu_magic_pebbles_batch'),rockFrame=new T.Matrix4();shapedRocks.getMatrixAt(0,rockFrame);assert.ok(rockFrame.determinant()>0);assert.ok(Math.abs(rockFrame.elements[12]-.8)<.01);assert.ok(rockFrame.elements[0]<.54&&Math.abs(rockFrame.elements[0])>.1);assert.equal(limbBatch.debugSnapshot().pebbles,72);
-limbBatch.begin(camera,2.8);limbBatch.add('frostbittenStamina',limbAnatomy,0,{x:1,y:0},1);limbBatch.add('furiousStamina',limbAnatomy,0,{x:1,y:0},2);limbBatch.add('mirroredHealth',limbAnatomy,0,{x:1,y:0},0);limbBatch.end();
+limbBatch.begin(camera,2.8);limbBatch.add('frostbittenStamina',limbAnatomy,0,{x:1,y:0},1,null,'hands');limbBatch.add('furiousStamina',limbAnatomy,0,{x:1,y:0},2);limbBatch.add('mirroredHealth',limbAnatomy,0,{x:1,y:0},0);limbBatch.end();
 assert.equal(limbBatch.debugSnapshot().limbAnchors,1);assert.equal(limbBatch.debugSnapshot().limbDraws,1);assert.equal(limbBatch.debugSnapshot().stackedLimbs,1);
-const blend=surface.material.uniforms;assert.equal(blend.plumes.value.y,1);assert.equal(blend.trails.value.z,1);assert.equal(blend.blobs.value.x,1);assert.equal(blend.stack.value.y,1);assert.equal(blend.stack.value.z,1);assert.equal(blend.stack.value.w,1);assert.equal(surfaceWarp.material.uniforms.trails.value.z,1);
-limbBatch.begin(camera,2.85);limbBatch.add('windblownStamina',{...limbAnatomy,surfaceNode:id=>id==='leftFoot'?limbRoot:null},0,{x:0,y:1},0);limbBatch.add('furiousStamina',limbAnatomy,0,{x:1,y:0},1);limbBatch.end();assert.ok(Math.abs(surface.material.uniforms.windFlow.value.dot(surface.material.uniforms.localFlow.value))<.01,'wind and wake directions remain independent');
+const blend=surface.material.uniforms;assert.equal(blend.plumes.value.y,1);assert.equal(blend.trails.value.z,1);assert.equal(blend.blobs.value.x,1);assert.equal(blend.stack.value.y,1);assert.equal(blend.stack.value.z,1);assert.equal(blend.stack.value.w,1);assert.equal(surfaceWarp.material.uniforms.trails.value.z,1);assert.notEqual(blend.motion0.value.y,blend.motion1.value.y);assert.notEqual(blend.motion1.value.y,blend.motion2.value.y);
+limbBatch.begin(camera,2.85);limbBatch.add('windblownStamina',{...limbAnatomy,surfaceNode:id=>id==='leftFoot'?limbRoot:null},0,{x:0,y:1},0);limbBatch.add('furiousStamina',limbAnatomy,0,{x:1,y:0},1);limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,1,'wind lines do not claim a limb surface');assert.equal(limbBatch.debugSnapshot().limbWarpDraws,0);
 limbBatch.begin(camera,2.9);limbBatch.add('mirroredHealth',limbAnatomy);limbBatch.end();assert.equal(surface.material.uniforms.plumes.value.y,0);assert.equal(surface.material.uniforms.trails.value.z,0);
 const layout=context.HobunjiGpuAuraLayout,key=G.layoutKey('frostbittenStamina','leftHand');
 assert.equal(key,G.layoutKey('furiousStamina','leftHand'));
 assert.ok(layout.set(key,{scale:[1.5,2,1],offset:[.12,.20,0]}));
-limbBatch.begin(camera,2.95);limbBatch.add('furiousStamina',limbAnatomy);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();
+limbBatch.begin(camera,2.95);limbBatch.add('furiousStamina',limbAnatomy);limbBatch.add('frostbittenStamina',limbAnatomy,0,null,0,null,'hands');limbBatch.end();
 assert.ok(Math.abs(surface.matrix.elements[12]-.92)<.01);assert.ok(Math.abs(surface.matrix.elements[13]-.60)<.01);assert.ok(Math.abs(surface.matrix.elements[0])>1.5);
 assert.equal(surfaceWarp.matrix.elements[12],surface.matrix.elements[12]);shapedRocks.getMatrixAt(0,rockFrame);assert.ok(Math.abs(rockFrame.elements[12]-.92)<.01);
 layout.reset(key);
-limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
+limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy,0,null,0,null,'hands');limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
 limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
+// Static casing geometry and direction are independent of live movement.
+const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
+const casingAnatomy={...anatomy,surfaceNode:()=>casingRoot};
+const casingBatch=G.createBatch(scene,8);
+casingBatch.begin(camera,4);casingBatch.add('temperedFooting',casingAnatomy,0,{x:1,y:0});casingBatch.end();
+assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().pebbleAnchors,0);
+const stone=scene.children.find(o=>o.visible&&o.material?.vertexColors&&o.geometry?.userData?.iceFullPositions);assert.ok(stone);const stoneMatrix=stone.matrix.clone();
+casingBatch.begin(camera,5);casingBatch.add('temperedFooting',casingAnatomy,0,{x:-1,y:0});casingBatch.end();assert.ok(stoneMatrix.equals(stone.matrix));
+casingBatch.begin(camera,6);casingBatch.add('frostbittenStamina',casingAnatomy);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().limbWarpDraws,0);
+casingBatch.begin(camera,7);casingBatch.add('leadboundStamina',casingAnatomy,0,null,undefined,null,null,.5);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(scene.children.find(o=>o.visible&&o.material?.name==='gpu_magic_lead_wrap_glsl').material.uniforms.progress.value,.5);
+casingBatch.dispose();scene.remove(casingRoot);assert.equal(scene.children.length,0);
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
 // recipe tests separately cover blood/puffs and their reserved budgets.
 let tick,enabled=false,clock=0;
