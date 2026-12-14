@@ -519,7 +519,27 @@ assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.r
 player.lunging=false;delete player._freeJump;
 windowStub.ResourceSystem={movementMultiplier:()=>.5};
 deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320});
-assert(Math.abs(player.lungeDistancePx-176)<1e-6,'mobility scales both components exactly once');
+assert(Math.abs(player.lungeDistancePx-336)<1e-6,'mobility scales only the authored component, never the 320px earned credit');
+player.lunging=false;
+windowStub.ResourceSystem={movementMultiplier:()=>4};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx-448)<1e-6,'large mobility cannot magnify already-earned displacement');
+player.lunging=false;
+// Predict the fixed endpoint from a real prior victim, not the full historical credit.
+const predictedVictim={x:100,y:0,health:100,areaId:'test',knockbackT:.2,knockbackVX:75,knockbackVY:0};
+const predictionHitTest={rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320,comboPursuitContacts:new Map([[predictedVictim,320]])};
+deps.beginCombatLunge(384,.4,0,predictionHitTest);
+assert(Math.abs(player.lungeDistancePx-83)<1e-6,'fixed endpoint uses remaining 15px knockback and 32px stop margin');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.predictiveCapPx,83);
+player.lunging=false;
+predictedVictim.knockbackT=0;
+deps.beginCombatLunge(384,.4,0,predictionHitTest);
+assert(Math.abs(player.lungeDistancePx-68)<1e-6,'already-completed knockback is not added again');
+player.lunging=false;
+predictedVictim.y=200;
+deps.beginCombatLunge(384,.4,0,predictionHitTest);
+assert(Math.abs(player.lungeDistancePx-128)<1e-6,'off-axis receipt cannot fund pursuit toward empty space');
+player.lunging=false;
 delete windowStub.ResourceSystem;
 player.lunging=false;
 deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI});

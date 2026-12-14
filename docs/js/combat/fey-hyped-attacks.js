@@ -325,7 +325,7 @@
     const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // Combo echo movement must arrive at its actual impact, not the end of its recovery.
     const travelS = comboEcho ? lead : duration; // Other echo owners retain their existing travel timing.
     const echoLungeAccepted = lunge > 0 && travelS > 0 && typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(lunge, travelS, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx} : {}),
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx, comboPursuitContacts:attack.getEchoPursuitContacts?.()} : {}),
     }) !== false;
 
     nativeStaged.call(combat, {
@@ -385,6 +385,7 @@
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
       attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;
+      attack.getEchoPursuitContacts = opts.getFeyHypedPursuitContacts; // Physical recipients constrain the echo's own travel prediction.
       attack.onEchoHit = opts.onFeyHypedEchoHit; // Optional combo contact receipt, never exposed through public hit event metadata.
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
       return nativeStaged.call(this, {

@@ -226,6 +226,7 @@
       const comboStep = comboIndex % steps.length;
       const previousDistance = comboStep === 0 ? -1 : livePursuitDistance(pursuitContacts, area, deps.hostileObjects);
       let nextImpactPursuitPx = previousDistance < 0 ? 0 : openerLungePx + previousDistance; // Recheck live recipients on input; consume even on a miss.
+      let nextImpactPursuitContacts = comboStep === 0 ? null : pursuitContacts; // The same landed victims bound the next committed travel, not unrelated hostiles.
       pursuitContacts = null;
       if (comboStep === 0) openerLungePx = 0;
       let slotPursuitContacts = null; // Allocate only on a successful contact; keep separate victim budgets.
@@ -337,7 +338,9 @@
       let knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
       const authoredLungePx = baseLungePx * (attackContext.modifiers?.lunge || 1);
       const earnedPursuitPx = nextImpactPursuitPx; // World pixels: do not multiply the earned distance by lunge modifiers again.
+      const earnedPursuitContacts = nextImpactPursuitContacts; // Consumed alongside the numeric displacement credit.
       nextImpactPursuitPx = 0;
+      nextImpactPursuitContacts = null;
       const lungePx = authoredLungePx + earnedPursuitPx;
       if (comboStep === 0) openerLungePx += authoredLungePx;
       let impactContacts = null; // This impact alone funds an interior follow-up or echo.
@@ -377,7 +380,7 @@
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
       const lungeOriginX = deps.player.x, lungeOriginY = deps.player.y; // Report actual distance at the impact without adding a movement tick.
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitContacts: earnedPursuitContacts } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       const plannedLungePx = lungeAccepted && Number.isFinite(deps.player.lungeDistancePx) ? deps.player.lungeDistancePx : null; // Camera-adjusted movement budget at acceptance.
 
@@ -416,6 +419,7 @@
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
         deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
         onFeyHypedEchoHit: (target, distancePx = 0) => { if (!slotHits.has(target)) { (echoOnlyHits ||= new Set()).add(target); slotHits.add(target); } recordPursuitContact(target, distancePx); }, // No extra mastery, mark or special effect is awarded here.
+        getFeyHypedPursuitContacts: () => impactContacts, // Echoes predict only from their own primary hit recipients.
         getFeyHypedPursuitPx: () => Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)), // A paid echo can chase its own primary shove, never re-spend the previous slot's credit.
         windupS: impactAtS,
         strikeS: 0,
@@ -529,7 +533,7 @@
         onComplete: () => {
           if (customChain && !validSlot()) { cancelSlot(); return; }
           busyAction = null;
-          if (!finalImpact) { nextImpactPursuitPx = Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)); runImpact(impactIndex + 1); return; }
+          if (!finalImpact) { nextImpactPursuitPx = Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)); nextImpactPursuitContacts = impactContacts; runImpact(impactIndex + 1); return; }
           const slotKnockbackPx = isFinisher ? impactKnockbackPx : livePursuitDistance(slotPursuitContacts, area, deps.hostileObjects);
           pursuitContacts = !isFinisher && slotKnockbackPx >= 0 ? slotPursuitContacts : null;
           const earnedPx = pursuitContacts ? openerLungePx + slotKnockbackPx : 0;

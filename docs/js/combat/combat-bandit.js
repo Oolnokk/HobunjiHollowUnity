@@ -1378,7 +1378,7 @@
         if (!firstLunge || !(ratio > 0) || !target || !(Number(target.health) > 0)) return;
         if (c._banditLunging) cancelBanditLunge(c); // Finish the original movement budget before launching an independent second burst.
         const echoPursuitPx = Math.max(0, Number(options.getFeyHypedNpcPursuitPx?.()) || 0); // Fresh primary displacement, not the earlier setup slot.
-        const echoHitTest = echoPursuitPx > 0 && firstLunge.hitTest ? {...firstLunge.hitTest, comboPursuit:true} : firstLunge.hitTest;
+        const echoHitTest = echoPursuitPx > 0 && firstLunge.hitTest ? {...firstLunge.hitTest, comboPursuit:true, comboPursuitPx:echoPursuitPx} : firstLunge.hitTest;
         beginBanditLunge(c, firstLunge.distancePx * ratio + echoPursuitPx, firstLungeDuration, echoHitTest, echoHitTest ? target : null);
       }, // NPC echo movement has the same original obstacle sweeps but 2%-per-point scaled travel, as player Hyped echoes do.
     }, payment);
@@ -1548,13 +1548,15 @@
   function beginBanditLunge(c, distancePx, durationS, hitTest, targetPlayer) {
     if (durationS <= 0 || c._banditLunging) return;
     const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'dodgeLungeDistance') ?? 1; // Heavy shortens enemy attack lunges without altering their authored windup/strike timing.
+    const earnedPx = hitTest?.comboPursuit ? Math.min(Math.max(0, Number(hitTest.comboPursuitPx) || 0), Math.max(0, distancePx)) : 0; // Keep earned displacement outside NPC attacker modifiers too.
+    const effectiveDistancePx = (distancePx - earnedPx) * heavyDistanceMul + earnedPx;
     const lungeProfile = window.Combat?.meleeLungeProfile?.(
-      distancePx * heavyDistanceMul,
+      effectiveDistancePx,
       c._banditAimPitch || 0,
       0,
       c.def?.lungeHeightUnits ?? 1,
       hitTest?.pitchDistanceResistance || 0,
-    ) || { distancePx, hopUnits: 0, pitch: c._banditAimPitch || 0 }; // Used to turn high enemy aim into a shorter leap, with per-attack resistance when authored.
+    ) || { distancePx: effectiveDistancePx, hopUnits: 0, pitch: c._banditAimPitch || 0 }; // Used to turn high enemy aim into a shorter leap, with per-attack resistance when authored.
     distancePx = lungeProfile.distancePx;
     // Cap the travel distance so an already-close bandit can't lunge
     // straight past a stationary target -- distancePx above is a FIXED
@@ -1799,7 +1801,7 @@
         const gapPx=Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)-rangePx*BANDIT_LUNGE_HALT_MARGIN;
         if(gapPx>0)beginBanditLunge(c,Math.min(lungeBudgetPx,gapPx),lungeDurationS,null,null);
         window.NpcDuelStaging.maybeStageDodge(targetPlayer,c,step.windupS/burstSpeed);
-      }else beginBanditLunge(c,lungeBudgetPx,lungeDurationS,{rangePx,halfConeRad,authoredLungePx,...(earnedPursuitPx>0?{comboPursuit:true}:{})},targetPlayer);
+      }else beginBanditLunge(c,lungeBudgetPx,lungeDurationS,{rangePx,halfConeRad,authoredLungePx,...(earnedPursuitPx>0?{comboPursuit:true,comboPursuitPx:earnedPursuitPx}:{})},targetPlayer);
       const afflictions=staged?null:namedMasteryAfflictions(def,loadout.tap1),budget=impact?.effect??1;
       const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
       const action=beginBanditMeleeStage(c,{

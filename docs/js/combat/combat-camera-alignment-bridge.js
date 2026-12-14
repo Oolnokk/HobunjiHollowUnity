@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 9;
+  const VERSION = 10;
   const EPSILON = 1e-8;
   const LUNGE_CANCEL_RANGE_MULTIPLIER = 0.5; // Used only by lunge stop tests; authored strike/hit reach remains full length.
   const MELEE_RETICLE_COMMIT_PAD_MS = 450; // Keeps one frozen reticle endpoint alive through the staged strike without following a moving target.
@@ -393,6 +393,29 @@
     return true;
   }
 
+  // Predict only once per committed ground pursuit, in the existing reticle bearing.
+  // Receipts authorize a finite bonus; the victim's present position and remaining
+  // impulse determine how much of that budget can actually be useful at impact.
+  function predictGroundPursuitCap(contacts, liveDeps, player, dirX, dirY, durationS, rangePx) {
+    const area = liveDeps.getCurrentArea?.();
+    const reach = Math.max(0, Number(rangePx) || 0) * LUNGE_CANCEL_RANGE_MULTIPLIER;
+    let cap = Infinity; // Nearest reachable prior victim wins; do not chase a farther bystander.
+    for (const target of contacts.keys()) {
+      if (!target || !(target.health > 0) || target.areaId !== area || target._downed || target._deathTransitionStarted || target._denHidden || target._inCutscene
+        || window.BattleTactics?.hookOwnsMovement?.(target)) continue;
+      const prone = target.prone && target.proneThrowT > 0;
+      const remaining = Math.max(0, Number(prone ? target.proneThrowT : target.knockbackT) || 0);
+      const dt = Math.min(remaining, Math.max(0, Number(durationS) || 0));
+      const x = target.x - player.x + (Number(prone ? target.proneThrowVX : target.knockbackVX) || 0) * dt;
+      const y = target.y - player.y + (Number(prone ? target.proneThrowVY : target.knockbackVY) || 0) * dt;
+      const along = x * dirX + y * dirY;
+      const lateral = Math.abs(x * dirY - y * dirX);
+      if (!Number.isFinite(along) || along < 0 || lateral > reach) continue;
+      cap = Math.min(cap, Math.max(0, along - Math.sqrt(Math.max(0, reach * reach - lateral * lateral))));
+    }
+    return Number.isFinite(cap) ? cap : null; // No aligned victim: discard the bonus, never launch toward an empty horizon.
+  }
+
   function installCameraAuthoredLunge(liveDeps, rawInteractionRay, rawAimRay) {
     const rawLunge = liveDeps?.beginCombatLunge;
     if (typeof rawLunge !== 'function') return false;
@@ -494,8 +517,14 @@
         const effectiveDirectFlightStrength = ungroundedByAim || (cookie && (Number.isFinite(inheritedFlightY) || vault))
           ? 1
           : (hitTest?.directFlightStrength || 0); // Direct=1 completely bypasses the old diminished-vertical/hop blend for ordinary forward/upward player attacks.
-        const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // The reticle reconstruction replaces native travel, so reapply the shared mobility scalar once to the original budget.
-        const effectiveDistancePx = distancePx * mobility; // Both horizontal and vertical projection must retain Weightless/Leadbound and timed mobility effects.
+        const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // Apply the shared scalar exactly once, to authored travel only.
+        const rawEarnedPx = hitTest?.comboPursuit === true ? Math.min(Math.max(0, Number(hitTest.comboPursuitPx) || 0), Math.max(0, Number(distancePx) || 0)) : 0;
+        const authoredScaledPx = Math.max(0, distancePx - rawEarnedPx) * mobility; // Includes Weightless/Leadbound and Heavy, before adding displacement credit.
+        const contacts = hitTest?.comboPursuitContacts;
+        const groundPrediction = rawEarnedPx > 0 && pitch <= 0 && !wasAirborne && !window.BattleTactics?.hasTransferredVault?.(player) && typeof contacts?.keys === 'function';
+        const predictiveCapPx = groundPrediction ? predictGroundPursuitCap(contacts, liveDeps, player, dirX, dirY, durationS, hitTest.rangePx) : null;
+        const earnedPx = groundPrediction && predictiveCapPx === null ? 0 : rawEarnedPx; // Aiming away from all landed victims cannot spend their credit.
+        const effectiveDistancePx = authoredScaledPx + earnedPx; // Earned world pixels are additive after all attacker mobility multipliers.
         const profile = window.Combat?.meleeLungeProfile?.(
           effectiveDistancePx,
           pitch,
@@ -508,11 +537,11 @@
 
         player.lungeDirX = dirX;
         player.lungeDirY = dirY;
-        const earnedPx = hitTest?.comboPursuit === true ? Math.min(Math.max(0, Number(hitTest.comboPursuitPx) || 0), Math.max(0, Number(distancePx) || 0)) : 0; // Portion of the requested lunge earned by a real prior hit, in horizontal world pixels.
         const projectedPx = Math.max(0, Number(profile.distancePx) || 0); // Ordinary authored travel retains its existing pitch profile.
         const earnedGroundPx = earnedPx > 0 && effectiveDistancePx > 0 && pitch < 0 && !wasAirborne && !window.BattleTactics?.hasTransferredVault?.(player) && !(profile.directFlightStrength > 0)
-          ? earnedPx * mobility * Math.max(0, 1 - projectedPx / effectiveDistancePx) : 0; // Restore only the pitch loss on horizontal pursuit; never inflate aerial flight or ordinary lunges.
-        player.lungeDistancePx = projectedPx + earnedGroundPx;
+          ? earnedPx * Math.max(0, 1 - projectedPx / effectiveDistancePx) : 0; // Restore only pitch loss on horizontal pursuit, not a second mobility multiplier.
+        const plannedPx = projectedPx + earnedGroundPx; // Preserve ordinary and aerial projection when no ground prediction is applicable.
+        player.lungeDistancePx = predictiveCapPx === null ? plannedPx : Math.min(plannedPx, predictiveCapPx);
         if (stagedCommit.momentum) stagedCommit.momentum.plannedPx = player.lungeDistancePx; // Match the final camera/mobility-adjusted horizontal budget.
         player.lungeHopUnits = Math.max(0, Number(profile.hopUnits) || 0);
         player.lungeAimPitch = Number.isFinite(Number(profile.pitch)) ? Number(profile.pitch) : pitch;
@@ -546,7 +575,8 @@
           pitchRad: player.lungeAimPitch,
           distancePx: player.lungeDistancePx,
           requestedDistancePx: distancePx, // Diagnostics distinguish credit, pitch loss and later collision stops.
-          earnedPursuitPx: earnedPx,
+          earnedPursuitPx: rawEarnedPx,
+          authoredScaledPx, appliedPursuitBudgetPx: earnedPx, predictiveCapPx, // Mobile capture distinguishes raw credit, multiplied base and fixed prediction.
           restoredGroundPursuitPx: earnedGroundPx,
           verticalTravelUnits: player.lungeVerticalTravelUnits,
           directFlightStrength: player.lungeDirectFlightStrength,
