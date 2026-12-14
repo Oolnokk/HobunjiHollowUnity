@@ -521,13 +521,13 @@
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
-  <script src="js/remote-player-state.js?v=20261124mp1"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
+  <script src="js/remote-player-state.js?v=20261214hipGrip8"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
   <script src="js/remote-player-avatar.js?v=20261126mp4"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261210rangedHeadshots1"></script>
-  <script src="js/combat/resource-system.js?v=20261213comboTactics1"></script>
+  <script src="js/combat/resource-system.js?v=20261214hipGrip8"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261213trapLunge3"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -569,7 +569,7 @@
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
-  <script src="js/enemy-tier-progression.js?v=20261214wildlifePhase1"></script>
+  <script src="js/enemy-tier-progression.js?v=20261214hipGrip8"></script>
   <script src="js/bounty-board.js?v=20261207rootNames1-requestRecovery2"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
@@ -3303,7 +3303,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261214herdRoute7"></script>
+  <script src="game.js?v=20261214hipGrip8"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

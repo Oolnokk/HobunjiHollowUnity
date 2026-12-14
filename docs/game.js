@@ -856,6 +856,12 @@
             hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
           return;
         }
+        const gripRelease=window.HipGrip?.releaseForKnockback(target,speedPxS,target.prone?PRONE_THROW_DUR_S:KNOCKBACK_DUR_S,TILE); // One accepted impulse releases both hips and converts the lost half-distance.
+        if(gripRelease){
+          speedPxS=gripRelease.speed;
+          const result=target===player?damagePlayer(gripRelease.damage,fromX,fromY,0,gripRelease.opts):damageCreature(target,gripRelease.damage,fromX,fromY,0,gripRelease.opts);
+          if(result?.lethal||target.health<=0||target._downed||target._deathTransitionStarted||target===player&&window.PlayerDowned?.isDowned?.())return;
+        }
         const hitAngle = Math.atan2(target.y - fromY, target.x - fromX);
         if (target === player && target._freeJump?.phase === 'air') {
           // A real free fall owns its own gravity. Add horizontal impulse there,
@@ -5623,7 +5629,8 @@
       const creaturePlaneGroundOffset = window.CreatureGroundAnchor.planeOffset;
 
       function makeCreatureEntity(creatureKey, x, y, opts = {}) {
-        const originalDef = opts.def || CREATURE_DB[creatureKey]; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
+        const sourceDef = opts.def || CREATURE_DB[creatureKey];
+        const originalDef = window.HipGrip?.withDefinition(creatureKey,sourceDef)||sourceDef; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
         const def = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
         if (!def) return null;
@@ -6204,6 +6211,7 @@
         }
         const popupCredit = window.WorldPopupText?.isLocalCombatSource?.(dmgOpts?.attacker) === true; // Explicit attacker only; nearby NPC combat never earns credit.
         if (fromX !== undefined) applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit);
+        if(c._deathTransitionStarted||c._downed||c.health<=0)return; // Release conversion can be lethal.
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
@@ -6258,6 +6266,7 @@
           // attack/charged-breaker strike the player was mid-windup on.
           window.Combat?.cancelAllStaged?.();
           if (fromX !== undefined) applyKnockback(player, fromX, fromY, knockbackPxS * (resourceDamage.knockbackMultiplier ?? 1));
+          if(player.health<=0||window.PlayerDowned?.isDowned?.())return;
           applyHitStagger(player, true, player.angle, player.x, player.y, fromX, fromY, resourceDamage.footing);
           if (!player.prone) player._proneAirFallStartY = null; // Normal staggers never retain a stale aerial snapshot.
         }
@@ -6265,7 +6274,7 @@
         if (player.health <= 0) {
           if(window.FestivalDuels?.defeat?.(player))return;
           window.ChestLockpicking?.interruptHit?.(); // Even a lethal non-staggering tick must release the minigame before downing/respawn.
-          if (!environmentalImpact && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
+          if ((!environmentalImpact||dmgOpts?.hipGripRelease) && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
           respawnPlayer();
           if (environmentalImpact) return { applied: appliedImpactHealth, lethal: true };
         }
@@ -8633,7 +8642,7 @@
                 if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
-                } else if (def.acceleratingCharge && !defensiveKick && !isCreatureSwimming(c) && window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)) {
+                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.acceleratingCharge&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
                   aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
@@ -8756,7 +8765,7 @@
                 } else {
                 c.facing = alignment.desiredFacing;
                 const hadNamedAttack = !!def.attacks?.length;
-                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd); // Shared commit-time selection includes the animal's actual Guard Charge.
+                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd, targetPlayer); // Shared commit-time selection includes the animal's actual Guard Charge.
                 const specialCost = def.attackStaminaCost * (creatureSpecialId ? (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1) : 1); // Wild named attacks use the real selected mastery cost.
                 if (c.stamina < specialCost || (hadNamedAttack && !creatureSpecialId)) {
                   c.attackCooldownT = .1; // Avoid rerolling an unavailable attack every frame.

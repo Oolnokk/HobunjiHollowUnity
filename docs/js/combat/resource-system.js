@@ -525,7 +525,7 @@
     const key = mode === "walk" ? "moveSpeed" : "dodgeLungeDistance"; // Walking versus committed dodge/lunge travel.
     const weightless = planarAmountMultiplier(entity, "weightlessStamina"); // Ohthic positive mobility.
     const leadbound = 1 - Math.min(100, Math.max(0, getAffliction(entity, "leadboundStamina"))) * 0.0075; // Hronal opposing mobility.
-    return weightless * leadbound * timedStatusMultiplier(entity, key);
+    return weightless * leadbound * timedStatusMultiplier(entity, key) * (window.HipGrip?.movementMultiplier(entity)??1); // Grip slowdown joins the native movement compositor.
   }
 
   // Directional and scalar movement effects share this owner. Callers supply
@@ -1672,7 +1672,8 @@
     const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
     const buildup = opts?.bruisedDotBuildup; // Per-hit collector supplied only when old Bruising remains after direct consumption.
     const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
-    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability, opts?.roundingLedger ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    const gripVulnerability=AFFLICTIONS[id]?.family==='enhanced'||AFFLICTIONS[id]?.immutable?1:(window.HipGrip?.incomingMultiplier(entity,opts)??1);
+    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability * gripVulnerability, opts?.roundingLedger ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
@@ -1832,7 +1833,7 @@
     entity.lastAttackReceivedAt = nowMs();
     recordDirectImpactSource(entity, opts); // Retain the actual source before a carrier-hit explosion can run.
 
-    let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage"); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.
+    let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage") * (window.HipGrip?.incomingMultiplier(entity,opts)??1); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.
     if (opts.heavy) {
       const bonus = Math.min(getAffliction(entity, "bruisedHealth"), amount);
       if (bonus > 0) {
@@ -1855,6 +1856,8 @@
 
     if (opts.rangedHeadshotMastery) applyRangedHeadshotMastery(entity, opts, 'before');
     applyAttackAfflictions(entity, opts);
+    const gripBuildup=window.HipGrip?.buildupForLoss(entity,opts,lost); // Based on actual health lost, not requested damage or Attack Power.
+    if(gripBuildup)addAttackAffliction(entity,gripBuildup.id,gripBuildup.amount,opts);
     if (opts.rangedHeadshotMastery) applyRangedHeadshotMastery(entity, opts, 'after');
     window.AnimalAttackMastery?.applyAccepted(entity, opts, amount); // Only accepted resource hits can grant mastery statuses.
     if (opts.fixedAfflictionBuildup) {

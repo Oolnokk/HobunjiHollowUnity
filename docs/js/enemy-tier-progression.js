@@ -136,15 +136,16 @@
     return result;
   }
   // Commit-time selector: don't fire the short ground charge at a ranged pellet target or from a tree.
-  function chooseWildAttack(actor, distance, random = Math.random) {
+  function chooseWildAttack(actor, distance, random = Math.random, target = null) {
     const attacks = actor?.def?.attacks; // No extra work on movement-only frames.
     if (!Array.isArray(attacks) || !attacks.length) return null;
     const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
     const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= Math.max(Number(actor.def.attackRangePx) || 0, Number(actor.def.chargeEngageRangePx) || 0));
     const eligible = canCharge || !attacks.includes('guardCharge') ? attacks : attacks.filter(id => id !== 'guardCharge');
-    if (!eligible.length) return null;
-    const index = Math.min(eligible.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * eligible.length)));
-    return eligible[index];
+    const available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible;
+    if(!available.length)return null;
+    const index = Math.min(available.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * available.length)));
+    return available[index];
   }
   global.EnemyTierProgression = Object.freeze({ wildlifeTier, wildlifeMasteryCap, wildlifeDefinition, chooseWildAttack, WILDLIFE_RARITY_FLOORS, MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
 })(window);

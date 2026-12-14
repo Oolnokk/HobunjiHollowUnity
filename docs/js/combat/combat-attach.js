@@ -383,11 +383,13 @@
     state.t = 0;
     state.tickAcc = 0;
     state.reactAcc = 0;
-    state.valid = hostAlive(host) && host !== c && attachedHostCount(host) < (cfg.maxPerHost ?? 3) && !host._attachment?.host; // Hosts can't be riders themselves, and aren't buried under riders.
+    state.valid = hostAlive(host) && host !== c && attachedHostCount(host) < (cfg.maxPerHost ?? 3) && !host._attachment?.host && (!cfg.canStart || cfg.canStart(c,host)); // Hosts can't be riders themselves, and aren't buried under riders.
     if (!state.valid) return;
     state.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(c); // Commit a valid approach; resolve at the latch or its interruption.
     c.facing = Math.atan2(host.y - c.y, host.x - c.x);
-    c._attachment = { id: state.id, cfg, host, stage: 'approach' };
+    const slot=cfg.reserveSlot?.(c,host); // Reserve before approach, never two animals on one hip.
+    if(cfg.reserveSlot&&slot==null){state.valid=false;window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome,true);return;}
+    c._attachment = { id: state.id, cfg, host, stage: 'approach', ...(cfg.reserveSlot?{slot,state}:{}) };
     (host._attachedBy || (host._attachedBy = new Set())).add(c);
   }
 
@@ -453,7 +455,7 @@
     if (custom && [custom.x, custom.y, custom.hop, custom.worldY].every(Number.isFinite)) {
       return {
         ...custom,
-        facing: Number.isFinite(host.facing) ? host.facing : (Number.isFinite(host.angle) ? host.angle : c.facing),
+        facing: Number.isFinite(custom.facing)?custom.facing:Number.isFinite(host.facing) ? host.facing : (Number.isFinite(host.angle) ? host.angle : c.facing),
       };
     }
     const authoredLift = Number(c.groundLift ?? c.halfHeight); // Existing creature centre-to-floor distance.
@@ -523,7 +525,7 @@
     const cfg = state.cfg;
     const host = state.host;
     if (!state.valid) return false;
-    if (!hostAlive(host) || c.health <= 0 || !sameArea(c, host)) { detach(c, state, 'host-lost'); return false; }
+    if (!hostAlive(host) || c.health <= 0 || !sameArea(c, host) || (cfg.validateHost&&!cfg.validateHost(c,host))) { detach(c, state, 'host-lost'); return false; }
     // A ReDead-style rider is interrupted only by its host's actual dodge roll.
     // This is opt-in: honeyfuzzle swarms retain all their previous detachment rules.
     if (cfg.detachOnHostDodge && hostDodgeEscapes(host)) {
@@ -534,8 +536,11 @@
 
     if (state.stage === 'approach') {
       const dx = host.x - c.x, dy = host.y - c.y, dist = Math.hypot(dx, dy);
-      const contact = cfg.contactPx ?? d.TILE * 0.45;
-      if (dist <= contact || state.t >= (cfg.approachTimeoutS ?? 0.7)) {
+      const contact = cfg.contactPx ?? (cfg.groundApproach?Math.max(d.TILE*.45,Number(c.def?.attackRangePx)||d.TILE*.85):d.TILE * 0.45);
+      const timeout=state.t >= (cfg.approachTimeoutS ?? 0.7);
+      const groundContact=cfg.groundApproach&&dist<=contact&&(window.Combat.meleeHit?.(c,host,{rangePx:contact,halfConeRad:Math.PI})??true);
+      if(cfg.groundApproach&&!groundContact&&timeout){detach(c,state,'missed-contact');return false;} // No timeout teleport for grounded bites.
+      if (cfg.groundApproach?groundContact:(dist <= contact || timeout)) {
         state.stage = 'attached'; state.t = 0;
         c._attachment.stage = 'attached';
         syncAttachedPosition(c, host, cfg); // Overlap from the first attached frame.
@@ -547,7 +552,8 @@
       }
       const attackSpeed = c.isCompanion ? Math.max(cfg.approachSpeedPxS ?? 520, d.TILE * (window.Combat?.animalAttacks?.companionLungeTuning?.maxTiles || 2.6) / (window.Combat?.animalAttacks?.companionLungeTuning?.durationS || 0.12)) : (cfg.approachSpeedPxS ?? 520); // Companions close quickly while keeping attach-specific hovering and host alignment.
       const step = Math.min(dist, attackSpeed * dt);
-      c.x += dx / dist * step; c.y += dy / dist * step; // Attackers that attach fly/hop over small obstacles.
+      const nx=c.x+dx/Math.max(.001,dist)*step,ny=c.y+dy/Math.max(.001,dist)*step;
+      if(!cfg.groundApproach||!d.canOccupyAt||d.canOccupyAt(nx,ny,d.TILE*.2)){c.x=nx;c.y=ny;} // Only legacy airborne attaches ignore terrain.
       c.facing = Math.atan2(dy, dx);
       return true;
     }
@@ -585,6 +591,7 @@
     configs.set(id, cfg);
     window.Combat.animalAttacks.register(id, {
       label: cfg.label || id,
+      canStart: cfg.canStart?(c,ctx)=>cfg.canStart(c,ctx?.target):undefined,
       ownsApproach: true, // Attaching animals have their own in-flight approach and must not stack a ground lunge first.
       start: (c, state, ctx) => { state.id = id; state.cfg = cfg; startAttach(c, state, ctx); },
       update: (c, state, dt) => updateAttach(c, state, dt),

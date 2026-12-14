@@ -166,7 +166,7 @@
   // when triggered (player for a hostile, nearest hostile for a companion).
   function start(c, id, ctx) {
     const def = ATTACKS[id];
-    if (!def || !c || c._animalAttack || (Number.isFinite(c.health) && c.health <= 0)) return false;
+    if (!def || !c || c._animalAttack || (Number.isFinite(c.health) && c.health <= 0) || (def.canStart&&!def.canStart(c,ctx))) return false;
     const deps = window.Combat.deps;
     const plan = ctx?.specialPayment?.id === id ? ctx.specialPayment : null; // A fallback Guard Charge must not inherit a rejected Pounce's top-up.
     const additionalStaminaCost = plan ? plan.additionalCost : specialAdditionalCost(c,id,ctx,deps);

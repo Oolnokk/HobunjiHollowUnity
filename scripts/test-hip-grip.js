@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const player={id:'host',x:100,y:100,health:100,angle:0,areaId:'zone'},registrations={};
+const w={Combat:{deps:{TILE:10,player,players:[player],worldSurfaceY:()=>0,canOccupyAt:()=>true,damagePlayer:()=>{},damageCreature:()=>{}},animalAttacks:{register:(id,d)=>registrations[id]=d},meleeHit:()=>true}};
+const ctx={window:w,console,performance:{now:()=>0}};
+for(const p of ['combat-attach','combat-hip-grip'])vm.runInNewContext(fs.readFileSync('docs/js/combat/'+p+'.js','utf8'),ctx);
+const G=w.HipGrip,A=w.Combat.attach;
+function dog(id,key,y){return {id,creatureKey:key,areaId:'zone',x:100,y,health:100,stamina:100,def:{attackRangePx:10,attackDamage:20,modelWidth:.8},facing:0};}
+const a=dog('a','gar-wolf',105),b=dog('b','dabinggi-hound',106),c=dog('c','puktuk',95);
+const first=A.beginManual(a,'hipGrip',player);assert(first);assert.equal(G.activeCount(player),0);
+const second=A.beginManual(b,'hipGrip',player);assert(second);
+assert.equal(a._attachment.slot,-b._attachment.slot,'opposite hip reservation');
+assert.equal(A.beginManual(c,'hipGrip',player),null,'third attachment rejected during approach');
+A.updateManual(a,first,.01);A.updateManual(b,second,.01);
+assert.equal(G.activeCount(player),2);assert(Math.abs(G.movementMultiplier(player)-.2)<1e-8);
+assert.equal(G.incomingMultiplier(player,{}),2);assert.equal(G.incomingMultiplier(player,{attacker:a}),1.5);
+assert(a.y>player.y&&b.y<player.y,'opposite grounded side poses');
+assert.equal(G.buildupForLoss(player,{hipGripTick:true,attacker:a},3).id,'bleedingHealth');
+assert.equal(G.buildupForLoss(player,{hipGripTick:true,attacker:b},3).amount,6);
+const release=G.releaseForKnockback(player,100,.2,10);
+assert.equal(release.speed,50);assert.equal(release.lostTiles,1);assert.equal(release.damage,4);
+assert.equal(release.opts.fixedAfflictionBuildup.bleedingHealth,6);assert.equal(release.opts.fixedAfflictionBuildup.poisonedHealth,6);
+assert.equal(G.activeCount(player),0);assert.equal(G.movementMultiplier(player),1);
+assert.equal(G.releaseForKnockback(player,100,.2,10),null,'second release cannot duplicate damage');
+const third=A.beginManual(c,'hipGrip',player,{immediate:true});assert(third);
+assert.equal(G.movementMultiplier(player),.6);assert.equal(G.incomingMultiplier(player,{attacker:c}),1);
+player.areaId='other';assert.equal(A.updateManual(c,third,.1),false);assert.equal(G.activeCount(player),0);
+player.areaId='zone';a.x=100;a.y=105;
+const blocked=A.beginManual(a,'hipGrip',player);assert(blocked);w.Combat.meleeHit=()=>false;
+assert.equal(A.updateManual(a,blocked,.8),false,'ground bite never latches on approach timeout');assert.equal(G.activeCount(player),0);
+const def={attacks:['pounce']},added=G.withDefinition('gar-wolf',def);assert(added.attacks.includes('hipGrip'));assert.equal(def.attacks.length,1);
+const resource=fs.readFileSync('docs/js/combat/resource-system.js','utf8'),game=fs.readFileSync('docs/game.js','utf8');
+assert(resource.includes('buildupForLoss(entity,opts,lost)'));assert(game.includes('releaseForKnockback(target,speedPxS'));
+console.log('PASS hip reservation, additive modifiers, own-source exclusion, loss-based buildup, knockback release, area and blocked contact');
