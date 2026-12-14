@@ -21,6 +21,14 @@
       + Math.max(0, Number(window.ResourceSystem?.getAffliction?.(entity, 'kindlingHealth')) || 0);
   }
 
+  // Kindling's shorter flame uses the same emitter and existing particles, so
+  // conversion into Burning changes only newly spawned plumes, without flicker.
+  function tunePlume(entity,emitter) {
+    const short=entity.state!=='corpse'&&entity.state!=='dying'&&!(Number(window.ResourceSystem?.getAffliction?.(entity,'burningHealth'))>0)&&Number(window.ResourceSystem?.getAffliction?.(entity,'kindlingHealth'))>0;
+    emitter.speed=(Number(fireTemplate.speed)||.7)*(short?.58:1);
+    emitter.lifetime=(Number(fireTemplate.lifetime)||.72)*(short?.8:1);
+    return short;
+  }
   function entityLabel(entity) {
     return entity?.id || entity?.name || entity?.creatureKey || (entity === window.Combat?.deps?.player ? 'player' : 'entity');
   }
@@ -77,6 +85,7 @@
     if (!entity || !group || !fireTemplate || !window.AuthoredFurniture?.createEmitterVisual) return null;
     group.userData = group.userData || {};
     const emitter = cloneEmitter(fireTemplate); // Each visual gets a fresh mutable emitter record for AuthoredFurniture.createEmitterVisual.
+    tunePlume(entity,emitter);
     const visual = window.AuthoredFurniture.createEmitterVisual(group, emitter, 40);
     if (!visual) return null;
     // Avatar PNG planes draw at order 2 and write depth. Drawing particles first
@@ -148,6 +157,7 @@
         disposeRecord(record, 'out-of-range'); // Only the visual is released; damage and affliction state remain intact.
         continue;
       }
+      tunePlume(record.entity,record.emitter);
       record.visual?.update?.(step, true); // Presentation only; Burning Health damage remains exclusively in ResourceSystem.
     }
   }
@@ -164,7 +174,7 @@
         kindling: window.ResourceSystem?.getAffliction?.(record.entity, 'kindlingHealth') || 0,
         visible: record.visual?.points?.visible ?? null,
       })),
-      latestChange: 'Burning and Living Flame Kindling share immediate fire particles, drawn after avatar sprites with world depth testing preserved.',
+      latestChange: 'Burning and shorter-plumed Living Flame Kindling share immediate fire particles, drawn after avatar sprites with world depth testing preserved.',
       lastEvent: lastEvent ? { ...lastEvent } : null,
     };
   }
