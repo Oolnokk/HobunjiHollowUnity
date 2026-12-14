@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const TACTICS = Object.freeze({
-    vault: Object.freeze({label:'Vault',icon:'⬆️',description:'Pole haft · vault upward; a downward strike transfers the fall impact.',implemented:true}),
+    vault: Object.freeze({label:'Vault',icon:'⬆️',description:'Pole haft · vault upward to create an opportunity for a descending attack.',implemented:true}),
     flaskHolster: Object.freeze({label:'Flask Holster',icon:'🧪',description:'Throw a random stocked flask from your loadout at your feet and dodge in your movement direction, or backward when stationary. Uses one shared flask charge.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',icon:'🪤',description:'Place up to three traps; regain one charge every 8 seconds. Immobilize grounded enemies and turn prevented knockback into bladed collision damage.',implemented:true}),
     hook: Object.freeze({label:'Hook',icon:'🪝',description:'Hooked weapon head · catch a weaker enemy, then Action 1 sweeps them away.',implemented:true}),
@@ -27,6 +27,7 @@
   let combatButton = null, combatIcon = null, combatFraction = null, combatLevel = null, renderedLevel = -1; // Cached arch nodes; no per-frame DOM lookups or redundant style writes.
   const trapVisualPool = []; // Reuse up to three detached authored groups; avoids repeated mesh/material construction.
   let renderedHudKey = null; // Scalar display identity: unchanged simulation ticks do no DOM work.
+  let naturalCombo = null; // One paid multi-impact commitment can claim at most one descending lunge.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
   function init(injected) { deps = injected; window.AuthoredFurniture?.load?.('beastTrap'); } // Warm the authored furniture cache before the first deployment.
   function shapes(key, definition) {
@@ -136,14 +137,20 @@
     vault=state;lastEvent={kind:'vault-start',height};
     return true;
   }
-  function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
+  function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&!s.natural&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
   function beginComboVault(actor) {
     const s=validVault(actor);
-    if(!s||s.attack||s.landingY!==null||s.comboCommitment)return null;
-    s.comboCommitment={}; // Shared identity for the paid multi-impact maneuver, allocated only during an active vault.
+    if(!s){
+      if(actor!==deps?.getPlayer?.()||actor.health<=0||naturalCombo)return null;
+      naturalCombo={actor,area:deps.getCurrentArea(),token:{},used:false}; // Reserve identity before the combo starts its first movement stage.
+      return naturalCombo.token;
+    }
+    if(s.attack||s.landingY!==null||s.comboCommitment)return null;
+    s.comboCommitment={}; // Shared identity for the paid multi-impact maneuver.
     return s.comboCommitment;
   }
   function finishComboVault(actor,commitment) {
+    if(naturalCombo?.actor===actor&&naturalCombo.token===commitment)naturalCombo=null;
     const s=validVault(actor);
     if(!s||!commitment||s.comboCommitment!==commitment||s.strikeDone)return;
     if(!s.attack&&!s.transferred){s.comboCommitment=null;return;} // A rejected action never consumes an untouched vault.
@@ -162,15 +169,26 @@
     flight.vaultHoverS=(flight.vaultHoverS||0)+dt;
     return flight.vaultHoverS<0.9?0.08:1;
   }
-  function takeVaultForLunge(actor,pitch) {
-    const s=validVault(actor);
-    if(!s||actor.prone||actor._freeJump?.vault!==s)return null;
-    const y=actor._freeJump.feetY;
-    if(!Number.isFinite(y))return null;
-    if(!s.attack)s.downward=Number(pitch)<-0.12; // Existing combo/quick attack starts movement before registering the stage.
-    s.transferred=true;noteVaultHeight(actor,y);
-    window.PlayerJump.reset();
-    return {y,downward:s.downward};
+  function takeVaultForLunge(actor,pitch,originY,lowerY) {
+    let s=validVault(actor);
+    if(actor.prone||actor.health<=0)return null;
+    if(s&&actor._freeJump?.vault===s){
+      const y=actor._freeJump.feetY;
+      if(!Number.isFinite(y))return null;
+      if(!s.attack)s.downward=Number(pitch)<-0.12; // Movement is registered before the staged strike.
+      s.transferred=true;noteVaultHeight(actor,y);
+      window.PlayerJump.reset();
+      return {y,downward:s.downward};
+    }
+    if(s?.strikeDone&&s.hit&&!s.comboCommitment&&s.transferred){vault=null;s=null;} // Independent aerial follow-up starts at its own actual height.
+    if(s||naturalCombo?.used||!(Number(pitch)<-0.12)||!Number.isFinite(originY)||!Number.isFinite(lowerY)||originY-lowerY<=.08)return null;
+    const combo=naturalCombo?.actor===actor&&naturalCombo.area===deps.getCurrentArea()?naturalCombo:null; // Same identity as the staged combo.
+    if(combo)combo.used=true;
+    s={actor,area:deps.getCurrentArea(),natural:true,launchY:originY,peakY:originY,attack:null,downward:true,hit:null,landingY:null,transferred:true,comboCommitment:combo?.token};
+    vault=s;
+    if(actor._freeJump)window.PlayerJump.reset(); // The direct lunge now owns real feet height and landing.
+    lastEvent={kind:'descending-lunge-start',height:originY,lowerY};
+    return {y:originY,downward:true,natural:true};
   }
   function noteHit(actor,target,opts,amount,knockback) {
     const s=validVault(actor);
@@ -179,6 +197,12 @@
       const action=window.Combat.currentStagedStrike();
       if(!action||(action!==s.attack&&(!s.comboCommitment||action.data?.vaultComboCommitment!==s.comboCommitment)))return; // Unrelated proc, delayed effect or attack cannot pay for a missed dive.
     }
+    if(s.natural){
+      const feet=deps.getTargetFeetY?.(target)??deps.getGroundY?.(target.x,target.y);
+      const drop=s.launchY-feet; // Snapshot the victim's actual elevation before ordinary attack knockback moves it.
+      if(!Number.isFinite(drop)||drop<=.08)return;
+      s.hitDrop=drop;
+    }
     s.hit=target; // First accepted victim owns the collision; a cleave cannot multiply one fall.
   }
   function finishVault(actor,s) {
@@ -186,8 +210,8 @@
     vault=null;
     if(!s.downward||s.hit)return;
     const drop=Math.max(0,s.peakY-s.landingY);
-    if(drop>0)pendingFall={actor,drop,area:s.area};
-    lastEvent={kind:'vault-miss',drop};
+    if(drop>(s.natural ? .08 : 0))pendingFall={actor,drop,area:s.area};
+    lastEvent={kind:s.natural?'descending-lunge-miss':'vault-miss',drop};
   }
   function attackFinished(actor,action) {
     const s=validVault(actor);
@@ -203,9 +227,9 @@
     s.strikeDone=true;
     if(s.downward&&s.hit) {
       const target=s.hit;const ground=deps.getGroundY?.(target.x,target.y);
-      const drop=Math.max(0,s.peakY-(Number.isFinite(ground)?ground:s.launchY));
+      const drop=s.natural?s.hitDrop:Math.max(0,s.peakY-(Number.isFinite(ground)?ground:s.launchY));
       if(target.health>0&&(target.areaId==null||target.areaId===s.area)&&drop>0)deps.resolveFall?.(target,drop,true);
-      lastEvent={kind:'vault-hit',target:target.id||target.name||null,drop};
+      lastEvent={kind:s.natural?'descending-lunge-hit':'vault-hit',target:target.id||target.name||null,drop};
     }
     finishVault(actor,s);
   }
@@ -241,7 +265,7 @@
     const previousOwner=trapOwner;
     trapOwner=owner;trapCharges=TRAP.maxCharges;trapRecharge=0;
     // The player object is reused during character load; gear identity is the real lifetime boundary.
-    if(previousOwner){if(hook)releaseHook('character-changed');if(hookFlight)finishHookFlight('interrupted');if(quickThrow)clearQuickThrow('quick-throw-character-changed');vault=null;pendingFall=null;}
+    if(previousOwner){if(hook)releaseHook('character-changed');if(hookFlight)finishHookFlight('interrupted');if(quickThrow)clearQuickThrow('quick-throw-character-changed');vault=null;pendingFall=null;naturalCombo=null;}
   }
   function trapChargeStatus(){
     return {charges:trapCharges,maxCharges:TRAP.maxCharges,active:traps.length,
@@ -508,6 +532,7 @@
     syncTrapOwner(); // Reset all transient tactics before any action from the previous character can advance.
     tickQuickThrow(quickThrow?.phase==='windup'?attackDt:dt);
     tickHook(dt,area,attackDt,deferFlight);
+    if(naturalCombo&&(naturalCombo.area!==area||naturalCombo.actor.health<=0))naturalCombo=null;
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
     tickTraps(dt,area);
@@ -597,5 +622,5 @@
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,isNaturalDive:actor=>vault?.actor===actor&&vault.natural===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,hitDrop:vault.hitDrop??null}:null})};
 })();

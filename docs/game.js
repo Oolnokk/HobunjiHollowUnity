@@ -11788,6 +11788,13 @@
       // covering the full distancePx) the instant a live hostile is inside
       // that cone, so the target is guaranteed to still be within the
       // collider at the point the lunge stops, never overshot past it.
+      // Physical support below a committed descent, including raised walkable decks reachable from its launch height.
+      function descendingLungeSupportY(x, y, ceiling) {
+        const ground=activeSurfaceYAtWorld(x/TILE,y/TILE);
+        const support=window.HobunjiWalkableElevation?.supportAt?.(x/TILE,y/TILE,currentArea,ceiling+0.005);
+        return Math.max(ground,support?.bounds?.topY??ground);
+      }
+
       function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
         if (durationS <= 0 || distancePx <= 0) return false;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
@@ -11835,8 +11842,33 @@
           aimUsesDirectReticleFlight ? 1 : (hitTest?.directFlightStrength || 0),
           aimUsesDirectReticleFlight,
         ) || { distancePx, hopUnits, pitch: aimPitch, verticalTravelUnits: 0, directFlightStrength: 0 };
-        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch); // Transfer physical elevation to the existing combat movement owner.
-        if(vaultFlight){lungeProfile={...lungeProfile,distancePx:distancePx*Math.cos(aimPitch),hopUnits:0,directFlightStrength:1,verticalTravelUnits:distancePx/TILE*Math.sin(aimPitch)};}
+        let diveStartY, diveLowerY; // Only a downward weapon lunge probes physical elevation; ordinary attacks retain their existing profile.
+        const freeFlight=player._freeJump;
+        if(aimPitch<-.12&&hitTest&&activeTool==='weapon'&&!player.climbing&&!player.onClimbSurface&&!player.prone
+          &&!freeFlight?.external&&!freeFlight?.proneFall&&!freeFlight?.windFall&&freeFlight?.phase!=='rope'){
+          diveStartY=freeFlight?.feetY??(Number.isFinite(player.lungeFlightWorldY)?player.lungeFlightWorldY
+            :player.onBranch?player.branchSurfaceY:player.onCliffBalcony?player._cliffBalconyY
+            :Number.isFinite(player.physicalFeetY)?player.physicalFeetY:activeSurfaceYAtWorld(player.x/TILE,player.y/TILE));
+          if(Number.isFinite(diveStartY)){
+            const horizontalPx=distancePx*Math.cos(aimPitch);
+            const reachPx=horizontalPx+Math.max(0,Number(hitTest.rangePx)||0)*Math.cos(aimPitch);
+            const minX=window.GridTileAccessors.getActiveMinCol()*TILE+PLAYER_RADIUS,maxX=window.GridTileAccessors.getActiveCols()*TILE-PLAYER_RADIUS;
+            const minY=PLAYER_RADIUS,maxY=window.GridTileAccessors.getActiveRows()*TILE-PLAYER_RADIUS;
+            const probe=(px)=>descendingLungeSupportY(window.FormatUtils.clamp(player.x+Math.cos(aimYaw)*px,minX,maxX),
+              window.FormatUtils.clamp(player.y+Math.sin(aimYaw)*px,minY,maxY),diveStartY);
+            diveLowerY=Math.min(probe(0),probe(horizontalPx),probe(reachPx));
+          }
+        }
+        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch,diveStartY,diveLowerY); // Vault and naturally elevated attacks use one physical descent owner.
+        if(vaultFlight){
+          lungeProfile={...lungeProfile,distancePx:distancePx*Math.cos(aimPitch),hopUnits:0,directFlightStrength:1,verticalTravelUnits:distancePx/TILE*Math.sin(aimPitch)};
+          if(vaultFlight.natural){
+            if(player.onBranch){window.PerchSupport?.forget?.(player);player.onBranch=null;player.branchT=0;player.branchSurfaceY=0;player._branchDefense=null;}
+            player.onCliffBalcony=null; // Relinquish ledge movement so the combat lunge can advance.
+            player.physicalFeetY=vaultFlight.y;
+            window.FallSystem?.clearEdgeIntent?.(player);
+          }
+        }
         player.lungeDirX = Math.cos(aimYaw);
         player.lungeDirY = Math.sin(aimYaw);
         playerLegs?.beginLunge?.(player.lungeDirX, player.lungeDirY);
@@ -21569,7 +21601,8 @@
           // would otherwise tunnel clean through a one-tile-thick plateau
           // wall instead of stopping at it.
           const lungeStartX = player.x, lungeStartY = player.y; // Wind costs only the actual committed lunge sweep.
-          const vaultSweep=window.BattleTactics?.hasTransferredVault?.(player); // Only a vault borrows the native height-aware occupancy test.
+          const vaultSweep=window.BattleTactics?.hasTransferredVault?.(player); // A descending attack borrows the native height-aware occupancy test.
+          const naturalDive=window.BattleTactics?.isNaturalDive?.(player); // Natural descents must clear the departure lip before dropping below it.
           const sweepHeight=player.lungeFlightStartWorldY+player.lungeVerticalTravelUnits*eased;
           // Interpolate real flight height at each substep; never lift a dive to the obstacle's own top.
           let vaultOccupy=null;
@@ -21577,7 +21610,9 @@
             const startY=player.lungeFlightWorldY,dx=desiredX-lungeStartX,dy=desiredY-lungeStartY,distSq=dx*dx+dy*dy; // Active vault only.
             vaultOccupy=(x,y)=>{
               const t=distSq>0?Math.max(0,Math.min(1,((x-lungeStartX)*dx+(y-lungeStartY)*dy)/distSq)):1;
-              return canPlayerOccupyAtHeight(x,y,startY+(sweepHeight-startY)*t);
+              const flightY=startY+(sweepHeight-startY)*t;
+              const floor=naturalDive?descendingLungeSupportY(x,y,startY):null; // Do not sink into the departure plateau or lift up an incoming wall.
+              return canPlayerOccupyAtHeight(x,y,naturalDive&&floor<=startY+0.005?Math.max(floor,flightY):flightY);
             };
           }
           const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultOccupy||canPlayerOccupy);
@@ -21589,6 +21624,10 @@
             player.lungeFlightWorldY = player.lungeFlightStartWorldY
               + player.lungeVerticalTravelUnits * eased
               + player.lungeHopCurrent; // Same eased parameter as XZ keeps the direct component on one straight 3D line.
+            if(naturalDive){
+              const floor=descendingLungeSupportY(player.x,player.y,player.lungeFlightStartWorldY);
+              if(floor<=player.lungeFlightStartWorldY+0.005)player.lungeFlightWorldY=Math.max(floor,player.lungeFlightWorldY);
+            }
             window.BattleTactics?.noteVaultHeight?.(player,player.lungeFlightWorldY);
           }
           if (player.lungeT <= 0) {
@@ -34698,6 +34737,9 @@
           return Math.max(.25,(profile?.lungePx??TILE*(C?.quickAttackData?.LUNGE_TILE_MUL||1))/TILE);
         },
         getGroundY:(x,y)=>activeSurfaceYAtWorld(x/TILE,y/TILE),
+        getTargetFeetY:target=>Number.isFinite(target.branchSurfaceY)&&(target.onBranch||target.onPerch)?target.branchSurfaceY
+          :Number.isFinite(target.physicalFeetY)?target.physicalFeetY
+          :Number.isFinite(target.shaftSupportY)?target.shaftSupportY:activeSurfaceYAtWorld(target.x/TILE,target.y/TILE), // Victim's elevation at accepted contact, not a later knockback destination.
         resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit}),
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(activeSurfaceYAtWorld(x/TILE,y/TILE)-activeSurfaceYAtWorld(player.x/TILE,player.y/TILE))<.25,
         stopTrappedActor:c=>{

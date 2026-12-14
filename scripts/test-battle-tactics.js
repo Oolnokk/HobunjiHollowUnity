@@ -89,6 +89,30 @@ assert.equal(B.debugSnapshot().vault.hit,null,'no stage and foreign stage cannot
 B.attackFinished(player,diveStage);B.vaultLanding(player,0);
 currentStrike={data:{vaultComboCommitment:diveToken,feyHypedReplay:true}};B.noteHit(player,victim,{feyHypedReplay:true});B.attackFinished(player,currentStrike);B.finishComboVault(player,diveToken);B.tick(.01,area);
 assert.equal(fall.length,5);assert.equal(fall.at(-1).actor,victim);delete window.Combat;
+// A non-pole, non-Vault attack can spend real terrain elevation.
+key='ordinary';assert.equal(B.assign('quickThrow'),true);
+const naturalStart=fall.length;
+assert.equal(B.takeVaultForLunge(player,-.7,3,0).natural,true);
+const naturalStage={};B.attackStarted(player,naturalStage,-.7);
+B.noteHit(player,victim,{attacker:player});B.noteHit(player,{health:100,x:0,y:0},{attacker:player});
+B.attackFinished(player,naturalStage);B.vaultLanding(player,0);B.tick(.01,area);
+assert.equal(fall.length,naturalStart+1);assert.equal(fall.at(-1).actor,victim);assert.equal(fall.at(-1).drop,3);
+assert.equal(B.takeVaultForLunge(player,-.7,2,0).natural,true);
+const naturalMiss={};B.attackStarted(player,naturalMiss,-.7);B.attackFinished(player,naturalMiss);
+B.vaultLanding(player,.5);B.tick(.01,area);B.tick(.01,area);
+assert.equal(fall.length,naturalStart+2);assert.equal(fall.at(-1).actor,player);assert.equal(fall.at(-1).drop,1.5);
+assert.equal(B.takeVaultForLunge(player,-.7,1,1),null,'flat ground cannot manufacture an impact');
+assert.equal(B.takeVaultForLunge(player,.2,3,0),null,'upward attacks are not falls');
+const naturalToken=B.beginComboVault(player);
+assert.equal(B.takeVaultForLunge(player,-.7,4,0).natural,true);
+const naturalFirst={data:{vaultComboCommitment:naturalToken}};
+B.attackStarted(player,naturalFirst,-.7);B.attackFinished(player,naturalFirst);B.vaultLanding(player,0);B.tick(.01,area);
+assert.equal(fall.length,naturalStart+2,'interior combo miss waits for paid commitment');
+const naturalSecond={data:{vaultComboCommitment:naturalToken}};
+B.noteHit(player,victim,{});B.attackFinished(player,naturalSecond);
+assert.equal(B.takeVaultForLunge(player,-.7,2,0),null,'same combo cannot manufacture a second impact');
+B.finishComboVault(player,naturalToken);B.tick(.01,area);
+assert.equal(fall.length,naturalStart+3);assert.equal(fall.at(-1).actor,victim);assert.equal(fall.at(-1).drop,4);
 assert.equal(B.assign('beastTrap'),true);key='ordinary';
 const trapAudio=[],trapAudioTimers=[]; // Capture semantic sound order, exact pitch, position and deferred arming.
 window.AudioSystem={

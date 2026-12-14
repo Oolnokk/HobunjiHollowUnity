@@ -241,7 +241,7 @@
       const comboIgnitionReceipt = impacts.length > 1 ? {} : null; // At most one spontaneous self-ignition across a maneuver.
       let slotSpecials = 0, slotVegetation = 0, slotMasteryGranted = false; // One slot-wide reward and notification.
       let slotTempo = null; // Freeze the funded attack tempo across the committed maneuver.
-      let vaultCommitment = null; // Active only when a vault funds a multi-impact or echo-backed combo.
+      let vaultCommitment = null; // Shared descending-attack receipt across multi-impact or echo-backed combos.
       const isFinisher = comboStep === steps.length - 1; // Used for explicit power-hit vulnerability consumption and its conditional huge impact cue.
       const qualifiedTargets = new Set();
       if (isFinisher) for (const target of firstHits) if (secondHits.has(target) && target.health > 0 && target.areaId === area) qualifiedTargets.add(target); // Dead/area-transferred enemies cannot empower a new finisher.
