@@ -274,7 +274,7 @@ function auraTexture(T,name,ice=false){
  else{texture=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);texture.needsUpdate=true;}
  texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.colorSpace=T.SRGBColorSpace;texture.name=key;cache.set(key,texture);return texture;
 }
-function limbMaterial(T,node,isWarp,daughter=false){
+function limbMaterial(T,node,isWarp,daughter=false,field=false){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.FrontSide};
  const make=(value)=>({value});
  const values={uTime:0,shape:7,speed:1,phase:0,warpStrength:1,deformStrength:1,pulseAlpha:1,riseDir:new T.Vector3(0,.707,-.707),trailDir:new T.Vector3(0,0,-1),downDir:new T.Vector3(0,-1,0),riseSide:new T.Vector3(0,.707,-.707),trailSide:new T.Vector3(0,0,-1),downSide:new T.Vector3(0,-1,0),tint:new T.Color(),center:new T.Vector3(),extent:new T.Vector3(1,1,1),localFlow:new T.Vector3(1,0,0),windFlow:new T.Vector3(1,0,0),screenFlow:new T.Vector2(1,0),up:new T.Vector3(0,1,0),stack:new T.Vector4(),plumes:new T.Vector3(),trails:new T.Vector3(),blobs:new T.Vector3(),windTint:new T.Color(),stormTint:new T.Color(),rockTint:new T.Color(),shadowTint:new T.Color(),extraStack:new T.Vector2(),spiritShapes:new T.Vector3(),feyShapes:new T.Vector3(),spiritTint:new T.Color(),feyTint:new T.Color(),motion0:new T.Vector3(),motion1:new T.Vector3(),motion2:new T.Vector3(),motion3:new T.Vector3(),motion4:new T.Vector3()};
@@ -319,7 +319,8 @@ function limbMaterial(T,node,isWarp,daughter=false){
    const delta=motion(u.motion0).add(motion(u.motion1)).add(motion(u.motion2)).add(motion(u.motion3)).add(motion(u.motion4));
    if(!daughter)m.positionNode=u.center.add(q.add(delta.mul(u.deformStrength)).mul(u.extent));
    // Detached instances borrow the very same surface shading, but keep their round/teardrop silhouette.
-   const ds=daughter?varying(N.attribute('daughterStyle','vec3'),'vDaughterStyle'):null,dt=daughter?varying(N.attribute('daughterTint','vec3'),'vDaughterTint'):null;
+   const fieldStyle=field?N.attribute('fieldStyle','vec4'):null;
+   const ds=daughter?varying(field?vec3(fieldStyle.x.add(7).add(step(2.5,fieldStyle.x)),fieldStyle.z,fieldStyle.w):N.attribute('daughterStyle','vec3'),'vDaughterStyle'):null,dt=daughter?varying(N.attribute(field?'fieldTint':'daughterTint','vec3'),'vDaughterTint'):null;
    const pick=k=>step(k-.5,ds.x).mul(step(k+.5,ds.x).oneMinus());
    const stack=daughter?vec4(pick(6),pick(7),pick(8),pick(9)):u.stack,extraStack=daughter?vec2(pick(11),pick(12)):u.extraStack;
    const phase=daughter?ds.z:u.phase,speed=daughter?ds.y:u.speed;
@@ -587,7 +588,23 @@ const fieldShapes=Object.freeze({5:'shards',6:'wards',7:'links',8:'wards',9:'sha
 const mentalMotifs=Object.freeze({dementedStamina:'fireflies',panickedStamina:'rearFlames',falseBearing:'ribbon'});
 function surroundingGeometry(T,kind='motes'){
  // Tiny closed shapes, reused for every field of the same motif. Sparse geometry and no new textures.
- const base=kind==='wards'?new T.CylinderGeometry(.32,.47,.12,5).rotateX(Math.PI/2):kind==='links'?new T.TorusGeometry(.34,.09,4,6):kind==='arrows'?new T.ConeGeometry(.36,1,4).rotateX(-Math.PI/2):kind==='shards'?new T.TetrahedronGeometry(.52):new T.OctahedronGeometry(.5,0);
+ let base;
+ if(kind==='wards'){
+   // Convex, rounded shield volume (rather than a flat polygonal plate).
+   base=new T.SphereGeometry(.5,12,8);base.scale(.94,1.08,.48);
+ }else if(kind==='links'){
+   base=new T.TorusGeometry(.34,.105,8,16);base.scale(.8,1.18,1);
+ }else if(kind==='arrows'){
+   // Swept, tapered hook/plume with a round cross-section.
+   const points=[];for(let j=0;j<=8;j++){const u=j/8;points.push(new T.Vector3(.32*Math.sin(u*Math.PI),0,u-.5));}
+   base=new T.TubeGeometry(new T.CatmullRomCurve3(points),12,.16,8,false);
+   const p=base.attributes.position;for(let j=0;j<p.count;j++){const u=Math.floor(j/9)/12,curve=base.parameters.path.getPointAt(u),factor=.15+.85*Math.sin(Math.PI*u);p.setXYZ(j,curve.x+(p.getX(j)-curve.x)*factor,curve.y+(p.getY(j)-curve.y)*factor,curve.z+(p.getZ(j)-curve.z)*factor);}
+   base.computeVertexNormals();
+ }else{
+   // Smooth closed tapered lobes for shards, sparks and default motes.
+   base=new T.SphereGeometry(.5,10,8);
+   if(kind==='shards'){const p=base.attributes.position;for(let j=0;j<p.count;j++){const y=p.getY(j),u=y+.5,k=.35+.65*Math.sin(Math.PI*u);p.setXYZ(j,p.getX(j)*k,y*1.35,p.getZ(j)*k);}base.computeVertexNormals();}
+ }
  const p=base.attributes.position,n=base.attributes.normal,idx=base.index,positions=[],normals=[],indices=[];
  for(let i=0;i<MOTES_PER_FIELD;i++)for(let k=0;k<(idx?.count||p.count);k++){const j=idx?idx.getX(k):k;positions.push(p.getX(j),p.getY(j),p.getZ(j));normals.push(n.getX(j),n.getY(j),n.getZ(j));indices.push(i);}
  base.dispose();const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));g.setAttribute('moteIndex',new T.Float32BufferAttribute(indices,1));return g;
@@ -595,8 +612,8 @@ function surroundingGeometry(T,kind='motes'){
 function surroundingMaterial(T,node){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false};
  if(node){
-   const N=T.TSL,{attribute,uniform,varying,vec3,vec4,fract,sin,cos,mix,step,smoothstep,abs}=N,m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_surrounding_tsl';
-   const clock=uniform(0);m.uniforms={uTime:clock};
+   const N=T.TSL,{attribute,uniform,varying,vec3,vec4,fract,sin,cos,mix,step,smoothstep,abs}=N,m=limbMaterial(T,true,false,true,true);m.name='gpu_magic_surrounding_tsl';
+   const clock=m.uniforms.uTime;
    const i=attribute('moteIndex','float'),style=attribute('fieldStyle','vec4'),tint=varying(attribute('fieldTint','vec3'),'vFieldTint'),family=varying(style.x,'vFieldFamily');
    const seed=fract(i.mul(.61803399).add(style.w.mul(.13))),t=clock.mul(style.z.abs().mul(.18).add(.12)).add(seed).add(style.w.mul(.11)),cycle=fract(t),a=i.mul(2.399963).add(style.w).add(t.mul(2.5));
    const falling=step(2.5,style.y).mul(step(3.5,style.y).oneMinus()),trailing=step(.5,style.y).mul(step(1.5,style.y).oneMinus()),rising=step(1.5,style.y).oneMinus().add(step(1.5,style.y).mul(step(2.5,style.y).oneMinus())).mul(trailing.oneMinus());
@@ -612,12 +629,16 @@ function surroundingMaterial(T,node){
    center=mix(center,vec3(cos(fixedAngle).mul(.50),cycle.sub(.5),sin(fixedAngle).mul(.50)),spire);
    const size=seed.mul(.055).add(.045),stretch=mix(1,2.2,step(.5,style.x).oneMinus()).add(spire.mul(2.8)).add(splinter.mul(1.8)).add(arrow.mul(.2)),q=N.positionLocal.mul(vec3(size.mul(N.float(1).add(ring.mul(1.6)).add(weight.mul(.7))),size.mul(stretch).mul(N.float(1).sub(ring.mul(.55))),size.mul(N.float(1).add(arrow.mul(3)).add(drag.mul(2)))));
    m.positionNode=center.add(q);const fade=varying(smoothstep(0,.15,cycle).mul(smoothstep(.78,1,cycle).oneMinus()),'vMoteFade');
-   const edge=abs(N.normalView.z),dark=step(1.5,family).mul(step(2.5,family).oneMinus()),rgb=mix(tint.mul(1.45).add(vec3(.15)),mix(tint.mul(.12),tint.mul(1.5),edge.oneMinus()),dark);
-   m.fragmentNode=vec4(rgb,fade.mul(mix(.50,.72,dark)));return m;
+   const surface=m.fragmentNode;
+   m.fragmentNode=vec4(surface.rgb,surface.a.mul(fade));return m;
  }
- return new T.ShaderMaterial({...common,name:'gpu_magic_surrounding_glsl',uniforms:{uTime:{value:0}},
+ const motion=new T.ShaderMaterial({...common,name:'gpu_magic_surrounding_glsl',uniforms:{uTime:{value:0}},
  vertexShader:'attribute float moteIndex;attribute vec4 fieldStyle;attribute vec3 fieldTint;uniform float uTime;varying vec3 vTint;varying float vFade,vFamily,vEdge;void main(){float i=moteIndex,seed=fract(i*.61803399+fieldStyle.w*.13),t=uTime*(abs(fieldStyle.z)*.18+.12)+seed+fieldStyle.w*.11,c=fract(t),a=i*2.399963+fieldStyle.w+t*2.5;float fall=step(2.5,fieldStyle.y)*(1.-step(3.5,fieldStyle.y)),trail=step(.5,fieldStyle.y)*(1.-step(1.5,fieldStyle.y)),rise=(1.-step(1.5,fieldStyle.y)+step(1.5,fieldStyle.y)*(1.-step(2.5,fieldStyle.y)))*(1.-trail);float r=.42+.10*seed,y=mix(mix(c-.5,.5-c,fall),sin(a*.7)*.4,trail),sz=.045+.055*seed;vec3 center=vec3(cos(a)*r,y,sin(a)*r-c*(rise*.18+trail*.36));float k=fieldStyle.y;float ring=float(k==6.||k==8.||k==14.),weight=float(k==7.),splinter=float(k==9.),arrow=float(k==10.),spark=float(k==11.),shake=float(k==12.),drag=float(k==13.),spire=float(k==5.);float fa=i*2.399963+fieldStyle.w,sa=fa+t*.6;center=mix(center,vec3(cos(sa)*.56,sin(fa*2.)*.22,sin(sa)*.56),ring);center=mix(center,vec3(cos(fa)*.47,.22-c*.70,sin(fa)*.47),weight);center=mix(center,vec3(cos(fa)*(.40+c*.24),c-.5,sin(fa)*(.40+c*.24)),splinter+spark);center=mix(center,vec3(cos(fa)*.44,sin(fa*3.)*.36,.25-c*.68),arrow+drag);center=mix(center,vec3(cos(fa)*.5+sin(t*47.)*.035,sin(fa*2.)*.42,sin(fa)*.5),shake);center=mix(center,vec3(cos(fa)*.5,c-.5,sin(fa)*.5),spire);vec3 q=position*vec3(sz*(1.+ring*1.6+weight*.7),sz*(mix(1.,2.2,1.-step(.5,fieldStyle.x))+spire*2.8+splinter*1.8+arrow*.2)*(1.-ring*.55),sz*(1.+arrow*3.+drag*2.));vTint=fieldTint;vFamily=fieldStyle.x;vFade=smoothstep(0.,.15,c)*(1.-smoothstep(.78,1.,c));vEdge=abs(normalize(normalMatrix*normal).z);gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(center+q,1.);}',
- fragmentShader:'varying vec3 vTint;varying float vFade,vFamily,vEdge;void main(){float dark=step(1.5,vFamily)*(1.-step(2.5,vFamily));vec3 rgb=mix(vTint*1.45+vec3(.15),mix(vTint*.12,vTint*1.5,1.-vEdge),dark);gl_FragColor=vec4(rgb,vFade*mix(.50,.72,dark));}'});
+ fragmentShader:''});
+ const surface=limbMaterial(T,false,false,true);
+ surface.name=motion.name;
+ surface.vertexShader=motion.vertexShader.replace('varying vec3 vTint;', 'varying vec3 vTint,vP,vN,vDaughterTint,vDaughterStyle;').replace('vTint=fieldTint;', 'vP=position;vN=normalize(normalMatrix*normal);vDaughterTint=fieldTint;vDaughterStyle=vec3(fieldStyle.x+7.+step(2.5,fieldStyle.x),fieldStyle.z,fieldStyle.w);vTint=fieldTint;');
+ surface.fragmentShader='varying float vFade;'+surface.fragmentShader.replace('*pulseAlpha);','*pulseAlpha*vFade);');motion.dispose();return surface;
 }
 // Tubular artwork is compiled once, then animated by the GPU. Fireflies
 // evaluate the SAME path at earlier times along each tail, not a fake streak
