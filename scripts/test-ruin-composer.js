@@ -58,10 +58,10 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   const deadline = plinth.params.pressSeconds; // The solver and plinth share the same objective length.
   assert.equal(deadline,60);
   assert.equal(demolitionists[0].t,3,'first bomb carrier joins the opening wave');
-  assert(arrivals.every((arrival,i) => arrival + demolitionists[i].plantFuseSeconds < deadline), 'every demolitionist has time to approach and detonate before completion');
+  assert(arrivals.every((arrival,i) => arrival + 1 <= demolitionists[i].t + 14 && demolitionists[i].t + 14 < deadline), 'approach fits inside the live fuse and detonation precedes completion');
   for (const s of enc.spawners) assert(dist(s, plinth) / speed >= 4 - 1e-9, 'every spawner gives the player 4s of lead');
   assert(enc.schedule.every(e => e.t < deadline), 'nothing is scheduled after the press ends');
-  assert(demolitionists.every(e => e.plantFuseSeconds >= 2.5 && e.plantFuseSeconds <= 5), 'planted fuses give a window to throw the bomb away');
+  assert(demolitionists.every(e => e.plantFuseSeconds === undefined), 'planting never specifies a replacement fuse');
   const dispenser = by(r, 'statueDispenser')[0]; assert(dist(dispenser, plinth) < 3, 'the statue is dispensed next to the plinth');
 }
 

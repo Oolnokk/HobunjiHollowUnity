@@ -82,7 +82,7 @@ const dp = S.flatten(r.plan);
 assert.equal(dp.filter(p => p.piece === 'spawnerPillar').length, 5, 'difficulty 3 places five spawner pillars'); assert(dp.some(p => p.piece === 'plinth') && dp.some(p => p.piece === 'statueDispenser'));
 assert(r.plan.schedule.some(w => w.kind === 'demolitionist') && r.plan.schedule.some(w => w.kind === 'skeleton'), 'skeletons to distract, demolitionists to threaten the statue');
 assert(r.plan.schedule.every(w => w.t < 45 && w.spawner < 5), 'every wave is inside the press and uses a real spawner');
-assert(r.plan.schedule.filter(w => w.kind === 'demolitionist').every(w => w.plantFuseSeconds >= 2.5 && w.plantFuseSeconds <= 5), 'plant fuses are readable');
+assert(r.plan.schedule.filter(w => w.kind === 'demolitionist').every(w => w.t + S.BOMB.enemyFuseSeconds + 1 <= defend.pressSeconds && w.plantFuseSeconds === undefined), 'live fuse fits before the press completes without a plant reset');
 assert(dp.filter(p => p.piece === 'spawnerPillar').every(p => Math.hypot(p.x - 12, p.z - 12) >= 5), 'spawners start far enough away to give the player time');
 assert(S.solve({ ...defend, difficulty: 1 }, arena(), { seed: 5 }).plan.schedule.every(w => w.kind === 'skeleton'), 'an easy defence has no demolitionists');
 assert(S.solve({ ...defend, difficulty: 3 }, arena(), { seed: 5 }).plan.schedule.length > S.solve({ ...defend, difficulty: 1 }, arena(), { seed: 5 }).plan.schedule.length, 'and harder ones have more pressure');

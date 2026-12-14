@@ -2856,13 +2856,14 @@
     // Bomb delivery bypasses ranged, melee, retreat and standoff decisions, not the shared movement/collision owner.
     if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
       releaseBanditApproach(c);
-      const plantRange = (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4) * deps.TILE; // Existing planting threshold.
+      const returning = targetPlayer.isDemolitionistReturn === true; // Harmless proxy at original rubble.
+      const range = (returning ? (window.RuinEncounters?.CONFIG?.returnRangeTiles ?? 1.6) : (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4)) * deps.TILE;
       const speed = (window.RuinSolver?.ENEMY?.demolitionistSpeed ?? 4.5) * deps.TILE; // Running pace in the actual tile scale.
       const canAdvance = !c.prone && !(c.knockbackT > 0) && !c.dodging && !c._enemyDodge && !window.Combat?.isStaggered?.(c); // Player interruptions still stop the carrier.
-      const moving = canAdvance && distToPlayer > plantRange
+      const moving = canAdvance && distToPlayer > range
         ? deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, speed, dt) : false;
       if (!moving) c.vx = c.vy = 0;
-      c._banditTactic = 'demolitionist-delivery';
+      c._banditTactic = returning ? 'demolitionist-return' : 'demolitionist-delivery';
       return { aimAngle: towardAngle, moving };
     }
     if (c.mineWyrmWitchType) {
@@ -3966,7 +3967,7 @@
       || c.carriesBurdenKind === 'hronalWitchBomb'
       || opts.carriesHronalWitchBomb === true || opts.carriesBurdenKind === 'hronalWitchBomb'
       || def.carriesHronalWitchBomb === true || def.carriesBurdenKind === 'hronalWitchBomb';
-    if (carriesHronalWitchBomb) {
+    if (carriesHronalWitchBomb && !c.ruinEncounterOwnsBomb) {
       // Only explicitly authored enemy types may carry this ruin-specific Burden; unrelated mine Wyrm-witches do not.
       const fuseSeconds=c.witchBombFuseSeconds??opts.witchBombFuseSeconds
         ??opts.extra?.witchBombFuseSeconds??def.witchBombFuseSeconds;

@@ -191,6 +191,12 @@ updateMelee(carrier,.1,deliveryTarget,660);
 assert.equal(carrier.x,0,'a knocked-down carrier cannot advance');
 carrier.prone=false;
 assert.equal(quickFires+comboFires,0,'delivery never attacks the statue proxy');
+const rubbleTarget={...deliveryTarget,x:0,isDemolitionistReturn:true}; // Same collision-aware movement, separate radius.
+carrier.x=660;
+for(let frame=0;frame<30;frame++) updateMelee(carrier,.1,rubbleTarget,Math.abs(carrier.x));
+assert(Math.abs(carrier.x)<=1.6*movingDeps.TILE);
+assert.equal(carrier._banditTactic,'demolitionist-return');
+assert.equal(quickFires+comboFires,0,'return never attacks its rubble proxy');
 hasSlot=true;
 meleeMoves.length=0;
 const actualFighter={x:300,y:0,state:'chase',facing:0,def:meleeDef,stamina:100,attackCooldownT:0,
