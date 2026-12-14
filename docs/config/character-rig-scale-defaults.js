@@ -14,13 +14,25 @@
 (() => {
   'use strict';
 
-  const VERSION = 40; // Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
+  const VERSION = 41; // Dec 14: Mashtzarr male scale from rig export (33); females take male proportions, smaller. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
   // character floor frame: hands hang along y (length), feet point along z (length).
   const LONGORAN_HAND_SCALE_AXES = Object.freeze({ x: 0.72, y: 1, z: 0.8 });
   const LONGORAN_FOOT_SCALE_AXES = Object.freeze({ x: 0.7, y: 0.85, z: 1 });
+  // Dec 14 rig export (33): authored Mashtzarr male Full Character Scale. Females share
+  // the male's proportions (width, height, leg, head and head offset) at a smaller
+  // overall size; 0.99 / 1.16 keeps the female at her previous authored height.
+  const MASHTZARR_MALE_SCALE = Object.freeze({"x":0.6,"y":1.16,"legLength":1.16,"head":0.6423728813559323,"offsetY":-0.095});
+  const MASHTZARR_FEMALE_SIZE = 0.99 / 1.16;
+  const MASHTZARR_FEMALE_SCALE = Object.freeze({
+    x: MASHTZARR_MALE_SCALE.x * MASHTZARR_FEMALE_SIZE,
+    y: MASHTZARR_MALE_SCALE.y * MASHTZARR_FEMALE_SIZE,
+    legLength: MASHTZARR_MALE_SCALE.legLength * MASHTZARR_FEMALE_SIZE,
+    head: MASHTZARR_MALE_SCALE.head * MASHTZARR_FEMALE_SIZE,
+    offsetY: MASHTZARR_MALE_SCALE.offsetY, // A fraction of the avatar's own height, so it already scales with her.
+  });
   // Original main parity was a historical checkpoint; the newer uploaded JSON is now authoritative.
   const VALUES = Object.freeze({ // Exact 18 canonical species/gender adults from the uploaded Full Character Scale export (3).
     'kenkari::male': Object.freeze({"x":1.225,"y":1.225,"legLength":1.225,"head":1,"offsetY":0}),
@@ -35,8 +47,8 @@
     'engh-sho::female': Object.freeze({"x":0.745,"y":0.765,"legLength":0.765,"head":0.7895,"offsetY":0}),
     'mao-ao::male': Object.freeze({"x":0.8168,"y":1.089,"legLength":1.089,"head":0.726,"offsetY":0}),
     'mao-ao::female': Object.freeze({"x":0.895,"y":0.94,"legLength":0.94,"head":0.7813,"offsetY":0}),
-    'mashtzarr::male': Object.freeze({"x":0.955,"y":1.255,"legLength":1.255,"head":0.9856,"offsetY":-0.095}),
-    'mashtzarr::female': Object.freeze({"x":1.01,"y":0.99,"legLength":0.99,"head":0.8475,"offsetY":-0.02}),
+    'mashtzarr::male': MASHTZARR_MALE_SCALE, // Dec 14 rig export (33): narrower, shorter Mashtzarr male with a smaller head.
+    'mashtzarr::female': MASHTZARR_FEMALE_SCALE, // Male proportions at MASHTZARR_FEMALE_SIZE overall.
     'mammakhbuur::male': Object.freeze({"x":0.96,"y":1.69,"legLength":1.69,"head":0.9771,"offsetY":-0.095}),
     'mammakhbuur::female': Object.freeze({"x":1.0153,"y":1.3331,"legLength":1.3331,"head":0.8402,"offsetY":-0.02}),
     'harlyao::male': Object.freeze({"x":0.96,"y":1.014,"legLength":1.014,"head":0.9474,"offsetY":0}),

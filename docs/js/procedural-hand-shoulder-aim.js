@@ -488,7 +488,7 @@
     }
 
     rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; }; // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
-    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
+    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side);if(!shoulder)return null;return resolveElbowInParent(side,shoulder,out)?.elbow||null; }; // The same halfway elbow the hand aims at and the guide draws.
     rig.idlePositionLocal = (side, out) => { // Read-only neutral wrist for Koma/food; no temporary tool or hand-pose ownership.
       const shoulder = shoulderInParent(side);
       if (!shoulder || !out?.set) return null;
@@ -581,39 +581,47 @@
       return Number.isFinite(authored) && authored > 0 ? authored : modelHeight * 0.42;
     }
 
-    function resolveElbowInParent(side, shoulder, target = guideElbow, wrist = null, armReach = null) {
+    // The elbow is halfway between the shoulder anchor and the hand point:
+    // equidistant from both, with upper arm and forearm each half of the
+    // Animation Author arm length (shoulder, posterior Y, length offset %),
+    // which is measured to that same hand point. A fully reached hand puts it
+    // at the exact midpoint; a closer hand bends it out on the bisecting plane.
+    // An authored pose elbow only chooses the bend direction (keyframes are
+    // never modified); without one the elbow droops downward, then outward.
+    const elbowMid = new THREE.Vector3(), elbowAxis = new THREE.Vector3(), elbowBend = new THREE.Vector3();
+    function resolveElbowInParent(side, shoulder, target = guideElbow, _wrist = null, armReach = null) {
       const socket = socketFor(side);
       if (!socket || !shoulder) return null;
-      wrist ||= rig.copyWristLocal?.(side,actualWrist)||socket.position;
-      const authoredOffset = poseRuntime?.currentElbow?.(side, avatarRoot) || null; // Match the current player's authored elbow without changing other hand rigs. // Direct pose data: shoulder-relative elbow offset in the same local space as shoulder/wrist.
-      if (authoredOffset) {
-        target.set(
-          shoulder.x + Number(authoredOffset.x || 0),
-          shoulder.y + Number(authoredOffset.y || 0),
-          shoulder.z + Number(authoredOffset.z || 0),
-        );
-      } else {
-        // Legacy animations predate elbow keyframes. Preserve their old hand-to-
-        // shoulder targeting; midpoint creation belongs exclusively to the editor.
-        target.copy(shoulder);
+      const hand = socket.position; // The point the author's arm length is measured to.
+      const authoredOffset = poseRuntime?.currentElbow?.(side, avatarRoot) || null; // Shoulder-relative bend hint in the same local space.
+      const armLength = armReach || rig.armLengthForSide?.(side) || armGuideLength(side);
+      const half = armLength / 2;
+      elbowMid.copy(shoulder).add(hand).multiplyScalar(.5);
+      elbowAxis.copy(hand).sub(shoulder);
+      const span = elbowAxis.length();
+      const bendHeight = span > 1e-9 && span < armLength ? Math.sqrt(Math.max(0, half * half - span * span / 4)) : 0;
+      target.copy(elbowMid);
+      if (bendHeight > 0) {
+        elbowAxis.multiplyScalar(1 / span);
+        if (authoredOffset) elbowBend.set(shoulder.x + Number(authoredOffset.x || 0), shoulder.y + Number(authoredOffset.y || 0), shoulder.z + Number(authoredOffset.z || 0)).sub(elbowMid);
+        else elbowBend.set(0, -1, 0);
+        elbowBend.addScaledVector(elbowAxis, -elbowBend.dot(elbowAxis));
+        if (elbowBend.lengthSq() < 1e-12) elbowBend.set(side === 'left' ? 1 : -1, 0, 0).addScaledVector(elbowAxis, -elbowAxis.x * (side === 'left' ? 1 : -1)); // Straight-down reach: bend outward.
+        if (elbowBend.lengthSq() > 1e-12) target.addScaledVector(elbowBend.normalize(), bendHeight);
       }
-      const shoulderWristDistance = shoulder.distanceTo(wrist);
-      const diagnosticArmLength = armReach || rig.armLengthForSide?.(side) || armGuideLength(side);
-      const authoredPolylineLength = target.distanceTo(shoulder) + target.distanceTo(wrist);
-      const elbowReachClamped = !!authoredOffset && limitAuthoredElbow(target,shoulder,wrist,diagnosticArmLength);
       const upperArmLength = target.distanceTo(shoulder);
-      const forearmLength = target.distanceTo(wrist);
+      const forearmLength = target.distanceTo(hand);
       return {
         elbow: target,
-        source: authoredOffset ? 'pose-authored' : 'legacy-shoulder-target',
+        source: authoredOffset ? 'pose-authored-bend' : 'halfway-default-bend',
         authoredOffset: authoredOffset ? { x: authoredOffset.x, y: authoredOffset.y, z: authoredOffset.z } : null,
-        diagnosticArmLength,
+        diagnosticArmLength: armLength,
         upperArmLength,
         forearmLength,
-        shoulderWristDistance,
-        authoredPolylineLength,
+        shoulderWristDistance: span,
+        authoredPolylineLength: armLength,
         resolvedPolylineLength: upperArmLength + forearmLength,
-        elbowReachClamped,
+        elbowReachClamped: span > armLength + 1e-9, // Hand beyond reach: straight arm, reported rather than hidden.
       };
     }
 
@@ -694,7 +702,7 @@
       const elbow = elbowSolve.elbow;
       const wrist=rig.copyWristLocal?.(side,actualWrist)||socket.position;
       placePaperStrip(guide.upper, shoulder, elbow);
-      placePaperStrip(guide.lower, elbow, wrist);
+      placePaperStrip(guide.lower, elbow, socket.position); // Equal halves end at the hand point the arm length is measured to.
       guideWristBasis.identity();
       if (!freeSide[side]) rig.copyGripWristBasis?.(side, guideWristBasis);
       guideWristAxis.copy(localWristProximalAxis).applyQuaternion(guideWristBasis).applyQuaternion(socket.quaternion).normalize().multiplyScalar(modelHeight * 0.20).add(wrist);
@@ -702,9 +710,8 @@
       guide.elbow.position.copy(elbow);
       guide.shoulder.position.copy(shoulder);
       guide.wrist.position.copy(wrist);
-      const elbowAuthored = elbowSolve.source === 'pose-authored';
-      guide.elbow.visible = elbowAuthored; // With no authored elbow the arm aims straight at the shoulder: drawing an elbow there would just sit on top of the shoulder sphere.
-      if (!elbowAuthored) guide.upper.visible = false;
+      guide.elbow.visible = true; // Every arm now has a real halfway elbow.
+      guide.upper.visible = true;
       guide.root.userData.armLength = elbowSolve.diagnosticArmLength;
       guide.root.userData.armLengthSource = avatarRoot.userData?.armLengthSource || 'fallback';
       guide.root.userData.upperArmLength = elbowSolve.upperArmLength;
@@ -738,7 +745,7 @@
       const palmNormalAngle = solvedHinges.palmNormal; // Local -Z hinge turns the +Y proximal axis within the palm plane.
       // A gripped hand has the same wrist limits for a shoulder or elbow target.
       // Only ungripped legacy idle retains its palm-only fallback.
-      const gripWeight = held || elbowSolve?.source === 'pose-authored' ? weights.grip : 0;
+      const gripWeight = held || elbowSolve?.source === 'pose-authored-bend' ? weights.grip : 0;
       wristHingeLeeway(gripAngle, palmNormalAngle, side, wristLeeway);
       const appliedGripAngle = (gripAngle - wristLeeway.grip) * gripWeight;
       const appliedPalmNormalAngle = (palmNormalAngle - wristLeeway.palmNormal) * weights.palmNormal;

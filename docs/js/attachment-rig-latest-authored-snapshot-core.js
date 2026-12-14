@@ -27,6 +27,37 @@
     target.handShoulderRule = { source: 'user-export-2026-09-04', coordinateSpace: 'character-visual-local', version: 1 };
   }
 
+  // Posteriors set in Animation Author Rig Coordinates, from rig export (33) of 2026-12-14.
+  // Applied after alias copies so Rakakoan, Mammakhbuur and Porakaneki males keep their own hips;
+  // Ghoul, Rakakoan female and Mammakhbuur female still follow their donors.
+  const POSTERIOR_FLOORS = Object.freeze({
+    'tletingan::male': Object.freeze({ heightPercentFromFloor: 24.483922595826204, heightPercentOffset: 4.983922595826209 }),
+    'tletingan::female': Object.freeze({ heightPercentFromFloor: 19.800035939128456, heightPercentOffset: -2.6999640608715554 }),
+    'engh-sho::male': Object.freeze({ heightPercentFromFloor: 46.63090147688252, heightPercentOffset: -14.369098523117483 }),
+    'engh-sho::female': Object.freeze({ heightPercentFromFloor: 36.219659660287704, heightPercentOffset: -10.280340339712296 }),
+    'mao-ao::male': Object.freeze({ heightPercentFromFloor: 46.967881507237216, heightPercentOffset: -13.532118492762796 }),
+    'mao-ao::female': Object.freeze({ heightPercentFromFloor: 43.82401154663065, heightPercentOffset: -11.67598845336935 }),
+    'kenkari::male': Object.freeze({ heightPercentFromFloor: 14.819032480108909, heightPercentOffset: 9.819032480108906 }),
+    'kenkari::female': Object.freeze({ heightPercentFromFloor: 14.437052413725599, heightPercentOffset: 12.937052413725599 }),
+    'mashtzarr::male': Object.freeze({ heightPercentFromFloor: 22.200672646623858, heightPercentOffset: -3.2993273533761416 }),
+    'mashtzarr::female': Object.freeze({ heightPercentFromFloor: 22.206946140114066, heightPercentOffset: -5.793053859885938 }),
+    'rakakoan::male': Object.freeze({ heightPercentFromFloor: 16.050668026336034, heightPercentOffset: 14.550668026336034 }),
+    'mammakhbuur::male': Object.freeze({ heightPercentFromFloor: 26.541856567556053, heightPercentOffset: 1.0418565675560543 }),
+    'porakaneki::male': Object.freeze({ heightPercentFromFloor: 15.75646301266633, heightPercentOffset: 11.756463012666327 }),
+  });
+  function applyPosteriorFloors(library) {
+    for (const [key, floor] of Object.entries(POSTERIOR_FLOORS)) {
+      const target = library.characters[key];
+      if (!target || appliedTargets.has(target)) continue;
+      const [species, gender] = key.split('::');
+      const donorKey = `${window.hobunjiTransformSpeciesId?.(species) || species}::${gender}`;
+      if (donorKey !== key && library.characters[donorKey] === target) continue; // Still the donor's shared object; its species runtime clones it later.
+      target.posteriorRule = { ...(target.posteriorRule || {}), ...floor, posteriorSource: 'rig-export-33-2026-12-14' };
+      delete target.posteriorRule.portraitBinding; // Derived from the old floor; rebuilt from the new rule on demand.
+      if (target.anchors?.posterior) delete target.anchors.posterior.portraitBinding;
+    }
+  }
+
   function applyToLibrary(library) {
     if (!library?.characters) return false;
     for (const [key, authored] of Object.entries(OVERRIDES)) {
@@ -58,6 +89,7 @@
       target.anatomy.handScale = original.anatomy.handScale;
       target.anatomy.footScale = original.anatomy.footScale;
     }
+    applyPosteriorFloors(library);
     return true;
   }
 
@@ -163,7 +195,7 @@
   // forcing a hand-rig resync each tick was a steady startup cost, so it only
   // happens when a profile entry this snapshot overrides is new or replaced.
   const appliedTargets = new WeakSet();
-  const snapshotKeys = () => [...new Set([...Object.keys(OVERRIDES), ...Object.keys(ALIASES), ...Object.keys(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})])]; // Newly installed auxiliary rigs are processed once.
+  const snapshotKeys = () => [...new Set([...Object.keys(OVERRIDES), ...Object.keys(ALIASES), ...Object.keys(POSTERIOR_FLOORS), ...Object.keys(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})])]; // Newly installed auxiliary rigs are processed once.
   function libraryNeedsApply(library) {
     const characters = library?.characters;
     if (!characters) return false;

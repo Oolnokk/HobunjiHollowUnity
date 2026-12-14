@@ -431,7 +431,7 @@
     new URL('js/camera-relative-hand-geometry.js?v=20261214camGeo3', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261214h4c31f77', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261214camGeo1', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213coatScaleReady2', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261214h23c7687', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
     new URL('js/procedural-hand-shoulder-aim.js?v=20261214ha39083c', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261214h4239d52', docsBase).href,

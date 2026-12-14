@@ -157,28 +157,28 @@
   },
   "mashtzarr": {
     "male": {
-      "height": 1.255,
+      "height": 1.16,
       "beltlineHeightPercent": 28.188,
-      "x": 0.955,
-      "y": 1.255,
-      "portraitHeight": 1.255,
-      "legLength": 1.255,
-      "handScale": 1,
-      "footScale": 1.175,
-      "head": 0.9856,
+      "x": 0.6,
+      "y": 1.16,
+      "portraitHeight": 1.16,
+      "legLength": 1.16,
+      "handScale": 1.2556818181818183,
+      "footScale": 1.4754261363636365,
+      "head": 0.6423728813559323,
       "offsetY": -0.095
     },
     "female": {
       "height": 0.99,
       "beltlineHeightPercent": 28.8933,
-      "x": 1.01,
+      "x": 0.5120689655172415,
       "y": 0.99,
       "portraitHeight": 0.99,
       "legLength": 0.99,
-      "handScale": 0.95,
-      "footScale": 1,
-      "head": 0.8475,
-      "offsetY": -0.02
+      "handScale": 1.2649219467401285,
+      "footScale": 1.3314967860422404,
+      "head": 0.5482320280537699,
+      "offsetY": -0.095
     }
   },
   "mammakhbuur": {

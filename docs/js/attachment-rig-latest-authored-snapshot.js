@@ -9,12 +9,12 @@
   const base = selfUrl || new URL('./js/', location.href);
   const needsAgeAuthoring = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname); // Only the editor needs family age defaults ahead of lineup.
   const urls = [
-    new URL('../config/character-rig-scale-defaults.js?v=20261213nuhonganSize90v1', base).href,
+    new URL('../config/character-rig-scale-defaults.js?v=20261214ha18a315', base).href,
     ...(needsAgeAuthoring ? [
       new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
     ] : []),
-    new URL('attachment-rig-latest-authored-snapshot-core.js?v=20261201bakedLimbs2', base).href,
+    new URL('attachment-rig-latest-authored-snapshot-core.js?v=20261214h340619e', base).href,
     new URL('character-rig-maoao-authored-20260905.js?v=20260905b', base).href,
     new URL('mammakhbuur-species-runtime.js?v=20261126neckAudit2', base).href,
     new URL('nuhongan-species-runtime.js?v=20261213hf798f19', base).href,

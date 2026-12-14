@@ -4,8 +4,8 @@
   'use strict';
   const scripts=[
   "js/GLTFLoader.js",
-  "config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1",
-  "config/character-rig-scale-defaults.js?v=20261213nuhonganSize90v1",
+  "config/attachment-rig-profiles.js?v=20261214hdeeb74d",
+  "config/character-rig-scale-defaults.js?v=20261214ha18a315",
   "js/character-rig-scale.js?v=20261202rigScale2",
   "js/portrait-breathing.js?v=20261214hed78731",
   "js/character-spine.js?v=20261202rigSpine1",
