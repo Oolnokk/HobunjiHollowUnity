@@ -1205,6 +1205,7 @@
       // debuff. Temporary knockdown does not modify the target's Footing.
       function enterPronePose(entity, isPlayer, direction, temporary) {
         if (entity.prone) return false;
+        window.ResourceSystem?.clearWindblownProne?.(entity); // A new unrelated knockdown cannot inherit the previous gust.
         entity._temporaryKnockdownProne = temporary === true; // Used by prone recovery and the two distinct prone attack multipliers.
         entity.prone = true;
         if (beginProneAirFall(entity, isPlayer)) {
@@ -1321,8 +1322,32 @@
         return transitionCreatureToDeath(c,c.x,c.y);
       }
 
+      const windProneMotionSample = { x: 0, y: 0, amount: 0 }; // Shared scratch for collision-owned downwind prone travel.
+      function advanceWindblownProne(entity, dt, isPlayer) {
+        if (!(dt > 0) || entity._knockbackLedgeFall || entity._freeJump?.phase === 'air' ||
+            entity._climbFall || entity._cliffClimb?.phase === 'fall' ||
+            !window.ResourceSystem?.sampleWindblownProne?.(entity, windProneMotionSample)) return false;
+        const speed = TILE * (2 + 3 * windProneMotionSample.amount / 100); // Two to five tiles/s until the ordinary Footing refill completes.
+        const vx = windProneMotionSample.x * speed, vy = windProneMotionSample.y * speed;
+        const startX = entity.x, startY = entity.y;
+        let nx = startX + vx * dt, ny = startY + vy * dt;
+        if (isPlayer) {
+          nx = window.FormatUtils.clamp(nx, window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS);
+          ny = window.FormatUtils.clamp(ny, PLAYER_RADIUS, window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS);
+        }
+        const radius = isPlayer ? PLAYER_RADIUS * .72 : TILE * .32;
+        const swept = sweepKnockbackMotion(entity, nx, ny, radius, vx, vy,
+          isPlayer ? canPlayerOccupy : (x, y) => canOccupyCreatureGround(x, y, radius));
+        entity.x = swept.x; entity.y = swept.y;
+        if (!isPlayer && checkCreaturePitDeath(entity, startX, startY)) return true;
+        // Sustained wind is not a new attack every frame. Walls stop travel without repeatedly charging impact damage.
+        if (entity._knockbackLedgeAir) beginKnockbackLedgeFall(entity);
+        entity.vx = (entity.x - startX) / dt; entity.vy = (entity.y - startY) / dt;
+        return true;
+      }
+
       function advanceCreatureProneThrow(c, dt) {
-        if (!(c.proneThrowT > 0)) return false;
+        if (!(c.proneThrowT > 0)) return advanceWindblownProne(c, dt, false);
         const throwDt = Math.min(dt, c.proneThrowT); // Last frame may spend only the remaining impulse recorded for pursuit.
         c.proneThrowT = Math.max(0, c.proneThrowT - throwDt);
         const nextX = c.x + (Number(c.proneThrowVX) || 0) * throwDt;
@@ -11576,7 +11601,7 @@
         // prone-motion cleanup can erase stale impulses without cancelling
         // the intentional footing-break launch. Input remains locked.
         if (player.proneThrowT > 0) advancePlayerProneThrow(dt);
-        else { player.vx = 0; player.vy = 0; }
+        else if (!advanceWindblownProne(player, dt, true)) { player.vx = 0; player.vy = 0; }
         // Once Footing has refilled, use the same in-place recovery arc that
         // the prone dodge input already used. Waiting for the dedicated throw
         // (and any ledge fall it can become) prevents the roll from cancelling
@@ -11607,6 +11632,7 @@
           return false;
         }
         player.somersaultRecovering = true;
+        window.ResourceSystem?.clearWindblownProne?.(player);
         window.ImpactRagdollPlayback?.beginRecoveryArc(SOMERSAULT_RECOVERY_DUR_S, () => {
           player.prone = false;
           player._temporaryKnockdownProne = false; // Reset the 1.75x state after the normal in-place get-up arc.
