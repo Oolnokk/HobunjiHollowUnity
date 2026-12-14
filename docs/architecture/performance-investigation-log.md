@@ -24,7 +24,16 @@
 - The "am I on the Attack Animation Editor page" check (`inAttackEditor` in procedural-hand-frame-driver.js, hand-tool-grips.js and dual-wield-weapon-visuals.js, plus `currentModeKey`) ran a regex over `location.pathname` on every call. The path cannot change without a reload, so it is now answered once per page.
 - Result at 16 enemies (ms per frame, before → after): `inAttackEditor` 0.22 → 0.01; `currentModeKey` 0.52 → 0.14; `debugSnapshot` 0.25 → 0.04. About 0.8 ms per frame in total. Test: `scripts/test-hand-grip-mode-runtime-state.js` (fails on the old code; checks the same mode is chosen, the snapshot-only fallback, and that the editor page still reads its own selector).
 
-**Next candidate:** the double hand-rig sync. Both passes run the full shoulder solve for each rig; whether the render-time pass could reuse the loop pass when nothing moved in between needs a look at what the sentinel catches (late pose writers after the loop).
+**Follow-up (same day): the render-time hand sync reuses the pre-render solve when nothing it reads has moved.** Each rig solves its hands in the pre-render phase (`updateManagedRigs`) and again from its render sentinel, so hands follow anything posed after the checkpoint: the player's tool is placed by matrix hooks during the scene update, the Hook tactic poses after the checkpoint, and so on.
+- **Measured with an instrumented copy** that recorded each rig's whole hand-rig local transforms after both solves, plus the world matrix of the rig's parent and of the holder.
+  - Arena, 16 enemies: in 1785 of 1940 render-time repeats (and 1584 of 1908 in a second run), neither matrix had moved, and the repeat's output was identical every time.
+  - Town: the same for 164 free-hand NPC repeats.
+  - Nothing wrote to the hand rig between the two solves.
+  - The player's tool moves between the passes on every frame, so the player keeps both solves.
+- **Fix** (`procedural-hand-frame-driver.js`): after a tool or free-hand (fallback) solve, pre-render records the frame id, the holder, and the parent and holder world matrices. The sentinel keeps that pose when all of them match exactly. Carried items (held-item reach lift), owned poses and calibration always re-solve.
+  - Check of the shipped version: a scratch copy that still solved on every skip found the output bit-identical in all 1828 skipped repeats (arena with 16 enemies, and town).
+  - Tests: `scripts/test-procedural-hand-frame-driver-scheduler.js` covers skip, moved after pre-render, and no pre-render solve this frame; it fails on the old code.
+- **Result at 16 enemies (ms/frame):** render-time sentinel 2.93 → 0.84; all `syncRigToTool` 5.93 → 3.00; shoulder solve 3.44 → 1.54. About 2 ms per frame.
 
 ## 13 Dec 2026: NPC and player weapon placement use the bandit pose-frame cache; the reference sphere is shared
 

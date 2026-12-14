@@ -433,7 +433,7 @@
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213coatScaleReady2', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
     new URL('js/procedural-hand-shoulder-aim.js?v=20261213guardCustodyMerge1', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261214h1482c16', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261214handskip1', docsBase).href,
   ];
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time
