@@ -42,6 +42,15 @@ batch.begin(camera,1);batch.add('pactHealth',anatomy);batch.add('windblownStamin
 const extra=make(['shout-distortion-cheap']);extra.update(.2,camera);draws.length=0;wind.render(camera);
 assert.equal(batch.debugSnapshot().warpAnchors,4);assert.equal(batch.debugSnapshot().pureHalos,1);assert.equal(batch.debugSnapshot().lightAnchors,3);assert.equal(wind.debugSnapshot().captures,1);assert.equal(wind.debugSnapshot().draws,3);assert.equal(draws.length,3);
 batch.dispose();extra.dispose();draws.length=0;wind.render(camera);assert.equal(draws.length,1);assert.equal(wind.debugSnapshot().captures,0);
+// Standalone editor uses the exact same GLB surface and shared capture path.
+const limbRoot=new T.Group(),limbGeo=new T.BoxGeometry(.18,.25,.13),limbMesh=new T.Mesh(limbGeo,new T.MeshBasicMaterial());limbRoot.add(limbMesh);scene.add(limbRoot);
+const shaped=G.createBatch(scene,8,{refractionContext:wind}),shapedAnatomy={...anatomy,surfaceNode:id=>id==='leftHand'?limbRoot:null};
+shaped.begin(camera,1);shaped.add('frostbittenStamina',shapedAnatomy);shaped.end();draws.length=0;wind.render(camera);
+assert.equal(shaped.debugSnapshot().limbAnchors,1);assert.equal(shaped.debugSnapshot().limbWarpDraws,1);assert.equal(wind.debugSnapshot().captures,1);
+const glLight=scene.children.find(o=>o.name==='gpu_magic_limb_light_glsl');assert.equal(glLight.geometry,limbGeo);
+assert.ok(glLight.material.fragmentShader.includes('gust=t*3.8'));
+shaped.begin(null,2);shaped.end();draws.length=0;wind.render(camera);assert.equal(wind.debugSnapshot().captures,0);
+shaped.dispose();scene.remove(limbRoot);assert.equal(limbMesh.geometry,limbGeo);limbGeo.dispose();limbMesh.material.dispose();
 wind.dispose();wind.dispose();
 assert.ok(W.refractionFragment('heavy').includes('uv+shift*chromatic'));assert.ok(!W.refractionFragment('cheap').includes('uv+shift*chromatic'));
 console.log('Wind presets: round-trip, budgets, actual Three objects, orbit, shared capture, resize, cleanup and preview-only gating passed.');

@@ -238,7 +238,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    b=[];root.traverse?.(o=>{if(o.isMesh&&!o.isSkinnedMesh&&!o.isInstancedMesh&&o.geometry?.attributes?.position&&o.geometry?.attributes?.normal&&o.material&&o.userData?.particleCompositor!==true&&[].concat(o.material).some(m=>m&&m.visible!==false&&m.colorWrite!==false))b.push(o);});
    bindings.set(root,b);return b;
  }
- function visible(o,root){for(let n=o;n;n=n.parent){if(n.visible===false)return false;if(n===root)return true;}return false;}
+ function visible(o,root){for(let n=o;n;n=n.parent){if(n.visible===false)return false;if(n===root)return !!o.geometry?.attributes?.position&&!!o.geometry?.attributes?.normal;}return false;}
  function geometryBounds(g){let b=bounds.get(g);if(b)return b;g.computeBoundingBox?.();if(!g.boundingBox||g.boundingBox.isEmpty())return null;g.boundingBox.getCenter(center);g.boundingBox.getSize(extent).multiplyScalar(.5);extent.set(Math.max(.0001,extent.x),Math.max(.0001,extent.y),Math.max(.0001,extent.z));b={center:center.clone(),extent:extent.clone()};bounds.set(g,b);return b;}
  function makeMesh(geometry,material){const o=new T.Mesh(geometry,material);o.name=material.name;o.matrixAutoUpdate=false;o.frustumCulled=false;o.visible=false;o.raycast=()=>{};o.renderOrder=material.name.includes('refraction')?900:3;o.userData.noOutline=true;o.userData.hobunjiNoOutline=true;o.userData.particleCompositor=true;scene.add(o);return o;}
  function slotAt(i,g){let s=slots[i];if(!s){s={light:makeMesh(g,limbMaterial(T,node,false)),warp:null,detach:null};slots.push(s);}return s;}
@@ -328,7 +328,7 @@ function createBatch(scene,limit=capacity,options={}){
  function begin(camera,time){
    count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
-   if(!ready)return;
+   if(!ready){limbs.begin(0);return;}
    scene.updateWorldMatrix(true,false);inverse.copy(scene.matrixWorld).invert();
    camera.getWorldQuaternion(cameraRotation);viewRotation.copy(cameraRotation).invert();toward.set(0,0,1).applyQuaternion(cameraRotation);
    scene.getWorldQuaternion(sceneRotation);cameraRotation.premultiply(sceneRotation.invert());
