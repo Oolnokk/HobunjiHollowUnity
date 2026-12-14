@@ -596,18 +596,21 @@ function surroundingGeometry(T,kind='motes'){
    base=new T.TorusGeometry(.34,.105,8,16);base.scale(.8,1.18,1);
  }else if(kind==='arrows'){
    // Swept, tapered hook/plume with a round cross-section.
-   const points=[];for(let j=0;j<=8;j++){const u=j/8;points.push(new T.Vector3(.32*Math.sin(u*Math.PI),0,u-.5));}
-   base=new T.TubeGeometry(new T.CatmullRomCurve3(points),12,.16,8,false);
-   const p=base.attributes.position;for(let j=0;j<p.count;j++){const u=Math.floor(j/9)/12,curve=base.parameters.path.getPointAt(u),factor=.15+.85*Math.sin(Math.PI*u);p.setXYZ(j,curve.x+(p.getX(j)-curve.x)*factor,curve.y+(p.getY(j)-curve.y)*factor,curve.z+(p.getZ(j)-curve.z)*factor);}
+   base=new T.SphereGeometry(.5,10,8);base.scale(.48,.48,1);
+   const p=base.attributes.position;for(let j=0;j<p.count;j++){const z=p.getZ(j),u=z+.5;p.setXYZ(j,p.getX(j)+.28*Math.sin(Math.PI*u),p.getY(j),z);}
    base.computeVertexNormals();
  }else{
    // Smooth closed tapered lobes for shards, sparks and default motes.
    base=new T.SphereGeometry(.5,10,8);
    if(kind==='shards'){const p=base.attributes.position;for(let j=0;j<p.count;j++){const y=p.getY(j),u=y+.5,k=.35+.65*Math.sin(Math.PI*u);p.setXYZ(j,p.getX(j)*k,y*1.35,p.getZ(j)*k);}base.computeVertexNormals();}
  }
- const p=base.attributes.position,n=base.attributes.normal,idx=base.index,positions=[],normals=[],indices=[];
- for(let i=0;i<MOTES_PER_FIELD;i++)for(let k=0;k<(idx?.count||p.count);k++){const j=idx?idx.getX(k):k;positions.push(p.getX(j),p.getY(j),p.getZ(j));normals.push(n.getX(j),n.getY(j),n.getZ(j));indices.push(i);}
- base.dispose();const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));g.setAttribute('moteIndex',new T.Float32BufferAttribute(indices,1));return g;
+ const p=base.attributes.position,n=base.attributes.normal,idx=base.index,positions=[],normals=[],pieces=[],indices=[];
+ for(let i=0;i<MOTES_PER_FIELD;i++){
+   const offset=i*p.count;
+   for(let j=0;j<p.count;j++){positions.push(p.getX(j),p.getY(j),p.getZ(j));normals.push(n.getX(j),n.getY(j),n.getZ(j));pieces.push(i);}
+   for(let j=0;j<(idx?.count||p.count);j++)indices.push(offset+(idx?idx.getX(j):j));
+ }
+ base.dispose();const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));g.setAttribute('moteIndex',new T.Float32BufferAttribute(pieces,1));g.setIndex(indices);return g;
 }
 function surroundingMaterial(T,node){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false};
@@ -627,13 +630,13 @@ function surroundingMaterial(T,node){
    center=mix(center,vec3(cos(fixedAngle).mul(.44),sin(fixedAngle.mul(3)).mul(.36),cycle.mul(-.68).add(.25)),arrow.add(drag));
    center=mix(center,vec3(cos(fixedAngle).mul(.5).add(sin(t.mul(47)).mul(.035)),sin(fixedAngle.mul(2)).mul(.42),sin(fixedAngle).mul(.5)),shake);
    center=mix(center,vec3(cos(fixedAngle).mul(.50),cycle.sub(.5),sin(fixedAngle).mul(.50)),spire);
-   const size=seed.mul(.055).add(.045),stretch=mix(1,2.2,step(.5,style.x).oneMinus()).add(spire.mul(2.8)).add(splinter.mul(1.8)).add(arrow.mul(.2)),q=N.positionLocal.mul(vec3(size.mul(N.float(1).add(ring.mul(1.6)).add(weight.mul(.7))),size.mul(stretch).mul(N.float(1).sub(ring.mul(.55))),size.mul(N.float(1).add(arrow.mul(3)).add(drag.mul(2)))));
+   const size=seed.mul(.070).add(.060),stretch=mix(1,2.2,step(.5,style.x).oneMinus()).add(spire.mul(2.8)).add(splinter.mul(1.8)).add(arrow.mul(.2)),q=N.positionLocal.mul(vec3(size.mul(N.float(1).add(ring.mul(1.6)).add(weight.mul(.7))),size.mul(stretch).mul(N.float(1).sub(ring.mul(.55))),size.mul(N.float(1).add(arrow.mul(3)).add(drag.mul(2)))));
    m.positionNode=center.add(q);const fade=varying(smoothstep(0,.15,cycle).mul(smoothstep(.78,1,cycle).oneMinus()),'vMoteFade');
    const surface=m.fragmentNode;
    m.fragmentNode=vec4(surface.rgb,surface.a.mul(fade));return m;
  }
  const motion=new T.ShaderMaterial({...common,name:'gpu_magic_surrounding_glsl',uniforms:{uTime:{value:0}},
- vertexShader:'attribute float moteIndex;attribute vec4 fieldStyle;attribute vec3 fieldTint;uniform float uTime;varying vec3 vTint;varying float vFade,vFamily,vEdge;void main(){float i=moteIndex,seed=fract(i*.61803399+fieldStyle.w*.13),t=uTime*(abs(fieldStyle.z)*.18+.12)+seed+fieldStyle.w*.11,c=fract(t),a=i*2.399963+fieldStyle.w+t*2.5;float fall=step(2.5,fieldStyle.y)*(1.-step(3.5,fieldStyle.y)),trail=step(.5,fieldStyle.y)*(1.-step(1.5,fieldStyle.y)),rise=(1.-step(1.5,fieldStyle.y)+step(1.5,fieldStyle.y)*(1.-step(2.5,fieldStyle.y)))*(1.-trail);float r=.42+.10*seed,y=mix(mix(c-.5,.5-c,fall),sin(a*.7)*.4,trail),sz=.045+.055*seed;vec3 center=vec3(cos(a)*r,y,sin(a)*r-c*(rise*.18+trail*.36));float k=fieldStyle.y;float ring=float(k==6.||k==8.||k==14.),weight=float(k==7.),splinter=float(k==9.),arrow=float(k==10.),spark=float(k==11.),shake=float(k==12.),drag=float(k==13.),spire=float(k==5.);float fa=i*2.399963+fieldStyle.w,sa=fa+t*.6;center=mix(center,vec3(cos(sa)*.56,sin(fa*2.)*.22,sin(sa)*.56),ring);center=mix(center,vec3(cos(fa)*.47,.22-c*.70,sin(fa)*.47),weight);center=mix(center,vec3(cos(fa)*(.40+c*.24),c-.5,sin(fa)*(.40+c*.24)),splinter+spark);center=mix(center,vec3(cos(fa)*.44,sin(fa*3.)*.36,.25-c*.68),arrow+drag);center=mix(center,vec3(cos(fa)*.5+sin(t*47.)*.035,sin(fa*2.)*.42,sin(fa)*.5),shake);center=mix(center,vec3(cos(fa)*.5,c-.5,sin(fa)*.5),spire);vec3 q=position*vec3(sz*(1.+ring*1.6+weight*.7),sz*(mix(1.,2.2,1.-step(.5,fieldStyle.x))+spire*2.8+splinter*1.8+arrow*.2)*(1.-ring*.55),sz*(1.+arrow*3.+drag*2.));vTint=fieldTint;vFamily=fieldStyle.x;vFade=smoothstep(0.,.15,c)*(1.-smoothstep(.78,1.,c));vEdge=abs(normalize(normalMatrix*normal).z);gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(center+q,1.);}',
+ vertexShader:'attribute float moteIndex;attribute vec4 fieldStyle;attribute vec3 fieldTint;uniform float uTime;varying vec3 vTint;varying float vFade,vFamily,vEdge;void main(){float i=moteIndex,seed=fract(i*.61803399+fieldStyle.w*.13),t=uTime*(abs(fieldStyle.z)*.18+.12)+seed+fieldStyle.w*.11,c=fract(t),a=i*2.399963+fieldStyle.w+t*2.5;float fall=step(2.5,fieldStyle.y)*(1.-step(3.5,fieldStyle.y)),trail=step(.5,fieldStyle.y)*(1.-step(1.5,fieldStyle.y)),rise=(1.-step(1.5,fieldStyle.y)+step(1.5,fieldStyle.y)*(1.-step(2.5,fieldStyle.y)))*(1.-trail);float r=.42+.10*seed,y=mix(mix(c-.5,.5-c,fall),sin(a*.7)*.4,trail),sz=.060+.070*seed;vec3 center=vec3(cos(a)*r,y,sin(a)*r-c*(rise*.18+trail*.36));float k=fieldStyle.y;float ring=float(k==6.||k==8.||k==14.),weight=float(k==7.),splinter=float(k==9.),arrow=float(k==10.),spark=float(k==11.),shake=float(k==12.),drag=float(k==13.),spire=float(k==5.);float fa=i*2.399963+fieldStyle.w,sa=fa+t*.6;center=mix(center,vec3(cos(sa)*.56,sin(fa*2.)*.22,sin(sa)*.56),ring);center=mix(center,vec3(cos(fa)*.47,.22-c*.70,sin(fa)*.47),weight);center=mix(center,vec3(cos(fa)*(.40+c*.24),c-.5,sin(fa)*(.40+c*.24)),splinter+spark);center=mix(center,vec3(cos(fa)*.44,sin(fa*3.)*.36,.25-c*.68),arrow+drag);center=mix(center,vec3(cos(fa)*.5+sin(t*47.)*.035,sin(fa*2.)*.42,sin(fa)*.5),shake);center=mix(center,vec3(cos(fa)*.5,c-.5,sin(fa)*.5),spire);vec3 q=position*vec3(sz*(1.+ring*1.6+weight*.7),sz*(mix(1.,2.2,1.-step(.5,fieldStyle.x))+spire*2.8+splinter*1.8+arrow*.2)*(1.-ring*.55),sz*(1.+arrow*3.+drag*2.));vTint=fieldTint;vFamily=fieldStyle.x;vFade=smoothstep(0.,.15,c)*(1.-smoothstep(.78,1.,c));vEdge=abs(normalize(normalMatrix*normal).z);gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(center+q,1.);}',
  fragmentShader:''});
  const surface=limbMaterial(T,false,false,true);
  surface.name=motion.name;
