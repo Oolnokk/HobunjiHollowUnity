@@ -2425,6 +2425,7 @@
 
   window.BanditCamps = {
     init, captureRetirements, memberSaveCommitted,
+    campMemberCapture: () => deps?.captureMemberWorldData || null, // Shared camp destruction/reward transaction serializer.
     allowsTentExitStep, advanceTentExit, // Shared native creature movement, not a separate teleport or AI scheduler.
     _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint, updatePreparedCamp, clearPreparedCamp },
     tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,

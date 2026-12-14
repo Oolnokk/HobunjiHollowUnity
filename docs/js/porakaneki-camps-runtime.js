@@ -43,6 +43,8 @@
   const burnedTentIds = new Set(); // World/cycle-scoped hunting tent destruction ledger.
   let burnIdentity = null, burnWorld = null, burnCycle = 0, burnDirty = false, nextBurnSave = 0;
   const rescueAssignments = new Map(); // One live rescuer per downed target, allocated only while rescue is needed.
+  let rescueRetries = new WeakMap(); // Short per-rescuer backoff when a physical approach is blocked.
+  const RESCUE_REACH_TILES = 1.8, RESCUE_STALL_S = 3; // Reach and no-progress limits for the existing movement planner.
   const tribeRuntimes = []; // Every created tribe, in creation order; later tribes place their camps around earlier tribes' sites.
 
   const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -78,7 +80,9 @@
     if (!world || !window.WorldMetaStore?.loadTribalTentBurns || window.CalendarSystem?.isInitialized?.() === false) return;
     const cycle = generationYear(), identity = world + '|' + cycle; // Reload only at a world/generation boundary.
     if (identity === burnIdentity) return;
+    if (burnDirty && burnIdentity) window.__farmLog?.('[tribal-camps] Previous world/cycle had an unsaved tent burn.', 'warn');
     burnIdentity = identity; burnWorld = world; burnCycle = cycle; burnDirty = false; nextBurnSave = 0;
+    rescueAssignments.clear(); rescueRetries = new WeakMap(); // Never retain a rescue across worlds.
     burnedTentIds.clear();
     const saved = window.WorldMetaStore.loadTribalTentBurns(world);
     if (saved?.cycle === cycle && Array.isArray(saved.tents)) {
@@ -86,9 +90,11 @@
     }
   }
   function flushTentBurns() {
-    if (!burnDirty || !burnWorld || nowMs() < nextBurnSave) return;
+    if (!burnDirty || !burnWorld || window.__hobunjiPlayerProfile?.worldId !== burnWorld || nowMs() < nextBurnSave) return;
     nextBurnSave = nowMs() + 5000; // Retry failed writes without per-frame storage traffic.
-    if (window.WorldMetaStore?.saveTribalTentBurns?.(burnWorld, {cycle:burnCycle,tents:[...burnedTentIds]})) burnDirty = false;
+    const capture = window.BanditCamps?.campMemberCapture?.(); // Same member serializer used for bandit camp rewards.
+    if (window.WorldMetaStore?.saveTribalTentBurns?.(burnWorld, {cycle:burnCycle,tents:[...burnedTentIds]},capture)) burnDirty = false;
+    else window.__farmLog?.('[tribal-camps] Tent destruction save failed; retrying.', 'warn');
   }
   function tentBurnKey(camp, prop) { return camp.id + ':' + prop.id; }
   function rescueTargetValid(target) {
@@ -99,29 +105,45 @@
   }
   function refreshRescueAssignments() {
     const local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player;
+    if (!window.PlayerDowned?.isDowned?.() && !window.CompanionDowned?.hasDowned?.()) {
+      if(rescueAssignments.size)rescueAssignments.clear();
+      return; // The ordinary planner allocates no rescue roster in healthy gameplay.
+    }
     const targets = []; // Player first, then their actual live downed companions.
     if (window.PlayerDowned?.isDowned?.() && rescueTargetValid(local)) targets.push(local);
     if (window.CompanionDowned?.hasDowned?.()) {
       for (const pet of window.CompanionDowned.liveDownedActors?.() || []) if (rescueTargetValid(pet)) targets.push(pet);
     }
-    if (!targets.length) { rescueAssignments.clear(); return; }
-    const eligible = entity => entity?.health > 0 && !entity.tzatzulCapturedBy &&
+    if (!targets.length) { if (rescueAssignments.size) rescueAssignments.clear(); return; }
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea())) { rescueAssignments.clear(); return; }
+    const roster = combatDeps?.hostileObjects; // Only actual currently registered humanoids can take a rescue.
+    const eligible = entity => entity?.health > 0 && !entity._deathTransitionStarted && !entity.tzatzulCapturedBy &&
       entity.avatarRef?.group?.visible && entityInPlayerEcologyRange(entity) &&
       tribeRuntimes.find(runtime => runtime.tribeId === tribeOf(entity))?.canRescue(entity);
+    const canApproach = (entity,target) => Math.hypot(entity.x-target.x,entity.y-target.y) <= ecologyRadiusTiles * combatDeps.TILE &&
+      !(rescueRetries.get(entity)?.target === target && rescueRetries.get(entity).until > nowMs());
     const claimed = new Set(); // Preserve progress and avoid multiple rescuers competing for one victim.
     for (const [entity, assignment] of rescueAssignments) {
-      if (!targets.includes(assignment.target) || !eligible(entity) || claimed.has(assignment.target)) rescueAssignments.delete(entity);
+      if (!targets.includes(assignment.target) || !roster?.has(entity) || !eligible(entity) || !canApproach(entity,assignment.target) || claimed.has(assignment.target)) rescueAssignments.delete(entity);
       else claimed.add(assignment.target);
     }
     for (const target of targets) {
       if (claimed.has(target)) continue;
       let closest = null, best = Infinity;
-      for (const entity of combatDeps?.hostileObjects || []) {
-        if (rescueAssignments.has(entity) || !eligible(entity)) continue;
+      for (const entity of roster || []) {
+        if (rescueAssignments.has(entity) || !eligible(entity) || !canApproach(entity,target)) continue;
         const distance = Math.hypot(entity.x-target.x,entity.y-target.y);
         if (distance < best) { closest=entity; best=distance; }
       }
-      if (closest) rescueAssignments.set(closest,{target,progress:0});
+      // An urgent player bleed-out outranks an existing pet rescue when no other hunter is available.
+      if (!closest && target === local) {
+        for (const [entity,assignment] of rescueAssignments) {
+          if (assignment.target === local || !canApproach(entity,target)) continue;
+          const distance = Math.hypot(entity.x-target.x,entity.y-target.y);
+          if (distance < best) { closest=entity; best=distance; }
+        }
+      }
+      if (closest) rescueAssignments.set(closest,{target,progress:0,bestDistance:best,stalledS:0,lastX:closest.x,lastY:closest.y});
     }
   }
   function currentSeasonName() {
@@ -437,7 +459,7 @@
       if (target) humanoidTargets++;
     }
     for (const hunter of groups.tribe) {
-      if (rescueAssignments.has(hunter)) { setHumanoidEcologyTarget(hunter, null); continue; }
+      if (rescueAssignments.has(hunter) && !engagedWithPlayer(hunter)) { setHumanoidEcologyTarget(hunter, null); continue; }
       if (hunter._avengerRetreating === true) { setHumanoidEcologyTarget(hunter, null); continue; } // Outnumbered Avengers disengage and ride off.
       if (engagedWithPlayer(hunter)) { hunter._chunkCombatTarget = null; continue; } // Provoked hunters fight the player only; updateDetailedHunter keeps them hostile.
       const tribeId = tribeOf(hunter); // The hunter's faction determines which observed hunters are rivals.
@@ -654,13 +676,21 @@
   }
   function finishTribalTentBurn(camp, prop) {
     prop.burning = false; prop.destroyed = true;
+    // Keep the stamp receipt and prop identity, but remove the destroyed tent's local occupancy.
+    const view = camp.zoneState?.view;
+    for (let r=prop.y;r<prop.y+(prop.h||1);r++) for (let c=prop.x;c<prop.x+(prop.w||1);c++) {
+      const tile=view?.tiles?.[r]?.[c];
+      if (tile?.occupiedBy===prop.id) tile.occupiedBy=null;
+    }
     const entry = camp.propMeshes.get(prop.id); // Remove the actual canvas and its collision registration.
     entry?.disposeCollision?.();
     disposeObject3D(entry?.mesh);
     camp.propMeshes.delete(prop.id);
+    // The sleeping plan must never send a hunter into a removed tent.
     for (const hunter of camp.hunters) {
-      if (hunter.homeNightTent) { hunter.homeNightTent = null; hunter.sleepPoint = null; hunter.sleepDay = -1; }
+      if (hunter.homeNightTent?.propId === prop.id) { hunter.homeNightTent = null; hunter.nightRoute = null; hunter.sleepPoint = null; hunter.sleepDay = -1; }
     }
+    updateSpawnDisabled(camp);
   }
   function restoreTentBurns(camp) {
     loadTentBurns();
@@ -672,11 +702,16 @@
     loadTentBurns();
     prop.burning = true; prop.burnRemainingS = 5;
     burnedTentIds.add(tentBurnKey(camp,prop)); // Persist at ignition; reloading cannot resurrect a tent or farm its favor.
-    if (burnWorld) { burnDirty = true; nextBurnSave = 0; flushTentBurns(); }
+    if (burnWorld) { burnDirty = true; nextBurnSave = 0; }
     camp.provokedUntilMs = Math.max(camp.provokedUntilMs || 0, nowMs()+PROVOKE_SECONDS*1000);
     adjustFavor(-5,'tribal-camp-arson');
     for (const rival of tribeRuntimes) if (rival.tribeId !== KEY) rival.changeFavor(3,'rival-camp-arson');
+    flushTentBurns(); // Persist the destruction receipt and both reputation changes in one world/member write.
     updateSpawnDisabled(camp);
+    for (const hunter of camp.hunters) {
+      if (hunter.homeNightTent?.propId === prop.id) { hunter.homeNightTent=null; hunter.nightRoute=null; hunter.sleepPoint=null; hunter.sleepDay=-1; }
+    }
+    combatDeps?.showToast?.(`🔥 The ${LABEL} hunting tent is ablaze.`,false);
     if (mesh?.position) window.PersistentGroundFire?.ignite?.({area:camp.zoneId,x:mesh.position.x,y:mesh.position.y,z:mesh.position.z,radius:1.4,seconds:5,source:'tribalTent',killCreditAttacker:window.ActorRegistry?.getLocalPlayer?.()||combatDeps?.player});
     state.lastReason = `tent-burn:${camp.id}:${prop.id}:disabled=${camp.spawnDisabled}`;
     window.__farmLog?.(`[${KEY}] ${state.lastReason}; owner -5, rival +3 Favor`, 'wildlife');
@@ -849,6 +884,7 @@
     const zoneState = {
       zoneId,
       layoutRef: layout,
+      burnIdentity, // Never reuse a prior world's destroyed camp state, even if layout identity is retained.
       view,
       chiefReservation: null,
       chiefCamp: null,
@@ -888,7 +924,8 @@
     const layout = combatDeps?.zoneLayouts?.get?.(zoneId);
     if (!layout || !window.TemporaryLocales || !smallLocaleDef || !chiefLocaleDef) return null;
     const prior = state.zones.get(zoneId);
-    if (prior?.layoutRef === layout) return prior;
+    loadTentBurns();
+    if (prior?.layoutRef === layout && prior.burnIdentity === burnIdentity) return prior;
     if (earlierTribes().some(rival => !rival.ensureZoneState(zoneId))) return null; // Earlier tribes place first so this tribe can avoid their camps.
     if (prior) teardownZone(prior);
     state.zones.delete(zoneId);
@@ -2170,7 +2207,7 @@
     const center={col:tent.x+tent.w/2,row:tent.y+tent.h/2};
     const front=((Math.round(num(tent.rot,0)/90)%4)+4)%4;
     const [dx,dy]=[[0,tent.h/2+.65],[tent.w/2+.65,0],[0,-tent.h/2-.65],[-tent.w/2-.65,0]][front];
-    return {center,approach:{col:center.col+dx,row:center.row+dy},inside:false}; // Open entrance, then interior.
+    return {propId:tent.id,center,approach:{col:center.col+dx,row:center.row+dy},inside:false}; // Open entrance, then interior.
   }
   function nightTentTarget(hunter,tent=hunter.nightTent){
     if(!tent.inside&&Math.hypot(hunter.x-tent.approach.col,hunter.y-tent.approach.row)<.8)tent.inside=true;
@@ -2232,7 +2269,8 @@
         if(camp&&assignNightTent(hunter,camp))return nightTentTarget(hunter);
       }else hunter.nightRetryAt=now+250;
     }
-    if(hunter.homeNightTent)return nightTentTarget(hunter,hunter.homeNightTent);
+    if(hunter.homeNightTent && !hunter.camp.props.some(p=>p.id===hunter.homeNightTent.propId&&(p.destroyed||p.burning)))return nightTentTarget(hunter,hunter.homeNightTent);
+    hunter.homeNightTent=null;
     const props=hunter.camp.props?.filter(p=>p.type==='tent'&&!p.destroyed&&!p.burning); // Permanent camp occupants also approach the actual doorway, not a reserved-footprint fallback tile.
     if(props?.length){hunter.homeNightTent=makeNightTentPlan(props[hashSeed(hunter.id)%props.length]);return nightTentTarget(hunter,hunter.homeNightTent);}
     if (hunter.sleepDay === gameDay() && hunter.sleepPoint) return hunter.sleepPoint;
@@ -2270,6 +2308,7 @@
   function hideEntity(hunter) {
     const entity = hunter?.entity;
     if (!entity) return;
+    rescueAssignments.delete(entity); // Hidden/captured/retired actors cannot hold a revival assignment.
     const wasDetailed = entity.areaId === hunter.camp.zoneId && !!entity.avatarRef?.group?.visible;
     window.CreatureCliffClimb?.settleObstacleHop?.(entity); // Never persist an in-flight solid-rock coordinate to the abstract roster.
     if (wasDetailed) { hunter.x = entity.x / combatDeps.TILE; hunter.y = entity.y / combatDeps.TILE; }
@@ -2327,7 +2366,7 @@
     // Both asynchronous boundaries may cross a map transition, radius exit,
     // resident death or camp replacement. Never build/publish a stale resident.
     const camp = hunter?.camp;
-    return !!camp && !camp.spawnDisabled && !window.HarlyaoNightMarch?.suppressesExterior?.(camp.zoneId) && !hunter.slain && !hunter.nightSheltered && !hunter.entity && generation === buildGeneration
+    return !!camp && !window.HarlyaoNightMarch?.suppressesExterior?.(camp.zoneId) && !hunter.slain && !hunter.nightSheltered && !hunter.entity && generation === buildGeneration
       && (hunter.materializationLifeRevision || 0) === lifeRevision
       && currentArea() === camp.zoneId && camp.hunters.includes(hunter) && sharesPlayerChunk(hunter);
   }
@@ -2505,7 +2544,8 @@
   function canRescue(entity) {
     if (!cfg || !friendlyGreetingAllowed() || attackOnSight()) return false;
     const camp = activeCamps(currentZoneState()).find(c => c.id === entity.porakanekiCampId);
-    return !!camp && !campProvoked(camp) && entity._porakanekiPlannerControlled === true;
+    return !!camp && !campProvoked(camp) && entity._porakanekiPlannerControlled === true &&
+      !entity._deathTransitionStarted && !entity._tribeSleepingInTent && !entity._avengerRetreating;
   }
   function tryRescue(hunter, dt) {
     const entity = hunter.entity, assignment = rescueAssignments.get(entity);
@@ -2514,6 +2554,9 @@
     if (!canRescue(entity) || !rescueTargetValid(target)) { rescueAssignments.delete(entity); return false; }
     const T = combatDeps.TILE, local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps.player;
     const playerTarget = target === local; // Existing player and pet revive APIs remain authoritative.
+    if (entity.prone || entity.knockbackT > 0 || window.Combat?.isStaggered?.(entity)) {
+      assignment.progress=0; return true; // Incapacitation interrupts the hold, not the assignment.
+    }
     entity._chunkCombatTarget = null;
     entity.targetPlayer = null;
     const goal = {col:target.x/T,row:target.y/T};
@@ -2523,7 +2566,8 @@
       return Number.isFinite(y) ? y - (actor.halfHeight || .45) : null;
     };
     const ey = feet(entity), ty = feet(target);
-    let close = Math.hypot(entity.x-target.x,entity.y-target.y) <= T*1.8 && (ey == null || ty == null || Math.abs(ey-ty)<.9);
+    const distance = Math.hypot(entity.x-target.x,entity.y-target.y); // Same units as the movement planner.
+    let close = distance <= T*RESCUE_REACH_TILES && (ey == null || ty == null || Math.abs(ey-ty)<.9);
     if (close && window.THREE?.Vector3 && ey != null && ty != null) {
       const from = new THREE.Vector3(entity.x/T,ey+.5,entity.y/T);
       const to = new THREE.Vector3(goal.col,ty+.5,goal.row);
@@ -2531,9 +2575,21 @@
       if (hit && hit.t < .98) close = false;
     }
     makeNeutral(entity,hunter,close ? {col:hunter.x,row:hunter.y} : goal);
-    if (!close) { assignment.progress=0; return true; }
-    assignment.progress += dt;
-    const hold = playerTarget ? 2 : (window.CompanionDowned?.holdSecondsFor?.(target.stableId,window.CompanionDowned.CONFIG.reviveHoldSeconds,entity) || 4);
+    if (!close) {
+      assignment.progress=0;
+      const moved = Math.hypot(entity.x-assignment.lastX,entity.y-assignment.lastY) >= T*.25;
+      if (moved && distance < assignment.bestDistance-T*.15) { assignment.bestDistance=distance; assignment.stalledS=0; assignment.lastX=entity.x; assignment.lastY=entity.y; }
+      else assignment.stalledS+=dt;
+      if (assignment.stalledS>=RESCUE_STALL_S) {
+        rescueRetries.set(entity,{target,until:nowMs()+4000}); rescueAssignments.delete(entity);
+        state.lastReason=`rescue-approach-blocked:${hunter.id}`;
+        return false; // Another reachable ally can now claim this target.
+      }
+      return true;
+    }
+    assignment.stalledS=0; assignment.bestDistance=distance; assignment.lastX=entity.x; assignment.lastY=entity.y;
+    assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted hold.
+    const hold = playerTarget ? 2 : (window.CompanionDowned?.holdSecondsFor?.(target.stableId,window.CompanionDowned?.CONFIG?.reviveHoldSeconds ?? 4,entity) || 4);
     if (assignment.progress >= hold) {
       const success = playerTarget ? window.PlayerDowned?.secondWind?.('tribal-rescue') : window.CompanionDowned?.revive?.(target.stableId,{reason:'tribal-rescue'});
       rescueAssignments.delete(entity);
@@ -2592,9 +2648,8 @@
   }
 
   function updateCampHunterTick(hunter, dt, coarseDt, sleeping, generation) {
-    if (hunter.camp.spawnDisabled && !detailedEntityActive(hunter) && !hunter.entity?.tzatzulCapturedBy) {
-      teardownEntity(hunter); hunter.slain=true; return; // A destroyed camp cannot materialize dormant or replacement residents.
-    }
+    // Existing residents keep their identity when the player's simulation bubble moves.
+    // Destroying their camp disables roster creation/replacement, not their lives.
     if (hunter.slain) return; // Killed off-screen (slayHunter); stays dead for this world generation like an observed death.
     if (hunter.entity?.health <= 0 || hunter.killCounted && hunter.entity?.health <= 0) return;
     if (hunter.entity?.tzatzulCapturedBy) {
@@ -2606,7 +2661,7 @@
     if(hunter.entity?.areaId===hunter.camp.zoneId&&hunter.entity?.avatarRef?.group?.visible){hunter.x=hunter.entity.x/combatDeps.TILE;hunter.y=hunter.entity.y/combatDeps.TILE;}
     const observed = sharesPlayerChunk(hunter); // Shared distance/hysteresis gate for daytime and nighttime residents.
     if (!observed) {
-      if (hunter.camp.spawnDisabled) { teardownEntity(hunter); hunter.slain=true; return; }
+      rescueAssignments.delete(hunter.entity);
       retireDormantEntity(hunter);
       if (coarseDt > 0 || (sleeping && currentArea() === hunter.camp.zoneId)) advanceAbstractHunter(hunter, coarseDt || dt);
       return;
@@ -2614,8 +2669,11 @@
     hunter.dormantSinceMs = null;
     // The shared creature hop owns position until its next grounded landing.
     // In particular, bedtime must not stamp or enter tents from a rock top.
-    if (hunter.entity?._cliffClimb?.obstacleHop) { syncCampDuty(hunter); return; }
-    if (sleeping) {
+    if (hunter.entity?._cliffClimb?.obstacleHop) {
+      const assignment=rescueAssignments.get(hunter.entity); if(assignment)assignment.progress=0;
+      syncCampDuty(hunter); return;
+    }
+    if (sleeping && !rescueAssignments.has(hunter.entity)) {
       const sleep = sleepPointFor(hunter); // An observed resident goes to a tent instead of disappearing and remains able to respond.
       hunter.activity = 'sleep';
       hunter.target = sleep;
@@ -2844,7 +2902,7 @@
       burnedTents: camp.props.filter(prop => prop.destroyed || prop.burning).length,
       activeRescues: camp.hunters.filter(h => rescueAssignments.has(h.entity)).length,
       provoked: campProvoked(camp),
-      tents: camp.props.filter(prop => prop.type === 'tent').length,
+      tents: camp.props.filter(prop => prop.type === 'tent' && !prop.destroyed).length,
       bonfires: camp.props.filter(prop => prop.key === BONFIRE_KEY).length,
       benchLogs: camp.props.filter(prop => prop.key === BENCHLOG_KEY).length,
       benchSeats: camp.props.filter(prop => prop.key === BENCHLOG_KEY).length * 2,
@@ -3031,7 +3089,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
+    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox, refreshRescueAssignments, tryRescue, updateSpawnDisabled, finishTribalTentBurn, restoreTentBurns, rescueAssignments }),
   });
 
   tribeRuntimes.push(api);
@@ -3104,11 +3162,18 @@
       const delta=finish.clone().sub(start), length=delta.length();
       if(length<=0)return false;
       const ray=new THREE.Ray(start,delta.normalize()), box=new THREE.Box3(), point=new THREE.Vector3();
-      return this.igniteTorchMelee(zoneId,mesh=>{
+      let nearest=null, best=Infinity; // Choose earliest physical contact across both tribes, not the first roster entry.
+      for(const runtime of tribeRuntimes) runtime.igniteTorchMelee(zoneId,mesh=>{
+        if(mesh.visible===false)return false;
         mesh.updateWorldMatrix?.(true,true);
-        box.setFromObject(mesh).expandByScalar(Math.max(0,num(radius,0)));
-        return box.containsPoint(start) || (!!ray.intersectBox(box,point)&&point.distanceTo(start)<=length);
-      });
+        box.setFromObject(mesh);
+        if(box.isEmpty())return false;
+        box.expandByScalar(Math.max(.04,num(radius,0)));
+        const distance=box.containsPoint(start)?0:ray.intersectBox(box,point)?point.distanceTo(start):Infinity;
+        if(distance<=length+1e-6&&distance<best){best=distance;nearest=mesh;}
+        return false; // Geometry query only; never ignite in the enumeration pass.
+      },true);
+      return !!nearest && TribeCamps.igniteTorchMelee(zoneId,mesh=>mesh===nearest);
     },
     list: () => [...tribeRuntimes],
     get: tribeId => tribeRuntimes.find(runtime => runtime.tribeId === tribeId) || null,

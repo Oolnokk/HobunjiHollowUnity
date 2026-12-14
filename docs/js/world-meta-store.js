@@ -292,7 +292,17 @@
     loadTribalTentBurns(worldId) {
       try { return readWorldField(worldId,'tribalTentBurns') || null; } catch { return null; }
     },
-    saveTribalTentBurns: (worldId,value) => writeField(worldId,'tribalTentBurns',value),
+    saveTribalTentBurns(worldId,value,captureMember=null) {
+      if (!worldId) return false;
+      try {
+        const {meta,world}=readWorld(worldId);
+        if(!world)return false;
+        if(typeof captureMember==='function')captureMember(meta); // Capture both Favor changes with the consumed tent.
+        world.tribalTentBurns=value;
+        localStorage.setItem(META_KEY,JSON.stringify(meta));
+        return true;
+      } catch {return false;}
+    },
     loadBanditRetirements(worldId) { // Defeated outdoor camps are shared world state, not per-character progress.
       try { return readWorldField(worldId, 'banditRetirements') || null; } catch { return null; }
     },

@@ -304,12 +304,12 @@
     }
   }
 
-  function contactMelee(matches, all = false) {
+  function contactMelee(matches, all = false, team = 'player') {
     let ignited = false; // Collect every eligible target for an area flame.
     for (const target of TARGETS.values()) {
       if (target.active === false || target.isActive?.() === false) continue;
       const point = matches(target.object);
-      if (point && burnTarget(target, { team: 'player', dungeonFire: true }, point)) {
+      if (point && burnTarget(target, { team, dungeonFire: true }, point)) {
         ignited = true;
         if (!all) break;
       }

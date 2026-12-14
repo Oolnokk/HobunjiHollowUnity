@@ -156,7 +156,7 @@
 
   // Shared target dispatch: the contact predicate owns geometry and cover.
   function igniteWorldTargets(area, contact, all = false, allowCamps = true) {
-    const dungeon = window.DungeonFire?.contactMelee?.(contact, all);
+    const dungeon = window.DungeonFire?.contactMelee?.(contact, all, allowCamps ? 'player' : 'environment');
     const puzzle = window.DevRandomRuinHitPuzzles?.contactTorchMelee?.(contact, all, !all);
     const bandits = allowCamps && window.BanditCamps?.igniteTorchMelee?.(area, contact, all);
     const tribes = allowCamps && window.TribeCamps?.igniteTorchMelee?.(area, contact, all);
