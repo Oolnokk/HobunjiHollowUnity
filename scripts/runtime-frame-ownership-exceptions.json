@@ -15,7 +15,7 @@
     "function": "buildBuildingScene",
     "reason": "Defers loading-label rendering to the next paints before worker-backed den carving, mine generation or their synchronous fallbacks; each deferral runs once per scene-load request.",
     "migrationStage": "not-planned",
-    "line": 16473
+    "line": 16570
   },
   {
     "file": "docs/game.js",

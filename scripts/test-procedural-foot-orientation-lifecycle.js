@@ -192,7 +192,7 @@ const turnState = {}; // Persistent private player deadzone state across success
 const renderWindow = { PerpRotation: turnApi, Combat: { deps: { player: { perpState: null } } } }; // Existing game-owned directional authority; injected below without copying the algorithm.
 const facingSource = between(composerSource,
   '  function applyRenderedFacingDeadzone(camera, undo, renderDebug) {',
-  '\n  const absoluteLegsParentQuaternion =');
+  '\n  const freeSpinLegsQuaternion ='); // End before unrelated render scratch initialization.
 let composedYaw = 0; // Root yaw after weapon stance and before the final camera correction.
 const turnDelta = { angle: 0, setFromAxisAngle(_axis, radians) { this.angle = radians; return this; } }; // Captures the one world-yaw correction for all owned visuals.
 const turnForward = {

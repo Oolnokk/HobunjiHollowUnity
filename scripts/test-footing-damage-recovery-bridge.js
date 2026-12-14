@@ -152,10 +152,10 @@ console.log('Footing timing checks passed.');
   };
   for (const fps of [20,60,144,240]) {
     const ordinary = run(fps);
-    assert.strictEqual(ordinary.footing, 92, '8 effective damage after shared 2x and .4 resistance at '+fps+' FPS');
+    assert.strictEqual(ordinary.footing, 68, '32 effective damage after shared 2x and .4 resistance at '+fps+' FPS');
     assert.strictEqual(ordinary.lastFootingDamageAt, now, 'wind loss starts the ordinary recovery delay');
     const shielded = run(fps, true);
-    assert.strictEqual(shielded.footing, 97, 'enhanced pools absorb 5 effective damage before ordinary loss');
+    assert.strictEqual(shielded.footing, 73, 'enhanced pools absorb 5 effective damage before ordinary loss');
     assert.strictEqual(rs.getAffliction(shielded,'temperedFooting'),0);
     assert.strictEqual(rs.getAffliction(shielded,'resoluteFooting'),0);
   }
@@ -163,6 +163,20 @@ console.log('Footing timing checks passed.');
   const halted = rs.composeMovement(actor, 0, 0, { mode:'lunge', reference:0, dt:.2 });
   assert.strictEqual(halted.x, 0, 'explicit zero budget cannot restart a cone-halted lunge');
   assert.strictEqual(halted.footingCost, 0);
+  const victim = run(60); // A real depleted Windblown movement lease is distinct from ordinary knockdown.
+  victim.footing = 1;
+  rs.commitMovement(victim, rs.composeMovement(victim, 100, 0, { reference: 100, dt: 1 }), 1, a => { a.prone = true; });
+  const gust = {};
+  assert.equal(rs.isWindblownProne(victim), true);
+  assert.equal(rs.sampleWindblownProne(victim, gust), true);
+  assert.equal(gust.x, 1);
+  rs.removeAffliction(victim, 'windblownStamina', 100);
+  assert.equal(rs.sampleWindblownProne(victim, gust), true, 'last gust remains until the normal prone refill');
+  victim.footing = rs.getProneRecoveryFootingTarget(victim);
+  assert.equal(rs.isWindblownProne(victim), false, 'full Footing ends wind-prone travel');
+  rs.clearWindblownProne(victim);
+  victim.footing = 0;
+  assert.equal(rs.isWindblownProne(victim), false, 'ordinary prone cannot inherit a retired gust');
 }
 console.log('Real wind Footing resistance, shield conversion and recovery gate checks passed.');
 

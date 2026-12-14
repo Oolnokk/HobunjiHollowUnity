@@ -199,7 +199,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 150% of available speed on the ground and 225% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Tothal storms build it in gusts; fire and interiors accelerate recovery."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 150% of available speed on the ground and 225% in midair at 100 points; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); a Windblown Footing break spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -532,6 +532,7 @@
   // an authored displacement/velocity and let their original collision owner
   // resolve the composed vector; no status writes actor coordinates itself.
   const windMotionFrames = new WeakSet(); // Used to suppress an idle drift pass when a native movement path already handled wind.
+  const windProneStates = new WeakMap(); // Wind-caused Footing breaks retain their last gust until normal prone recovery.
   const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
   const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
   const windDirectionEntries = new Set(); // Weak entry references let rendering skip the entire roster in calm weather.
@@ -632,6 +633,38 @@
     return true;
   }
 
+  function isWindblownProne(entity) {
+    return !!entity?.prone && entity.health > 0 && !entity._downed && !entity.somersaultRecovering
+      && windProneStates.has(entity) && entity.footing < getProneRecoveryFootingTarget(entity);
+  }
+
+  function sampleWindblownProne(entity, out) {
+    if (!out || !isWindblownProne(entity)) return false;
+    const state = windProneStates.get(entity); // Last gust survives a cleanse during the knockdown.
+    const direction = windDirections.get(entity) || state.direction;
+    const current = windblownAmount(entity); // Remember the last live gust, including a reapplication after a cleanse.
+    if (current > 0) { state.direction = direction; state.amount = current; }
+    out.x = direction.x;
+    out.y = direction.y;
+    out.amount = current || state.amount;
+    return true;
+  }
+
+  function recordWindblownProneTravel(entity, startX, startY, traveled, blocked, tile, area) {
+    const state = windProneStates.get(entity); // The same lifetime as the wind-caused prone break.
+    if (!state || !(tile > 0)) return false;
+    if (state.area !== area || state.endX !== startX || state.endY !== startY) {
+      state.travel = 0; state.blocked = false; // Teleports, ledge landings and area transitions cannot bank a previous run-up.
+    }
+    state.area = area; state.endX = entity.x; state.endY = entity.y;
+    state.travel = (state.travel || 0) + Math.max(0, Number(traveled) || 0);
+    const impact = !!blocked && !state.blocked && state.travel >= tile - 1e-6;
+    state.blocked = !!blocked;
+    if (blocked) state.travel = 0; // Every contact resets run-up, including harmless grazes.
+    return impact;
+  }
+
+  const WINDBLOWN_FOOTING_COST = .4; // Four times the previous aligned movement cost; resistance and actual travel still apply.
   const WINDBLOWN_AIR_MULTIPLIER = 1.5; // Shared tuning for airborne horizontal drift and associated assisted-travel Footing cost.
 
   function windAirMultiplier(entity, airborne) {
@@ -664,7 +697,7 @@
     const alignment = Math.max(0, Math.min(1, dot));
     const duration = Math.max(0, Number(options.dt) || 0);
     return { x: baseX + direction.x * strength, y: baseY + direction.y * strength,
-      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y, windStrength: strength }; // Actual additive displacement in caller units; zero budget must not authorize a fall.
+      footingCost: amount * WINDBLOWN_FOOTING_COST * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y, windStrength: strength }; // Actual additive displacement in caller units; zero budget must not authorize a fall.
   }
 
   // A mounted pair shares one physical trajectory, not two successive moves.
@@ -704,9 +737,11 @@
     if (spend > 0) {
       const lost = (window.ResourceSystem?.spendFooting || spendFooting)(entity, spend, "Windblown movement", { effectiveCost: true }); // Preserve recovery-delay and any later transaction observers.
       if (lost > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, lost, "windblownStamina"); // Only committed, unabsorbed movement Footing loss can vocalize.
-      if (entity.footing <= 0 && !entity.prone) {
+      if (lost > 0 && entity.footing <= 0 && !entity.prone) {
         windFootingRemainders.delete(entity); // A prior fall never lends a fractional charge to the next recovery.
+        const direction = windDirections.get(entity); // Capture the actual gust before the prone owner interrupts movement.
         (onDepleted || window.Combat?.deps?.movementFootingDepleted)?.(entity, motion.windX, motion.windY);
+        if (entity.prone && direction) windProneStates.set(entity, { direction, amount: windblownAmount(entity), travel: 0, blocked: false });
       }
     }
   }
@@ -853,6 +888,7 @@
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
     window.FeyIllusions?.clearRuntime?.(entity); // Reused actors must not inherit a prior life’s steering or pending Hyped payment.
     stormWindExposure.delete(entity); window.Music?.clearWindblownSource?.(entity);
+    windProneStates.delete(entity);
     clearWindblownDirection(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
     if (hasWindblown(entity)) windblownDirection(entity); // Restored stacks are ready before an idle movement solver runs.
@@ -1953,6 +1989,7 @@
 
     if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt, rest.rested ? ["healthRegen"] : ["healthRegen", "healthRegenInCombat"]);
 
+    if (!entity.prone || entity.health <= 0 || entity._downed) windProneStates.delete(entity); // Retire the break lease before a later unrelated knockdown.
     const previousProneT = entity.proneT || 0; // Used to integrate only the part of the current tick after the prone recovery delay.
     entity.proneT = entity.prone ? previousProneT + dt : 0;
     if (!entity.prone && previousProneT > 0) proneFootingRemainders.delete(entity);
@@ -2205,10 +2242,13 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown, hasOtherWindblown,
+    sampleWindblown, hasOtherWindblown, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
+    clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),
+      windblownProne: isWindblownProne(entity),
+      windProneTravelPx: windProneStates.get(entity)?.travel || 0, // Actual accepted distance toward the next collision.
       stormWindPhaseS: stormWindExposure.get(entity)?.phase ?? null, // Mobile movement diagnostics expose the current gust/lull.
       windAirMultiplier: windAirMultiplier(entity), // Mobile diagnostics show the active flight modifier.
       windYawDeg: hasWindblown(entity) && windDirections.has(entity) ? windDirections.get(entity).angle * 180 / Math.PI : null, // Debug sampling must not consume gameplay RNG.

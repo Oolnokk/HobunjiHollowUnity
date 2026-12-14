@@ -26,6 +26,11 @@
   const recoveryAxis = new THREE.Vector3(1, 0, 0); // Used by recovery rolls; dodge direction blends X/Z while prone recovery keeps +X.
   const tumbleAxis = new THREE.Vector3(1, 0, 0); // Reused by player prone-hit flips without per-frame vector allocation.
   const tumbleRotation = new THREE.Quaternion(); // Reused by updateTumble; the recorded prone tail stays the neutral starting/ending pose.
+  const windProneFallbackAxis = new THREE.Vector3(1, 0, 0); // Stable horizontal fallback independent of earlier dodge direction.
+  const windProneAxis = new THREE.Vector3(0, 1, 0); // Vertical-axis boomerang spin, distinct from the ordinary end-over-end tumble.
+  const windProneRotation = new THREE.Quaternion(); // Reused across all wind-prone actors.
+  const windProneBase = new THREE.Quaternion(); // Recorded horizontal base, kept independent of the ordinary tumble.
+  const WIND_PRONE_TURNS_PER_S = 1.8; // Continuous prone spin animation cadence.
   const tumbleBaseRotation = new THREE.Quaternion(); // Reused by player/creature tumble sampling so this animation allocates no frame-local quaternion.
   const playback = {
     active: false,
@@ -118,11 +123,12 @@
   // composer must not tilt/lower the leg group along with the body again (that
   // left the feet hanging in the air). Procedural recovery rolls keep the legs
   // attached to the rolling body.
-  function publishBodyPose(quaternion, yOffset = 0, absoluteLegs = false) {
+  function publishBodyPose(quaternion, yOffset = 0, absoluteLegs = false, freeSpinYaw) {
     window.PlayerBodyTransformComposer?.setChannel(BODY_CHANNEL, {
       priority: BODY_PRIORITY,
       mode: 'override',
       absoluteLegs,
+      freeSpinYaw, // Only wind-prone playback supplies this optional yaw for the recorded leg pose.
       absoluteLegsLiftY: absoluteLegs ? LEGS_LIFT_Y : 0,
       quaternion,
       translation: { x: 0, y: Number(yOffset) || 0, z: 0 },
@@ -504,6 +510,47 @@
     return axis;
   }
 
+  function windPronePose(state, dt, playerPose) {
+    if (state.bank !== 'windblown-prone') {
+      state.bank = 'windblown-prone';
+      state.holding = false;
+      state.elapsedS = 0;
+      if (playerPose) {
+        state.suppressLocomotion = true;
+        const tail = state.clip?.frames?.[state.clip.frames.length - 1]; // The unique motion starts from the existing horizontal leg/body base.
+        if (tail) applyFrame(tail, tail, 0);
+      }
+    }
+    state.elapsedS = (state.elapsedS + Math.max(0, Number(dt) || 0)) % (1 / WIND_PRONE_TURNS_PER_S);
+    const phase = state.elapsedS * WIND_PRONE_TURNS_PER_S * Math.PI * 2;
+    const tail = state.clip?.frames?.[state.clip.frames.length - 1];
+    const body = tail?.ragdoll?.body;
+    const lift = .18 + .1 * Math.sin(phase * 2); // Small flutter above the surface; does not modify physical elevation.
+    if (body) {
+      const q = body.localQuaternion;
+      windProneBase.set(q.x, q.y, q.z, q.w);
+      windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase);
+      if (playerPose) {
+        publishBodyPose(normalizeRecordedQuaternion(windProneRotation), body.localPosition.y - baseBodyY + lift, true, phase);
+        return;
+      }
+      state.pivot.quaternion.copy(CREATURE_BASIS_QUATERNION).multiply(windProneRotation).multiply(CREATURE_BASIS_INVERSE);
+      state.pivot.position.y = (body.localPosition.y - state.baseBodyY + lift) * state.heightScale;
+    } else if (playerPose) {
+      windProneBase.setFromAxisAngle(windProneFallbackAxis, Math.PI / 2); // Safe horizontal fallback while the clip library is loading.
+      publishBodyPose(windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase), lift - .25, false, phase);
+      return;
+    } else {
+      windProneBase.setFromAxisAngle(creatureFlatAxis, Math.PI / 2);
+      state.pivot.quaternion.copy(windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase));
+      state.pivot.position.y = -Math.max(.05, Number(state.entity.halfHeight) || CREATURE_REFERENCE_HEIGHT / 2) * .7 + lift;
+    }
+    if (!playerPose) {
+      normalizeRecordedQuaternion(state.pivot.quaternion);
+      state.poseSession?.stamp();
+    }
+  }
+
   function triggerTumble(entity, direction = 'front', durationS = 0.34) {
     if (!entity?.prone || entity.health <= 0) return false;
     const duration = Math.max(0.18, Number(durationS) || 0.34);
@@ -566,7 +613,7 @@
           restoreCreaturePronePose(state.entity); // A newly promoted sprite may be visible before the next ordinary hostile AI tick.
         continue;
       }
-      if (state.bank !== 'breakThrow' && state.bank !== 'tumble') continue;
+      if (state.bank !== 'breakThrow' && state.bank !== 'tumble' && state.bank !== 'windblown-prone') continue;
       if(state.entity._hookFlight)continue; // Hook flight advances this exact pose on simulation time, not the render rescue clock.
       if (!state.entity.prone) { stopCreature(state.entity); continue; }
       if (!isCurrentCreaturePoseRig(state.entity, state)
@@ -574,7 +621,7 @@
         updateCreature(state.entity, 0); // A held pose on a discarded or overwritten sprite is NOT a held pose on the current portrait.
         continue;
       }
-      if (state.holding) continue;
+      if (state.holding && !window.ResourceSystem?.isWindblownProne?.(state.entity)) continue;
       const elapsedMs = now - (state.lastPresentationMs ?? now);
       if (!(elapsedMs >= PRONE_ANIMATION_STALL_MS)) continue;
       const before = state.elapsedS;
@@ -617,6 +664,11 @@
     }
     if (!state) return prone ? restoreCreaturePronePose(entity) : false;
     if (Number.isFinite(dt) && dt > 0) state.lastPresentationMs = visualNowMs(); // Zero-dt presentation probes must not hide a stalled knockdown from the render rescue.
+    if (window.ResourceSystem?.isWindblownProne?.(entity)) {
+      windPronePose(state, dt, false);
+      return true;
+    }
+    if (state.bank === 'windblown-prone') return restoreCreaturePronePose(entity); // Settle into the ordinary held pose if refill finishes during a fall.
     if (state.holding) {
       if (!entity.prone) { stopCreature(entity); return true; }
       return true;
@@ -767,9 +819,33 @@
   }
 
   function update(dt) {
+    const player = window.Combat?.deps?.player; // The local body's unique prone animation shares the existing ragdoll channel.
+    if (window.ResourceSystem?.isWindblownProne?.(player)) {
+      if (!playback.active || (playback.bank !== 'breakThrow' && playback.bank !== 'tumble' && playback.bank !== 'windblown-prone')) {
+        playback.active = true; playback.bank = 'breakThrow'; playback.clip = null; playback.direction = 'front';
+      }
+      if (!playback.clip) {
+        const clip = window.ImpactBlendLibrary?.getClip('breakThrow', playback.direction || 'front');
+        if (clip?.frames?.length) {
+          playback.clip = clip; baseBodyY = Number(clip.frames[0]?.ragdoll?.body?.localPosition?.y) || 0;
+          if (playback.bank === 'windblown-prone') applyFrame(clip.frames.at(-1), clip.frames.at(-1), 0);
+        }
+      }
+      windPronePose(playback, dt, true);
+      return;
+    }
     if (!playback.active) return;
     if (playback.bank === 'recovery') {
       updateRecoveryArc(dt);
+      return;
+    }
+    if (playback.bank === 'windblown-prone') {
+      if (!player?.prone || player.health <= 0 || player._downed) { stop(); return; }
+      const tail = playback.clip?.frames?.[playback.clip.frames.length - 1];
+      playback.bank = 'breakThrow';
+      playback.holding = true;
+      if (tail) applyFrame(tail, tail, 0);
+      else publishBodyPose(windProneBase.setFromAxisAngle(windProneFallbackAxis, Math.PI / 2), -.25); // Hold a non-spinning horizontal pose until the get-up owner takes over.
       return;
     }
     if (playback.bank === 'tumble') {
@@ -808,7 +884,7 @@
   }
 
   function isActive() {
-    return playback.active;
+    return playback.active || !!window.ResourceSystem?.isWindblownProne?.(window.Combat?.deps?.player);
   }
 
   function isHolding() {
