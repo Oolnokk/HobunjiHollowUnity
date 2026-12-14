@@ -1206,7 +1206,7 @@
       function enterPronePose(entity, isPlayer, direction, temporary) {
         if (entity.prone) return false;
         window.ResourceSystem?.clearWindblownProne?.(entity); // A new unrelated knockdown cannot inherit the previous gust.
-        windProneObstacleContacts.delete(entity); // A new fall may hit the same obstacle again.
+        windProneObstacleContacts.delete(entity); // Each new fall starts without accumulated travel.
         entity._temporaryKnockdownProne = temporary === true; // Used by prone recovery and the two distinct prone attack multipliers.
         entity.prone = true;
         if (beginProneAirFall(entity, isPlayer)) {
@@ -1323,7 +1323,7 @@
         return transitionCreatureToDeath(c,c.x,c.y);
       }
 
-      const windProneObstacleContacts = new WeakSet(); // Latch one collision until the spinning body separates from its obstacle.
+      const windProneObstacleContacts = new WeakMap(); // Actual travel since the last contact, with a latch against pinned-wall repeats.
       const windProneMotionSample = { x: 0, y: 0, amount: 0 }; // Shared scratch for collision-owned downwind prone travel.
       function advanceWindblownProne(entity, dt, isPlayer) {
         if (!(dt > 0) || entity._knockbackLedgeFall || entity._freeJump?.phase === 'air' ||
@@ -1343,8 +1343,14 @@
         entity.x = swept.x; entity.y = swept.y;
         if (!isPlayer && checkCreaturePitDeath(entity, startX, startY)) return true;
         const blocked = swept.blockedX || swept.blockedY; // Only actual swept collision, never a clear ledge crossing.
-        if (blocked && !windProneObstacleContacts.has(entity)) {
-          windProneObstacleContacts.add(entity);
+        let contact = windProneObstacleContacts.get(entity); // Created only while a body is actively spinning.
+        if (!contact) { contact = { travel: 0, blocked: false }; windProneObstacleContacts.set(entity, contact); }
+        const traveled = Math.hypot(entity.x - startX, entity.y - startY);
+        contact.travel += traveled;
+        const canImpact = blocked && !contact.blocked && contact.travel >= TILE - 1e-6;
+        contact.blocked = blocked;
+        if (blocked) contact.travel = 0; // Even harmless contact interrupts the run-up; no wall sliding or idle frames can bank distance.
+        if (canImpact) {
           const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y };
           const dirX = windProneMotionSample.x, dirY = windProneMotionSample.y;
           const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY);
@@ -1355,8 +1361,6 @@
             if (entity._knockbackLedgeAir) clearKnockbackLedgeMotion(entity);
             return true;
           }
-        } else if (!blocked && Math.hypot(entity.x - startX, entity.y - startY) > 1e-6) {
-          windProneObstacleContacts.delete(entity); // A later distinct impact can deal damage again.
         }
         if (entity._knockbackLedgeAir) beginKnockbackLedgeFall(entity);
         entity.vx = (entity.x - startX) / dt; entity.vy = (entity.y - startY) / dt;
