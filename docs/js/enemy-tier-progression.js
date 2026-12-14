@@ -140,7 +140,7 @@
     const attacks = actor?.def?.attacks; // No extra work on movement-only frames.
     if (!Array.isArray(attacks) || !attacks.length) return null;
     const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
-    const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= (Number(actor.def.attackRangePx) || 0));
+    const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= Math.max(Number(actor.def.attackRangePx) || 0, Number(actor.def.chargeEngageRangePx) || 0));
     const eligible = canCharge || !attacks.includes('guardCharge') ? attacks : attacks.filter(id => id !== 'guardCharge');
     if (!eligible.length) return null;
     const index = Math.min(eligible.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * eligible.length)));
