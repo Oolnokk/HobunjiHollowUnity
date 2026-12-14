@@ -209,5 +209,33 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   playerAngle = Math.PI; // Turn around: the one behind is now in front.
   life.tickNpc(behind, 1); await flush();
   assert(lastFor('npc-behind').legacy, 'turning to face an NPC starts its breathing');
+
+  // Runtime switches (Render Optimization settings) override the config block.
+  playerAngle = 0;
+  assert.equal(life.setOption('limitNpcBreathRange', false), false);
+  life.tickNpc(ahead, 1); await flush();
+  assert(lastFor('npc-ahead').legacy, 'range limit off: an NPC 3.5 tiles ahead breathes');
+  life.setOption('limitNpcBreathRange', null);
+  assert.equal(life.setOption('breathTiles', 4), 4);
+  const ahead2 = npcAt('npc-ahead2', 3.5, 0.1);
+  life.tickNpc(ahead2, 1); await flush();
+  assert(lastFor('npc-ahead2').legacy, 'a wider breathTiles slider reaches it too');
+  life.setOption('breathTiles', null);
+  life.setOption('limitNpcBreathCone', false);
+  life.tickNpc(behind, 1); await flush();
+  assert(lastFor('npc-behind').legacy, 'cone limit off: an NPC behind you breathes');
+  life.setOption('limitNpcBreathCone', null);
+  assert.equal(life.setOption('playerBreathing', false), false);
+  const playerBefore = renders.length;
+  life.tickPlayer(1); await flush();
+  life.tickPlayer(1); await flush();
+  life.tickPlayer(1); await flush();
+  const playerRenders = renders.slice(playerBefore).filter(r => r.seat === 'player');
+  assert(playerRenders.every(r => !r.legacy), 'player breathing off: the player shows cached faces');
+  assert(playerRenders.length <= 1, 'and stops recompositing every tick');
+  life.setOption('playerBreathing', null);
+  life.tickPlayer(1); await flush();
+  assert(renders.at(-1).seat === 'player' && renders.at(-1).legacy, 'player breathing back on: 2D again');
+  assert.equal(life.setOption('notAnOption', 1), undefined, 'unknown keys are refused');
   console.log('portrait GPU breathing: ok');
 })().catch(error => { console.error(error); process.exit(1); });

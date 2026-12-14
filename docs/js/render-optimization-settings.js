@@ -79,6 +79,28 @@
       available: () => !!window.PNGPlaneAvatar?.meshBudget?.frozenSnapshot,
       read: () => window.PNGPlaneAvatar.meshBudget.frozenSnapshot().enabled,
       write: on => window.PNGPlaneAvatar.meshBudget.setFrozenEnabled(on) },
+    ...[ // Walking-portrait breathing (js/world-portrait-life.js); defaults come from game.portrait.worldLife.
+      { id: 'portraitPlayerBreathing', key: 'playerBreathing', name: 'Player portrait breathes', on: true,
+        desc: 'Off: your portrait still blinks and changes expression, but stops recompositing about six times a second to breathe.' },
+      { id: 'portraitNpcBreathRange', key: 'limitNpcBreathRange', name: 'Only nearby NPCs breathe', on: true,
+        desc: 'NPCs farther than the slider (in tiles) keep blinking and changing expression but do not breathe. Off: every NPC within 5 tiles breathes.',
+        slider: { key: 'breathTiles', min: 0.5, max: 5, step: 0.5, unit: ' tiles', default: 2 } },
+      { id: 'portraitNpcBreathCone', key: 'limitNpcBreathCone', name: 'Only NPCs in front of you breathe', on: true,
+        desc: 'NPCs outside the slider\'s angle around your facing do not breathe. Off: nearby NPCs breathe in any direction.',
+        slider: { key: 'breathConeDeg', min: 30, max: 360, step: 10, unit: '°', default: 120 } },
+      { id: 'portraitGpuBreathing', key: 'gpuBreathing', name: 'GPU portrait breathing', on: false,
+        desc: 'Breathe by moving the portrait mesh on the GPU instead of redrawing it. Every portrait that breathes stops recompositing; faces are redrawn only for blinks and expressions.' },
+    ].map(entry => {
+      const life = () => window.WorldPortraitLife;
+      const authored = key => window.SCRATCHBONES_CONFIG?.game?.portrait?.worldLife?.[key]; // The config file's value is the default.
+      const toggle = { group: 'Character rendering', id: entry.id, name: entry.name, get on() { return typeof authored(entry.key) === 'boolean' ? authored(entry.key) : entry.on; }, desc: entry.desc,
+        available: () => typeof life()?.setOption === 'function' && (entry.key !== 'gpuBreathing' || !!window.PortraitGpuBreathing),
+        read: () => life().config()[entry.key], write: on => life().setOption(entry.key, on) };
+      if (entry.slider) toggle.slider = { min: entry.slider.min, max: entry.slider.max, step: entry.slider.step, unit: entry.slider.unit,
+        get default() { return Number.isFinite(authored(entry.slider.key)) ? authored(entry.slider.key) : entry.slider.default; },
+        read: () => life().config()[entry.slider.key], write: value => life().setOption(entry.slider.key, value) };
+      return toggle;
+    }),
 
     { group: 'Batching (fewer draw calls)', id: 'propBatches', name: 'Merge still wilderness props', on: true,
       desc: 'Tents, camp furniture, berry bushes, herbs, totems, nests and ore-rock stones that stand still are drawn as one merged mesh per 8×8 tiles.',

@@ -61,8 +61,19 @@
 
   function init(injectedDeps) { deps = injectedDeps; }
 
+  // Runtime overrides (Render Optimization settings) win over the authored
+  // game.portrait.worldLife block in config/scratchbones-config.js.
+  const runtimeOptions = {};
+  const OPTION_KEYS = ['gpuBreathing', 'playerBreathing', 'limitNpcBreathRange', 'breathTiles', 'limitNpcBreathCone', 'breathConeDeg'];
+  function setOption(name, value) {
+    if (!OPTION_KEYS.includes(name)) return undefined;
+    if (value === undefined || value === null) delete runtimeOptions[name]; else runtimeOptions[name] = value;
+    if (playerVariants) playerVariants.applied = null; // Next tick re-decides which path paints the player.
+    return config()[name];
+  }
+
   function config() {
-    const cfg = window.SCRATCHBONES_CONFIG?.game?.portrait?.worldLife || {};
+    const cfg = { ...(window.SCRATCHBONES_CONFIG?.game?.portrait?.worldLife || {}), ...runtimeOptions };
     const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
     const farTiles = Math.min(5, Math.max(0, num(cfg.farTiles, 5))); // Nearby faces are visible while walking; cap old 12/24-tile overrides to avoid remote NPC recomposition.
     return {
@@ -72,8 +83,11 @@
       farTiles,
       midIntervalMul: Math.max(1, num(cfg.midIntervalMul, 4)), // Peripheral NPCs use a quarter the refresh frequency.
       gpuBreathing: cfg.gpuBreathing === true && !!window.PortraitGpuBreathing, // Vertex method is opt-in.
-      breathTiles: Math.min(farTiles, Math.max(0, num(cfg.breathTiles, 2))), // NPC 2D breathing: right up close...
-      breathConeDeg: Math.min(360, Math.max(0, num(cfg.breathConeDeg, 120))), // ...and in front of the player.
+      playerBreathing: cfg.playerBreathing !== false, // Off: the player shows cached faces like a distant NPC.
+      limitNpcBreathRange: cfg.limitNpcBreathRange !== false, // NPC 2D breathing: right up close...
+      breathTiles: Math.min(farTiles, Math.max(0, num(cfg.breathTiles, 2))),
+      limitNpcBreathCone: cfg.limitNpcBreathCone !== false, // ...and in front of the player.
+      breathConeDeg: Math.min(360, Math.max(0, num(cfg.breathConeDeg, 120))),
     };
   }
 
@@ -162,9 +176,9 @@
     const pos = walker.root?.position, player = deps.getPlayerTile();
     if (!pos || !player) return false;
     const dx = pos.x - player.x, dz = pos.z - player.y, distSq = dx * dx + dz * dz;
-    if (!(distSq <= cfg.breathTiles ** 2)) return false;
+    if (cfg.limitNpcBreathRange && !(distSq <= cfg.breathTiles ** 2)) return false; // Unlimited: the 5-tile portrait-life radius.
     const angle = deps.getPlayerAngle?.();
-    if (!Number.isFinite(angle) || distSq < 1e-6 || cfg.breathConeDeg >= 360) return true;
+    if (!cfg.limitNpcBreathCone || !Number.isFinite(angle) || distSq < 1e-6 || cfg.breathConeDeg >= 360) return true;
     const cos = (Math.cos(angle) * dx + Math.sin(angle) * dz) / Math.sqrt(distSq); // player.angle is in the same x/y tile plane.
     return cos >= Math.cos(cfg.breathConeDeg * Math.PI / 360);
   }
@@ -383,7 +397,7 @@
     if (!composer || !window.NpcAvatarPreview || !window.PNGPlaneAvatar) return;
     const generation = avatar.generation; // A gear/cosmetic refresh mid-flight replaces the avatar; stale results are dropped below.
     const expressionVersion = playerCombatExpressionVersion; // Paired with this render so a combat-state change can invalidate its eventual texture upload.
-    if (decomp) {
+    if (decomp || (!cfg.playerBreathing && !composer.hasOverlayFor?.('player', nowMs))) { // Cached faces: GPU breathing on top, or none.
       if (playerVariants?.generation !== generation || playerVariants.group !== avatar.group || playerVariants.canvas !== avatar.frontCanvas) {
         playerVariants = { generation, group: avatar.group, canvas: avatar.frontCanvas, map: new Map(), headUrl: null, rect: null, applied: null, wantKey: null };
       }
@@ -476,6 +490,7 @@
     tickNpc,
     tickPlayer,
     setPlayerCombatExpression,
+    setOption, // Runtime override of one worldLife key (null clears it); returns the effective value.
     getPlayerAvatar: () => deps?.getPlayerAvatar?.() || null, // Canonical live player portrait/profile for composite grapples; no clone of game.js state.
     isPlayerCombatExpressionApplied: () => !playerCombatFrown || playerCombatExpressionApplied,
     snapshot: () => ({ ...stats, playerVariantCount: playerVariants?.map.size || 0, playerVariantApplied: playerVariants?.applied || null, gpuBreathing: window.PortraitGpuBreathing?.snapshot?.() || null, npcLifePending, npcQueueLength: readyNpcQueue.length, playerCombatFrown, playerCombatExpressionVersion, playerCombatExpressionApplied, playerCombatFrownCacheGeneration, playerCombatFrownCacheReady: !!playerCombatFrownCache, config: config() }),

@@ -1666,6 +1666,23 @@ window.SCRATCHBONES_CONFIG = {
         "disgust": {
           "horizontalDeformationScale": 0.2
         }
+      },
+      // Walking-portrait blink/breathing/expressions (js/world-portrait-life.js).
+      // A portrait that breathes in 2D is recomposited about six times a second;
+      // one that does not shows cached faces, recomposed only when its eyes or
+      // mouth change. Render Optimization settings can override these per device.
+      "worldLife": {
+        "enabled": true,
+        "intervalS": 0.16,             // Refresh cadence of the nearest faces.
+        "nearTiles": 2,                // Within this, NPC faces update every interval...
+        "farTiles": 5,                 // ...out to this (capped at 5), every interval * midIntervalMul.
+        "midIntervalMul": 4,
+        "playerBreathing": true,       // Player portrait breathes (2D, or GPU when gpuBreathing is on).
+        "limitNpcBreathRange": true,   // NPCs breathe only within breathTiles (false: anywhere inside farTiles).
+        "breathTiles": 2,
+        "limitNpcBreathCone": true,    // ...and only inside breathConeDeg of the player's facing (false: any direction).
+        "breathConeDeg": 120,
+        "gpuBreathing": false          // Breathe as a vertex offset on the portrait mesh instead (js/portrait-gpu-breathing.js).
       }
     },
     "ai": {
