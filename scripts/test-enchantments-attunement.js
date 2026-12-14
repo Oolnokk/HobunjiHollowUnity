@@ -1015,7 +1015,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const both=RS.composeMovement(combinedActor,100,0,optsCombined);
   const onlyWind=RS.composeMovement(combinedActor,100,0,{...optsCombined,rotationBaseline:RS.movementRotationRad(combinedActor)});
   assert(onlyTurn.rotated && both.rotated && both.wind,'one composed lunge contains both effects');
-  assert(Math.abs(both.x-onlyTurn.x)<1e-6 && Math.abs(both.y-onlyTurn.y-30)<1e-6,'wind adds to rotated travel');
+  assert(Math.abs(both.x-onlyTurn.x)<1e-6 && Math.abs(both.y-onlyTurn.y-80/3)<1e-6,'wind adds to rotated travel');
   assert(Math.hypot(both.x-onlyWind.x,both.y-onlyWind.y)>1,'combined travel differs from wind alone');
   const still=RS.composeMovement(combinedActor,100,0,optsCombined);
   assert.equal(still.x,both.x);assert.equal(still.y,both.y);
@@ -1566,33 +1566,43 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     assert(RS.sampleWindblown(direct,visualWind),'restored stacks are ready before movement');
     assert.equal(windRolls,3);
     context.GameRandom.random = () => 0;
-    close(east.x, 250); close(east.y, 0); close(east.footingCost, 40);
-    close(east.windStrength, 150); // Only displacement is halved; Footing and presentation remain unchanged.
+    close(east.x, 700/3); close(east.y, 0); close(east.footingCost, 40);
+    close(east.windStrength, 400/3); // Drift rebalance leaves Footing and presentation unchanged.
     const west = RS.composeMovement(target, -100, 0, opts);
-    close(west.x, 50); close(west.footingCost, 0);
+    close(west.x, 100/3); close(west.footingCost, 0);
+    for (const [amount, groundExpected, airExpected] of [[0,-100,-100],[25,-200/3,-50],[50,-100/3,0],[75,0,50],[100,100/3,100]]) {
+      const walker = makeEntity(); // Isolate each severity against an eastward gust.
+      if (amount) RS.addAffliction(walker, 'windblownStamina', amount);
+      const opposing = RS.composeMovement(walker, -100, 0, {...opts, airborne:false});
+      const airborne = RS.composeMovement(walker, -100, 0, {...opts, airborne:true});
+      close(opposing.x, groundExpected); close(opposing.y, 0); close(opposing.footingCost, 0);
+      close(airborne.x, airExpected); close(airborne.y, 0); close(airborne.footingCost, 0);
+      if (amount === 50) assert.equal(airborne.x, 0, '50 Windblown points cancel opposing airborne movement exactly');
+      if (amount === 75) assert.equal(opposing.x, 0, '75 Windblown points cancel opposing ground movement exactly');
+    }
     const north = RS.composeMovement(target, 0, 100, opts);
-    close(north.x, 150); close(north.y, 100); close(north.footingCost, 0);
+    close(north.x, 400/3); close(north.y, 100); close(north.footingCost, 0);
     const idle = RS.composeMovement(target, 0, 0, opts);
-    close(idle.x, 150); close(idle.footingCost, 0);
+    close(idle.x, 400/3); close(idle.footingCost, 0);
     const airOpts = { ...opts, airborne: true }; // One tuning value governs every native airborne caller.
     const airEast = RS.composeMovement(target, 100, 0, airOpts);
-    close(airEast.x, 325); close(airEast.footingCost, 60);
+    close(airEast.x, 300); close(airEast.footingCost, 60);
     const airWest = RS.composeMovement(target, -100, 0, airOpts);
-    close(airWest.x, 125); close(airWest.footingCost, 0);
+    close(airWest.x, 100); close(airWest.footingCost, 0);
     const airIdle = RS.composeMovement(target, 0, 0, airOpts);
-    close(airIdle.x, 225); close(airIdle.footingCost, 0);
+    close(airIdle.x, 200); close(airIdle.footingCost, 0);
     target._freeJump = { phase: 'air' };
-    close(RS.composeMovement(target, 100, 0, opts).x, 325);
+    close(RS.composeMovement(target, 100, 0, opts).x, 300);
     target._freeJump.phase = 'supported';
-    close(RS.composeMovement(target, 100, 0, opts).x, 250);
+    close(RS.composeMovement(target, 100, 0, opts).x, 700/3);
     delete target._freeJump;
     target.lunging = true; target.lungeHopUnits = .5;
-    close(RS.composeMovement(target, 100, 0, { ...opts, mode: 'lunge' }).x, 325);
+    close(RS.composeMovement(target, 100, 0, { ...opts, mode: 'lunge' }).x, 300);
     delete target.lunging; delete target.lungeHopUnits;
     const carrier = makeEntity();
     RS.addAffliction(carrier, 'windblownStamina', 100);
     const airPair = RS.composeMountedMovement(target, carrier, 100, 0, airOpts);
-    close(airPair.x, 550);
+    close(airPair.x, 500);
     close(airPair.riderMotion.footingCost, 60); close(airPair.carrierMotion.footingCost, 60);
     target.footing = 100;
     RS.beginMovementFrame(target);
@@ -1611,7 +1621,7 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     context.GameRandom.random = () => .25; // Northward wind, even at maximum stack.
     RS.addAffliction(target, 'windblownStamina', 1);
     const changed = RS.composeMovement(target, 100, 0, opts);
-    close(changed.x, 100); close(changed.y, 150);
+    close(changed.x, 100); close(changed.y, 400/3);
     assert(RS.sampleWindblown(target, visualWind));
     close(visualWind.x, changed.windX); close(visualWind.y, changed.windY);
     RS.removeAffliction(carrier, 'windblownStamina', 50);
@@ -1620,19 +1630,19 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     assert.equal(RS.sampleWindblown(carrier, visualWind), false, 'cleansed actor has no visual wind');
     context.FeyIllusions = { movementRotationRad: () => Math.PI / 2 };
     const combined = RS.composeMovement(target, 100, 0, opts);
-    close(combined.x, 0); close(combined.y, 250); close(combined.footingCost, 40);
+    close(combined.x, 0); close(combined.y, 700/3); close(combined.footingCost, 40);
     const alreadyRotated = RS.composeMovement(target, 0, 100, { ...opts, rotationApplied: true });
     close(alreadyRotated.x, combined.x); close(alreadyRotated.y, combined.y);
     const dodge = RS.composeMovement(target, 0, -100, { ...opts, mode: 'dodge', rotationApplied: true });
-    close(dodge.y, 50); close(dodge.footingCost, 0);
+    close(dodge.y, 100/3); close(dodge.footingCost, 0);
     const lunge = RS.composeMovement(target, 0, 100, { ...opts, mode: 'lunge', rotationApplied: true });
-    close(lunge.y, 250); close(lunge.footingCost, 40);
+    close(lunge.y, 700/3); close(lunge.footingCost, 40);
     RS.addAffliction(target, 'weightlessStamina', 25);
     RS.addAffliction(target, 'leadboundStamina', 50);
     RS.applyTimedDebuff(target, 'heavy', 12, { stacks: 8, power: 2 });
     const speed = 100 * 1.5 * .625 * .85;
     const all = RS.composeMovement(target, 100, 0, { reference: speed, dt: 1 });
-    close(all.x, 0); close(all.y, speed * 2.5);
+    close(all.x, 0); close(all.y, speed * 7/3);
     clear(target, 'weightlessStamina'); clear(target, 'leadboundStamina');
     RS.clearTimedDebuff(target, 'heavy');
     context.FeyIllusions = oldFey;
