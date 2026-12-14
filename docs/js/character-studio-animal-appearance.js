@@ -15,6 +15,7 @@
     'dabinggi-hound': ['mitts', 'spectacles', 'stripes'],
     grehlr: ['mitts', 'coloredstripe', 'beard', 'spectacles'], // Fallback uses the same overlay order as gameplay, including the base-colored beard.
     drenkirra: ['bodystripes', 'spectacles'],
+    moot: ['overcoat', 'mitts'],
     uumkaoii: ['shell'],
     nelk: ['cape', 'brushtail', 'spectacles'], // Brushtail is above the cape.
     nazgraku: ['spectacles'],
@@ -182,6 +183,10 @@
   }
   function normalizeGenotype(kind, source) {
     const genotype = source && typeof source === 'object' ? clone(source) : defaultAnimalGenotype(kind); // Editable copy prevents UI mutations from sharing nested objects with imported JSON.
+    if (kind === 'moot' && genotype.coloredneck) {
+      genotype.overcoat ||= genotype.coloredneck; // Preserve the legacy allele and its B fallback before normalizing colors.
+      delete genotype.coloredneck;
+    }
     if (kind === 'uumkaoii') {
       if (!genotype.base && genotype.fur) genotype.base = { ...genotype.fur }; // Keeps the animal's previous coat color in imported NPC appearances.
       if (!genotype.shell && genotype.plates) genotype.shell = { ...genotype.plates }; // Plates now inherit as one mandatory shell overlay.

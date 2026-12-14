@@ -108,7 +108,12 @@
     const source = creatureGenotypeFor(profile, options);
     const genotype = source && typeof source === 'object' ? JSON.parse(JSON.stringify(source)) : null;
     if (!genotype) return null;
-    const overrides = appearanceFor(profile, options)?.creatureColorOverrides || {};
+    const overrides = { ...(appearanceFor(profile, options)?.creatureColorOverrides || {}) }; // Local copy permits legacy-key adaptation without modifying authored data.
+    if (creatureKindForProfile(profile, options) === 'moot' && genotype.coloredneck) {
+      genotype.overcoat ||= genotype.coloredneck;
+      delete genotype.coloredneck;
+      overrides.overcoat ||= overrides.coloredneck;
+    }
     for (const [layerId, rawColor] of Object.entries(overrides)) {
       const color = normalizeHex(rawColor);
       if (!color || !genotype[layerId] || typeof genotype[layerId] !== 'object') continue;

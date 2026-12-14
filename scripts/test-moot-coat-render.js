@@ -90,6 +90,11 @@ assert.equal(W.MootRegistration.ensureRendererSpecies(), true);
   assert(rgb(disabled, 4)[0] > rgb(disabled, 4)[2], 'disabled overcoat returns the underlying base to A');
   const changedB = { ...coatOnly, secondary: { color: '#D4A640' } };
   assert.notEqual(W.CreatureGeneticsRender.genotypeSignature('moot', coatOnly), W.CreatureGeneticsRender.genotypeSignature('moot', changedB), 'active inversion includes B in the cache key even without mitts');
+  const carrier = { ...coatOnly, overcoat: { ...coatOnly.overcoat, copies: 0 } }; // Zero copies cannot invert even if enabled is stale.
+  assert.equal(W.CreatureGeneticsRender.baseTintColor('moot', carrier), carrier.base.color);
+  const legacy = { base: genotype.base, coloredneck: genotype.overcoat, mitts: genotype.mitts }; // Pre-overcoat saves keep their B fallback.
+  assert.equal(W.CreatureGeneticsRender.baseTintColor('moot', legacy), genotype.overcoat.color);
+  assert.deepEqual(Array.from((await W.CreatureGeneticsRender.composeFrame('moot', 'idle', legacy)).pixels), Array.from(first.pixels));
   const firstPixels = Array.from(first.pixels); // Used to prove cached repeated compositions return identical pixels.
   const second = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', genotype);
   assert.deepEqual(Array.from(second.pixels), firstPixels, 'repeat rendering is pixel-stable');

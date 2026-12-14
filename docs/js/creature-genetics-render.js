@@ -570,9 +570,11 @@
   }
 
   function baseTintColor(kind, genotype) {
+    const primaryPatterns = SPECIES[kind]?.primaryColorPatterns; // Most species never invert their base pigment.
+    if (!primaryPatterns?.length) return genotype?.base?.color;
     genotype = effectiveGenotype(kind, genotype); // Legacy coloredneck uses the same visible color roles as overcoat.
     const primary = genotype?.base?.color; // Unpatterned animals retain inherited body color A.
-    const inverted = primary && SPECIES[kind]?.primaryColorPatterns?.some(id => {
+    const inverted = primary && primaryPatterns.some(id => {
       const layer = genotype?.[id]; // Only expressed alleles invert the body, not hidden carriers.
       return layer?.enabled !== false && layer?.copies > 0;
     });
