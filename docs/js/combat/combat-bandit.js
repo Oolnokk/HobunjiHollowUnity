@@ -459,10 +459,12 @@
     const { profile, resolvedRosterDyes, MODEL_W, PORTRAIT_SIZE, avatarCfg, frontCanvas, neutralFrontCanvas, combatFrownCanvas, backCanvas, ruinRearTorsoCanvas, themedPantsOverlay, headCanvas, originalHeadRigFront, originalHeadRigBack, transparentLichSkull } = baked;
     characterBuildStatus.stage = 'portrait-model';
     const rootLegLayout=roster.rootledoot?rootledootLegLayout(frontCanvas.rootledootOpaqueHeightFraction,window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['kenkari::male']):null; // Shared live/Workshop anatomy, computed only at build time.
+    const compoundNeck = !roster.rootledoot && (roster.appearance?.speciesId === 'omgurku' || !!window.HobunjiOmgurkuSpecies?.mounts?.[roster.mountSpecies]); // Compound riders keep the normal single-plane articulated upper-body rig.
     const portrait = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(
       THREE, frontCanvas,
       {
         backCanvas, profile, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0,
+        ...(compoundNeck ? { neckRig:true, headCanvas, headGate:window.PNGPlaneAvatar.npcHeadGateFor?.(roster.appearance?.speciesId,roster.headGate), cosmeticIds:roster.equippedCosmetics } : {}),
         ...(rootLegLayout?{portraitPlacementRatioOverride:rootLegLayout.placementRatio,posteriorAtOpaqueCenter:true}:{}),
         alphaTest: avatarCfg.worldAlphaTest ?? 0.01, name: 'bandit_portrait', meshBudget: 'npc', // Enemies use the capped mesh budget.
         hatOverflow: false, // The front/back meshes are re-parented onto separate pivots below; HatOverflowPlane.attachToPlanes is called on those instead.
@@ -768,6 +770,7 @@
   // because the rider portrait already renders its own back face.
   function buildCompoundBanditAvatar(portrait, { roster, profile, resolvedRosterDyes, frontCanvas, backCanvas, neutralFrontCanvas, combatFrownCanvas, MODEL_W }) {
     const upper = portrait.userData.proceduralBodyRoot; // Rider portrait root; owns the textures the combat frown refreshes.
+    const riderRig = upper?.userData?.neckRig; // The double-sided skinned rider uses one shared neck rather than two independent hostile cards.
     if (upper?.userData?.sourceCanvas) window.HatOverflowPlane?.attach?.(THREE, upper, { profile, backCanvas }); // The rider keeps its own portrait hierarchy, so the ordinary overflow attach applies (the build itself opted out).
     const riderFrame = portrait.userData.proceduralHandParent; // Floor-relative rider frame the procedural hands already attach to.
     const modelWidth = upper.userData?.portraitModelWidth || MODEL_W;
@@ -803,7 +806,10 @@
       modelWidth, modelHeight,
       speciesId: group.userData.speciesId,
       gender: group.userData.gender,
-      neckJoint: null, // The rider portrait has no auto neck skin; the head-look system no-ops.
+      frontPortraitMesh: riderRig?.skinnedPlane || null,
+      neckJoint: riderRig?.available && riderRig.neckJoint ? {front:riderRig.neckJoint,back:null} : null,
+      headOffsetJoint: riderRig?.headOffsetJoint ? {front:riderRig.headOffsetJoint,back:null} : null,
+      headScaleJoint: riderRig?.headScaleJoint ? {front:riderRig.headScaleJoint,back:null} : null,
       handAttachX: upper.userData?.handAttachX,
       handAttachY: upper.userData?.handAttachY,
       armLength: upper.userData?.armLength,
@@ -2719,7 +2725,7 @@
   function _updateBanditNeckYaw(c, targetDeg, dt) {
     if (c?._maskboundHeadtakerNeckControlled) return; // Preserve the scripted turn; the weapon pose publisher keeps its rig live.
     const neck = c.avatarRef?.neckJoint;
-    if (!neck?.front || !neck?.back) return;
+    if (!neck?.front) return;
     const state = c._banditNeckYaw || (c._banditNeckYaw = { currentDeg: 0 });
     const clampedTarget = Math.max(-BANDIT_NECK_LOOK_MAX_YAW_DEG, Math.min(BANDIT_NECK_LOOK_MAX_YAW_DEG, Number(targetDeg) || 0));
     const step = BANDIT_NECK_LOOK_TURN_SPEED_DEG * Math.max(0, Number(dt) || 0);
@@ -2739,7 +2745,7 @@
 
   function syncBanditForwardHead(c) {
     const neck = c.avatarRef?.neckJoint; // The shared melee/ranged idle pose turns both sides against the authored body yaw.
-    if (!neck?.front || !neck?.back) return;
+    if (!neck?.front) return;
     const state = c._banditNeckYaw;
     const counterYawRad = -(Number(c._banditBodyYawRad) || 0);
     const busy = c._banditAction || c._banditToolTail || c._rangedAction || c._banditFlaskActionActive || c._maskboundHeadtakerNeckControlled;
@@ -2749,7 +2755,7 @@
     if (portrait.backPortraitMesh?.isSkinnedMesh) portrait.backPortraitMesh.userData.hobunjiPortraitForwardYaw = forwardYaw;
     if (c._maskboundHeadtakerNeckControlled) return;
     neck.front.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad;
-    neck.back.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad;
+    if (neck.back && neck.back !== neck.front) neck.back.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad; // Compound riders have a single double-sided skinned mesh.
   }
 
   function setBanditBodyYaw(c, radians) {
