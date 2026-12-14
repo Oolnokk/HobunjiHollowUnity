@@ -272,27 +272,37 @@
     render();
     parent.appendChild(panel);
   }
+  let lastRangedAttempt = null; // Rejected taps never overwrite the current throw's outcome.
+  function rejectRangedFlask(reason) {
+    lastRangedAttempt = {ok:false,reason,at:Date.now()};
+    return false;
+  }
   function throwSelectedRangedFlask() {
     syncChargeOwner();
-    if (flaskCharges <= 0 || aimState || quickFlask || deps?.canThrowRangedFlask?.() !== true) return false; // Reject exhausted input before scanning owned recipes or changing equipment.
+    if (flaskCharges <= 0) return rejectRangedFlask('no-charge');
+    if (aimState || quickFlask) return rejectRangedFlask('flask-already-active');
+    if (deps?.canThrowRangedFlask?.() !== true) return rejectRangedFlask('action-blocked');
     const {slots, selected} = rangedLoadout();
+    if (!slots[selected]) return rejectRangedFlask('empty-selected-slot');
     const entry = ownedRangedFlasks().get(slots[selected]);
     const player = deps.getPlayer?.();
-    if (!entry || !player) return false;
+    if (!entry) return rejectRangedFlask('selected-flask-out-of-stock');
+    if (!player) return rejectRangedFlask('player-unavailable');
     const record = {recipeId:entry.payload.recipeId,itemKey:entry.itemKey,ok:null,phase:'drawing',at:Date.now()}; // Mobile diagnostic follows the actual release, not the initial input.
     if (!selectQuickFlask(entry.itemKey, result => {
       lastRangedThrow = {...record,ok:result.ok,phase:result.ok?'released':'cancelled',reason:result.reason,restored:result.restored};
-    })) return false;
+    })) return rejectRangedFlask('equipment-handoff-rejected');
     lastRangedThrow = record;
     // Draw the real inventory bottle and reuse the authored held-item throw pose.
     // The quick-flask owner restores the original combat slot on launch or cancellation.
-    if (!beginAim(true)) { cancelQuickFlask('ranged-flask-draw-failed'); return false; }
+    if (!beginAim(true)) { cancelQuickFlask('ranged-flask-draw-failed'); return rejectRangedFlask('draw-failed'); }
     const angle = deps.getAimAngle?.() ?? (Number(player.angle) || 0);
     const tile = deps.TILE || 64;
     aimState.requestedX=player.x+Math.cos(angle)*MAX_THROW_RADIUS_TILES*tile;
     aimState.requestedY=player.y+Math.sin(angle)*MAX_THROW_RADIUS_TILES*tile;
-    if (!confirmThrow()) { cancelQuickFlask('ranged-flask-release-failed'); return false; }
+    if (!confirmThrow()) { cancelQuickFlask('ranged-flask-release-failed'); return rejectRangedFlask('release-failed'); }
     lastRangedThrow = {...record,phase:'windup'};
+    lastRangedAttempt = {ok:true,reason:'windup',at:Date.now()};
     return true;
   }
 
@@ -939,12 +949,12 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster uses a direct downward release, the original feet position, and the shared six-charge pool. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster uses a direct downward release, the original feet position, and the shared six-charge pool. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt} }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

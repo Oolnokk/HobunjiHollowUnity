@@ -9,6 +9,7 @@ const flask = fs.readFileSync(path.join(__dirname, '../docs/js/alchemy-flasks.js
 const native = game.slice(game.indexOf('function quickHeldDrinkInterrupted('), game.indexOf('// Claim actions immediately;'));
 const windupStart = game.indexOf('startThrowWindup: itemKey => {');
 const windup = game.slice(windupStart, game.indexOf('        refreshItemScroll:', windupStart)); // Include the production neutral-to-strike-to-recovery adapters.
+const gate = game.match(/canThrowRangedFlask:(\(\)=>[\s\S]*?),\n\s*getHeldWorldPosition:/)[1]; // Exercise the actual native adapter.
 const run = new Function('assert', `
   const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
@@ -19,6 +20,8 @@ const run = new Function('assert', `
   let heldChargeInputId = null, actionHeldDown = false;
   const PLAYER_ACTION_LOCK_ID = 'player';
   let interactionLocked = false, bandageCancels = 0; // Simulates a competing pose owner.
+  let rangedAction = null, thrownInput = false, staged = false; // Simulated ranged hand ownership.
+  const gear = {rangedFlaskLoadout:['venom'],rangedFlaskSelected:0}; // Character-scoped loadout.
   const holderSamples = []; // Native adapter displays the neutral bottle and samples the exact strike before launch.
   let restored = [], launched = [], outcomes = [], scans = 0;
   const toolHolder = { visible: true }, heldItemHolder = { visible: false };
@@ -44,10 +47,14 @@ const run = new Function('assert', `
     HudUpdate: { refreshItemScroll() {} },
     HeldActionAnimations: {throwFlask:{durationS:.5,strikeFrac:.56}},
     CharacterActionLocks: { isLocked: () => interactionLocked },
+    Combat: {hasPlayerStagedAction:()=>staged},
+    RangedWeapons: {playerActionState:()=>rangedAction,cancelPlayerAction:()=>{rangedAction=null;},cancelPlayerHold(){}},
+    HobunjiRangedWeaponArchetypes: {ownsThrownInput:()=>thrownInput,cancelThrownCharge:()=>{thrownInput=false;}},
     AlchemySystem: {
       POTION_ITEMS: { flask3: { recipeId:'venom', potencyTier:3 }, flask0: { recipeId:'venom', potencyTier:0 }, potion:{ recipeId:'drink' } },
       RECIPE_DEFS: { venom:{ id:'venom',useMode:'throw',splashRadius:2 }, drink:{ id:'drink',useMode:'drink' } },
       ensureRecipeItemDef: (id,tier) => 'flask' + tier,
+      potionCategoryState:()=>({flasks:{items:Object.keys(inventory).filter(key=>key.startsWith('flask')).map(itemKey=>({itemKey}))}}),
     },
   };
   function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0).map(key => ({key})); }
@@ -69,6 +76,7 @@ const run = new Function('assert', `
     getSelectedItemKey:() => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
     getEquipmentSelectionToken:()=>equipmentSelectionEpoch,
     equipQuickFlask, restoreQuickFlask, canContinueQuickFlask,
+    getGearInventory:()=>gear, canThrowRangedFlask:${gate},
     ${windup}
     makeFlaskProjectile:key => { launched.push({key,count:inventory[key]}); return new Mesh(new Geometry(), new Material({})); },
     getHeldWorldPosition:() => ({x:0,y:1,z:0}),
@@ -159,6 +167,27 @@ const run = new Function('assert', `
   assert.equal(inventory.flask0, 2);
   assert.equal(heldMode, 'item');
   assert.equal(restored.length, priorRestores);
+  currentArea='farm'; F.update(0); // Retire ordinary flask flight before the next case.
+  heldMode='tool'; activeTool='ranged';
+  staged=true;
+  assert.equal(F.throwSelectedRangedFlask(),false,'Unrelated staged action retains ownership');
+  assert.equal(F.rangedFlaskDebug().lastAttempt.reason,'action-blocked');
+  staged=false; interactionLocked=true;
+  assert.equal(F.throwSelectedRangedFlask(),false,'Hard interaction lock still blocks ranged flask');
+  interactionLocked=false;
+  rangedAction={phase:'recovering'}; thrownInput=true;
+  assert.equal(F.throwSelectedRangedFlask(),true,'Ranged flask supersedes ranged recovery and held/queued thrown input');
+  assert.equal(rangedAction,null); assert.equal(thrownInput,false);
+  assert.equal(F.throwSelectedRangedFlask(),false,'Duplicate tap cannot double throw');
+  assert.equal(F.rangedFlaskDebug().lastAttempt.reason,'flask-already-active');
+  assert.equal(F.rangedFlaskDebug().lastThrow.phase,'windup');
+  assert.equal(inventory.flask0,2);
+  F.update(.27); F.update(.02); F.update(0,.22);
+  assert.equal(inventory.flask0,1); assert.equal(heldMode,'tool'); assert.equal(activeTool,'ranged');
+  assert.equal(F.rangedFlaskDebug().lastThrow.phase,'released');
+  gear.rangedFlaskLoadout=[];
+  assert.equal(F.throwSelectedRangedFlask(),false);
+  assert.equal(F.rangedFlaskDebug().lastAttempt.reason,'empty-selected-slot');
 `);
 run(assert);
 console.log('Quick flask native handoff, release, cancellation and ordinary-item regressions passed.');

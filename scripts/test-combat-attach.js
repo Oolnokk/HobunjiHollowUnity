@@ -35,7 +35,11 @@ function world() {
     advanceClock: ms => { timeMs += ms; } }; // Move only the wall clock; the existing animation test helper owns simulation seconds.
 }
 const same = (list, expected, message) => assert(list.length === expected.length && expected.every((item, i) => list[i] === item), message || 'same members'); // Entities are cyclic and cross a vm context; compare by identity.
-const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt) w.Combat.animalAttacks.update(c, dt); };
+const frame = (w, c, dt) => { // Mirror the real game order: companion executor, then hostile attachment.
+  for (const pet of w.companionObjects) w.Combat.attach.tickCompanionRescue(pet, dt, w.deps.travelRescueCompanion);
+  w.Combat.animalAttacks.update(c, dt);
+};
+const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt) frame(w, c, dt); };
 
 // ---- attach to a hostile host ---------------------------------------------------
 {
@@ -161,6 +165,12 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   point = { x: 10.8, y: 4.6, z: 10.1 };
   run(w, swarm, 0.05);
   near(swarm.avatarRef.group.position.y + 0.18, point.y); near(swarm.x, point.x * TILE);
+  const logicalX = swarm.x;
+  point = { x: 10.9, y: 5.2, z: 9.9 }; // Host changed after simulation; ordinary renderer overwrote swarm height.
+  swarm.avatarRef.group.position.y = -100;
+  w.Combat.attach.pinSwarmVisuals('z');
+  near(swarm.avatarRef.group.position.y + 0.18, point.y); near(swarm.avatarRef.group.position.x, point.x);
+  near(swarm.x, logicalX); // Late pin never advances gameplay coordinates.
   const remote = w.make({ x: 160, y: 200, portraitPoint: { x: 4.3, y: 2.9, z: 5.1 } });
   w.deps.players.push(remote);
   const remotePose = w.Combat.attach.poseFor(swarm, 'swarm', remote);
@@ -317,7 +327,7 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   assert.equal(w.Combat.attach.isAttached(second), true, 'rescue-specific cooldown prevents same-instant multi-hit');
   assert.equal(w.calls.player.length, 1, 'only one quarter-strength owner hit is applied immediately');
   w.advanceClock(500);
-  run(w, second, 0.1);
+  run(w, second, 0.25);
   assert.equal(w.Combat.attach.isAttached(second), false, 'another swarm is freed after brief emergency recovery');
   assert.equal(w.calls.player.length, 2, 'a second actual rescue applies the second quarter-strength hit');
 }
@@ -349,7 +359,7 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   const startAlternate = alternate.x; // Measures whether the second available pet advances when the first is terrain-blocked.
   w.deps.canOccupyAt = x => x >= 457;
   assert(w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player }));
-  run(w, swarm, 0.15);
+  run(w, swarm, 1.25);
   assert(alternate.x < startAlternate, 'second companion approaches when the first rescuer cannot move');
   assert.equal(swarm._attachment?.host, w.player, 'swarm remains attached until a real rescue strike');
   assert(!blocked._honeyfuzzleRescueTarget && alternate._honeyfuzzleRescueTarget === w.player,
@@ -361,7 +371,7 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
     'rescuer status clears when no able-bodied ally remains');
 }
 
-// ---- live rescue navigation and telegraph are exclusively owned by the rider ----
+// ---- live rescue navigation and actual telegraph are exclusively owned by the companion ----
 {
   const w = world();
   let moves = 0, tells = 0;
@@ -370,21 +380,25 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   const swarm = w.make({ x: 405, y: 400 });
   const other = w.make({ x: 405, y: 400 });
   w.companionObjects.add(pet);
-  w.deps.travelRescueCompanion = (ally, x, y, speed, dt) => { moves++; ally.x -= speed * dt; };
-  w.context.Combat.telegraph = {
-    start(ally, opts) { tells++; ally._telegraph = { ...opts, t: 0, struck: false }; },
-    update(ally, dt) { const tg = ally._telegraph; tg.t += dt; if (tg.t >= tg.windupS) { tg.struck = true; tg.onStrike(); } },
-    isBusy: ally => !!ally._telegraph,
-    cancel(ally) { ally._telegraph = null; },
-  };
+  w.deps.travelRescueCompanion = (ally, x, y, speed, dt) => { moves++; ally.x -= speed * dt; return true; };
+  vm.runInContext(read('docs/js/combat/combat-enemy-telegraph.js').split('})();')[0] + '})();', w.context);
+  const nativeStart = w.Combat.telegraph.start;
+  w.Combat.telegraph.start = (...args) => { tells++; return nativeStart(...args); };
   w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
   w.Combat.animalAttacks.start(other, 'swarm', { target: w.player });
+  w.Combat.animalAttacks.update(swarm, 0.05);
+  w.Combat.animalAttacks.update(swarm, 0.05);
+  assert.equal(moves, 0, 'rider update claims but never advances companion navigation');
   run(w, swarm, 0.25); run(w, other, 0.1);
   assert(moves > 0, 'uses existing navigation to approach');
   assert.equal(pet._honeyfuzzleRescueAttacker, swarm, 'another rider cannot steal the committed rescuer');
-  for (let i = 0; i < 30 && !tells; i++) w.Combat.animalAttacks.update(swarm, 0.05);
+  for (let i = 0; i < 30 && !tells; i++) frame(w, swarm, 0.05);
   assert.equal(tells, 1, 'one native tell starts on contact');
   assert.equal(w.calls.creature.filter(hit => hit.target === swarm).length, 0, 'no rescue hit before the tell');
+  const closer = w.make({ x: 401, y: 400, isCompanion: true, master: w.player, stableRole: 'companion' });
+  w.companionObjects.add(closer);
+  w.Combat.animalAttacks.update(swarm, 0.05);
+  assert.equal(pet._honeyfuzzleRescueAttacker, swarm, 'a closer ally cannot steal a valid windup');
   run(w, swarm, 0.25);
   assert.equal(w.Combat.attach.isAttached(swarm), false);
   assert.equal(w.calls.creature.find(hit => hit.target === swarm).amount, 20);

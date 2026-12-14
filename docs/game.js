@@ -10094,8 +10094,9 @@
           }
 
           const rescueHost = c._honeyfuzzleRescueTarget; // Combat.attach assigns the swarmed ally this pet is actively rescuing.
-          const rescueActive = window.CompanionCombatResponse.isRescuing(c, rescueHost); // Combat response owns the rescue-vs-retreat priority.
-          if (!rescueActive && rescueHost) c._honeyfuzzleRescueTarget = null; // Detachment and interrupted rescue cannot leave a stale friendly-fire focus.
+          const rescueClaimActive = window.CompanionCombatResponse.isRescuing(c, rescueHost); // Combat response owns the rescue-vs-retreat priority.
+          const rescueActive = rescueClaimActive || !!window.Combat?.attach?.isRescueRecovering(c); // Includes the brief post-hit strike.
+          if (!rescueClaimActive && rescueHost) c._honeyfuzzleRescueTarget = null; // Detachment and interrupted rescue cannot leave a stale friendly-fire focus.
           if (rescueActive) {
             target = null; // Rescue owns the tell as well as movement; ordinary combat must not advance or cancel it.
             if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'rescuing owner');
@@ -10202,6 +10203,10 @@
             } else if (c.knockbackT <= 0) {
               if (!beginKnockbackLedgeFall(c)) window.KnockbackCollisionImpact?.cancel?.(c);
             }
+          } else if (rescueActive) {
+            // Sole companion rescue locomotion/tell executor, including cliff routes.
+            moving = !!window.Combat?.attach?.tickCompanionRescue(c, dt, travelCreatureToward, isCreatureSwimming(c));
+            aimAngle = moving && (c.vx || c.vy) ? Math.atan2(c.vy, c.vx) : rescueClaimActive && rescueHost ? Math.atan2(rescueHost.y - c.y, rescueHost.x - c.x) : c.facing;
           } else if (c._cliffClimb || c._cliffRouteTravel) {
             // A crossing already in progress owns the animal's physical position.
             // Finish it before any newly acquired combat target can trigger a
@@ -10289,11 +10294,6 @@
                 }
               }
             }
-          } else if (rescueActive) {
-            // Combat.attach owns movement and attack timing for a rescue. Stop ordinary follow/chase from fighting it.
-            c.vx = 0; c.vy = 0;
-            aimAngle = Math.atan2(rescueHost.y - c.y, rescueHost.x - c.x);
-            moving = false;
           } else if (c.treasureCue) {
             const cueMotion = _tickCompanionTreasureCue(c, master, dt);
             moving = cueMotion.moving;
@@ -10332,7 +10332,7 @@
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
@@ -26630,6 +26630,7 @@
       function cancelQuickEquipmentActions() {
         window.Combat?.input?.abortAllPresses?.();
         window.Combat?.cancelStagedForAttacker?.(player);
+        window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('quick equipment'); // Retire charged or queued throws before handing over the hands.
         window.RangedWeapons?.cancelPlayerHold?.();
         window.RangedWeapons?.cancelPlayerAction?.();
         cancelChargeAction('quick potion');
@@ -29421,6 +29422,7 @@
         if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
+          window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.
           renderWorldPasses(now);
           window.PerfProfiler?.end(worldRenderPerf);
         }
@@ -33600,7 +33602,6 @@
         findAutoTarget,
         canPlayerOccupy,
         canOccupyAt,
-        travelRescueCompanion: travelCreatureToward, // Swarm rescue uses the companion's real obstacle-aware locomotion.
         setCreatureFrame,
         releaseCreatureTemporaryFrameTexture, // Lets the shoulder presenter release each generated PNG's GPU pair when it releases the URL.
         genotypeKindFor: (c) => (c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null),
@@ -34480,9 +34481,9 @@
         canContinueFlaskThrow:()=>heldMode==='item'&&canContinueQuickFlask(),
         getGearInventory:()=>gearInventory,
         saveGearInventory,
-        canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&!quickHeldDrinkInterrupted()
-          &&!window.RangedWeapons?.playerActionState?.()&&!window.Combat?.hasPlayerStagedAction?.()
-          &&!window.HobunjiRangedWeaponArchetypes?.ownsThrownInput?.(),
+        // A deliberate flask tap supersedes ranged windup/reload/recovery via the native handoff.
+        canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&canContinueQuickFlask()
+          &&!window.Combat?.hasPlayerStagedAction?.(),
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
