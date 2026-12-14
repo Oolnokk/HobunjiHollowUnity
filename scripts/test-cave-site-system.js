@@ -291,11 +291,13 @@ for(const map of puzzleCaves){
   assert.deepEqual(JSON.parse(JSON.stringify(exit.tiles)),[[exitWall.col,exitWall.row]]);
   assert(floorKeys.has(exitWall.col+','+exitWall.row),'exit interaction remains on playable floor');
   assert(!floorKeys.has((exitWall.col+exitWall.dx)+','+(exitWall.row+exitWall.dz)),'door faces a nonwalkable cave boundary');
+  assert(floorKeys.has((exitWall.col-exitWall.dx)+','+(exitWall.row-exitWall.dz)),'exit has an inward walkable approach');
+  assert(!map.mesh.exteriorMouth,'stone exit does not carry generic daylight aperture metadata');
   assert.equal(map.entrySpots.den_exit.col,exitWall.col);
   assert.equal(map.entrySpots.den_exit.row,exitWall.row);
   const exitProp=map.caveProps.find(p=>p.id==='puzzle-cave-boundary-exit');
   assert(exitProp?.key==='cliffGate'&&exitProp.alwaysOpen&&exitProp.embedded,'reuse the permanently open authored interior gate');
-  assert(!map.oreRocks.some(p=>p.col===exitWall.col&&p.row===exitWall.row),'exit never overlaps mineable rock');
+  assert(!map.oreRocks.some(p=>(p.col===exitWall.col&&p.row===exitWall.row)||(p.col===exitWall.col-exitWall.dx&&p.row===exitWall.row-exitWall.dz)),'exit and inward step never overlap mineable rock');
   assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
     rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'natural ore cannot occupy the puzzle chamber');
   assert(Object.values(puzzle.gateReachability).every(Boolean),'all generated puzzle variants pass the final closed/open traversal');

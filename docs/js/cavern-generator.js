@@ -214,7 +214,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261211mineGroundAudit2'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261213stoneExitAudit1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -834,14 +834,16 @@
     const minHeightFraction = shape.base / heightScale; // The roof descends to the unchanged ordinary tunnel height outside tall-point influence.
     const tallRadius = puzzleVault ? [Math.max(7, shape.radius[0]), Math.max(16, shape.radius[1])] : shape.radius; // Full headroom reaches even the corners of the 9x9 puzzle chamber.
     const minFacetRise = puzzleVault ? 0.5 : 0; // Keeps the lowest facets high enough for real, not merely nominal, double-height clearance.
-    const entranceSide=mapData.puzzleCaveExitWall?.side||'south'; // Puzzle exits can face any exposed boundary.
-    const cacheKey = `${mapData.id}:clearance`, signature = JSON.stringify([expandedFloor, mapData.exitCol, mapData.exitRow, heightScale, minHeightFraction, tallTiles, tallRadius, minFacetRise, entranceSide]); // Existing cave cache keeps one expanded shell per map, replacing it when its footprint, entrance, height, or tall points change.
+    const stoneExit=mapData.puzzleCaveExitWall; // Only puzzle caves receive a short, closed visual recess.
+    const entranceSide=stoneExit?.side||'south';
+    const cacheKey = `${mapData.id}:clearance`, signature = JSON.stringify([expandedFloor, mapData.exitCol, mapData.exitRow, heightScale, minHeightFraction, tallTiles, tallRadius, minFacetRise, entranceSide, !!stoneExit]); // Existing cave cache keeps one expanded shell per map, replacing it when its footprint, entrance, height, or tall points change.
     const cached = _cavernFloorCache.get(cacheKey); // Re-entry reuses the expensive SDF carve without caching runtime loot/inhabitant state.
     const generated = cached?.signature === signature ? cached.generated : window.CavernSculptor.carveFootprintCavern(expandedFloor,
       { tileSize: 0.5, gridN: 32, organicJitter: 0, hitsPerStep: 1, probeDigBursts: 2, probeMaxPasses: 45, enforceWalkableClearance: 1, refineFullColumn: true,
         ...tallCaveSculptOptions(heightScale, mapData.id),
         vaultTallTiles: tallTiles, vaultTallRadiusTiles: tallRadius, vaultMinHeightFrac: minHeightFraction,
         vaultTallMinFacetRise: minFacetRise,
+        ...(stoneExit?{closedEntranceRecess:true}:{}),
         entrance: { col: mapData.exitCol, row: mapData.exitRow, side: entranceSide } }, rng);
     if (cached?.signature !== signature) _cavernFloorCache.set(cacheKey, { signature, generated });
     const rockCovered = rockCoveredFloorTiles(expandedFloor, generated.mesh, new Set([`${mapData.exitCol},${mapData.exitRow}`]), true); // Same geometry/collision agreement as generateCavernFloor.
@@ -859,11 +861,11 @@
     mapData.rows = Math.max(mapData.rows, ...mapData.outerRimTiles.map(tile => tile[1] + 2), ...floor.map(tile => tile[1] + 2));
     mapData.floorSurfaceByTile = surface.byTile;
     mapData.floorSurfaceY = surface.median;
-    const exteriorExit = (mapData.exits || []).find(exit => !exit.targetMap && !exit.requiresKeyItem && !exit.hiddenUntilKeyItem &&
+    const exteriorExit = (mapData.exits || []).find(exit => !exit.puzzleCaveStoneExit && !exit.targetMap && !exit.requiresKeyItem && !exit.hiddenUntilKeyItem &&
       (exit.tiles || []).some(([c,r]) => c === mapData.exitCol && r === mapData.exitRow)); // Clearance recarves keep the actual primary outdoor connector only.
     const recarvedMesh = exteriorExit ? describeExteriorMouth(generated.mesh, generated.entranceTiles, generated.vestibuleTiles || [], floor,
       String(exteriorExit.side || 'south').toLowerCase(), [mapData.exitCol,mapData.exitRow]) : generated.mesh; // Rebuild the visual mouth against the new carved shell, never the old transition span.
-    mapData.mesh = { ...recarvedMesh, vaultCeiling: generated.vaultCeiling, surfaceMaterial: mapData.mesh?.surfaceMaterial,
+    mapData.mesh = { ...recarvedMesh, ...(stoneExit?{puzzleExitRecess:generated.vestibuleTiles||[]}:{}), vaultCeiling: generated.vaultCeiling, surfaceMaterial: mapData.mesh?.surfaceMaterial,
       caveBiome: mapData.mesh?.caveBiome || caveBiomeForMapId(mapData.id), caveGrowthSeed: mapData.id }; // Persist biome through feature-driven shell recarves.
     mapData.cavernCarvedHeightScale = heightScale;
     mapData.cavernClearanceFootprints = clearances;

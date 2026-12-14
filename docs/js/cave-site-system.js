@@ -1318,14 +1318,20 @@
       if(group.userData)delete group.userData.disposeCaveChestCollision;
     }
   }
+  function releasePuzzleExitVisual(mapId) {
+    const owner=propMeshesByMapId.get(String(mapId))?.groups?.get('puzzle-cave-boundary-exit');
+    if(!owner?.parent)return; // The normal scene retirement already disposes detached scene resources.
+    owner.parent.remove(owner);
+    owner.traverse?.(node=>node.geometry?.dispose?.()); // The generated wall and authored furniture own geometry; rock materials are shared with the shell.
+  }
+
   function buildInteriorProps(mapId, mapData, scene) {
     const trapProfile = sitesByMapId.get(String(mapId)); // Save identity shared with hidden-cache lockpicking and trap one-shot flags.
     window.CaveTripwireTraps?.build?.(mapId, mapData, scene, trapProfile ? stateFor(trapProfile) : null);
     buildMushroomClusters(mapId, mapData, scene);
     buildPuzzleCaveChallenge(mapId,mapData,scene); // Puzzle rooms are physical challenges, not authored furniture-only props.
     const id = String(mapId); // Shared key with the mushroom index and cave profile.
-    const oldExit=propMeshesByMapId.get(id)?.groups?.get('puzzle-cave-boundary-exit');
-    if(oldExit){oldExit.parent?.remove(oldExit);oldExit.userData?.puzzleExitRock?.geometry?.dispose?.();}
+    releasePuzzleExitVisual(id); // A repeated scene build must not retain an orphaned stone surround.
     const propRecord = { scene, groups: new Map() }; // Replaced on rebuild; late async furniture loads cannot register in a stale cave.
     releasePropCollisions(id);
     propMeshesByMapId.set(id, propRecord);
@@ -1364,9 +1370,9 @@
         owner.userData.caveSiteProp=group.userData.caveSiteProp;
         owner.add(group);scene.add(owner);
         const wall=window.CavernOreRocks?.carveStoneGate?.(owner,{
-          x:door.col+.5+door.dx*.86,z:door.row+.5+door.dz*.86,y:baseY,
-          nx:door.dx,nz:door.dz,openingWidth:.82,openingHeight:1.66,
-          sideThickness:1.0,roofHeight:Math.max(2.5,Number(mapData.mesh?.vaultCeiling?.topY)||0),wallDepth:.22,
+          x:door.col+.5+door.dx*.94,z:door.row+.5+door.dz*.94,y:baseY,
+          nx:door.dx,nz:door.dz,openingWidth:.92,openingHeight:1.72,
+          sideThickness:1.0,roofHeight:Math.max(2.5,Number(mapData.mesh?.vaultCeiling?.topY)||0),wallDepth:.20,
         }); // A genuine hole in permanent rock just outside the walkable boundary; the native rim owns collision.
         owner.userData.puzzleExitRock=wall;
         owner.userData.puzzleExitWall={...door,baseY,rockReady:!!wall};
@@ -1548,25 +1554,30 @@
     const originalFloor = floorTiles(mapData);
     const expanded = window.CavernSculptor.expandFootprint(mapData.floor, clearances);
     const keys = new Set(expanded.map(tile => tileKey(tile[0],tile[1]))); // Final footprint before SDF carving.
-    const directions = [['south',0,1],['west',-1,0],['east',1,0],['north',0,-1]];
+    const directions = [['south',0,1],['west',-1,0],['east',1,0],['north',0,-1]]; // Fixed ordering for deterministic saves.
+    const occupied = new Set([...(mapData.furniture||[]),...(mapData.caveProps||[])].map(p=>tileKey(p.col,p.row))); // Reject actual solid props, not the old transition reservations.
+    const originalExitKeys=new Set((exit.tiles||[]).map(tile=>tileKey(tile[0],tile[1])));
     const candidates = originalFloor.slice().sort((a,b) =>
       Math.hypot(a.col-mapData.exitCol,a.row-mapData.exitRow)-Math.hypot(b.col-mapData.exitCol,b.row-mapData.exitRow)
       || a.row-b.row || a.col-b.col);
     for (const tile of candidates) {
       // The existing exit tile takes priority. Never put a new exit under an existing prop or ore.
-      if (tile.col!==mapData.exitCol || tile.row!==mapData.exitRow) {
-        if (blockedKeys.has(tileKey(tile.col,tile.row))) continue;
-      }
+      const key=tileKey(tile.col,tile.row);
+      if(occupied.has(key)||(!originalExitKeys.has(key)&&blockedKeys.has(key)))continue;
       const side = directions.find(([,dx,dz]) =>
         keys.has(tileKey(tile.col-dx,tile.row-dz)) &&
-        [1,2,3,4].every(step=>!keys.has(tileKey(tile.col+dx*step,tile.row+dz*step))));
+        !occupied.has(tileKey(tile.col-dx,tile.row-dz)) &&
+        [1,2].every(step=>!keys.has(tileKey(tile.col+dx*step,tile.row+dz*step))) &&
+        [-1,1].every(t=>!keys.has(tileKey(tile.col+dx-dz*t,tile.row+dz+dx*t)))); // Surround cannot spill into an adjacent playable corridor.
       if (!side) continue;
       const [name,dx,dz] = side;
       mapData.exitCol=tile.col; mapData.exitRow=tile.row;
-      exit.tiles=[[tile.col,tile.row]]; exit.side=name; exit.generateDoor=false;
+      exit.tiles=[[tile.col,tile.row]]; exit.side=name; exit.direction=({south:'north',north:'south',east:'west',west:'east'})[name]; exit.generateDoor=false;
       exit.puzzleCaveStoneExit=true; // Suppresses the generic wilderness facade and daylight mote.
       mapData.puzzleCaveExitWall={col:tile.col,row:tile.row,side:name,dx,dz};
-      blockedKeys.add(tileKey(tile.col,tile.row)); // Keep the interaction tile free.
+      const approachKey=tileKey(tile.col-dx,tile.row-dz); // Keep the entrance and its inward step clear of loot/ore.
+      blockedKeys.add(key);blockedKeys.add(approachKey);
+      mapData.oreRocks=(mapData.oreRocks||[]).filter(p=>![key,approachKey].includes(tileKey(p.col,p.row)));
       return;
     }
     window.__farmLog?.('[puzzle-cave] no safe boundary exit aperture for '+mapData.id,'warn');
@@ -1784,7 +1795,7 @@
       const id='puzzle-cave-boundary-exit'; // Stable per-map visual identity, not a new travel destination.
       const yaw=Math.atan2(-door.dx,-door.dz)*180/Math.PI; // Authored front faces the cave.
       addProp(mapData,{id,key:'cliffGate',col:door.col,row:door.row,rotY:yaw,
-        offsetX:door.dx*.54,offsetZ:door.dz*.54,scaleX:.5,scaleY:1.5,scaleZ:1,
+        offsetX:door.dx*.69,offsetZ:door.dz*.69,scaleX:.65,scaleY:1.5,scaleZ:1,
         alwaysOpen:true,embedded:true,puzzleExitWall:door});
     }
     if(profile.contents === TYPES.PUZZLE_CAVE && Number.isFinite(mapData.exitCol) && Number.isFinite(mapData.exitRow)) {
@@ -2053,6 +2064,7 @@
     for (const oldGroup of mushroomMeshesByMapId.get(mapId)?.values() || []) oldGroup.parent?.remove(oldGroup);
     mushroomMeshesByMapId.delete(mapId);
     releasePropCollisions(mapId);
+    releasePuzzleExitVisual(mapId);
     propMeshesByMapId.delete(mapId); // Do not retain props for an erased or relocated cave.
     mushroomScenesByMapId.delete(mapId);
     mushroomVisualDayByMapId.delete(mapId);

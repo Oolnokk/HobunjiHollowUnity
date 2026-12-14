@@ -394,7 +394,9 @@ async function main(){
         },puzzleTreasure:null,mushrooms:[]}; // Modern regenerated interior, even when the saved original was music.
         const legacyFloorSamples={[`${room.x+1},${room.z+4}`]:.24,[`${room.x+7},${room.z+4}`]:-.11}; // Distinct actual cave-builder support at the reserved ground-cup tiles.
         const legacyMap={id:legacyId,mesh:{vaultCeiling:{topY:roofHeight}},floorSurfaceByTile:legacyFloorSamples,
-          caveTraps:[],caveMushrooms:[],caveProps:[]}; // Real builder needs no fake furniture or extra generated rocks.
+          caveTraps:[],caveMushrooms:[],caveProps:[{id:'puzzle-cave-boundary-exit',key:'cliffGate',
+            col:room.x+1,row:room.z+4,rotY:90,offsetX:-.69,scaleX:.65,scaleY:1.5,alwaysOpen:true,
+            puzzleExitWall:{col:room.x+1,row:room.z+4,side:'west',dx:-1,dz:0}}]}; // Exercise the actual boundary gate builder with nonzero ground height.
         const legacyScene=new THREE.Group(); // Separate from the direct mechanism test's now-disposed scene.
         const registry=caveSystem.__test;
         registry.ensureStateLoaded();
@@ -406,6 +408,15 @@ async function main(){
         }); // A prior solve must reopen the physical slab without consuming the reward.
         try{
           await caveSystem.buildInteriorProps(legacyId,legacyMap,legacyScene);
+          const boundaryExit=legacyScene.getObjectByName('puzzle-cave-boundary-exit');
+          const exitRock=boundaryExit?.userData?.puzzleExitRock;
+          const exitModel=boundaryExit?.children.find(child=>child!==exitRock);
+          const exitSlab=exitModel?.userData?.meshById?.get('cliff_gate_slab');
+          if(!exitRock?.geometry?.getAttribute('position')||!exitSlab||exitSlab.scale.z>.002)throw Error('Boundary gate must use real permanent rock and fully open authored slab');
+          if(Math.abs(exitModel.position.y-.24)>1e-6)throw Error('Boundary stone gate is not grounded on its real floor');
+          const ray=new THREE.Raycaster(new THREE.Vector3(room.x+1.5,.24+.8,room.z+4.5),new THREE.Vector3(-1,0,0));
+          legacyScene.updateMatrixWorld(true);
+          if(ray.intersectObject(exitRock).length)throw Error('Boundary gate rock blocks the carved opening');
           const fireInterior=registry.puzzleChallengesByMapId.get(legacyId)?.challenge;
           if(fireInterior?.kind!=='fireSconces'||!fireInterior.solved||fireInterior.doorRise!==1)
             throw Error('Real cave-site builder failed to restore a solved exterior-music cave with fire interior');
@@ -422,6 +433,8 @@ async function main(){
           }
           legacyPlan.puzzleCave.kind='timedMelody'; // Simulate the old interior selection behind the same exterior music gate.
           await caveSystem.buildInteriorProps(legacyId,legacyMap,legacyScene);
+          if(boundaryExit.parent||legacyScene.children.filter(child=>child.name==='puzzle-cave-boundary-exit').length!==1)
+            throw Error('Boundary stone gate leaked or duplicated on rebuild');
           const adapted=registry.puzzleChallengesByMapId.get(legacyId)?.challenge;
           if(adapted?.kind!=='cavePressurePlate'||!adapted.solved||adapted.doorRise!==1)
             throw Error('Real cave-site builder failed to migrate a saved legacy melody to a solved pressure plate');

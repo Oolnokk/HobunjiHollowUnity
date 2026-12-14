@@ -2473,28 +2473,30 @@
     const localEntrance = [actualEntrance[0] - offsetC, actualEntrance[1] - offsetR];
     const entranceTiles = [actualEntrance.slice()];
     const vestibuleTiles = new Set();
-    const vestibuleDepth = Math.max(2, Math.round(2 / ts));
+    const closedRecess=opts.closedEntranceRecess===true; // A stone exit needs only a visual alcove, not a wilderness entrance tunnel.
+    const vestibuleDepth = closedRecess ? 2 : Math.max(2, Math.round(2 / ts));
     for (let step = 1; step <= vestibuleDepth; step++) {
       const vc = localEntrance[0] + entranceSide.dc * step;
       const vr = localEntrance[1] + entranceSide.dr * step;
       carveTileColumn(st, vc, vr, carveOpts);
       vestibuleTiles.add(vc + ',' + vr);
     }
-    const skipCapEdges = new Set([localEntrance[0] + ',' + localEntrance[1] + ',' + entranceSide.cap]);
+    const skipCapEdges = new Set(closedRecess?[]:[localEntrance[0] + ',' + localEntrance[1] + ',' + entranceSide.cap]);
+    const visualFloor=closedRecess?new Set([...localClaimed,...vestibuleTiles]):localClaimed; // Heal the back and sides of the closed alcove just like ordinary cave walls.
 
     if (vault) carveVaultCeiling(st, new Set([...localClaimed, ...vestibuleTiles]), ts, vault, floorY, Number(opts.minCell) || DEFAULT_OPTS.minCell);
     solidifyBoundaryWalls(
       st,
-      localClaimed,
+      visualFloor,
       Math.max(brushRadius, probeRadius) + (opts.wallGridMargin ?? DEFAULT_OPTS.wallGridMargin),
-      vestibuleTiles,
+      closedRecess?new Set():vestibuleTiles,
       ts,
       carveOpts
     );
 
     const touched = computeTouchedTiles(st, ts, opts.cullTouchTolerance ?? DEFAULT_OPTS.cullTouchTolerance);
-    for (const key of localClaimed) touched.add(key);
-    const mesh = extractMesh(st, touched, skipCapEdges, ts, localClaimed, floorY, opts.enforceWalkableClearance, vault ? vault.startY - 2 * st.domainHalf.y / st.N : Infinity);
+    for (const key of visualFloor) touched.add(key);
+    const mesh = extractMesh(st, touched, skipCapEdges, ts, visualFloor, floorY, opts.enforceWalkableClearance, vault ? vault.startY - 2 * st.domainHalf.y / st.N : Infinity);
     const wallVertices = vault ? facetWalls(mesh, new Set([...localClaimed, ...vestibuleTiles]), ts, floorY, vault.topY, vault.startY, vault.seed, vault.roof?.heightAt) : null;
     const wallVerticesFaceted = wallVertices ? wallVertices.size : 0;
     const roofVerticesSnapped = snapRoofToFacets(mesh, vault, Math.max(2 * st.domainHalf.x / st.N, 2 * st.domainHalf.z / st.N), wallVertices);
