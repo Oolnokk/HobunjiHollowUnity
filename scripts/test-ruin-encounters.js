@@ -26,10 +26,20 @@ const bombs = [];
 let dropped = [];
 window.Shattercasks = {
   activeBurdenRecords: () => bombs.filter(b => !b.gone),
-  discardBurden(b) { discarded.push(b); b.gone = true; b.exploded = true; b.enemyCarrier = null; if (b === payload) { payload = null; node.userData.burdenPlatePayload = null; } },
+  discardBurden(b) { discarded.push(b); b.gone = true; b.exploded = true; b.enemyCarrier = null; b.onLost?.(b); if (b === payload) { payload = null; node.userData.burdenPlatePayload = null; } },
 };
 const discarded = [];
-window.HronalWitchBombs = { ENEMY_FUSE_SECONDS:14, async spawnCarriedByEnemy(e,o) { const b = { id:'b'+bombs.length, enemyCarrier:e, exploded:false, fuseSeconds:o.fuseSeconds, spawnedAtMs:performance.now() }; bombs.push(b); return b; }, dropEnemyBomb(b) { if (!b.enemyCarrier) return false; b.enemyCarrier = null; dropped.push(b); return true; } };
+let deferBomb = null; // Allows controlled asynchronous loading across movement and encounter teardown.
+window.HronalWitchBombs = {
+  ENEMY_FUSE_SECONDS:14,
+  async spawnCarriedByEnemy(e,o) {
+    if (deferBomb) await new Promise(resolve => deferBomb.push(resolve));
+    if (o.canAttach?.() === false) return null;
+    const b = { id:'b'+bombs.length, enemyCarrier:e, exploded:false, fuseSeconds:o.fuseSeconds, spawnedAtMs:performance.now(), onLost:o.onLost, onPickup:o.onPickup };
+    bombs.push(b); return b;
+  },
+  dropEnemyBomb(b) { if (!b.enemyCarrier) return false; b.enemyCarrier = null; dropped.push(b); return true; },
+};
 // the plinth node + a seated statue (world position in tile units)
 let payload = null;
 const anchor = {};
@@ -72,6 +82,9 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(bombFuseSeen, 14, 'carrier uses the shared enemy fuse');
   const demo = made.find(e => e.kind === 'demolitionist');
   assert.equal(demo.ruinEncounter, true);
+  assert.equal(demo.ruinEncounterOwnsBomb, true, 'encounter owns initial creation, not a duplicate BanditCombat spawn');
+  assert(bombs.some(b => b.enemyCarrier === demo), 'live bomb exists before emergence');
+  assert(!hostileObjects.has(demo), 'carrier has not yet joined AI');
 
   // ---- the demolitionist targets the statue stand-in, never the player, and plants when close
   await run(0.4); // spawned at t=1, released after the 0.9s emerge
@@ -123,6 +136,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(dropped[1], second);
   assert.equal(enc.stats.planted, 2);
   assert.equal(demo._chunkCombatTarget.isDemolitionistReturn, true);
+  first.onPickup(first); // A player-owned bomb is no longer part of the attempt's cleanup.
 
   // ---- a blast reaching the statue destroys it; the press reverses (plinth's own watch) and the run fails then re-arms
   events.length = 0;
@@ -135,6 +149,9 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(enc.state, 'waiting', 'retry re-arms');
   assert.equal(enc.enemies.length, 0, 'enemies are cleared when the attempt ends'); assert.equal(hostileObjects.size, 0);
   assert.equal(enc.stats.failures, 1);
+  assert.equal(second.exploded, true, 'unclaimed bomb from failed attempt is cleared before retry');
+  assert.equal(first.exploded, false, 'player-owned bomb is not deleted by encounter cleanup');
+  assert.equal(enc.liveBombs.size, 0);
 
   // ---- retry: seat again and it starts over with a fresh clock/schedule; success when the press completes
   seat(5, 5); events.length = 0; made.length = 0;
@@ -270,6 +287,37 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(replaced.enemies.length, 0);
   assert.equal(enc.enemies.length, 0);
   assert.equal(releases.length, 1);
+
+  // ---- delayed initial creation, rearm displacement, theft and teardown
+  reset();
+  enc = RE.create({id:'rearm-race',mapId:MAP,objective:{plinthId:'plinth'},spawners,
+    schedule:[{t:0,kind:'demolitionist',count:1,spawner:1}]});
+  deferBomb = [];
+  seat(); await run(2);
+  const late = made[0]; // The first bomb has not materialized; no unarmed emergence.
+  assert(late && !hostileObjects.has(late));
+  assert.equal(deferBomb.length,1,'one initial in-flight request');
+  const releaseFirst = deferBomb[0]; deferBomb = null; releaseFirst(); await flush(); await run(.2);
+  assert(hostileObjects.has(late));
+  const initial = bombs.find(b => b.enemyCarrier === late);
+  assert(initial);
+  initial.onPickup(initial); initial.enemyCarrier = null;
+  late.x=5*64; late.y=5*64; await run(.6);
+  assert.equal(late._chunkCombatTarget.isDemolitionistReturn,true,'lost hand bomb sends carrier home');
+  assert.equal(bombs.length,1,'no replacement near statue');
+  late.x=9*64; late.y=9*64;
+  deferBomb=[]; await run(.2);
+  assert.equal(deferBomb.length,1,'one rearm request at rubble');
+  late.x=5*64; late.y=5*64;
+  const releaseDisplaced=deferBomb[0]; deferBomb=null; releaseDisplaced(); await flush(); await run(.6);
+  assert.equal(bombs.length,1,'async rearm cannot attach after carrier leaves rubble');
+  late.x=9*64; late.y=9*64; deferBomb=[]; await run(.2);
+  assert.equal(deferBomb.length,1);
+  const releaseAfterStop=deferBomb[0]; deferBomb=null;
+  enc.stop('failed'); releaseAfterStop(); await flush();
+  assert.equal(bombs.length,1,'stopped attempt cannot attach a delayed replacement');
+  assert.equal(enc.liveBombs.size,0);
+  assert(!hostileObjects.has(late));
 
   // ---- scoping / disposal
   assert.equal(RE.clearScope('another'), 0); assert.equal(RE.clearScope(MAP), 1); assert.equal(RE.encounters.length, 0);

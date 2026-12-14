@@ -446,15 +446,15 @@
     const handRoot=enemy?.avatarRef?.handRigAvatarRoot;
     const scene=enemy?.scene||body?.parent||currentScene();
     const mapId=String(options.mapId||enemy?.areaId||currentArea());
-    if (!body?.isObject3D||!handRoot?.userData||!scene) return null;
+    if (!body?.isObject3D||!handRoot?.userData||!scene || options.canAttach?.() === false) return null;
     const bomb=await spawn({
       mapId,scene,id:options.id||('hronal_witch_bomb_carrier_'+(++spawnSerial)),
       x:0,y:0,z:0,fuseSeconds:options.fuseSeconds??DEFAULT_FUSE_SECONDS,hanging:false,
-      onLost:options.onLost,
+      onLost:options.onLost,onPickup:options.onPickup,
     });
     if (!bomb) return null;
-    if (!body.parent || (Number(enemy.health)||0)<=0) {
-      window.Shattercasks?.discardBurden?.(bomb); // A late async load must not attach an item to an already-despawned/dead enemy.
+    if (!body.parent || (Number(enemy.health)||0)<=0 || options.canAttach?.() === false) {
+      window.Shattercasks?.discardBurden?.(bomb); // A late asset load cannot attach to an invalid, displaced or dead carrier.
       return null;
     }
     const previousPickup=bomb.onPickup,previousLost=bomb.onLost;

@@ -87,12 +87,17 @@
     enemy.rearming = true;
     const attempt = enc.attempt; // Guards asynchronous creation across resets and reused encounter IDs.
     const active = () => encounters.get(enc.id) === enc && enc.state === 'running' && enc.attempt === attempt && enc.enemies.includes(enemy) && e.health > 0;
-    Promise.resolve().then(() => active() ? api.spawnCarriedByEnemy(e, { mapId: enc.mapId, fuseSeconds: CONFIG.carrierFuseSeconds }) : null).then(bomb => {
-      if (!active()) {
-        if (bomb) window.Shattercasks?.discardBurden?.(bomb);
+    const canAttach = () => active() && demolitionistCanAct(e) && (!enemy.released || atRubble(enemy)); // Recheck after asynchronous asset construction.
+    const forget = bomb => enc.liveBombs.delete(bomb); // Player pickup transfers ownership; loss retires the tracked bomb.
+    Promise.resolve().then(() => canAttach() ? api.spawnCarriedByEnemy(e, {
+      mapId: enc.mapId, fuseSeconds: CONFIG.carrierFuseSeconds, canAttach, onLost: forget, onPickup: forget,
+    }) : null).then(bomb => {
+      if (!canAttach()) {
+        if (bomb && bomb.enemyCarrier === e) window.Shattercasks?.discardBurden?.(bomb);
         return;
       }
       if (!bomb || bomb.exploded || bomb.enemyCarrier !== e) return;
+      enc.liveBombs.add(bomb);
       enemy.bomb = bomb;
       enemy.phase = 'delivery';
       enemy.planted = false;
@@ -104,7 +109,11 @@
     });
   }
   function demolitionistCanAct(e) {
-    return !e.prone && !(e.knockbackT > 0) && !e.dodging && !e._enemyDodge && !window.Combat?.isStaggered?.(e);
+    return !e.prone && !e._downed && !e.tzatzulCapturedBy && !(e.knockbackT > 0) && !e.dodging && !e._enemyDodge && !window.Combat?.isStaggered?.(e);
+  }
+  function atRubble(enemy) {
+    const e = enemy.entity, home = enemy.homeProxy; // Arrival radius is shared with asynchronous rearm validation.
+    return !!home && dist(e.x, e.y, home.x, home.y) <= CONFIG.returnRangeTiles * TILE();
   }
   registerEnemyKind('demolitionist', {
     async spawn(enc, entry, spawner) {
@@ -119,6 +128,12 @@
         creatureKey: 'encounterRubbleProxy', isDemolitionistReturn: true };
       rearmDemolitionist(enc, enemy); // First fuse begins before the emergence delay.
     },
+    readyToRelease(enc, enemy) {
+      if (enemy.bomb && !enemy.bomb.exploded && enemy.bomb.enemyCarrier === enemy.entity) return true;
+      // An unusually slow or failed first asset load cannot release an unarmed carrier.
+      rearmDemolitionist(enc, enemy);
+      return false;
+    },
     update(enc, enemy) {
       const e = enemy.entity, statue = enc.statuePoint();
       if (!statue) return;
@@ -131,8 +146,7 @@
       e.state = 'chase';
       if (enemy.phase === 'return') {
         e._chunkCombatTarget = enemy.homeProxy;
-        const home = enemy.homeProxy; // Movement stops at the same rubble-side radius.
-        if (demolitionistCanAct(e) && dist(e.x, e.y, home.x, home.y) <= CONFIG.returnRangeTiles * t) {
+        if (demolitionistCanAct(e) && atRubble(enemy)) {
           e.vx = e.vy = 0;
           rearmDemolitionist(enc, enemy);
         }
@@ -180,7 +194,7 @@
       spawners: (options.spawners || []).map((s, i) => ({ index: i, x: Number(s.x), z: Number(s.z), facing: s.facing || null })),
       schedule: [...(options.schedule || [])].sort((a, b) => a.t - b.t), tier: Number(options.tier) || 0, maxAlive: Number(options.maxAlive) || CONFIG.maxAlive,
       surfaceY: options.surfaceY || null, retry: options.retry !== false, noLoot:options.noLoot===true, // An encounter only suppresses loot when explicitly requested.
-      state: 'waiting', clock: 0, next: 0, enemies: [], pending: 0, attempt: 0, stats: { spawned: 0, planted: 0, rearmed: 0, skippedForCap: 0, failures: 0, successes: 0 }, // Attempt identity isolates asynchronous enemy builds across retries.
+      state: 'waiting', clock: 0, next: 0, enemies: [], liveBombs: new Set(), pending: 0, attempt: 0, stats: { spawned: 0, planted: 0, rearmed: 0, skippedForCap: 0, failures: 0, successes: 0 }, // Attempt identity isolates asynchronous enemy builds across retries.
       proxy: { id: id + '_statue_proxy', x: 0, y: 0, health: 1e9, maxHealth: 1e9, areaId: String(options.mapId || ''), creatureKey: 'encounterStatueProxy', invulnUntil: Infinity, isEncounterProxy: true, facing: CONFIG.proxyFacing, angle: 0 },
       statuePoint() { const p = plinthState(this).payload; if (!p?.group) return null; const v = p.group.getWorldPosition ? p.group.getWorldPosition(this._v ||= (window.THREE ? new window.THREE.Vector3() : { x: 0, y: 0, z: 0 })) : p.group.position; return { x: v.x, y: v.y, z: v.z }; },
       removeEnemy(enemy, reason) { removeEnemy(this, enemy, reason); },
@@ -193,7 +207,7 @@
     ensureBlastListener();
     return enc;
   }
-  function remove(id) { const enc = typeof id === 'string' ? encounters.get(id) : id; if (!enc) return false; clearEnemies(enc, 'removed'); encounters.delete(enc.id); return true; }
+  function remove(id) { const enc = typeof id === 'string' ? encounters.get(id) : id; if (!enc) return false; clearEnemies(enc, 'removed'); clearAttemptBombs(enc); encounters.delete(enc.id); return true; }
   const clearScope = mapId => { let n = 0; for (const enc of [...encounters.values()]) if (enc.mapId === String(mapId) && remove(enc)) n++; return n; };
 
   function removeEnemy(enc, enemy, reason) {
@@ -203,6 +217,11 @@
     if (enemy.entity) { enemy.entity._chunkCombatTarget = null; disposeEntity(enemy.entity); }
   }
   function clearEnemies(enc, reason) { for (const enemy of [...enc.enemies]) removeEnemy(enc, enemy, reason); }
+  function clearAttemptBombs(enc) {
+    // Failed, retrieved or abandoned attempts must not threaten the replacement statue with unclaimed old bombs.
+    for (const bomb of enc.liveBombs) if (!bomb.exploded) window.Shattercasks?.discardBurden?.(bomb);
+    enc.liveBombs.clear();
+  }
 
   function start(enc) {
     enc.attempt++;
@@ -211,6 +230,7 @@
   }
   function stop(enc, reason) {
     clearEnemies(enc, reason);
+    if (reason !== 'success') clearAttemptBombs(enc); // A completed defense preserves physical bombs already planted.
     enc.state = reason === 'success' ? 'success' : (enc.retry ? 'waiting' : 'failed');
     return enc.state;
   }
@@ -271,7 +291,7 @@
     for (const enemy of [...enc.enemies]) {
       const e = enemy.entity;
       if (!e || Number(e.health) <= 0 || !deps()?.hostileObjects?.has?.(e) && enemy.released) { removeEnemyIfGone(enc, enemy); continue; }
-      if (!enemy.released && enc.clock - enemy.bornAt >= CONFIG.emergeSeconds) { deps()?.hostileObjects?.add?.(e); enemy.released = true; } // AI starts once it has come out
+      if (!enemy.released && enc.clock - enemy.bornAt >= CONFIG.emergeSeconds && (kinds.get(enemy.kind)?.readyToRelease?.(enc, enemy) ?? true)) { deps()?.hostileObjects?.add?.(e); enemy.released = true; } // AI starts once it has come out
       if (enemy.released) kinds.get(enemy.kind)?.update?.(enc, enemy, dt);
     }
     if (drivenPress) window.FurniturePuzzleRuntime?.advanceEncounterPress?.(enc.mapId, enc.objective.plinthId, enc.clock);
@@ -313,7 +333,7 @@
     });
   }
 
-  const debugSnapshot = () => ({ encounters: [...encounters.values()].map(e => ({ id: e.id, mapId: e.mapId, state: e.state, attempt: e.attempt, pending: e.pending, clock: +e.clock.toFixed(1), next: e.next, waves: e.schedule.length, alive: e.enemies.length, stats: { ...e.stats }, demolitionists: e.enemies.filter(enemy => enemy.kind === 'demolitionist').map(enemy => ({ state: enemy.entity?.state, tactic: enemy.entity?._banditTactic || null, released: enemy.released, planted: enemy.planted, phase: enemy.phase, rearming: !!enemy.rearming, homeDistanceTiles: enemy.homeProxy ? +(dist(enemy.entity.x, enemy.entity.y, enemy.homeProxy.x, enemy.homeProxy.y) / TILE()).toFixed(2) : null, remainingFuse: enemy.bomb ? +Math.max(0, enemy.bomb.fuseSeconds - (performance.now() - enemy.bomb.spawnedAtMs) / 1000).toFixed(1) : null, distanceTiles: + (dist(enemy.entity.x, enemy.entity.y, e.proxy.x, e.proxy.y) / TILE()).toFixed(2) })) })) });
+  const debugSnapshot = () => ({ encounters: [...encounters.values()].map(e => ({ id: e.id, mapId: e.mapId, state: e.state, attempt: e.attempt, pending: e.pending, liveBombs: e.liveBombs.size, clock: +e.clock.toFixed(1), next: e.next, waves: e.schedule.length, alive: e.enemies.length, stats: { ...e.stats }, demolitionists: e.enemies.filter(enemy => enemy.kind === 'demolitionist').map(enemy => ({ state: enemy.entity?.state, tactic: enemy.entity?._banditTactic || null, released: enemy.released, planted: enemy.planted, phase: enemy.phase, rearming: !!enemy.rearming, homeDistanceTiles: enemy.homeProxy ? +(dist(enemy.entity.x, enemy.entity.y, enemy.homeProxy.x, enemy.homeProxy.y) / TILE()).toFixed(2) : null, remainingFuse: enemy.bomb ? +Math.max(0, enemy.bomb.fuseSeconds - (performance.now() - enemy.bomb.spawnedAtMs) / 1000).toFixed(1) : null, distanceTiles: + (dist(enemy.entity.x, enemy.entity.y, e.proxy.x, e.proxy.y) / TILE()).toFixed(2) })) })) });
   const configure = o => { Object.assign(CONFIG, o || {}); return { ...CONFIG }; };
 
   // Mobile diagnostics are rendered only when the existing Pixel Probe is tapped.
@@ -322,7 +342,7 @@
     const reports = debugSnapshot().encounters.filter(e => e.mapId === area && e.state === 'running');
     if (!reports.length) return [];
     return reports.flatMap(e => [
-      `[Ruin defense] ${e.id} elapsed=${e.clock}s wave=${e.next}/${e.waves} alive=${e.alive} pending=${e.pending} planted=${e.stats.planted} rearmed=${e.stats.rearmed} capSkipped=${e.stats.skippedForCap}`,
+      `[Ruin defense] ${e.id} elapsed=${e.clock}s wave=${e.next}/${e.waves} alive=${e.alive} pending=${e.pending} planted=${e.stats.planted} rearmed=${e.stats.rearmed} liveBombs=${e.liveBombs} capSkipped=${e.stats.skippedForCap}`,
       ...e.demolitionists.map(d => `  demolitionist state=${d.state} tactic=${d.tactic || '-'} distance=${d.distanceTiles} tiles released=${d.released} phase=${d.phase} home=${d.homeDistanceTiles} tiles fuse=${d.remainingFuse ?? '-'}s rearming=${d.rearming}`),
     ]);
   }, { atClick: true });
