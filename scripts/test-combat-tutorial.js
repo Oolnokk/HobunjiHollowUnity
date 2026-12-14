@@ -330,6 +330,7 @@ function harness() {
   const syncEnd = gameSource.indexOf('      // Mount ride logic', syncStart); // Next top-level section delimits the existing function.
   const sync = vm.runInNewContext(gameSource.slice(syncStart, syncEnd) + '\nsyncCompanionFromWhistle', {
     player: master, companionObjects: companions, shoulderPetObjects: perched, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
+    _isCavernBuildingArea: () => false, // This isolated tutorial fixture is not a cavern; production supplies the actual area classifier.
     stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }, { id: 'perched-a', kind: 'skeeri', name: 'First pet' }, { id: 'perched-b', kind: 'skeeri', name: 'Second pet' }], CREATURE_DB: { 'gar-wolf': {}, skeeri: {} }, equipmentSlots: { whistle: 'whistle_bingo' }, gearInventory: { whistles: [{ id: 'whistle_bingo', creatureKey: 'dabinggi-hound', name: 'Bingo' }] },
     visualCompanionObjects: { *[Symbol.iterator]() { yield* companions; yield* perched; } },
     despawnCreature(entity) { disposedCompanionActors.push(entity); },

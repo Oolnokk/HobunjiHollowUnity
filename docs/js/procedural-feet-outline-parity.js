@@ -96,24 +96,49 @@
 
     const previousBefore = typeof mesh.onBeforeRender === 'function' ? mesh.onBeforeRender : null;
     const previousAfter = typeof mesh.onAfterRender === 'function' ? mesh.onAfterRender : null;
+    const pantsView = previousBefore?.__hobunjiPantsFootView; // Optional owner-local angle state; plain feet are unaffected.
     const state = {
       visibleMatrixWorld: new THREE.Matrix4(), // Last matrix used by an ordinary visible foot draw.
       visibleCapturedAt: -Infinity, // Timestamp paired with visibleMatrixWorld for adjacency validation.
+      visibleViewDot: undefined, // The angle that produced this same visible foot snapshot.
+      visibleViewOrthographic: false, visibleViewX:0, visibleViewY:0, visibleViewZ:0, // Camera origin/direction used by that angle.
       restoreStack: [], // Supports grouped/multiple draw callbacks without leaking a temporary outline matrix.
       thicknessRestoreStack: [], // Per-draw shell-uniform restore entries; keeps non-limb outlines at the global thickness.
       offsetRestoreStack: [], // Per-draw polygonOffset restore entries for the shared shell material.
     };
 
     mesh.onBeforeRender = function feetOutlineParityBefore(...args) {
-      previousBefore?.apply(this, args);
       const scene = args[1];
       const camera = args[2];
       const material = args[4];
       const now = performance.now();
+      const visible = isVisibleFootDraw(scene, material);
+      const passKind = visible ? null : secondaryPassKind(scene, camera, material);
+      const ageMs = now - state.visibleCapturedAt;
+      const fresh = ageMs >= 0 && ageMs <= MAX_SNAPSHOT_AGE_MS;
+      const cameraElements = pantsView && camera?.matrixWorld?.elements; // Only angle-aware feet need the view key.
+      const ortho = camera?.isOrthographicCamera === true;
+      const vi = ortho ? 8 : 12; // Perspective eye origin or orthographic toward-eye direction.
+      // Secondary draws reuse the visible matrix below. Reuse its angle only for the
+      // same eye and fresh snapshot; a genuinely different camera must evaluate anew.
+      if (pantsView && passKind && fresh && cameraElements && state.visibleViewDot !== undefined
+          && ortho === state.visibleViewOrthographic && cameraElements[vi] === state.visibleViewX
+          && cameraElements[vi+1] === state.visibleViewY && cameraElements[vi+2] === state.visibleViewZ) {
+        pantsView.replay = state.visibleViewDot;
+      }
+      try { previousBefore?.apply(this, args); }
+      finally { if (pantsView) pantsView.replay = undefined; }
 
-      if (isVisibleFootDraw(scene, material)) {
+      if (visible) {
         state.visibleMatrixWorld.copy(this.matrixWorld);
         state.visibleCapturedAt = now;
+        if (pantsView) {
+          state.visibleViewDot = cameraElements ? pantsView.current : undefined;
+          if (cameraElements) {
+            state.visibleViewOrthographic = ortho;
+            state.visibleViewX = cameraElements[vi]; state.visibleViewY = cameraElements[vi+1]; state.visibleViewZ = cameraElements[vi+2];
+          }
+        }
         state.restoreStack.push(null);
         state.thicknessRestoreStack.push(null);
         state.offsetRestoreStack.push(null);
@@ -122,7 +147,6 @@
         return;
       }
 
-      const passKind = secondaryPassKind(scene, camera, material);
       if (!passKind) {
         state.restoreStack.push(null);
         state.thicknessRestoreStack.push(null);
@@ -157,8 +181,7 @@
         state.thicknessRestoreStack.push(null);
       }
 
-      const ageMs = now - state.visibleCapturedAt;
-      if (!(ageMs >= 0 && ageMs <= MAX_SNAPSHOT_AGE_MS)) {
+      if (!fresh) {
         state.restoreStack.push(null);
         rigState.missedOutlineSnapshots++;
         missedOutlineSnapshots++;
@@ -192,9 +215,8 @@
     // unbounded and retain their conservative independent depth replays.
     if (!previousBefore || previousBefore === THREE.Object3D?.prototype?.onBeforeRender
         || previousBefore.__hobunjiScreenSpaceInvariantDepthPush === true) {
-      // The foot-depth push translates/scales about the perspective eye, so
-      // its *screen footprint* is unchanged. The current and captured matrices
-      // enclose both parity poses even though their depth values differ.
+      // The foot-depth push compatibility marker now certifies a stencil-only
+      // hook. The current and captured matrices enclose both parity poses.
       Object.defineProperty(mesh, '__hobunjiXrayBoundParity', {
         configurable: true, // Mesh replacement/disposal must never retain a stale pose adapter.
         value: {
@@ -209,9 +231,7 @@
     }
 
     mesh.onAfterRender = function feetOutlineParityAfter(...args) {
-      // Undo the parity pose FIRST, then let the older foot-depth hook undo its own
-      // camera-relative push. The inverse order leaves the push reinstalled on
-      // matrixWorld between the base, shell, water and material-ID render passes.
+      // Undo the parity pose first; the earlier foot hook then releases its owner stencil.
       const restoreMatrix = state.restoreStack.pop();
       if (restoreMatrix) this.matrixWorld.copy(restoreMatrix);
       previousAfter?.apply(this, args);
