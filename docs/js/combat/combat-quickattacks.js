@@ -417,8 +417,9 @@
       const actualCost = round1((Number(spendResult.spent) || 0) + (Number(spendResult.excess) || 0)); // Actual post-perk/alchemy resource commitment used to calculate the conditional refund.
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo)));
-      const windupS = WINDUP_S * timeScale * (mounted ? MOUNTED_QUICK_WINDUP_SCALE : 1); // Mounted windup lasts ~0.39s at normal attack speed, enough time for gradual physical acceleration.
-      const strikeS = STRIKE_S * timeScale;
+      const burstSpeed = mounted ? 1 : (deps.combatBurstSpeedScale ?? 1); // Mounted windup uses real mount acceleration, not a committed lunge.
+      const windupS = WINDUP_S * timeScale * (mounted ? MOUNTED_QUICK_WINDUP_SCALE : 1) / burstSpeed; // Mounted windup lasts ~0.39s at normal attack speed, enough time for gradual physical acceleration.
+      const strikeS = STRIKE_S * timeScale / burstSpeed;
       window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS); // Align 1°-per-Stamina perceived turn to this jab's actual doubled-speed timeline.
       const baseAbil = deps.weaponAbility('cut') || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const { rangePx, halfConeRad, baseLungePx } = getReachProfile(deps, id, effects, shapeStats, baseAbil, { weaponKey, includeEnchantments: false }); // The real strike's prepare listener handles enchantment modifiers exactly once.

@@ -303,8 +303,9 @@
       slotTempo = timeScale;
       if (impactIndex === 0 && (impacts.length > 1 || hypedAttackTempo > 1)) vaultCommitment = window.BattleTactics?.beginComboVault?.(committedPlayer) || null;
       if (hypedAttackTempo > 1 && !attackOutcome) attackOutcome = window.ResourceSystem?.createAttackOutcome?.(committedPlayer); // Primary and echo share one hit/miss receipt even for a standard attack.
-      const windupS = step.windupS * timeScale;
-      const strikeS = step.strikeS * timeScale;
+      const burstSpeed = deps.combatBurstSpeedScale ?? 1; // Stretch only the lunge-aligned windup and strike, not the authored recovery.
+      const windupS = step.windupS * timeScale / burstSpeed;
+      const strikeS = step.strikeS * timeScale / burstSpeed;
       const returnS = (step.returnS || 0) * timeScale;
       window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS + returnS); // Stamina-spend disorientation eases across this exact authored combo, including its recovery.
 
@@ -522,7 +523,7 @@
             if (!customized || lungeAccepted) window.PlayerLunge?.confirmEnemyHit?.(); // Only actual hits from accepted lunges authorize aerial chaining.
           }
           if (hits > 0 && !slotMasteryGranted) { deps.awardWeaponMasteryXp(); slotMasteryGranted = true; }
-          window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, authoredLungePx, earnedPursuitPx, plannedLungePx, traveledLungePx: lungeAccepted ? Math.hypot(deps.player.x-lungeOriginX,deps.player.y-lungeOriginY) : 0, knockbackDistancePx: impactKnockbackPx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
+          window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, authoredLungePx, earnedPursuitPx, plannedLungePx, lungeDurationS: windupS + strikeS, traveledLungePx: lungeAccepted ? Math.hypot(deps.player.x-lungeOriginX,deps.player.y-lungeOriginY) : 0, knockbackDistancePx: impactKnockbackPx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
           if (finalImpact) { slotResolved = true; if (!attackContext.metadata?.feyHypedId) finishSlotFeedback(); }
         },
         onComplete: () => {

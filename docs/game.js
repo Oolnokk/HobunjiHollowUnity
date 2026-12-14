@@ -843,6 +843,7 @@
       const PRONE_THROW_CREATURE_MIN_PX_S = 480; // Gives animals/bandits a minimum throw at the existing hostile-bite scale.
 
       function applyKnockback(target, fromX, fromY, speedPxS, popupCredit = false) {
+        const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Actual ground shove speed; authored impulse remains the collision distance budget.
         // Public movement callers may supply source metadata instead of the direct hit's precomputed credit.
         popupCredit = popupCredit === true || window.WorldPopupText?.isLocalCombatSource?.(popupCredit?.attacker) === true;
         const reelingMul = window.ResourceSystem?.timedDebuffModifier?.(target, 'knockbackTaken') ?? 1; // Reeling scales the shared impulse before branch/free-plane collision handling diverges.
@@ -853,7 +854,7 @@
         if (target._knockbackLedgeFall || target._cliffClimb?.phase === 'fall') {
           // Already descending: damage still lands, but another hit must not rewind the fall.
           if (target.prone) window.ImpactRagdollPlayback?.triggerTumble?.(target,
-            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
         const hitAngle = Math.atan2(target.y - fromY, target.x - fromX);
@@ -864,7 +865,7 @@
           if (target.prone) {
             window.PlayerJump?.knockProne?.();
             window.ImpactRagdollPlayback?.triggerTumble?.(target,
-              hitDirectionRelativeToFacing(target.angle, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+              hitDirectionRelativeToFacing(target.angle, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           }
           return;
         }
@@ -885,13 +886,13 @@
           }
           // Prone is immune to additional Footing loss, not to being physically
           // thrown. The dedicated prone throw has the existing swept wall/ledge collisions.
-          target.knockbackVX = Math.cos(hitAngle) * speedPxS;
-          target.knockbackVY = Math.sin(hitAngle) * speedPxS;
+          target.knockbackVX = Math.cos(hitAngle) * speedPxS * speedScale;
+          target.knockbackVY = Math.sin(hitAngle) * speedPxS * speedScale;
           startProneThrow(target, target === player, target === player ? target.angle : target.facing,
             hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), popupCredit);
           target.knockbackT = 0;
           window.ImpactRagdollPlayback?.triggerTumble?.(target,
-            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
         if (target.onBranch) {
@@ -935,9 +936,9 @@
           return;
         }
         const ang = Math.atan2(target.y - fromY, target.x - fromX);
-        target.knockbackT = KNOCKBACK_DUR_S;
-        target.knockbackVX = Math.cos(ang) * speedPxS;
-        target.knockbackVY = Math.sin(ang) * speedPxS;
+        target.knockbackT = KNOCKBACK_DUR_S / speedScale;
+        target.knockbackVX = Math.cos(ang) * speedPxS * speedScale;
+        target.knockbackVY = Math.sin(ang) * speedPxS * speedScale;
         window.KnockbackCollisionImpact?.begin?.(target, speedPxS, KNOCKBACK_DUR_S, popupCredit);
         // Getting hit always interrupts an in-progress combat lunge — without
         // this, resuming the lunge after knockback would interpolate from its
@@ -958,7 +959,9 @@
       function startProneThrow(entity, isPlayer, facingAngle, direction, popupCredit = false) {
         let vx = Number(entity.knockbackVX) || 0;
         let vy = Number(entity.knockbackVY) || 0;
-        const minSpeed = isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S;
+        const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Existing knockback velocities already carry this scale; the throw floor must match.
+        const minSpeed = (isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S) * speedScale;
+        const throwDurationS = PRONE_THROW_DUR_S / speedScale; // Keeps the original minimum and inherited throw distances.
         const existingSpeed = Math.hypot(vx, vy);
         if (existingSpeed > 1e-6) {
           const speed = Math.max(existingSpeed, minSpeed);
@@ -975,11 +978,11 @@
           vx = Math.cos(awayAngle) * minSpeed;
           vy = Math.sin(awayAngle) * minSpeed;
         }
-        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),PRONE_THROW_DUR_S,entity.x-vx,entity.y-vy,popupCredit))return;
-        entity.proneThrowT = PRONE_THROW_DUR_S;
+        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),throwDurationS,entity.x-vx,entity.y-vy,popupCredit))return;
+        entity.proneThrowT = throwDurationS;
         entity.proneThrowVX = vx;
         entity.proneThrowVY = vy;
-        window.KnockbackCollisionImpact?.begin?.(entity, Math.hypot(vx, vy), PRONE_THROW_DUR_S, popupCredit);
+        window.KnockbackCollisionImpact?.begin?.(entity, Math.hypot(vx, vy), throwDurationS, popupCredit);
       }
 
       // Classifies where a hit landed relative to the victim's own facing,
@@ -1203,14 +1206,15 @@
           entity.proneThrowT = 0; entity.proneThrowVX = 0; entity.proneThrowVY = 0;
           window.KnockbackCollisionImpact?.cancel?.(entity); // Airborne gravity owns motion; a stale ground impulse must never resume after landing.
         }
+        const throwPoseDurationMultiplier = entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1; // Only an active ground throw stretches its authored fall pose; gravity-owned falls stay unchanged.
         if (!isPlayer) {
-          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: 1 });
+          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
           return true;
         }
         player.somersaultRecovering = false;
         player.vx = 0; player.vy = 0;
         window.Combat?.cancelAllStaged?.();
-        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 });
+        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
         return true;
       }
 
@@ -1262,7 +1266,7 @@
           player.somersaultRecovering = false; // The old get-up callback must no longer clear prone while Knockdown is active.
           player.vx = 0; player.vy = 0;
           window.Combat?.cancelAllStaged?.();
-          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
+          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
           return true;
         }
         return enterPronePose(entity, isPlayer, direction, !(Number(entity.footing) <= 0)); // A victim already at 0 Footing keeps the stronger genuine prone source.
@@ -29130,6 +29134,8 @@
             window.CompanionDowned?.update?.(dt); // Downed-companion timers/pose and deferred revive teleports (js/companion-downed.js).
           }
           window.PlayerDowned?.update?.(dt); // Bleed-out timer and Health pin while the player is down (js/player-downed.js).
+          window.RemotePlayerState?.update?.(dt); // Same simulation clock as local downing and held rescue, including pause/hit-stop.
+          window.TribeCamps?.advanceRescues?.(dt); // Planner validates contact; gameLoop owns actual rescue pulse timing.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) window.Rootledoots?.tick?.(dt); // Module returns immediately outside eligible zones and throttles chunk checks.
           window.PlayerCrawl?.update?.(dt); // Lean/lowering channels and blend for the downed crawl (js/player-crawl.js).
           // Runs in every area so any phase of a mount transition is cleared
@@ -30169,7 +30175,7 @@
         // A direct rescue is independent of combat-sensitive NPC, nest and hive priorities. Root Totems retain their normal priority.
         const companionHoldButton = (worldOnly || !(heldMode === 'tool' && activeTool === 'adventuring'))
           ? window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row) : null;
-        if (companionHoldButton?.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton?.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);
         const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
@@ -30233,7 +30239,7 @@
           if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
-          if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+          if (companionHoldButton && !window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
           // Corpses settle in dens, mine floors and the test ruin too, but
           // this early-return branch never asked for them, so indoor kills
           // (skeletons, liches, bandits, den creatures) were never lootable.
@@ -30358,7 +30364,7 @@
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
-        if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (companionHoldButton && !window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
 
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
@@ -31808,13 +31814,13 @@
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
         window.NpcCommandWheel?.refreshInputClaims?.();
         const router = window.GameplayInputRouter;
-        const claimed = router.isClaimed(actionId); // Keep the original fast path unless a downed companion can own the displayed Interact row.
-        if (claimed && !window.CompanionDowned?.hasDowned?.()) return true;
+        const claimed = router.isClaimed(actionId); // Keep the fast path unless a downed companion or guest can own the displayed Interact row.
+        if (claimed && !window.CompanionDowned?.hasDowned?.() && !window.RemotePlayerState?.hasDownedInArea?.(currentArea)) return true;
         const buttons = computeActionButtons({ worldOnly: true });
         const candidate = buttons.find(button => button.allowed !== false
           && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
         // The displayed direct revive outranks a nearby NPC/ruin claim. Other explicit claims retain their normal precedence.
-        if (claimed && !(candidate?.action === 'corpse_hold_loot' && candidate.holdTargetId?.startsWith('companion-revive:'))) return true;
+        if (claimed && !(candidate?.action === 'corpse_hold_loot' && window.CorpseHoldLoot?.isDirectReviveTargetId?.(candidate.holdTargetId))) return true;
         return candidate || null;
       }
 
@@ -33669,6 +33675,7 @@
         player,
         players,
         TILE,
+        combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
         hostileObjects,
         companionObjects,
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
@@ -34170,6 +34177,7 @@
 
       const NON_PLAYER_TOOL_HOLDER = Object.freeze({ kind: 'non-player' }); // No mastery, fresh base metal unless the caller passes the real holder.
       window.BanditCombat?.init({
+        get combatBurstSpeedScale() { return window.Combat?.deps?.combatBurstSpeedScale ?? 1; }, // BanditCombat has its own dependency bundle; read the authoritative combat tuning.
         isPaused: worldPaused, // The commander-led army pauses its abstract planner with the world (not with one co-op player's menu).
         isGameStarted: () => window.__hobunjiGameStarted === true, // Prevent abstract marching while the title/creator owns the world.
         rnd,
@@ -36049,6 +36057,7 @@
       window.CompanionDowned?.init({
         player, companionObjects, TILE, showToast,
         getCurrentArea: () => currentArea,
+        getSurfaceY: activeSurfaceYAtWorld, // Rescue fallback for actors without physical feet height.
         updateCreatureMesh, updateCreatureAnimFrame,
         canOccupyAt,
         getRootTotems: () => (_isZoneArea(currentArea)
@@ -36060,6 +36069,8 @@
         getBaseYaw: () => playerMesh.rotation.y,
         getPlayerMesh: () => playerMesh,
       });
+      window.RemotePlayerState?.useSimulationClock?.(); // Avoid raw browser-frame time on the combat rescue countdown.
+      window.TribeCamps?.useSimulationClock?.(); // NPC rescue pulses use the exact same game simulation delta.
       window.PlayerDowned?.init({
         player, showToast,
         die: reason => respawnPlayer(reason),

@@ -9,12 +9,14 @@
   'use strict';
 
   const HOLD_ACTION = 'corpse_hold_loot';
-  const REVIVE_KIND = 'companion_revive'; // Distinct timer policy for a physically captured pet rescue.
+  const REVIVE_KIND = 'companion_revive'; // Existing input-router policy for a physically captured pet or player rescue.
+  const isDirectReviveTargetId = id => typeof id === 'string' && /^(?:companion|player)-revive:/.test(id);
   const TOTEM_KIND = 'companion_totem_revive'; // Recall has its own combat policy despite sharing the corpse timer.
   const HIVE_ACTION = 'hive_harvest'; // Separate routed world action; same timer/HUD as corpse holds.
   let deps = null; // { getActiveAction, getActionHeldDown, getAimedHoldCorpse, showToast }
   let holdT = 0; // Seconds held on the current target.
   let holdId = null; // World-object id being looted.
+  let holdEpisode = null; // Downed episode captured by the current rescue gesture.
   let interrupted = false; // Set by a hit; cleared once the button is released.
   let hud = null; // { root, label, fill } resolved lazily.
   let hudVisible = false; // Tracked so idle frames make no DOM writes.
@@ -51,6 +53,7 @@
   function reset() {
     holdT = 0;
     holdId = null;
+    holdEpisode = null;
     hideHud();
   }
 
@@ -60,7 +63,7 @@
     const action = deps.getActiveAction();
     const hive = router?.getWorldContextPress?.(HIVE_ACTION) || null;
     const corpse = router?.getWorldContextPress?.(HOLD_ACTION) || null;
-    const revive = corpse && typeof corpse.holdTargetId === 'string' && corpse.holdTargetId.startsWith('companion-revive:') ? corpse : null; // Only a real Interact A/B press can claim combat revival.
+    const revive = corpse && isDirectReviveTargetId(corpse.holdTargetId) ? corpse : null; // Only a real Interact A/B press can claim combat revival.
     const press = hive || corpse; // A captured ordinary corpse hold also survives changes to the visible attack arch.
     const totem = corpse?.holdTargetId?.startsWith('companion-totem:'); // A recalled pet must not inherit a corpse's combat exemption.
     const kind = hive ? HIVE_ACTION : revive ? REVIVE_KIND : totem ? TOTEM_KIND : HOLD_ACTION;
@@ -78,12 +81,29 @@
     if (press && (!press.holdTargetId || target?.id !== press.holdTargetId)) {
       interrupted = true; reset(); return;
     }
-    if (!target || (kind === HOLD_ACTION && (target.type === 'companion_revive' || target.type === TOTEM_KIND))) { // Ordinary corpse presses cannot acquire a pet or totem.
+    if (!target || (kind === HOLD_ACTION && (target.type === 'companion_revive' || target.type === 'player_revive' || target.type === TOTEM_KIND))) { // Ordinary corpse presses cannot acquire a pet or totem.
       if (holdId !== null || hudVisible) reset(); return;
     }
     if (holdId !== target.id) {
-      holdId = target.id; holdT = 0; hideHud();
+      holdId = target.id; holdEpisode = target.reviveEpisode ?? null; holdT = 0; hideHud();
       target.onHoldStart?.(); // Optional one-shot hook: provoking a nighttime hive happens on the first attempt, before the hold completes.
+    }
+    // Direct rescue never owns a second progress timer. holdT measures only
+    // gesture cadence, and the victim's countdown supplies the HUD percentage.
+    if (kind === REVIVE_KIND) {
+      if (typeof target.onRevivePulses !== 'function' || (target.reviveEpisode ?? null) !== holdEpisode) {
+        interrupted = true; reset(); return; // Never fall through to loot or transfer partial cadence to a fresh downing.
+      }
+      const interval = window.PlayerDowned?.CONFIG?.revivePulseSeconds ?? 0.5;
+      const prior = Math.floor((holdT + 1e-9) / interval);
+      holdT += Math.max(0, Number.isFinite(dt) ? dt : 0);
+      const pulses = Math.floor((holdT + 1e-9) / interval) - prior;
+      const completed = pulses > 0 && target.onRevivePulses(pulses);
+      if (completed) {
+        lastResult = { ok: true, message: '' }; // The victim's owner already handled the actual revival and feedback.
+        reset(); interrupted = true;
+      } else showHud(target.holdLabel || 'Reviving...', (target.getReviveProgress?.() ?? 0) * 100);
+      return;
     }
     holdT += dt;
     const holdSeconds = Math.max(0.1, Number(target.holdSeconds) || 2);
@@ -93,6 +113,15 @@
     interrupted = true; // One loot per press: release before the next body starts filling.
     lastResult = target.onAction(kind === HIVE_ACTION ? HIVE_ACTION : 'obj_loot_corpse') || null;
     if (lastResult?.message) deps.showToast?.(lastResult.message, !!lastResult.ok);
+  }
+
+  // Queried only at passive rally expiry. Revalidate the actual physical press and target.
+  function isActiveDirectRescue(targetId) {
+    const press = window.GameplayInputRouter?.getWorldContextPress?.(HOLD_ACTION);
+    if (!isDirectReviveTargetId(targetId) || press?.holdTargetId !== targetId || blockedRoutedPress === press || (routedPress === press && interrupted)) return false;
+    const target = deps?.getAimedHoldRevive?.(targetId);
+    return target?.id === targetId && typeof target.onRevivePulses === 'function' &&
+      (routedPress !== press || holdId === null || holdEpisode === (target.reviveEpisode ?? null));
   }
 
   function interrupt() {
@@ -107,6 +136,8 @@
   window.CorpseHoldLoot = Object.freeze({
     HOLD_ACTION,
     HIVE_ACTION,
+    isDirectReviveTargetId,
+    isActiveDirectRescue,
     init,
     update,
     interrupt,

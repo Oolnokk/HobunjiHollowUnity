@@ -18,7 +18,10 @@
   'use strict';
 
   const CONFIG = Object.freeze({
-    bleedOutSeconds: 30,        // Time to land a kill before dying.
+    bleedOutSeconds: 20,        // Full bar: assisted revival threshold.
+    initialBleedOutSeconds: 10, // Natural time to land a kill or receive help.
+    revivePulseSeconds: 0.5,    // One completed half-second of valid rescue.
+    reviveSecondsPerPulse: 1,   // Added to the same countdown per rescue pulse.
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
     hitPenaltySeconds: 2,       // Bleed-out time lost per enemy hit taken while down.
     reviveInvulnSeconds: 1.5,
@@ -54,7 +57,7 @@
     if (!deps) return false;
     if (state) return true;
     if (window.CombatTutorial?.active?.()) return false; // The tutorial has its own reset path in respawnPlayer.
-    state = { remainingS: CONFIG.bleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null };
+    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null };
     window.PlayerCrawl?.setActive(true);
     const player = deps.player;
     player.health = CONFIG.downedHealth;
@@ -67,8 +70,8 @@
     const hasRanged = deps.forceRangedTool?.() === true;
     lastEvent = { type: 'down', reason, hasRanged, at: Date.now() };
     deps.showToast?.(hasRanged
-      ? '⚠️ You are down! Crawl and shoot — an enemy you or your companion damaged must die to get back up.'
-      : '⚠️ You are down with no ranged weapon! A wounded enemy dying or your companion fighting can save you.', false);
+      ? '⚠️ You are down! Crawl and shoot — get a kill or let an ally fill your revival bar.'
+      : '⚠️ You are down with no ranged weapon! A wounded enemy dying, your companion fighting, or an ally reviving you can save you.', false);
     return true;
   }
 
@@ -89,9 +92,18 @@
     player.invulnUntil = now() + CONFIG.reviveInvulnSeconds * 1000;
     window.Rootledoots?.noteDown?.(null, 0); // A rescued player must not carry old ambush overkill into a later unrelated death.
     lastEvent = { type: 'second-wind', reason, at: Date.now() };
-    deps.showToast?.(reason === 'tribal-rescue' ? 'A friendly tribal hunter helped you back up!' : '💨 Second Wind! You get back up.', true);
+    deps.showToast?.(reason === 'tribal-rescue' ? 'A friendly tribal hunter helped you back up!' : reason === 'assisted-revive' ? 'An ally helped you back up!' : '💨 Second Wind! You get back up.', true);
     refreshHud();
     return true;
+  }
+
+  // Valid rescuers submit completed half-second pulses; the ordinary countdown never pauses.
+  function applyRevivePulses(pulses, reason = 'assisted-revive') {
+    if (!state || state.remainingS <= 0 || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
+    state.remainingS = Math.min(state.totalS, state.remainingS + pulses * CONFIG.reviveSecondsPerPulse);
+    if (state.remainingS >= state.totalS - 1e-9) return secondWind(reason); // Floating-point frame sums must not cost an extra pulse.
+    refreshHud();
+    return false;
   }
 
   // The shared Dodge press/release dispatcher (and touch Dodge pointer) own
@@ -264,7 +276,7 @@
     if (!els) return;
     els.root.style.display = state ? 'block' : 'none';
     if (!state) return;
-    const downText = `DOWN — get a kill to rise (${secs}s)`;
+    const downText = `DOWN — get a kill or receive help (${secs}/${state.totalS}s)`;
     const hintText = `Hold ${dodgeLabel} to respawn`;
     if (els.text.textContent !== downText) els.text.textContent = downText;
     if (els.hint.textContent !== hintText) els.hint.textContent = hintText;
@@ -280,7 +292,7 @@
     const player = deps.player;
     player.health = CONFIG.downedHealth; // Regeneration and damage-over-time cannot move it while down.
     state.remainingS -= dt;
-    if (state.remainingS <= 0) { bleedOut(); return; }
+    if (state.remainingS <= 1e-9) { bleedOut(); return; }
     if (state.giveUpHeld && state.giveUpStartedAtMs !== null) {
       state.giveUpHoldS = Math.min(CONFIG.giveUpHoldSeconds, Math.max(0, (now() - state.giveUpStartedAtMs) / 1000));
       if (state.giveUpHoldS >= CONFIG.giveUpHoldSeconds) { giveUp(); return; }
@@ -305,6 +317,7 @@
     dieImmediately,
     interceptDeath,
     secondWind,
+    applyRevivePulses,
     noteHitWhileDowned,
     noteTeamHit,
     recordDamageContribution,
@@ -314,6 +327,6 @@
     getFocusTarget,
     allowsAction,
     reset,
-    debugSnapshot: () => ({ downed: !!state, remainingS: state?.remainingS ?? 0, giveUpHeld: state?.giveUpHeld || false, giveUpHoldS: state?.giveUpHoldS ?? 0, focus: state?.focus?.id || null, lastEvent, lastKillDecision }),
+    debugSnapshot: () => ({ downed: !!state, remainingS: state?.remainingS ?? 0, totalS: state?.totalS ?? 0, giveUpHeld: state?.giveUpHeld || false, giveUpHoldS: state?.giveUpHoldS ?? 0, focus: state?.focus?.id || null, lastEvent, lastKillDecision }),
   });
 })();

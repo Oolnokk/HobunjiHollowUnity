@@ -279,7 +279,7 @@
     const echoRatio = Number.isFinite(state.feyHypedEchoRatio) ? Math.max(0, state.feyHypedEchoRatio) : 1; // The second creature special's physical burst has 2%-per-point reach; its hit cone remains authoritative.
     const mobility = (window.ResourceSystem?.movementMultiplier?.(c, 'lunge') ?? 1) * (window.AnimalAttackMastery?.stat(c, context?.animalMasteryId || c._animalAttack?.id || 'basic','lungeMul') ?? 1); // All creature special lunges share the same scalar movement budget.
     state.lungeMaxDistancePx = Math.max(0, Number(options.maxDistancePx) || 0) * echoRatio * mobility; // Finite movement budget after commitment.
-    state.lungeSpeedPxS = Math.max(1, Number(options.speedPxS) || 1) * echoRatio * mobility; // A reduced second lunge cannot travel its full original budget on a slow frame.
+    state.lungeSpeedPxS = Math.max(1, Number(options.speedPxS) || 1) * echoRatio * mobility * (deps.combatBurstSpeedScale ?? 1); // A reduced second lunge cannot travel its full original budget on a slow frame.
     state.lungeCollideRadiusPx = Math.max(0, Number(options.collideRadiusPx) || (deps.TILE || 32) * 0.32);
     state.lungeTraveledPx = 0; // Integrates the actual traversed distance, not target distance.
     state.lungeDetect = options.detect || null; // Optional 3D-specific collision test supplied by the named attack.
@@ -420,7 +420,7 @@
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),
     beginConeLunge, advanceConeLunge, leapConeDetect, advanceLeap,
     companionEngagementRangePx, createParticleBatch,
-    companionLungeTuning: Object.freeze({ maxTiles: COMPANION_LUNGE_MAX_TILES, durationS: COMPANION_LUNGE_DURATION_S }), // Mobile-accessible inspection of shared engagement timing.
+    companionLungeTuning: Object.freeze({ maxTiles: COMPANION_LUNGE_MAX_TILES, durationS: COMPANION_LUNGE_DURATION_S, get effectiveDurationS() { return COMPANION_LUNGE_DURATION_S / (window.Combat?.deps?.combatBurstSpeedScale ?? 1); } }), // Mobile-accessible inspection of shared engagement timing.
   };
 
   // ── Pounce ──────────────────────────────────────────────────────────
