@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const game = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
 const flask = fs.readFileSync(path.join(__dirname, '../docs/js/alchemy-flasks.js'), 'utf8');
+const routerSource=fs.readFileSync(path.join(__dirname,'../docs/js/world-action-input-claims.js'),'utf8'); // Real physical arbitration.
 // Use the actual native equipment handoff and the entire production flask owner, with rendering adapters only mocked.
 const native = game.slice(game.indexOf('function quickHeldDrinkInterrupted('), game.indexOf('// Claim actions immediately;'));
 const windupStart = game.indexOf('startThrowWindup: itemKey => {');
@@ -33,7 +34,7 @@ const run = new Function('assert', `
   const addEventListener = (name, fn) => { listeners[name] = fn; };
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
   let clock=1000, nextTimer=0, arcMode=null, arcOpens=0, arcCommits=0, arcCloses=0; // Deterministic physical gesture adapters.
-  let sitInteraction=null;
+  let sitInteraction=null, safeRoom=false, wheelInvalidations=0, registrationPending=false; // Native room and late inventory-registration fixtures.
   const performance = { now: () => clock };
   const pendingTimers=new Map(), toasts=[];
   const setTimeout=fn=>{pendingTimers.set(++nextTimer,fn);return nextTimer;};
@@ -58,17 +59,20 @@ const run = new Function('assert', `
     HudUpdate: { refreshItemScroll() {} },
     HeldActionAnimations: {throwFlask:{durationS:.5,strikeFrac:.56}},
     CharacterActionLocks: { isLocked: () => interactionLocked },
+    TribalGreatCamps:{isSafeRoom:()=>safeRoom},
+    InventoryWheelList:{invalidate:()=>{wheelInvalidations++;registrationPending=false;}},
     Combat: {hasPlayerStagedAction:()=>staged},
     RangedWeapons: {playerActionState:()=>rangedAction,cancelPlayerAction:()=>{rangedAction=null;},cancelPlayerHold(){}},
     HobunjiRangedWeaponArchetypes: {ownsThrownInput:()=>thrownInput,cancelThrownCharge:()=>{thrownInput=false;}},
     AlchemySystem: {
       POTION_ITEMS: { flask3: { recipeId:'venom', potencyTier:3 }, flask0: { recipeId:'venom', potencyTier:0 }, potion:{ recipeId:'drink' } },
       RECIPE_DEFS: { venom:{ id:'venom',useMode:'throw',splashRadius:2 }, drink:{ id:'drink',useMode:'drink' } },
+      parseBrewedItemKey:key=>key==='flask2'?{recipeId:'venom',potencyTier:2}:null,
       ensureRecipeItemDef: (id,tier) => 'flask' + tier,
       potionCategoryState:()=>({flasks:{items:Object.keys(inventory).filter(key=>key.startsWith('flask')).map(itemKey=>({itemKey}))}}),
     },
   };
-  function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0).map(key => ({key})); }
+  function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0 && !(registrationPending&&key==='flask2')).map(key => ({key})); }
   ${selectedItem}
   function interruptBandagingForAction() { bandageCancels++; }
   function updateHeldItemHolder(dt, item) { const shown=item||getActiveInventoryItem(); if(shown){_heldItemPlane ||= {visible:true};holderSamples.push({key:shown.key, aim:_heldThrowAimT, progress:_heldThrowAnimProgress});} }
@@ -80,6 +84,7 @@ const run = new Function('assert', `
   function setActiveTool(slot, opts) { restored.push({slot,silent:opts.silent}); heldMode = 'tool'; activeTool = slot; }
   ${native}
   ${input}
+  ${routerSource}
   ${flask}
   const F = window.AlchemyFlasks;
   F.init({
@@ -272,6 +277,43 @@ const run = new Function('assert', `
   window._desktopSelectionArc.openEntries=openEntries;
   assert.equal(F.rangedFlaskDebug().lastInput.reason,'selector-unavailable');
   assert.equal(F.isQuickFlaskActive(),false);
+  assert.equal(inventory.flask0,1);
+  // Simulate a payload-only registration missing from the otherwise valid wheel cache.
+  inventory.flask2=1;registrationPending=true;
+  assert.equal(F.throwSelectedRangedFlask(),true,'Late restored flask definition is repaired before use');
+  assert.equal(wheelInvalidations,1);assert.equal(getActiveInventoryItem().key,'flask2');
+  F.cancelQuickFlask('test');delete inventory.flask2;
+  assert.equal(heldMode,'tool');
+  safeRoom=true;
+  assert.equal(F.throwSelectedRangedFlask(),false,'Direct API respects the safe-room combat restriction');
+  const forbidden=combatInputExecutor('keyboard:KeyQ');
+  assert.equal(forbidden('combatInput','press'),false);
+  assert.equal(inventory.flask0,1);
+  safeRoom=false;
+  // Use the production router and pointer adapter to exercise exclusive cross-device ownership.
+  const R=window.GameplayInputRouter, pointerEvents={};
+  const button={addEventListener:(name,fn)=>{pointerEvents[name]=fn;}};
+  const pointerSource='touch-combat:12';
+  const pointerExecutor=combatInputExecutor(pointerSource);
+  R.bindPointerGesture(button,'combatInput','touch-combat',{exclusive:true,
+    press:()=>pointerExecutor('combatInput','press'),
+    release:()=>pointerExecutor('combatInput','release'),
+    cancel:()=>pointerExecutor('combatInput','cancel')});
+  const keyboardSource='keyboard:KeyQ';
+  const edge={source:keyboardSource,exclusive:true};
+  assert.equal(R.routePhysical('combatInput','press',edge,combatInputExecutor(keyboardSource)),true);
+  pointerEvents.pointerdown({pointerId:12});
+  assert.equal(R.hasPhysical(pointerSource),false,'Touch cannot steal keyboard gesture');
+  pointerEvents.pointerup({pointerId:12});
+  assert.equal(R.hasPhysical(keyboardSource),true);
+  R.routePhysical(null,'cancel',edge);
+  pointerEvents.pointerdown({pointerId:12});
+  assert.equal(R.hasPhysical(pointerSource),true);
+  assert.equal(R.routePhysical('combatInput','press',edge,combatInputExecutor(keyboardSource)),false,'Keyboard cannot steal touch gesture');
+  pointerEvents.lostpointercapture({pointerId:12});
+  assert.equal(R.hasPhysical(pointerSource),false);
+  assert.equal(F.isQuickFlaskActive(),false);
+  assert.equal(R.snapshot().exclusiveActionOwners.length,0);
   assert.equal(inventory.flask0,1);
 `);
 run(assert);
