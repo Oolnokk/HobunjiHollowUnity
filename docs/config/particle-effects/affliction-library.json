@@ -283,7 +283,7 @@
       "category": "affliction",
       "recipe": "status-panickedStamina",
       "path": "afflictions/panickedStamina.json",
-      "metaphor": "Enchantment-colored flames emerging from behind the portrait and rising backward",
+      "metaphor": "Translucent enchantment-colored aura surrounding the head, rising vertically at rest and bending against movement",
       "gameplayCycle": false
     },
     {
