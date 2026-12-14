@@ -159,7 +159,7 @@ function createBatch(scene,limit=capacity,options={}){
  colors.setUsage(T.DynamicDrawUsage);styles.setUsage(T.DynamicDrawUsage);
  geo.setAttribute('magicTint',colors);geo.setAttribute('magicStyle',styles);
  const mesh=new T.InstancedMesh(geo,mat,cap);
- mesh.name='gpu_magic_status_batch';mesh.count=0;mesh.frustumCulled=false;mesh.visible=false;mesh.raycast=()=>{};
+ mesh.name='gpu_magic_status_batch';mesh.renderOrder=3;mesh.count=0;mesh.frustumCulled=false;mesh.visible=false;mesh.raycast=()=>{};
  mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;mesh.userData.particleCompositor=true;
  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
  scene.add(mesh);

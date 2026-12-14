@@ -192,4 +192,13 @@ assert.equal(api.syncEntity(perchedPet, enemyGroup),false);
 assert.equal(api.debugSnapshot().activeEntities,0);
 assert.equal(schedulerEnabled,false);
 
+// A live anatomical canonical mini flame replaces the old center flame, but never the corpse or unavailable-rig fallback.
+const localizedActor={id:'localized',health:100,x:0,y:0,areaId:'forest'};
+let local=false;windowStub.StatusVfx={hasLocalizedFire:e=>e===localizedActor&&local};
+burning.set(localizedActor,20);
+assert.equal(api.syncEntity(localizedActor,group),true);
+local=true;assert.equal(api.syncEntity(localizedActor,group),false);assert.equal(api.debugSnapshot().activeEntities,0);
+local=false;assert.equal(api.syncEntity(localizedActor,group),true);
+localizedActor.health=0;local=true;assert.equal(api.syncEntity(localizedActor,group),true);
+api.disposeEntity(localizedActor);
 console.log('Burning Health authored fire-emitter regression passed');
