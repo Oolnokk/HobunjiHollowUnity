@@ -108,6 +108,7 @@
 
   function _prepareScorch(c) {
     if (c.deathCause !== 'fire') return;
+    window.TzatzulLiveVisuals?.restoreDeathTint?.(c); // Snapshot the coat instead of a transient combat flash.
     const clonedMaterials = []; // Disposed alongside the owning avatar instead of leaking when the corpse is looted.
     const ownedWingMaterials = new Set(); // The flying rig already owns its materials; shared pose meshes must be charred only once.
     c._deathScorch = clonedMaterials; // Per-corpse tint records preserve the unmodified material color across animation frames.
@@ -142,6 +143,20 @@
         return priorDispose.apply(this, args);
       };
     }
+  }
+
+  function applyFlyingRigScorch(c, root) {
+    if (!Array.isArray(c._deathScorch) || !root?.traverse) return;
+    const known = new Set(c._deathScorch.map(entry => entry.material)); // Only allocated during a late rig mount.
+    root.traverse(object => {
+      if (!object.isMesh) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (!material?.color?.clone || known.has(material)) continue;
+        known.add(material);
+        c._deathScorch.push({ material, color: material.color.clone(), emissive: material.emissive?.clone?.() || null, rigOwned: true });
+      }
+    });
+    _updateScorch(c); // Match the existing death clock, including settled corpses.
   }
 
   function _updateScorch(c) {
@@ -631,6 +646,7 @@
     decorateLootBag,
     canInteractWithLootBag,
     restoreSettledPose,
+    applyFlyingRigScorch,
     settleAsCorpse,
     recover,
     updateCorpses,

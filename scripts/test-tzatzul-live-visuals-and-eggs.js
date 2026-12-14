@@ -43,9 +43,13 @@ assert(loot.pools.puzzleCave.entries.length > 0, 'mixed remains include the merg
 const created = []; // Tracks actual per-instance rig allocations and disposal after death.
 const painted = []; // Confirms the game-controlled pose reaches the authored wing renderer.
 const tintChecks = []; // Confirms hit-flash expiry restores the identity tint instead of leaving a white body.
+let latePresentation; // Actual pre-render callback from the shared visual owner.
+const corpses = new Set(); // Authoritative death registry, independent of living actors.
 let createDelay = null; // Deferred rig construction simulates an async image fetch outliving the actor.
 const visualWorld = {
   window: {
+    RuntimeFrameScheduler: { register(_id,cb,options) { assert.equal(options.phase,'pre-render'); latePresentation=cb; } },
+    CreatureDeath: { getCorpseObjects: () => corpses },
     TzatzulRegistration: {
       KIND: 'tzatzul',
       HATCHLING_KIND: 'tzatzul-hatchling', // Non-deformed perched artwork during actual hopping.
@@ -128,6 +132,15 @@ async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
   visuals.tick(.016, 'map_northern_cliffs');
   assert.equal(tintChecks.length, beforeTint + 1, 'individual color is restored once the damage flash ends');
   assert.equal(visuals.snapshot().refreshedPlanes, 1, 'mobile diagnostics count the native replacement');
+  const combatColors=[]; // Capture real late palette requests after native hit writes.
+  created[0].applyCombatTint=(flashing,telegraph)=>{ combatColors.push([flashing,telegraph]);return true; };
+  adult.hitFlashT=.15;
+  adult.avatarRef.frontPlane.visible=adult.avatarRef.backPlane.visible=true;
+  latePresentation();
+  assert.equal(adult.avatarRef.frontPlane.visible,false,'late hit cannot reveal the raw front');
+  assert.equal(adult.avatarRef.backPlane.visible,false,'late hit cannot reveal the raw back');
+  assert.equal(combatColors.at(-1)[0],true,'hit retains its combat palette');
+  adult.hitFlashT=0;
   const hatchling = { id:'test-hatchling', creatureKey:'tzatzul-hatchling', health:30,
     x:180, y:220, state:'idle', areaId:'map_northern_cliffs',
     def:{modelWidth:.85}, avatarRef:avatar() }; // A real registered creature, not decorative hatchling artwork.
@@ -145,14 +158,32 @@ async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
   visuals.tick(.016,'map_northern_cliffs');
   assert(childRig.disposed,'the hatchling rig is cleaned up with its owner');
 
-  adult.health = 0;
-  visuals.tick(0.016, 'map_northern_cliffs');
-  assert.equal(created[0].disposed, true, 'corpse transition disposes bird-specific textures and geometry');
-  assert.equal(adult.avatarRef.frontPlane.visible, true, 'death restores the latest canonical lootable corpse portrait');
-  assert.equal(visuals.snapshot().tracked, 0);
+  adult.health=0; adult.state='dying'; hostiles.delete(adult); corpses.add(adult);
+  adult.avatarRef.frontPlane.visible=true;
+  latePresentation();
+  assert.equal(created[0].disposed,false,'death keeps the colored rig');
+  assert.equal(painted.at(-1).pose,'perched','death folds wings immediately');
+  assert.equal(combatColors.at(-1)[0],false,'death restores the normal coat');
+  assert.equal(adult.avatarRef.frontPlane.visible,false);
+  adult.state='corpse';
+  visuals.tick(.016,'map_northern_cliffs');
+  assert.equal(visuals.snapshot().tracked,1,'settled corpse stays tracked');
+  visuals.release(adult,'native avatar disposal');
+  assert.equal(created[0].disposed,true);
+  adult.avatarRef=avatar();
+  for(let i=0;i<8;i++)visuals.tick(.25,'map_northern_cliffs');
+  await flush();
+  const remounted=created.at(-1); // Corpse-only scan restores the same individual.
+  assert.notEqual(remounted,created[0]);
+  assert.equal(remounted.identity.tintHex,adult.tzatzulIdentity.tintHex);
+  assert.equal(adult.avatarRef.frontPlane.visible,false,'streamed-back corpse retains appearance');
+  corpses.delete(adult);
+  visuals.tick(.016,'map_northern_cliffs');
+  assert.equal(remounted.disposed,true,'actual removal releases the rig');
+  assert.equal(visuals.snapshot().tracked,0);
 
   // Late-resolving PNG downloads can never insert a detached scene tree.
-  const late = { ...adult, id: 'late-bird', health: 40, avatarRef: avatar() };
+  const late = { ...adult, id: 'late-bird', health: 40, state: 'idle', avatarRef: avatar() };
   hostiles.add(late);
   let resolveLate = null; // Captures the single pending creation for the disappearance test.
   createDelay = (resolve) => { resolveLate = resolve; };

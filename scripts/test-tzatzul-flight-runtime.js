@@ -35,7 +35,7 @@ const w={PerchSupport:supports,__farmLog(){},
       box:{min:{x:x-width/2,y:floor,z:z-width/2},max:{x:x+width/2,y:floor+height,z:z+width/2}} };
   } },
   TzatzulRegistration:{identityFor:(a,i)=>({id:a+':'+i,tintHex:'#bb7777'})},
-  TzatzulLiveVisuals:{release(){}},
+  TzatzulLiveVisuals:{release(){throw new Error('Flight AI must not release the visual owner');}},
   TzatzulCliffSites:{ensure:(area)=>area===zone?[
     {id:'tzatzul:roost:a', support:{id:'tzatzul:roost:a',dimension:0,x:128,y:128,worldY:6}},
     {id:'tzatzul:roost:b', support:{id:'tzatzul:roost:b',dimension:0,x:2240,y:128,worldY:7}},

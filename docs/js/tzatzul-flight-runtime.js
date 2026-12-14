@@ -837,7 +837,8 @@
         if (bird._tzFlight?.captive) releaseCaptive(bird._tzFlight.captive,
           !(bird.health > 0) ? 'carrier died' : 'owner or prey unavailable');
         window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
-        actors.delete(bird); window.TzatzulLiveVisuals?.release?.(bird, 'dead or unloaded'); continue;
+        actors.delete(bird); // The visual owner retains lootable corpses and handles despawns independently.
+        continue;
       }
       if (bird.areaId !== area) {
         window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
