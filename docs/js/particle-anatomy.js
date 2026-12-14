@@ -114,19 +114,21 @@
       if(/Foot$/.test(id))return nodeFor(id);
       return null;
     }
-    return Object.freeze({root,avatar,resolve,provider,surface,available,hasAnchor,surfaceNode});
+    function pantsHandle(){return options.legs?.pants||global.PantsGarmentRenderer?.handleForAvatar?.(avatar)||global.PantsGarmentRenderer?.handleForAvatar?.(root)||global.ProceduralLegAnimation?.handleForGroup?.(findLegRoot())?.pants||null;}
+    return Object.freeze({root,avatar,resolve,provider,surface,available,hasAnchor,surfaceNode,pantsHandle});
   }
   // Convert the opaque source artwork into one shallow closed shell. This
   // bounded grid is compiled only for an admitted portrait aura, never for
   // every NPC on spawn. Posed corners use the renderer's exact triangle tracker.
-  function createPortraitAuraShell(T,avatar){
-    const api=global.PNGPlaneAvatar,source=avatar?.userData?.neckRig?.skinnedPlane,canvas=avatar?.userData?.sourceCanvas;
-    const width=Number(canvas?.width),height=Number(canvas?.height),grid=source?.geometry?.userData,rows=grid?.portraitGridRows;
+  function createPortraitAuraShell(T,avatar,garment=null){
+    const api=global.PNGPlaneAvatar,source=garment?garment.mesh:avatar?.userData?.neckRig?.skinnedPlane,canvas=garment?garment.texture?.image:avatar?.userData?.sourceCanvas;
+    const width=Number(canvas?.width),height=Number(canvas?.height),grid=garment?{}:source?.geometry?.userData,rows=garment?[0,1]:grid?.portraitGridRows;
     const modelHeight=Number(avatar?.userData?.portraitModelHeight);
-    if(!source?.isSkinnedMesh||!source.geometry.attributes.skinIndex||!api?.makePortraitAnchorTracker||!rows?.length||!(width>0&&height>0&&modelHeight>0))return null;
+    if(!source?.geometry||!rows?.length||!(width>0&&height>0&&modelHeight>0))return null;
+    if(garment?!garment.makeAuraTracker:!source.isSkinnedMesh||!source.geometry.attributes.skinIndex||!api?.makePortraitAnchorTracker)return null;
     let pixels;try{pixels=canvas.getContext('2d').getImageData(0,0,width,height).data;}catch(_){return null;}
-    const resolution=36,cols=Math.max(1,Math.round(width/Math.max(width,height)*resolution)),lines=Math.max(1,Math.round(height/Math.max(width,height)*resolution));
-    const mask=new Uint8Array(cols*lines),initialFlip=!!api.getPortraitsFlipped?.();
+    const resolution=garment?28:36,cols=Math.max(1,Math.round(width/Math.max(width,height)*resolution)),lines=Math.max(1,Math.round(height/Math.max(width,height)*resolution));
+    const mask=new Uint8Array(cols*lines),initialFlip=!garment&&!!api.getPortraitsFlipped?.();
     const u0=grid.portraitGridU0??0,u1=grid.portraitGridU1??1,v0=rows[0],v1=rows[rows.length-1];
     const minU=initialFlip?1-u1:u0,maxU=initialFlip?1-u0:u1;
     // Exact alpha coverage per cell; threshold rejects translucent fringe and
@@ -168,20 +170,21 @@
       }
       for(let i=0;i<points.length;i++){points[i].u=next[i].u;points[i].v=next[i].v;}
     }
-    const tracker=api.makePortraitAnchorTracker(T,source,points,initialFlip);if(!tracker)return null;
+    const tracker=garment?garment.makeAuraTracker(points):api.makePortraitAnchorTracker(T,source,points,initialFlip);if(!tracker)return null;
     const geometry=new T.BufferGeometry(),positions=new T.Float32BufferAttribute(new Float32Array(points.length*6),3);
     positions.setUsage(T.DynamicDrawUsage);geometry.setAttribute('position',positions);geometry.setIndex(indices);
     geometry.userData.portraitAura={cells,corners:points.length,cols,rows:lines,smoothedBoundary:boundary.size}; // In-editor geometry diagnostics.
     const material=new T.MeshBasicMaterial(),mesh=new T.Mesh(geometry,material);
-    mesh.name='portrait_aura_proxy';mesh.userData.auraPortrait=true;mesh.matrixAutoUpdate=false;
+    mesh.name=garment?'pants_aura_proxy':'portrait_aura_proxy';mesh.userData.auraPortrait=true;mesh.userData.auraPants=!!garment;mesh.matrixAutoUpdate=false;
     const depth=modelHeight*.035; // Half-depth scales with the authored portrait rather than an arbitrary world-unit slab.
     const midpoint=new T.Vector3();let lastFlip=false,initialized=false,disposed=false,updates=0;
     function update(){
-      if(disposed||!source.parent||!source.visible)return false;
+      if(disposed||garment?.disposed||!source.parent||!source.visible)return false;
+      for(let n=source.parent;n;n=n.parent)if(n.visible===false)return false;
       avatar.updateWorldMatrix(true,false);avatar.updateMatrixWorld(true); // The renderer's live skeleton pose must be current.
       source.updateWorldMatrix(true,false);
       mesh.matrix.copy(source.matrixWorld);mesh.matrixWorldNeedsUpdate=true;mesh.updateMatrixWorld(true);
-      const flip=!!api.getPortraitsFlipped?.(),changed=tracker.update();
+      const flip=!garment&&!!api.getPortraitsFlipped?.(),changed=tracker.update();
       if(!changed&&initialized&&flip===lastFlip)return true;
       // Winding follows the rendered flip, independently of the authored UVs.
       if(!initialized||flip!==lastFlip){const index=geometry.index;for(let i=0;i<indices.length;i+=3){index.setX(i,indices[i]);index.setX(i+1,indices[i+(flip?2:1)]);index.setX(i+2,indices[i+(flip?1:2)]);}index.needsUpdate=true;}
@@ -196,7 +199,7 @@
       geometry.boundingBox.getCenter(midpoint);lastFlip=flip;initialized=true;updates++;return true;
     }
     function dispose(){if(disposed)return;disposed=true;geometry.dispose();material.dispose();}
-    return {mesh,canvas,source,update,dispose,center(out){return out.copy(midpoint).applyMatrix4(mesh.matrixWorld);},stats:()=>({cells,corners:points.length,updates})};
+    return {mesh,canvas,source,garment,update,dispose,center(out){return out.copy(midpoint).applyMatrix4(mesh.matrixWorld);},stats:()=>({cells,corners:points.length,updates})};
   }
   global.ParticleAnatomy=Object.freeze({IDS,create,createPortraitAuraShell});
 })(typeof window!=='undefined'?window:globalThis);
