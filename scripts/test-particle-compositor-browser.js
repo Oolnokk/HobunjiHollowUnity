@@ -98,7 +98,7 @@ const {chromium}=require('playwright');
     await editor.waitForFunction(count=>window.ParticleCompositorEditor?.debugSnapshot().statusCount===count,statusCount);
     await editor.selectOption('#statusRecipe','frostbittenStamina');
     await editor.locator('#viewport').scrollIntoViewIfNeeded();
-    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor?.debugSnapshot();return s?.npc&&!s.npcLoading&&s.recipe==='status-frostbittenStamina'&&s.live>0;},null,{timeout:120000});
+    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor?.debugSnapshot();return s?.npc&&!s.npcLoading&&s.recipe==='status-frostbittenStamina'&&s.live===0&&s.gpuMagic?.anchors>0;},null,{timeout:120000});
     const anatomy=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
     for(const id of ['head','leftHand','rightHand','leftFoot','rightFoot','leftKnee','rightKnee','ground'])assert.ok(anatomy.anchors.includes(id),id+' missing: '+JSON.stringify(anatomy));
     assert.equal(anatomy.error,'');assert.deepEqual(editorErrors,[]);assert.ok(editorRequests.some(url=>url.includes('/procedural-hand-frame-driver.js')));assert.ok(!editorRequests.some(url=>/\/(weapon-idle-body-yaw-runtime|weapon-stance-drop-runtime)\.js(?:[?#]|$)/.test(url)),'standalone particle editor must not request game-only pose owners');await editor.close();

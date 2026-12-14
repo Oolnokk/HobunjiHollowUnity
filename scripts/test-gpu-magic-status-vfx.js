@@ -19,17 +19,17 @@ for(const nodeMaterials of [false,true]){
  const batch=G.createBatch(scene,4);const mesh=scene.children[0];
  assert.ok(mesh.isInstancedMesh&&mesh.material.depthTest&&!mesh.material.depthWrite);
  batch.begin(camera,1);batch.add('frostbittenStamina',anatomy);batch.end();
- assert.equal(mesh.count,4);assert.equal(batch.debugSnapshot().uploadBytes,368);
+ assert.equal(mesh.count,4);assert.equal(batch.debugSnapshot().uploadBytes,368+(nodeMaterials?4*88:0));
  const colorVersion=mesh.geometry.getAttribute('magicTint').version,styleVersion=mesh.geometry.getAttribute('magicStyle').version;
  batch.begin(camera,2);batch.add('frostbittenStamina',anatomy);batch.add('guardianHealth',anatomy);batch.end();
- assert.equal(batch.debugSnapshot().dropped,1);assert.equal(batch.debugSnapshot().uploadBytes,256);
+ assert.equal(batch.debugSnapshot().dropped,1);assert.equal(batch.debugSnapshot().uploadBytes,256+(nodeMaterials?4*88:0));
  assert.equal(mesh.geometry.getAttribute('magicTint').version,colorVersion);
  assert.equal(mesh.geometry.getAttribute('magicStyle').version,styleVersion);
  const pos=new T.Matrix4();mesh.getMatrixAt(0,pos);assert.ok(pos.elements[12]<0&&pos.elements[14]>0);
  if(nodeMaterials){
    assert.ok(mesh.material.isNodeMaterial);
    const canvas={width:64,height:64,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}};
-   const renderer=new T.WebGPURenderer({canvas});renderer._bindings={getSharedBindGroup:group=>group};
+   const renderer=new T.WebGPURenderer({canvas});renderer._bindings={getSharedBindGroup:group=>group};renderer.hasFeature=()=>false;
    for(const c of [camera,ortho]){
      const builder=new T.WGSLNodeBuilder(mesh,renderer);builder.camera=c;builder.scene=scene;builder.build();
      assert.match(builder.vertexShader,/@vertex/);assert.match(builder.vertexShader,/magicTint/);assert.match(builder.vertexShader,/magicStyle/);assert.match(builder.fragmentShader,/@fragment/);
@@ -38,6 +38,25 @@ for(const nodeMaterials of [false,true]){
  batch.begin(camera,3);batch.add('guardianHealth',{resolve(){return null;}});batch.end();assert.equal(mesh.visible,false);
  batch.dispose();batch.dispose();assert.equal(scene.children.length,0);
 }
+// Exercise the three new planar batches, exact direction and canonical mini-fire cap.
+const source={type:'fire',size:.19,rate:38,lifetime:.72,radius:.13,speed:.7,spread:.3,gravity:-.05,colorA:'#ffd45a',colorB:'#ff3d12'};
+let fires=0,retired=0;
+context.AuthoredFurniture={peek:()=>({particleEmitters:[source]}),createEmitterVisual(anchor,emitter,max){assert.equal(max,8);assert.equal(emitter.colorA,source.colorA);assert.ok(emitter.size<source.size&&emitter.rate<source.rate);fires++;return {update(){},dispose(){retired++;}};}};
+context.HobunjiRenderer={nodeMaterials:true};
+const planar=G.createBatch(scene,32);planar.begin(camera,1);
+planar.add('windblownStamina',anatomy,0,{x:1,y:0});
+planar.add('moralizedStamina',anatomy);planar.add('pactHealth',anatomy);
+for(let i=0;i<6;i++)planar.add('furiousStamina',anatomy);
+planar.end();const stats=planar.debugSnapshot();
+assert.equal(stats.warpAnchors,4);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
+const main=scene.children.find(x=>x.name==='gpu_magic_status_batch'),warp=scene.children.find(x=>x.name==='gpu_magic_warp_batch'),rocks=scene.children.find(x=>x.name==='gpu_magic_pebbles_batch');
+assert.ok(warp&&rocks&&rocks.geometry.getAttribute('pebbleIndex').count>0);
+const a=new T.Matrix4(),b=new T.Matrix4();main.getMatrixAt(0,a);
+const renderer=new T.WebGPURenderer({canvas:{width:64,height:64,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}}});renderer._bindings={getSharedBindGroup:g=>g};renderer.hasFeature=()=>false;
+for(const object of [main,warp,rocks]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
+planar.begin(camera,2);planar.add('windblownStamina',anatomy,0,{x:-1,y:0});planar.end();main.getMatrixAt(0,b);assert.ok(a.elements[0]*b.elements[0]<0,'reversing imposed wind reverses streak direction');assert.equal(planar.debugSnapshot().canonicalFireAnchors,0);assert.equal(retired,8);
+planar.dispose();assert.equal(scene.children.length,0);
+delete context.AuthoredFurniture;
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
 // recipe tests separately cover blood/puffs and their reserved budgets.
 let tick,enabled=false,clock=0;

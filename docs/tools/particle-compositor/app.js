@@ -140,6 +140,7 @@
     $('play').textContent=playing?'Pause':'Play';$('scrub').max=previewDef().duration;
   }
   function refresh(){
+    $('statusWindControl').hidden=def.id!=='status-windblownStamina';
     $('effectName').value=def.name;$('effectId').value=def.id;$('seed').value=def.seed;
     renderLayers();renderFields();renderSurfaces();drawTimeline();syncTransport();rebuildPreview();
   }

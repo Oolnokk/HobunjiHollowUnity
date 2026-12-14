@@ -14,8 +14,9 @@ assert.deepEqual(manifest.entries.filter(e=>e.gameplayCycle).map(e=>e.id).sort()
 const bundled=[]; // Exact parity with editor JSON; fail CI if an authored export is replaced without regeneration.
 vm.runInNewContext(read('docs/js/status-vfx-recipes.js'),{window:{ParticleCompositor:{register(id,recipe){assert.equal(id,recipe.id);bundled.push(JSON.parse(JSON.stringify(recipe)));}}}});
 const livePaths=manifest.entries.flatMap(e=>[...(e.gameplayCycle?[e.path]:[]),...(e.instantPath?[e.instantPath]:[])]);
-assert.equal(bundled.length,7);assert.deepEqual(bundled,livePaths.map(p=>JSON.parse(read(base+p))));
-for(const entry of manifest.entries){const recipe=JSON.parse(read(base+entry.path));assert.equal(recipe.id,entry.recipe);assert.ok(recipe.layers.length&&entry.metaphor);for(const layer of recipe.layers){assert.ok(window.ParticleAnatomy.IDS.includes(layer.anchor),entry.id+' invalid anchor '+layer.anchor);for(const id of layer.anchors||[])assert.ok(window.ParticleAnatomy.IDS.includes(id),entry.id+' invalid anchor '+id);}}
+assert.equal(bundled.length,6);assert.deepEqual(bundled,livePaths.map(p=>JSON.parse(read(base+p))));
+vm.runInNewContext(read('docs/js/gpu-magic-status-vfx.js'),{window});
+for(const entry of manifest.entries){const recipe=JSON.parse(read(base+entry.path));assert.equal(recipe.id,entry.recipe);assert.ok(entry.metaphor);if(window.GpuMagicStatusVfx.replacesLegacy(entry.id))assert.equal(recipe.layers.length,0,entry.id+' must not retain old 2D emitters');else assert.ok(recipe.layers.length);for(const layer of recipe.layers){assert.ok(window.ParticleAnatomy.IDS.includes(layer.anchor),entry.id+' invalid anchor '+layer.anchor);for(const id of layer.anchors||[])assert.ok(window.ParticleAnatomy.IDS.includes(id),entry.id+' invalid anchor '+id);}}
 // Preserve the human-authored Infected Stamina vomit burst exported from the editor.
 const vomit=JSON.parse(read(base+'afflictions/infectedStamina-burst.json'));
 assert.equal(vomit.effectMode,'instant');
