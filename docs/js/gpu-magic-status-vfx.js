@@ -386,7 +386,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    u.downDir.value.copy(rootDown).transformDirection(inv).divide(b.extent).normalize();u.pulseAlpha.value=1;
  }
  function applyChannel(m,p,variant,o,direction,fx,fy){
-   const u=m.uniforms,k=p.shape-6,fi=familyIndex(p.shape);if(fi>=0)u['motion'+fi].value.set(animationIndex(variant),familySeeds[fi],variant===5?Math.max(0,Math.min(1,p.shoutAmount??1)):(p.shape===11||p.shape===12?.55:1));
+   const u=m.uniforms,k=p.shape-6,fi=familyIndex(p.shape);if(variant===5)u.pulseAlpha.value=Math.max(0,Math.min(1,p.shoutAmount??1));if(fi>=0)u['motion'+fi].value.set(animationIndex(variant),familySeeds[fi],variant===5?Math.max(0,Math.min(1,p.shoutAmount??1)):(p.shape===11||p.shape===12?.55:1));
    if(p.shape>=11){const spirit=p.shape===11,slot=spirit?0:1;u.extraStack.value.setComponent(slot,1);u[spirit?'spiritTint':'feyTint'].value.setHex(p.tint);u[spirit?'spiritShapes':'feyShapes'].value.setComponent(variant%3,1);return;}
    const first=u.stack.value.getComponent(k)===0;u.stack.value.setComponent(k,1);
    if(first)u[['windTint','stormTint','rockTint','shadowTint'][k]].value.setHex(p.tint);
@@ -599,7 +599,7 @@ function createBatch(scene,limit=capacity,options={}){
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
-   frameSerial++;portraitCount=0;portraitCells=0;count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
+   frameSerial++;portraitCount=0;portraitCells=0;impactCount=0;count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    mitosis.begin(time);
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);return;}
@@ -609,6 +609,7 @@ function createBatch(scene,limit=capacity,options={}){
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
  const portraitShells=new Map(),MAX_PORTRAIT_SHELLS=12;let frameSerial=0,portraitCount=0,portraitCells=0; // Cache only active/recent silhouette volumes, with a strict actor cap.
+ const impactSlots=[],impactProfile={},impactDirection=new T.Vector3(),impactCenter=new T.Vector3(),impactAxis=new T.Vector3(0,0,1);let impactGeometry=null,impactMaterial=null,impactCount=0;
  const eyeRoots=new WeakMap(),tintedProfile={},customProfile={};let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
  function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);root.userData.auraEye=true;}root.position.copy(position);root.quaternion.identity();root.scale.setScalar(EYE_DIAMETER);root.updateMatrixWorld(true);return root;}
  function portraitRoot(anatomy){
@@ -665,6 +666,19 @@ function createBatch(scene,limit=capacity,options={}){
    }
    return localizedFire;
  }
+ // Snapshot-based world-space gust. The proxy exists only in the batch, never
+ // on the attacker's body; its +Z axis is the confirmed attack aim.
+ function addImpact(start,end,aim,progress){
+   if(!ready||impactCount>=12||admitted>=cap||!start||!end||!(progress>=0&&progress<1))return false;
+   impactDirection.set(aim?.x||0,aim?.y||0,aim?.z||0);if(impactDirection.lengthSq()<1e-8)impactDirection.subVectors(end,start);if(impactDirection.lengthSq()<1e-8)return false;impactDirection.normalize();
+   const distance=Math.max(.15,start.distanceTo(end)),envelope=Math.sin(Math.PI*Math.min(.999,Math.max(.04,progress)));
+   let proxy=impactSlots[impactCount];if(!proxy){impactGeometry??=new T.SphereGeometry(.5,20,12);impactMaterial??=new T.MeshBasicMaterial();proxy=new T.Mesh(impactGeometry,impactMaterial);impactSlots.push(proxy);}
+   impactCenter.copy(start).lerp(end,.40+.20*progress);proxy.position.copy(impactCenter);proxy.quaternion.setFromUnitVectors(impactAxis,impactDirection);
+   proxy.scale.set(Math.min(.42,.20+distance*.14)*envelope,Math.min(.42,.20+distance*.14)*envelope,Math.max(.12,distance*.68)*envelope);proxy.updateMatrixWorld(true);
+   Object.assign(impactProfile,profiles.livingGust,{shoutAmount:envelope});
+   const accepted=limbs.add(proxy,impactProfile,progress*2,{x:impactDirection.x,y:impactDirection.z},1,0,inverse,pebbleFrame,5,null,null,proxy);
+   if(!accepted)return false;impactCount++;admitted++;return true;
+ }
  function upload(attr,n){if(attr.clearUpdateRanges){attr.clearUpdateRanges();attr.addUpdateRange(0,n);}else if(attr.updateRange){attr.updateRange.offset=0;attr.updateRange.count=n;}attr.needsUpdate=true;}
  function end(){
    if(disposed)return;
@@ -674,8 +688,8 @@ function createBatch(scene,limit=capacity,options={}){
    for(let i=0;i<fireSlots.length;i++){const slot=fireSlots[i];slot.anchor.visible=i<fireCount;if(i<fireCount&&fireDelta>0)slot.visual.update?.(fireDelta,true);}
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
- function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const entry of portraitShells.values())entry.shell.dispose();portraitShells.clear();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,portraitVolumes:portraitCount,portraitCells,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const entry of portraitShells.values())entry.shell.dispose();portraitShells.clear();eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
+ return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,portraitVolumes:portraitCount,portraitCells,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
