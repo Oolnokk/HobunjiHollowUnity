@@ -245,14 +245,14 @@ const animations=Object.freeze(['Rising plumes','Trailing plumes','Bubble volume
 const familySeeds=Object.freeze([1.17,3.41,5.83,8.29,11.71]); // Distinct angular origins and phases, including when families share an animation.
 const deformationVariants=Object.freeze(Object.fromEntries(['Tothal','Hronal','Kanthic','Ohthic','Fey'].map(f=>[f,animations])));
 const variantFor=Object.freeze({livingGust:1,currentStamina:1,furiousStamina:1,mirroredHealth:3,unshackledStamina:0,weightlessStamina:2,resoluteFooting:4,hypedStamina:4,dread:4,panickedStamina:4,entrancedHealth:2,falseBearing:4});
-const targets=Object.freeze({hands:HANDS,feet:FEET,eyes:EYES});
+const targets=Object.freeze({hands:HANDS,feet:FEET,eyes:EYES,portrait:Object.freeze(['portrait'])});
 const familyIndex=shape=>shape===7||shape===6?0:shape===8?1:shape===9?2:shape===11?3:shape===12?4:-1;
 const animationIndex=v=>Math.max(0,Math.min(5,Math.floor(Number(v)||0)));
 const special=id=>id==='burningHealth'||id==='kindlingHealth'||id==='leadboundStamina'||id==='windblownStamina';
 function limbMaterial(T,node,isWarp,daughter=false){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.FrontSide};
  const make=(value)=>({value});
- const values={uTime:0,shape:7,speed:1,phase:0,warpStrength:1,tint:new T.Color(),center:new T.Vector3(),extent:new T.Vector3(1,1,1),localFlow:new T.Vector3(1,0,0),windFlow:new T.Vector3(1,0,0),screenFlow:new T.Vector2(1,0),up:new T.Vector3(0,1,0),stack:new T.Vector4(),plumes:new T.Vector3(),trails:new T.Vector3(),blobs:new T.Vector3(),windTint:new T.Color(),stormTint:new T.Color(),rockTint:new T.Color(),shadowTint:new T.Color(),extraStack:new T.Vector2(),spiritShapes:new T.Vector3(),feyShapes:new T.Vector3(),spiritTint:new T.Color(),feyTint:new T.Color(),motion0:new T.Vector3(),motion1:new T.Vector3(),motion2:new T.Vector3(),motion3:new T.Vector3(),motion4:new T.Vector3()};
+ const values={uTime:0,shape:7,speed:1,phase:0,warpStrength:1,deformStrength:1,tint:new T.Color(),center:new T.Vector3(),extent:new T.Vector3(1,1,1),localFlow:new T.Vector3(1,0,0),windFlow:new T.Vector3(1,0,0),screenFlow:new T.Vector2(1,0),up:new T.Vector3(0,1,0),stack:new T.Vector4(),plumes:new T.Vector3(),trails:new T.Vector3(),blobs:new T.Vector3(),windTint:new T.Color(),stormTint:new T.Color(),rockTint:new T.Color(),shadowTint:new T.Color(),extraStack:new T.Vector2(),spiritShapes:new T.Vector3(),feyShapes:new T.Vector3(),spiritTint:new T.Color(),feyTint:new T.Color(),motion0:new T.Vector3(),motion1:new T.Vector3(),motion2:new T.Vector3(),motion3:new T.Vector3(),motion4:new T.Vector3()};
  if(node){
    const N=T.TSL,{uniform,positionLocal,normalView,varying,vec2,vec3,vec4,atan,sin,cos,abs,max,clamp,smoothstep,mix,step,screenUV,screenSize,viewportSharedTexture,normalize}=N;
    const u=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,uniform(v)])),m=new T.NodeMaterial();Object.assign(m,common);m.uniforms=u;
@@ -291,7 +291,7 @@ function limbMaterial(T,node,isWarp,daughter=false){
      return d.mul(step(-.5,m.x));
    };
    const delta=motion(u.motion0).add(motion(u.motion1)).add(motion(u.motion2)).add(motion(u.motion3)).add(motion(u.motion4));
-   if(!daughter)m.positionNode=u.center.add(q.add(delta).mul(u.extent));
+   if(!daughter)m.positionNode=u.center.add(q.add(delta.mul(u.deformStrength)).mul(u.extent));
    // Detached instances borrow the very same surface shading, but keep their round/teardrop silhouette.
    const ds=daughter?varying(N.attribute('daughterStyle','vec3'),'vDaughterStyle'):null,dt=daughter?varying(N.attribute('daughterTint','vec3'),'vDaughterTint'):null;
    const pick=k=>step(k-.5,ds.x).mul(step(k+.5,ds.x).oneMinus());
@@ -332,7 +332,7 @@ function limbMaterial(T,node,isWarp,daughter=false){
  }
  const uniforms=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,make(v)]));
  if(isWarp)Object.assign(uniforms,{sceneColor:make(null),sceneDepth:make(null),resolution:make(new T.Vector2(1,1))});
- const vertex="uniform vec3 center,extent,up,localFlow,plumes,trails,blobs,spiritShapes,feyShapes,motion0,motion1,motion2,motion3,motion4;uniform float uTime,phase;varying vec3 vP,vN;float key(float p){return smoothstep(-.85,.85,sin(p));}vec3 deform(vec3 q,vec3 m,float a,float top,float back){if(m.x<-.5)return vec3(0.);float seed=m.y,t=uTime*m.z+seed+phase;a+=seed;float mask=sin(a*2.+seed)*.35+.65,cycle=fract(t*.22),grow=sin(cycle*3.14159265)*(1.-smoothstep(.75,1.,cycle));if(m.x<.5)return up*top*top*mask*(sin(t*4.+a*3.)*.35+.75);if(m.x<1.5)return -localFlow*back*back*mask*(sin(t*3.+a*2.)*.32+.72);if(m.x<2.5)return up*top*top*mask*grow*.8;if(m.x<3.5)return -up*smoothstep(-.15,1.,-dot(q,up))*mask*grow*.75;if(m.x<4.5)return q*(sin(t*3.2+a*3.+q.y*5.)*.19+sin(t*4.7+q.x*7.)*.12);return localFlow*smoothstep(0.,1.,dot(q,localFlow))*m.z*1.5;}void main(){vec3 q=(position-center)/extent;vP=q;vN=normalize(normalMatrix*normal);float t=uTime+phase,top=smoothstep(-.25,1.0,dot(q,up)),back=smoothstep(-.15,1.0,-dot(q,localFlow)),a=atan(q.z,q.x);vec3 p=vec3(top*top*(key(t*9.0+a*3.0)*1.05+.32),top*(abs(sin(a*2.0))*.85+.15)*(key(t*11.0-a*4.0)*1.15+.48),top*smoothstep(-.7,.6,dot(q,localFlow))*(key(t*5.0+a*2.0)*.85+.65));vec3 w=vec3(back*back*(key(t*6.0+q.y*3.0)*.65+1.05),back*(abs(sin(a*2.0))*.90+.10)*(key(t*8.0+a*3.0)*.95+.80),back*smoothstep(-.6,.5,dot(q,up))*(key(t*4.0+q.y*6.0)*.70+.38));vec3 b=vec3(sin(t*4.2+q.x*4.0+q.z*3.0)*.24,sin(t*3.1+q.y*.6)*.34,sin(t*5.1+a*5.0+q.y*4.0)*.38);float plume=dot(p,plumes)/max(1.0,plumes.x+plumes.y+plumes.z),wake=dot(w,trails)/max(1.0,trails.x+trails.y+trails.z),blob=dot(b,blobs)/max(1.0,blobs.x+blobs.y+blobs.z);vec3 sway=vec3(sin(t*7.0+q.y*5.0),0.0,cos(t*8.0+q.x*4.0))*plume*.22;float spirit=dot(vec3(top*(key(t*2.3+a*2.0)*.6+.25),top*(key(t*1.5+q.x*2.0)*.42+.36),key(t*2.1)*.25),spiritShapes)/max(1.0,spiritShapes.x+spiritShapes.y+spiritShapes.z);float dream=dot(vec3(sin(t*1.8+a*2.0)*.27,sin(t*2.2+q.y*3.0+a)*.34,sin(t*1.2+q.y*1.5)*.32),feyShapes)/max(1.0,feyShapes.x+feyShapes.y+feyShapes.z);vec3 pos=center+(q+deform(q,motion0,a,top,back)+deform(q,motion1,a,top,back)+deform(q,motion2,a,top,back)+deform(q,motion3,a,top,back)+deform(q,motion4,a,top,back))*extent;gl_Position=projectionMatrix*modelViewMatrix*vec4(pos,1.0);}";
+ const vertex="uniform vec3 center,extent,up,localFlow,plumes,trails,blobs,spiritShapes,feyShapes,motion0,motion1,motion2,motion3,motion4;uniform float uTime,phase,deformStrength;varying vec3 vP,vN;float key(float p){return smoothstep(-.85,.85,sin(p));}vec3 deform(vec3 q,vec3 m,float a,float top,float back){if(m.x<-.5)return vec3(0.);float seed=m.y,t=uTime*m.z+seed+phase;a+=seed;float mask=sin(a*2.+seed)*.35+.65,cycle=fract(t*.22),grow=sin(cycle*3.14159265)*(1.-smoothstep(.75,1.,cycle));if(m.x<.5)return up*top*top*mask*(sin(t*4.+a*3.)*.35+.75);if(m.x<1.5)return -localFlow*back*back*mask*(sin(t*3.+a*2.)*.32+.72);if(m.x<2.5)return up*top*top*mask*grow*.8;if(m.x<3.5)return -up*smoothstep(-.15,1.,-dot(q,up))*mask*grow*.75;if(m.x<4.5)return q*(sin(t*3.2+a*3.+q.y*5.)*.19+sin(t*4.7+q.x*7.)*.12);return localFlow*smoothstep(0.,1.,dot(q,localFlow))*m.z*1.5;}void main(){vec3 q=(position-center)/extent;vP=q;vN=normalize(normalMatrix*normal);float t=uTime+phase,top=smoothstep(-.25,1.0,dot(q,up)),back=smoothstep(-.15,1.0,-dot(q,localFlow)),a=atan(q.z,q.x);vec3 p=vec3(top*top*(key(t*9.0+a*3.0)*1.05+.32),top*(abs(sin(a*2.0))*.85+.15)*(key(t*11.0-a*4.0)*1.15+.48),top*smoothstep(-.7,.6,dot(q,localFlow))*(key(t*5.0+a*2.0)*.85+.65));vec3 w=vec3(back*back*(key(t*6.0+q.y*3.0)*.65+1.05),back*(abs(sin(a*2.0))*.90+.10)*(key(t*8.0+a*3.0)*.95+.80),back*smoothstep(-.6,.5,dot(q,up))*(key(t*4.0+q.y*6.0)*.70+.38));vec3 b=vec3(sin(t*4.2+q.x*4.0+q.z*3.0)*.24,sin(t*3.1+q.y*.6)*.34,sin(t*5.1+a*5.0+q.y*4.0)*.38);float plume=dot(p,plumes)/max(1.0,plumes.x+plumes.y+plumes.z),wake=dot(w,trails)/max(1.0,trails.x+trails.y+trails.z),blob=dot(b,blobs)/max(1.0,blobs.x+blobs.y+blobs.z);vec3 sway=vec3(sin(t*7.0+q.y*5.0),0.0,cos(t*8.0+q.x*4.0))*plume*.22;float spirit=dot(vec3(top*(key(t*2.3+a*2.0)*.6+.25),top*(key(t*1.5+q.x*2.0)*.42+.36),key(t*2.1)*.25),spiritShapes)/max(1.0,spiritShapes.x+spiritShapes.y+spiritShapes.z);float dream=dot(vec3(sin(t*1.8+a*2.0)*.27,sin(t*2.2+q.y*3.0+a)*.34,sin(t*1.2+q.y*1.5)*.32),feyShapes)/max(1.0,feyShapes.x+feyShapes.y+feyShapes.z);vec3 pos=center+(q+deformStrength*(deform(q,motion0,a,top,back)+deform(q,motion1,a,top,back)+deform(q,motion2,a,top,back)+deform(q,motion3,a,top,back)+deform(q,motion4,a,top,back)))*extent;gl_Position=projectionMatrix*modelViewMatrix*vec4(pos,1.0);}";
  let prefix='uniform float uTime,shape,speed,phase,warpStrength;uniform vec3 tint,localFlow,windFlow,up,windTint,stormTint,rockTint,shadowTint,spiritTint,feyTint;uniform vec2 extraStack;uniform vec4 stack;uniform vec2 screenFlow;varying vec3 vP,vN;float band(float x,float w){return 1.0-smoothstep(w*.3,w,abs(x));}void main(){vec3 p=vP,n=normalize(vN);float edge=1.0-smoothstep(0.0,1.0,abs(n.z)),t=uTime*speed+phase,gust=t*3.8,angle=atan(p.z,p.x),lat=p.y*.84+p.x*.22+p.z*.49,along=dot(p,localFlow),windAlong=dot(p,windFlow);';
  const ink='float belt=band(sin(lat*14.0+.85*sin(angle*3.0-gust*.7)+.28*sin(angle*7.0+gust)),.34);float storm=max(belt*smoothstep(-.35,.55,sin(angle*3.0-gust+lat*5.0)),band(sin(lat*21.0-angle*2.0+.7*sin(angle*5.0+gust*1.2)),.20)*smoothstep(0.0,.8,sin(angle*4.0+gust*1.6))*.85);float wind=band(sin(lat*13.0+.65*sin(windAlong*5.0)),.30)*smoothstep(-.3,.6,sin(windAlong*7.0-t*4.0));float hot=band(sin(angle*3.0+lat*7.0-t),.25)*.4,dark=band(sin(angle*4.0-lat*12.0-t*2.0),.3);float w0=stack.x*(wind*.6+.35),w1=stack.y*(smoothstep(-.45,.85,dot(p,up))*.7+.35),w2=stack.z*(smoothstep(-.45,.85,-along)*.75+.35),w3=stack.w*(dark*.50+.40),slow=uTime*1.15+phase,spiritInk=band(sin(lat*6.0+angle*2.0-slow*.7),.43),feyInk=band(sin(lat*10.0+1.35*sin(angle*2.0-slow*.42)),.31)*smoothstep(-.5,.65,sin(angle*2.0-slow+lat*4.0)),w4=extraStack.x*(spiritInk*.5+.4),w5=extraStack.y*(feyInk*.6+.4),sum=max(.001,w0+w1+w2+w3+w4+w5);float ink=(wind*w0+storm*w1+hot*w2+dark*w3+spiritInk*w4+feyInk*w5)/sum;';
  const color='vec3 cold0=mix(windTint,vec3(1.0),clamp(wind*.82+edge*.24,0.0,.94)),cold1=mix(stormTint,vec3(1.0),clamp(storm*.82+edge*.24,0.0,.94)),fire=mix(rockTint*.65,vec3(1.0,.85,.37),.4+hot*.45),shadow=mix(vec3(.012,.007,.023),shadowTint*.62,clamp(edge*.65+dark*.35,0.0,.85));vec3 spirit=mix(spiritTint,vec3(1.0),clamp(.38+spiritInk*.55,0.0,1.0)),dream=mix(feyTint,vec3(1.0),clamp(feyInk*.82+edge*.24,0.0,.94));float luminous=(w2+w3+w4+w5)/sum;vec3 glowTint=(rockTint*w2+shadowTint*w3+spiritTint*w4+feyTint*w5)/sum;vec3 rgb=(cold0*w0+cold1*w1+fire*w2+shadow*w3+spirit*w4+dream*w5)/sum;float oldAlpha=clamp(.36+ink*.50+edge*.23,0.0,.94)*mix(1.0,.65,w4/sum);gl_FragColor=vec4(rgb*(1.0+luminous*.28)+glowTint*(edge*.85+ink*.42+.18),mix(oldAlpha,clamp(.71+ink*.34+edge*.14,0.0,.99),luminous));';
@@ -344,7 +344,7 @@ function limbMaterial(T,node,isWarp,daughter=false){
 }
 // Bounded pools of surface draws; originals keep their geometry/material and
 // transforms. Each admitted anchor can use multiple visible GLB primitives.
-function sharedVolume(p,anchor){return /(?:Hand|Foot|Eye)$/.test(anchor)&&(p.shape>=6&&p.shape<=9||p.shape>=11);}
+function sharedVolume(p,anchor){return (anchor==='portrait'||/(?:Hand|Foot|Eye)$/.test(anchor))&&(p.shape>=6&&p.shape<=9||p.shape>=11);}
 function layoutKey(id,anchor){const p=profiles[id];return global.HobunjiGpuAuraLayout?.keyFor(id,anchor,!!p&&sharedVolume(p,anchor))||((p&&sharedVolume(p,anchor))?'shared':id)+'::'+anchor;}
 function createLimbPool(T,scene,node,warpContext,limit){
  const cap=Math.min(24,limit*3),slots=[],bindings=new WeakMap(),bounds=new WeakMap(),active=new Map(),records=[]; // Reusable records, one per admitted limb. One record per live limb, shared by all planar statuses.
@@ -356,13 +356,13 @@ function createLimbPool(T,scene,node,warpContext,limit){
    bindings.set(root,b);return b;
  }
  function visible(o,root){for(let n=o;n;n=n.parent){if(n.visible===false)return false;if(n===root)return !!o.geometry?.attributes?.position&&!!o.geometry?.attributes?.normal;}return false;}
- function geometryBounds(g){let b=bounds.get(g);if(b)return b;g.computeBoundingBox?.();if(!g.boundingBox||g.boundingBox.isEmpty())return null;g.boundingBox.getCenter(center);g.boundingBox.getSize(extent).multiplyScalar(.5);extent.set(Math.max(.0001,extent.x),Math.max(.0001,extent.y),Math.max(.0001,extent.z));b={center:center.clone(),extent:extent.clone()};bounds.set(g,b);return b;}
+ function geometryBounds(g){let b=bounds.get(g);if(b)return b;if(!g.boundingBox)g.computeBoundingBox?.();const box=g.userData?.portraitAura?.restBounds||g.boundingBox;if(!box||box.isEmpty())return null;box.getCenter(center);box.getSize(extent).multiplyScalar(.5);extent.set(Math.max(.0001,extent.x),Math.max(.0001,extent.y),Math.max(.0001,extent.z));b={center:center.clone(),extent:extent.clone()};bounds.set(g,b);return b;}
  function makeMesh(geometry,material){const o=new T.Mesh(geometry,material);o.name=material.name;o.matrixAutoUpdate=false;o.frustumCulled=false;o.visible=false;o.raycast=()=>{};o.renderOrder=material.name.includes('refraction')?900:3;o.userData.noOutline=true;o.userData.hobunjiNoOutline=true;o.userData.particleCompositor=true;scene.add(o);return o;}
  function slotAt(i,g){let s=slots[i];if(!s){s={light:makeMesh(g,limbMaterial(T,node,false)),warp:null,detach:null};slots.push(s);}return s;}
  function uniforms(m,p,phase,b){const u=m.uniforms;u.uTime.value=clock;u.shape.value=p.shape;u.speed.value=p.speed;u.phase.value=phase;u.tint.value.setHex(p.tint);u.center.value.copy(b.center);u.extent.value.copy(b.extent);u.localFlow.value.copy(localFlow);u.windFlow.value.copy(localFlow);u.screenFlow.value.copy(screenFlow);}
  function place(object,g){object.geometry=g;object.matrix.copy(expanded);object.matrixWorldNeedsUpdate=true;object.visible=true;}
  function resetChannels(m,o){
-   const u=m.uniforms;u.warpStrength.value=o.userData?.auraEye?EYE_SCALE:1;u.stack.value.set(0,0,0,0);u.plumes.value.set(0,0,0);u.trails.value.set(0,0,0);u.blobs.value.set(0,0,0);u.extraStack.value.set(0,0);u.spiritShapes.value.set(0,0,0);u.feyShapes.value.set(0,0,0);
+   const u=m.uniforms;u.warpStrength.value=o.userData?.auraEye?EYE_SCALE:1;u.deformStrength.value=o.userData?.auraPortrait?.24:1;u.stack.value.set(0,0,0,0);u.plumes.value.set(0,0,0);u.trails.value.set(0,0,0);u.blobs.value.set(0,0,0);u.extraStack.value.set(0,0);u.spiritShapes.value.set(0,0,0);u.feyShapes.value.set(0,0,0);
    for(let i=0;i<5;i++)u['motion'+i].value.set(-1,0,0);
    u.up.value.set(0,1,0).transformDirection(inverseWorld.copy(o.matrixWorld).invert());
  }
@@ -409,7 +409,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
      const s=slotAt(used++,o.geometry);
      // Inflate around the actual mesh's center, keeping rotations, mirrors,
      // proportions and live pose; no independent limb animation.
-     const inflate=1.38,sx=inflate*(layout?.scale[0]??1),sy=inflate*(layout?.scale[1]??1),sz=inflate*(layout?.scale[2]??1);
+     const inflate=o.userData?.auraPortrait?1.045:1.38,sx=inflate*(layout?.scale[0]??1),sy=inflate*(layout?.scale[1]??1),sz=inflate*(layout?.scale[2]??1);
      offset.makeScale(sx,sy,sz);offset.setPosition(b.center.x*(1-sx),b.center.y*(1-sy),b.center.z*(1-sz));
      expanded.multiplyMatrices(sceneInverse,o.matrixWorld).multiply(offset);
      if(translation){expanded.elements[12]+=translation.x;expanded.elements[13]+=translation.y;expanded.elements[14]+=translation.z;}
@@ -574,7 +574,7 @@ function createBatch(scene,limit=capacity,options={}){
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
-   count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
+   frameSerial++;portraitCount=0;portraitCells=0;count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    mitosis.begin(time);
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);return;}
@@ -583,8 +583,18 @@ function createBatch(scene,limit=capacity,options={}){
    scene.getWorldQuaternion(sceneRotation);cameraRotation.premultiply(sceneRotation.invert());
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
+ const portraitShells=new Map(),MAX_PORTRAIT_SHELLS=12;let frameSerial=0,portraitCount=0,portraitCells=0; // Cache only active/recent silhouette volumes, with a strict actor cap.
  const eyeRoots=new WeakMap(),tintedProfile={},customProfile={};let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
  function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);root.userData.auraEye=true;}root.position.copy(position);root.quaternion.identity();root.scale.setScalar(EYE_DIAMETER);root.updateMatrixWorld(true);return root;}
+ function portraitRoot(anatomy){
+   const avatar=anatomy.avatar;if(!avatar)return null;
+   let entry=portraitShells.get(avatar);
+   if(entry&&(entry.shell.canvas!==avatar.userData?.sourceCanvas||entry.shell.source!==avatar.userData?.neckRig?.skinnedPlane)){entry.shell.dispose();portraitShells.delete(avatar);entry=null;}
+   if(!entry){if(portraitShells.size>=MAX_PORTRAIT_SHELLS){for(const [key,old] of portraitShells){if(old.frame!==frameSerial){old.shell.dispose();portraitShells.delete(key);break;}}}if(portraitShells.size>=MAX_PORTRAIT_SHELLS)return null;
+     const shell=global.ParticleAnatomy?.createPortraitAuraShell?.(T,avatar);if(!shell)return null;entry={shell,frame:-1,valid:false};portraitShells.set(avatar,entry);}
+   if(entry.frame!==frameSerial){entry.frame=frameSerial;entry.valid=entry.shell.update();if(entry.valid){portraitCount++;portraitCells+=entry.shell.stats().cells;}}
+   return entry.valid?entry.shell:null;
+ }
  function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null,target=null,transition=1){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
    let p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});if(variant===5)p=Object.assign(customProfile,p,{shoutAmount:transition});
@@ -592,13 +602,15 @@ function createBatch(scene,limit=capacity,options={}){
    if(p.shape===6&&direction){flow.set(Number(direction.x)||0,0,Number(direction.y)||0).applyQuaternion(viewRotation);const angle=Math.atan2(flow.y,flow.x);if(flow.x*flow.x+flow.y*flow.y>1e-8){fx=Math.cos(angle);fy=Math.sin(angle);billboardRotation.multiply(roll.setFromAxisAngle(axis,angle));}}
    for(let i=0;i<p.anchors.length;i++){
      if(admitted>=cap){dropped++;continue;}
-     if(!anatomy.resolve(p.anchors[i],position)||!Number.isFinite(position.x+position.y+position.z))continue;
+     const portrait=p.anchors[i]==='portrait',shell=portrait?portraitRoot(anatomy):null;
+     if(portrait?!shell:!anatomy.resolve(p.anchors[i],position))continue;
+     if(shell)shell.center(position);if(!Number.isFinite(position.x+position.y+position.z))continue;
      // A tiny camera-facing offset avoids burying a cue inside the hand/portrait,
      // but normal world depth still occludes it behind walls and other actors.
      const anchor=p.anchors[i],eye=anchor.endsWith('Eye'),layout=global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor));
      const sx=layout?.scale[0]??1,sy=layout?.scale[1]??1,sz=layout?.scale[2]??1;
      worldOffset.set(layout?.offset[0]??0,layout?.offset[1]??0,layout?.offset[2]??0);sceneOffset.copy(worldOffset).applyMatrix3(sceneLinear);fireScale.set(sx,sy,sz);
-     position.add(worldOffset);if(!eye)position.addScaledVector(toward,.055);
+     position.add(worldOffset);if(!eye&&!portrait)position.addScaledVector(toward,.055);
      if(p.shape===10)position.y+=.38; // Above the head, not painted on the face.
      const virtualEye=eye?eyeRoot(anatomy,anchor):null;
      position.applyMatrix4(inverse);
@@ -609,10 +621,11 @@ function createBatch(scene,limit=capacity,options={}){
      admitted++;
      if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth')||localizedFire;continue;}
      if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
-     const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
+     const limbRoot=p.shape===6?null:shell?.mesh||virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
      if(limbRoot&&(variant===2||variant===3))mitosis.add(p,slotPhase,position,size,variant);
      const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset);
-     if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,false);}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
+     if(limb){if(limb===2&&!portrait){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,false);}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
+     if(portrait){admitted--;dropped++;continue;} // Never replace a missing silhouette with a floating billboard.
      mesh.setMatrixAt(count,matrix);
      if(slotProfiles[count]!==base||slotPhases[count]!==slotPhase||slotTints[count]!==p.tint){
        slotProfiles[count]=base;slotPhases[count]=slotPhase;slotTints[count]=p.tint;appearanceDirty=true;
@@ -630,12 +643,12 @@ function createBatch(scene,limit=capacity,options={}){
    if(disposed)return;
    mesh.count=count;mesh.visible=ready&&count>0;
    if(count){upload(mesh.instanceMatrix,count*16);uploadBytes=count*64;if(appearanceDirty){upload(colors,count*3);upload(styles,count*4);uploadBytes+=count*28;}}
-   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80+daughterCount*88;
+   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();for(const [avatar,entry] of portraitShells)if(frameSerial-entry.frame>30){entry.shell.dispose();portraitShells.delete(avatar);}finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80+daughterCount*88;
    for(let i=0;i<fireSlots.length;i++){const slot=fireSlots[i];slot.anchor.visible=i<fireCount;if(i<fireCount&&fireDelta>0)slot.visual.update?.(fireDelta,true);}
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
- function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const entry of portraitShells.values())entry.shell.dispose();portraitShells.clear();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,portraitVolumes:portraitCount,portraitCells,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
