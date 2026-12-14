@@ -34586,6 +34586,21 @@
         saveMemberWorldData,
       });
 
+      // Capture input routing and flask ownership together in the copyable in-game report, with no idle polling.
+      window.PixelProbeReports?.register?.('ranged-flask',()=>{
+        const F=window.AlchemyFlasks; // Both pre-dispatch and post-dispatch evidence helps distinguish a missing binding from a blocked draw.
+        const bindings=window.InputBindings?.getCurrentBindings?.();
+        const routes=Object.fromEntries(['desktop','controller'].map(device=>{
+          const code=bindings?.[device]?.combatInput||null;
+          const fallback=device==='desktop'?'KeyQ':'Button5';
+          return [device,{binding:code,resolved:code?getActionForButton(device,code):null,defaultButton:getActionForButton(device,fallback)}];
+        }));
+        return ['Ranged flask: '+JSON.stringify({routes,heldMode,activeTool,currentArea,selectionEpoch:equipmentSelectionEpoch,
+          pendingInput:heldRangedCombatInput?.source||null,charge:F?.chargeStatus?.(),debug:F?.rangedFlaskDebug?.(),
+          staged:!!window.Combat?.hasPlayerStagedAction?.(),locks:window.CharacterActionLocks?.getDebug?.(),
+          controllerOwner:window.ControllerInput?.owner||null,modeShifts:bindings?.modeShifts||[]})];
+      },{atClick:true});
+
       window.PerpRotation?.init({
         angleDiff,
         playerWorldPosition: () => playerMesh?.position || null, // 'player' tier of the dead-zone corrective-direction hierarchy.
