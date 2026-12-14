@@ -52,4 +52,16 @@ const neutral=[actor('G',0,'puktuk'),actor('G',1,'puktuk')];neutral[0].isHerdMot
 step(.25,[],neutral,'ambient-world');
 vm.runInNewContext(damageAlert,{...alertContext,c:neutral[0],dmgOpts:{noStagger:true},sourceNearPlayer:true});
 assert(!api.fighting(neutral[1]),'anonymous non-staggering effects cannot falsely blame the nearby player');
+// Rival scans are paced by perception, with immediate death invalidation.
+const ca=[actor('cacheA',0),actor('cacheA',1)],cb=[actor('cacheB',0),actor('cacheB',1)];
+cb[0].x=ca[0].x+.1;cb[1].x=ca[0].x+10;
+step(.25,[],[...ca,...cb],'target-cache');api.apply(ca[0],[]);
+assert.equal(ca[0].targetCreature,cb[0]);
+cb[0].x+=20;cb[1].x=ca[0].x+.1;
+for(let i=0;i<15;i++)api.apply(ca[0],[]);
+assert.equal(ca[0].targetCreature,cb[0],'nearest rival cached within decision window');
+step(.25,[],[...ca,...cb],'target-cache');api.apply(ca[0],[]);
+assert.equal(ca[0].targetCreature,cb[1],'nearest rival refreshes on perception tick');
+cb[1].health=0;api.apply(ca[0],[]);
+assert.equal(ca[0].targetCreature,cb[0],'death invalidates cached target immediately');
 console.log('PASS shared herd conflict, retreat, maternal defense, grazing route, slot replacement and integration seams');

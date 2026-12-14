@@ -3,11 +3,13 @@
   'use strict';
   const MAX_NODES=4000, SEARCHES_PER_STEP=2, RETRY_S=12; // Match native bounded A*; globally limit expensive detours per scheduled step.
   let terrainCache=new WeakMap(), routes=new WeakMap(), cursor=0;
-  const stats={steps:0,searches:0,blocked:0,strikes:0,deaths:0}; // Shared with the existing on-device herd census.
+  const clockMs=()=>typeof performance!=='undefined'?performance.now():Date.now(); // CPU timings sampled only at coarse steps or actual searches.
+  const stats={steps:0,searches:0,blocked:0,strikes:0,deaths:0,directMoves:0,terrainBuilds:0,peakTerrainMs:0,peakSearchMs:0,lastPassMs:0,peakPassMs:0}; // Shared with the existing on-device herd census.
   function reset(){terrainCache=new WeakMap();routes=new WeakMap();cursor=0;for(const k of Object.keys(stats))stats[k]=0;}
   function terrain(layout,types){
     if(!layout||!Number.isInteger(layout.cols)||!Number.isInteger(layout.rows)||layout.cols<1||layout.rows<1||layout.cols*layout.rows>4e6||!Array.isArray(layout.tiles))return null;
     const old=terrainCache.get(layout);if(old)return old;
+    const started=clockMs(); // Report first-use terrain preparation separately.
     const cols=layout.cols,rows=layout.rows,cells=new Uint16Array(cols*rows);cells.fill(1); // Unspecified layout tiles use the native default grass.
     const water=new Uint8Array(cells.length),ramps=new Uint8Array(cells.length),height=new Float32Array(cells.length); // Compact terrain data, no scene tile grid.
     const rampCells=[]; // Only actual ramps need the native flush-side curtain rule.
@@ -37,7 +39,7 @@
     };
     const result={cols,rows,level,walkable,canStep,waterAt:(x,y)=>water[index(x,y)]===1};
     const foliagePatches=(layout.foliagePatches||[]).map(p=>({...p,tiles:(p.tiles||[]).filter(t=>level(t.x,t.y)>0&&!result.waterAt(t.x,t.y))})).filter(p=>p.id!=null&&p.centroid&&p.tiles.length);
-    result.layout={foliagePatches};terrainCache.set(layout,result);return result;
+    result.layout={foliagePatches};terrainCache.set(layout,result);stats.terrainBuilds++;stats.peakTerrainMs=Math.max(stats.peakTerrainMs,clockMs()-started);return result;
   }
   function resolve(nav,tile,x,y,requiredLevel=0){
     if(!nav||!(tile>0)||!Number.isFinite(x)||!Number.isFinite(y))return null;
@@ -81,12 +83,25 @@
     if(Math.hypot(c.x-dest.x,c.y-dest.y)<=tile*.3)return true;
     const now=budget.time;
     let route=routes.get(c);
-    if(!route||route.nav!==nav||route.col!==col||route.row!==row){
+    const matchingRoute=route?.nav===nav&&route.col===col&&route.row===row; // Follow existing detours instead of oscillating toward their obstruction.
+    const travel=Math.min(tile*12,speed*dt);
+    if(!(travel>0))return false;
+    if(!matchingRoute||!route.path){
+      const dx=dest.x-c.x,dy=dest.y-c.y,d=Math.hypot(dx,dy),step=Math.min(d,travel);
+      const endpoint={x:c.x+dx/d*step,y:c.y+dy/d*step}; // At most 12 tiles, with the same corner/cliff rules as strikes.
+      if(contactClear(nav,tile,c,endpoint)){
+        c.x=endpoint.x;c.y=endpoint.y;c.facing=Math.atan2(dy,dx);routes.delete(c);stats.directMoves++;
+        return d-step<=tile*.3; // Open ground requires no A* allocation.
+      }
+    }
+    if(!matchingRoute){
       // A moving combat target can invalidate the route; defer excess searches rather than allocate one for every distant animal.
       if(route?.retryAt>now||budget.searches<=0)return false;
       if(!window.TilePathfinding?.findPath)return false;
       budget.searches--;stats.searches++;
+      const searchStart=clockMs(); // Time the bounded fallback, including failed searches.
       const path=window.TilePathfinding.findPath(fromC,fromR,col,row,walkable,{maxNodes:MAX_NODES,bounds:window.TilePathfinding.boxAround(fromC,fromR,col,row,12),cacheWalkability:true,canStep:nav.canStep});
+      stats.peakSearchMs=Math.max(stats.peakSearchMs,clockMs()-searchStart);
       if(path?.length)path.unshift({col:fromC,row:fromR}); // Center the starting tile before a diagonal to avoid clipping a corner.
       route={nav,col,row,path:path||null,index:0,retryAt:now+(path?0:RETRY_S)};routes.set(c,route);
       if(!path){stats.blocked++;return false;}
@@ -94,7 +109,7 @@
       if(route.retryAt<=now)routes.delete(c);
       return false;
     }
-    let distance=Math.min(tile*12,speed*dt); // Finite work per actor even after a slow frame.
+    let distance=travel; // Finite work per actor even after a slow frame.
     while(distance>0.001){
       const wp=route.path[route.index],x=wp?(wp.col+.5)*tile:dest.x,y=wp?(wp.row+.5)*tile:dest.y;
       if(wp&&!walkable(wp.col,wp.row)){routes.delete(c);return false;}
@@ -150,5 +165,6 @@
       c.state=controlled?'return':c._herdMigrationGoal?'herd-migrating':arrived?'at-station-grazing':'return';
     }
   }
-  window.HerdOffAreaSimulation=Object.freeze({terrain,resolve,contactClear,step,leave,reset,frozen,snapshot:()=>({...stats})});
+  function recordPass(ms){stats.lastPassMs=Math.max(0,ms);stats.peakPassMs=Math.max(stats.peakPassMs,stats.lastPassMs);}
+  window.HerdOffAreaSimulation=Object.freeze({terrain,resolve,contactClear,step,leave,reset,frozen,recordPass,snapshot:()=>({...stats})});
 })();

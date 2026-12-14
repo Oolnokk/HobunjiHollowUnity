@@ -55,6 +55,12 @@ const heldGroup=w.SharedHerdCombat.snapshot().find(g=>g.key.endsWith('|held'));
 assert(heldGroup&&heldGroup.mode==='fight','living immobilized adults do not trigger a false retreat');
 assert.equal(heldGroup.living,7,'only the actual casualty reduces the group census');
 assert.equal(held[2].x,heldPosition,'immobilized adults are never moved by the coarse simulation');
+// Isolated open-ground workload; preserve the earlier combat fixture's rotation.
+const direct=makeActor('direct','direct',15,105,195,105);direct._herdMigrationGoal={x:195,y:105};
+const beforeDirect=S.snapshot().searches;
+for(let sec=1;sec<=8;sec++)S.step(N,[direct],nav,T,1,'open',sec,()=>{});
+assert.equal(S.snapshot().searches,beforeDirect,'open ground should not call A*');
+assert(S.snapshot().directMoves>0&&Math.hypot(direct.x-195,direct.y-105)<T*.5);
 const zones=Object.fromEntries([N,W,C,E].map(z=>[z,{entryCol:1,entryRow:1}]));
 const actors=new Set(),layouts=new Map([N,W,C,E].map(z=>[z,layout])),scenes=new Map();
 let area='farm',count=0,spawnCalls=0,disposed=0;
@@ -63,6 +69,8 @@ const spawn=(zone,index,key,kind,total,fixed,resolve)=>{assert(fixed&&resolve,'u
 M.init(deps);for(let j=0;j<20;j++)M.tickUnloaded(1,'world|1',1,spawn,()=>null);
 assert.equal(spawnCalls,6,'all fixed herds seeded even before any wilderness visit');
 assert.equal(scenes.size,0,'no zone scene created');
+assert.equal(S.snapshot().terrainBuilds,1,'shared layout only gets one navigation build');
+assert(Number.isFinite(S.snapshot().peakPassMs)&&S.snapshot().peakPassMs>=0);
 const before=count;const moot=[...actors].find(c=>c.herdKey==='migrating-herd:moot-0');assert(moot);moot.health=17;
 area=W;const x=moot.x,y=moot.y;
 for(let j=0;j<8;j++)M.tickUnloaded(1,'world|1',1,spawn,()=>null);

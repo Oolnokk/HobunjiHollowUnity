@@ -8,12 +8,13 @@
   const SPECIES = new Set(['moot','voorg-ass','puktuk','uumkaoii-wild','uumkaoii']);
   const groups = new Map(); // Area-local records, rebuilt from the authoritative live roster.
   const clocks = new Map(); // Per-area accumulator for scoped multiplayer ticks.
-  let identity = null; // World/cycle boundary invalidates all cached group decisions.
+  let identity = null, revision=0;
+  let targetCache=new WeakMap(); // One nearest-rival selection per perception tick; death and retreat invalidate immediately. // World/cycle boundary invalidates all cached group decisions.
   function kind(c) { return String(c?.creatureKey || '').replace(/-(?:herd|den)-mother$/, ''); }
   function eligible(c) { return !!c?.herdKey && !c.veteran && !c.isCompanion && !c.banditCompanion && SPECIES.has(kind(c)); }
   function live(c,area) { return c?.health > 0 && !c._downed && !c._denHidden && !c._deathTransitionStarted && (!c.areaId || c.areaId === area); }
   function distance2(a,b) { return (a.x-b.x)**2+(a.y-b.y)**2; }
-  function reset(key) { if(identity!==key){groups.clear();clocks.clear();identity=key;} }
+  function reset(key) { if(identity!==key){groups.clear();clocks.clear();targetCache=new WeakMap();identity=key;} }
   function state(c) { const g=c?._sharedHerd; return g && g.area===c.areaId && groups.get(g.key)===g ? g : null; }
   function fighting(c) { return state(c)?.mode==='fight'; }
   function controlled(c) { const mode=state(c)?.mode; return mode==='fight'||mode==='retreat'; }
@@ -62,15 +63,20 @@
   }
   function planGrazing(g,layout,tile,elapsed) {
     if(g.members.some(c=>c._herdMigrationGoal))return; // The civil-day route owns travel while leaving a zone.
-    const patches=(layout?.foliagePatches||[]).filter(p=>p.id!=null&&p.tiles?.length&&p.centroid);
+    const raw=layout?.foliagePatches;
+    if(!raw?.length)return;
+    if(g.patchId!=null){
+      if(!g.members.some(c=>c.state==='at-station-grazing'||c.state==='foraging-dig'||c.state==='foraging-chew'))return;
+      g.dwell-=elapsed;
+      if(g.dwell>0)return; // No foliage-list scan or allocation during normal grazing.
+    }
+    const patches=raw.filter(p=>p.id!=null&&p.tiles?.length&&p.centroid);
     if(!patches.length)return;
     if(g.patchId==null){
       const current=patches.find(p=>p.id===g.members[0].grazingPatchId)||patches.reduce((best,p)=>distance2(g.members[0],{x:(p.centroid.x+.5)*tile,y:(p.centroid.y+.5)*tile})<distance2(g.members[0],{x:(best.centroid.x+.5)*tile,y:(best.centroid.y+.5)*tile})?p:best);
       assignPatch(g,current,tile);return;
     }
-    if(!g.members.some(c=>c.state==='at-station-grazing'||c.state==='foraging-dig'||c.state==='foraging-chew'))return;
-    g.dwell-=elapsed;
-    if(g.dwell>0||patches.length<2)return;
+    if(patches.length<2){g.dwell=GRAZE_S;return;} // Don't repeatedly scan a single-station layout after dwell expiry.
     const index=patches.findIndex(p=>p.id===g.patchId);
     assignPatch(g,patches[(index+1)%patches.length],tile);
     for(const c of g.members)if(!c._animalSleeping&&!c.prone&&!(c.knockbackT>0)&&!['herd-panic','chase','patrol-chase','fleeing-low-health'].includes(c.state)){c.state='return';window.WildlifeFoodWeb?.cancelForage?.(c);}
@@ -84,6 +90,7 @@
     const elapsed=(clocks.get(area)||0)+Math.max(0,dt||0);
     if(elapsed<STEP_S)return;
     clocks.set(area,0);
+    revision++; // Advance only on a perception pass, not every rendered frame.
     const active=new Map(); // One roster pass; pairwise checks are on groups, not every world actor.
     for(const c of actors||[])if(eligible(c)&&live(c,area)){
       const key=area+'|'+c.herdKey;let g=active.get(key);
@@ -152,7 +159,16 @@
     if(!live(g.target,g.area)&&!g.opponent)return false;
     if(window.Combat?.animalAttacks?.isBusy?.(c)||window.Combat?.telegraph?.isBusy?.(c))return true;
     const other=g.opponent?groups.get(g.area+'|'+g.opponent):null;
-    const target=other?choose(c,other.members,g.area):g.target;if(!target)return false;
+    let target=g.target;
+    if(g.opponent){
+      if(!other||other.mode==='retreat')return false;
+      let cached=targetCache.get(c); // Reuse the nearest rival for the 250 ms decision window.
+      if(!cached||cached.revision!==revision||cached.other!==other||!live(cached.target,g.area)){
+        cached={revision,other,target:choose(c,other.members,g.area)};targetCache.set(c,cached);
+      }
+      target=cached.target;
+    }
+    if(!live(target,g.area))return false;
     c._animalSleeping=false;c.scaleY=1;c._voorgRearKickThreat=null;
     const playerSide=target.isPlayer||(target.isCompanion&&!target.banditCompanion)||(players||[]).includes(target);
     c.state=playerSide?'chase':'patrol-chase';c.targetPlayer=playerSide?target:null;c.targetCreature=playerSide?null:target;

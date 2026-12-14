@@ -112,7 +112,7 @@
       <div>Configured: <b>${census.configuredHerds}</b> herd(s) · species: ${census.species.map(deps.esc).join(', ') || 'none'}</div>
       ${window.HerdMigration?'<label><input type="checkbox" class="herd-mire-toggle" '+(window.HerdMigration.getMire()?'checked':'')+'> Include Eastern Mire in Uumkao’ii migration</label>':''}
       ${rows || '<div style="opacity:.72">No local herd members.</div>'}
-      ${off?'<div style="margin-top:6px"><b>Unobserved world herds</b> · '+off.steps+' steps · '+off.searches+' paths · '+off.blocked+' blocked · '+off.strikes+' strikes · '+off.deaths+' losses</div>'+globalRows:''}
+      ${off?'<div style="margin-top:6px"><b>Unobserved world herds</b> · '+off.steps+' steps · '+off.searches+' A* paths · '+(off.directMoves||0)+' direct moves · '+off.blocked+' blocked · '+off.strikes+' strikes · '+off.deaths+' losses</div><div>CPU ms: last herd pass '+(off.lastPassMs||0).toFixed(2)+' · peak '+(off.peakPassMs||0).toFixed(2)+' · peak A* '+(off.peakSearchMs||0).toFixed(2)+' · terrain builds '+(off.terrainBuilds||0)+' (peak '+(off.peakTerrainMs||0).toFixed(2)+' ms)</div>'+globalRows:''}
     </div>`;
   }
 

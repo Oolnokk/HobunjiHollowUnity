@@ -98,10 +98,10 @@
       for(const def of DEFINITIONS)records.set(key(def),{key:key(def),def,zone:scheduledZone(def),born:false,lastSpawnDay:null,initial:0,members:[],savedMembers:null});
       restoreLedger(worldKey);
     }else {const next=Math.max(day,Number(ordinal)||day);if(next===day)return;day=next;}
-    for(const g of records.values()){g.desired=scheduledZone(g.def);if(g.parked)g.zone=g.desired;} // Parked herds follow the current route even when no destination is observed.
+    for(const g of records.values()){g.desired=scheduledZone(g.def);if(g.parked||!g.born)g.zone=g.desired;} // Parked or unborn herds follow the current route without requiring an empty source tick.
     configurePools();
   }
-  function setMire(value){mire=!!value;try{localStorage.setItem('hobunjiHerdMire',String(mire));}catch(_){}if(deps)configurePools();for(const g of records.values()){g.desired=scheduledZone(g.def);if(g.parked)g.zone=g.desired;}return mire;}
+  function setMire(value){mire=!!value;try{localStorage.setItem('hobunjiHerdMire',String(mire));}catch(_){}if(deps)configurePools();for(const g of records.values()){g.desired=scheduledZone(g.def);if(g.parked||!g.born)g.zone=g.desired;}return mire;}
   function occupied(zone){
     const players=window.ActorRegistry?.playersInArea?.(zone);
     return zone===deps.getCurrentArea()||!!(players&&(players.size||players.length));
@@ -209,10 +209,21 @@
   function tickUnloaded(dt,worldKey,ordinal,spawn,restore){
     if(!deps?.herdOffAreaEnabled||!window.HerdOffAreaSimulation||!(dt>0))return;
     offAccum+=Math.min(dt,1);offTime+=Math.min(dt,1);if(offAccum<1)return;offAccum-=1;
+    const started=typeof performance!=='undefined'?performance.now():Date.now(); // Includes terrain preparation, spawning and movement.
+    const perf=window.PerfProfiler?.begin('unobserved herd simulation');
+    try{advanceUnloaded(worldKey,ordinal,spawn,restore);}
+    finally{
+      window.HerdOffAreaSimulation.recordPass((typeof performance!=='undefined'?performance.now():Date.now())-started);
+      window.PerfProfiler?.end(perf);
+    }
+  }
+  function advanceUnloaded(worldKey,ordinal,spawn,restore){
     if(typeof worldKey==='function'){const clock=worldKey();worldKey=clock.key;ordinal=clock.day;} // Inspect the clock only at the coarse cadence.
     sync(worldKey,ordinal);
     const sim=window.HerdOffAreaSimulation;
-    const zones=[N,W,C,E].filter(z=>!occupied(z)&&deps.zoneLayouts.has(z)&&
+    const workZones=new Set(); // No navigation grid or scheduler slot for empty zones, notably the disabled Mire.
+    for(const g of records.values())if(g.born||g.savedMembers?.length||g.lastSpawnDay!==day)workZones.add(g.zone);
+    const zones=[N,W,C,E].filter(z=>workZones.has(z)&&!occupied(z)&&deps.zoneLayouts.has(z)&&
       !window.HarlyaoNightMarch?.suppressesExterior?.(z)&&!window.TothalBlizzard?.isShelteringFor?.(z));
     for(const z of offLastStep.keys())if(!zones.includes(z))offLastStep.delete(z);
     if(!zones.length)return;
