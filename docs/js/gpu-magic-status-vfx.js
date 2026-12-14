@@ -62,12 +62,15 @@ void main(){
  // Analytic light-volume impostor: sphere chord, near/far surfaces and a
  // soft finite boundary. The wind ribbons circulate around three latitudes.
  float chord=sqrt(max(0.0,1.0-r*r));
- float latitude=p.y*.92+p.x*.28;
- float front=atan(p.x,max(.001,chord)),back=atan(p.x,-max(.001,chord));
- float belts=band(sin(latitude*10.5),.19);
- float frontFlow=pow(max(0.0,sin(front*2.0-t+latitude*3.0)),1.8);
- float backFlow=pow(max(0.0,sin(back*2.0-t+latitude*3.0)),1.8);
- float blizzard=belts*max(frontFlow,backFlow*.30);
+ // Tilt the circulation axis into depth, so the projected latitudes are
+ // curved near/far arcs, rather than parallel stripes on a flat disc.
+ float nearLat=p.y*.84+p.x*.22+chord*.49,farLat=p.y*.84+p.x*.22-chord*.49;
+ float front=atan(p.x*.97-p.y*.25,chord*.87-p.y*.48),back=atan(p.x*.97-p.y*.25,-chord*.87-p.y*.48);
+ float nearBelt=band(sin(nearLat*9.8+.25*sin(front*2.0)),.22);
+ float farBelt=band(sin(farLat*9.8+.25*sin(back*2.0)),.22);
+ float frontFlow=pow(max(0.0,sin(front*2.0-t+nearLat*3.0)),1.8);
+ float backFlow=pow(max(0.0,sin(back*2.0-t+farLat*3.0)),1.8);
+ float blizzard=max(nearBelt*frontFlow,farBelt*backFlow*.30);
  float forge=band(sin(a*3.0+r*7.0-t*.65),.25)*.24;
  float shadow=band(sin(a*4.0-r*16.0-t*1.6),.30)*.45;
  float shell=1.0-smoothstep(.86,1.0,r);
@@ -102,11 +105,13 @@ function makeMaterial(T){
    const row=floor(p.y.add(1).mul(4)),u=fract(p.x.mul(.9).sub(t.mul(.35)).add(sin(row.mul(17)).mul(.49)));
    const curveY=fract(p.y.add(1).mul(4)).sub(.5).sub(sin(p.x.mul(4).add(row.mul(1.8))).mul(.24)),taper=sin(u.mul(Math.PI));
    const wind=smoothstep(max(.2,taper).mul(.04025),max(.2,taper).mul(.115),abs(curveY)).oneMinus().mul(smoothstep(.05,.32,taper));
-   const chord=sqrt(max(0,r.mul(r).oneMinus())),latitude=p.y.mul(.92).add(p.x.mul(.28));
-   const front=atan(p.x,max(.001,chord)),back=atan(p.x,max(.001,chord).negate());
-   const belts=band(sin(latitude.mul(10.5)),.19);
-   const frontFlow=pow(max(0,sin(front.mul(2).sub(t).add(latitude.mul(3)))),1.8),backFlow=pow(max(0,sin(back.mul(2).sub(t).add(latitude.mul(3)))),1.8);
-   const blizzard=belts.mul(max(frontFlow,backFlow.mul(.30)));
+   const chord=sqrt(max(0,r.mul(r).oneMinus())),latitude=p.y.mul(.84).add(p.x.mul(.22));
+   const nearLat=latitude.add(chord.mul(.49)),farLat=latitude.sub(chord.mul(.49)),horizontal=p.x.mul(.97).sub(p.y.mul(.25));
+   const front=atan(horizontal,chord.mul(.87).sub(p.y.mul(.48))),back=atan(horizontal,chord.mul(-.87).sub(p.y.mul(.48)));
+   const nearBelt=band(sin(nearLat.mul(9.8).add(sin(front.mul(2)).mul(.25))),.22);
+   const farBelt=band(sin(farLat.mul(9.8).add(sin(back.mul(2)).mul(.25))),.22);
+   const frontFlow=pow(max(0,sin(front.mul(2).sub(t).add(nearLat.mul(3)))),1.8),backFlow=pow(max(0,sin(back.mul(2).sub(t).add(farLat.mul(3)))),1.8);
+   const blizzard=max(nearBelt.mul(frontFlow),farBelt.mul(backFlow).mul(.30));
    const forge=band(sin(a.mul(3).add(r.mul(7)).sub(t.mul(.65))),.25).mul(.24);
    const shadow=band(sin(a.mul(4).sub(r.mul(16)).sub(t.mul(1.6))),.30).mul(.45);
    const shell=smoothstep(.86,1,r).oneMinus(),rim=band(r.sub(.78),.16).mul(.30);
