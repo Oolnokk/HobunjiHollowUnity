@@ -4584,6 +4584,18 @@ async function onAnimationRepositoryReady() {
     setStatus(`Animation library ready · ${state.npcs.length} NPCs`, 'good');
   }
   hideOverlay(); // Also dismiss loading after a successful (or failed) autosave restoration, not only when no saved actors exist.
+  await openRequestedAuthorModeV1548();
+}
+
+// ?mode=rig opens straight to Rig Coordinates (shareable review links). It goes
+// through the real tab button so every mode-switch wrapper runs, and waits for
+// the startup rig-snapshot import, which also switches modes when it lands.
+async function openRequestedAuthorModeV1548() {
+  const requested = String(new URLSearchParams(location.search).get('mode') || '').trim().toLowerCase();
+  const tab = { rig: 'maaRigTab' }[requested];
+  if (!tab) return;
+  if (typeof waitForStartupRigImportV1547 === 'function') await waitForStartupRigImportV1547();
+  if (animationAuthor.mode !== requested) $(tab)?.click();
 }
 
 async function initAnimationWorkspaceScene() {
