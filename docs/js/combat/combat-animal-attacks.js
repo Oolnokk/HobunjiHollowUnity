@@ -20,7 +20,7 @@
   function companionEngagementRangePx(creature, tilePx) {
     const attackReach = Number(creature?.def?.attackRangePx); // Baseline reach before adding one committed burst.
     return Number.isFinite(attackReach) && attackReach > 0 && Number.isFinite(tilePx) && tilePx > 0
-      ? attackReach + tilePx * COMPANION_LUNGE_MAX_TILES : attackReach;
+      ? Math.max(attackReach + tilePx * COMPANION_LUNGE_MAX_TILES, Number(creature?.def?.chargeEngageRangePx) || 0) : attackReach;
   }
 
   function register(id, def) { ATTACKS[id] = def; }
@@ -640,6 +640,14 @@
   let GUARD_CHARGE_TARGET_ANGLE_WEIGHT = 0.55;
   let GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT = 0.45;
 
+  // Running charge constants are shared by adult and mother Moots; all other Guard Charges retain their native timing.
+  const MOOT_CHARGE_TILES = 5, MOOT_CHARGE_RAMP_S = 0.65, MOOT_CHARGE_MAX_TILES_S = 13, MOOT_CHARGE_START_FRACTION = 2 / 13;
+  function mootChargeDistanceFactor(t) {
+    // Integral of the normalized speed curve: use interval averages so acceleration does not depend on frame rate.
+    const ramp = Math.min(t, MOOT_CHARGE_RAMP_S);
+    return MOOT_CHARGE_START_FRACTION * ramp + (1 - MOOT_CHARGE_START_FRACTION) * ramp * ramp / (2 * MOOT_CHARGE_RAMP_S) + Math.max(0, t - MOOT_CHARGE_RAMP_S);
+  }
+
   function guardChargeStart(c, state, ctx, deps) {
     state.t = 0;
     const directAngle = Math.atan2(ctx.target.y - c.y, ctx.target.x - c.x);
@@ -647,7 +655,8 @@
     const awayFromMasterAngle = Math.atan2(c.y - master.y, c.x - master.x);
     const targetDistancePx = Math.hypot(ctx.target.x - c.x, ctx.target.y - c.y); // Checks whether an extended-range companion charge should commit directly toward its enemy.
     const extendingCharge = c.isCompanion && targetDistancePx > (Number(c.def.attackRangePx) || 0); // Preserves the old master-defensive blend for attacks already within melee reach.
-    state.angle = !c.isCompanion || extendingCharge ? directAngle : Math.atan2(
+    state.acceleratingCharge = c.def.acceleratingCharge === true; // Snapshot the running profile for this committed attack.
+    state.angle = state.acceleratingCharge || !c.isCompanion || extendingCharge ? directAngle : Math.atan2(
       Math.sin(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.sin(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
       Math.cos(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.cos(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
     );
@@ -659,6 +668,7 @@
     if (extendingCharge) {
       state.distancePx = Math.min(COMPANION_LUNGE_MAX_TILES * deps.TILE, Math.max(state.distancePx, targetDistancePx - state.rangePx + deps.TILE * 0.08)); // Extend the ONE native charge, not a second generic approach.
     }
+    if (state.acceleratingCharge) state.distancePx = MOOT_CHARGE_TILES * deps.TILE;
     state.halfConeRad = c.def.attackHalfConeRad;
     state.targets = gatherTargets(c, deps);
     // The same sub-stepped cone lunge as Pounce, on the blended guard bearing rather than straight at the target.
@@ -667,28 +677,36 @@
       rangePx: state.rangePx,
       halfConeRad: state.halfConeRad,
       maxDistancePx: state.distancePx,
-      speedPxS: state.distancePx / GUARD_CHARGE_DURATION_S,
+      speedPxS: state.acceleratingCharge ? MOOT_CHARGE_MAX_TILES_S * deps.TILE : state.distancePx / GUARD_CHARGE_DURATION_S,
       collideRadiusPx: deps.TILE * 0.32,
       detect: leapConeDetect(),
     });
+    state.chargeMaxSpeedPxS = state.lungeSpeedPxS; // Already includes native mobility and echo modifiers.
     state.lungeAngle = state.angle;
     c.facing = state.angle;
   }
 
   function guardChargeUpdate(c, state, dt, deps) {
-    state.t += dt;
+    if (state.acceleratingCharge) {
+      const stepS = Math.min(Math.max(0, Number(dt) || 0), 0.2); // Match the shared lunge's slow-frame cap.
+      const nextT = state.t + stepS;
+      if (stepS > 0) state.lungeSpeedPxS = state.chargeMaxSpeedPxS * (mootChargeDistanceFactor(nextT) - mootChargeDistanceFactor(state.t)) / stepS;
+      state.t = nextT;
+    } else state.t += dt;
     const stopReason = advanceConeLunge(c, state, dt, deps);
     if (!stopReason) return true;
     const ref = stopReason === 'target' ? state.lungeContact : null;
     if (!ref) return false; // Covered its distance or hit terrain.
-    const dmgTag = window.AnimalAttackMastery?.typeFor(c.creatureKey, 'guardCharge') || 'sharp'; // Resolve the actual impact even on untrained animals.
+    const dmgTag = state.acceleratingCharge ? 'blunt' : (window.AnimalAttackMastery?.typeFor(c.creatureKey, 'guardCharge') || 'sharp'); // Resolve the actual impact even on untrained animals.
     const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag(dmgTag);
-    const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
+    const progress = state.acceleratingCharge ? Math.min(1, state.lungeTraveledPx / Math.max(1, MOOT_CHARGE_TILES * deps.TILE)) : 0; // Scale from completed travel, not the original target distance.
+    const knockback = GUARD_CHARGE_KNOCKBACK_PX_S * (1 + 1.5 * progress); // Up to 2.5x native impact on a full run.
+    const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0) * (1 + 2 * progress); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
     const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c }; // Shared damage attribution for both player and creature charge contacts.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
-    if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, chargeOptions);
-    else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, chargeDamage, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, chargeOptions); // Scales charge afflictions for player companions.
-    else deps.damageCreature(ref, chargeDamage, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, chargeOptions);
+    if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
+    else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, chargeDamage, c.x, c.y, knockback, chargeOptions); // Scales charge afflictions for player companions.
+    else deps.damageCreature(ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
     deps.playCreatureClawHit?.(c);
     return false;
   }
