@@ -321,8 +321,9 @@
       afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, ratio) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
     const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
-    const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
     const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // Combo echo movement must arrive at its actual impact, not the end of its recovery.
+    const authoredEchoPx = Math.max(0, numeric(context.lungePx) * (comboEcho ? (context.modifiers?.lunge || 1) : 1) * ratio); // Apply the primary combo's authored modifiers before adding its new hit receipt.
+    const lunge = authoredEchoPx + echoPursuitPx;
     const travelS = comboEcho ? lead : duration; // Other echo owners retain their existing travel timing.
     const echoLungeAccepted = lunge > 0 && travelS > 0 && typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(lunge, travelS, 0, {
       rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx, comboPursuitContacts:attack.getEchoPursuitContacts?.()} : {}),

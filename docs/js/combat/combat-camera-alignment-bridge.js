@@ -395,7 +395,7 @@
   }
 
   // Predict once per commitment. Each previous victim can fund only its own receipt.
-  function predictPursuit(contacts, liveDeps, player, direction, origin, durationS, hitTest, exactActor, rawEarnedPx, directFlight) {
+  function predictPursuit(contacts, liveDeps, player, direction, origin, durationS, hitTest, exactActor, exactPoint, rawEarnedPx, directFlight) {
     const area = liveDeps.getCurrentArea?.();
     const roster = liveDeps.hostileObjects;
     const tile = Number(liveDeps.TILE) || 64;
@@ -414,7 +414,10 @@
       const offsetX = (Number(prone ? target.proneThrowVX : target.knockbackVX) || 0) * dt;
       const offsetZ = (Number(prone ? target.proneThrowVY : target.knockbackVY) || 0) * dt;
       let x = target.x-player.x+offsetX, z = target.y-player.y+offsetZ, y = 0;
-      if (directFlight) {
+      if (target === exactActor && exactPoint && [exactPoint.x,exactPoint.y,exactPoint.z].every(Number.isFinite)) {
+        x=(exactPoint.x-origin.x)*tile+offsetX; z=(exactPoint.z-origin.z)*tile+offsetZ;
+        if(directFlight)y=(exactPoint.y-origin.y)*tile;
+      } else if (directFlight) {
         const hitbox = window.RangedWeapons?.actorHitbox?.(target);
         const box = hitbox?.box;
         const center = hitbox?.center || (finiteBox(box) ? {x:(box.min.x+box.max.x)/2,y:(box.min.y+box.max.y)/2,z:(box.min.z+box.max.z)/2} : null);
@@ -540,7 +543,7 @@
         const directPrediction = pitch > 0 || (wasAirborne && pitch >= 0); // True direct flight uses all three axes; ground travel uses XZ.
         const predict = rawEarnedPx > 0 && !window.BattleTactics?.hasTransferredVault?.(player) && typeof pursuitContacts?.entries === 'function' && (!wasAirborne || directPrediction);
         const predictionDirection = directPrediction ? {x:nx,y:ny,z:nz} : {x:dirX,y:0,z:dirY};
-        const prediction = predict ? predictPursuit(pursuitContacts, liveDeps, player, predictionDirection, origin, durationS, hitTest, exactActor, rawEarnedPx, directPrediction) : null;
+        const prediction = predict ? predictPursuit(pursuitContacts, liveDeps, player, predictionDirection, origin, durationS, hitTest, exactActor, exactReticleTarget?.point, rawEarnedPx, directPrediction) : null;
         const predictiveCapPx = prediction ? prediction.capPx * (directPrediction ? horizontal : 1) : null;
         const earnedPx = predict ? (prediction?.earnedPx ?? 0) : rawEarnedPx; // No live aligned receipt: no extra movement.
         const effectiveDistancePx = authoredScaledPx + earnedPx; // Earned world pixels are additive after all attacker mobility multipliers.

@@ -35,7 +35,7 @@
     "js/combat/combat-loadout-ui.js?v=20261213comboTactics1",
     "js/combat/combat-enchantments.js?v=20261213comboEnchant2",
     "js/combat/fey-illusions.js?v=20261213comboEnchant1",
-    "js/combat/fey-hyped-attacks.js?v=20261214predictPursuit2",
+    "js/combat/fey-hyped-attacks.js?v=20261214predictPursuit3",
     "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.

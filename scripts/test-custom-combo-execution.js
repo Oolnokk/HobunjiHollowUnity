@@ -121,7 +121,7 @@ const assert=require('node:assert/strict');
   x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();
   near(x.w.Combat.comboData.lastPursuit.earnedPx,192+180,'opener grants authored lunge and real displacement');
   x.setReceipt(60);x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+180,'follow-up consumes one earned bonus');
-  assert.equal(x.lunges.at(-1).g.comboPursuitBasePx,192);assert.equal(x.lunges.at(-1).g.comboPursuitContacts.get(x.target),180,'follow-up preserves individual receipt');x.resolve();
+  assert(x.lunges.at(-1).g.comboPursuitBasePx===192,'opener allowance stays separate');assert(x.lunges.at(-1).g.comboPursuitContacts.get(x.target)===180,'follow-up preserves individual receipt');x.resolve();
   x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+60,'finisher replaces rather than stacks prior bonus');x.resolve();
   x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,192,'finisher never funds another chain');
   x=fixture(false);x.w.Combat.loadout.getComboManeuvers=()=>[...x.w.ComboManeuvers.defaults.slice(0,2),'comboGroundbreaker'];
