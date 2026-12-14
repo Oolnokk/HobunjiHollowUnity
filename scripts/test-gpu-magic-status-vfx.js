@@ -92,7 +92,20 @@ const renderer=new T.WebGPURenderer({canvas:{width:64,height:64,style:{},addEven
 for(const object of [main,wind,warp,rocks]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
 planar.begin(camera,2);planar.add('windblownStamina',anatomy,0,{x:-1,y:0});planar.end();assert.equal(planar.debugSnapshot().warpAnchors,1);assert.equal(warp.geometry.attributes.magicFlow.getX(0),-1);wind.getMatrixAt(0,b);assert.ok(a.elements[0]*b.elements[0]<0,'reversing imposed wind reverses streak direction');assert.equal(planar.debugSnapshot().canonicalFireAnchors,0);assert.equal(retired,8);
 planar.begin(camera,3);planar.end();assert.equal(wind.visible,false);planar.dispose();assert.equal(scene.children.length,0);
-context.HobunjiRenderer={nodeMaterials:false};const classicWind=G.createBatch(scene,2);classicWind.begin(camera,1);classicWind.add('windblownStamina',anatomy,0,{x:1,y:0},undefined,'#22cc88');classicWind.end();const classic=scene.children.find(x=>x.name==='gpu_magic_directional_wind_batch');assert.ok(classic?.visible);assert.match(classic.material.fragmentShader,/i<6/);assert.match(classic.material.fragmentShader,/clock\*vMagicStyle\.z/);assert.equal(G.profiles.windblownStamina.speed,1.7);assert.equal(classicWind.debugSnapshot().drawCalls,1);assert.equal(classicWind.debugSnapshot().warpAnchors,0);classicWind.dispose();assert.equal(scene.children.length,0);
+context.HobunjiRenderer={nodeMaterials:false};const classicWind=G.createBatch(scene,2);classicWind.begin(camera,1);classicWind.add('windblownStamina',anatomy,0,{x:1,y:0},undefined,'#22cc88');classicWind.end();const classic=scene.children.find(x=>x.name==='gpu_magic_directional_wind_batch');assert.ok(classic?.visible);assert.match(classic.material.fragmentShader,/i<12/);assert.equal(G.profiles.windblownStamina.frequency,12);assert.match(classic.material.fragmentShader,/clock\*vMagicStyle\.z/);assert.equal(G.profiles.windblownStamina.speed,1.7);assert.equal(classicWind.debugSnapshot().drawCalls,1);assert.equal(classicWind.debugSnapshot().warpAnchors,0);classicWind.dispose();assert.equal(scene.children.length,0);
+// Trembling adds one fast directional warp to the existing shard field without wind streaks.
+for(const nodeMaterials of [false,true]){
+ context.HobunjiRenderer={nodeMaterials};const registered=new Set();
+ const refractionContext={canRefraction:true,registerRefractionMesh(mesh){registered.add(mesh);return ()=>registered.delete(mesh);}};
+ const tremble=G.createBatch(scene,2,{refractionContext});tremble.begin(camera,1);tremble.add('windblownStamina',anatomy,0,{x:-1,y:0});tremble.add('trembling',anatomy,0,null);tremble.end();
+ const st=tremble.debugSnapshot(),w=scene.children.find(o=>o.name==='gpu_magic_warp_batch'),style=w.geometry.attributes.magicStyle,flow=w.geometry.attributes.magicFlow;
+ assert.equal(st.warpAnchors,2);assert.equal(st.windAnchors,1);assert.equal(st.bodyFields,1);assert.equal(st.anchors,2);assert.equal(st.surroundingParticles,14);
+ assert.equal(style.getX(1),6);assert.ok(Math.abs(style.getZ(1)/style.getZ(0)-8)<1e-5);assert.equal(flow.getX(0),-1);assert.equal(flow.getX(1),1);assert.equal(flow.getY(1),0);
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(w,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
+ tremble.begin(camera,2);tremble.add('trembling',anatomy);tremble.end();assert.equal(tremble.debugSnapshot().windAnchors,0);assert.equal(w.count,1);
+ tremble.dispose();assert.equal(registered.size,0);assert.equal(scene.children.length,0);
+}
+context.HobunjiRenderer={nodeMaterials:false};const trembleFallback=G.createBatch(scene,1);trembleFallback.begin(camera,1);trembleFallback.add('trembling',anatomy);trembleFallback.end();assert.equal(trembleFallback.debugSnapshot().warpAnchors,0);assert.equal(trembleFallback.debugSnapshot().bodyFields,1);trembleFallback.dispose();
 delete context.AuthoredFurniture;
 // Demented's firefly swarm uses a single admitted field and enchantment tint.
 context.HobunjiRenderer={nodeMaterials:true};

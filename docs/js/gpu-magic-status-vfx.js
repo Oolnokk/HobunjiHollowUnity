@@ -19,7 +19,7 @@ const profiles=Object.freeze({
  resoluteFooting:profile(FEET,0xd8e7ff,11,6,0.48,.62),
  resoluteHealth:profile(PORTRAIT,0xe8efff,11,5,0.48,.74),
  mirroredHealth:profile(HANDS,0xb0c7dd,9,4,.65,.55),
- windblownStamina:profile(Object.freeze(['body']),0xe7f5ff,6,6,1.7,1.5),
+ windblownStamina:profile(Object.freeze(['body']),0xe7f5ff,6,12,1.7,1.5),
  leadboundStamina:profile(FEET,0x777e88,8,3,-.35,.62),
  soulweightedHealth:profile(PORTRAIT,0x9274bb,9,3,.8,.75),
  veilmarkedHealth:profile(PORTRAIT,0xa1d8d5,11,5,1.35,.70),
@@ -54,7 +54,8 @@ const profiles=Object.freeze({
  enfeebled:profile(PORTRAIT,0x927eb0,9,5,.65,.55),
  inhibited:profile(PORTRAIT,0xa5c5c8,11,4,.6,.55)
 });
-const replacesLegacy=id=>profiles[id]?.shape>=6; // Planar volumes and the colorless Fey halo replace old preview particles.
+const trembleWarpProfile=Object.freeze({shape:6,frequency:0,speed:profiles.windblownStamina.speed*8}); // Reuse the wind refraction wave at eight times its normal speed.
+ const replacesLegacy=id=>profiles[id]?.shape>=6; // Planar volumes and the colorless Fey halo replace old preview particles.
 const nonMagicalTimed=new Set(['exposed','sapped','unsteady','reeling','heavy','sluggish','brittle','taxed','enfeebled','inhibited','lingering','aggravated']); // Retain editor recipes, but never admit mundane combat mastery statuses to gameplay VFX.
 const fixedColors=new Set(['leadboundStamina','frostbittenStamina','temperedFooting']); // Authored solid casing materials are not magical light.
 const isEnabled=id=>Object.hasOwn(profiles,id)&&!nonMagicalTimed.has(id);
@@ -172,7 +173,7 @@ function makeMaterial(T){
 }
 
 // Original distortion-demo "Wind lines · directional" artwork. A separate
- // lightweight batch avoids executing the six strokes for unrelated aura pixels.
+ // lightweight batch avoids executing the wind strokes for unrelated aura pixels.
  function directionalWindMaterial(T,node){
    const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.DoubleSide};
    if(node){
@@ -181,9 +182,9 @@ function makeMaterial(T){
      const clock=uniform(0);m.uniforms={uTime:clock};
      const style=varying(attribute('magicStyle','vec4'),'vWindStyle'),tint=varying(attribute('magicTint','vec3'),'vWindTint'),p=uv(),time=clock.add(style.w.mul(.1));
      let ink=N.float(0);
-     for(let j=0;j<6;j++){
+     for(let j=0;j<profiles.windblownStamina.frequency;j++){
        const seed=fract(sin(N.float((j+1)*127.1)).mul(43758.5453)),x=fract(seed.add(time.mul(style.z).mul(seed.mul(.6).add(.7))));
-       const dx=p.x.sub(x).div(.35),y=seed.sub(.5).mul(.065).add((j+.5)/6);
+       const dx=p.x.sub(x).div(.35),y=seed.sub(.5).mul(.065).add((j+.5)/profiles.windblownStamina.frequency);
        const bend=sin(dx.mul(Math.PI).add(seed.mul(2))).mul(.09).add(dx.mul(dx).mul(.1)).mul(1.2);
        const taper=sin(clamp(dx.add(.5),0,1).mul(Math.PI));
        const stroke=smoothstep(.013*.42,.013,abs(p.y.sub(y).sub(bend)).div(max(.15,taper))).oneMinus().mul(taper);
@@ -196,8 +197,8 @@ function makeMaterial(T){
      fragmentShader:`uniform float uTime;varying vec2 vMagicUv;varying vec3 vMagicTint;varying vec4 vMagicStyle;
      float hash(float n){return fract(sin(n*127.1)*43758.5453);}
      void main(){float ink=0.0,clock=uTime+vMagicStyle.w*.1;vec2 p=vMagicUv;
-       for(int i=0;i<6;i++){float j=float(i),seed=hash(j+1.0),x=fract(seed+clock*vMagicStyle.z*(.7+.6*seed));
-         float dx=(p.x-x)/.35,y=(j+.5)/6.0+(seed-.5)*.065;
+       for(int i=0;i<${profiles.windblownStamina.frequency};i++){float j=float(i),seed=hash(j+1.0),x=fract(seed+clock*vMagicStyle.z*(.7+.6*seed));
+         float dx=(p.x-x)/.35,y=(j+.5)/${profiles.windblownStamina.frequency}.0+(seed-.5)*.065;
          float bend=1.2*(sin(dx*3.14159265+seed*2.0)*.09+dx*dx*.1),taper=sin(clamp(dx+.5,0.0,1.0)*3.14159265);
          float stroke=(1.0-smoothstep(.013*.42,.013,abs(p.y-y-bend)/max(.15,taper)))*taper;ink=max(ink,stroke);}
        float edge=smoothstep(0.0,.08,p.x)*(1.0-smoothstep(.92,1.0,p.x))*smoothstep(0.0,.06,p.y)*(1.0-smoothstep(.94,1.0,p.y));
@@ -841,6 +842,12 @@ function createBatch(scene,limit=capacity,options={}){
    const index=fields.count++;fieldWorld.compose(fieldCenter,fieldQuat,fieldScale);matrix.multiplyMatrices(inverse,fieldWorld);fields.object.setMatrixAt(index,matrix);
    fieldColor.setHex(p.tint);fields.color.setXYZ(index,fieldColor.r,fieldColor.g,fieldColor.b);
    const family=familyIndex(p.shape);fields.style.setXYZW(index,Math.max(0,family),fieldMode,p.speed,phase+familySeeds[Math.max(0,family)]);
+   if(authored&&id==='trembling'&&(node||warpContext?.canRefraction)){
+     // Fixed screen-horizontal oscillation reads as shivering even when stationary. Keep the authored fragments as a visible cue on all renderers.
+     position.copy(fieldCenter).addScaledVector(toward,.055).applyMatrix4(inverse);
+     scale.set(fieldScale.x*1.5,fieldScale.y*1.15,1);matrix.compose(position,cameraRotation,scale);
+     warp??=aux('warp');addAux(warp,warpCount++,trembleWarpProfile,phase,1,0);
+   }
    fieldCount++;if(headOnly)headFields++;else bodyFields++;return true;
  }
  // Three concentric closed torus volumes in a single mesh. The regular

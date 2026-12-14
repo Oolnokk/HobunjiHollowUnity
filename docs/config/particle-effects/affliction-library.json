@@ -202,7 +202,7 @@
       "category": "affliction",
       "recipe": "status-windblownStamina",
       "path": "afflictions/windblownStamina.json",
-      "metaphor": "Fast directional wind-demo streaks and real directional refraction flowing across the body",
+      "metaphor": "Dense fast directional wind-demo streaks and real directional refraction flowing across the body",
       "gameplayCycle": false
     },
     {
@@ -400,7 +400,7 @@
       "category": "debuff",
       "recipe": "status-trembling",
       "path": "afflictions/trembling.json",
-      "metaphor": "Shivering tapered aura fragments",
+      "metaphor": "Rapid horizontal refraction with shivering tapered aura fragments",
       "gameplayCycle": false
     },
     {
