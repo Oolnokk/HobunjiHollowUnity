@@ -652,45 +652,62 @@
     }
     syncCarrierRearPortrait(backXrayActive?backCarryRoot():carryDeps()?.playerMesh,!!backXrayActive);
   }
-  // Keep scenery depth tests. Only the rear-facing base color draw defers
-  // child depth writes, so the carrier's later rear portrait covers the child.
-  // No new pass, and stowed/dropped children never enter this transaction.
+  // The rear portrait exception is scoped to the live in-arms child's color
+  // draw. World depth tests remain active and all material state is restored
+  // before outline/depth replays. No new draw or scene traversal is required.
   function withHeldBabyDepth(camera,draw){
     lastHeldBabyRearView=false;
-    if(held?.kind!=='familyBaby'||!held.group?.visible||!camera?.matrixWorld)return draw();
-    // A hidden carrier (cutscene/zone transition) must not modify even the child's render state.
-    for(let node=held.group.parent;node;node=node.parent)if(node.visible===false)return draw();
-    const portrait=backCarryPortrait(carryDeps()?.playerMesh);
-    if(!portrait?.matrixWorld)return draw();
+    const playerChild=held?.kind==='familyBaby'&&held.group?.visible?held:null; // Player's actual hand slot.
+    const npcEntries=window.FamilyBabyBurdens?.heldNpcVisuals?.(); // Only active spouse-held entries, no scan of family or NPC registries.
+    if((!playerChild&&!npcEntries)||!camera?.matrixWorld)return draw();
     if(camera.updateWorldMatrix)camera.updateWorldMatrix(true,false);
     else camera.updateMatrixWorld?.();
-    portrait.updateWorldMatrix?.(true,false);
-    const p=portrait.matrixWorld.elements,c=camera.matrixWorld.elements; // Live portrait +Z and camera.
-    const rear=camera.isOrthographicCamera
-      ? c[8]*p[8]+c[9]*p[9]+c[10]*p[10]<0
-      : (c[12]-p[12])*p[8]+(c[13]-p[13])*p[9]+(c[14]-p[14])*p[10]<0;
-    if(!rear)return draw();
-    lastHeldBabyRearView=true;
-    const materials=new Map(),orders=new Map(); // Only allocated while drawing a rear-facing held child.
-    const defer=mesh=>{
+    const c=camera.matrixWorld.elements; // Shared current camera transform.
+    let materials,orders; // Allocate only if at least one rear-facing carried child needs an override.
+    function visible(node){
+      for(;node;node=node.parent)if(node.visible===false)return false;
+      return true;
+    }
+    function isRear(group,portrait){
+      if(!group?.visible||!visible(group)||!portrait?.matrixWorld||!visible(portrait))return false;
+      portrait.updateWorldMatrix?.(true,false);
+      const p=portrait.matrixWorld.elements; // Actual portrait forward axis, not logical movement heading.
+      return camera.isOrthographicCamera
+        ? c[8]*p[8]+c[9]*p[9]+c[10]*p[10]<0
+        : (c[12]-p[12])*p[8]+(c[13]-p[13])*p[9]+(c[14]-p[14])*p[10]<0;
+    }
+    function defer(mesh,order){
       if(!mesh?.parent||mesh.visible===false)return;
+      if(order!==undefined){
+        (orders||=new Map()).set(mesh,mesh.renderOrder);
+        mesh.renderOrder=order;
+      }
       for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material])){
-        if(!material||materials.has(material))continue;
+        if(!material)continue;
+        materials||=new Map();
+        if(materials.has(material))continue;
         materials.set(material,[material.depthWrite,material.depthTest,material.transparent]);
         material.depthTest=true;material.depthWrite=false;material.transparent=true;
       }
-    };
+    }
     try{
-      for(const [mesh,snapshot] of heldRenderOrders)if(snapshot.mode==='heldBaby')defer(mesh);
-      for(const mesh of heldBabyLimbs){
-        orders.set(mesh,mesh.renderOrder);
-        mesh.renderOrder=CARRIED_VESSEL_RENDER_ORDER-.01; // After opaque world, before child and rear portrait.
-        defer(mesh);
+      if(playerChild&&isRear(playerChild.group,backCarryPortrait(carryDeps()?.playerMesh))){
+        lastHeldBabyRearView=true;
+        for(const [mesh,snapshot] of heldRenderOrders)if(snapshot.mode==='heldBaby')defer(mesh);
+        for(const mesh of heldBabyLimbs)defer(mesh,CARRIED_VESSEL_RENDER_ORDER-.01);
+      }
+      if(npcEntries)for(const entry of npcEntries){
+        if(entry.child?.carryBy!=='spouse'||entry.child.carryPose!=='arms'||entry.burden?.flying)continue;
+        const root=entry.npcGripRoot,group=entry.burden?.group; // Exact carrier avatar, not the player or child's hidden walker.
+        const portrait=root?.userData?.neckRig?.skinnedPlane||root?.getObjectByName?.('npc_avatar_front_plane');
+        if(!isRear(group,portrait))continue;
+        for(const mesh of entry.npcHeldMeshes||[])
+          defer(mesh,CARRIED_VESSEL_RENDER_ORDER-(mesh.userData?.familyBabyLimbPart ? .01 : 0));
       }
       return draw();
     }finally{
-      for(const [mesh,order] of orders)mesh.renderOrder=order;
-      for(const [material,[write,test,transparent]] of materials){
+      if(orders)for(const [mesh,order] of orders)mesh.renderOrder=order;
+      if(materials)for(const [material,[write,test,transparent]] of materials){
         material.depthWrite=write;material.depthTest=test;material.transparent=transparent;
       }
     }
