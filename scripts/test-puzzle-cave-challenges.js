@@ -267,6 +267,10 @@ assert.equal(parent.children.length,0,'cave teardown has no permanent authored s
     getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0,
   });
   assert.equal(high.sconces.length,4,'late world fire puzzles contain four targets');
+  for(const s of high.sconces.slice(2)){
+    assert.equal(s.bracket.position.y,.16,'without a floor sampler a freestanding cup rests on the room floor');
+    assert(Math.abs(s.flame.position.y-.38)<1e-9,'freestanding flame moves with its cup');
+  }
   assert(high.sconces.every(s=>Math.abs(s.x-(room.x+room.w/2))>=2.5),'extra targets never occupy the central passage');
   for(const sconce of high.sconces.slice(0,3)){hot.add(sconce.x+','+sconce.z);high.tick(.016);hot.clear();}
   assert.equal(highCompleted,0,'three targets cannot open a four-target gate');
@@ -274,5 +278,31 @@ assert.equal(parent.children.length,0,'cave teardown has no permanent authored s
   hot.add(last.x+','+last.z);high.tick(.016);hot.clear();
   assert.equal(highCompleted,1,'the fourth target opens the gate exactly once');
   high.dispose();
+}
+// Exercise distinct floor heights at each side-aisle brazier, with both higher-difficulty counts.
+for(const count of [3,4]){
+  const samples=[]; // The existing floor sampler records world coordinates, not the door's elevation.
+  const sampleCaveFloorY=(x,z)=>{samples.push([x,z]);return x<room.x+room.w/2 ? .24 : -.11;};
+  const cave=compose({THREE,parent,room,id:'grounded-fire-'+count,kind:'fireSconces',y:0,area,
+    authoredCliffDoor:true,sconceCount:count,sampleCaveFloorY,isActive:()=>true,onSolved:()=>{},
+    DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
+    groundFire:{intersects:()=>false},getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0});
+  for(const s of cave.sconces){
+    const floor=s.x<room.x+room.w/2 ? .24 : -.11; // Deliberately different support under left and right cups, including negative terrain.
+    const expected=s.index<2?1.20:floor+.16;
+    assert(Math.abs(s.bracket.position.y-expected)<1e-9,'only freestanding cups follow their local floor');
+    assert(Math.abs(s.flame.position.y-expected-.22)<1e-9,'flame and outgoing ignition bounds follow cup');
+    if(s.index>=2){
+      assert(samples.some(([x,z])=>x===s.x&&z===s.z),'support sampled at the actual cup position');
+      assert.equal(s.x,room.x+room.w/2+(s.index===2?-3:3),'ground cup stays on the generator-reserved side-aisle tile');
+      assert(Math.abs(s.z-(room.z+room.d/2))<1e-9,'ground cup stays centered along the reserved row');
+      for(const coordinate of [s.x,s.z])assert(Math.floor(coordinate-.32)===Math.floor(coordinate+.32),'the entire cup base sits on a single tile');
+    }
+  }
+  cave.tick(.016);
+  assert.equal(registeredFireTargets.size,count,'all grounded and wall-mounted cups remain ignition targets');
+  for(const s of cave.sconces)assert([...registeredFireTargets.values()].some(target=>target.object===s.bracket),'incoming ignition uses the relocated mesh');
+  cave.dispose();
+  assert.equal(registeredFireTargets.size,0,'grounded cups release ignition targets');
 }
 console.log('Puzzle Cave chambers: manual instrument notes, plate-only score reveal, dual fire sconces, gate rising, one-shot solve and disposal PASS.');
