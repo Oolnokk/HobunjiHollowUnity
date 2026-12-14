@@ -459,7 +459,7 @@
       source: options.source || previous?.source || null,
     };
     store[id] = entry;
-    if (!previous && window.GpuMagicStatusVfx?.isEnabled?.(id)) window.StatusVfx?.changed?.(entity,id,stacks); // Refreshes keep the existing presentation owner.
+    if (!previous && (window.GpuMagicStatusVfx?.isEnabled?.(id) ?? window.GpuMagicStatusVfx?.has?.(id))) window.StatusVfx?.changed?.(entity,id,stacks); // Refreshes keep the existing presentation owner.
     if (options.visualTint) window.StatusVfx?.setTint?.(entity,id,options.visualTint); // A successful magical refresh also updates its source color.
     window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
@@ -954,7 +954,7 @@
     setAffliction(entity, "kindlingHealth", 0);
     setAffliction(entity, "burningHealth", beforeBurning + kindling);
     const converted = round1(getAffliction(entity, "burningHealth") - beforeBurning);
-    if (converted > 0 && kindlingTint && !window.StatusVfx?.tintFor?.(entity,'burningHealth')) window.StatusVfx?.setTint?.(entity,'burningHealth',kindlingTint);
+    if (converted > 0 && kindlingTint && (reason === 'spontaneous ignition' || !window.StatusVfx?.tintFor?.(entity,'burningHealth'))) window.StatusVfx?.setTint?.(entity,'burningHealth',kindlingTint);
     if (converted > 0) window.EnchantmentSystem?.logEvent?.(`Kindling converted to Burning (${converted}, ${reason})`);
     return converted;
   }

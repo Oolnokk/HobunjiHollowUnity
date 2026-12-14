@@ -1011,7 +1011,7 @@
       clearAllEmitters(); // Also clears overlay padding on the old blade rather than leaving drifting sprites on another item.
       lastEvent = heldWeaponKey ? `held melee weapon: ${heldWeaponKey}` : 'melee weapon not held; aura cleared';
     }
-    window.StatusVfx?.setLivingGustHeld?.(window.Combat?.deps?.player,!!heldWeaponKey&&!!heldWeaponVisual&&!!window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey),heldWeaponKey&&window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey)?colorForStatusSource(heldWeaponKey,window.Combat?.deps?.player):null);
+    if (!heldWeaponKey || !heldWeaponVisual) window.StatusVfx?.setLivingGustHeld?.(window.Combat?.deps?.player,false);
     if (!heldWeaponKey) return;
     const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : performance.now(); // Used as scheduler/RAF-compatible wall time.
     const previous = activeSnapshot?.updatedAt ?? now; // Used to derive a bounded visual-only delta time.
@@ -1020,6 +1020,8 @@
 
     if (now - lastScanAt >= SCAN_INTERVAL_MS) {
       lastScanAt = now;
+      const gustHeld = !!heldWeaponVisual && !!window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey); // Reuse the existing scan cadence; no palette resolution on each rendered frame.
+      window.StatusVfx?.setLivingGustHeld?.(window.Combat?.deps?.player,gustHeld,gustHeld?colorForStatusSource(heldWeaponKey,window.Combat?.deps?.player):null);
       const generation = ++scanGeneration; // Captured by this async scan; any newer scan/config refresh invalidates its eventual result.
       resolveActiveSnapshot().then(snapshot => {
         if (generation !== scanGeneration || activeHeldWeaponKey() !== heldWeaponKey) return;

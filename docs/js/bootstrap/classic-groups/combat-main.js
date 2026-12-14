@@ -36,7 +36,7 @@
     "js/combat/combat-enchantments.js?v=20261214statusSourceTint1",
     "js/combat/fey-illusions.js?v=20261214statusSourceTint1",
     "js/combat/fey-hyped-attacks.js?v=20261213groundPursuit2",
-    "js/combat/weapon-enchantment-vfx.js?v=20261214statusSourceTint1",
+    "js/combat/weapon-enchantment-vfx.js?v=20261214statusSourceTint2",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
