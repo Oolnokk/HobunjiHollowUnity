@@ -1515,7 +1515,7 @@
         streamVisuals: true, // Logical herd adults are promoted by distance instead of allocating every rig at zone entry.
         wildlifeRole: 'prey', // Used by chunk-local faction ecology; roaming herds are valid Porakaneki hunting targets.
         herdKey,
-        ...(tile && anchor.patchId != null ? { grazingTile:{x:tile.x,y:tile.y}, grazingPatchId:anchor.patchId } : {}), // Real station pathing, not just a random wander radius.
+        ...(tile && anchor.patchId != null && (speciesKey === MOOT_SPECIES || speciesKey === VOORG_ASS_SPECIES || speciesKey === 'puktuk' || speciesKey === 'uumkaoii-wild') ? { grazingTile:{x:tile.x,y:tile.y}, grazingPatchId:anchor.patchId } : {}), // Real station pathing, not just a random wander radius.
         wildlifeTier, // Shared by ordinary members and the Herd-Mother.
         herdHomeX: anchor.x,
         herdHomeY: anchor.y,
