@@ -2,7 +2,7 @@
 // billboard batch; the CPU supplies live anatomical anchors, never particles.
 (function(global){
 'use strict';
-const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),PORTRAIT=Object.freeze(['portrait']),EYES=Object.freeze(['leftEye','rightEye']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
+const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),PORTRAIT=Object.freeze(['portrait']),HEAD_PARTICLES=Object.freeze(['headParticles']),EYES=Object.freeze(['leftEye','rightEye']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
 const EYE_SCALE=.3,EYE_DIAMETER=.13*EYE_SCALE; // Small spherical eye volumes, centered on skinned authored eye pixels.
 const profile=(anchors,tint,shape,frequency,speed,size)=>Object.freeze({anchors,tint,shape,frequency,speed,size});
 // Palette and anatomical metaphors originate in the existing editor recipes.
@@ -28,16 +28,16 @@ const profiles=Object.freeze({
  pactHealth:profile(HANDS,0x976ec9,9,8,-.75,.73),
  guardianHealth:profile(PORTRAIT,0xf4f0e7,11,4,0.5,.68),
  dementedStamina:profile(HEAD,0xd2a0ee,10,4,2,1.08),
- panickedStamina:profile(EYES,0xffae55,12,9,0.68,.72),
+ panickedStamina:profile(HEAD_PARTICLES,0xffae55,12,9,0.68,.72),
  hypedStamina:profile(HANDS,0xffef9b,12,4,0.62,.63),
- entrancedHealth:profile(EYES,0xd2a0ee,12,6,0.55,.57),
+ entrancedHealth:profile(HEAD_PARTICLES,0xd2a0ee,12,6,0.55,.57),
  frostbittenStamina:profile(FEET,0xc9eaff,7,6,3.6,.46),
  burningHealth:profile(FEET,0xffad4e,8,8,2.1,.53), // Canonical localized fire only.
  kindlingHealth:profile(HANDS,0xe5a246,8,3,.38,.46),
  rentHealth:profile(PORTRAIT,0x32b4e5,11,3,-.45,.68),
  sicced:profile(PORTRAIT,0x9b77df,9,3,1.2,.62),
- falseBearing:profile(EYES,0xd2a3ed,12,2,0.7,.73),
- dread:profile(EYES,0x9d7ab9,12,3,0.56,.53),
+ falseBearing:profile(HEAD_PARTICLES,0xd2a3ed,12,2,0.7,.73),
+ dread:profile(HEAD_PARTICLES,0x9d7ab9,12,3,0.56,.53),
  lingering:profile(PORTRAIT,0x91a4ba,9,4,.5,.55),
  aggravated:profile(PORTRAIT,0xe77e83,8,5,1.75,.54),
  disoriented:profile(PORTRAIT,0xb9a2e9,12,4,.48,.58),
@@ -259,19 +259,20 @@ const familySeeds=Object.freeze([1.17,3.41,5.83,8.29,11.71]); // Distinct angula
 const deformationVariants=Object.freeze(Object.fromEntries(['Tothal','Hronal','Kanthic','Ohthic','Fey'].map(f=>[f,animations])));
 const variantFor=Object.freeze({livingGust:1,currentStamina:1,furiousStamina:1,unshackledStamina:0,weightlessStamina:2,resoluteFooting:4,resoluteHealth:0,moralizedStamina:0,mirroredHealth:3,pactHealth:2,guardianHealth:0,soulweightedHealth:3,veilmarkedHealth:4,rentHealth:3,sicced:1,lingering:3,aggravated:0,disoriented:4,trembling:4,startled:0,exposed:4,sapped:3,unsteady:4,reeling:1,heavy:3,sluggish:1,brittle:4,taxed:3,enfeebled:3,inhibited:3,hypedStamina:4,dread:4,panickedStamina:4,entrancedHealth:2,falseBearing:4});
 const EYE_EFFECTS_ENABLED=false; // Authored eye coordinates are retained for later reactivation.
-const targets=Object.freeze({hands:HANDS,feet:FEET,portrait:Object.freeze(['portrait'])});
+const targets=Object.freeze({hands:HANDS,feet:FEET,portrait:PORTRAIT,head:HEAD_PARTICLES});
 const familyIndex=shape=>shape===7||shape===6?0:shape===8?1:shape===9?2:shape===11?3:shape===12?4:-1;
 const animationIndex=v=>Math.max(0,Math.min(5,Math.floor(Number(v)||0)));
 const special=id=>id==='burningHealth'||id==='kindlingHealth'||id==='leadboundStamina'||id==='windblownStamina';
 // Shared authored surface textures. A one-pixel white placeholder keeps
 // slow/missing assets usable and avoids one image allocation per limb.
 const auraTextureCache=new WeakMap();
-function auraTexture(T,name){
- let cache=auraTextureCache.get(T);if(!cache){cache=new Map();auraTextureCache.set(T,cache);}if(cache.has(name))return cache.get(name);
+function auraTexture(T,name,ice=false){
+ const key=ice?name+'#ice':name;
+ let cache=auraTextureCache.get(T);if(!cache){cache=new Map();auraTextureCache.set(T,cache);}if(cache.has(key))return cache.get(key);
  let texture;
- if(global.document?.createElement&&T.TextureLoader){const canvas=global.document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,1,1);texture=new T.Texture(canvas);texture.needsUpdate=true;new T.TextureLoader().load('assets/textures/'+name,loaded=>{texture.image=loaded.image;texture.needsUpdate=true;loaded.dispose();},undefined,()=>{});}
+ if(global.document?.createElement&&T.TextureLoader){const canvas=global.document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,1,1);texture=new T.Texture(canvas);texture.needsUpdate=true;new T.TextureLoader().load('assets/textures/'+name,loaded=>{let image=loaded.image;if(ice){try{const c=global.document.createElement('canvas');c.width=image.width;c.height=image.height;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);const data=ctx.getImageData(0,0,c.width,c.height);for(let i=0;i<data.data.length;i+=4){const a=data.data,y=.2126*a[i]+.7152*a[i+1]+.0722*a[i+2];a[i]=a[i+1]=a[i+2]=Math.round(145+y*.43);}ctx.putImageData(data,0,0);image=c;}catch(_){/* keep the blue vertex tint if the texture cannot be read */}}texture.image=image;texture.needsUpdate=true;loaded.dispose();},undefined,()=>{});}
  else{texture=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);texture.needsUpdate=true;}
- texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.colorSpace=T.SRGBColorSpace;texture.name=name;cache.set(name,texture);return texture;
+ texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.colorSpace=T.SRGBColorSpace;texture.name=key;cache.set(key,texture);return texture;
 }
 function limbMaterial(T,node,isWarp,daughter=false){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.FrontSide};
@@ -506,14 +507,14 @@ function createCasingPool(T,scene,limit,node){
  // The authored source geometry is extruded once, then reused by every
  // foot sharing that geometry and fixed local backward direction.
  const carved=auraTexture(T,'carved_smooth.png'); // Vertex colors fill the shared stone texture with ice-blue or stone-brown.
- const crystalMaterials={frostbittenStamina:new T.MeshBasicMaterial({map:carved,vertexColors:true,transparent:true,opacity:.88,depthWrite:true,side:T.DoubleSide}),temperedFooting:new T.MeshBasicMaterial({map:carved,vertexColors:true,depthWrite:true,side:T.DoubleSide})};
+ const crystalMaterials={frostbittenStamina:new T.MeshBasicMaterial({map:auraTexture(T,'carved_smooth.png',true),vertexColors:true,transparent:true,opacity:.88,depthWrite:true,side:T.DoubleSide,toneMapped:false}),temperedFooting:new T.MeshBasicMaterial({map:carved,vertexColors:true,depthWrite:true,side:T.DoubleSide})};
  const backward=new T.Vector3(0,0,-1),relative=new T.Matrix4(),shellCap=96;let frame=0;
  function crystal(kind,source,direction){
    const baseRadius=global.HobunjiGpuAuraLayout?.crystalRadius?.(kind)??.9; // Radius edits invalidate only the affected cached crystal shell.
    const key=kind+'::'+source.uuid+'::'+baseRadius+'::'+(direction?direction.toArray().map(v=>v.toFixed(2)).join(','):'ice');
    let entry=generated.get(key);if(entry){entry.frame=frame;return entry.geometry;}
    const generator=global.IceStalagmiteCoverage;
-   const geometry=generator?.buildShell?.(T,source,{seed:'aura-'+kind,count:7,baseRadius,color:kind==='temperedFooting'?0xa58a72:0x9cd7f2,direction});
+   const geometry=generator?.buildShell?.(T,source,{seed:'aura-'+kind,count:7,baseRadius,color:kind==='temperedFooting'?0xa58a72:0x65cfff,direction});
    if(!geometry)return null;generated.set(key,{geometry,frame});return geometry;
  }
  function binding(root){
@@ -576,6 +577,34 @@ function createMitosisPool(T,scene,limit,node){
    scale.setScalar(Math.max(.0001,rad*2*DAUGHTER_SCALE));matrix.compose(p,q,scale);const o=fall?(drops??=mesh(true)):(bubbles??=mesh(false));o.setMatrixAt(index,matrix);color.setHex(profile.tint);o.geometry.getAttribute('daughterTint').setXYZ(index,color.r,color.g,color.b);o.geometry.getAttribute('daughterStyle').setXYZ(index,profile.shape,profile.speed,phase);if(fall)d++;else n++;
  },end(){for(const [o,count] of [[bubbles,n],[drops,d]]){if(!o)continue;o.count=count;o.visible=count>0;if(count){o.material.uniforms.uTime.value=clock;for(const [attr,length] of [[o.instanceMatrix,count*16],[o.geometry.getAttribute('daughterTint'),count*3],[o.geometry.getAttribute('daughterStyle'),count*3]]){if(attr.clearUpdateRanges){attr.clearUpdateRanges();attr.addUpdateRange(0,length);}else if(attr.updateRange){attr.updateRange.offset=0;attr.updateRange.count=length;}attr.needsUpdate=true;}}}return n+d;},drawCalls(){return Number(n>0)+Number(d>0);},dispose(){for(const o of [bubbles,drops]){if(!o)continue;scene.remove(o);o.material.dispose();o.dispose?.();}sphere?.dispose();drop?.dispose();}};
 }
+// Surrounding effects share a single bounded GPU draw. Each instance is an
+// actor-sized field of sparse motes, not a solid portrait surface. Particle
+// motion is evaluated on the GPU from clock, seed and the authored family.
+const MOTES_PER_FIELD=14;
+function surroundingGeometry(T){
+ const base=new T.OctahedronGeometry(.5,0),p=base.attributes.position,n=base.attributes.normal,positions=[],normals=[],indices=[];
+ for(let i=0;i<MOTES_PER_FIELD;i++)for(let j=0;j<p.count;j++){positions.push(p.getX(j),p.getY(j),p.getZ(j));normals.push(n.getX(j),n.getY(j),n.getZ(j));indices.push(i);}
+ base.dispose();const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));g.setAttribute('moteIndex',new T.Float32BufferAttribute(indices,1));return g;
+}
+function surroundingMaterial(T,node){
+ const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false};
+ if(node){
+   const N=T.TSL,{attribute,uniform,varying,vec3,vec4,fract,sin,cos,mix,step,smoothstep,abs}=N,m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_surrounding_tsl';
+   const clock=uniform(0);m.uniforms={uTime:clock};
+   const i=attribute('moteIndex','float'),style=attribute('fieldStyle','vec4'),tint=varying(attribute('fieldTint','vec3'),'vFieldTint'),family=varying(style.x,'vFieldFamily');
+   const seed=fract(i.mul(.61803399).add(style.w.mul(.13))),t=clock.mul(style.z.abs().mul(.18).add(.12)).add(seed).add(style.w.mul(.11)),cycle=fract(t),a=i.mul(2.399963).add(style.w).add(t.mul(2.5));
+   const falling=step(2.5,style.y).mul(step(3.5,style.y).oneMinus()),trailing=step(.5,style.y).mul(step(1.5,style.y).oneMinus()),rising=step(1.5,style.y).oneMinus().add(step(1.5,style.y).mul(step(2.5,style.y).oneMinus())).mul(trailing.oneMinus());
+   const radius=seed.mul(.10).add(.42),height=mix(cycle.sub(.5),N.float(.5).sub(cycle),falling),y=mix(height,sin(a.mul(.7)).mul(.4),trailing);
+   const center=vec3(cos(a).mul(radius),y,sin(a).mul(radius).sub(cycle.mul(rising.mul(.18).add(trailing.mul(.36)))));
+   const size=seed.mul(.055).add(.045),stretch=mix(1,2.2,step(.5,style.x).oneMinus()),q=N.positionLocal.mul(vec3(size,size.mul(stretch),size));
+   m.positionNode=center.add(q);const fade=varying(smoothstep(0,.15,cycle).mul(smoothstep(.78,1,cycle).oneMinus()),'vMoteFade');
+   const edge=abs(N.normalView.z),dark=step(1.5,family).mul(step(2.5,family).oneMinus()),rgb=mix(tint.mul(1.45).add(vec3(.15)),mix(tint.mul(.12),tint.mul(1.5),edge.oneMinus()),dark);
+   m.fragmentNode=vec4(rgb,fade.mul(mix(.50,.72,dark)));return m;
+ }
+ return new T.ShaderMaterial({...common,name:'gpu_magic_surrounding_glsl',uniforms:{uTime:{value:0}},
+ vertexShader:'attribute float moteIndex;attribute vec4 fieldStyle;attribute vec3 fieldTint;uniform float uTime;varying vec3 vTint;varying float vFade,vFamily,vEdge;void main(){float i=moteIndex,seed=fract(i*.61803399+fieldStyle.w*.13),t=uTime*(abs(fieldStyle.z)*.18+.12)+seed+fieldStyle.w*.11,c=fract(t),a=i*2.399963+fieldStyle.w+t*2.5;float fall=step(2.5,fieldStyle.y)*(1.-step(3.5,fieldStyle.y)),trail=step(.5,fieldStyle.y)*(1.-step(1.5,fieldStyle.y)),rise=(1.-step(1.5,fieldStyle.y)+step(1.5,fieldStyle.y)*(1.-step(2.5,fieldStyle.y)))*(1.-trail);float r=.42+.10*seed,y=mix(mix(c-.5,.5-c,fall),sin(a*.7)*.4,trail),sz=.045+.055*seed;vec3 center=vec3(cos(a)*r,y,sin(a)*r-c*(rise*.18+trail*.36));vec3 q=position*vec3(sz,sz*mix(1.,2.2,1.-step(.5,fieldStyle.x)),sz);vTint=fieldTint;vFamily=fieldStyle.x;vFade=smoothstep(0.,.15,c)*(1.-smoothstep(.78,1.,c));vEdge=abs(normalize(normalMatrix*normal).z);gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(center+q,1.);}',
+ fragmentShader:'varying vec3 vTint;varying float vFade,vFamily,vEdge;void main(){float dark=step(1.5,vFamily)*(1.-step(2.5,vFamily));vec3 rgb=mix(vTint*1.45+vec3(.15),mix(vTint*.12,vTint*1.5,1.-vEdge),dark);gl_FragColor=vec4(rgb,vFade*mix(.50,.72,dark));}'});
+}
 function createBatch(scene,limit=capacity,options={}){
  const T=global.THREE;if(!scene||!T?.InstancedMesh||!T?.InstancedBufferAttribute)return null;
  const cap=Math.max(1,Math.min(capacity,Math.floor(limit)||capacity));
@@ -629,7 +658,7 @@ function createBatch(scene,limit=capacity,options={}){
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
-   frameSerial++;portraitCount=0;portraitCells=0;impactCount=0;count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
+   fieldCount=0;bodyFields=0;headFields=0;impactCount=0;count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    mitosis.begin(time);
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);casings.begin();return;}
@@ -638,33 +667,53 @@ function createBatch(scene,limit=capacity,options={}){
    scene.getWorldQuaternion(sceneRotation);cameraRotation.premultiply(sceneRotation.invert());
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
- const portraitShells=new Map(),MAX_PORTRAIT_SHELLS=12;let frameSerial=0,portraitCount=0,portraitCells=0; // Cache only active/recent silhouette volumes, with a strict actor cap.
+ let fields=null,fieldCount=0,bodyFields=0,headFields=0;
+ const fieldHead=new T.Vector3(),fieldFoot=new T.Vector3(),fieldOther=new T.Vector3(),fieldCenter=new T.Vector3(),fieldScale=new T.Vector3(),fieldQuat=new T.Quaternion(),fieldWorld=new T.Matrix4(),fieldColor=new T.Color(),fieldRootScale=new T.Vector3();
+ function addField(p,anatomy,phase,variant,headOnly,layout){
+   if(fieldCount>=cap)return false;
+   const root=anatomy.root||anatomy.avatar,avatar=anatomy.avatar||root;
+   if(!anatomy.resolve('head',fieldHead))return false;
+   if(!Number.isFinite(fieldHead.x+fieldHead.y+fieldHead.z))return false;
+   const h=Number(avatar?.userData?.portraitModelHeight)||1,w=Number(avatar?.userData?.portraitModelWidth)||h*.7;
+   root?.getWorldScale?.(fieldRootScale)||fieldRootScale.set(1,1,1);
+   const height=Math.max(.15,h*Math.abs(fieldRootScale.y)),width=Math.max(.15,w*Math.abs(fieldRootScale.x));
+   root?.getWorldQuaternion?.(fieldQuat)||fieldQuat.identity();
+   if(headOnly){
+     const bounds=avatar?.userData?.neckRig?.headBoundsPx,canvas=avatar?.userData?.sourceCanvas;
+     const hw=bounds&&canvas?.width?Math.max(.18,width*(bounds.right-bounds.left)/canvas.width):width*.65;
+     const hh=bounds&&canvas?.height?Math.max(.18,height*(bounds.bottom-bounds.top)/canvas.height):height*.42;
+     fieldCenter.copy(fieldHead);fieldScale.set(hw*1.75,hh*1.6,hw*1.7);
+   }else{
+     const left=anatomy.resolve('leftFoot',fieldFoot),right=anatomy.resolve('rightFoot',fieldOther);
+     if(left&&right)fieldFoot.add(fieldOther).multiplyScalar(.5);else if(right)fieldFoot.copy(fieldOther);else if(!left){if(!anatomy.resolve('ground',fieldFoot))fieldFoot.copy(fieldHead).add(new T.Vector3(0,-height,0));}
+     fieldCenter.copy(fieldFoot).lerp(fieldHead,.53);
+     const span=Math.max(height*.65,fieldFoot.distanceTo(fieldHead));
+     fieldScale.set(width*1.25,span+height*.25,width*1.10);
+   }
+   if(layout){fieldCenter.x+=layout.offset[0];fieldCenter.y+=layout.offset[1];fieldCenter.z+=layout.offset[2];fieldScale.x*=layout.scale[0];fieldScale.y*=layout.scale[1];fieldScale.z*=layout.scale[2];}
+   if(!fields){const g=surroundingGeometry(T),m=surroundingMaterial(T,node);const style=new T.InstancedBufferAttribute(new Float32Array(cap*4),4),color=new T.InstancedBufferAttribute(new Float32Array(cap*3),3);style.setUsage(T.DynamicDrawUsage);color.setUsage(T.DynamicDrawUsage);g.setAttribute('fieldStyle',style);g.setAttribute('fieldTint',color);fields={object:makeAuxMesh(T,scene,g,m,cap,'gpu_magic_surrounding_batch'),style,color};fields.object.renderOrder=4;}
+   fieldWorld.compose(fieldCenter,fieldQuat,fieldScale);matrix.multiplyMatrices(inverse,fieldWorld);fields.object.setMatrixAt(fieldCount,matrix);
+   fieldColor.setHex(p.tint);fields.color.setXYZ(fieldCount,fieldColor.r,fieldColor.g,fieldColor.b);
+   const family=familyIndex(p.shape);fields.style.setXYZW(fieldCount,Math.max(0,family),variant,p.speed,phase+familySeeds[Math.max(0,family)]);
+   fieldCount++;if(headOnly)headFields++;else bodyFields++;return true;
+ }
  const impactSlots=[],impactProfile={},impactDirection=new T.Vector3(),impactCenter=new T.Vector3(),impactAxis=new T.Vector3(0,0,1);let impactGeometry=null,impactMaterial=null,impactCount=0;
  const eyeRoots=new WeakMap(),tintedProfile={},customProfile={};let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
  function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);root.userData.auraEye=true;}root.position.copy(position);root.quaternion.identity();root.scale.setScalar(EYE_DIAMETER);root.updateMatrixWorld(true);return root;}
- function portraitRoot(anatomy){
-   const avatar=anatomy.avatar;if(!avatar)return null;
-   let entry=portraitShells.get(avatar);
-   if(entry&&(entry.shell.canvas!==avatar.userData?.sourceCanvas||entry.shell.source!==avatar.userData?.neckRig?.skinnedPlane)){entry.shell.dispose();portraitShells.delete(avatar);entry=null;}
-   if(!entry){if(portraitShells.size>=MAX_PORTRAIT_SHELLS){for(const [key,old] of portraitShells){if(old.frame!==frameSerial){old.shell.dispose();portraitShells.delete(key);break;}}}if(portraitShells.size>=MAX_PORTRAIT_SHELLS)return null;
-     const shell=global.ParticleAnatomy?.createPortraitAuraShell?.(T,avatar);if(!shell)return null;entry={shell,frame:-1,valid:false};portraitShells.set(avatar,entry);}
-   if(entry.frame!==frameSerial){entry.frame=frameSerial;entry.valid=entry.shell.update();if(entry.valid){portraitCount++;portraitCells+=entry.shell.stats().cells;}}
-   return entry.valid?entry.shell:null;
- }
  function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null,target=null,transition=1){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
-   if(!EYE_EFFECTS_ENABLED&&(target==='eyes'||(!target&&base?.anchors===EYES)))return false;
+   if(target==='eyes')target='head'; // Older editor presets now select floating head motes.
    variant=Math.min(4,animationIndex(variant));let p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});
    let localizedFire=false,fx=1,fy=0;billboardRotation.copy(cameraRotation);
    if(p.shape===6&&direction){flow.set(Number(direction.x)||0,0,Number(direction.y)||0).applyQuaternion(viewRotation);const angle=Math.atan2(flow.y,flow.x);if(flow.x*flow.x+flow.y*flow.y>1e-8){fx=Math.cos(angle);fy=Math.sin(angle);billboardRotation.multiply(roll.setFromAxisAngle(axis,angle));}}
    for(let i=0;i<p.anchors.length;i++){
      if(admitted>=cap){dropped++;continue;}
-     const portrait=p.anchors[i]==='portrait',shell=portrait?portraitRoot(anatomy):null;
-     if(portrait?!shell:!anatomy.resolve(p.anchors[i],position))continue;
-     if(shell)shell.center(position);if(!Number.isFinite(position.x+position.y+position.z))continue;
+     const anchor=p.anchors[i],portrait=anchor==='portrait',headParticles=anchor==='headParticles';
+     if(portrait||headParticles){if(addField(p,anatomy,phase,variant,headParticles,global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor))))admitted++;else dropped++;continue;}
+     if(!anatomy.resolve(anchor,position)||!Number.isFinite(position.x+position.y+position.z))continue;
      // A tiny camera-facing offset avoids burying a cue inside the hand/portrait,
      // but normal world depth still occludes it behind walls and other actors.
-     const anchor=p.anchors[i],eye=anchor.endsWith('Eye'),layout=global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor));
+     const eye=anchor.endsWith('Eye'),layout=global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor));
      const sx=layout?.scale[0]??1,sy=layout?.scale[1]??1,sz=layout?.scale[2]??1;
      worldOffset.set(layout?.offset[0]??0,layout?.offset[1]??0,layout?.offset[2]??0);sceneOffset.copy(worldOffset).applyMatrix3(sceneLinear);fireScale.set(sx,sy,sz);
      position.add(worldOffset);if(!eye&&!portrait)position.addScaledVector(toward,.055);
@@ -678,7 +727,7 @@ function createBatch(scene,limit=capacity,options={}){
      admitted++;
      if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth')||localizedFire;continue;}
      if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
-     const limbRoot=p.shape===6?null:shell?.mesh||virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
+     const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
      const characterRoot=anatomy.root||anatomy.avatar||null;
      const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset,characterRoot);
      if(limb&&(variant===2||variant===3))mitosis.add(p,slotPhase,position,size,variant,characterRoot,inverse,limbRoot,limbs.surface(limbRoot));
@@ -714,12 +763,12 @@ function createBatch(scene,limit=capacity,options={}){
    if(disposed)return;
    mesh.count=count;mesh.visible=ready&&count>0;
    if(count){upload(mesh.instanceMatrix,count*16);uploadBytes=count*64;if(appearanceDirty){upload(colors,count*3);upload(styles,count*4);uploadBytes+=count*28;}}
-   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();for(const [avatar,entry] of portraitShells)if(frameSerial-entry.frame>30){entry.shell.dispose();portraitShells.delete(avatar);}finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80+daughterCount*88;
+   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();if(fields){fields.object.count=fieldCount;fields.object.visible=ready&&fieldCount>0;if(fieldCount){upload(fields.object.instanceMatrix,fieldCount*16);upload(fields.style,fieldCount*4);upload(fields.color,fieldCount*3);fields.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;uploadBytes+=fieldCount*92;}}finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80+daughterCount*88;
    for(let i=0;i<fireSlots.length;i++){const slot=fireSlots[i];slot.anchor.visible=i<fireCount;if(i<fireCount&&fireDelta>0)slot.visual.update?.(fireDelta,true);}
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
- function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const entry of portraitShells.values())entry.shell.dispose();portraitShells.clear();eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,portraitVolumes:portraitCount,portraitCells,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();destroyAux(fields);eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
+ return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors+fieldCount,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,bodyFields,headFields,surroundingParticles:fieldCount*MOTES_PER_FIELD,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:Number(fieldCount>0)+casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
-global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,isEnabled:id=>!!profiles[id]&&(EYE_EFFECTS_ENABLED||profiles[id].anchors!==EYES),has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
+global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,isEnabled:id=>!!profiles[id],has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
