@@ -38,6 +38,17 @@ close(farWingDistance(.1,-1,.006,12,1),.1);
 close(farWingDistance(.1,1,.006,12,0),.1);
 assert(Math.abs(farWingDistance(.1,1e-6,.006,12,1)-farWingDistance(.1,-1e-6,.006,12,1))<1e-6,'edge-on flatten must be continuous');
 close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWingWeight(1,.8,1.2),.5);close(farWingWeight(.9,.8,.8),1);
+// The lab orbit uses the game's facing deadzone (camera on +Z, perps at ±90°).
+{
+  const perpSandbox={window:{},THREE:{MathUtils:{degToRad:d=>d*Math.PI/180}},performance:{now:()=>0}};
+  perpSandbox.window.THREE=perpSandbox.THREE;
+  vm.runInNewContext(fs.readFileSync('docs/js/perp-rotation.js','utf8'),perpSandbox);
+  const perp=perpSandbox.window.PerpRotation;perp.init({angleDiff:(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b))});
+  const deg=Math.PI/180,state={localPerpsOnly:true},perps=[Math.PI/2,-Math.PI/2];
+  close(perp.perpClamp(state,30*deg,perps).effectiveTarget/deg,30);
+  close(perp.perpClamp(state,80*deg,perps).effectiveTarget/deg,50);
+  close(perp.perpClamp(state,120*deg,perps).effectiveTarget/deg,130);
+}
 const labSource=fs.readFileSync('docs/tools/clothing-species-fit/camera-geometry-lab.js','utf8');
 assert(!/\.useIdlePose\s*\(/.test(labSource),'camera experiment must never reset the existing rig pose');
 assert(/socket\.quaternion\.premultiply\(tilt\)/.test(labSource),'relative rotation must preserve the wrist pivot');

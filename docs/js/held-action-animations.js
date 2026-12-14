@@ -432,7 +432,7 @@
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213coatScaleReady2', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261213guardCustodyMerge1', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261214hfaa4e08', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261214handskip1', docsBase).href,
   ];
   if (isAttackEditor) {
