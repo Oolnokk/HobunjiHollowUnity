@@ -278,4 +278,72 @@ gridNow=440;
 gridState.autoReleaseTail=null;
 assert.equal(gridHarness.delay(500),60,'held roll must not queue a new-beat attack before release is known');
 assert.equal(gridHarness.delay(625),95,'interior subdivisions retain Web Audio lookahead');
+// Run the real continuation callbacks with fake time and audio, not just the initial scheduling calculation.
+const liveTimers = new Map(); // Owns pending timeout callbacks and supports actual cancellation.
+const liveAttacks = []; // Records every dispatched subdivision and its intended audio time.
+let liveNow = 0, liveTimerId = 0, compatibilityPlayback = false; // Fake transport and sampler state.
+const liveState = {game:{active:false},pluckInputMode:'arp-forward-16',pluckGeneration:1,pluckStep:0,pluckTimer:null,pluckNextPulseAt:0,pluckLastQueuedAt:0,autoReleaseTail:null,pluckLegatoHandoffs:0,previewCounter:0,paused:false};
+let liveFret = null; // Most recently held physical input; released tails use the actual engine fallback.
+const liveHarness = {
+  state:liveState,PULSE_LOOKAHEAD_MS:90,HOSTED_FLUTE_PERFORMANCE:false,
+  FRETTED_PLUCK_MODES:{'arp-forward-16':{division:4}},
+  nowMs:()=>liveNow,sharedTransportData:()=>({transportElapsedMs:liveNow,quarterBeatMs:500,countInMs:0}),
+  pluckIntervalMs:()=>125,automaticPatternDefinition:()=>({kind:'arp'}),
+  currentFretData:()=>liveFret,usesAutomaticPluckInput:()=>true,
+  canUseCompatibilitySampler:()=>compatibilityPlayback,nextAutomaticMediaChannel:()=> 'media',
+  setTimeout:(callback,delay)=>{const id=++liveTimerId;liveTimers.set(id,{callback,at:liveNow+delay});return id;},
+  clearTimeout:id=>liveTimers.delete(id),
+  automaticPatternSteps:midi=>({steps:[{type:'note',midi,velocity:1}],label:'roll'}),
+  playAuditoryOnlyMidi:(midi,key,gain,channel,count,target)=>{liveAttacks.push({midi,target,dispatched:liveNow});return null;},
+  automaticPluckLabel:()=> 'Forward Roll',noteMidi:index=>60+index,midiName:String,
+  refs:{transportStatus:{}},log:()=>{},updateLayoutControlUI:()=>{},updatePitchLabels:()=>{}
+};
+vm.runInNewContext([
+  extractFunction('automaticTapTiming'),extractFunction('nextSharedBeatAt'),
+  extractFunction('nextAutomaticSubdivisionAt'),extractFunction('automaticPulseTimerDelay'),
+  extractFunction('armAutomaticPulseAt'),extractFunction('scheduleFrettedPluckContinuation'),
+  extractFunction('beginAutoReleaseTail'),extractFunction('automaticPlaybackFretData'),
+  extractFunction('playFrettedPluckPulse',true),extractFunction('stopFrettedPluck'),
+  extractFunction('retainFrettedPluckPulse')
+].join('\n')+'\nthis.timing=automaticTapTiming; this.schedule=scheduleFrettedPluckContinuation; this.release=beginAutoReleaseTail; this.stop=stopFrettedPluck; this.handoff=retainFrettedPluckPulse;',liveHarness);
+function advanceLive(to) {
+  let iterations=0; // Guard against runaway rescheduling at the same timestamp.
+  while (true) {
+    const next=[...liveTimers].sort((a,b)=>a[1].at-b[1].at)[0];
+    if (!next || next[1].at>to) break;
+    assert.ok(++iterations<100,'pulse scheduler must make forward progress');
+    liveNow=next[1].at; liveTimers.delete(next[0]); next[1].callback();
+  }
+  liveNow=to;
+}
+function startLive(at) {
+  liveHarness.stop(false); liveTimers.clear(); liveAttacks.length=0; liveNow=at;
+  const timing=liveHarness.timing(at);
+  liveFret={noteIndex:0,modeOffset:0,pressedAt:at,beatAnchorAt:timing.beatAnchorAt,beatMs:timing.beatMs};
+  liveHarness.schedule(liveState.pluckGeneration,liveFret);
+}
+function releaseLive(at) {
+  advanceLive(at); const fret=liveFret;liveFret=null;assert.ok(liveHarness.release(fret,'tap'));
+}
+for (const compat of [false,true]) {
+  compatibilityPlayback=compat;
+  startLive(30);releaseLive(40);advanceLive(510);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375],'quick release plays all remaining subdivisions exactly once');
+  assert.equal(liveState.autoReleaseTail,null,'tail ends at the shared boundary');
+  assert.equal(liveTimers.size,0,'released tail leaves no pending pulse timers');
+  startLive(310);releaseLive(320);advanceLive(510);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[375],'late tap still plays the last subdivision');
+  startLive(30);releaseLive(490);advanceLive(510);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375],'release inside Web Audio lookahead must not leak a new-beat note');
+  startLive(30);advanceLive(510);releaseLive(520);advanceLive(1010);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375,500,625,750,875],'held note continues into the beat in which it is released');
+}
+compatibilityPlayback=false;
+startLive(30);releaseLive(300); // 375ms attack was already submitted at 285ms.
+assert.equal(liveState.pluckLastQueuedAt,375);
+advanceLive(320);liveFret={noteIndex:1,modeOffset:0,pressedAt:320};
+assert.ok(liveHarness.handoff('new tap after queued last subdivision'));
+releaseLive(330);advanceLive(510);
+assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375],'rapid reentry must not duplicate a queued subdivision');
+assert.equal(liveTimers.size,0);
 console.log('Kurraya arpeggio legato regression checks passed.');
