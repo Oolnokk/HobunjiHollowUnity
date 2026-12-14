@@ -19757,6 +19757,13 @@
 
       function getActiveInventoryItem(stacks = getInventoryStackItems()) {
         // Used by planting, shipping-box quick deposit, HUD, and item scroll.
+        const pin=quickFlaskPinnedItem; // Re-resolve only if inventory ordering changed during the temporary draw.
+        if(pin&&pin.epoch===equipmentSelectionEpoch&&heldMode==='item'){
+          if(stacks[activeItemIndex]?.key===pin.key)return stacks[activeItemIndex];
+          const index=stacks.findIndex(entry=>entry.key===pin.key);
+          if(index>=0){activeItemIndex=index;return stacks[index];}
+          return null; // The lost bottle must cancel, never substitute a different item.
+        }
         if (stacks.length === 0) { activeItemIndex = 0; return null; }
         if (activeItemIndex >= stacks.length) activeItemIndex = 0;
         if (activeItemIndex < 0) activeItemIndex = stacks.length - 1;
@@ -20579,6 +20586,7 @@
 
       let activeItemIndex = 0;
       let equipmentSelectionEpoch = 0; // Explicit equipment choice; inventory depletion must not steal a flask's recovery session.
+      let quickFlaskPinnedItem = null; // Stable bottle identity while the temporary equipment epoch owns the hands.
 
       // window.WaterSystem.init(deps) must run before createInitialGrid()
       // just below — that call rolls day-one water levels via
@@ -26659,8 +26667,13 @@
         if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')
             || _quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
             || quickHeldDrinkInterrupted() || !(inventory[itemKey] > 0)) return null;
-        const index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
-        if (index < 0) return null;
+        let index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
+        if(index<0){
+          const payload=window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Recover a valid restored stack whose runtime definition is missing.
+          if(!payload||window.AlchemySystem?.ensureRecipeItemDef?.(payload.recipeId,payload.potencyTier)!==itemKey)return null;
+          index=getInventoryStackItems().findIndex(entry=>entry.key===itemKey);
+          if(index<0)return null;
+        }
         const priorSlot = activeTool; // Restored directly after launch, never by toggling the weapon button.
         quickFlaskPreviousItemKey = getActiveInventoryItem()?.key || null;
         interruptBandagingForAction('alchemy_flask_primary');
@@ -26668,6 +26681,7 @@
         window.Spyglass?.stow?.('quick flask selected');
         releaseManualClothingForEquipmentSwitch();
         equipmentSelectionEpoch++;
+        quickFlaskPinnedItem={key:itemKey,epoch:equipmentSelectionEpoch};
         activeItemIndex = index;
         heldMode = 'item';
         toolHolder.visible = false;
@@ -26678,6 +26692,7 @@
 
       function restoreQuickFlask(priorSlot) {
         if (heldMode !== 'item' || activeTool !== priorSlot || (priorSlot !== 'weapon' && priorSlot !== 'ranged')) return false;
+        quickFlaskPinnedItem=null;
         _heldThrowAimT = 0;
         _heldThrowAnimProgress = 0;
         heldItemHolder.visible = false;
@@ -31910,7 +31925,8 @@
       }
       let heldRangedCombatInput = null; // Original physical Q/RB hold owns the flask arch through release.
       function combatInputExecutor(source) {
-        let mode=null, timer=null, opened=false; // Only a successful selector open consumes the tap.
+        let mode=null, timer=null, opened=false, heldIntent=false, selectionEpoch=null, area=null; // Pin the physical gesture; a genuine hold cannot turn into a throw.
+        const sameSelection=()=>equipmentSelectionEpoch===selectionEpoch&&currentArea===area;
         const arc=()=>window._desktopSelectionArc;
         const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !sitInteraction && !ridingRopeControl()
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')
@@ -31931,13 +31947,15 @@
             'input-blocked':'Cannot use a flask right now.',
             'equipment-changed':'Flask input cancelled: equipment changed.',
             'selector-open':'Close the selection arch before throwing a flask.',
-            'flask-module-unavailable':'Flask controls are unavailable.'
+            'flask-module-unavailable':'Flask controls are unavailable.',
+            'selector-unavailable':'Could not open the flask selection arch.'
           }[reason];
           if(message)showToast(message,false,false);
         };
         function openFlasks(){
           if(opened)return true; // A wheel tick and the hold threshold must not rebuild the same selector.
-          if(mode!=='ranged'||!eligible()||activeTool!==mode||arc()?.currentMode?.())return false;
+          heldIntent=true; // Only a real threshold sample or explicit wheel navigation establishes hold intent.
+          if(mode!=='ranged'||!sameSelection()||!eligible()||activeTool!==mode||arc()?.currentMode?.())return false;
           arc()?.openEntries?.('ranged-flasks',window.AlchemyFlasks?.rangedFlaskEntries?.()||[],{openerSource:source});
           opened=arc()?.currentMode?.()==='entries:ranged-flasks';
           if(opened){if(timer!==null){clearTimeout(timer);timer=null;}report('hold','selector-opened');}
@@ -31949,7 +31967,7 @@
               if(activeTool==='ranged'&&heldMode==='tool'){const reason=arc()?.currentMode?.()?'selector-open':'input-blocked';report('press-rejected',reason);explain(reason);}
               return false;
             }
-            mode=activeTool;
+            mode=activeTool;selectionEpoch=equipmentSelectionEpoch;area=currentArea;
             if(mode==='ranged'){
               const deadline=performance.now()+desktopTapWindowMs(); // Controller hold needs an actual still-down gameplay sample.
               heldRangedCombatInput={source,openFlasks,openIfHeld:now=>now>=deadline&&openFlasks()};
@@ -31960,20 +31978,20 @@
           }
           if(timer!==null){clearTimeout(timer);timer=null;}
           if(heldRangedCombatInput?.source===source)heldRangedCombatInput=null;
-          const sameMode=eligible()&&activeTool===mode;
+          const sameMode=eligible()&&activeTool===mode&&sameSelection();
           if(opened){
             if(arc()?.currentMode?.()==='entries:ranged-flasks'){
               if(phase==='release'&&sameMode){arc()?.releaseSelection?.();report('release','selector-committed');}
               else {arc()?.close?.();report(phase,'selector-cancelled');}
             }
-          }else if(phase==='release'&&sameMode&&!arc()?.currentMode?.()){
+          }else if(phase==='release'&&!heldIntent&&sameMode&&!arc()?.currentMode?.()){
             if(mode==='ranged'){
               const F=window.AlchemyFlasks;
               if(F?.throwSelectedRangedFlask?.()){report('release','throw-started');interruptBandagingForAction('ranged-flask');}
               else {const reason=F?.rangedFlaskDebug?.()?.lastAttempt?.reason||'flask-module-unavailable';report('release-rejected',reason);explain(reason);}
             }else window.BattleTactics?.activateSelected?.();
           }else if(mode==='ranged'){
-            const reason=phase!=='release'?'cancelled':activeTool!==mode||heldMode!=='tool'?'equipment-changed':arc()?.currentMode?.()?'selector-open':'input-blocked';
+            const reason=phase!=='release'?'cancelled':!sameSelection()||activeTool!==mode||heldMode!=='tool'?'equipment-changed':arc()?.currentMode?.()?'selector-open':heldIntent&&sameMode?'selector-unavailable':'input-blocked';
             report(phase==='release'?'release-rejected':phase,reason);
             if(phase==='release')explain(reason);
           }
