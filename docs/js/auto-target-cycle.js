@@ -70,7 +70,27 @@
   const HUD_RETAIN_RAD = 10 * Math.PI / 180; // Keep the displayed enemy while aim drifts around it.
   const HUD_SWITCH_MARGIN_RAD = 0.75 * Math.PI / 180; // Prevent tiny differences in overlapping acquisition cones from flickering.
 
-  function manualHudTarget(hostiles, selected, ray, isCandidate, aimPoint, isVisible) {
+  // Slab intersection with the actual combat body: aiming at its edge must also acquire.
+  // Returns the ray entry distance (or Infinity), without allocating vectors or casting against the scene.
+  function bodyRayEntry(origin, direction, box) {
+    if (!box?.min || !box?.max) return Infinity;
+    let near = 0, far = Infinity; // Forward ray only, including a camera inside the body.
+    for (const axis of ['x', 'y', 'z']) {
+      const start = origin[axis], delta = direction[axis], lo = box.min[axis], hi = box.max[axis];
+      if (![start, delta, lo, hi].every(Number.isFinite) || lo > hi) return Infinity;
+      if (Math.abs(delta) < 1e-10) {
+        if (start < lo || start > hi) return Infinity;
+        continue;
+      }
+      const a = (lo - start) / delta, b = (hi - start) / delta;
+      near = Math.max(near, Math.min(a, b));
+      far = Math.min(far, Math.max(a, b));
+      if (near > far) return Infinity;
+    }
+    return near;
+  }
+
+  function manualHudTarget(hostiles, selected, ray, isCandidate, aimPoint, isVisible, bodyBox) {
     if (!hostiles || !ray?.origin || !ray?.direction) return null;
     const { origin, direction } = ray;
     const magnitude = Math.hypot(direction.x, direction.y, direction.z); // Accept normalized or unnormalized aim rays.
@@ -82,18 +102,20 @@
       const distance = Math.hypot(x, y, z); // Depth is a tie-break only.
       if (!(distance > 0) || !Number.isFinite(distance)) return null;
       const dot = (x * direction.x + y * direction.y + z * direction.z) / (distance * magnitude);
-      if (!(dot > 0)) return null; // Never select behind the aim ray.
-      return { angle: Math.acos(Math.min(1, dot)), distance };
+      const entry = bodyBox ? bodyRayEntry(origin, direction, bodyBox(c)) : Infinity; // Direct body aim is valid even well away from its center.
+      if (!(dot > 0) && !Number.isFinite(entry)) return null; // Never select behind the aim ray.
+      const centerAngle = Math.acos(Math.max(-1, Math.min(1, dot))); // Center remains a secondary tie-break for overlapping aim zones.
+      return { angle: Number.isFinite(entry) ? 0 : centerAngle, centerAngle, distance: Number.isFinite(entry) ? entry * magnitude : distance };
     }
     const previous = selected && isCandidate(selected) ? sample(selected) : null; // Existing selection must remain live and in range.
     const retained = previous && previous.angle <= HUD_RETAIN_RAD && isVisible(selected);
-    let best = null, bestAngle = Infinity, bestDistance = Infinity; // Only acquisition-cone candidates compete with the retained target.
+    let best = null, bestAngle = Infinity, bestDistance = Infinity; // Direct body hits rank by entry depth; near misses rank by angle.
     for (const c of hostiles) {
       if (c === selected || !isCandidate(c)) continue;
       const hit = sample(c);
       if (!hit || hit.angle > HUD_ACQUIRE_RAD || hit.angle > bestAngle ||
           (hit.angle === bestAngle && hit.distance >= bestDistance)) continue;
-      if (retained && hit.angle + HUD_SWITCH_MARGIN_RAD >= previous.angle) continue;
+      if (retained && !(hit.angle === 0 && previous.angle > 0) && hit.angle + HUD_SWITCH_MARGIN_RAD >= previous.angle) continue; // A direct body hit can displace a near miss; overlapping direct hits stay stable.
       if (!isVisible(c)) continue;
       best = c; bestAngle = hit.angle; bestDistance = hit.distance;
     }
