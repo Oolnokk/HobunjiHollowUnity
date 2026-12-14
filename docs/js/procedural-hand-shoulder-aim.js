@@ -585,9 +585,10 @@
     // equidistant from both, with upper arm and forearm each half of the
     // Animation Author arm length (shoulder, posterior Y, length offset %),
     // which is measured to that same hand point. A fully reached hand puts it
-    // at the exact midpoint; a closer hand bends it out on the bisecting plane.
-    // An authored pose elbow only chooses the bend direction (keyframes are
-    // never modified); without one the elbow droops downward, then outward.
+    // at the exact midpoint; a closer hand bends it out on the bisecting plane
+    // toward the authored pose elbow (keyframes are never modified). Without an
+    // authored elbow it stays at the exact midpoint, so the hand keeps aiming
+    // back up the arm instead of at an invented bend (which floated idle hands).
     const elbowMid = new THREE.Vector3(), elbowAxis = new THREE.Vector3(), elbowBend = new THREE.Vector3();
     function resolveElbowInParent(side, shoulder, target = guideElbow, _wrist = null, armReach = null) {
       const socket = socketFor(side);
@@ -599,21 +600,19 @@
       elbowMid.copy(shoulder).add(hand).multiplyScalar(.5);
       elbowAxis.copy(hand).sub(shoulder);
       const span = elbowAxis.length();
-      const bendHeight = span > 1e-9 && span < armLength ? Math.sqrt(Math.max(0, half * half - span * span / 4)) : 0;
+      const bendHeight = authoredOffset && span > 1e-9 && span < armLength ? Math.sqrt(Math.max(0, half * half - span * span / 4)) : 0;
       target.copy(elbowMid);
       if (bendHeight > 0) {
         elbowAxis.multiplyScalar(1 / span);
-        if (authoredOffset) elbowBend.set(shoulder.x + Number(authoredOffset.x || 0), shoulder.y + Number(authoredOffset.y || 0), shoulder.z + Number(authoredOffset.z || 0)).sub(elbowMid);
-        else elbowBend.set(0, -1, 0);
-        elbowBend.addScaledVector(elbowAxis, -elbowBend.dot(elbowAxis));
-        if (elbowBend.lengthSq() < 1e-12) elbowBend.set(side === 'left' ? 1 : -1, 0, 0).addScaledVector(elbowAxis, -elbowAxis.x * (side === 'left' ? 1 : -1)); // Straight-down reach: bend outward.
+        elbowBend.set(shoulder.x + Number(authoredOffset.x || 0), shoulder.y + Number(authoredOffset.y || 0), shoulder.z + Number(authoredOffset.z || 0)).sub(elbowMid);
+        elbowBend.addScaledVector(elbowAxis, -elbowBend.dot(elbowAxis)); // An authored elbow on the shoulder-hand line leaves the midpoint.
         if (elbowBend.lengthSq() > 1e-12) target.addScaledVector(elbowBend.normalize(), bendHeight);
       }
       const upperArmLength = target.distanceTo(shoulder);
       const forearmLength = target.distanceTo(hand);
       return {
         elbow: target,
-        source: authoredOffset ? 'pose-authored-bend' : 'halfway-default-bend',
+        source: authoredOffset ? 'pose-authored-bend' : 'halfway-midpoint',
         authoredOffset: authoredOffset ? { x: authoredOffset.x, y: authoredOffset.y, z: authoredOffset.z } : null,
         diagnosticArmLength: armLength,
         upperArmLength,
@@ -730,7 +729,10 @@
     // One common two-hinge solution for the prospective reach calculation and
     // the live hand. The grip remains the animation-owned pivot.
     function solveWristOrientation(side, shoulder, wrist, base, basis, held, weights, elbowSolve, out) {
-      const elbow=elbowSolve?.elbow||shoulder;
+      // A midpoint elbow lies on the straight shoulder-hand line; aim along that
+      // line (at the shoulder) as before, since the wrist sits off it and aiming
+      // at a nearby midpoint would twist the hand. Only an authored bend moves the aim.
+      const elbow=elbowSolve?.source==='pose-authored-bend'?elbowSolve.elbow:shoulder;
       targetDirection.copy(elbow).sub(wrist);
       if(targetDirection.lengthSq()<1e-10){
         out.copy(base);solvedAim.gripAngle=solvedAim.palmNormalAngle=solvedAim.appliedGripAngle=solvedAim.appliedPalmNormalAngle=0;return false;
@@ -809,7 +811,7 @@
         }
       }
       const elbowSolve=resolveElbowInParent(side,shoulder,guideElbow,actualWrist,armReach);
-      const elbow=elbowSolve?.elbow||shoulder;
+      const elbow=elbowSolve?.source==='pose-authored-bend'?elbowSolve.elbow:shoulder; // Same aim rule as solveWristOrientation.
       targetDirection.copy(elbow).sub(actualWrist).normalize();
       const {gripAngle,palmNormalAngle,appliedGripAngle,appliedPalmNormalAngle}=solvedAim;
       socket.quaternion.copy(outputQuaternion);

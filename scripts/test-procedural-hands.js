@@ -830,7 +830,8 @@ assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngl
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /elbowMid\.copy\(shoulder\)\.add\(hand\)\.multiplyScalar\(\.5\)/, 'the elbow sits halfway between the shoulder anchor and the hand point');
 assert.match(shoulderAimSource, /const half = armLength \/ 2/, 'upper arm and forearm each take half of the Animation Author arm length');
-assert.match(shoulderAimSource, /halfway-default-bend/, 'animations without elbows bend the halfway elbow downward instead of targeting the shoulder');
+assert.match(shoulderAimSource, /halfway-midpoint/, 'animations without elbows use the exact shoulder-hand midpoint, so idle hands keep aiming up the arm');
+assert.match(shoulderAimSource, /const bendHeight = authoredOffset &&/, 'only an authored elbow bends the arm away from the midpoint');
 assert.match(shoulderAimSource, /upperArmLength/, 'diagnostics retain the resolved upper arm length');
 assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics expose the resolved forearm length');
 assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics retain per-side rigger-derived reach');
