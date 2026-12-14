@@ -275,9 +275,11 @@
     const spec = window.CreatureGeneticsRender?.SPECIES?.[kind];
     const ids = spec?.patterns || patternIdsFor(kind);
     const regions = [];
-    if (genotype?.base?.color) regions.push({ id: 'base', label: 'Base coat', color: window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || genotype.base.color });
+    const inversionPatterns = spec?.primaryColorPatterns || (kind === 'moot' ? ['overcoat'] : kind === 'drenkirra' ? ['bodystripes'] : []); // Distinguish paintable inversion overlays from continuous coat extensions.
+    const inverted = inversionPatterns.some(id => genotype?.[id]?.enabled !== false && genotype?.[id]?.copies > 0); // Startup fallback while the renderer loads.
+    if (genotype?.base?.color) regions.push({ id: 'base', label: 'Base coat', color: window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || (inverted && genotype.secondary?.color) || genotype.base.color });
     for (const id of ids) {
-      if (patternUsesBaseCoatColor(kind, id) && kind !== 'drenkirra' && kind !== 'moot') continue; // A Grehlr beard uses base-coat Color Pools paint and must not appear as a separate region.
+      if (patternUsesBaseCoatColor(kind, id) && !inversionPatterns.includes(id)) continue; // A Grehlr beard uses base-coat Color Pools paint and must not appear as a separate region.
       const layer = genotype?.[id];
       if (!layer?.color || layer.enabled === false || !(Number(layer.copies) > 0)) continue;
       regions.push({ id, label: title(id), color: layer.color });
@@ -995,6 +997,7 @@
     patternIdsFor,
     defaultAnimalGenotype,
     normalizeGenotype,
+    paintableSurfaceRegions, // Shared with regression tests to validate the actual region selection.
     nearestPresetColor: (kind, layerId, color) => normalizedPaletteColor(color, paletteFor(kind, layerId)), // Shared by custom-hex reset.
     renderStudioAnimal,
     refreshSurfacePatternStatuses,

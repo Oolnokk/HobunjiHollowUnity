@@ -265,7 +265,7 @@
   const creatureRendererSource = moduleUrl('creature-genetics-render.js', '20261213coatInversion3');
   const headwearSource = moduleUrl('animal-npc-headwear.js', '20261115animalhat1');
   const bridgeSource = moduleUrl('animal-chathead-frame.js', '20261213coatInversion3');
-  const source = moduleUrl('character-studio-animal-appearance.js', '20261213coatInversion3');
+  const source = moduleUrl('character-studio-animal-appearance.js', '20261213coatInversion4');
   const extrasSource = moduleUrl('character-studio-animal-fey-extras.js', '20261213coatInversion3');
 
   function appendModule(src, dataKey, errorLabel) {

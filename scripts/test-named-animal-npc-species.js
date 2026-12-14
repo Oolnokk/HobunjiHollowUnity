@@ -173,8 +173,16 @@ assert.equal(customEditorGrehlr.spectacles.color, '#554433',
   'All secondary markings share the exact B override');
 assert.match(feyExtras, /return \['base', 'secondary'\]/,
   'Character Studio Fey hex controls exclude the Grehlr beard');
-assert.match(nativeAppearance, /if \(patternUsesBaseCoatColor\(kind, id\) && kind !== 'drenkirra'\) continue/,
+assert(!animalEditor.paintableSurfaceRegions('grehlr', oldEditorGrehlr).some(region => region.id === 'beard'),
   'Character Studio Color Pools UI excludes redundant Grehlr beard paint regions');
+for (const [kind, pattern] of [['moot', 'overcoat'], ['drenkirra', 'bodystripes']]) {
+  const genes = animalEditor.normalizeGenotype(kind, { base: { color: '#112233' }, secondary: { color: '#aabbcc' }, [pattern]: { copies: 2, enabled: true } });
+  const regions = animalEditor.paintableSurfaceRegions(kind, genes);
+  assert.equal(regions.find(region => region.id === 'base').color, '#aabbcc', 'Inverted base paint swatch uses B');
+  assert.equal(regions.find(region => region.id === pattern).color, '#112233', 'Primary overlay is independently paintable using A');
+  genes[pattern].enabled = false;
+  assert.equal(animalEditor.paintableSurfaceRegions(kind, genes).find(region => region.id === 'base').color, '#112233', 'Inactive inversion leaves base paint swatch on A');
+}
 
 const bridgeSandbox = { // Exercises the actual named-NPC effective-genotype renderer bridge without scheduling browser polling.
   console, location: { pathname: '/docs/index.html' },
@@ -196,6 +204,12 @@ assert.equal(bridgeOutput.beard.color, bridgeOutput.base.color,
   'Named Grehlr NPC effective genetics use their exact-hex base override for the beard as well');
 assert.equal(bridgeOutput.spectacles.color, '#00FF00', 'Other named-animal custom markings share B');
 assert.equal(bridgeInput.beard.color, '#111111', 'Runtime overrides never mutate the underlying authored NPC record');
+const oldMoot = { base: { color: '#112233' }, mitts: { color: '#ff5500', copies: 1, enabled: true }, coloredneck: { color: '#aabbcc', copies: 2, enabled: true } }; // Deliberately out-of-order legacy keys without loaded registries.
+const mootOutput = bridgeSandbox.NamedAnimalNpc.effectiveGenotype({ creatureKind: 'moot', appearance: { creatureKind: 'moot', creatureGenotype: oldMoot } });
+assert.equal(mootOutput.secondary.color, '#aabbcc', 'Canonical overcoat order supplies legacy B independently of object insertion order');
+assert.equal(mootOutput.overcoat.color, '#112233');
+assert.equal(mootOutput.mitts.color, '#aabbcc');
+assert.equal(oldMoot.coloredneck.color, '#aabbcc');
 
 const storage = new Map();
 const sandbox = {

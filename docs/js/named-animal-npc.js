@@ -123,7 +123,7 @@
       genotype.beard.color = genotype.base.color; // Named NPC custom hex overrides cannot create a beard hue different from its base coat.
     }
     const kind = creatureKindForProfile(profile, options); // Resolve shared colors after authored overrides.
-    const ids = window.CreatureGenetics?.PATTERN_DEFS?.[kind] || window.CreatureGeneticsRender?.SPECIES?.[kind]?.patterns || Object.keys(genotype).filter(id => id !== 'base' && id !== 'secondary' && genotype[id]?.color); // Standalone tools may not load breeding.
+    const ids = window.CreatureGenetics?.PATTERN_DEFS?.[kind] || window.CreatureGeneticsRender?.SPECIES?.[kind]?.patterns || (kind === 'moot' ? ['overcoat', 'mitts'] : kind === 'drenkirra' ? ['bodystripes', 'spectacles'] : Object.keys(genotype).filter(id => id !== 'base' && id !== 'secondary' && genotype[id]?.color)); // Standalone tools may not load breeding.
     const first = ids[0];
     const primary = id => (kind === 'grehlr' && id === 'beard') || (kind === 'drenkirra' && id === 'bodystripes') || (kind === 'moot' && id === 'overcoat');
     const fallback = ids.find(id => !primary(id) && genotype[id]?.color);
