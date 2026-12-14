@@ -45,7 +45,7 @@
       "category": "affliction",
       "recipe": "status-rentHealth",
       "path": "afflictions/rentHealth.json",
-      "metaphor": "Ghost-light shards scattering outward",
+      "metaphor": "Scattering tapered ghost-light volumes",
       "gameplayCycle": false
     },
     {
@@ -184,7 +184,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteHealth",
       "path": "afflictions/resoluteHealth.json",
-      "metaphor": "Rising luminous protective spires",
+      "metaphor": "Rising tapered aura spires",
       "gameplayCycle": false
     },
     {
@@ -220,7 +220,7 @@
       "category": "affliction",
       "recipe": "status-soulweightedHealth",
       "path": "afflictions/soulweightedHealth.json",
-      "metaphor": "Heavy descending Kanthic chain links",
+      "metaphor": "Heavy descending Kanthic curved links",
       "gameplayCycle": false
     },
     {
@@ -265,7 +265,7 @@
       "category": "enhanced",
       "recipe": "status-guardianHealth",
       "path": "afflictions/guardianHealth.json",
-      "metaphor": "Orbiting pale ward plates",
+      "metaphor": "Orbiting rounded luminous ward volumes",
       "gameplayCycle": false
     },
     {
@@ -328,7 +328,7 @@
       "category": "debuff",
       "recipe": "status-reeling",
       "path": "afflictions/reeling.json",
-      "metaphor": "Backward directional arrowheads",
+      "metaphor": "Swept rearward aura hooks",
       "gameplayCycle": false
     },
     {
@@ -346,7 +346,7 @@
       "category": "debuff",
       "recipe": "status-sluggish",
       "path": "afflictions/sluggish.json",
-      "metaphor": "Slow dragging directional forms",
+      "metaphor": "Slow trailing curved aura volumes",
       "gameplayCycle": false
     },
     {
@@ -400,7 +400,7 @@
       "category": "debuff",
       "recipe": "status-trembling",
       "path": "afflictions/trembling.json",
-      "metaphor": "Shivering angular shards",
+      "metaphor": "Shivering tapered aura fragments",
       "gameplayCycle": false
     },
     {
@@ -427,7 +427,7 @@
       "category": "debuff",
       "recipe": "status-sicced",
       "path": "afflictions/sicced.json",
-      "metaphor": "Dark directional arrowheads flowing rearward",
+      "metaphor": "Three concentric target rings made of the dark-oil Kanthic aura",
       "gameplayCycle": false
     },
     {
@@ -445,7 +445,7 @@
       "category": "debuff",
       "recipe": "status-dread",
       "path": "afflictions/dread.json",
-      "metaphor": "Bone-white ghostly feline hands clasping the two shoulder targets",
+      "metaphor": "Smaller bone-white ghostly feline hands at both shoulders, horizontal with the wrists facing rearward",
       "gameplayCycle": false
     },
     {
