@@ -50,11 +50,11 @@ function gridPortrait(segX, segY, withUserData = true) {
   return mesh;
 }
 
-function runner(mesh) {
+function runner(mesh, gpu = false) {
   const scene = new THREE.Scene(); const root = new THREE.Group(); scene.add(root); root.add(mesh);
   const player = { x: 0, y: 0, lunging: false, dodging: false, stamina: 200 };
   const combat = { abilities: { register() {} }, deps: { player, playerMesh: root, TILE: 64, hostileObjects: [], getCurrentArea: () => null }, update() {}, setMovementSpeedMul() {} };
-  const windowStub = { Combat: combat, THREE, BanditCombat: { setCombatExpression() {} }, WorldPortraitLife: { setPlayerCombatExpression() {}, isPlayerCombatExpressionApplied: () => true }, HobunjiSpritePngSurface: { alphaTest: () => 0.001 } };
+  const windowStub = { Combat: combat, THREE, HobunjiRenderer: { backendOf: () => gpu ? 'webgpu' : 'webgl' }, BanditCombat: { setCombatExpression() {} }, WorldPortraitLife: { setPlayerCombatExpression() {}, isPlayerCombatExpressionApplied: () => true }, HobunjiSpritePngSurface: { alphaTest: () => 0.001 } };
   let now = 1000;
   vm.runInNewContext(source, { window: windowStub, document: { createElement: () => ({ width: 0, height: 0, getContext: () => ({ clearRect() {}, drawImage() {} }) }) }, performance: { now: () => now }, console }, { filename: 'combat-blink-dodge.js' });
   assert.equal(windowStub.HobunjiDodgeFeedback.getDebug().blink.afterimages.enabled, false, 'runtime defaults off');
@@ -117,4 +117,49 @@ assert.equal(odd.ghosts()[0].geometry.getAttribute('position').count / 6, 2 * 3 
 // Not the grid (no segment metadata) -> full clone, old behaviour.
 const plain = runner(gridPortrait(4, 4, false)); plain.step();
 assert.equal(plain.ghosts()[0].geometry.getAttribute('position').count, 4 * 4 * 6 * 2, 'a geometry without grid metadata keeps the full-density clone');
-console.log('OK: afterimage ghosts are decimated, correct, pooled and capped');
+// Exercise the native-skinning branch against Three's own CPU reference
+// skinning equation, without pretending this is a real GPU pixel test.
+const gpuSource = gridPortrait(28, 36);
+const tex = new THREE.Texture({ width: 8, height: 8 });
+tex.needsUpdate = true;
+gpuSource.material[0].map = tex;
+gpuSource.position.set(0.7, 1.1, -0.3);
+gpuSource.updateMatrixWorld(true);
+const gpuRun = runner(gpuSource, true);
+gpuSource.updateMatrixWorld(true);
+gpuRun.step();
+const gpuGhost = gpuRun.ghosts()[0];
+assert.ok(gpuGhost?.isSkinnedMesh, 'native backend uses a skinned ghost, not CPU vertex baking');
+assert.notEqual(gpuGhost.skeleton, gpuSource.skeleton, 'ghost owns its frozen palette');
+assert.equal(gpuGhost.geometry.getAttribute('position').count / 3, 1008);
+assert.equal(gpuRun.debug().gpuPoseSamples, 1);
+const samplePosition = (mesh, i) => {
+  const point = new THREE.Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
+  (mesh.applyBoneTransform || mesh.boneTransform).call(mesh, i, point);
+  return point;
+};
+const gpuUv = gpuGhost.geometry.getAttribute('uv');
+const sourceUV = gpuSource.geometry.getAttribute('uv');
+for (const index of [0, 1, 37, 500, gpuUv.count - 1]) {
+  const halfStart = index < gpuUv.count / 2 ? 0 : sourceUV.count / 2;
+  const halfEnd = halfStart + sourceUV.count / 2;
+  let match = -1;
+  for (let i = halfStart; i < halfEnd; i++) {
+    if (Math.abs(sourceUV.getX(i) - gpuUv.getX(index)) < 1e-6 && Math.abs(sourceUV.getY(i) - gpuUv.getY(index)) < 1e-6) { match = i; break; }
+  }
+  assert.ok(match >= 0, 'GPU bind grid references the original corner');
+  assert.ok(samplePosition(gpuGhost, index).distanceTo(samplePosition(gpuSource, match)) < 1e-5, 'frozen palette agrees with stock source skinning');
+}
+const frozen = samplePosition(gpuGhost, 37);
+gpuSource.skeleton.bones[1].rotation.z += 0.9;
+gpuSource.updateMatrixWorld(true);
+assert.ok(samplePosition(gpuGhost, 37).distanceTo(frozen) < 1e-7, 'source animation cannot mutate an in-flight ghost');
+for (let i = 0; i < 7; i++) gpuRun.step();
+assert.equal(gpuRun.ghosts().length, 3);
+assert.ok(gpuRun.debug().entriesReused > 0);
+assert.ok(gpuRun.debug().textureReuseSkips > 0, 'unchanged portrait texture revisions skip the CPU canvas copy');
+const refreshBefore = gpuRun.debug().textureRefreshes;
+tex.needsUpdate = true;
+gpuRun.step();
+assert.ok(gpuRun.debug().textureRefreshes > refreshBefore, 'a changed portrait is frozen again');
+console.log('OK: legacy and GPU-backed afterimage geometry, frozen poses, pooling and texture revisions');
