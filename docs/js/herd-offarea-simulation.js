@@ -58,6 +58,7 @@
   function enterOffline(c){
     if(c._herdOffAreaActive)return;
     c._herdOffAreaActive=true; // A one-time ownership handoff, not a second avatar or per-frame cancellation.
+    window.HipGrip?.releaseAll?.(c,'unobserved herd handoff'); // An attached non-herd predator must not remain on a coarse-simulated host.
     window.Combat?.animalAttacks?.cancel?.(c);window.Combat?.telegraph?.cancel?.(c);window.WildlifeFoodWeb?.cancelForage?.(c);
     c.targetCreature=null;c.targetPlayer=null;c._travelPath=null;c._travelPathTarget=null;c._travelPathFailure=null;c._travelStuckT=0;c._travelWaypointStuckT=0;
     c.vx=0;c.vy=0;c.knockbackT=0;c.knockbackVX=0;c.knockbackVY=0;c.prone=false;c._animalSleeping=false;c.scaleY=1;
@@ -66,8 +67,14 @@
   }
   function leave(c){if(!c._herdOffAreaActive)return;c._herdOffAreaActive=false;routes.delete(c);c.vx=0;c.vy=0;}
   function move(c,tx,ty,nav,tile,dt,budget,speed){
-    const fromC=Math.floor(c.x/tile),fromR=Math.floor(c.y/tile),level=nav.level(fromC,fromR);
-    if(!level||!(speed>0)||!Number.isFinite(tx)||!Number.isFinite(ty))return false;
+    if(!(speed>0)||!Number.isFinite(tx)||!Number.isFinite(ty))return false;
+    let fromC=Math.floor(c.x/tile),fromR=Math.floor(c.y/tile);
+    if(!nav.walkable(fromC,fromR)){
+      const safe=resolve(nav,tile,c.x,c.y); // Recover an observed knockback/terrain mismatch before requesting A*.
+      if(!safe)return false;
+      c.x=safe.x;c.y=safe.y;routes.delete(c);
+      fromC=Math.floor(c.x/tile);fromR=Math.floor(c.y/tile);
+    }
     const dest=resolve(nav,tile,tx,ty);if(!dest)return false; // Other elevation tiers are reachable through actual ramps.
     const col=Math.floor(dest.x/tile),row=Math.floor(dest.y/tile);
     const walkable=nav.walkable;

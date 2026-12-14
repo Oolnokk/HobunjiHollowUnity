@@ -28,6 +28,14 @@ for(let sec=1;sec<=20;sec++){
 assert(crossed,'native tile pathfinder routes around the wall');
 assert(Math.hypot(traveler.x-135,traveler.y-35)<T*.5,'travels to real destination rather than teleporting');
 S.leave(traveler);assert(!traveler._herdOffAreaActive);
+const stranded=makeActor('stranded','stranded',85,25,135,35); // A native-to-coarse handoff on a blocked tile.
+stranded._herdMigrationGoal={x:135,y:35};
+let releases=0;w.HipGrip={releaseAll(c){if(c===stranded)releases++;}};
+for(let sec=1;sec<=20;sec++)S.step(N,[stranded],nav,T,1,'stranded',sec,()=>{});
+assert(nav.walkable(Math.floor(stranded.x/T),Math.floor(stranded.y/T)),'blocked starting tile recovers to legal ground');
+assert(Math.hypot(stranded.x-135,stranded.y-35)<T*.5,'recovered animal can continue migration');
+assert.equal(releases,1,'offline handoff releases host grips once, not every simulation step');
+delete w.HipGrip;
 const a=Array.from({length:8},(_,j)=>makeActor('a','a'+j,35+j*.05,35)),b=Array.from({length:8},(_,j)=>makeActor('b','b'+j,36+j*.05,35));
 for(const c of [...a,...b])c.grazingPatchId='a';for(const c of a)c.health=25;for(const c of b)c.health=200;
 let deaths=0;const roster=[...a,...b];

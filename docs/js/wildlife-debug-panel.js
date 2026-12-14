@@ -270,7 +270,7 @@
     syncWildlifeTabVisibility();
     const container = document.getElementById('wildlifeDenList');
     if (!container) return;
-    if(!container._herdMireBound){container._herdMireBound=true;container.addEventListener('change',event=>{if(event.target?.classList?.contains('herd-mire-toggle'))window.HerdMigration?.setMire(event.target.checked);});} // Delegation survives census DOM refreshes.
+    if(!container._herdMireBound&&typeof container.addEventListener==='function'){container.addEventListener('change',event=>{if(event.target?.classList?.contains('herd-mire-toggle'))window.HerdMigration?.setMire(event.target.checked);});container._herdMireBound=true;} // Delegation survives census DOM refreshes.
     const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderHipGripDiagnostics() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
     if (!window.WildlifeSpawn.getDenGenotypes().size) {
       container.innerHTML = censusHtml + '<div style="opacity:.6;padding:8px 0">No den-family genotypes generated yet this session. Roaming herds are reported separately above because they do not belong to caverns.</div>';

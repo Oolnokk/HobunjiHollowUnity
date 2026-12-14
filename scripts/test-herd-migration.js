@@ -23,10 +23,12 @@ M.sync('world|1',3);tick();assert(moot._herdMigrationGoal&&moot.areaId===W,'walk
 for(const c of actors)if(c.herdKey===moot.herdKey){c.x=105;c.y=105;}
 tick();assert(moot.areaId.startsWith('herd-transit:'));assert.equal(released,8,'retire each source rig once');
 area=N;tick(()=>null);assert(moot.areaId.startsWith('herd-transit:'),'blocked destination must not partially materialize the group');
+M.sync('world|1',5);assert.equal(M.snapshot().find(g=>g.key===moot.herdKey).zone,W,'parked herd updates destination even before a population pass');
+M.sync('world|1',7);assert.equal(M.snapshot().find(g=>g.key===moot.herdKey).zone,N,'parked herd follows the next civil leg');
 tick();assert.equal(moot.areaId,N);assert.equal(moot.health,17);assert.equal(moot.genotype.seed,seed);assert.equal(moot._herdInitialSize,8);
 assert(M.census(N).herds.some(h=>h.herdKey===moot.herdKey&&h.adults===8),'census follows actual herd');
 const before=spawned;tick();assert.equal(spawned,before,'no duplicate on repeated population checks');
-area=W;M.sync('world|1',5);tick();assert(moot.areaId.startsWith('herd-transit:'),'unoccupied source parks without building another scene');tick();assert.equal(moot.areaId,W,'next destination population pass materializes the same herd');
+area=W;M.sync('world|1',9);tick();assert(moot.areaId.startsWith('herd-transit:'),'unoccupied source parks without building another scene');tick();assert.equal(moot.areaId,W,'next destination population pass materializes the same herd');
 assert.equal(moot.health,17);
 M.setMire(true);assert(M.definitions.filter(d=>d.kind==='uumkaoii-wild').some(d=>M.scheduledZone(d,5)===E));
 assert(M.definitions.filter(d=>d.kind==='puktuk').every(d=>[1,3,5,7].every(day=>M.scheduledZone(d,day)===W)));

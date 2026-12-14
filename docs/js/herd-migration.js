@@ -98,10 +98,10 @@
       for(const def of DEFINITIONS)records.set(key(def),{key:key(def),def,zone:scheduledZone(def),born:false,lastSpawnDay:null,initial:0,members:[],savedMembers:null});
       restoreLedger(worldKey);
     }else {const next=Math.max(day,Number(ordinal)||day);if(next===day)return;day=next;}
-    for(const g of records.values())g.desired=scheduledZone(g.def);
+    for(const g of records.values()){g.desired=scheduledZone(g.def);if(g.parked)g.zone=g.desired;} // Parked herds follow the current route even when no destination is observed.
     configurePools();
   }
-  function setMire(value){mire=!!value;try{localStorage.setItem('hobunjiHerdMire',String(mire));}catch(_){}if(deps)configurePools();for(const g of records.values())g.desired=scheduledZone(g.def);return mire;}
+  function setMire(value){mire=!!value;try{localStorage.setItem('hobunjiHerdMire',String(mire));}catch(_){}if(deps)configurePools();for(const g of records.values()){g.desired=scheduledZone(g.def);if(g.parked)g.zone=g.desired;}return mire;}
   function occupied(zone){
     const players=window.ActorRegistry?.playersInArea?.(zone);
     return zone===deps.getCurrentArea()||!!(players&&(players.size||players.length));
