@@ -14,7 +14,7 @@
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
     "js/combat/combat-animal-attacks.js?v=20261214burst75",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261207quickFinish8",
-    "js/combat/combat-attach.js?v=20261213swarmRescue4",
+    "js/combat/combat-attach.js?v=20261214burst75audit2",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
     "js/combat/combat-loadout.js?v=20261213comboDeepRepair1",
     "js/combat/combat-progression.js?v=20261213rangedMasteryAudit1",

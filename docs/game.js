@@ -1206,14 +1206,15 @@
           entity.proneThrowT = 0; entity.proneThrowVX = 0; entity.proneThrowVY = 0;
           window.KnockbackCollisionImpact?.cancel?.(entity); // Airborne gravity owns motion; a stale ground impulse must never resume after landing.
         }
+        const throwPoseDurationMultiplier = entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1; // Only an active ground throw stretches its authored fall pose; gravity-owned falls stay unchanged.
         if (!isPlayer) {
-          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: 1 });
+          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
           return true;
         }
         player.somersaultRecovering = false;
         player.vx = 0; player.vy = 0;
         window.Combat?.cancelAllStaged?.();
-        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 });
+        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
         return true;
       }
 
@@ -1265,7 +1266,7 @@
           player.somersaultRecovering = false; // The old get-up callback must no longer clear prone while Knockdown is active.
           player.vx = 0; player.vy = 0;
           window.Combat?.cancelAllStaged?.();
-          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
+          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
           return true;
         }
         return enterPronePose(entity, isPlayer, direction, !(Number(entity.footing) <= 0)); // A victim already at 0 Footing keeps the stronger genuine prone source.
@@ -34109,6 +34110,7 @@
 
       const NON_PLAYER_TOOL_HOLDER = Object.freeze({ kind: 'non-player' }); // No mastery, fresh base metal unless the caller passes the real holder.
       window.BanditCombat?.init({
+        get combatBurstSpeedScale() { return window.Combat?.deps?.combatBurstSpeedScale ?? 1; }, // BanditCombat has its own dependency bundle; read the authoritative combat tuning.
         isPaused: worldPaused, // The commander-led army pauses its abstract planner with the world (not with one co-op player's menu).
         isGameStarted: () => window.__hobunjiGameStarted === true, // Prevent abstract marching while the title/creator owns the world.
         rnd,

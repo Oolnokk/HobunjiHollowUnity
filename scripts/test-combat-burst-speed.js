@@ -8,6 +8,16 @@ const scaleMatch = game.match(/combatBurstSpeedScale: (\d+(?:\.\d+)?),/);
 assert(scaleMatch,'live Combat.init exposes the shared burst tuning');
 const scale = Number(scaleMatch[1]);
 assert.equal(scale, .75);
+// Exercise the real production getter, not an independently configured mock.
+const banditInit = game.indexOf('window.BanditCombat?.init({');
+const getter = game.slice(banditInit).match(/get combatBurstSpeedScale\(\) \{[^\n]+\}/);
+assert(getter,'BanditCombat receives the shared live tuning in its separate dependency bundle');
+const live = {Combat:{deps:{combatBurstSpeedScale:scale}}};
+const banditDeps = new Function('window','return ({'+getter[0]+'});')(live);
+nearScale(banditDeps.combatBurstSpeedScale,scale);
+live.Combat.deps.combatBurstSpeedScale=1;
+nearScale(banditDeps.combatBurstSpeedScale,1);
+function nearScale(a,b){assert.equal(a,b);}
 const start = game.indexOf('function applyKnockback(');
 const end = game.indexOf('// Classifies where a hit landed',start);
 assert(start >= 0 && end > start);
@@ -46,4 +56,14 @@ attacks.advanceConeLunge(actor,state,.1,deps);
 near(actor.x,45);
 for(let i=0;i<8;i++) attacks.advanceConeLunge(actor,state,.05,deps);
 near(actor.x,96);
-console.log('Combat burst speed: slower movement, preserved distance, and preserved collision budgets.');
+// Run the actual player knockback movement owner with a collision-free swept path,
+// including a large final partial frame. The time and distance must both hold.
+const a=game.indexOf('function advancePlayerKnockback('),b=game.indexOf('function advancePlayerProneThrow(',a);
+assert(a>=0&&b>a);
+const bounds={getActiveMinCol:()=>-100,getActiveCols:()=>100,getActiveRows:()=>100};
+const motionActor={x:100,y:100,knockbackT:.18/scale,knockbackVX:300*scale,knockbackVY:0};
+const motionWindow={GridTileAccessors:bounds,FormatUtils:{clamp:(n,min,max)=>Math.min(max,Math.max(min,n))},KnockbackCollisionImpact:{cancel(){}}};
+const advance=new Function('window','player','TILE','PLAYER_RADIUS','sweepKnockbackMotion','canPlayerOccupy','beginKnockbackLedgeFall',game.slice(a,b)+'\nreturn advancePlayerKnockback;')(motionWindow,motionActor,32,10,(_actor,x,y)=>({x,y}),()=>true,()=>false);
+advance(.12);near(motionActor.x,127);near(motionActor.knockbackT,.12);
+advance(.2);near(motionActor.x,154);near(motionActor.knockbackT,0);
+console.log('Combat burst speed: live wiring, slower movement, preserved distance, and preserved collision budgets.');

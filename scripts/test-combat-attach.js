@@ -520,4 +520,16 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   assert(flyer.x >= TILE * 2.5, 'companion swarm flies most of the gap in a single weapon-speed burst');
   w.Combat.animalAttacks.cancel(flyer);
 }
+// Own-approach specials must use the same live rate without shortening the gap.
+{
+  const w=world();w.deps.combatBurstSpeedScale=.75;
+  const host=w.make({x:TILE*3,y:0});
+  const flyer=w.make({isCompanion:true,def:{attackDamage:5,attackRangePx:TILE,attackTag:'poison'}});
+  assert(w.Combat.animalAttacks.start(flyer,'swarm',{target:host}));
+  w.Combat.animalAttacks.update(flyer,.12);
+  assert(Math.abs(flyer.x-TILE*2.6*.75)<1e-8,'attachment charge travels at 75% of baseline rate');
+  w.Combat.animalAttacks.update(flyer,.04);
+  assert(Math.abs(flyer.x-TILE*2.6)<1e-8,'the original distance is reached after the expanded time');
+  w.Combat.animalAttacks.cancel(flyer);
+}
 console.log('combat attach: ok');

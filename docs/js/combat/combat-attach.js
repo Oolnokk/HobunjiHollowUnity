@@ -535,7 +535,8 @@
     if (state.stage === 'approach') {
       const dx = host.x - c.x, dy = host.y - c.y, dist = Math.hypot(dx, dy);
       const contact = cfg.contactPx ?? d.TILE * 0.45;
-      if (dist <= contact || state.t >= (cfg.approachTimeoutS ?? 0.7)) {
+      const burstSpeed = d.combatBurstSpeedScale ?? 1; // Attachment specials own their charge instead of using beginConeLunge.
+      if (dist <= contact || state.t >= (cfg.approachTimeoutS ?? 0.7) / burstSpeed) {
         state.stage = 'attached'; state.t = 0;
         c._attachment.stage = 'attached';
         syncAttachedPosition(c, host, cfg); // Overlap from the first attached frame.
@@ -546,7 +547,7 @@
         return true;
       }
       const attackSpeed = c.isCompanion ? Math.max(cfg.approachSpeedPxS ?? 520, d.TILE * (window.Combat?.animalAttacks?.companionLungeTuning?.maxTiles || 2.6) / (window.Combat?.animalAttacks?.companionLungeTuning?.durationS || 0.12)) : (cfg.approachSpeedPxS ?? 520); // Companions close quickly while keeping attach-specific hovering and host alignment.
-      const step = Math.min(dist, attackSpeed * dt);
+      const step = Math.min(dist, attackSpeed * burstSpeed * dt);
       c.x += dx / dist * step; c.y += dy / dist * step; // Attackers that attach fly/hop over small obstacles.
       c.facing = Math.atan2(dy, dx);
       return true;

@@ -162,6 +162,14 @@ const assert=require('node:assert/strict');
   fleeing.knockbackVX=-400;assert(!leave(attacker,fleeing,30,.1),'approaching victim retains collider stop');
   fleeing.prone=true;fleeing.proneThrowT=.34;fleeing.proneThrowVX=600;fleeing.proneThrowVY=0;
   near(project(attacker,fleeing,.2),160,'prone throw uses its separate movement owner');
+  // Replay the same real opener with the live scale; its strike and movement
+  // must finish together, with identical distance and collision geometry.
+  function measurePlayerBurst(scale){const f=fixture();f.w.Combat.deps.combatBurstSpeedScale=scale;f.abilities.swingCombo.onTap();return {lunge:f.lunges[0],stage:f.pending[0],visual:f.visuals[0]};}
+  const normalBurst=measurePlayerBurst(1),slowBurst=measurePlayerBurst(.75);
+  near(slowBurst.lunge.d,normalBurst.lunge.d,'player lunge distance preserved');
+  near(slowBurst.lunge.t,normalBurst.lunge.t/.75,'player lunge duration scaled');
+  near(slowBurst.stage.windupS,slowBurst.lunge.t,'player combo damage remains at movement endpoint');
+  near(slowBurst.visual.d*slowBurst.visual.o.strikeFrac,slowBurst.lunge.t,'visual strike remains aligned');
   const variants=new Set(); // Distinct, finite authored forms, rather than duplicate placeholder animations.
   for(const def of x.w.ComboManeuvers.list().filter(d=>!d.isDefault))for(const form of def.forms){
     const pose=x.w.ComboManeuvers.poseFor(def.id,form);
