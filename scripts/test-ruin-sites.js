@@ -227,7 +227,7 @@ async function testEntranceCollision() {
     fixtures.push({category:RL.CATEGORY,localeId:`${density}-${facing}`,floorTier:0,objects:def.objects.map(o=>({...o,x:offset+o.col*density,y:80+o.row*density,w:o.w*density,h:o.h*density}))});
   }
   const spentId=fixtures[0].localeId; // An already-cleared site must rebuild its rubble at the new line too.
-  savedStorage.set('hobunjiRuinSites.v1',JSON.stringify({default:{cycle:1,entrances:{[spentId]:{open:true,spent:true,struck:['obj_slot_5']}},holes:{},bossSites:{}}}));
+  savedStorage.set('hobunjiRuinSites.v1',JSON.stringify({default:{cycle:1,entrances:{[spentId]:{open:true,spent:true,struck:['target_obj_slot_5']}},holes:{},bossSites:{}}}));
   world.DevRandomRuinConfig={get:(key,fallback)=>key==='sites.targetPillars'?9:fallback}; // Inspect every authored target slot, not merely the three selected by one seed.
   sites.registerWorkspace(zone,{localeInstances:fixtures});
   sites.buildZoneMeshes(scene,[],zone);
@@ -238,7 +238,7 @@ async function testEntranceCollision() {
     const seal=record.doorPoint;
     assert.equal(record.pillars.length,9,'all real authored slot IDs remain available');
     for(const pillar of record.pillars) {
-      const slot=fixture.objects.find(o=>o.id===pillar.id), x=slot.x+slot.w/2,z=slot.y+slot.h/2;
+      const slot=fixture.objects.find(o=>`target_${o.id}`===pillar.id), x=slot.x+slot.w/2,z=slot.y+slot.h/2;
       const side=Math.abs((pillar.x-seal.x)*-dz+(pillar.z-seal.z)*dx), along=(pillar.x-seal.x)*dx+(pillar.z-seal.z)*dz;
       assert(side>=1.95+.43 || along>=.94+.43,'target pillar clears extended wall and roof');
       if(i>=4 || !['obj_slot_5','obj_slot_6'].includes(slot.id)) { close(pillar.x,x,'unaffected slot X retained'); close(pillar.z,z,'unaffected slot Z retained'); }
