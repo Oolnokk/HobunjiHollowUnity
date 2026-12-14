@@ -51,11 +51,10 @@ const notPrey = creature('nazgraku', 25, 20);
 api.updateThreats(nelk, 1, [nelk, notPrey], [], [], ctx);
 assert.equal(nelk.state, 'idle', 'Nelk does not blindly chase all neutral grazing animals');
 
-// Being attacked triggers an active defensive counterattack, not hunting
-// other species or converting Puktuk into a new "predator" diet class.
+// Being attacked triggers a retreat, not a defensive counterattack.
 api.onSkirmishHit(nelk, puktuk);
-assert.equal(puktuk.state, 'patrol-chase');
-assert.equal(puktuk.targetCreature, nelk);
+assert.equal(puktuk.state, 'fleeing-low-health');
+assert.equal(puktuk.targetCreature, null);
 assert.equal(api.profile(puktuk).hunts, undefined);
 puktuk.state = 'idle'; puktuk.targetCreature = null;
 let moved = false, dug = false, chewed = false, completed = false;
@@ -108,7 +107,7 @@ assert(game.includes('WildlifeFoodWeb?.updateThreats'), 'Normal hostile AI calls
 assert(game.includes('WildlifeFoodWeb?.tickForage'), 'Normal hostile AI delegates foraging animation and movement');
 assert(game.includes("roamingForagerSpecies: ['nazgraku']"), 'Nazgraku occupies an independent Northern Cliffs forager slot');
 assert(game.includes("packSpecies: ['nelk']"), 'Western Slope explicitly registers Nelk as a hunter');
-assert(wildlife.includes('window.WildlifeFoodWeb?.onSkirmishHit'), 'Animal skirmishes allow defensive retaliation');
+assert(wildlife.includes('window.WildlifeFoodWeb?.onSkirmishHit'), 'Animal skirmishes delegate species-specific hit reactions');
 assert(wildlife.includes('roamingForagerSpecies'), 'Extra foragers do not replace Voorg-Ass herds');
 assert.match(wildlife, /const wildPackGenotype = denGenotype/, 'wild Nelk share exact inherited alleles with the guardian and offspring');
 assert.match(wildlife, /denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' \? 'large' : null/, 'wild Nelk adults keep Large presentation without changing genes');
