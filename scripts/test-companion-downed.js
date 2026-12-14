@@ -150,11 +150,17 @@ const aimCol = Math.floor(companion.x / TILE), aimRow = Math.floor(companion.y /
 const button = CD.getHoldButton(aimCol, aimRow);
 assert(button && button.action === 'corpse_hold_loot' && /Revive/.test(button.label), 'a nearby downed companion offers the shared hold-interact prompt');
 let hold = CD.getHoldTarget(aimCol, aimRow);
-assert.equal(hold.holdSeconds, 4, 'base revive hold is 4s');
+assert.equal(hold.getReviveProgress(), 0, 'direct revive displays the rally timer rather than a second hold');
+hold.onRevivePulses(1);
+assert.equal(CD.debugSnapshot().downed[0].remainingS, 59, 'a base pulse removes one second');
+CD.update(1);
+assert.equal(CD.debugSnapshot().downed[0].remainingS, 58, 'natural rally continues between holds');
 setPerks({ companionHeel: 5, companionRallyAll: 5 });
-assert.equal(CD.getHoldTarget(aimCol, aimRow).holdSeconds, 1, 'both revive perks cut the hold to 25%');
+hold = CD.getHoldTarget(aimCol, aimRow);
+hold.onRevivePulses(1);
+assert.equal(CD.debugSnapshot().downed[0].remainingS, 54, 'both perks quadruple the rescue pulse');
 const before = { x: companion.x, y: companion.y };
-hold.onAction('obj_loot_corpse');
+hold.onRevivePulses(14);
 assert(!companion._downed && companion.health === 20, 'completing the hold revives at half Health');
 assert.deepEqual({ x: companion.x, y: companion.y }, before, 'a held revive stands the companion up in place');
 assert.equal(CD.getHoldButton(aimCol, aimRow), null, 'no prompt once nobody is down');
@@ -200,6 +206,8 @@ player.health = 0;
 assert.equal(PD.tryDown('damage'), true);
 assert.equal(PD.isDowned(), true);
 assert.equal(player.health, 1, 'Health is pinned above zero while down');
+assert.equal(PD.debugSnapshot().remainingS, 10);
+assert.equal(PD.debugSnapshot().totalS, 20);
 assert.equal(PD.isDowned(), true);
 assert.equal(PD.allowsAction('tool', 'weapon'), false, 'melee is blocked while down');
 assert.equal(PD.allowsAction('tool', 'ranged'), true, 'the ranged weapon still works while down');
@@ -323,11 +331,28 @@ PD.noteKill(shot);
 assert.equal(PD.isDowned(), false, 'the player\'s own kill triggers Second Wind');
 
 player.health = 0; PD.tryDown('damage');
-PD.update(29.9);
-assert.equal(respawns.length, 0, 'still bleeding at 29.9s');
+PD.update(9.9);
+assert.equal(respawns.length, 0, 'still bleeding at 9.9s');
 PD.update(0.2);
 assert.deepEqual(Array.from(respawns), ['bleed-out'], 'the timer running out kills through the normal respawn path');
 assert.equal(PD.isDowned(), false);
+
+// A completed rescue pulse adds to the same countdown and does not pause it.
+player.health = 0; PD.tryDown('damage');
+PD.update(0.5); assert.equal(PD.applyRevivePulses(1), false);
+assert.equal(PD.debugSnapshot().remainingS, 10.5);
+PD.update(0.5); assert.equal(PD.debugSnapshot().remainingS, 10);
+for (let i = 0; i < 20 && PD.isDowned(); i++) { PD.update(0.5); PD.applyRevivePulses(1); }
+assert.equal(PD.isDowned(), false, 'full timer revives');
+assert.equal(player.health, 50);
+
+// Floating-point frame sums must not strand a full bar just short of 20.
+player.health = 0; PD.tryDown('damage');
+for (let pulse=0; pulse<20 && PD.isDowned(); pulse++) {
+  for (let frame=0; frame<30; frame++) PD.update(1/60);
+  PD.applyRevivePulses(1);
+}
+assert.equal(PD.isDowned(), false, '20 elapsed seconds of normal assistance revive even with floating-point frame sums');
 
 // Vitals-tick deaths go down; scripted deaths do not.
 player.health = 0;

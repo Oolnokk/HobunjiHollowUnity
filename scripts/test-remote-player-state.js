@@ -49,13 +49,20 @@ assert.equal(rps.remainingBleedOutS(d), t0 - 2);
 assert.equal(d.health, 1);
 
 // Bleed-out ticks independently; killing revives at half health.
-scheduled.RemotePlayerState({ deltaMs: 10000 });
-assert.equal(rps.remainingBleedOutS(d), t0 - 12);
+assert.equal(t0, 10, 'remote player starts half full');
+scheduled.RemotePlayerState({ deltaMs: 1000 });
+assert.equal(rps.remainingBleedOutS(d), t0 - 3);
 const events = []; rps.onEvent(e => events.push(e.type));
 assert.equal(rps.noteKillBy(d), true);
 assert.equal(rps.isDowned(d), false);
 assert.equal(d.health, 50);
 assert.deepEqual(events, ['revive']);
+// Direct rescue for a separate guest is independent of the local avatar.
+nowMs += 5000; dmg.hit(d, 999, 0, 0, 0, {});
+assert.equal(rps.applyRevivePulses(d, 1), false);
+assert.equal(rps.remainingBleedOutS(d), 11);
+assert.equal(rps.applyRevivePulses(d, 9), true);
+assert.equal(d.health, 50);
 
 // Revive i-frames block an immediate hit; then down again and bleed out -> respawn.
 dmg.hit(d, 999, 0, 0, 0, {});
@@ -77,6 +84,17 @@ assert.ok(d.x > 50 && d.x < 100, 'moves at ~140 px/s');
 local.x = 500; dummy.follow(true);
 scheduled.DevDummyPlayer({ deltaMs: 1000 });
 assert.ok(d.x > 100, 'follows the local player');
+
+// Production switches to the game's exact simulation delta, never raw scheduler time as well.
+nowMs += 5000;
+dmg.hit(d, 999, 0, 0, 0, {});
+assert.equal(rps.remainingBleedOutS(d), 10);
+rps.useSimulationClock();
+scheduled.RemotePlayerState?.({ deltaMs: 20000 });
+assert.equal(rps.remainingBleedOutS(d), 10, 'raw scheduler cannot double-tick after ownership changes');
+rps.update(.5);
+assert.equal(rps.remainingBleedOutS(d), 9.5, 'game-simulation dt is the only countdown');
+assert(rps.noteKillBy(d));
 
 // Despawn leaves only the local player.
 assert.equal(dummy.despawn(), true);
