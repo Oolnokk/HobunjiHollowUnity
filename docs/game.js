@@ -4002,6 +4002,7 @@
           visualSurfaceY: air.originSurfaceY,
           elapsed: 0, duration, dropWorld, dropTiers,
           popupCredit: (entity._knockbackCollisionImpact?.popupCredit ?? air.popupCredit) === true, // Latest shove wins; retain credit across a resolved horizontal impact.
+          source: air.source || 'knockback', // Shared fall lifecycle with a distinct mobile diagnostic for wind.
           dirX: air.dirX, dirY: air.dirY,
         };
         entity._knockbackLedgeAir = null;
@@ -4010,7 +4011,7 @@
           originSurfaceY: air.originSurfaceY,
           landingSurfaceY: landing.surfaceY,
           landingX: landing.x, landingY: landing.y,
-          dropWorld, dropTiers, duration,
+          dropWorld, dropTiers, duration, source: air.source || 'knockback',
         });
         return true;
       }
@@ -4079,7 +4080,7 @@
           originSurfaceY: fall.startSurfaceY,
           landingSurfaceY: fall.endSurfaceY,
           landingX: fall.endX, landingY: fall.endY,
-          dropWorld: fall.dropWorld, dropTiers: fall.dropTiers,
+          dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, source: fall.source || 'knockback',
         });
         resolveKnockbackLedgeFallImpact(entity, fall);
         return false;
@@ -7288,6 +7289,29 @@
         window.ResourceSystem?.commitMovement?.(entity, motion, requestedPx > 0 ? Math.min(1, actualPx / requestedPx) : 0, movementFootingDepleted);
       }
 
+      // Only a blocked, downwind displacement can bypass a cliff lip. Reuse
+      // the knockback preflight and landing owner; never create a collision
+      // damage transaction for wind hitting an ordinary wall.
+      function tryWindblownLedgeFall(entity, motion, desiredX, desiredY, radiusPx, canOccupy) {
+        if (!motion?.wind || entity.prone || entity.knockbackT > 0 || entity._knockbackLedgeAir || entity._knockbackLedgeFall ||
+            entity._cliffClimb || entity.onBranch || entity.isRuinSkeeri) return false;
+        const dx = desiredX - entity.x, dy = desiredY - entity.y; // Remaining, rejected displacement, not voluntary input alone.
+        if (dx * motion.windX + dy * motion.windY <= 1e-6) return false;
+        const contact = sweptMove(entity.x, entity.y, desiredX, desiredY, canOccupy, true);
+        if (!contact.blockedAt) return false;
+        const hitX = contact.blockedAt.x - contact.x, hitY = contact.blockedAt.y - contact.y; // First rejected axis, not a later obstacle.
+        if (hitX * motion.windX + hitY * motion.windY <= 1e-6) return false;
+        const oldX = entity.x, oldY = entity.y; // Restore native movement if the shared ledge preflight rejects this edge.
+        entity.x = contact.x; entity.y = contact.y;
+        if (!tryStartKnockbackLedgeTransit(entity, contact, radiusPx, hitX, hitY)) {
+          entity.x = oldX; entity.y = oldY;
+          return false;
+        }
+        entity._knockbackLedgeAir.source = 'windblown';
+        entity.vx = 0; entity.vy = 0;
+        return beginKnockbackLedgeFall(entity);
+      }
+
       function driftIdleCreature(c, dt, startX, startY) {
         const rs = window.ResourceSystem;
         if (!rs?.hasWindblown?.(c) || rs.windMovementHandled?.(c) || c.x !== startX || c.y !== startY ||
@@ -7331,6 +7355,7 @@
         // silently false rather than throwing, and c.x/c.y would end up
         // permanently NaN with nothing downstream ever catching it directly.
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) { c.vx = 0; c.vy = 0; return false; }
+        if (c._knockbackLedgeFall) return false; // The existing fall integrator exclusively owns movement until landing.
         // One central navigation entry for herds, prey, companions and
         // returning wildlife. The route graph prevents shortcutting vertically.
         const heavyMoveMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'moveSpeed') ?? 1; // Heavy affects both cliff-route approaches and ground motion.
@@ -7376,6 +7401,10 @@
         if (canMoveY) c.y = desiredY;
         const blockedX = Math.abs(desiredX - prevX) > 0.001 && !canMoveX; // Used below to detect a real collision rather than a zero-length axis request.
         const blockedY = Math.abs(desiredY - prevY) > 0.001 && !canMoveY; // Used with blockedX to distinguish collision stalls from ordinary target arrival.
+        if (motion?.wind && (blockedX || blockedY) && tryWindblownLedgeFall(c, motion, desiredX, desiredY, TILE * 0.32, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32))) {
+          commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), Math.hypot(c.x - prevX, c.y - prevY));
+          return true; // Never let subsequent AI movement overwrite the shared fall.
+        }
         let moved = Math.hypot(c.x - prevX, c.y - prevY); // Used as the movement already achieved before deciding whether a collision escape is necessary.
         let motionNX = motion && step > 0 ? motion.x / step : localRoute?.x ?? nx, motionNY = motion && step > 0 ? motion.y / step : localRoute?.y ?? ny; // Used for the reported velocity; replaced by the escape vector only when repositioning actually succeeds.
         if (!motion?.wind && (blockedX || blockedY) && moved < step * window.EnemyCollisionReposition.MIN_MOVE_FRAC) {
@@ -21749,6 +21778,12 @@
           if(player.y!==nextY)player.vy=0;
         }
         if (desiredY !== nextY) player.vy = 0;
+
+        if (walkMotion?.wind && (player.x !== nextX || player.y !== nextY) &&
+            tryWindblownLedgeFall(player, walkMotion, nextX, nextY, PLAYER_RADIUS * 0.72, canPlayerOccupy)) {
+          commitComposedMovement(player, walkMotion, Math.hypot(walkMotion.x, walkMotion.y), Math.hypot(player.x - moveStartX, player.y - moveStartY));
+          return; // No sidestep, footsteps or ordinary locomotion during the fall.
+        }
 
         // When direct tile collision stops both axes, take a tiny consistent
         // tangent step. This lets held movement naturally slide around a tree
