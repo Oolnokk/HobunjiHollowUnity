@@ -2,7 +2,7 @@
 // billboard batch; the CPU supplies live anatomical anchors, never particles.
 (function(global){
 'use strict';
-const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),EYES=Object.freeze(['leftEye','rightEye']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
+const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),PORTRAIT=Object.freeze(['portrait']),EYES=Object.freeze(['leftEye','rightEye']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
 const EYE_SCALE=.3,EYE_DIAMETER=.13*EYE_SCALE; // Small spherical eye volumes, centered on skinned authored eye pixels.
 const profile=(anchors,tint,shape,frequency,speed,size)=>Object.freeze({anchors,tint,shape,frequency,speed,size});
 // Palette and anatomical metaphors originate in the existing editor recipes.
@@ -15,31 +15,44 @@ const profiles=Object.freeze({
  furiousStamina:profile(HANDS,0xff8850,8,7,2.8,.54),
  unshackledStamina:profile(HANDS,0xcde9ff,11,3,0.65,.57),
  weightlessStamina:profile(FEET,0xe0f3ff,11,4,0.55,.62),
- moralizedStamina:profile(HEAD,0xc9effb,7,4,-3.2,.64),
+ moralizedStamina:profile(HANDS,0xc9effb,7,4,-3.2,.64),
  resoluteFooting:profile(FEET,0xd8e7ff,11,6,0.48,.62),
- resoluteHealth:profile(HEAD,0xe8efff,11,5,0.48,.74),
+ resoluteHealth:profile(PORTRAIT,0xe8efff,11,5,0.48,.74),
  mirroredHealth:profile(HANDS,0xb0c7dd,9,4,.65,.55),
  windblownStamina:profile(FEET,0xcdeaff,6,3,2.7,.65),
  leadboundStamina:profile(FEET,0x777e88,8,3,-.35,.62),
- soulweightedHealth:profile(HEAD,0x9274bb,9,3,.8,.75),
- veilmarkedHealth:profile(HEAD,0xe9baff,4,5,1.35,.70),
+ soulweightedHealth:profile(PORTRAIT,0x9274bb,9,3,.8,.75),
+ veilmarkedHealth:profile(PORTRAIT,0xa1d8d5,11,5,1.35,.70),
  currentStamina:profile(FEET,0x7ad9ff,7,5,4.5,.58),
  temperedFooting:profile(FEET,0xecae6c,8,6,.65,.58),
- pactHealth:profile(HEAD,0x976ec9,9,8,-.75,.73),
- guardianHealth:profile(HEAD,0xf4f0e7,11,4,0.5,.68),
+ pactHealth:profile(HANDS,0x976ec9,9,8,-.75,.73),
+ guardianHealth:profile(PORTRAIT,0xf4f0e7,11,4,0.5,.68),
  dementedStamina:profile(HEAD,0xd2a0ee,10,4,2,1.08),
  panickedStamina:profile(EYES,0xffae55,12,9,0.68,.72),
  hypedStamina:profile(HANDS,0xffef9b,12,4,0.62,.63),
  entrancedHealth:profile(EYES,0xd2a0ee,12,6,0.55,.57),
  frostbittenStamina:profile(FEET,0xc9eaff,7,6,3.6,.46),
- burningHealth:profile(FEET,0xffad4e,8,8,2.1,.53), // Sparks, not a replacement flame renderer.
+ burningHealth:profile(FEET,0xffad4e,8,8,2.1,.53), // Canonical localized fire only.
  kindlingHealth:profile(HANDS,0xe5a246,8,3,.38,.46),
- rentHealth:profile(HEAD,0x8c80af,4,3,-.45,.68),
- sicced:profile(HEAD,0x9b77df,9,3,1.2,.62),
+ rentHealth:profile(PORTRAIT,0x32b4e5,11,3,-.45,.68),
+ sicced:profile(PORTRAIT,0x9b77df,9,3,1.2,.62),
  falseBearing:profile(EYES,0xd2a3ed,12,2,0.7,.73),
  dread:profile(EYES,0x9d7ab9,12,3,0.56,.53),
- lingering:profile(FEET,0x91a4ba,3,4,.5,.55),
- aggravated:profile(HEAD,0xe77e83,2,5,1.75,.54)
+ lingering:profile(PORTRAIT,0x91a4ba,9,4,.5,.55),
+ aggravated:profile(PORTRAIT,0xe77e83,8,5,1.75,.54),
+ disoriented:profile(PORTRAIT,0xb9a2e9,12,4,.48,.58),
+ trembling:profile(PORTRAIT,0xdca2cc,12,7,.85,.5),
+ startled:profile(PORTRAIT,0xf8c49d,12,6,.95,.55),
+ exposed:profile(PORTRAIT,0xb9c9df,11,4,.7,.55),
+ sapped:profile(PORTRAIT,0x8b849c,9,4,.5,.55),
+ unsteady:profile(FEET,0x9acfee,7,5,1.5,.48),
+ reeling:profile(PORTRAIT,0xa8d7e9,7,4,2.1,.53),
+ heavy:profile(FEET,0x9b806d,8,3,.5,.48),
+ sluggish:profile(PORTRAIT,0x8aafc9,7,4,.8,.5),
+ brittle:profile(FEET,0xc8bba2,8,6,.9,.48),
+ taxed:profile(PORTRAIT,0xc68c68,8,4,1,.5),
+ enfeebled:profile(PORTRAIT,0x927eb0,9,5,.65,.55),
+ inhibited:profile(PORTRAIT,0xa5c5c8,11,4,.6,.55)
 });
 const replacesLegacy=id=>profiles[id]?.shape>=6; // Planar volumes and the colorless Fey halo replace old preview particles.
 const ids=Object.freeze(Object.keys(profiles).filter(id=>id!=='livingGust')),capacity=128; // One scene-wide draw, with player admission first.
@@ -244,7 +257,7 @@ function pebbleMaterial(T,node){
 const animations=Object.freeze(['Rising plumes','Trailing plumes','Bubble volume mitosis','Droplet volume mitosis','Chaotic warping']);
 const familySeeds=Object.freeze([1.17,3.41,5.83,8.29,11.71]); // Distinct angular origins and phases, including when families share an animation.
 const deformationVariants=Object.freeze(Object.fromEntries(['Tothal','Hronal','Kanthic','Ohthic','Fey'].map(f=>[f,animations])));
-const variantFor=Object.freeze({livingGust:1,currentStamina:1,furiousStamina:1,mirroredHealth:3,unshackledStamina:0,weightlessStamina:2,resoluteFooting:4,hypedStamina:4,dread:4,panickedStamina:4,entrancedHealth:2,falseBearing:4});
+const variantFor=Object.freeze({livingGust:1,currentStamina:1,furiousStamina:1,unshackledStamina:0,weightlessStamina:2,resoluteFooting:4,resoluteHealth:0,moralizedStamina:0,mirroredHealth:3,pactHealth:2,guardianHealth:0,soulweightedHealth:3,veilmarkedHealth:4,rentHealth:3,sicced:1,lingering:3,aggravated:0,disoriented:4,trembling:4,startled:0,exposed:4,sapped:3,unsteady:4,reeling:1,heavy:3,sluggish:1,brittle:4,taxed:3,enfeebled:3,inhibited:3,hypedStamina:4,dread:4,panickedStamina:4,entrancedHealth:2,falseBearing:4});
 const EYE_EFFECTS_ENABLED=false; // Authored eye coordinates are retained for later reactivation.
 const targets=Object.freeze({hands:HANDS,feet:FEET,portrait:Object.freeze(['portrait'])});
 const familyIndex=shape=>shape===7||shape===6?0:shape===8?1:shape===9?2:shape===11?3:shape===12?4:-1;
@@ -624,7 +637,7 @@ function createBatch(scene,limit=capacity,options={}){
  function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null,target=null,transition=1){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
    if(!EYE_EFFECTS_ENABLED&&(target==='eyes'||(!target&&base?.anchors===EYES)))return false;
-   variant=Math.min(4,animationIndex(variant));let p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});if(variant===5)p=Object.assign(customProfile,p,{shoutAmount:transition});
+   variant=Math.min(4,animationIndex(variant));let p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});
    let localizedFire=false,fx=1,fy=0;billboardRotation.copy(cameraRotation);
    if(p.shape===6&&direction){flow.set(Number(direction.x)||0,0,Number(direction.y)||0).applyQuaternion(viewRotation);const angle=Math.atan2(flow.y,flow.x);if(flow.x*flow.x+flow.y*flow.y>1e-8){fx=Math.cos(angle);fy=Math.sin(angle);billboardRotation.multiply(roll.setFromAxisAngle(axis,angle));}}
    for(let i=0;i<p.anchors.length;i++){
