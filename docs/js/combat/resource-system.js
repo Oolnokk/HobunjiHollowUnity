@@ -149,17 +149,17 @@
     poisonedHealth: {
       name: "Poisoned Health", resource: "health", extend: "currentBack", priority: 80, recovers: true,
       family: "offensiveDebuff", tags: ["toxin", "poison"],
-      desc: "Weakens constitution. Subsequent harmful Health afflictions spend Poison at two bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+      desc: "Weakens constitution. Subsequent harmful Health afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
     },
     poisonedStamina: {
       name: "Poisoned Stamina", resource: "stamina", extend: "currentBack", priority: 80, recovers: true,
       family: "offensiveDebuff", tags: ["toxin", "poison"],
-      desc: "Weakens constitution. Subsequent harmful Stamina afflictions spend Poison at two bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+      desc: "Weakens constitution. Subsequent harmful Stamina afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
     },
     poisonedFooting: {
       name: "Poisoned Footing", resource: "footing", extend: "currentBack", priority: 80, recovers: true,
       family: "offensiveDebuff", tags: ["toxin", "poison"],
-      desc: "Weakens constitution. Subsequent harmful Footing afflictions spend Poison at two bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+      desc: "Weakens constitution. Subsequent harmful Footing afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
     },
     burningHealth: {
       name: "Burning Health", resource: "health", extend: "currentBack", priority: 90, recovers: false,
@@ -1018,14 +1018,15 @@
   }
 
   const VULNERABILITY_CONVERSION_RATE = 2; // Shared setup payoff: every spent point yields two bonus points, capped by the exploiting application.
+  const POISON_CONVERSION_RATE = 4; // Weaker authored poison applications still beat a second ordinary affliction application.
   const POISON_BY_RESOURCE = Object.freeze({ health: "poisonedHealth", stamina: "poisonedStamina", footing: "poisonedFooting" }); // Used only on accepted harmful affliction grants.
 
-  function spendVulnerability(entity, id, normalAmount, bonusHeadroom = Infinity) {
+  function spendVulnerability(entity, id, normalAmount, bonusHeadroom = Infinity, rate = VULNERABILITY_CONVERSION_RATE) {
     if (!(normalAmount > 0) || !(bonusHeadroom > 0)) return 0;
     const available = getAffliction(entity, id); // No extra work on a clean target.
     if (!(available > 0)) return 0;
-    const spend = Math.floor(Math.min(available, normalAmount, bonusHeadroom / VULNERABILITY_CONVERSION_RATE) * 10 + 1e-7) / 10; // Never overspend or grant more than the target can accept.
-    return round1(removeAffliction(entity, id, spend) * VULNERABILITY_CONVERSION_RATE);
+    const spend = Math.floor(Math.min(available, normalAmount, bonusHeadroom / rate, normalAmount * VULNERABILITY_CONVERSION_RATE / rate) * 10 + 1e-7) / 10; // Never overspend or grant more than the target can accept.
+    return round1(removeAffliction(entity, id, spend) * rate);
   }
 
   function consumePoisonForBuildup(entity, id, accepted, grantBonus) {
@@ -1034,7 +1035,7 @@
     const poisonId = POISON_BY_RESOURCE[def.resource]; // Match the afflicted resource, never another poison pool.
     if (!poisonId || !(getAffliction(entity, poisonId) > 0)) return 0;
     const before = getAffliction(entity, id); // Bonus is bounded by accepted buildup and free segment capacity.
-    const bonus = spendVulnerability(entity, poisonId, accepted, Math.max(0, maxAfflictionAmount(entity, def) - before));
+    const bonus = spendVulnerability(entity, poisonId, accepted, Math.max(0, maxAfflictionAmount(entity, def) - before), POISON_CONVERSION_RATE);
     if (!(bonus > 0)) return 0;
     if (grantBonus) return grantBonus(bonus);
     setAffliction(entity, id, before + bonus);
@@ -2287,7 +2288,7 @@
     getAffliction,
     addAffliction,
     spendVulnerability, consumePoisonForBuildup, // Shared setup payout and late resource adapters.
-    vulnerabilityDebug: entity => ({ rate: VULNERABILITY_CONVERSION_RATE, poison: Object.fromEntries(Object.entries(POISON_BY_RESOURCE).map(([key,id]) => [key,getAffliction(entity,id)])) }), // On-demand mobile-readable diagnostics.
+    vulnerabilityDebug: entity => ({ rate: VULNERABILITY_CONVERSION_RATE, poisonRate: POISON_CONVERSION_RATE, poison: Object.fromEntries(Object.entries(POISON_BY_RESOURCE).map(([key,id]) => [key,getAffliction(entity,id)])) }), // On-demand mobile-readable diagnostics.
     quantizeCombatGrant,
     removeAffliction,
     bleedOut,

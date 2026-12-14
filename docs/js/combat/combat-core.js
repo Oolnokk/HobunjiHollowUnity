@@ -1996,8 +1996,8 @@
     const maxFooting = Math.max(0, Number(entity.maxFooting) || 0);
     const before = getDrunk(entity, DRUNK_FOOTING_ID);
     const attempted = before + Math.max(0, Number(footingAmount) || 0);
-    const footingAdded = addDrunk(entity, DRUNK_FOOTING_ID, footingAmount);
-    const healthAdded = addDrunk(entity, DRUNK_HEALTH_ID, healthAmount);
+    const footingAdded = RS.addAffliction(entity, DRUNK_FOOTING_ID, footingAmount); // Honor constitution vulnerability for direct alcohol consumption too.
+    const healthAdded = RS.addAffliction(entity, DRUNK_HEALTH_ID, healthAmount);
     enforceDrunkenCaps(entity);
     const overflowPoints = Math.max(0, attempted - maxFooting);
     const reachedFull = maxFooting > 0 && before < maxFooting && getDrunk(entity, DRUNK_FOOTING_ID) >= maxFooting;

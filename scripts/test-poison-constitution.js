@@ -17,14 +17,14 @@ for (const [poison, harm] of [['poisonedHealth','bleedingHealth'], ['poisonedSta
   rs.addAffliction(e, poison, 10);
   assert.equal(rs.addAffliction(e, harm, 10), 30);
   assert(get(e, harm) > get(control, harm), 'setup plus exploitation beats two normal applications');
-  assert.equal(get(e, poison), 0);
+  assert.equal(get(e, poison), 5, 'per-hit bonus cap leaves unused poison for later');
   const cap = actor();
   rs.addAffliction(cap, harm, 95);
   rs.addAffliction(cap, poison, 20);
   assert.equal(rs.addAffliction(cap, harm, 3), 5);
-  assert.equal(get(cap, poison), 19);
+  assert.equal(get(cap, poison), 19.5);
   assert.equal(rs.addAffliction(cap, harm, 10), 0);
-  assert.equal(get(cap, poison), 19);
+  assert.equal(get(cap, poison), 19.5);
   const idle = actor();
   rs.addAffliction(idle, poison, 20);
   rs.addAffliction(idle, poison, 10);
@@ -34,6 +34,15 @@ for (const [poison, harm] of [['poisonedHealth','bleedingHealth'], ['poisonedSta
   assert(get(idle, poison) < 30, 'poison recovers naturally');
   assert(rs.afflictionIdsByTag('toxin').includes(poison));
 }
+// Real authored ratios: animal poison 0.28, base mastery 0.42, strong congeal 1.00.
+for (const amount of [2.8, 4.2]) {
+  const combo = actor(), plain = actor();
+  rs.addAffliction(combo, 'poisonedHealth', amount);
+  rs.addAffliction(combo, 'congealedHealth', 10);
+  rs.addAffliction(plain, 'congealedHealth', 10);
+  rs.addAffliction(plain, 'congealedHealth', 10);
+  assert(get(combo, 'congealedHealth') > get(plain, 'congealedHealth'), 'authored poison ratio beats repeating even a strong affliction');
+}
 const e = actor();
 rs.addAffliction(e, 'poisonedHealth', 30);
 rs.addAffliction(e, 'poisonedStamina', 20);
@@ -41,12 +50,12 @@ rs.addAffliction(e, 'resoluteHealth', 10);
 rs.addAffliction(e, 'woundedStamina', 5);
 assert.equal(get(e, 'resoluteHealth'), 10);
 assert.equal(get(e, 'poisonedHealth'), 30);
-assert.equal(get(e, 'poisonedStamina'), 15);
+assert.equal(get(e, 'poisonedStamina'), 17.5);
 rs.applyDamage(e, 5);
 assert.equal(get(e, 'poisonedHealth'), 30, 'direct damage does not consume poison');
 rs.addAffliction(e, 'bleedingHealth', 5);
 assert.equal(get(e, 'bleedingHealth'), 15);
-assert.equal(get(e, 'poisonedHealth'), 25);
+assert.equal(get(e, 'poisonedHealth'), 27.5);
 for (const id of ['bruisedHealth','corrodedHealth']) {
   const target = actor();
   rs.addAffliction(target, id, 10);

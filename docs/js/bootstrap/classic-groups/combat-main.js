@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261213foodCookieIntegration1",
+    "js/combat/combat-core.js?v=20261214constitutionAudit2",
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
     "js/combat/battle-tactics.js?v=20261214burst75",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
@@ -19,7 +19,7 @@
     "js/combat/combat-hip-grip-pose.js?v=20261214wildlifeCpu20",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
     "js/combat/combat-loadout.js?v=20261213comboDeepRepair1",
-    "js/combat/combat-progression.js?v=20261213rangedMasteryAudit1",
+    "js/combat/combat-progression.js?v=20261214constitutionAudit2",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261123companionAudit3",
     "js/companion-combat-response.js?v=20261213swarmRescue4",
