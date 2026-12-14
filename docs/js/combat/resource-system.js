@@ -537,7 +537,7 @@
   const windDirectionEntries = new Set(); // Weak entry references let rendering skip the entire roster in calm weather.
   const stormWindExposure = new WeakMap(); // Per-actor gust phase and fractional buildup, never serialized.
   const windFireSnapshots = new WeakMap(); // One short-lived fire-source sample per active scene, shared across actors.
-  const STORM_WIND = Object.freeze({ gustS: 4, lullS: .5, pointsPerS: 24, warmRecovery: 3, fireSampleMs: 150 }); // Real simulation seconds; peak storm builds 24 points/s, enough to reach severe Windblown across gusts.
+  const STORM_WIND = Object.freeze({ gustS: 4, lullS: .5, pointsPerS: 8, warmRecovery: 3, fireSampleMs: 150 }); // Real simulation seconds; peak storm builds 8 points/s.
 
   let movementClockS = 0; // Advanced once by the native world update; shared by all movement and camera samples.
   function advanceMovementClock(dt) { if (Number.isFinite(dt) && dt > 0) movementClockS += dt; }
@@ -756,6 +756,7 @@
     bruisedHealth: .25, corrodedHealth: .25,
     woundedStamina: .25, infectedStamina: .25,
     frostbittenStamina: .25, shatteredStamina: .25,
+    windblownStamina: .25, // Shared passive recovery scale for combat Windblown, storm lulls and warmth.
     scentMarkedHealth: .25, drunkenHealth: .25,
     congealedHealth: .8, woundedHealth: .8,
     windedStamina: .8, drunkenFooting: .8,

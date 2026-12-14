@@ -21,7 +21,14 @@ class Vec {
   distanceTo(p){return Math.sqrt(this.distanceToSquared(p));}
   fromBufferAttribute(a,i){return this.set(a.getX(i),a.getY(i),a.getZ(i));}
 }
-const THREE={Vector3:Vec};
+class Box {
+  constructor(min,max){this.min=min;this.max=max;}
+  clone(){return new Box(this.min.clone(),this.max.clone());}
+  union(other){for(const k of ['x','y','z']){this.min[k]=Math.min(this.min[k],other.min[k]);this.max[k]=Math.max(this.max[k],other.max[k]);}return this;}
+  getSize(out){return out.set(this.max.x-this.min.x,this.max.y-this.min.y,this.max.z-this.min.z);}
+  getCenter(out){return out.set((this.min.x+this.max.x)/2,(this.min.y+this.max.y)/2,(this.min.z+this.max.z)/2);}
+}
+const THREE={Vector3:Vec,Box3:Box};
 const deps={TILE:1,player:{health:100}};
 const box={min:new Vec(-1,0,-1),max:new Vec(1,3,1)};
 const body={box,width:2,height:3,depth:2};
@@ -39,9 +46,78 @@ window.AnimalChatheadFrame={frameForKind:()=>({frame:{x:.65,y:.1,width:.2,height
 const start=source.indexOf('  function segmentHitboxInterval('),stop=source.indexOf('  function actorDebugHitbox(',start);
 assert(start>=0 && stop>start);
 const block=source.slice(start,stop);
-const geometryAPI=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber', 'const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2; let lastHeadshot=null; '+block+';return {headshotForImpact,headshotZone,impactPower};')(window,THREE,deps,()=>body,a=>a.node,(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
+const nodeStart=source.indexOf('  function avatarNodeForActor('), nodeEnd=source.indexOf('  function positiveNumber(',nodeStart);
+assert(nodeStart>=0 && nodeEnd>nodeStart);
+const actorNode=new Function('deps',source.slice(nodeStart,nodeEnd)+';return avatarNodeForActor;')(deps); // Use actual actor wrappers for hostile integration cases.
+const geometryAPI=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber', 'const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2; let lastHeadshot=null; '+block+';return {headshotForImpact,headshotZone,impactPower};')(window,THREE,deps,()=>body,a=>a.node||actorNode(a),(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
 const shot=(actor,x,y,r=.01)=>geometryAPI.headshotForImpact(actor,new Vec(x,y,-2),new Vec(x,y,-.9),r);
 assert(shot(humanoid,0,2.5),'centroid shot classifies even on a short step across the body AABB');
+
+// Exercise the actual hostile avatar metadata producer and actor avatarRef
+// lookup, rather than constructing an idealized rig with the detection tag.
+const banditSource = fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
+const rigStart = banditSource.indexOf('      group.userData.sourceCanvas = originalHeadRigFront;');
+const rigEnd = banditSource.indexOf('\n    }\n    if (roster.specialLichId',rigStart);
+assert(rigStart >= 0 && rigEnd > rigStart,'locate the live hostile rig metadata producer');
+const buildHostileRig = new Function('window','headPixels','neckPivotPx', `
+  const group = {isObject3D:true,userData:{portraitModelWidth:2,portraitModelHeight:3}};
+  const originalHeadRigFront = {width:100,height:150};
+  const frontNeckSkin = {neckLocal:{x:0,y:0},mesh:{isSkinnedMesh:true,skeleton:{bones:[{}]}}};
+  const headGate = null, headMaskCanvas = null, roster = {appearance:{speciesId:'test'}};
+  ${banditSource.slice(rigStart,rigEnd)}
+  return group;
+`);
+const detected = {method:'head-sprite-alpha-centroid',centroidPx:{x:50,y:25},boundsPx:{left:40,right:60,top:15,bottom:35}};
+const hostile = {id:'hostile',health:100,isBandit:true,avatarRef:{group:buildHostileRig(window,detected,{x:50,y:35})}};
+assert.equal(actorNode(hostile),hostile.avatarRef.group,'combatant resolves the actual avatarRef group');
+assert(shot(hostile,0,2.5),'actual hostile rig metadata enables humanoid headshots');
+assert(!shot(hostile,0,1.4),'hostile torso does not become a headshot');
+assert(!shot(hostile,.6,2.5),'off-center hostile hit is not a headshot');
+assert.equal(geometryAPI.impactPower({itemKey:'crossbow'},hostile,new Vec(0,2.5,-2),new Vec(0,2.5,-.9),.01).multiplier,2);
+const fallbackHostile = {...hostile,avatarRef:{group:buildHostileRig(window,{method:'full-avatar-fallback',centroidPx:{x:50,y:25},boundsPx:null},{x:50,y:25})}};
+assert(!shot(fallbackHostile,0,2.5),'fallback pivot is not a real hostile head');
+const missingHostile = {...hostile,avatarRef:{group:buildHostileRig(window,null,{x:50,y:25})}};
+assert(!shot(missingHostile,0,2.5),'missing head mask cannot award a headshot');
+
+// Run the actual cached broad-phase builder with a separately placed rider.
+// No render or GPU skinning is needed for the coarse component volumes.
+{
+  const broadStart=source.indexOf('  function avatarNodeForActor('), broadEnd=source.indexOf('  // Cache the five authored UV samples',broadStart);
+  assert(broadStart>=0&&broadEnd>broadStart);
+  const broadDeps={TILE:1,player:{},getFrameSerial:()=>1};
+  const broad=new Function('THREE','deps','performance','const AIM_EPSILON=1e-6,HITBOX_MIN_DEPTH_TILES=.2,ACTOR_HITBOX_CACHE_MS=16,actorHitboxCache=new WeakMap();let actorHitboxReuses=0,actorHitboxBuilds=0;'+source.slice(broadStart,broadEnd)+';return {actorHitbox,segmentHitboxInterval};')(THREE,broadDeps,{now:()=>1});
+  const group={isObject3D:true,userData:{portraitModelWidth:1,portraitModelHeight:1,portraitVerticalPlacementRatio:.5},position:new Vec(0,.5,0),scale:new Vec(1,1,1),getWorldPosition(out){return out.set(this.position.x,this.position.y,this.position.z);},getWorldScale(out){return out.set(1,1,1);}};
+  const rider={userData:{portraitModelWidth:1,portraitModelHeight:1},position:new Vec(1.5,2,0),scale:new Vec(1,1,1),parent:group};
+  const riderPlane={parent:rider,position:new Vec(),scale:new Vec(1,1,1),getWorldPosition(out){return out.set(rider.position.x,rider.position.y,rider.position.z);},getWorldScale(out){return out.set(1,1,1);}};
+  rider.userData.neckRig={...hostile.avatarRef.group.userData.neckRig,skinnedPlane:riderPlane};
+  const mounted={health:100,isBandit:true,avatarRef:{group,riderMount:{upper:rider}}};
+  const first=broad.actorHitbox(mounted);
+  assert.equal(first.parts.length,2);
+  const crosses=(x,y,hitbox)=>broad.segmentHitboxInterval(new Vec(x,y,-2),new Vec(x,y,2),hitbox,.01);
+  assert(crosses(1.5,2,first),'elevated rider receives projectile contacts');
+  assert(crosses(0,.5,first),'existing lower body remains hittable');
+  assert(!crosses(.75,1.25,first),'gap between components does not register a phantom hit');
+  assert.equal(broad.actorHitbox(mounted),first,'unchanged compound pose reuses cache');
+  rider.position.y=3;
+  const moved=broad.actorHitbox(mounted);
+  assert(moved!==first,'rider pose changes invalidate even within the same frame');
+  assert(crosses(1.5,3,moved));
+  assert(!crosses(1.5,2,moved));
+  const realResolver=window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition;
+  window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition=(root,p)=>{
+    assert.equal(root,rider,'head sampling uses the real upper-body root');
+    return new Vec(rider.position.x+(p.x-50)/50,rider.position.y+(25-p.y)/50,0);
+  };
+  const mountedGeometry=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber','const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2;let lastHeadshot=null;'+block+';return {headshotForImpact};')(window,THREE,broadDeps,broad.actorHitbox,actorNode,(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
+  assert(mountedGeometry.headshotForImpact(mounted,new Vec(1.5,3,-2),new Vec(1.5,3,-.49),.01),'actual elevated rider head is classified');
+  assert(!mountedGeometry.headshotForImpact(mounted,new Vec(0,.5,-2),new Vec(0,.5,-.49),.01),'lower-body shot is not a rider headshot');
+  // This ray crosses the lower body, then would reach the displaced head if
+  // extended. A hit on the first component must not tunnel into the second.
+  assert(!mountedGeometry.headshotForImpact(mounted,new Vec(-.6,-.5,0),new Vec(.1,.667,0),.01),'lower-body impact cannot become an extended-ray headshot');
+  assert(!mountedGeometry.headshotForImpact(mounted,new Vec(-.6,-.5,0),new Vec(1.5,3,0),.01),'lower body takes precedence even on a long projectile sweep');
+  window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition=realResolver;
+}
+
 assert(!shot(humanoid,0,1.4),'torso is not a headshot');
 assert(!shot(humanoid,.6,2.5),'off-center shot is not a headshot');
 assert(!shot({...humanoid,node:{userData:{neckRig:{available:true,detectionMethod:'full-avatar-fallback'}}}},0,2.5),'missing head sprite cannot create speculative headshots');
@@ -53,7 +129,7 @@ assert(!shot(animal,.5,1.6),'old unposed head is not a headshot');
 assert(!shot({...animal,__targetableHitbox:()=>body},.5,2.2),'prop hitboxes never get headshots');
 
 const a=source.indexOf('  function projectileHit(p, maxSegmentT = 1) {'),z=source.indexOf('\n  // Projectile orientation begins',a);
-let cover=null, target=humanoid, damage=[], effects=[], ammo=[];
+let cover=null, target=hostile, damage=[], effects=[], ammo=[];
 window.NearbyVolumeCollision={segmentHit:()=>cover};
 window.EnchantmentSystem={applyRangedImpact(...args){effects.push(args);}};
 deps.damageCreature=(c,n,_x,_y,k,opts)=>{damage.push({n,k,opts});c.health-=n;};

@@ -459,16 +459,23 @@
     const { profile, resolvedRosterDyes, MODEL_W, PORTRAIT_SIZE, avatarCfg, frontCanvas, neutralFrontCanvas, combatFrownCanvas, backCanvas, ruinRearTorsoCanvas, themedPantsOverlay, headCanvas, originalHeadRigFront, originalHeadRigBack, transparentLichSkull } = baked;
     characterBuildStatus.stage = 'portrait-model';
     const rootLegLayout=roster.rootledoot?rootledootLegLayout(frontCanvas.rootledootOpaqueHeightFraction,window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['kenkari::male']):null; // Shared live/Workshop anatomy, computed only at build time.
-    const portrait = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(
-      THREE, frontCanvas,
-      {
+    const compoundNeck = !roster.rootledoot && (roster.appearance?.speciesId === 'omgurku' || !!window.HobunjiOmgurkuSpecies?.mounts?.[roster.mountSpecies]); // Compound riders keep the normal single-plane articulated upper-body rig.
+    const portraitOptions = {
         backCanvas, profile, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0,
+        ...(compoundNeck ? { neckRig:true, headCanvas, headGate:window.PNGPlaneAvatar.npcHeadGateFor?.(roster.appearance?.speciesId,roster.headGate), cosmeticIds:roster.equippedCosmetics } : {}),
         ...(rootLegLayout?{portraitPlacementRatioOverride:rootLegLayout.placementRatio,posteriorAtOpaqueCenter:true}:{}),
         alphaTest: avatarCfg.worldAlphaTest ?? 0.01, name: 'bandit_portrait', meshBudget: 'npc', // Enemies use the capped mesh budget.
         hatOverflow: false, // The front/back meshes are re-parented onto separate pivots below; HatOverflowPlane.attachToPlanes is called on those instead.
         mountSpecies: roster.mountSpecies || null, mountGenotype: roster.mountGenotype || null, // Ridden mount card (omgurku-species-runtime.js MOUNTS); returns a compound avatar.
-      },
-    );
+    }; // Shared options also allow the rigid fallback if the hybrid builder cannot finish.
+    let portrait = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, frontCanvas, portraitOptions);
+    if (compoundNeck && !portrait.userData?.proceduralBodyRoot && portrait.userData?.neckRig?.available) {
+      // Hybrid construction can return the unmounted upper portrait on error.
+      // The ordinary hostile path below expects two rigid cards, not one skinned mesh.
+      window.PNGPlaneAvatar.disposeAvatarModel?.(portrait);
+      const buildRigid = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel.__omgurkuHybridOriginal || window.PNGPlaneAvatar.buildSinglePlaneAvatarModel;
+      portrait = buildRigid.call(window.PNGPlaneAvatar, THREE, frontCanvas, {...portraitOptions, neckRig:false, mountSpecies:null});
+    }
     if (portrait.userData?.proceduralBodyRoot) { // Compound avatars (Omgurku rider + quadruped, mounted riders) keep their own hierarchy instead of being split into two rigid planes.
       return buildCompoundBanditAvatar(portrait, {
         roster, profile, resolvedRosterDyes, frontCanvas, backCanvas, neutralFrontCanvas, combatFrownCanvas, MODEL_W,
@@ -523,7 +530,8 @@
       await window.NpcAvatarPreview.renderProfileToCanvas(headMaskCanvas, profile, { forceEyesOpen: true, headCosmeticsOnly: true });
     }
     const headGate = window.PNGPlaneAvatar.npcHeadGateFor?.(roster.appearance?.speciesId, roster.headGate) ?? roster.headGate; // All non-Harlyao humanoid enemies default to legacy; authored workshop overrides and skeleton defaults remain intact.
-    const neckPivotPx = roster.rootledoot ? null : (window.PNGPlaneAvatar.detectHeadRigPixels?.(headCanvas, originalHeadRigFront, 12)?.pivotPx
+    const headPixels = roster.rootledoot ? null : window.PNGPlaneAvatar.detectHeadRigPixels?.(headCanvas, originalHeadRigFront, 12); // Reuse the authored head scan for both the neck pivot and ranged hit classification.
+    const neckPivotPx = roster.rootledoot ? null : (headPixels?.pivotPx
       || window.PNGPlaneAvatar.detectNeckPivotPx?.(originalHeadRigFront, 12)); // A Rootledoot is a single rigid root portrait, not an articulated head.
     const neckPivotNormalized = neckPivotPx
       ? { x: neckPivotPx.x / frontCanvas.width, y: neckPivotPx.y / frontCanvas.height }
@@ -615,7 +623,6 @@
     group.userData.portraitModelWidth = modelWidth;
     group.userData.portraitModelHeight = modelHeight;
     if (frontNeckSkin) {
-      const headPixels = window.PNGPlaneAvatar.detectHeadRigPixels?.(headCanvas, originalHeadRigFront, 12);
       group.userData.sourceCanvas = originalHeadRigFront;
       group.userData.neckRig = {
         available:true, skinnedPlane:frontNeckSkin.mesh,
@@ -623,6 +630,7 @@
         neckLocal:{...frontNeckSkin.neckLocal}, // Plane-space neck pivot; the bone's own position is now relative to the spine bone.
         spinePosteriorY:frontNeckSkin.spinePosteriorY,
         spineBase:frontNeckSkin.spineBase,
+        detectionMethod:headPixels?.method, // RangedWeapons requires a genuine head-only alpha centroid, not a fallback neck pivot.
         headCentroidPx:headPixels?.centroidPx || neckPivotPx,
         headBoundsPx:window.PNGPlaneAvatar.headGateBounds?.(headPixels?.boundsPx, headGate, roster.appearance?.speciesId, headMaskCanvas, false, roster.equippedCosmetics) || headPixels?.boundsPx || null,
       }; // Head-relative poses (including blowguns) now share the player's real mouth/head frame.
@@ -767,6 +775,7 @@
   // because the rider portrait already renders its own back face.
   function buildCompoundBanditAvatar(portrait, { roster, profile, resolvedRosterDyes, frontCanvas, backCanvas, neutralFrontCanvas, combatFrownCanvas, MODEL_W }) {
     const upper = portrait.userData.proceduralBodyRoot; // Rider portrait root; owns the textures the combat frown refreshes.
+    const riderRig = upper?.userData?.neckRig; // The double-sided skinned rider uses one shared neck rather than two independent hostile cards.
     if (upper?.userData?.sourceCanvas) window.HatOverflowPlane?.attach?.(THREE, upper, { profile, backCanvas }); // The rider keeps its own portrait hierarchy, so the ordinary overflow attach applies (the build itself opted out).
     const riderFrame = portrait.userData.proceduralHandParent; // Floor-relative rider frame the procedural hands already attach to.
     const modelWidth = upper.userData?.portraitModelWidth || MODEL_W;
@@ -802,7 +811,10 @@
       modelWidth, modelHeight,
       speciesId: group.userData.speciesId,
       gender: group.userData.gender,
-      neckJoint: null, // The rider portrait has no auto neck skin; the head-look system no-ops.
+      frontPortraitMesh: riderRig?.skinnedPlane || null,
+      neckJoint: riderRig?.available && riderRig.neckJoint ? {front:riderRig.neckJoint,back:null} : null,
+      headOffsetJoint: riderRig?.headOffsetJoint ? {front:riderRig.headOffsetJoint,back:null} : null,
+      headScaleJoint: riderRig?.headScaleJoint ? {front:riderRig.headScaleJoint,back:null} : null,
       handAttachX: upper.userData?.handAttachX,
       handAttachY: upper.userData?.handAttachY,
       armLength: upper.userData?.armLength,
@@ -2718,7 +2730,7 @@
   function _updateBanditNeckYaw(c, targetDeg, dt) {
     if (c?._maskboundHeadtakerNeckControlled) return; // Preserve the scripted turn; the weapon pose publisher keeps its rig live.
     const neck = c.avatarRef?.neckJoint;
-    if (!neck?.front || !neck?.back) return;
+    if (!neck?.front) return;
     const state = c._banditNeckYaw || (c._banditNeckYaw = { currentDeg: 0 });
     const clampedTarget = Math.max(-BANDIT_NECK_LOOK_MAX_YAW_DEG, Math.min(BANDIT_NECK_LOOK_MAX_YAW_DEG, Number(targetDeg) || 0));
     const step = BANDIT_NECK_LOOK_TURN_SPEED_DEG * Math.max(0, Number(dt) || 0);
@@ -2738,7 +2750,7 @@
 
   function syncBanditForwardHead(c) {
     const neck = c.avatarRef?.neckJoint; // The shared melee/ranged idle pose turns both sides against the authored body yaw.
-    if (!neck?.front || !neck?.back) return;
+    if (!neck?.front) return;
     const state = c._banditNeckYaw;
     const counterYawRad = -(Number(c._banditBodyYawRad) || 0);
     const busy = c._banditAction || c._banditToolTail || c._rangedAction || c._banditFlaskActionActive || c._maskboundHeadtakerNeckControlled;
@@ -2748,7 +2760,7 @@
     if (portrait.backPortraitMesh?.isSkinnedMesh) portrait.backPortraitMesh.userData.hobunjiPortraitForwardYaw = forwardYaw;
     if (c._maskboundHeadtakerNeckControlled) return;
     neck.front.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad;
-    neck.back.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad;
+    if (neck.back && neck.back !== neck.front) neck.back.rotation.y = (state?.currentDeg || 0) * BANDIT_NECK_LOOK_RAD + counterYawRad; // Compound riders have a single double-sided skinned mesh.
   }
 
   function setBanditBodyYaw(c, radians) {
