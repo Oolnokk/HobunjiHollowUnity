@@ -57,6 +57,7 @@
   }
   function park(g){
     for(const c of g.members){
+      window.Combat?.animalAttacks?.cancel?.(c);window.Combat?.telegraph?.cancel?.(c);window.WildlifeFoodWeb?.cancelForage?.(c); // No committed source-area strike or forage pose may survive the transfer.
       deps.releaseCreatureVisuals?.(c);cleanTravel(c);
       c.areaId=PARK_PREFIX+g.key;c.scene=null;c.areaGrid=null;c.vx=0;c.vy=0;c.state='idle';
       c.targetPlayer=null;c.targetCreature=null;c._sharedHerd=null;
