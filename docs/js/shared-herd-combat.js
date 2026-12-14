@@ -79,7 +79,7 @@
     g.mode='idle';g.target=null;g.opponent=null;g.reason=null;
     for(const c of g.members){clearCombat(c);if(c.state==='chase'||c.state==='patrol-chase'||c.state==='herd-panic')c.state='return';}
   }
-  function tick(dt,actors,players,companions,area,tile,layout,worldKey) {
+  function tick(dt,actors,players,companions,area,tile,layout,worldKey,unobserved=false) {
     reset(worldKey);
     const elapsed=(clocks.get(area)||0)+Math.max(0,dt||0);
     if(elapsed<STEP_S)return;
@@ -96,6 +96,7 @@
       if(g.previous?.length&&!g.members.some(c=>g.previous.includes(c))){g.mode='idle';g.initial=0;g.target=null;g.opponent=null;g.patchId=null;g.reason=null;} // A legacy midnight replacement reusing a slot is not the previous herd.
       g.previous=null;
       g.initial=Math.max(g.initial,g.members.length,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
+      if(unobserved&&g.mode==='fight'&&!g.opponent)end(g); // A departed player/NPC cannot remain the target of abstract off-area combat.
       if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
       if(g.mode==='fight'&&g.members.length<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){

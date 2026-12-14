@@ -13,6 +13,7 @@
   ]);
   const PARK_PREFIX='herd-transit:'; // Parked actors retain data/health/genes but have no active simulation area or rig.
   let deps=null,identity=null,day=1,mire=false;
+  let offAccum=0,offTime=0,offCursor=0; // One bounded unoccupied zone pass per simulation second, independent of rendering.
   const records=new Map(); // Only six herd identities, no per-frame or per-chunk global scans.
   function route(def){return mire&&def.kind==='uumkaoii-wild'?[C,N,E,N]:def.route;}
   function scheduledZone(def,ordinal=day){
@@ -29,7 +30,7 @@
       z.roamingHerdCount=DEFINITIONS.filter(d=>scheduledZone(d)===zone).length;
     }
   }
-  function init(d){deps=d;identity=null;records.clear();day=1;try{mire=localStorage.getItem('hobunjiHerdMire')==='true';}catch(_){mire=false;}configurePools();}
+  function init(d){deps=d;identity=null;records.clear();day=1;offAccum=0;offTime=0;offCursor=0;window.HerdOffAreaSimulation?.reset();try{mire=localStorage.getItem('hobunjiHerdMire')==='true';}catch(_){mire=false;}configurePools();}
 
   // Only logical data enters the world save: never a rig, scene, attack target, or circular runtime state.
   const MEMBER_NUMBERS=['x','y','homeX','homeY','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','health','stamina','wildlifeTier','carriedBabyCount','facing']; // Allowlisted fields for each herd animal.
@@ -92,7 +93,7 @@
     if(identity!==worldKey){
       // Regenerated worlds must not inherit parked logical animals from a previous Tothal cycle.
       for(const c of deps.hostileObjects)if(c.herdKey?.startsWith('migrating-herd:')){deps.despawnCreature?.(c);deps.hostileObjects.delete(c);}
-      records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);
+      records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);offCursor=0;window.HerdOffAreaSimulation?.reset();
       for(const def of DEFINITIONS)records.set(key(def),{key:key(def),def,zone:scheduledZone(def),born:false,lastSpawnDay:null,initial:0,members:[],savedMembers:null});
       restoreLedger(worldKey);
     }else {const next=Math.max(day,Number(ordinal)||day);if(next===day)return;day=next;}
@@ -129,24 +130,24 @@
     const point=l?.toTownExit;
     return {x:((Number.isFinite(point?.col)?point.col:z.entryCol)+.5)*deps.TILE,y:((Number.isFinite(point?.row)?point.row:z.entryRow)+.5)*deps.TILE};
   }
-  function arrive(g,resolve){
-    const zone=g.zone,info=deps.zoneScenes?.get(zone);if(!info?.grid||!info.scene)return false;
+  function arrive(g,resolve,offline=false){
+    const zone=g.zone,info=deps.zoneScenes?.get(zone);if(!offline&&(!info?.grid||!info.scene))return false;
     const base=gate(zone),tile=deps.TILE,positions=[];
     for(let i=0;i<g.members.length;i++){
       const angle=i*2.399963,r=tile*(.4+(i%4)*.3),p=resolve(base.x+Math.cos(angle)*r,base.y+Math.sin(angle)*r);
       if(!p)return false;positions.push(p); // Atomic placement: keep all members parked if one lacks legal ground.
     }
     for(let i=0;i<g.members.length;i++){
-      const c=g.members[i],p=positions[i];c.areaId=zone;c.scene=info.scene;c.areaGrid=info.grid;c.areaCols=info.cols;c.areaRows=info.rows;
+      const c=g.members[i],p=positions[i];c.areaId=zone;c.scene=info?.scene||null;c.areaGrid=info?.grid||null;c.areaCols=info?.cols||deps.zoneLayouts.get(zone)?.cols;c.areaRows=info?.rows||deps.zoneLayouts.get(zone)?.rows;
       c.x=p.x;c.y=p.y;c.homeX=p.x;c.homeY=p.y;c.herdHomeX=p.x;c.herdHomeY=p.y;c.herdSleepX=p.x;c.herdSleepY=p.y;
       c.grazingTile=null;c.grazingPatchId=null;c.waterTile=null;c.nextDrinkHour=null;c.state='idle';c._wildlifeVisualLodJustWoke=true;
       c._fleeCooldownUntil=0;c._voorgRearKickSpent=false;c._herdThreat=null;c._sharedHerd=null;cleanTravel(c);
     }
     g.parked=false;window.__farmLog?.('[herd migration] '+g.key+' arrived in '+zone,'wildlife');return true;
   }
-  function restorePending(g,resolve,make){
+  function restorePending(g,resolve,make,offline=false){
     if(typeof make!=='function'||!g.savedMembers?.length)return false;
-    const zone=g.zone,info=deps.zoneScenes?.get(zone);if(!info?.grid||!info.scene)return false;
+    const zone=g.zone,info=deps.zoneScenes?.get(zone);if(!offline&&(!info?.grid||!info.scene))return false;
     const tile=deps.TILE,base=gate(zone),positions=[];
     for(let n=0;n<g.savedMembers.length;n++){
       const row=g.savedMembers[n],angle=n*2.399963,r=tile*(.4+(n%4)*.3);
@@ -159,7 +160,7 @@
       for(let n=0;n<g.savedMembers.length;n++){
         const row=g.savedMembers[n],p=positions[n],relocated=g.parked||Math.hypot(row.x-p.x,row.y-p.y)>tile;
         const data=relocated?{...row,homeX:p.x,homeY:p.y,herdHomeX:p.x,herdHomeY:p.y,herdSleepX:p.x,herdSleepY:p.y,grazingTile:null,grazingPatchId:null,waterTile:null}:row;
-        const c=make(zone,g.key,g.def.kind,data,p);if(!c)throw Error('creature definition unavailable');
+        const c=make(zone,g.key,g.def.kind,data,p,offline);if(!c)throw Error('creature definition unavailable');
         c._herdInitialSize=g.initial;created.push(c);
       }
     }catch(error){
@@ -177,17 +178,19 @@
     for(const g of records.values()){
       g.members=byKey.get(g.key)||[];
       if(g.savedMembers?.length){
+        if(deps.herdOffAreaEnabled&&!occupied(g.zone))continue; // Unoccupied source follows the same coarse migration path instead of jumping to the next zone.
         if(spawnSuppressed||window.HarlyaoNightMarch?.suppressesExterior?.(g.zone))continue;
         if(g.zone!==g.desired&&(g.parked||!occupied(g.zone))){g.zone=g.desired;g.parked=true;}
         if(g.zone===zone)restorePending(g,resolve,restore);
         continue;
       }
       if(g.born&&!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.parked=false;g.departure=null;}
+      if(g.zone===zone&&occupied(zone))for(const c of g.members)window.HerdOffAreaSimulation?.leave(c); // Resume observed AI from the same positions and identities.
       if(!g.born){g.zone=g.desired;continue;}
       if(shelterOnly||window.HarlyaoNightMarch?.suppressesExterior?.(g.zone)||g.members.some(c=>c._denHidden))continue;
       if(g.parked){g.zone=g.desired;if(g.zone===zone)arrive(g,resolve);continue;}
       if(g.zone===g.desired){for(const c of g.members)if(c._herdMigrationGoal){cleanTravel(c);if(c.state==='herd-migrating')c.state='idle';}g.departure=null;continue;}
-      if(!occupied(g.zone)){if(!g.members.some(c=>c._denHidden||c._downed||c.prone||c.knockbackT>0||window.BattleTactics?.hookOwnsMovement?.(c)||window.BattleTactics?.trapOwnsMovement?.(c,c.areaId)))park(g);continue;} // An unloaded chase cannot freeze migration indefinitely; no player is observing this handoff.
+      if(!occupied(g.zone)){if(deps.herdOffAreaEnabled)continue;if(!g.members.some(c=>c._denHidden||c._downed||c.prone||c.knockbackT>0||window.BattleTactics?.hookOwnsMovement?.(c)||window.BattleTactics?.trapOwnsMovement?.(c,c.areaId)))park(g);continue;} // An unloaded chase cannot freeze migration indefinitely; no player is observing this handoff.
       if(g.zone!==zone)continue; // A remote area has its own scoped population call.
       if(g.members.some(busy))continue;
       if(!g.departure){const p=gate(zone);g.departure=resolve(p.x,p.y);if(!g.departure)continue;}
@@ -202,6 +205,47 @@
       if(count>0){g.born=true;g.lastSpawnDay=day;g.members=[...deps.hostileObjects].filter(c=>c.herdKey===g.key&&c.health>0&&!c.veteran);g.initial=g.members.length;for(const c of g.members)c._herdInitialSize=g.initial;}
     }
   }
+  function tickUnloaded(dt,worldKey,ordinal,spawn,restore){
+    if(!deps?.herdOffAreaEnabled||!window.HerdOffAreaSimulation||!(dt>0))return;
+    offAccum+=Math.min(dt,1);offTime+=Math.min(dt,1);if(offAccum<1)return;offAccum-=1;
+    sync(worldKey,ordinal);
+    const sim=window.HerdOffAreaSimulation;
+    const zones=[N,W,C,E].filter(z=>!occupied(z)&&deps.zoneLayouts.has(z)&&
+      !window.HarlyaoNightMarch?.suppressesExterior?.(z)&&!window.TothalBlizzard?.isShelteringFor?.(z));
+    if(!zones.length)return;
+    const zone=zones[offCursor++%zones.length],layout=deps.zoneLayouts.get(zone),nav=sim.terrain(layout,deps.TileType||{});
+    if(!nav)return;
+    const resolve=(x,y)=>sim.resolve(nav,deps.TILE,x,y),byKey=collectLive();
+    const here=[...records.values()].filter(g=>g.zone===zone);
+    let seeded=false; // Limit population/restore bursts to one herd per coarse pass.
+    for(let i=0;i<here.length;i++){
+      const g=here[i];g.members=byKey.get(g.key)||[];
+      if(g.savedMembers?.length){if(!seeded&&restorePending(g,resolve,restore,true))seeded=true;continue;}
+      if(g.born&&!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.parked=false;g.departure=null;}
+      if(!g.born){
+        g.zone=g.desired;if(g.zone!==zone||g.lastSpawnDay===day||seeded)continue;
+        const count=spawn(zone,i,g.key,g.def.kind,here.length,true,resolve);
+        if(count>0){g.born=true;g.lastSpawnDay=day;g.members=[...deps.hostileObjects].filter(c=>c.herdKey===g.key&&c.health>0&&!c.veteran);g.initial=g.members.length;for(const c of g.members)c._herdInitialSize=g.initial;seeded=true;}
+        continue;
+      }
+      if(g.parked){if(!seeded&&arrive(g,resolve,true))seeded=true;continue;}
+      if(g.zone===g.desired){if(g.departure){g.departure=null;for(const c of g.members)cleanTravel(c);}continue;}
+      if(g.members.some(c=>sim.frozen(c)||window.SharedHerdCombat?.controlled(c)))continue;
+      if(!g.departure){const p=gate(zone);g.departure=resolve(p.x,p.y);}
+      if(g.departure)for(const c of g.members)c._herdMigrationGoal=g.departure;
+    }
+    const actors=here.filter(g=>g.zone===zone&&g.born&&!g.parked&&!g.savedMembers?.length).flatMap(g=>g.members); // No legacy dens, veterans, bandits, players, or other zones.
+    sim.step(zone,actors,nav,deps.TILE,Math.min(4,zones.length),identity,offTime,c=>{
+      deps.hostileObjects.delete(c);deps.despawnCreature?.(c); // Unobserved deaths consume the actual roster, never award loot/XP.
+      window.__farmLog?.('[herd migration] unobserved loss '+c.id+' in '+zone,'wildlife');
+    });
+    for(const g of here){
+      if(g.zone!==zone||!g.born||g.parked||g.savedMembers?.length)continue;
+      g.members=g.members.filter(c=>c.health>0&&deps.hostileObjects.has(c));
+      if(!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.departure=null;continue;}
+      if(g.zone!==g.desired&&g.departure&&g.members.every(c=>!sim.frozen(c)&&!window.SharedHerdCombat?.controlled(c)&&Math.hypot(c.x-g.departure.x,c.y-g.departure.y)<=deps.TILE*1.5))park(g);
+    }
+  }
   function census(zone){
     const here=[...records.values()].filter(g=>g.zone===zone);
     return {zoneId:zone,configuredHerds:here.length,species:[...new Set(here.map(g=>g.def.kind))],herds:here.map(g=>({
@@ -209,8 +253,8 @@
       mothers:(g.savedMembers||g.members).filter(c=>c.health>0&&c.isHerdMother).length,
       carriedBabies:(g.savedMembers||g.members).reduce((n,c)=>n+(c.health>0?Number(c.carriedBabyCount)||0:0),0),
       sleeping:g.members.filter(c=>c.health>0&&c._animalSleeping).length,wildlifeTier:(g.savedMembers||g.members)[0]?.wildlifeTier,
-      migration:g.parked?'in transit':g.savedMembers?.length?'saved / unloaded':g.zone!==g.desired?'to '+g.desired:'grazing',desired:g.desired
+      migration:g.parked?'in transit':g.savedMembers?.length?'saved / unloaded':g.zone!==g.desired?'to '+g.desired:g.members.some(c=>c._herdOffAreaActive)?'unobserved simulation':'grazing',desired:g.desired
     }))};
   }
-  window.HerdMigration=Object.freeze({init,sync,tick,census,captureWorld,setMire,getMire:()=>mire,scheduledZone,definitions:DEFINITIONS,snapshot:()=>[...records.values()].map(g=>({key:g.key,zone:g.zone,desired:g.desired,born:g.born,parked:!!g.parked,living:(g.savedMembers||g.members).length,saved:!!g.savedMembers?.length}))});
+  window.HerdMigration=Object.freeze({init,sync,tick,tickUnloaded,census,captureWorld,setMire,getMire:()=>mire,scheduledZone,definitions:DEFINITIONS,snapshot:()=>[...records.values()].map(g=>({key:g.key,zone:g.zone,desired:g.desired,born:g.born,parked:!!g.parked,living:(g.savedMembers||g.members).length,saved:!!g.savedMembers?.length}))});
 })();

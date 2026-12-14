@@ -5629,14 +5629,15 @@
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
-        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
-        const targetScene = optScene || window.GridTileAccessors.getActiveScene();
-        const targetGrid  = optGrid  || window.GridTileAccessors.getActiveGrid();
-        const gridCols = optCols || window.GridTileAccessors.getActiveCols();
-        const gridRows = optRows || window.GridTileAccessors.getActiveRows();
+        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, logicalOffArea, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
+        const offArea=logicalOffArea===true&&opts.streamVisuals===true; // Logical herd creation never borrows the player's current scene/grid.
+        const targetScene = offArea ? optScene||null : optScene || window.GridTileAccessors.getActiveScene();
+        const targetGrid  = offArea ? optGrid||null : optGrid || window.GridTileAccessors.getActiveGrid();
+        const gridCols = offArea ? optCols||0 : optCols || window.GridTileAccessors.getActiveCols();
+        const gridRows = offArea ? optRows||0 : optRows || window.GridTileAccessors.getActiveRows();
         // Single choke point for every creature spawn: nothing ever appears
         // on top of a map-boundary escarpment (js/map-boundary-guard.js).
-        const offBoundary = window.MapBoundaryGuard?.relocateOffBoundary?.(targetGrid, gridCols, gridRows, x, y, TILE, { isSolid });
+        const offBoundary = offArea ? null : window.MapBoundaryGuard?.relocateOffBoundary?.(targetGrid, gridCols, gridRows, x, y, TILE, { isSolid }); // Generated layout resolves off-area ground before factory entry.
         if (offBoundary) { x = offBoundary.x; y = offBoundary.y; }
         const modelWidth = def.modelWidth;
         // New creature art is not required to use the legacy 1375×600 canvas.
@@ -29101,6 +29102,7 @@
           // bandit AI, spawning, and corpse cleanup along with the NPC walker
           // schedules gated in updateNpcWalkers above.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
+            window.WildlifeSpawn?.updateUnloadedHerds?.(dt); // Shared world simulation runs in town, farm and interiors as well as wilderness.
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
               const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
@@ -35892,6 +35894,8 @@
 
       window.WildlifeSpawn?.init({
         herdMigrationEnabled:true, // Stable global herd population; isolated registration fixtures may omit the opt-in.
+        herdOffAreaEnabled:true, // Only generated logical layouts are used; never force-build a scene.
+        herdWorldReady:()=>window.__hobunjiGameStarted===true&&!_tothalShiftInFlight&&!_tothalShiftPromise&&!cutscenePreviewActive&&window.CalendarSystem?.isInitialized?.()!==false,
         releaseCreatureVisuals, // Migration preserves actor identity while retiring the source area's rig.
         canSpawnHerdAt: canOccupyCreatureGround,
         beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.

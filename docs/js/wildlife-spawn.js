@@ -1478,7 +1478,11 @@
     if(speciesKey==='uumkaoii-wild')return {...def,attackDamage:8,attackRangePx:deps.TILE*.85,attackStaminaCost:6,attackCooldownS:1.1,attackTag:'blunt',attackHalfConeRad:Math.PI/4,aggroRangePx:deps.TILE*6,leashRangePx:deps.TILE*9};
     return def;
   }
-  function restoreRoamingHerdMember(zoneId,herdKey,speciesKey,saved,position) {
+  function offlineHerdOptions(zoneId){
+    const info=deps.zoneScenes?.get(zoneId),layout=deps.zoneLayouts.get(zoneId); // Bind a cached scene only if one already exists.
+    return {logicalOffArea:true,areaId:zoneId,scene:info?.scene||null,grid:info?.grid||null,cols:layout?.cols,rows:layout?.rows};
+  }
+  function restoreRoamingHerdMember(zoneId,herdKey,speciesKey,saved,position,offline=false) {
     const isMother=saved.isHerdMother===true,motherConfig=ROAMING_HERD_MOTHERS[speciesKey]; // Use authored mother/offspring mapping instead of trusting an arbitrary saved item key.
     const creatureKey=isMother?motherConfig?.kind:speciesKey;
     if(creatureKey!==saved.creatureKey)return null;
@@ -1494,13 +1498,13 @@
       grazingTile:point(saved.grazingTile),grazingPatchId:typeof saved.grazingPatchId==='string'||Number.isFinite(saved.grazingPatchId)?saved.grazingPatchId:null,waterTile:point(saved.waterTile),
       ...(isMother?{isHerdMother:true,herdMotherLabel:'Herd-Mother',carriedBabyItemKey:motherConfig.babyItemKey,carriedBabyCount:Math.max(0,Math.min(4,Math.floor(num('carriedBabyCount',0))))}:{}),
       ...(Number.isInteger(saved.masteryRank)&&saved.masteryRank>=0&&saved.masteryRank<=3?{_restoreHerdMasteries:true,_animalMasteryRank:saved.masteryRank,_animalMasteries:saved.masteries&&typeof saved.masteries==='object'?JSON.parse(JSON.stringify(saved.masteries)):{} }:{})};
-    const c=deps.makeCreatureEntity(creatureKey,x,y,opts);if(!c)return null;
+    const c=deps.makeCreatureEntity(creatureKey,x,y,offline?{...opts,...offlineHerdOptions(zoneId)}:opts);if(!c)return null;
     c.health=Math.min(c.maxHealth,Math.max(.001,num('health',c.maxHealth))); // Restore after resource initialization, respecting current authored caps.
     c.stamina=Math.min(c.maxStamina,Math.max(0,num('stamina',c.maxStamina)));
     return c; // HerdMigration inserts all restored members atomically.
   }
 
-  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false) {
+  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false, offlineResolve=null) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
     if (!pool.length && !speciesOverride) return 0; // Explicit Moot/Nazgraku forager slots need not depend on an unrelated herd pool.
@@ -1533,7 +1537,7 @@
       const subTileOffset = patchSize < count ? 0.22 : 0; // If there are fewer foliage tiles than adults, offset repeated positions within the tile.
       const x = tile ? (tile.x + 0.5 + Math.cos(formationAngle) * subTileOffset) * deps.TILE : anchor.x + Math.cos(formationAngle) * formationRadius;
       const y = tile ? (tile.y + 0.5 + Math.sin(formationAngle) * subTileOffset) * deps.TILE : anchor.y + Math.sin(formationAngle) * formationRadius;
-      const position = herdSpawnPosition(x, y);
+      const position = offlineResolve?offlineResolve(x,y):herdSpawnPosition(x, y);
       if (!position) continue;
       const drinkSlot = drinkSlots.length ? drinkSlots[i % drinkSlots.length] : null; // Adjacent members use different nearby water tiles when available.
       const homeOffset = deps.TILE * (0.4 + (i % 4) * 0.18);
@@ -1568,6 +1572,7 @@
           carriedBabyCount: motherBabyCount,
         } : {}),
       };
+      if(offlineResolve)Object.assign(opts,offlineHerdOptions(zoneId)); // Same factory/genetics/tier/masteries, no remote scene construction.
       const creature = deps.makeCreatureEntity(creatureKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(creatureKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (!creature) continue;
       if (isMother && speciesKey!=='uumkaoii-wild') attachRoamingHerdBabiesToMother(creature, motherBabyCount); // Egg-bearing Uumkao'ii do not display miniature adults as eggs.
@@ -2287,6 +2292,10 @@
   }
 
   let lastMarchSeedArea = null, lastMarchSeedLayout = null; // Cold-load population seeding runs once per loaded march region, not per frame.
+  function updateUnloadedHerds(dt){
+    if(!deps?.herdOffAreaEnabled||!deps.herdWorldReady?.()||deps.getCutscenePreviewActive?.()||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
+    window.HerdMigration?.tickUnloaded(dt,currentDenTurnoverIdentity().key,caveCivilDay(),spawnRoamingHerd,restoreRoamingHerdMember);
+  }
   function updateHostileSpawning(dt, arrivalOnly = false) {
     // Ambient wildlife spawning has no business intruding on an
     // authored cutscene once this scene finally lives on a real
@@ -2472,6 +2481,7 @@
     forgetZoneDenState,
     isDenPackAlive,
     updateHostileSpawning,
+    updateUnloadedHerds, // Called from the existing authoritative world simulation loop.
     prepareArrival: () => { if (_zoneEntryAnimalLogPending === deps.getCurrentArea()) updateHostileSpawning(0,true); }, // Due entry population, no flight simulation or extra clock.
     onZoneEntered,
     isEmbeddedPlateauCenter,
