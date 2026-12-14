@@ -34,7 +34,7 @@
   }
 
   function isTerritorial(creature) {
-    return !!creature && !creature.isCompanion && territorialSpecies.has(creature.creatureKey);
+    return !!creature && !creature.isCompanion && !creature.veteran && territorialSpecies.has(creature.creatureKey); // Solitary veteran AI owns aggression instead of warning-first den defense.
   }
 
   function ensurePerCreatureDef(creature) {
