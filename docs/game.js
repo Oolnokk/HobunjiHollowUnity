@@ -6118,6 +6118,7 @@
         if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts,preMitigationDamage,knockbackPxS);
         if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
+        if(!environmentalImpact&&!dmgOpts?.noStagger&&appliedHealth>0)window.SharedHerdCombat?.onHit(c,dmgOpts?.attacker||(sourceNearPlayer?player:null)); // Alert even when the hit kills the mother.
         c.hitFlashT = 0.25;
         if (c.combatTutorialTarget && !environmentalImpact) window.CombatTutorial?.hit?.(c, dmgOpts);
         if(c._festivalDuel)window.FestivalDuels?.recordHit?.(dmgOpts?.attacker,c,amount,dmgOpts);
@@ -6176,7 +6177,7 @@
         // animal mid-fight should never make it flee instead; it's
         // supposed to protect its home, not bail the moment it takes a hit.
         const territorialPhase = c._territorialBehavior?.phase;
-        if (c.def?.hostile === false && !c.isCompanion && !window.WildlifeFoodWeb?.isDefending?.(c) && territorialPhase !== 'warning' && territorialPhase !== 'fight') {
+        if (c.def?.hostile === false && !c.isCompanion && !window.SharedHerdCombat?.controlled(c) && !window.WildlifeFoodWeb?.isDefending?.(c) && territorialPhase !== 'warning' && territorialPhase !== 'fight') {
           // A hit wakes passive wildlife and unpins branch sleepers before either retaliation or flight.
           window.HobunjiCloudForestWildlife?.interruptForFlee?.(c);
           c._animalSleeping = false;
@@ -8234,6 +8235,7 @@
           grazingPreyByPatchFrame.set(c.grazingPatchId, patchPrey);
         }
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
+        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea])window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1)); // One throttled herd roster per simulated area.
         const battleTactics=window.BattleTactics;
         const hookActive=battleTactics?.hasHook?.()===true, trapActive=battleTactics?.hasTrap?.()===true; // One inactive-state check per hostile pass, not per actor.
         for (const c of currentHostilesFrame) {
@@ -8329,7 +8331,7 @@
             c._farWildlifeAiAccumS = 0;
           }
           window.AnimalVocalizations?.tickCreature?.(c, entityDt);
-          const def = c.def;
+          let def = c.def; // Refresh after shared threat overlays select this frame's combat behavior.
           const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
           c.attackCooldownT = Math.max(0, c.attackCooldownT - entityDt * attackSpeedMul);
           const veteranNight = !!c.veteran && !!window.Music?.isNightTime?.(); // Solitary ground animals stop wherever dusk finds them.
@@ -8355,7 +8357,8 @@
             c.targetPlayer = null; // Dead, downed, departed or unloaded targets must not hold enemy aggro indefinitely.
             if (c.state === 'chase' || c.state === 'searching') c.state = 'return';
           }
-          window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx);
+          if(!window.SharedHerdCombat?.apply(c,simPlayers))window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx);
+          def=c.def;
           if (c.veteran && c._animalSleeping && c.state !== 'veteran-sleeping') {
             c._animalSleeping = false; c.scaleY = 1; // Wake immediately when a threat or damage interrupts ground sleep.
           } // Food-chain hunting + food-site defense coexist with existing enemy/creature states.
@@ -8438,7 +8441,7 @@
           // a small drift near the boundary can't flip both checks back to
           // back.
           const LEASH_REENTER_FRAC = 0.85;
-          if (def.hostile !== false && !chunkCombatTarget && c.state !== 'herd-panic' && c.state !== 'chase' && c.state !== 'searching' &&
+          if (def.hostile !== false && !chunkCombatTarget && !window.SharedHerdCombat?.controlled(c) && c.state !== 'herd-panic' && c.state !== 'chase' && c.state !== 'searching' &&
               c.state !== 'fleeing-low-health' && !onFleeCooldown &&
               distFromHome <= def.leashRangePx * LEASH_REENTER_FRAC) {
             const acquiredTarget = window.EnemyPetTargeting?.chooseAggroTarget
@@ -8461,9 +8464,9 @@
           // The home leash is the actual pursuit boundary. Player distance alone must
           // not cancel combat: otherwise a player can break engagement just by
           // running a short distance, even while the hostile can still pursue.
-          if (c.state === 'chase' && !chunkCombatTarget && distFromHome > def.leashRangePx) {
+          if (c.state === 'chase' && !chunkCombatTarget && !window.SharedHerdCombat?.fighting(c) && distFromHome > def.leashRangePx) {
             c.state = 'return';
-          } else if (c.state === 'chase' && !chunkCombatTarget && !enemyAttackBusy(c) && !enemyCanSeeTarget(c, targetPlayer, def.aggroRangePx)) {
+          } else if (c.state === 'chase' && !chunkCombatTarget && !window.SharedHerdCombat?.fighting(c) && !enemyAttackBusy(c) && !enemyCanSeeTarget(c, targetPlayer, def.aggroRangePx)) {
             beginEnemySearch(c, targetPlayer);
           }
           if (c.state === 'return' && distFromHome < TILE * 0.6) c.state = 'idle';
@@ -8611,7 +8614,7 @@
             // specifically) — beelines onto the prey and lands plain bite
             // damage through applyWildlifeSkirmishDamage on cooldown.
             const prey = c.targetCreature;
-            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey);
+            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || (!window.SharedHerdCombat?.fighting(c) && (prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey)));
             if (preyGone) {
               c.state = c._voorgRearKickThreat ? 'fleeing-low-health' : 'idle';
               if (c._voorgRearKickThreat) c._voorgRearKickSpent = true; // Don't wander or hunt after an interrupted defense.
@@ -8620,7 +8623,7 @@
             } else {
               const pdx = prey.x - c.x, pdy = prey.y - c.y;
               const pdist = Math.hypot(pdx, pdy);
-              if (pdist > (def.leashRangePx || TILE * 9) || distFromHome > (def.leashRangePx || TILE * 9)) {
+              if (!window.SharedHerdCombat?.fighting(c) && (pdist > (def.leashRangePx || TILE * 9) || distFromHome > (def.leashRangePx || TILE * 9))) {
                 c.state = c._voorgRearKickThreat ? 'fleeing-low-health' : 'return';
                 if (c._voorgRearKickThreat) c._voorgRearKickSpent = true;
                 c._voorgRearKickThreat = null;
@@ -8632,7 +8635,7 @@
                   aimAngle = c.facing; // A kicking animal must keep its head pointed away from its target.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
-                  moving = moveCreatureToward(c, prey.x, prey.y, def.chaseSpeed || def.moveSpeed, entityDt);
+                  moving = travelCreatureToward(c, prey.x, prey.y, def.chaseSpeed || def.moveSpeed, entityDt);
                   const triggerRangePx = def.attackRangePx || TILE * 0.85;
                   if (pdist <= triggerRangePx && c.attackCooldownT <= 0) {
                     if (defensiveKick && !isCreatureSwimming(c) && c.stamina >= def.attackStaminaCost) {
@@ -8865,6 +8868,10 @@
               if (c.avatarRef?.group) c.avatarRef.group.visible = false;
               aimAngle = idleCreatureAimAngle(c.groupRot);
             }
+          } else if (window.SharedHerdCombat?.eligible(c) && c.grazingTile && Math.hypot(c.x-(c.grazingTile.x+.5)*TILE,c.y-(c.grazingTile.y+.5)*TILE)>DEN_SETTLE_RADIUS_PX) {
+            c.state='scheduled-travel-to-station';
+            moving=travelCreatureToward(c,(c.grazingTile.x+.5)*TILE,(c.grazingTile.y+.5)*TILE,def.moveSpeed,entityDt);
+            if(moving)aimAngle=creatureTravelAim(c);
           } else if ((forageResult = window.WildlifeFoodWeb?.tickForage?.(c, entityDt, foodWebCtx))?.handled) {
             moving = forageResult.moving;
             aimAngle = forageResult.aimAngle;
