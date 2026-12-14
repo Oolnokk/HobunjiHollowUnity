@@ -52,7 +52,7 @@
 
   function fireSconceOffsets(value) {
     const count = Math.max(2, Math.min(4, Math.floor(Number(value) || 2))); // Preserve the original two fixtures when no difficulty is supplied.
-    return [[-2.55,-.15],[2.55,-.15],[-2.55,-1.75],[2.55,-1.75]].slice(0,count); // Additional fixtures stay on side aisles, not in the opened doorway.
+    return [[-2.55,-.15],[2.55,-.15],[-3,-1.7],[3,-1.7]].slice(0,count); // Ground cups occupy the reserved side-aisle tile centers; their entire .32-radius base fits on one floor tile.
   }
 
   function compose(options={}){
@@ -449,11 +449,13 @@
         })||null;
       }else for(const [index,[dx,dz]] of fireSconceOffsets(options.sconceCount).entries()){
         const px=cx+dx,pz=caveGateZ+dz; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
+        const sampledFloorY=index>=2?options.sampleCaveFloorY?.(px,pz):null; // Only freestanding cups need a local floor sample at build time.
+        const cupY=index<2?y+1.20:(Number.isFinite(sampledFloorY)?sampledFloorY:y)+.16; // Preserve mounted pair; seat each ground cup by its .32 cylinder height.
         const bracket=body('stone-sconce-'+id+'-'+index,
-          new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,y+1.20,pz);
+          new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,cupY,pz);
         const flame=new THREE.Group(); // Real campfire particles replace the former opaque triangle/cone torch flame.
         flame.name='sconce-flame-'+id+'-'+index;
-        flame.position.set(px,y+1.42,pz);
+        flame.position.set(px,cupY+.22,pz); // Keep the emitter and outgoing torch contact aligned with the actual cup.
         flame.visible=false;
         group.add(flame);
         const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.

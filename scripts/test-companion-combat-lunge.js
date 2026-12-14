@@ -45,7 +45,7 @@ assert.equal(attacks.companionEngagementRangePx(actor, TILE), TILE * 3.6);
 // Execute the *actual* game's companion combat decision, not a duplicated implementation.
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const companionStart = game.indexOf('              const st = c._stage ||', game.indexOf('function updateCompanions(dt)'));
-const companionEnd = game.indexOf('\n            }\n          } else if (rescueActive)', companionStart); // Rescue arbitration is a distinct branch; extract only the actual attack decision for this fixture.
+const companionEnd = game.indexOf('\n            }\n          } else if (c.treasureCue)', companionStart); // Extract the active/backing-up block, ending before treasure behavior; rescue executes before combat.
 assert(companionStart >= 0 && companionEnd > companionStart, 'find the real active/backing-up companion AI');
 let walkCalls = 0; // Counts normal-speed pursuit so the burst cannot be preceded by a slow approach.
 Object.assign(sandbox, {

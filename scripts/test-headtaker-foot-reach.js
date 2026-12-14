@@ -72,55 +72,30 @@ const closeTargets={left:new Vector3(-.04,-.03,.02),right:new Vector3(.04,-.03,.
 assert.equal(apply(closeTargets,null,false,true),true);
 assert(measured.every(({foot})=>Math.hypot(foot.x,foot.y,foot.z)<.25),
   'spouse-only deep fold can plant toes near the hip without triggering Headtaker extended-reach behavior');
-// The old pants cover pass pushes soles away from the camera, under the
-// opaque victim plane. Verify that the *actual rendering hook* is bypassed
-// for the exact grapple while staying active during normal walking.
-assert(legSource.includes('(externalFootTargets && externalFootExtendedReach)'), 'render hook opts out of pants depth push on exact contacts');
-const pushStart=legSource.indexOf('    function installFootDepthPush(foot) {');
-const pushEnd=legSource.indexOf('    const childLimbMetadata =',pushStart); // The attach-time metadata is outside the render-hook closure under test.
+// The owner-local mask must never obscure an exact grapple contact.
+assert(legSource.includes('(externalFootTargets && externalFootExtendedReach)'), 'render hook opts out of pants coverage on exact contacts');
+const pushStart=legSource.indexOf('    const PANTS_FOOT_UNDER_COS');
+const pushEnd=legSource.indexOf('    const childLimbMetadata =',pushStart);
 assert(pushStart>0 && pushEnd>pushStart,'read the actual foot render hook');
-const pushSource=legSource.slice(pushStart,pushEnd);
-const supportMathStart = legSource.indexOf('  function transformedFootBottomY(');
-const supportMathEnd = legSource.indexOf('  function buildFallbackFoot(', supportMathStart);
-assert(supportMathStart > 0 && supportMathEnd > supportMathStart, 'read the production ground-cap math');
-const supportMath = legSource.slice(supportMathStart, supportMathEnd); // Real bound and ground-cap functions used by the render hook.
-const makePush=new Function('THREE','state','root','externalFootTargets','externalFootExtendedReach',
-  'const pushCamera = new THREE.Vector3(); const rootScaleY=()=>1; const usesFloorContact=()=>state.motionMode==="walk"; '+supportMath+pushSource+'; return installFootDepthPush;');
-class RenderVector extends Vector3 { setFromMatrixPosition(m){return this.set(m.elements[12],m.elements[13],m.elements[14]);} }
-const renderThree={Vector3:RenderVector};
-const fakeFoot={traverse(cb){cb(this)},isMesh:true,userData:{},onBeforeRender(){},onAfterRender(){},
-  matrixWorld:{elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,1,1])}};
-const perspectiveCamera={isPerspectiveCamera:true,matrixWorld:{elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,4,1])}};
-const renderState={footDepthPush:1,leftTarget:new Vector3(),rightTarget:new Vector3()};
-makePush(renderThree,renderState,{matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}},{left:targets.left,right:targets.right},true)(fakeFoot);
-fakeFoot.onBeforeRender(null,null,perspectiveCamera);
-assert.equal(fakeFoot.matrixWorld.elements[14],1,'grapple foot remains in front of the portrait, not moved behind it');
+const makePush=new Function('THREE','state','externalFootTargets','externalFootExtendedReach','window',
+  legSource.slice(pushStart,pushEnd)+'; return installFootDepthPush;');
+let stamps=0,releases=0;
+const win={PantsGarmentRenderer:{beginFootOcclusion(){stamps++;return true;},finishFootOcclusion(){releases++;}}};
+const matrix=(x,y,z)=>({elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1])});
+const makeFoot=()=>({name:'left_foot',traverse(cb){cb(this)},isMesh:true,userData:{},onBeforeRender(){},onAfterRender(){},
+  matrixWorld:matrix(0,0,1),parent:{matrixWorld:matrix(0,1,1)}});
+const perspectiveCamera={isPerspectiveCamera:true,matrixWorld:matrix(0,2,4)};
+const renderState={pantsFootOcclusion:{ready:true,mesh:{parent:{},visible:true,material:{visible:true}}}};
+const fakeFoot=makeFoot();
+makePush({},renderState,{left:targets.left,right:targets.right},true,win)(fakeFoot);
+fakeFoot.onBeforeRender({}, {}, perspectiveCamera, {}, {});
+assert.equal(stamps,0,'grapple never submits owner mask');
 fakeFoot.onAfterRender();
-const walkFoot={...fakeFoot,userData:{},onBeforeRender(){},onAfterRender(){}};
-makePush(renderThree,renderState,{matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}},null,false)(walkFoot);
-walkFoot.onBeforeRender(null,null,perspectiveCamera);
-assert(walkFoot.matrixWorld.elements[14]<1,'ordinary walking feet still use pants depth covering');
+const walkFoot=makeFoot();
+makePush({},renderState,null,false,win)(walkFoot);
+walkFoot.onBeforeRender({}, {}, perspectiveCamera, {}, {});
+assert.equal(stamps,1,'ordinary walking requests owner mask');
+assert.equal(walkFoot.matrixWorld.elements[14],1,'foot depth stays physical');
 walkFoot.onAfterRender();
-// The ordinary push remains a uniform eye-relative transform, but an actual
-// planted support box must stop it from crossing the floor under an elevated eye.
-renderState.motionMode = 'walk';
-const groundedFoot={...fakeFoot,userData:{groundSupportBox:{min:{x:-.1,y:-.1,z:-.2},max:{x:.1,y:.1,z:.2}}},
-  matrixWorld:{elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,.1,1,1])},onBeforeRender(){},onAfterRender(){}};
-const elevatedEye={isPerspectiveCamera:true,matrixWorld:{elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,2,4,1])}};
-const floorRoot={matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}};
-makePush(renderThree,renderState,floorRoot,null,false)(groundedFoot);
-const plantedMatrix=Array.from(groundedFoot.matrixWorld.elements);
-groundedFoot.onBeforeRender(null,null,elevatedEye);
-assert(Math.abs(groundedFoot.userData.groundDepthFactor-1)<1e-7,'a planted sole cannot be pushed below ground');
-groundedFoot.onAfterRender();
-assert.deepEqual(Array.from(groundedFoot.matrixWorld.elements),plantedMatrix,'the draw hook restores the original planted matrix');
-groundedFoot.matrixWorld.elements[13]=.3;
-const liftedMatrix=Array.from(groundedFoot.matrixWorld.elements);
-groundedFoot.onBeforeRender(null,null,elevatedEye);
-const e=groundedFoot.matrixWorld.elements, k=groundedFoot.userData.groundDepthFactor;
-assert(k>1,'a raised foot retains available depth covering');
-assert(e[13]-.1*e[5]>=-1e-6,'depth bias respects the true scaled bottom');
-assert(Math.abs(e[14]-(4+(liftedMatrix[14]-4)*k))<1e-6,'the capped transform still preserves perspective projection');
-groundedFoot.onAfterRender();
-assert.deepEqual(Array.from(groundedFoot.matrixWorld.elements),liftedMatrix,'the capped draw restores the raised foot matrix');
+assert.equal(releases,1,'walking draw releases its borrowed mask');
 console.log('PASS Headtaker feet reach spine/shoulder portrait contacts, bypass pants occlusion; ordinary gait unchanged');

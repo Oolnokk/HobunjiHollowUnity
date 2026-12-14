@@ -38,23 +38,64 @@ const otherHook=function unknownAnimation(){}; // Arbitrary custom animation mus
 const mkMesh=(hook=null)=>({isMesh:true,visible:true,children:[],isSkinnedMesh:false,isInstancedMesh:false,frustumCulled:true,
   geometry:{morphAttributes:{}},material:{isShaderMaterial:false},userData:{},onBeforeRender:hook||noop});
 assert.match(leg,/mesh\.onBeforeRender = function footDepthPushBefore\(/,
-  'foot pose installs a camera-relative draw-time depth push');
+  'foot pose installs the owner-local draw hook');
 assert.match(leg,/mesh\.onBeforeRender\.__hobunjiScreenSpaceInvariantDepthPush\s*=/,
-  'screen-preserving known depth-push hooks receive explicit provenance, not a wildcard trust');
-assert.match(leg,/!camera\?\.isPerspectiveCamera/,
-  'orthographic cameras skip the camera-scaled depth push');
-assert.match(leg,/let k = 1 \+ \(state\.footDepthPush \+ fore\) \/ distance/,
-  'the certified push starts from uniform eye-relative scaling');
-assert.match(leg,/k = groundSafeDepthFactor\(k, pushCamera\.y, bottom, root\.matrixWorld\.elements\[13\]\)/,
-  'the same scale is capped against the world floor before drawing');
-assert.match(leg,/e\[column\] \*= k; e\[column \+ 1\] \*= k; e\[column \+ 2\] \*= k/,
-  'every spatial matrix column uses the identical capped scale');
-for (const [i, axis] of [[12,'x'],[13,'y'],[14,'z']]) {
-  assert(leg.includes(`e[${i}] = pushCamera.${axis} + (e[${i}] - pushCamera.${axis}) * k`),
-    'all submesh translations scale about the same camera origin, preserving perspective projection');
-}
+  'known matrix-invariant foot hooks receive explicit provenance');
 assert.match(foot,/previousBefore\.__hobunjiScreenSpaceInvariantDepthPush === true/,
-  'only previously certified foot push hooks may expose safe two-pose scissor bounds');
+  'only previously certified foot hooks may expose safe two-pose scissor bounds');
+// Execute the real angle policy and draw hook with independently posed shins.
+{
+  const start=leg.indexOf('    const PANTS_FOOT_UNDER_COS');
+  const end=leg.indexOf('    const childLimbMetadata',start);
+  assert(start>=0&&end>start,'extract production owner-mask hook');
+  const matrix=(x=0,y=0,z=0)=>({elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1])});
+  const garment={ready:true,mesh:{parent:{},visible:true,material:{visible:true}}};
+  const state={pantsFootOcclusion:garment};
+  let stamps=0,releases=0,available=true;
+  const window={PantsGarmentRenderer:{beginFootOcclusion(_T,owner,_r,_s,_c,_foot,material){assert.equal(owner,garment);assert(material);stamps++;return available;},finishFootOcclusion(){releases++;}}};
+  const make=new Function('THREE','state','externalFootTargets','externalFootExtendedReach','window',leg.slice(start,end)+'\nreturn {installFootDepthPush,pantsFootViewDot};');
+  const camera={isPerspectiveCamera:true,matrixWorld:matrix(0,2,5)}, material={colorWrite:true};
+  function fixture(knee=matrix(0,1,0),extended=false,side='left') {
+    const mesh={isMesh:true,userData:{},matrixWorld:matrix(),onBeforeRender(){},onAfterRender(){}};
+    const shoe={name:side+'_foot',userData:{},matrixWorld:matrix(),parent:{matrixWorld:knee},traverse(fn){fn(mesh);}};
+    make({},state,extended,extended,window).installFootDepthPush(shoe);
+    return {mesh,shoe};
+  }
+  function draw(f,c=camera,scene={},m=material) {
+    const original=Array.from(f.mesh.matrixWorld.elements);
+    f.mesh.onBeforeRender({},scene,c,{},m);
+    assert.deepEqual(Array.from(f.mesh.matrixWorld.elements),original,'physical depth is unchanged during draw');
+    f.mesh.onAfterRender();
+    assert.deepEqual(Array.from(f.mesh.matrixWorld.elements),original,'physical depth is unchanged after draw');
+  }
+  const left=fixture(),right=fixture(matrix(0,-1,0),false,'right');
+  draw(left);assert.equal(stamps,1);assert.equal(releases,1);
+  draw(right);assert.equal(stamps,1);assert.equal(releases,1);
+  assert.equal(garment.footOcclusion.right.mode,'underside');
+  assert(garment.footOcclusion.left.viewDot>0&&garment.footOcclusion.right.viewDot<0,'separate signed angles');
+  draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,-2,5)});assert.equal(stamps,1);
+  draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,0,5)});assert.equal(stamps,2);
+  draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,-.5,5)});assert.equal(stamps,3,'shallow tolerance');
+  draw(left,{isOrthographicCamera:true,matrixWorld:matrix(0,-999,5)});assert.equal(stamps,4,'orthographic direction ignores position');
+  draw(fixture(matrix()));assert.equal(stamps,4,'degenerate shin fails closed');
+  draw(left,{matrixWorld:matrix(0,2,5)});assert.equal(stamps,4,'unknown camera projection fails closed');
+  const orthoBelow=matrix();orthoBelow.elements[8]=0;orthoBelow.elements[9]=-1;orthoBelow.elements[10]=0;
+  draw(left,{isOrthographicCamera:true,matrixWorld:orthoBelow});assert.equal(stamps,4,'orthographic underside skips both submissions');
+  draw(fixture(matrix(0,1,0),true));assert.equal(stamps,4,'exact contact bypasses mask');
+  for(const mode of ['hidden','unready','disposed','detached','suspended']){
+    garment.mesh.visible=mode!=='hidden';garment.ready=mode!=='unready';garment.disposed=mode==='disposed';
+    garment.mesh.parent=mode==='detached'?null:{};garment.footOcclusionSuspended=mode==='suspended';
+    draw(left);assert.equal(stamps,4,mode+' skips mask');
+  }
+  garment.footOcclusionSuspended=false;
+  const unsupported={userData:{}};draw(left,camera,{overrideMaterial:unsupported},unsupported);assert.equal(stamps,4,'unsupported pass skips mask');
+  const shell={userData:{hobunjiGeneratedShellOutline:true}};draw(left,camera,{overrideMaterial:shell},shell);assert.equal(stamps,5);assert.equal(releases,5);
+  available=false;draw(left);assert.equal(stamps,6);assert.equal(releases,5,'unavailable stencil uses physical depth without a release');
+  assert.equal(garment.footOcclusion.left.mode,'physical-depth');
+  assert.equal(garment.footOcclusion.left.colorMode,'physical-depth');
+  const depthOnly={colorWrite:false};available=true;draw(left,camera,{},depthOnly);
+  assert.equal(garment.footOcclusion.left.mode,'owner-mask');assert.equal(garment.footOcclusion.left.colorMode,'physical-depth','depth pass does not overwrite visible diagnostics');
+}
 const trustMatch=foot.match(/if \((!previousBefore[\s\S]*?)\) \{\s*\/\/ The foot-depth push/);
 assert(trustMatch,'extract real foot parity registration guard');
 const acceptsFootHook = new Function('previousBefore','THREE','return ('+trustMatch[1]+');');

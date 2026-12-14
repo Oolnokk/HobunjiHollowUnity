@@ -245,6 +245,36 @@ async function main(){
         if(collision.providerIds().length!==countBefore)
           throw Error('Thrown-torch cave leaked movement collision providers');
 
+        // Real projectile bounds must follow lowered cups, not remain at the old floating height.
+        state.phase='ground-torch-fire';
+        fire=window.RuinLayerChallenges.compose({
+          THREE,parent:group,room,id:'browser-ground-torch-fire',kind:'fireSconces',area,y:0,
+          authoredCliffDoor:true,sconceCount:4,sampleCaveFloorY:x=>x<gateX ? .24 : -.11,
+          isActive:()=>state.phase==='ground-torch-fire',onSolved:()=>{},
+          groundFire:{intersects:()=>false},getPlayerY:()=>0,getPlayerPosition:()=>({x:0,z:0}),
+        });
+        fire.tick(.016);
+        for(const sconce of fire.sconces.slice(2)){
+          const height=sconce.bracket.position.y; // Projectile crosses the actual ground cup, not the mounted cup height.
+          const towardCenter=sconce.x<gateX?1:-1;
+          const start=new THREE.Vector3(sconce.x+towardCenter,height,sconce.z);
+          const end=new THREE.Vector3(sconce.x,height,sconce.z);
+          const aboveStart=start.clone(),aboveEnd=end.clone();
+          aboveStart.y=aboveEnd.y=2.5;
+          if(dungeonFire.contactProjectile(thrown,aboveStart,aboveEnd,1,.05)||sconce.lit)
+            throw Error('Projectile high above a grounded cup incorrectly ignited it');
+          if(!dungeonFire.contactProjectile(thrown,start,end,1,.05)||!sconce.lit||!sconce.flame.visible)
+            throw Error('Real low projectile did not ignite grounded cup '+sconce.index);
+        }
+        if(fire.solved||fire.sconces.slice(0,2).some(s=>s.lit))
+          throw Error('Ground cup ignition incorrectly solved the gate or lit mounted cups');
+        fire.dispose();fire=null;
+        for(let index=0;index<4;index++)
+          if(dungeonFire.hasTarget('puzzle-cave-fire-'+area+'-browser-ground-torch-fire-'+index))
+            throw Error('Grounded cup left an orphaned fire target');
+        if(collision.providerIds().length!==countBefore)
+          throw Error('Grounded cup test leaked collision providers');
+
         state.phase='simple';
         const stepper={x:room.x,z:room.z}; // Live player position is moved onto the fallback plate only after checking the closed gate.
         simple=window.RuinLayerChallenges.compose({
@@ -360,9 +390,10 @@ async function main(){
         }; // The same real profile shape used for save identity and exterior melody selection.
         const legacyPlan={profile:legacyProfile,puzzleCave:{
           id:'puzzle-cave:'+legacyId,col:room.x+4,row:room.z+4,
-          kind:'fireSconces',difficulty:2,
+          kind:'fireSconces',difficulty:5,sconceCount:4,
         },puzzleTreasure:null,mushrooms:[]}; // Modern regenerated interior, even when the saved original was music.
-        const legacyMap={id:legacyId,mesh:{vaultCeiling:{topY:roofHeight}},
+        const legacyFloorSamples={[`${room.x+1},${room.z+4}`]:.24,[`${room.x+7},${room.z+4}`]:-.11}; // Distinct actual cave-builder support at the reserved ground-cup tiles.
+        const legacyMap={id:legacyId,mesh:{vaultCeiling:{topY:roofHeight}},floorSurfaceByTile:legacyFloorSamples,
           caveTraps:[],caveMushrooms:[],caveProps:[]}; // Real builder needs no fake furniture or extra generated rocks.
         const legacyScene=new THREE.Group(); // Separate from the direct mechanism test's now-disposed scene.
         const registry=caveSystem.__test;
@@ -378,6 +409,17 @@ async function main(){
           const fireInterior=registry.puzzleChallengesByMapId.get(legacyId)?.challenge;
           if(fireInterior?.kind!=='fireSconces'||!fireInterior.solved||fireInterior.doorRise!==1)
             throw Error('Real cave-site builder failed to restore a solved exterior-music cave with fire interior');
+          if(fireInterior.sconces.length!==4)throw Error('Real cave builder did not create all four fire cups');
+          for(const sconce of fireInterior.sconces){
+            const bounds=new THREE.Box3().setFromObject(sconce.bracket); // Actual rendered geometry, not a mocked cylinder center.
+            const mounted=sconce.index<2;
+            const expected=mounted?1.04:legacyFloorSamples[`${Math.floor(sconce.x)},${Math.floor(sconce.z)}`];
+            if(!Number.isFinite(expected)||Math.abs(bounds.min.y-expected)>1e-6)throw Error('Cave cup bottom does not match its intended support: '+sconce.index);
+            if(!mounted&&(Math.floor(bounds.min.x)!==Math.floor(bounds.max.x)||Math.floor(bounds.min.z)!==Math.floor(bounds.max.z)))
+              throw Error('Ground cup base straddles adjacent floor elevations');
+            if(Math.abs(sconce.flame.position.y-bounds.max.y-.06)>1e-6||!sconce.flame.visible)
+              throw Error('Restored flame is not aligned with the grounded or mounted cup');
+          }
           legacyPlan.puzzleCave.kind='timedMelody'; // Simulate the old interior selection behind the same exterior music gate.
           await caveSystem.buildInteriorProps(legacyId,legacyMap,legacyScene);
           const adapted=registry.puzzleChallengesByMapId.get(legacyId)?.challenge;

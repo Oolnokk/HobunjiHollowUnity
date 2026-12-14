@@ -638,18 +638,6 @@
     return (box.min.y * scale.y - bottom) * yRatio; // Convert the scaled support delta into the existing floor-relative IK units.
   }
 
-  function transformedFootBottomY(box, e) {
-    // Minimum of a linear transform over the cached local box, without a Box3 allocation or scene traversal.
-    return e[13] + e[1] * (e[1] >= 0 ? box.min.x : box.max.x)
-      + e[5] * (e[5] >= 0 ? box.min.y : box.max.y)
-      + e[9] * (e[9] >= 0 ? box.min.z : box.max.z);
-  }
-
-  function groundSafeDepthFactor(desired, cameraY, bottomY, floorY) {
-    if (cameraY <= bottomY) return desired; // Moving away from a low camera cannot sink a sole.
-    return Math.max(1, Math.min(desired, (cameraY - floorY) / (cameraY - bottomY))); // Preserve as much pants bias as the actual ground clearance allows.
-  }
-
   function buildFallbackFoot(THREE, options) {
     const { speciesId, radius, sphereScaleXZ, sphereScaleY, initialColorHex } = options;
     const group = new THREE.Group();
@@ -1079,8 +1067,8 @@
       stanceSplitBias: 0.35, // -1..1: which foot leads under a sunk stance (+1 = the right/+X foot forward, -1 = the left); fed from body yaw so the leg on the side away from the turn steps forward.
       stanceYawRad: 0, // The body's twist under the stance; the leading leg counter-rotates about its hip by this so its foot points forward.
       splitZ: { left: 0, right: 0 }, // Forward(+)/back(-) foot offsets currently applied, in root-local units.
-      pantsFootOcclusion: null, // Ready garment bound to this rig only.
-      footDepthPush: 0, // World distance the feet are drawn farther from the camera (set by the worn pants, see installFootDepthPush).
+      pantsFootOcclusion: null, // Ready garment bound to this rig; the sole owner allowed to mask its feet.
+      footDepthPush: 0, // Legacy requested bias for compatibility with garment scope/diagnostic clients; no longer moves any foot.
       stanceDropAllowed: true, // Set every update(): false while seated/suppressed/airborne/hovering, so a sink request cannot override those poses.
       stanceDrop: 0, // Damped hip lowering actually applied: the hips sink while the feet stay planted, so the knees fold instead of the legs shortening.
       disposed: false,
@@ -1378,59 +1366,71 @@
     const surfaceForRole = makeSurfaceRoleResolver(THREE, speciesId, options.bodyColors);
     const partScale = window.HobunjiCharacterRigScale; // Shared authored axes for geometry and the fallback foot's contact radius.
     const footAxes = () => partScale?.partScaleAxesFor?.(speciesId, gender, 'foot');
-    // Move the foot farther from the camera during its draw so pants retain their depth ordering.
-    const pushCamera = new THREE.Vector3(); // Shared scratch camera position for the temporary depth offset.
-    const rootScaleY = () => { const e = root.matrixWorld.elements; return Math.hypot(e[4], e[5], e[6]) || 1; }; // World size of one root-local unit.
-    function installFootDepthPush(foot) {
+    // A shoe is covered by its own pants except when the eye looks up its shin.
+    // Positive cosine = eye toward knee; allow a shallow 8.6-degree below-perpendicular
+    // tolerance so a level camera and ordinary gait retain coverage.
+    const PANTS_FOOT_UNDER_COS = -0.15; // Tune the underside threshold here.
+    function pantsFootViewDot(foot, camera) {
+      const a = foot.matrixWorld?.elements, k = foot.parent?.matrixWorld?.elements, c = camera?.matrixWorld?.elements;
+      if (!a || !k || !c || !(camera.isPerspectiveCamera || camera.isOrthographicCamera)) return null;
+      const sx = k[12] - a[12], sy = k[13] - a[13], sz = k[14] - a[14]; // Ankle -> knee, in world space.
+      const vx = camera.isOrthographicCamera ? c[8] : c[12] - a[12];
+      const vy = camera.isOrthographicCamera ? c[9] : c[13] - a[13];
+      const vz = camera.isOrthographicCamera ? c[10] : c[14] - a[14]; // Orthographic eye direction, not an arbitrary camera origin.
+      const length2 = (sx*sx + sy*sy + sz*sz) * (vx*vx + vy*vy + vz*vz);
+      if (!(length2 > 1e-16) || !Number.isFinite(length2)) return null;
+      const cosine = (sx*vx + sy*vy + sz*vz) / Math.sqrt(length2);
+      return Number.isFinite(cosine) ? Math.max(-1, Math.min(1, cosine)) : null;
+    }
+    function installFootDepthPush(foot) { // Existing attach hook now changes only owner-local stencil state, never a matrix.
       foot.traverse(mesh => {
         if (!mesh.isMesh || mesh.userData.hobunjiFootDepthPush) return;
-        const saved = mesh.userData.hobunjiFootDepthPush = new Float32Array(16);
+        mesh.userData.hobunjiFootDepthPush = true; // Idempotent installation; no matrix scratch allocation needed.
         const before = mesh.onBeforeRender, after = mesh.onAfterRender;
-        let pushed = false, masked = false; // Separate mask cleanup from legacy matrix bias.
+        let masked = false;
+        const side = foot.name === 'left_foot' ? 'left' : 'right'; // Immutable per-shoe diagnostic key.
+        const viewState = {current:undefined,replay:undefined}; // Outline parity may reuse the visible draw's angle, not a changed shin pose.
         mesh.onBeforeRender = function footDepthPushBefore(renderer, scene, camera, ...rest) {
-          before.call(this, renderer, scene, camera, ...rest);
-          pushed = false;
-          foot.userData.groundDepthFactor = 1; // Clear old diagnostic values when no bias is applied this draw.
-          masked = false;
-          if (!(externalFootTargets && externalFootExtendedReach) && state.pantsFootOcclusion && window.PantsGarmentRenderer?.beginFootOcclusion?.(THREE,state.pantsFootOcclusion,renderer,scene,camera,this,rest[1])) { masked=true; return; }
-          if (!(state.footDepthPush > 0) || !camera?.isPerspectiveCamera || (externalFootTargets && externalFootExtendedReach)) return; // Exact-contact grapple soles must NOT be pushed behind the victim's opaque portrait by the normal pants-depth overlay.
-          const e = this.matrixWorld.elements;
-          pushCamera.setFromMatrixPosition(camera.matrixWorld);
-          const fe = foot.matrixWorld.elements; // One shared projection factor for every material/submesh of this shoe.
-          const dx = fe[12] - pushCamera.x, dy = fe[13] - pushCamera.y, dz = fe[14] - pushCamera.z;
-          const distance = Math.hypot(dx, dy, dz);
-          if (distance < 1e-3) return;
-          // The base push covers how far a foot bulges past the portrait plane; the feet also sit fore/aft of that plane (stance split, stride), so the
-          // push grows with their displacement and pants cover the feet from the back as well as the front.
-          const fore = Math.max(Math.abs(state.leftTarget.z), Math.abs(state.rightTarget.z)) * rootScaleY();
-          let k = 1 + (state.footDepthPush + fore) / distance;
-          const support = foot.userData.groundSupportBox; // Cached envelope already includes claws and imported GLB geometry.
-          if (support && usesFloorContact() && !externalFootTargets && !state.hoverEnabled) {
-            const bottom = transformedFootBottomY(support, fe); // Actual world-scale foot depth, including authored/age axes.
-            k = groundSafeDepthFactor(k, pushCamera.y, bottom, root.matrixWorld.elements[13]);
+          viewState.current = undefined;
+          const pantsRenderer = window.PantsGarmentRenderer;
+          if (masked) { masked = false; pantsRenderer?.finishFootOcclusion?.(); } // Restore flags before an earlier hook changes them.
+          before?.call(this, renderer, scene, camera, ...rest);
+          const garment = state.pantsFootOcclusion;
+          foot.userData.groundDepthFactor = 1; // Physical foot depth is always retained.
+          if (!garment) return; // Bare rigs never allocate mask diagnostics.
+          const material = rest[1], override = scene?.overrideMaterial;
+          if (!material || (override && !(override.userData?.hobunjiGeneratedShellOutline || override.userData?.hobunjiScreenOutlineMask))) return;
+          // Keep water/depth replay eligibility; the owner helper validates stencil compatibility.
+          const stats = garment.footOcclusion ||= {maskedDraws:0,releases:0,fallbacks:0,failures:0,lastMode:'none'};
+          const report = stats[side] ||= {viewDot:null,mode:'none',angleSkips:0}; // One record per shoe, not per draw.
+          const pass = override ? (override.userData?.hobunjiScreenOutlineMask ? 'screen-mask' : 'shell') : material.colorWrite === false ? 'depth' : 'color';
+          report.pass = pass;
+          report.viewDot = null;
+          if (!garment.ready || garment.disposed || !garment.mesh?.parent || garment.mesh.visible === false || garment.mesh.material?.visible === false) {
+            report.mode = 'garment-unavailable';
+          } else if (garment.footOcclusionSuspended || (externalFootTargets && externalFootExtendedReach)) {
+            report.mode = 'contact-scope';
+          } else {
+            const cosine = viewState.replay !== undefined ? viewState.replay : pantsFootViewDot(foot, camera);
+            viewState.current = report.viewDot = cosine; // Preserve the angle used for the visible pose when replaying it.
+            if (cosine === null || cosine < PANTS_FOOT_UNDER_COS) {
+              report.mode = cosine === null ? 'invalid-view' : 'underside';
+              report.angleSkips++;
+              stats.lastMode = report.mode;
+            } else {
+              masked = pantsRenderer?.beginFootOcclusion?.(THREE,garment,renderer,scene,camera,this,material) === true;
+              report.mode = masked ? 'owner-mask' : 'physical-depth';
+            }
           }
-          foot.userData.groundDepthFactor = k; // Mobile parity probe; 1 means no camera-relative depth displacement.
-          if (k <= 1 + 1e-9) return;
-          for (let i = 0; i < 16; i++) saved[i] = e[i];
-          for (let column = 0; column < 12; column += 4) {
-            e[column] *= k; e[column + 1] *= k; e[column + 2] *= k;
-          }
-          e[12] = pushCamera.x + (e[12] - pushCamera.x) * k;
-          e[13] = pushCamera.y + (e[13] - pushCamera.y) * k;
-          e[14] = pushCamera.z + (e[14] - pushCamera.z) * k;
-          pushed = true;
+          if (pass === 'color') { report.colorMode = report.mode; report.colorDot = report.viewDot; } // Later depth draws must not erase the visible result.
         };
-        // Scaling uniformly around a perspective camera changes depth but
-        // leaves every projected screen pixel unchanged; orthographic cameras
-        // bypass this hook entirely. Safe only when no earlier custom draw
-        // hook can modify geometry or the transform first. Shell x-ray batching
-        // can therefore project this foot exactly like an unpushed 3D mesh.
+        mesh.onBeforeRender.__hobunjiPantsFootView = viewState; // Shared with the foot parity adapter only.
+        // No matrix change: certify only the original built-in no-op chain for scissor batching.
         mesh.onBeforeRender.__hobunjiScreenSpaceInvariantDepthPush =
           !before || before === THREE.Object3D?.prototype?.onBeforeRender;
         mesh.onAfterRender = function footDepthPushAfter(...args) {
-          if (pushed) { const e = this.matrixWorld.elements; for (let i = 0; i < 16; i++) e[i] = saved[i]; pushed = false; }
-          try { if (masked) { masked=false; window.PantsGarmentRenderer?.finishFootOcclusion?.(); } }
-          finally { after.apply(this, args); }
+          try { if (masked) { masked = false; window.PantsGarmentRenderer?.finishFootOcclusion?.(); } }
+          finally { after?.apply(this, args); }
         };
       });
     }
@@ -2008,7 +2008,7 @@
       const rightBounds = footBoundsInRoot(state.right);
       const currentLegLength = standingLegLength(); // Shown in mobile-facing diagnostics so stride scaling can be verified without a console.
       return {
-        lastChange: 'Scaled sole envelopes drive grounded ankle height; pants depth push cannot sink a grounded shoe below its floor',
+        lastChange: 'Owner-local pants stencil uses each animated shin-to-eye angle; underside feet retain physical depth',
         motionMode: state.motionMode,
         instancePosteriorFixed: fixedPosterior, gaitReachLimit: Number.isFinite(gaitReachLimit)?gaitReachLimit:null, stanceDropMax: Number.isFinite(stanceDropMax)?stanceDropMax:null, // Mobile diagnostics for short-legged actors.
         footOrientation: {
@@ -2029,6 +2029,7 @@
         coordinateSpace: 'avatar-floor-relative',
         floorY: 0,
         groundSupport: { left: { offsetY: state.left?.userData.groundSoleOffsetY ?? 0, depthFactor: state.left?.userData.groundDepthFactor ?? 1 }, right: { offsetY: state.right?.userData.groundSoleOffsetY ?? 0, depthFactor: state.right?.userData.groundDepthFactor ?? 1 } }, // Per-foot support and projection correction for mobile checks.
+        pantsFootOcclusion: state.pantsFootOcclusion?.footOcclusion || null, // Per-foot cosine, angle skips and actual mask submissions in mobile diagnostics.
         posteriorY,
         hover: {
           enabled: state.hoverEnabled,
