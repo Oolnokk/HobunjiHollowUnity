@@ -263,7 +263,7 @@
     const status = threatStatus(entity, threat); // Range+cone gate prevents off-axis or distant enemies reacting psychically.
     if (!status.exposed) return null;
     entity._enemyDodgeLastThreatId = threat.id;
-    const chance = clamp01(tuning.chanceByRank[entity.banditRank] ?? tuning.chanceByRank.grunt); // Rank controls decision quality; outfit weight controls efficacy.
+    const chance = dodgeChance(entity); // Veteran and humanoid rank share the same reaction path; outfit weight still controls efficacy.
     if ((deps.rnd?.() ?? Math.random()) >= chance) {
       lastEvent = { at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'declined', chance };
       return null;
@@ -279,6 +279,8 @@
   // actor's swing, through the same pending -> beginDodge path.
   let stagedThreatSerial = 0;
   function dodgeChance(entity) {
+    const veteran = window.VeteranWildlife?.valid?.(entity?.veteran); // Rank-specific wandering-boss defense, shared by windup and stagger escape.
+    if (veteran) return Math.max(clamp01(tuning.chanceByRank.grunt), Math.min(.85, .55 + (veteran.rank - 1) * .10));
     return clamp01(tuning.chanceByRank[entity?.banditRank] ?? tuning.chanceByRank.grunt);
   }
   function stageDodge(entity, attacker, timeToImpactS) {

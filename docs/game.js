@@ -857,6 +857,12 @@
             hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
+        const gripRelease=window.HipGrip?.releaseForKnockback(target,speedPxS,target.prone?PRONE_THROW_DUR_S:KNOCKBACK_DUR_S,TILE); // One accepted impulse releases both hips and converts the lost half-distance.
+        if(gripRelease){
+          speedPxS=gripRelease.speed;
+          const result=target===player?damagePlayer(gripRelease.damage,fromX,fromY,0,gripRelease.opts):damageCreature(target,gripRelease.damage,fromX,fromY,0,gripRelease.opts);
+          if(result?.lethal||target.health<=0||target._downed||target._deathTransitionStarted||target===player&&window.PlayerDowned?.isDowned?.())return 'hip-grip-lethal';
+        }
         const hitAngle = Math.atan2(target.y - fromY, target.x - fromX);
         if (target === player && target._freeJump?.phase === 'air') {
           // A real free fall owns its own gravity. Add horizontal impulse there,
@@ -5627,20 +5633,22 @@
       const creaturePlaneGroundOffset = window.CreatureGroundAnchor.planeOffset;
 
       function makeCreatureEntity(creatureKey, x, y, opts = {}) {
-        const originalDef = opts.def || CREATURE_DB[creatureKey]; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
+        const sourceDef = opts.def || CREATURE_DB[creatureKey];
+        const originalDef = window.HipGrip?.withDefinition(creatureKey,sourceDef)||sourceDef; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
         const def = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
-        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
-        const targetScene = optScene || window.GridTileAccessors.getActiveScene();
-        const targetGrid  = optGrid  || window.GridTileAccessors.getActiveGrid();
-        const gridCols = optCols || window.GridTileAccessors.getActiveCols();
-        const gridRows = optRows || window.GridTileAccessors.getActiveRows();
+        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, logicalOffArea, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
+        const offArea=logicalOffArea===true&&opts.streamVisuals===true; // Logical herd creation never borrows the player's current scene/grid.
+        const targetScene = offArea ? optScene||null : optScene || window.GridTileAccessors.getActiveScene();
+        const targetGrid  = offArea ? optGrid||null : optGrid || window.GridTileAccessors.getActiveGrid();
+        const gridCols = offArea ? optCols||0 : optCols || window.GridTileAccessors.getActiveCols();
+        const gridRows = offArea ? optRows||0 : optRows || window.GridTileAccessors.getActiveRows();
         // Single choke point for every creature spawn: nothing ever appears
         // on top of a map-boundary escarpment (js/map-boundary-guard.js).
-        const offBoundary = window.MapBoundaryGuard?.relocateOffBoundary?.(targetGrid, gridCols, gridRows, x, y, TILE, { isSolid });
+        const offBoundary = offArea ? null : window.MapBoundaryGuard?.relocateOffBoundary?.(targetGrid, gridCols, gridRows, x, y, TILE, { isSolid }); // Generated layout resolves off-area ground before factory entry.
         if (offBoundary) { x = offBoundary.x; y = offBoundary.y; }
         const modelWidth = def.modelWidth;
         // New creature art is not required to use the legacy 1375×600 canvas.
@@ -5700,7 +5708,7 @@
         creature.genotype = window.VoorgAssRegistration?.displayGenotypeFor?.(creatureKey, creature.genotype) ?? creature.genotype; // Old/wizard-spawned Voorg-Asses without genes still render their coat-colored default beard; no random reroll.
         window.__farmLog?.(`[size-render] ${creatureKey}: ${sizeScale.sizeClass} at ${Math.round(sizeScale.x * 100)}% × ${Math.round(sizeScale.y * 100)}%`, 'wildlife');
         window.VeteranWildlife?.configure(creature); // Resolve veteran name, mastery cap and scar identity before visuals are created.
-        window.AnimalAttackMastery?.configureWild(creature, rnd); // Spawn-local attack builds, never player weapon unlocks.
+        if (!opts._restoreHerdMasteries) window.AnimalAttackMastery?.configureWild(creature, rnd); // Restored herd animals retain their exact mastery build without rerolling.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
         return creature;
@@ -5977,6 +5985,7 @@
         if (window.FestivalDuels?.defeat?.(c)) return false;
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
+        window.HipGrip?.releaseAll(c,'death');
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
         window.BattleTactics?.releaseHook?.('target-death',c); // Restore the recorded pose and ground position before corpse ownership.
         c._deathTransitionStarted = true; // Prevent duplicate rewards and corpse creation from overlapping lethal events.
@@ -6122,6 +6131,7 @@
         if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts,preMitigationDamage,knockbackPxS);
         if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
+        if(!environmentalImpact&&!dmgOpts?.environmental&&appliedHealth>0&&(!dmgOpts?.noStagger||dmgOpts?.attacker))window.SharedHerdCombat?.onHit(c,dmgOpts?.attacker||(sourceNearPlayer?player:null)); // An accepted hit from an actual attacker alerts the herd even if the hit cannot stagger or kills the mother.
         c.hitFlashT = 0.25;
         if (c.combatTutorialTarget && !environmentalImpact) window.CombatTutorial?.hit?.(c, dmgOpts);
         if(c._festivalDuel)window.FestivalDuels?.recordHit?.(dmgOpts?.attacker,c,amount,dmgOpts);
@@ -6180,7 +6190,7 @@
         // animal mid-fight should never make it flee instead; it's
         // supposed to protect its home, not bail the moment it takes a hit.
         const territorialPhase = c._territorialBehavior?.phase;
-        if (c.def?.hostile === false && !c.isCompanion && !window.WildlifeFoodWeb?.isDefending?.(c) && territorialPhase !== 'warning' && territorialPhase !== 'fight') {
+        if (c.def?.hostile === false && !c.isCompanion && !window.SharedHerdCombat?.controlled(c) && !window.WildlifeFoodWeb?.isDefending?.(c) && territorialPhase !== 'warning' && territorialPhase !== 'fight') {
           // A hit wakes passive wildlife and unpins branch sleepers before either retaliation or flight.
           window.HobunjiCloudForestWildlife?.interruptForFlee?.(c);
           c._animalSleeping = false;
@@ -6205,7 +6215,8 @@
           }
         }
         const popupCredit = window.WorldPopupText?.isLocalCombatSource?.(dmgOpts?.attacker) === true; // Explicit attacker only; nearby NPC combat never earns credit.
-        if (fromX !== undefined) applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit);
+        const shove=fromX!==undefined?applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit):null;
+        if(shove==='hip-grip-lethal'||c._deathTransitionStarted||c._downed||c.health<=0)return; // Release conversion can be lethal.
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
@@ -6259,7 +6270,8 @@
           // rule as damageCreature above, mirrored onto whatever combo/quick-
           // attack/charged-breaker strike the player was mid-windup on.
           window.Combat?.cancelAllStaged?.();
-          if (fromX !== undefined) applyKnockback(player, fromX, fromY, knockbackPxS * (resourceDamage.knockbackMultiplier ?? 1));
+          const shove=fromX!==undefined?applyKnockback(player, fromX, fromY, knockbackPxS * (resourceDamage.knockbackMultiplier ?? 1)):null;
+          if(shove==='hip-grip-lethal'||player.health<=0||window.PlayerDowned?.isDowned?.())return;
           applyHitStagger(player, true, player.angle, player.x, player.y, fromX, fromY, resourceDamage.footing);
           if (!player.prone) player._proneAirFallStartY = null; // Normal staggers never retain a stale aerial snapshot.
         }
@@ -6267,7 +6279,7 @@
         if (player.health <= 0) {
           if(window.FestivalDuels?.defeat?.(player))return;
           window.ChestLockpicking?.interruptHit?.(); // Even a lethal non-staggering tick must release the minigame before downing/respawn.
-          if (!environmentalImpact && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
+          if ((!environmentalImpact||dmgOpts?.hipGripRelease) && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
           respawnPlayer();
           if (environmentalImpact) return { applied: appliedImpactHealth, lethal: true };
         }
@@ -6285,6 +6297,7 @@
       }); // Shared registry is initialized once and can be used by future sacred-ground mechanics.
 
       function respawnPlayer(reason = 'death') {
+        window.HipGrip?.releaseAll(player,'respawn'); // A new life cannot inherit a previous life’s attachments.
         window.ResourceSystem?.clearTimedDebuff?.(player, 'knockdown'); // No death/checkpoint may carry timed immobilization into the next life.
         player._temporaryKnockdownProne = false; // Reset 1.75x attack vulnerability and the temporary source before any respawn branch.
         if (player.prone) {
@@ -8293,9 +8306,11 @@
           grazingPreyByPatchFrame.set(c.grazingPatchId, patchPrey);
         }
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
+        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea])window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1)); // One throttled herd roster per simulated area.
         const battleTactics=window.BattleTactics;
         const hookActive=battleTactics?.hasHook?.()===true, trapActive=battleTactics?.hasTrap?.()===true; // One inactive-state check per hostile pass, not per actor.
         for (const c of currentHostilesFrame) {
+          if(c._herdOffAreaActive)window.HerdOffAreaSimulation?.leave(c); // Resume native AI immediately on observation, not at the next population pass.
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
           if(hookActive&&battleTactics.hookOwnsMovement(c)) {
             tickCreatureResources(c,dt,false); // Captured and airborne actors keep real afflictions but never run ground AI or mesh updates.
@@ -8388,7 +8403,7 @@
             c._farWildlifeAiAccumS = 0;
           }
           window.AnimalVocalizations?.tickCreature?.(c, entityDt);
-          const def = c.def;
+          let def = c.def; // Refresh after shared threat overlays select this frame's combat behavior.
           const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
           c.attackCooldownT = Math.max(0, c.attackCooldownT - entityDt * attackSpeedMul);
           const veteranNight = !!c.veteran && !!window.Music?.isNightTime?.(); // Solitary ground animals stop wherever dusk finds them.
@@ -8414,7 +8429,8 @@
             c.targetPlayer = null; // Dead, downed, departed or unloaded targets must not hold enemy aggro indefinitely.
             if (c.state === 'chase' || c.state === 'searching') c.state = 'return';
           }
-          window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx);
+          if(!window.SharedHerdCombat?.apply(c,simPlayers))window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx);
+          def=c.def;
           if (c.veteran && c._animalSleeping && c.state !== 'veteran-sleeping') {
             c._animalSleeping = false; c.scaleY = 1; // Wake immediately when a threat or damage interrupts ground sleep.
           } // Food-chain hunting + food-site defense coexist with existing enemy/creature states.
@@ -8497,7 +8513,7 @@
           // a small drift near the boundary can't flip both checks back to
           // back.
           const LEASH_REENTER_FRAC = 0.85;
-          if (def.hostile !== false && !chunkCombatTarget && c.state !== 'herd-panic' && c.state !== 'chase' && c.state !== 'searching' &&
+          if (def.hostile !== false && !chunkCombatTarget && !window.SharedHerdCombat?.controlled(c) && c.state !== 'herd-panic' && c.state !== 'chase' && c.state !== 'searching' &&
               c.state !== 'fleeing-low-health' && !onFleeCooldown &&
               distFromHome <= def.leashRangePx * LEASH_REENTER_FRAC) {
             const acquiredTarget = window.EnemyPetTargeting?.chooseAggroTarget
@@ -8520,9 +8536,9 @@
           // The home leash is the actual pursuit boundary. Player distance alone must
           // not cancel combat: otherwise a player can break engagement just by
           // running a short distance, even while the hostile can still pursue.
-          if (c.state === 'chase' && !chunkCombatTarget && distFromHome > def.leashRangePx) {
+          if (c.state === 'chase' && !chunkCombatTarget && !window.SharedHerdCombat?.fighting(c) && distFromHome > def.leashRangePx) {
             c.state = 'return';
-          } else if (c.state === 'chase' && !chunkCombatTarget && !enemyAttackBusy(c) && !enemyCanSeeTarget(c, targetPlayer, def.aggroRangePx)) {
+          } else if (c.state === 'chase' && !chunkCombatTarget && !window.SharedHerdCombat?.fighting(c) && !enemyAttackBusy(c) && !enemyCanSeeTarget(c, targetPlayer, def.aggroRangePx)) {
             beginEnemySearch(c, targetPlayer);
           }
           if (c.state === 'return' && distFromHome < TILE * 0.6) c.state = 'idle';
@@ -8576,7 +8592,7 @@
           // telegraphed bite/modular attack rather than landing it from way
           // out of range.
           if (c.state !== 'chase' && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
-          if (c.state !== 'chase' && !(c.state === 'patrol-chase' && c._voorgRearKickThreat) && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
+          if (c.state !== 'chase' && !(c.state === 'patrol-chase' && (c._voorgRearKickThreat || c._animalAttack?.ctx?.wildlifeTarget)) && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
           if (c.state !== 'chase') {
             clearCreatureStage(c);
             if (c.isBandit) {
@@ -8665,33 +8681,33 @@
               if (moving) aimAngle = creatureTravelAim(c);
             }
           } else if (c.state === 'patrol-chase') {
-            // A simplified creature-vs-creature chase (no telegraph/pounce
-            // theatrics — those are built around damaging the player
-            // specifically) — beelines onto the prey and lands plain bite
-            // damage through applyWildlifeSkirmishDamage on cooldown.
+            // Ordinary wildlife skirmishes use simple strikes; supported faction specials own native movement.
             const prey = c.targetCreature;
-            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey);
+            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || (!window.SharedHerdCombat?.fighting(c) && (prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey)));
             if (preyGone) {
               c.state = c._voorgRearKickThreat ? 'fleeing-low-health' : 'idle';
               if (c._voorgRearKickThreat) c._voorgRearKickSpent = true; // Don't wander or hunt after an interrupted defense.
               c._voorgRearKickThreat = null;
               c.targetCreature = null;
+              if(c._animalAttack?.ctx?.wildlifeTarget)window.Combat?.animalAttacks?.cancel(c); // Clear the committed strike if its victim vanishes.
             } else {
               const pdx = prey.x - c.x, pdy = prey.y - c.y;
               const pdist = Math.hypot(pdx, pdy);
-              if (pdist > (def.leashRangePx || TILE * 9) || distFromHome > (def.leashRangePx || TILE * 9)) {
+              if (!window.SharedHerdCombat?.fighting(c) && (pdist > (def.leashRangePx || TILE * 9) || distFromHome > (def.leashRangePx || TILE * 9))) {
                 c.state = c._voorgRearKickThreat ? 'fleeing-low-health' : 'return';
                 if (c._voorgRearKickThreat) c._voorgRearKickSpent = true;
                 c._voorgRearKickThreat = null;
                 c.targetCreature = null;
               } else {
-                const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Only a struck Voorg-Ass uses named combat against another creature.
-                if (defensiveKick && window.Combat?.animalAttacks?.isBusy(c)) {
+                const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Preserve existing Voorg-Ass defense.
+                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
-                  aimAngle = c.facing; // A kicking animal must keep its head pointed away from its target.
+                  aimAngle = c.facing; // Named attacks own facing and movement.
+                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
+                  aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
-                  moving = moveCreatureToward(c, prey.x, prey.y, def.chaseSpeed || def.moveSpeed, entityDt);
+                  moving = travelCreatureToward(c, prey.x, prey.y, def.chaseSpeed || def.moveSpeed, entityDt);
                   const triggerRangePx = def.attackRangePx || TILE * 0.85;
                   if (pdist <= triggerRangePx && c.attackCooldownT <= 0) {
                     if (defensiveKick && !isCreatureSwimming(c) && c.stamina >= def.attackStaminaCost) {
@@ -8802,15 +8818,15 @@
               // forward aim collider (always pointed straight at the target
               // via aimAngle above) rather than the bite's short flat range.
               const pounceCapable = def.attacks?.includes('pounce');
-              const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : def.attackRangePx;
+              const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : Math.max(def.attackRangePx, Number(def.chargeEngageRangePx) || 0); // A running charge may commit before entering its actual hit cone.
               if (distToPlayer <= triggerRangePx && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
                 const alignment = enemyAttackAlignment(c, targetPlayer, entityDt); // Same transient pre-windup alignment used by bandits and the player.
                 if (!alignment.eligible || !alignment.aligned) {
                   if (alignment.eligible) { c.facing = alignment.nextFacing; aimAngle = alignment.nextFacing; }
                 } else {
                 c.facing = alignment.desiredFacing;
-                const hadNamedAttack = !!def.attacks?.length;
-                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd); // Shared commit-time selection includes the animal's actual Guard Charge.
+                const hadNamedAttack = !!def.attacks?.some(id=>id!=='hipGrip'); // A full pair of hips does not suppress the ordinary bite fallback.
+                const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd, targetPlayer); // Shared commit-time selection includes the animal's actual Guard Charge.
                 const specialCost = def.attackStaminaCost * (creatureSpecialId ? (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1) : 1); // Wild named attacks use the real selected mastery cost.
                 if (c.stamina < specialCost || (hadNamedAttack && !creatureSpecialId)) {
                   c.attackCooldownT = .1; // Avoid rerolling an unavailable attack every frame.
@@ -8877,6 +8893,13 @@
             }
             moving = wanderTick(c, entityDt, c.homeX, c.homeY, TILE * 5);
             aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
+          } else if (c._herdMigrationGoal && c.state!=='herd-panic' && !window.SharedHerdCombat?.controlled(c)) {
+            const goal=c._herdMigrationGoal; // Migration uses the same terrain-aware pathfinder as ordinary return travel.
+            c.state='herd-migrating';
+            c._animalSleeping=false;c.scaleY=1;
+            if(Math.hypot(c.x-goal.x,c.y-goal.y)>TILE*.6) moving=travelCreatureToward(c,goal.x,goal.y,def.moveSpeed,entityDt);
+            else { c.vx=0;c.vy=0; }
+            aimAngle=moving?creatureTravelAim(c):idleCreatureAimAngle(c.groupRot);
           } else if (c.state === 'return') {
             moving = travelCreatureToward(c, c.homeX, c.homeY, def.moveSpeed, entityDt);
             if (moving) aimAngle = creatureTravelAim(c);
@@ -8924,6 +8947,10 @@
               if (c.avatarRef?.group) c.avatarRef.group.visible = false;
               aimAngle = idleCreatureAimAngle(c.groupRot);
             }
+          } else if (window.SharedHerdCombat?.eligible(c) && c.grazingTile && Math.hypot(c.x-(c.grazingTile.x+.5)*TILE,c.y-(c.grazingTile.y+.5)*TILE)>DEN_SETTLE_RADIUS_PX) {
+            c.state='scheduled-travel-to-station';
+            moving=travelCreatureToward(c,(c.grazingTile.x+.5)*TILE,(c.grazingTile.y+.5)*TILE,def.moveSpeed,entityDt);
+            if(moving)aimAngle=creatureTravelAim(c);
           } else if ((forageResult = window.WildlifeFoodWeb?.tickForage?.(c, entityDt, foodWebCtx))?.handled) {
             moving = forageResult.moving;
             aimAngle = forageResult.aimAngle;
@@ -10774,6 +10801,7 @@
         // inside the farmhouse (see spawnPlayerAvatar).
         member.lastPosition = { area: currentArea, x: player.x, y: player.y, angle: player.angle };
         window.BanditCamps?.captureRetirements?.(world); // A consumed defeated-camp tent and its member reward share the same snapshot.
+        window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Capture live and unloaded herds in the existing canonical transaction.
         return meta;
       }
 
@@ -29000,6 +29028,7 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        window.HipGrip?.pruneInvalid(); // Check only the small active attachment set across scene transitions.
         if(bootResidencyPending&&gameStarted){
           const loader=window.LoadingScreenRuntime;
           const foreground=document.documentElement?.classList;
@@ -29147,6 +29176,7 @@
           // bandit AI, spawning, and corpse cleanup along with the NPC walker
           // schedules gated in updateNpcWalkers above.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
+            window.WildlifeSpawn?.updateUnloadedHerds?.(dt); // Shared world simulation runs in town, farm and interiors as well as wilderness.
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
               const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
@@ -29536,6 +29566,7 @@
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.
+          window.HipGripPose?.pinVisuals(currentArea,player,playerMesh); // Only attached hip-biters; existing painted neck and live leg pivots.
           renderWorldPasses(now);
           window.PerfProfiler?.end(worldRenderPerf);
         }
@@ -35949,6 +35980,10 @@
       });
 
       window.WildlifeSpawn?.init({
+        herdMigrationEnabled:true, // Stable global herd population; isolated registration fixtures may omit the opt-in.
+        herdOffAreaEnabled:true, // Only generated logical layouts are used; never force-build a scene.
+        herdWorldReady:()=>window.__hobunjiGameStarted===true&&!_tothalShiftInFlight&&!_tothalShiftPromise&&!cutscenePreviewActive&&window.CalendarSystem?.isInitialized?.()!==false,
+        releaseCreatureVisuals, // Migration preserves actor identity while retiring the source area's rig.
         canSpawnHerdAt: canOccupyCreatureGround,
         beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.
         companionObjects, // Tzatzuls hunt companions through the same target collection as wildlife.

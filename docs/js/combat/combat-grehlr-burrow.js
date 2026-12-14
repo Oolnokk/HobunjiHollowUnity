@@ -402,7 +402,10 @@
       const damage = creature.def.attackDamage * tuning.DAMAGE_MULTIPLIER; // Used as the heavy emergence bite health/footing pressure.
       const damageOptions = { tag: damageTag, afflictionBonuses, attacker: creature, animalAttackId: 'grehlrBurrow' }; // Used to route affliction and damage-type footing behavior through existing combat code.
 
-      if (state.targetKind === 'player') { // The player the bite was aimed at takes it: a guest through the remote-player route, never the local player's damagePlayer.
+      if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(creature,target,damage,{
+        sourceX,sourceY,knockback:tuning.KNOCKBACK_PX_S,options:damageOptions,damageCreature:deps.damageCreature,
+      });
+      else if (state.targetKind === 'player') { // The player the bite was aimed at takes it: a guest through the remote-player route, never the local player's damagePlayer.
         if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
         else deps.damagePlayer?.(damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions); // Workshop/legacy deps without the authority.
       }
@@ -467,7 +470,8 @@
     state.stage = 'dive';
     state.t = 0;
     state.target = context?.target || null;
-    state.targetKind = targetKindFor(creature, state.target, deps); // Used to keep the player-vs-creature damage route stable for the whole multi-second attack.
+    state.wildlifeTarget=context?.wildlifeTarget===true; // Preserve animal-vs-animal ownership throughout underground travel.
+    state.targetKind = state.wildlifeTarget?'creature':targetKindFor(creature, state.target, deps); // Used to keep the player-vs-creature damage route stable for the whole multi-second attack.
     state.burrowDurationS = tuning.BURROW_MIN_S + gameplayRandom() * randomSpan;
     state.collideRadiusPx = deps.TILE * 0.32;
     state.telegraphRadiusPx = radiusTiles * deps.TILE;

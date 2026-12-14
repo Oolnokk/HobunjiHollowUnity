@@ -293,6 +293,9 @@
         return true;
       } catch { return false; }
     },
+    loadHerdMigration(worldId) { // World/cycle-scoped animal identities travel with portable world snapshots.
+      try { return readWorldField(worldId,'herdMigration') || null; } catch { return null; }
+    },
     loadRuinProgress(worldId) { // Ruin checkpoint/wing state belongs to the shared world and to folder/cloud saves.
       try { return readWorldField(worldId, 'ruinProgress') || null; } catch { return null; }
     },

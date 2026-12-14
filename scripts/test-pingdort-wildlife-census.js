@@ -27,4 +27,17 @@ for(const fragment of ['Pingdort nests / cliff wildlife','cloud-nest-1',
   'Live birds: <b>2</b>','9 limestone pillars in 4 clusters',
   'Eggs collected: 2','flock deaths: 1','losses today 1','climb routes valid: true'])
   assert(container.innerHTML.includes(fragment),'Missing mobile census: '+fragment);
+// Verify delegated event binding with an event-capable container as well as the minimal fixture.
+let handler=null,binds=0,mire=null;
+container.addEventListener=(type,fn)=>{assert.equal(type,'change');binds++;handler=fn;};
+window.HerdMigration={setMire:value=>{mire=value;}};
+window.WildlifeDebugPanel.render();
+window.WildlifeDebugPanel.render();
+assert.equal(binds,1,'delegated toggle handler survives panel refreshes');
+handler({target:{checked:true,classList:{contains:name=>name==='herd-mire-toggle'}}});
+assert.equal(mire,true);
+handler({target:{checked:false,classList:{contains:()=>false}}});
+assert.equal(mire,true,'unrelated settings are ignored');
+handler({target:{checked:false,classList:{contains:name=>name==='herd-mire-toggle'}}});
+assert.equal(mire,false);
 console.log('Mobile Pingdort Wildlife tab displays actual nest, mortality, elevation and karst generation PASS');

@@ -80,6 +80,12 @@
     const floor = WILDLIFE_RARITY_FLOORS[rarity] ?? 0;
     return clampTier(Math.max(floor, rollDangerTier(geographicTier, random, townValue) + Math.floor((floor + 1) / 2)));
   }
+  function motherHealth(tier) {
+    return Math.max(1, Math.round(70 * CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06))); // Shared Den/Herd-Mother baseline for ordinary mothers and veteran boss floors.
+  }
+  function veteranMotherHealthMultiplier(rank) {
+    return 3 * Math.pow(1.4, Math.max(0, Math.min(3, Math.floor(Number(rank) || 1) - 1))); // Scarred begins at triple mother HP; subsequent ranks compound by 40%.
+  }
   function wildlifeMasteryCap(tier, mother) {
     return mother ? Math.min(3, 1 + progressionStep(tier)) : Math.min(3, progressionStep(tier));
   }
@@ -96,7 +102,7 @@
     const result = { ...def }; // All changes belong to this individual, never the species catalog.
     if (!veteran && (mother || tier > 0)) {
       const captain = CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06); // Captain-equivalent HP/Stamina independent of weapon.
-      result.maxHealth = Math.max(1, Math.round(mother ? 70 * captain : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
+      result.maxHealth = Math.max(1, Math.round(mother ? motherHealth(tier) : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
       result.maxStamina = Math.max(1, Math.round(mother ? 46 * captain : (Number(def.maxStamina) || 1) * (1 + tier * .06)), Math.ceil((Number(def.attackStaminaCost) || 0) * 2));
       const grade = global.MetalReinforcement?.multiplierAtRank?.(reforgeRank(tier)); // Shared captain-grade offensive progression.
       const baseGrade = global.MetalReinforcement?.multiplierAtRank?.(0);
@@ -105,6 +111,10 @@
         if (/damage$/i.test(key) && typeof def[key] === 'number' && Number.isFinite(def[key]) && def[key] > 0) result[key] = Math.max(1, Math.round(def[key] * power));
       }
       if (mother && Number.isFinite(def.attackDamage) && def.attackDamage > 0) result.attackDamage = Math.max(result.attackDamage, Math.round(17 * captain * (1 + Math.min(5,2 + progressionStep(tier)) * .06) * (Number.isFinite(grade) ? grade : 1)));
+    }
+    if (veteran) {
+      const multiplier = veteranMotherHealthMultiplier(opts.veteran.rank); // A floor, preserving stronger authored species/encounter HP instead of reducing it.
+      result.maxHealth = Math.max(Number(def.maxHealth) || 1, Math.ceil(motherHealth(tier) * multiplier));
     }
     if (canCharge) {
       const native = Array.isArray(def.attacks) ? def.attacks : []; // Preserve every authored species attack, append only once.
@@ -126,15 +136,17 @@
     return result;
   }
   // Commit-time selector: don't fire the short ground charge at a ranged pellet target or from a tree.
-  function chooseWildAttack(actor, distance, random = Math.random) {
+  function chooseWildAttack(actor, distance, random = Math.random, target = null) {
     const attacks = actor?.def?.attacks; // No extra work on movement-only frames.
     if (!Array.isArray(attacks) || !attacks.length) return null;
     const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
-    const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= (Number(actor.def.attackRangePx) || 0));
+    const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= Math.max(Number(actor.def.attackRangePx) || 0, Number(actor.def.chargeEngageRangePx) || 0));
     const eligible = canCharge || !attacks.includes('guardCharge') ? attacks : attacks.filter(id => id !== 'guardCharge');
-    if (!eligible.length) return null;
-    const index = Math.min(eligible.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * eligible.length)));
-    return eligible[index];
+    let available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible; // Full hips do not block other attacks.
+    if(available.includes('rearKick')&&window.SharedHerdCombat?.fighting(actor)&&window.VoorgAssRearKick?.canUse(actor)===false)available=available.filter(id=>id!=='rearKick'); // Herd kicks share the existing signature cooldown, including player-facing fights.
+    if(!available.length)return null;
+    const index = Math.min(available.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * available.length)));
+    return available[index];
   }
   global.EnemyTierProgression = Object.freeze({ wildlifeTier, wildlifeMasteryCap, wildlifeDefinition, chooseWildAttack, WILDLIFE_RARITY_FLOORS, MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
 })(window);
