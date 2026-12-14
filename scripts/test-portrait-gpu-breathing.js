@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+'use strict';
+// GPU portrait breathing (docs/js/portrait-gpu-breathing.js) and the cached
+// face variants world-portrait-life.js swaps in while it is active.
+// 1. The authored default breathing decomposes into one field times a scalar,
+//    and amount(t) * field reproduces BreathingComposer's 2D warp exactly.
+// 2. Animations that are not one field times a scalar are refused.
+// 3. The per-vertex field lands where the 2D grid warp would move that pixel.
+// 4. A walking portrait recomposes only when its face changes; breathing alone
+//    and repeated blinks reuse cached composites; emotes use the 2D path.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const defaultAnim = JSON.parse(read('docs/config/animations/breathing-default.json'));
+
+// ── Real composer + GPU module in one context ──────────────────────────
+const window = { location: { href: 'http://x/' }, SCRATCHBONES_CONFIG: {} };
+const context = vm.createContext({ window, document: { readyState: 'complete', addEventListener() {}, createElement: () => makeCanvas() }, fetch: async () => ({ ok: true, json: async () => defaultAnim }), URL, console, setTimeout, Date });
+vm.runInContext(read('docs/js/portrait-breathing.js'), context);
+vm.runInContext(read('docs/js/portrait-gpu-breathing.js'), context);
+const composer = window.portraitBreathingComposer;
+composer.setDefault(defaultAnim);
+const gpu = window.PortraitGpuBreathing;
+
+// 1. decomposition reproduces the 2D points.
+const decomp = gpu.decompose(defaultAnim);
+assert(decomp, 'default breathing is one displacement field times a scalar');
+assert.equal(decomp.cols, 4); assert.equal(decomp.rows, 6);
+const neutral = [];
+for (let r = 0; r < 6; r++) for (let c = 0; c < 4; c++) neutral.push([c / 3, r / 5]);
+let maxErr = 0, maxDisp = 0;
+for (let t = 0; t < 10000; t += 137) {
+  const points = composer.getInterpolatedPoints('any', 'm', t, 0, 'seat');
+  const amount = gpu.amountAt(decomp, t);
+  points.forEach(([x, y], i) => {
+    maxErr = Math.max(maxErr, Math.abs(x - neutral[i][0] - amount * decomp.field[i * 2]), Math.abs(y - neutral[i][1] - amount * decomp.field[i * 2 + 1]));
+    maxDisp = Math.max(maxDisp, Math.abs(x - neutral[i][0]));
+  });
+}
+assert(maxDisp > 0.01, 'the sample actually breathes');
+assert(maxErr < 1e-6, `GPU amount*field matches the 2D warp (max error ${maxErr})`);
+assert.equal(gpu.decompose(defaultAnim), decomp, 'decomposition is cached per animation');
+
+// 2. a two-direction animation cannot be one field.
+const twoWay = JSON.parse(JSON.stringify(defaultAnim));
+twoWay.poses[3].points = twoWay.poses[3].points.map(([x, y], i) => [x, i === 0 ? y + 0.05 : y]);
+assert.equal(gpu.decompose(twoWay), null, 'non-proportional poses keep the 2D path');
+
+// 3. field placement on a plane grid.
+class BufferAttribute {
+  constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; }
+  getX(i) { return this.array[i * this.itemSize]; }
+  getY(i) { return this.array[i * this.itemSize + 1]; }
+  getZ(i) { return this.array[i * this.itemSize + 2]; }
+}
+const THREE = { BufferAttribute };
+function planeGeometry(width, height, cols, rows) {
+  const pos = [], uv = [], normal = [];
+  for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) {
+    const u = c / cols, v = 1 - r / rows; // Row 0 is the canvas top.
+    pos.push(-width / 2 + u * width, height / 2 - (r / rows) * height, 0);
+    uv.push(u, v); normal.push(0, 0, 1);
+  }
+  const attributes = { position: new BufferAttribute(new Float32Array(pos), 3), uv: new BufferAttribute(new Float32Array(uv), 2), normal: new BufferAttribute(new Float32Array(normal), 3) };
+  return { attributes, userData: {}, setAttribute(name, attribute) { attributes[name] = attribute; } };
+}
+const canvasSize = 200, modelWidth = 2, modelHeight = 2;
+const rect = { x: 20, y: 40, w: 150, h: 120 }; // Body layer rect in canvas pixels.
+const geometry = planeGeometry(modelWidth, modelHeight, 40, 40);
+assert(gpu.buildField(THREE, geometry, decomp, rect, canvasSize, canvasSize));
+const field = geometry.attributes[gpu.ATTRIBUTE];
+const unitsPerPx = modelWidth / canvasSize;
+// Control point (col 1, bottom row) sits at canvas px (20 + 150/3, 160) = (70, 160).
+const at = (px, py) => {
+  const c = Math.round(px / canvasSize * 40), r = Math.round(py / canvasSize * 40);
+  return (r * 41 + c);
+};
+const idx = at(70, 160), cp = 5 * 4 + 1;
+assert(Math.abs(field.array[idx * 2] - decomp.field[cp * 2] * rect.w * unitsPerPx) < 1e-6, 'x offset = grid delta * rect width, in model units');
+assert(Math.abs(field.array[idx * 2 + 1] + decomp.field[cp * 2 + 1] * rect.h * unitsPerPx) < 1e-6, 'y offset flips (canvas y grows down, model y up)');
+assert.equal(field.array[at(10, 100) * 2], 0, 'pixels outside the breathing layer rect stay put');
+const top = at(70, 40);
+assert(Math.abs(field.array[top * 2]) < 1e-5, 'the head end of the grid barely moves in the default animation');
+
+// ── 4. world-portrait-life with the GPU path ───────────────────────────
+function makeCanvas() {
+  const canvas = { width: 48, height: 48, face: null };
+  canvas.getContext = () => ({ clearRect() {}, drawImage(source) { canvas.face = source.face; } });
+  return canvas;
+}
+const renders = [], uploads = [];
+let blinkNow = false;
+const plane = { isSkinnedMesh: true, geometry: planeGeometry(1, 1, 8, 8), material: [{}, {}], userData: {} };
+const avatar = { group: { userData: { frontTexture: {}, speciesId: 'mao', gender: 'm', neckRig: { available: true, skinnedPlane: plane } } }, frontCanvas: makeCanvas(), profile: {}, generation: 1 };
+window.THREE = THREE;
+window.PortraitBlink = { shouldRender: () => blinkNow };
+window.NpcAvatarPreview = { renderProfileToCanvas(canvas, profile, options) {
+  const fixed = options.breathingComposer;
+  if (options.seatId !== 'player') return Promise.resolve(true); // The combat-frown pre-bake has its own seat and cache.
+  const face = `${fixed.getExpression(options.seatId)}|${options.blinkOverride ? 1 : 0}`;
+  renders.push({ face, static: fixed.getInterpolatedPoints?.() === null, legacy: fixed === composer });
+  canvas.face = face;
+  canvas.hobunjiBlinkHeadUrl = 'head.png';
+  canvas.hobunjiBreathingRects = [{ x: 4, y: 8, w: 40, h: 36 }, { x: 4, y: 8, w: 40, h: 36 }, { x: 0, y: 0, w: 48, h: 20 }];
+  return Promise.resolve(true);
+} };
+window.PNGPlaneAvatar = { refreshSinglePlaneAvatarModel(group, canvas) { uploads.push(canvas.face); return true; } };
+vm.runInContext(read('docs/js/world-portrait-life.js'), context);
+const life = window.WorldPortraitLife;
+life.init({ getCurrentArea: () => 'farm', getPlayerTile: () => ({ x: 0, y: 0 }), getPlayerAvatar: () => avatar, rnd: () => 0.5 });
+const flush = () => new Promise(resolve => setImmediate(resolve));
+(async () => {
+  life.tickPlayer(1); await flush();
+  assert.deepEqual(renders.map(r => r.face), ['neutral|0'], 'first tick composes the resting face once');
+  assert(renders[0].static, 'the variant is composed without the 2D body warp');
+  assert.deepEqual(uploads, ['neutral|0']);
+  assert(gpu.isPrepared(plane), 'the plane received its breathing field from the recorded layer rects');
+  for (let i = 0; i < 20; i++) { life.tickPlayer(1); await flush(); }
+  assert.equal(renders.length, 1, 'breathing alone never recomposes');
+  assert.equal(uploads.length, 1, 'or re-uploads the texture');
+  assert(Number.isFinite(plane.userData.hobunjiBreathAmount), 'the GPU amount is set every tick');
+
+  blinkNow = true; life.tickPlayer(1); await flush();
+  blinkNow = false; life.tickPlayer(1); await flush();
+  blinkNow = true; life.tickPlayer(1); await flush();
+  blinkNow = false; life.tickPlayer(1); await flush();
+  assert.deepEqual(renders.map(r => r.face), ['neutral|0', 'neutral|1'], 'each face is composed once');
+  assert.deepEqual(uploads, ['neutral|0', 'neutral|1', 'neutral|0', 'neutral|1', 'neutral|0'], 'repeat blinks swap cached composites');
+
+  composer.setExpression('player', 'smile', 60000);
+  life.tickPlayer(1); await flush();
+  assert.equal(renders.at(-1).face, 'smile|0', 'a new expression gets its own composite');
+  composer.clearExpression('player');
+  life.tickPlayer(1); await flush();
+  assert.equal(renders.length, 3, 'returning to rest reuses the cached face');
+  assert.equal(uploads.at(-1), 'neutral|0');
+
+  composer.triggerEmote('alarmed', 'player');
+  life.tickPlayer(1); await flush();
+  assert(renders.at(-1).legacy, 'an emote (head-layer warp) uses the 2D composer');
+  assert.equal(plane.userData.hobunjiBreathAmount, 0, 'and the GPU offset is off meanwhile');
+  composer.clearBodyOverlay();
+  life.tickPlayer(1); await flush();
+  assert.equal(uploads.at(-1), 'neutral|0', 'after the emote the cached face goes back on');
+
+  // NPC: same caching, one composite in flight, a cache hit needs no slot.
+  const npcPlane = { isSkinnedMesh: true, geometry: planeGeometry(1, 1, 8, 8), material: [{}, {}], userData: {} };
+  const npc = { rec: { id: 'npc-a' }, area: 'farm', root: { position: { x: 1, z: 0 } }, profile: {}, avatarFrontCanvas: makeCanvas(),
+    avatarGroup: { userData: { frontTexture: {}, speciesId: 'mao', gender: 'f', neckRig: { available: true, skinnedPlane: npcPlane } } } };
+  window.DialogueContent = { dialogueSeatId: walker => walker.rec.id, ownsWorldPortrait: () => false };
+  const npcRenders = () => renders.length;
+  const npcStart = npcRenders();
+  window.NpcAvatarPreview.renderProfileToCanvas = (canvas, profile, options) => {
+    const face = `${options.breathingComposer.getExpression(options.seatId)}|${options.blinkOverride ? 1 : 0}`;
+    renders.push({ face, seat: options.seatId, legacy: options.breathingComposer === composer });
+    canvas.face = face; canvas.hobunjiBlinkHeadUrl = 'npc-head.png';
+    canvas.hobunjiBreathingRects = [{ x: 4, y: 8, w: 40, h: 36 }];
+    return Promise.resolve(true);
+  };
+  life.tickNpc(npc, 1); await flush();
+  assert.deepEqual(renders.slice(npcStart).map(r => [r.seat, r.face, r.legacy]), [['npc-a', 'neutral|0', false]], 'nearby NPC composes its face without the 2D warp');
+  assert(gpu.isPrepared(npcPlane), 'NPC plane breathes on the GPU');
+  for (let i = 0; i < 10; i++) { life.tickNpc(npc, 1); await flush(); }
+  assert.equal(renders.length, npcStart + 1, 'NPC breathing alone never recomposes');
+  const amounts = new Set();
+  for (let i = 0; i < 5; i++) { life.tickNpc(npc, 0.01); amounts.add(npcPlane.userData.hobunjiBreathAmount); await new Promise(r => setTimeout(r, 30)); }
+  assert(amounts.size > 1, 'NPC GPU amount follows the clock every tick');
+  npc.root.position.x = 50; life.tickNpc(npc, 1);
+  assert.equal(npc._portraitVariants, null, 'leaving the radius frees the cached faces');
+
+  window.SCRATCHBONES_CONFIG = { game: { portrait: { worldLife: { gpuBreathing: false } } } };
+  const before = renders.length;
+  life.tickPlayer(1); await flush();
+  assert(renders.length === before + 1 && renders.at(-1).legacy, 'gpuBreathing: false restores the 2D path');
+  console.log('portrait GPU breathing: ok');
+})().catch(error => { console.error(error); process.exit(1); });

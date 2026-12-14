@@ -7,7 +7,7 @@
   "config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1",
   "config/character-rig-scale-defaults.js?v=20261213nuhonganSize90v1",
   "js/character-rig-scale.js?v=20261202rigScale2",
-  "js/portrait-breathing.js?v=20261028a",
+  "js/portrait-breathing.js?v=20261214hed78731",
   "js/character-spine.js?v=20261202rigSpine1",
   "js/hat-overflow-plane.js?v=20261212rearCoordinate2",
   "js/png-plane-avatar.js?v=20261212overwearHand1",

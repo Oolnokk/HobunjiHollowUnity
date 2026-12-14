@@ -1690,6 +1690,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   canvas.hobunjiPortraitGlow = null; // Rebuild/removal must clear stale mask lighting.
   canvas.hobunjiPortraitGlows = null;
   canvas.hobunjiBeardHoodCutout = null; // Mobile/debug snapshot, reset so changing to an unmasked beard cannot report stale holes.
+  canvas.hobunjiBreathingRects = renderOptions?.recordBreathingRects === true ? [] : null; // GPU breathing (js/portrait-gpu-breathing.js) maps the warp grid from these canvas-pixel layer rects.
 
   const _tintSpeciesId = resolvedFighter?.speciesId || fighter?.speciesId || '';
   const tintFor = (slot) => {
@@ -2028,7 +2029,12 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // forceEyesOpen callers: makeNpcWalker/refreshPlayerAvatar's world avatar
   // builds). A continuously-refreshed canvas (dialogue portraits, cutscenes)
   // doesn't set this and blinks normally.
-  const isBlinkFrame = !onlyOverwear && !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
+  // blinkOverride: the caller already asked shouldRenderBlink (js/world-portrait-life.js caches one
+  // composite per eyes-open/closed state), so asking again here would advance the shared timing twice.
+  const isBlinkFrame = !onlyOverwear && !forceEyesOpen && (typeof renderOptions?.blinkOverride === 'boolean'
+    ? renderOptions.blinkOverride && headBlinkState?.supported === true
+    : shouldRenderBlink(headUrl, nowMs));
+  canvas.hobunjiBlinkHeadUrl = onlyOverwear ? null : (headUrl || null); // Key for PortraitBlink.shouldRender without another composite.
   const resolveXform = (layer) => layer.frame
     ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame, rearMirrored: layer.rearMirrored === true } // Padded PNG: see _portraitLayerDrawRect.
     : layer.xformPreset
@@ -2134,6 +2140,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       const ready = prepared?.get(entry);
       const xform = ready?.xform || resolveXform(entry.layer);
       const tintResolver = ready ? () => ready.image : imageForTint;
+      const breathingRects = destination === ctx ? ctx.canvas?.hobunjiBreathingRects : null; // ctx.canvas is the render target.
+      if (breathingRects) {
+        const r = _portraitLayerDrawRect(img, xform), m = ctx.getTransform(); // Canvas pixels, through the bake's scale/padding.
+        breathingRects.push({ x: m.a * r.x + m.c * r.y + m.e, y: m.b * r.x + m.d * r.y + m.f, w: m.a * r.w, h: m.d * r.h });
+      }
       if (breathingComposer || staticDeform) {
         drawPortraitLayerWarped(destination, img, xform, tint, breathingComposer, speciesId, gender, nowMs, breathingPhaseOffset, seatId, staticDeform, sourceKey, tintResolver, preparedBreathing);
       } else {
@@ -2295,7 +2306,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const canonicalArt = imageForTint === _imageForTint && !layerImageOverrides
       && PORTRAIT_CW === cutoutApi.SIZE && PORTRAIT_CH === cutoutApi.SIZE;
     // Custom preview composers may be stateful: never skip or resample their draws.
-    const canonicalBreathing = !breathingComposer || breathingComposer === window.portraitBreathingComposer;
+    const canonicalBreathing = !breathingComposer || breathingComposer === window.portraitBreathingComposer
+      || (breathingComposer.hobunjiStaticBreathingOf === window.portraitBreathingComposer && !breathingComposer.getInterpolatedPoints()); // GPU-breathing variant: the shared composer with the body warp removed.
     const preparedBreathing = canonicalArt && canonicalBreathing ? (() => {
       const points = breathingComposer?.getInterpolatedPoints(speciesId,gender,nowMs,breathingPhaseOffset,seatId) || null;
       return {points,anim:points ? breathingComposer.getAnimData(speciesId,gender) : null};
@@ -3925,6 +3937,7 @@ window.getPortraitCanvasLogicalSize = () => ({ width: PORTRAIT_CW, height: PORTR
 // renderProfile is also exported as window.renderProfile for consumers that check that name
 // (bootstrap.js, scratchbones-lobby.js).
 window.renderProfile = renderProfile;
+window.PortraitBlink = Object.freeze({ shouldRender: shouldRenderBlink }); // Same shared per-head timing a render consults; see blinkOverride.
 window.randomPortraitProfileSeeded = randomProfileSeeded;
 window.randomColorFromRangeSeeded = randomColorFromRangeSeeded;
 window.ensurePortraitClothingPaletteColors = ensurePortraitClothingPaletteColors;
