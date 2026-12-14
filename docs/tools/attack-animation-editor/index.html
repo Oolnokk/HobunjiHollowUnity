@@ -158,6 +158,8 @@ canvas{display:block;width:100%;height:100%}
       <div class="field"><label>Preview species</label><select id="avatarSpecies"></select></div>
       <div class="field"><label>Preview gender</label><select id="avatarGender"></select></div>
     </div>
+    <div class="field"><div class="compactGrid"><button type="button" id="avatarRandomOutfit" class="secondary">🎲 Random outfit</button><button type="button" id="avatarDefaultOutfit" class="secondary">Default outfit</button></div>
+      <div class="help" id="avatarOutfitStatus">Default preview outfit. Random outfits use only clothing the player can obtain and wear in game (shop, smithing, Boney's kasa, the Five Blossom Crown, bandit facewraps), with shop dyes.</div></div>
     <div class="field"><button type="button" id="toggleLegBones" class="secondary" aria-pressed="false">🦴 Show leg bones</button>
       <div class="help">Draws hip → knee → ankle for each leg. Under a body sink the legs separate into a front and a back leg; the leg on the side away from the body yaw's turn leads.</div></div>
     <div class="help">The selected Action owns the animation being edited. The sprite selector is only a visual preview choice for actions that can be performed with more than one weapon. Species/gender changes only the preview transform and never rewrite authored pose values.</div>
@@ -359,6 +361,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
 <script src="../../config/pants-rigs.js?v=20261212kenkariAuthored2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
+<script src="../../js/clothing-weaving-system.js?v=20261213classCombo3"></script><!-- Garment dye/weave renderer, as in game: without it pants ignore their dye. -->
 <script src="../../js/pants-garment-renderer.js?v=20261213hea14175"></script>
 <!-- Shared local-transform dump utility (window.HobunjiTransformDump) — also
      loaded by the game's Pixel Probe, so this editor's preview dump and an
@@ -633,15 +636,81 @@ function ensureCosmetics() {
   return _cosmeticsReady;
 }
 let statueNpcExport = null; // Optional source NPC portrait record, used by the Statue Author without altering ordinary attack editing.
+let previewOutfit = null; // { equipped:[ids], dyes:{tintKey:dyeId}, pants:garmentId } from the Random outfit button; preview only, never saved.
 function buildDefaultAvatarExport(speciesId, gender) {
   if (statueNpcExport?.appearance?.speciesId===speciesId && statueNpcExport?.appearance?.gender===gender) return statueNpcExport; // Character Studio appearance remains authoritative until the preview species/gender changes.
   return {
     schema: 'npc_avatar_editor_export.v1',
     source: 'attack-animation-editor default',
     appearance: { speciesId, gender, cosmetics: {} },
-    equippedCosmetics: [],
-    appliedDyes: {},
+    equippedCosmetics: previewOutfit ? [...previewOutfit.equipped] : [],
+    appliedDyes: previewOutfit ? { ...previewOutfit.dyes } : {},
   };
+}
+
+// Random preview outfit, limited to clothing a player can actually obtain and wear in game:
+// the shop catalog (incl. smith-forged pauldrons and pants) plus the non-shop rewards/loot
+// below. Each pick is checked against the real profile builder for this species/gender, so
+// only items that species can wear and that have art are used. Dyes come from the shop's dye
+// catalog, applied to the same tint keys the game's Gear panel uses per slot.
+const OUTFIT_EXTRA_OBTAINABLE = [
+  'appearance::hat::old_highlands_kasa', // Boney Shinjimi's reward (js/boney-shinjimi-rewards.js).
+  'appearance::hat::five_blossom_crown', // Five Blossom crowning award (js/equipment-panel.js).
+  'facewrap', // Bandit-exclusive hood, lootable from their corpses (config/bandits/bandit-gang-config.json).
+];
+const OUTFIT_SLOTS = [ // [game slot, profile key, chance, tint keys as in equipment-panel.js clothingTintKeysForSlot]
+  ['overwear', 'armCosmetic', 0.8, ['CLOTH', 'CLOTH_B']],
+  ['torso', 'torsoCosmetic', 0.6, ['TORSO']],
+  ['pauldron', 'pauldron', 0.45, ['PAULDRON']],
+  ['hat', 'hat', 0.45, ['HAT']],
+  ['hood', 'hood', 0.35, ['HOOD', 'HOOD_B']],
+];
+function outfitCandidates(speciesId, gender, slot, profileKey) {
+  const catalog = window.ScratchbonesAccount?.getShopCatalog?.() || [];
+  const ids = [...new Set([...catalog.filter(item => item.category === slot).map(item => item.id), ...OUTFIT_EXTRA_OBTAINABLE])];
+  const preview = window.NpcAvatarPreview;
+  return ids.filter(id => {
+    try {
+      const profile = preview.buildProfileFromNpcExport({ schema: 'npc_avatar_editor_export.v1', appearance: { speciesId, gender, cosmetics: {} }, equippedCosmetics: [id], appliedDyes: {} });
+      const worn = profile?.[profileKey];
+      if (!worn?.id || worn.id === 'none') return false;
+      // Same layer resolution the portrait renderer uses (species/gender variants, exact-variant prizes).
+      const layers = typeof window.resolveOptionLayers === 'function' ? window.resolveOptionLayers(worn, profile.fighter) : (worn.layers?.length ? worn.layers : Object.values(worn.variantLayers || {}).flat());
+      return (layers?.length || 0) > 0;
+    } catch (_) { return false; }
+  }).map(id => ({ id, item: catalog.find(entry => entry.id === id) || null }));
+}
+async function rollRandomOutfit() {
+  await ensureCosmetics();
+  const speciesId = $('avatarSpecies').value, gender = $('avatarGender').value;
+  const dyes = (window.ScratchbonesAccount?.getDyeCatalog?.() || []).filter(dye => dye?.id && (dye.dyeSlot || 'CLOTH') === 'CLOTH'); // Cloth dyes (starter, mystery and achievement shades all exist in game); varnish/fiber/leather are other materials.
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  const outfit = { equipped: [], dyes: {}, pants: null, labels: [] };
+  for (const [slot, profileKey, chance, tintKeys] of OUTFIT_SLOTS) {
+    if (Math.random() > chance) continue;
+    const candidates = outfitCandidates(speciesId, gender, slot, profileKey);
+    if (!candidates.length) continue;
+    const choice = pick(candidates);
+    outfit.equipped.push(choice.id);
+    outfit.labels.push(choice.item?.label || window.NpcAvatarPreview?.optionCache?.get?.(choice.id)?.label || choice.id.split('::').pop().replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+    if (choice.item?.dyeable !== false && dyes.length) for (const key of tintKeys) outfit.dyes[key] = pick(dyes).id; // Metal pauldrons keep their metal colour.
+  }
+  const Pants = window.PantsGarmentRenderer;
+  const pantsIds = (window.ScratchbonesAccount?.getShopCatalog?.() || []).filter(item => item.category === 'pants' && Pants?.canWearPants?.(speciesId, gender, item.id));
+  if (pantsIds.length) {
+    const pants = pick(pantsIds);
+    outfit.pants = pants.id; outfit.equipped.push(pants.id); outfit.labels.push(pants.label);
+    if (dyes.length) { outfit.dyes.PANTS = pick(dyes).id; outfit.dyes.PANTS_B = pick(dyes).id; }
+  }
+  return outfit;
+}
+function setPreviewOutfit(outfit) {
+  previewOutfit = outfit;
+  statueNpcExport = null; // An explicit outfit choice replaces an imported NPC appearance, like a species change.
+  $('avatarOutfitStatus').textContent = outfit
+    ? 'Random outfit: ' + (outfit.labels.length ? outfit.labels.join(', ') : 'no clothing rolled') + '. Preview only; kept across species/gender changes where that species can wear it.'
+    : 'Default preview outfit.';
+  return trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value).catch(e => logDebug('Avatar rebuild failed: ' + e.message));
 }
 
 function smoothstep01(value) {
@@ -914,11 +983,15 @@ async function attachPreviewLegs({ speciesId, gender, profile, frontCanvas, w, h
   if (!editorLegs) { logDebug(`Preview legs unavailable for ${speciesId}/${gender}`); return; }
   const Pants = window.PantsGarmentRenderer;
   if (Pants && Pants.hasRigFor(speciesId, gender)) {
+    const outfitPants = previewOutfit?.pants && Pants.canWearPants?.(speciesId, gender, previewOutfit.pants) ? previewOutfit.pants : 'pants_basic';
+    const rec = outfitPants !== 'pants_basic' ? window.HOBUNJI_PANTS_RIGS?.garments?.[outfitPants] : null;
+    const abs = url => new URL('../../' + String(url).replace(/^\.\//, ''), location.href).href; // Garment art paths are relative to docs/.
+    const outfitGarment = rec ? { ...rec, image: abs(rec.image), imageLayers: rec.imageLayers?.map(layer => ({ ...layer, url: abs(layer.url) })) } : null; // Keeps multi-layer art (the drape) that a single imageUrl would drop.
     try {
       const pants = Pants.attachToLegs(THREE, editorLegs, {
-        avatarGroup: avatarModel, speciesId, gender, name: 'editor_preview', garmentId: 'pants_basic',
+        avatarGroup: avatarModel, speciesId, gender, name: 'editor_preview', garmentId: outfitPants,
         appearance: Pants.appearanceFromBodyColors(profile?.bodyColors),
-        imageUrl: new URL('../../assets/cosmetics/clothes/legs/pants_basic.png', location.href).href, // The renderer's default `./assets/...` is relative to this page, not docs/.
+        ...(outfitGarment ? { garmentRecord: outfitGarment } : { imageUrl: new URL('../../assets/cosmetics/clothes/legs/pants_basic.png', location.href).href }), // The renderer's default `./assets/...` is relative to this page, not docs/.
         overlayMask: await Pants.buildOverlayMask(frontCanvas, profile),
       });
       logDebug(pants ? `Preview pants attached · ${pants.measuredFit?.waistSource || 'pending'} waist · target ${pants.measuredFit?.waistTarget?.toFixed(4) ?? '-'} · actual ${pants.measuredFit?.waistActual?.toFixed(4) ?? '-'}` : 'Preview pants could not be built for this avatar');
@@ -1041,6 +1114,8 @@ $('avatarSpecies').addEventListener('change', () => {
   populateGenderSelect(speciesId, $('avatarGender').value);
   trackedAvatarRebuild(speciesId, $('avatarGender').value).catch(e => logDebug('Avatar rebuild failed: ' + e.message));
 });
+$('avatarRandomOutfit').addEventListener('click', async () => { setPreviewOutfit(await rollRandomOutfit()); });
+$('avatarDefaultOutfit').addEventListener('click', () => { setPreviewOutfit(null); });
 $('avatarGender').addEventListener('change', () => {
   statueNpcExport=null; // Never export a new gender using a stale imported NPC record.
   trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value).catch(e => logDebug('Avatar rebuild failed: ' + e.message));
