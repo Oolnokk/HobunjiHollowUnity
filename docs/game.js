@@ -29075,6 +29075,8 @@
             window.CompanionDowned?.update?.(dt); // Downed-companion timers/pose and deferred revive teleports (js/companion-downed.js).
           }
           window.PlayerDowned?.update?.(dt); // Bleed-out timer and Health pin while the player is down (js/player-downed.js).
+          window.RemotePlayerState?.update?.(dt); // Same simulation clock as local downing and held rescue, including pause/hit-stop.
+          window.TribeCamps?.advanceRescues?.(dt); // Planner validates contact; gameLoop owns actual rescue pulse timing.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) window.Rootledoots?.tick?.(dt); // Module returns immediately outside eligible zones and throttles chunk checks.
           window.PlayerCrawl?.update?.(dt); // Lean/lowering channels and blend for the downed crawl (js/player-crawl.js).
           // Runs in every area so any phase of a mount transition is cleared
@@ -30112,7 +30114,7 @@
         // A direct rescue is independent of combat-sensitive NPC, nest and hive priorities. Root Totems retain their normal priority.
         const companionHoldButton = (worldOnly || !(heldMode === 'tool' && activeTool === 'adventuring'))
           ? window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row) : null;
-        if (companionHoldButton?.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton?.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);
         const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
@@ -30176,7 +30178,7 @@
           if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
-          if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+          if (companionHoldButton && !window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
           // Corpses settle in dens, mine floors and the test ruin too, but
           // this early-return branch never asked for them, so indoor kills
           // (skeletons, liches, bandits, den creatures) were never lootable.
@@ -30301,7 +30303,7 @@
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
-        if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (companionHoldButton && !window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
 
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
@@ -31751,13 +31753,13 @@
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
         window.NpcCommandWheel?.refreshInputClaims?.();
         const router = window.GameplayInputRouter;
-        const claimed = router.isClaimed(actionId); // Keep the original fast path unless a downed companion can own the displayed Interact row.
-        if (claimed && !window.CompanionDowned?.hasDowned?.()) return true;
+        const claimed = router.isClaimed(actionId); // Keep the fast path unless a downed companion or guest can own the displayed Interact row.
+        if (claimed && !window.CompanionDowned?.hasDowned?.() && !window.RemotePlayerState?.hasDownedInArea?.(currentArea)) return true;
         const buttons = computeActionButtons({ worldOnly: true });
         const candidate = buttons.find(button => button.allowed !== false
           && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
         // The displayed direct revive outranks a nearby NPC/ruin claim. Other explicit claims retain their normal precedence.
-        if (claimed && !(candidate?.action === 'corpse_hold_loot' && candidate.holdTargetId?.startsWith('companion-revive:'))) return true;
+        if (claimed && !(candidate?.action === 'corpse_hold_loot' && window.CorpseHoldLoot?.isDirectReviveTargetId?.(candidate.holdTargetId))) return true;
         return candidate || null;
       }
 
@@ -35984,6 +35986,7 @@
       window.CompanionDowned?.init({
         player, companionObjects, TILE, showToast,
         getCurrentArea: () => currentArea,
+        getSurfaceY: activeSurfaceYAtWorld, // Rescue fallback for actors without physical feet height.
         updateCreatureMesh, updateCreatureAnimFrame,
         canOccupyAt,
         getRootTotems: () => (_isZoneArea(currentArea)
@@ -35995,6 +35998,8 @@
         getBaseYaw: () => playerMesh.rotation.y,
         getPlayerMesh: () => playerMesh,
       });
+      window.RemotePlayerState?.useSimulationClock?.(); // Avoid raw browser-frame time on the combat rescue countdown.
+      window.TribeCamps?.useSimulationClock?.(); // NPC rescue pulses use the exact same game simulation delta.
       window.PlayerDowned?.init({
         player, showToast,
         die: reason => respawnPlayer(reason),
