@@ -70,12 +70,12 @@
       if(important){if(d2<priorityD2){priorityD2=d2;priority=other;}}
       else if(d2<bestD2){bestD2=d2;best=other;}
     };
-    for(const target of actors||[])consider(target,!!(target.isCompanion||target.isBandit||target.isTribeHunter||target.isPorakanekiHunter));
+    for(const target of actors||[])consider(target,!!target?.isCompanion);
     for(const target of ctx.companions||[])consider(target,true);
     for(const target of players||[])consider(target,true);
-    for(const walker of walkers||[])if(walker.area===actor.areaId&&walker.root?.position&&!window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id)&&!window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))consider(npcProxy(walker,actor.areaId,ctx.tile),true);
+    for(const walker of walkers||[])if(walker.area===actor.areaId&&walker.root?.position&&!window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id)&&!window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))consider(npcProxy(walker,actor.areaId,ctx.tile));
     if(priority||best){
-      // A wandering boss must not ignore nearby players or NPCs because a closer ordinary prey animal wins the ambient scan.
+      // A wandering boss must not ignore nearby players or their companions because a closer ordinary prey animal wins the ambient scan. Offscreen faction ecology keeps its native nearest-target gate.
       best=priority||best;
       if(!priority&&actor.state==='patrol-chase'&&actor.targetCreature?.health>0&&actor.targetCreature.areaId===actor.areaId)return true;
       if(!priority&&ctx.ambientHuntGate && window.WildlifeFoodWeb?.canStartAmbientHunt?.(actor,best,players,ctx,10,'veteran')===false)return true;
