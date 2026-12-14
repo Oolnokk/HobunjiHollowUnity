@@ -471,7 +471,7 @@ for (const inward of [false,true]) for (const manual of [false,true]) {
   productionSort(sorterRenderer,null,()=>{
     const rear=drawItem(rearReplacement), child=drawItem(heldChild), limb=drawItem(heldChildLimb);
     const items=[rear,child,limb].sort(sorterRenderer.sort);
-    assert.deepEqual(items.map(item=>item.object),[heldChildLimb,heldChild,rear],
+    assert.deepEqual(items.map(item=>item.object),[heldChildLimb,heldChild,rear.object],
       'held-only rear replacement retains owner-local ordering in every shoulder orientation');
   });
 }
