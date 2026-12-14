@@ -291,6 +291,18 @@ assert.equal(material.depthWrite,true,'rear draw restores physical child depth')
 assert.equal(limbMaterial.depthWrite,true,'rear draw restores limb depth');
 assert.equal(limbMaterial.transparent,false,'rear draw restores limb queue');
 assert.equal(limb.renderOrder,0,'rear draw restores limb order');
+const orthoRear = camera(0); // Orthographic side depends on viewing direction rather than camera translation.
+orthoRear.isOrthographicCamera = true;
+orthoRear.matrixWorld.elements[10] = -1;
+harness.withHeldBabyDepth(orthoRear,()=>assert.equal(material.depthWrite,false,'orthographic rear view follows camera direction'));
+const orthoFront = camera(-5);
+orthoFront.isOrthographicCamera = true;
+harness.withHeldBabyDepth(orthoFront,()=>assert.equal(material.depthWrite,true,'orthographic front view ignores camera translation'));
+baby.group.parent = {visible:false};
+harness.withHeldBabyDepth(camera(-5),()=>assert.equal(material.depthWrite,true,'hidden carrier does not run rear exception'));
+baby.group.parent = null;
+assert.match(files.family,/rebuilt \|\| limbRootBefore !== group\.children\.find[\s\S]*?refreshFamilyCarryRendering\?\.\(entry\.burden\)/,
+  'async portrait/limb identity changes immediately reconcile the active carry');
 assert.throws(()=>harness.withHeldBabyDepth(camera(-5),()=>{throw Error('draw interruption');}),/draw interruption/);
 assert.equal(material.depthWrite,true,'interrupted draw restores child depth');
 assert.equal(limbMaterial.transparent,false,'interrupted draw restores limb queue');
