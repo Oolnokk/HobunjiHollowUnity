@@ -1205,9 +1205,10 @@
       // debuff. Temporary knockdown does not modify the target's Footing.
       function enterPronePose(entity, isPlayer, direction, temporary) {
         if (entity.prone) return false;
-        window.ResourceSystem?.clearWindblownProne?.(entity); // A new unrelated knockdown cannot inherit the previous gust.
+        window.ResourceSystem?.clearWindblownProne?.(entity); // Reset any stale gust from the preceding prone episode.
         entity._temporaryKnockdownProne = temporary === true; // Used by prone recovery and the two distinct prone attack multipliers.
         entity.prone = true;
+        window.ResourceSystem?.beginWindblownProne?.(entity); // Any fresh knockdown can inherit the actor's current gust.
         if (beginProneAirFall(entity, isPlayer)) {
           entity.knockbackT = 0; entity.knockbackVX = 0; entity.knockbackVY = 0;
           entity.proneThrowT = 0; entity.proneThrowVX = 0; entity.proneThrowVY = 0;
@@ -1271,6 +1272,8 @@
         startProneThrow(entity, isPlayer, facingAngle, direction);
         if (interruptingGetUp) {
           player.somersaultRecovering = false; // The old get-up callback must no longer clear prone while Knockdown is active.
+          window.ResourceSystem?.clearWindblownProne?.(entity);
+          window.ResourceSystem?.beginWindblownProne?.(entity); // An interrupted get-up starts a new prone episode.
           player.vx = 0; player.vy = 0;
           window.Combat?.cancelAllStaged?.();
           window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
