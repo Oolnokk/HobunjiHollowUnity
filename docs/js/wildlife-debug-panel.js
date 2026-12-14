@@ -99,8 +99,9 @@
     if (!zoneId || !deps._isZoneArea?.(zoneId)) return '';
     const census = window.WildlifeSpawn.roamingHerdCensus?.(zoneId);
     if (!census?.configuredHerds) return '';
+    const shared=new Map((window.SharedHerdCombat?.snapshot?.()||[]).map(g=>[g.key,g])); // Shared combat and travel status in the existing mobile herd census.
     const rows = census.herds.map(herd =>
-      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}</div>`
+      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}${shared.has(zoneId+'|'+herd.herdKey)?' · '+deps.esc(shared.get(zoneId+'|'+herd.herdKey).mode)+' · patch '+deps.esc(String(shared.get(zoneId+'|'+herd.herdKey).patchId??'none'))+' · '+shared.get(zoneId+'|'+herd.herdKey).living+'/'+shared.get(zoneId+'|'+herd.herdKey).initial:''}</div>`
     ).join('');
     return `<div style="padding:8px 10px;margin-bottom:8px;background:rgba(133,190,120,.08);border:1px solid rgba(133,190,120,.28);border-radius:6px;font-size:12px">
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Roaming Herd Census — ${deps.esc(zoneId)}</div>
