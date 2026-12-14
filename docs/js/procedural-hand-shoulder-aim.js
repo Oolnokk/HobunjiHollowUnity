@@ -199,6 +199,7 @@
     }; // Stores the un-aimed frame so async scans/control changes can never re-aim an already corrected hand.
     const authoredBaseValid = { left: false, right: false }; // Tracks whether each side has received a raw tool/idle frame yet.
     const freeSide = { left: true, right: true }; // Prevents shoulder-coordinate edits from translating a hand currently owned by a tool animation.
+    rig.handSideIsFree = side => freeSide[side] !== false; // Read-only: camera-relative presentation (js/camera-relative-hand-geometry.js) never tilts a gripping hand.
     const paperArmBySide = { left: null, right: null }; // Lazily-created non-authoritative two-strip arm guides for editor inspection.
     let scanState = scanner?.scanProfile || scanner?.scanSpecies ? 'pending' : 'unavailable';
     let scanError = null;

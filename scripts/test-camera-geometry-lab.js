@@ -2,7 +2,13 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
-const {weights,blend,shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight}=sandbox.window.HobunjiCameraGeometryLab;
+const {weights,blend}=sandbox.window.HobunjiCameraGeometryLab;
+// The runtime effect is shared by the game and every hand preview tool.
+const ctx={console,performance:{now:()=>0}};ctx.window=ctx;vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('docs/vendor/three/three.global.min.js','utf8'),ctx);
+vm.runInContext(fs.readFileSync('docs/js/camera-relative-hand-geometry.js','utf8'),ctx);
+const geo=ctx.HobunjiCameraRelativeHandGeometry,THREE=ctx.THREE;
+const {shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight}=geo;
 const close=(a,b)=>assert(Math.abs(a-b)<1e-6,a+' != '+b);
 const f={4:[1,2,3,0,0,0,1],5:[3,4,5,0,0,0,2],7:[5,0,0,0,0,0,1]};
 close(blend(f,0,0,8,5)[0],1);
@@ -49,8 +55,64 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   close(perp.perpClamp(state,80*deg,perps).effectiveTarget/deg,50);
   close(perp.perpClamp(state,120*deg,perps).effectiveTarget/deg,130);
 }
+// Shared module on a real three.js rig: portrait plane at the origin facing +Z,
+// camera on +Z, left hand free, right hand gripping.
+{
+  geo.configure({wing:{mode:'band'}});
+  const scene=new THREE.Scene(),root=new THREE.Group();scene.add(root);
+  const plane=new THREE.Mesh(new THREE.PlaneGeometry(1,2),new THREE.MeshBasicMaterial());root.add(plane);
+  root.userData.neckRig={skinnedPlane:plane};
+  const group=new THREE.Group();root.add(group);
+  const sockets={};
+  for(const [side,x] of [['left',-.3],['right',.3]]){const s=new THREE.Group();s.name=side+'_hand_socket';s.position.set(x,.2,.05);s.rotation.set(.3,.2,.1);group.add(s);sockets[side]=s;}
+  const rig={group,handSideIsFree:side=>side==='left',copySolvedShoulderForPreview:(side,out)=>out.set(side==='left'?-.25:.25,.6,.08)};
+  const owner=geo.create(THREE,{root,rig});
+  const keratin=new THREE.BufferGeometry(),wingGeo=new THREE.BufferGeometry();
+  const pts=[];for(let i=0;i<40;i++)pts.push(0,i*.01,.04); // y 0..0.39 in socket space, 4cm in front of the hand
+  const attr=new THREE.Float32BufferAttribute(pts,3);keratin.setAttribute('position',attr);wingGeo.setAttribute('position',attr);
+  keratin.setIndex([0,1,2,3,4,5]); // Digits reach y=.05; the rest is wing.
+  const kMat=new THREE.MeshBasicMaterial();kMat.userData.hobunjiHandRole='keratin';
+  const visual=new THREE.Group();visual.add(new THREE.Mesh(keratin,kMat));
+  const wingMesh=new THREE.Mesh(wingGeo,new THREE.MeshBasicMaterial());wingMesh.userData.hobunjiPortraitOccludedWingLayer=true;visual.add(wingMesh);
+  sockets.left.add(visual);owner.attach(visual);
+  const camera=new THREE.PerspectiveCamera(40,1,.01,100);camera.position.set(.3,.4,3);camera.lookAt(0,0,0);
+  scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+  const pivot=new THREE.Vector3().setFromMatrixPosition(sockets.left.matrixWorld);
+  const before=wingMesh.matrixWorld.clone();
+  assert.equal(geo.beforeHandDraw(wingMesh,rig,'left',camera,scene),true,'free hand is tilted');
+  const tilted=wingMesh.matrixWorld.clone(),q=new THREE.Quaternion(),q0=new THREE.Quaternion();
+  tilted.decompose(new THREE.Vector3(),q,new THREE.Vector3());before.decompose(new THREE.Vector3(),q0,new THREE.Vector3());
+  const angle=q.angleTo(q0)*180/Math.PI;
+  assert(angle>.01&&angle<=10+1e-6,'tilt is non-zero and capped at maxTilt: '+angle);
+  // The wrist pivot is a fixed point of the tilt: the pose's wrist never moves.
+  const wrist=new THREE.Vector3().copy(pivot).applyMatrix4(new THREE.Matrix4().copy(before).invert()).applyMatrix4(tilted);
+  assert(wrist.distanceTo(pivot)<1e-6,'tilt rotates about the wrist');
+  geo.afterHandDraw(wingMesh);
+  assert(wingMesh.matrixWorld.equals(before),'tilt is restored exactly after the draw');
+  const rightMesh=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial());sockets.right.add(rightMesh);scene.updateMatrixWorld(true);
+  assert.equal(geo.beforeHandDraw(rightMesh,rig,'right',camera,scene),false,'a gripping hand is never tilted');
+  // Far wing: scene.onBeforeRender (installed by create) moves the far end behind the plane.
+  assert.equal(typeof scene.onBeforeRender,'function');
+  scene.onBeforeRender(null,scene,camera,null);
+  const world=new THREE.Vector3(),tilt=geo.tiltFor(rig,'left',camera);assert(tilt.valid);
+  const matrix=new THREE.Matrix4().copy(wingMesh.matrixWorld);
+  geo.beforeHandDraw(wingMesh,rig,'left',camera,scene);matrix.copy(wingMesh.matrixWorld);geo.afterHandDraw(wingMesh);
+  let behind=0;
+  for(let i=0;i<attr.count;i++){
+    world.fromBufferAttribute(attr,i).applyMatrix4(matrix);
+    if(i>=20)assert(world.z<=-.006+1e-6,'fully weighted wing vertex '+i+' behind the portrait: '+world.z);
+    if(world.z<0)behind++;
+  }
+  for(let i=0;i<6;i++)assert.equal(attr.getZ(i),Math.fround(.04),'digits (below the keratin top) keep their modelled shape');
+  assert(behind>=20);
+  geo.configure({enabled:false});scene.onBeforeRender(null,scene,camera,null);
+  for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'disabling restores the source vertices');
+  owner.dispose();geo.resetSettings();
+}
 const labSource=fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8');
-assert(!/\.useIdlePose\s*\(/.test(labSource),'camera experiment must never reset the existing rig pose');
-assert(/socket\.quaternion\.premultiply\(tilt\)/.test(labSource),'relative rotation must preserve the wrist pivot');
-assert(!/socket\.position\s*\.(?:set|add|sub|copy)\s*\(/.test(labSource),'camera experiment must never translate wrists');
-console.log('Camera geometry blend weights, yaw seam, deadzones and bounded wrist-preserving shoulder transition, far wing behind portrait: PASS');
+const sharedSource=fs.readFileSync('docs/js/camera-relative-hand-geometry.js','utf8');
+for(const source of [labSource,sharedSource]){
+  assert(!/\.useIdlePose\s*\(/.test(source),'camera geometry must never reset the existing rig pose');
+  assert(!/socket\.(?:position|quaternion)\s*\.(?:set|add|sub|copy|premultiply|multiply)\s*\(/.test(source),'camera geometry must never write the solved socket pose');
+}
+console.log('Camera geometry blend weights, yaw seam, deadzones, shared wrist-pivot shoulder tilt (free hands only, restored per draw) and far wing behind portrait: PASS');

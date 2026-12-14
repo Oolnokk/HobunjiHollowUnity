@@ -26,33 +26,13 @@
     }
     return out;
   }
-  function shoulderDepth(z,planeZ,facing,clearance,grazing){
-    // Normal depth is continuous at edge-on, with an explicit transition band.
-    const amount=smooth(clamp(Math.abs(facing)/Math.max(.0001,Math.sin(grazing*Math.PI/180)),0,1));
-    const destination=planeZ-Math.sign(facing)*clearance;
-    return z+(destination-z)*amount;
-  }
-  function boundedShoulderDepth(z,planeZ,facing,clearance,grazing,maxShift){
-    // The first trial snapped any existing anchor depth to the opposite side.
-    // Limit total travel, not just clearance, to prevent a large lever arm.
-    return z+clamp(shoulderDepth(z,planeZ,facing,clearance,grazing)-z,-maxShift,maxShift);
-  }
-  function farWingDistance(d,facing,clearance,grazing,weight){
-    // Signed portrait-plane distance for one wing vertex. facing>0 means the
-    // camera is on the plane's +normal side. Fully weighted vertices always end
-    // on the far side (never drawn over the portrait). Near edge-on they flatten
-    // into the plane instead of flipping sides, so the transition is continuous.
-    const side=facing>0?Math.min(d,-clearance):Math.max(d,clearance);
-    const amount=smooth(clamp(Math.abs(facing)/Math.max(.0001,Math.sin(grazing*Math.PI/180)),0,1));
-    return d+(side*amount-d)*clamp(weight,0,1);
-  }
-  function farWingWeight(y,start,end){ // 0 at the exposed hand end, 1 across the far (portrait-covered) wing.
-    return end>start?smooth(clamp((y-start)/(end-start),0,1)):(y>=start?1:0);
-  }
+  // Shoulder/wing maths and the runtime effect live in js/camera-relative-hand-geometry.js
+  // (shared by the game and every hand preview tool); this lab only configures it.
+  const shared=()=>global.HobunjiCameraRelativeHandGeometry;
   function mount({THREE,three,host}){
     if(!host)return null;
     host.innerHTML='<h2>Camera-relative blend space</h2>'+
-      '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls.</div>'+
+      '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls. The shoulder and far-wing sections tune the shared runtime effect (js/camera-relative-hand-geometry.js) that the game and the hand preview tools apply; change its DEFAULTS there to ship new values.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply experiment</label><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
       '<div class="lab-grid"><label>Orbit speed (°/s)<input id="labSpeed" type="range" min="-90" max="90" value="25"><output id="labSpeedOut"></output></label><label>Elevation (°)<input id="labElevation" type="range" min="-60" max="60" value="0"><output id="labElevationOut"></output></label>'+
       '<label>Yaw deadzone (°)<input id="labYawDead" type="range" min="0" max="40" value="8"><output id="labYawDeadOut"></output></label><label>Elevation deadzone (°)<input id="labPitchDead" type="range" min="0" max="26" value="5"><output id="labPitchDeadOut"></output></label></div>'+
@@ -124,202 +104,22 @@
       }catch(e){el('labMessage').textContent='Import failed: '+e.message;}
       finally{el('labFile').value='';}
     };
-    let last=0,lastScan=-Infinity,lastStatus=-Infinity,root=null,rig=null,signature='';
+    let last=0,lastScan=-Infinity,lastStatus=-Infinity,root=null,rig=null,signature='',configured='';
     const cameraLocal=new THREE.Vector3(),cameraWorld=new THREE.Vector3(),cameraDirection=new THREE.Vector3();
-    const scratch=new THREE.Vector3(),rotation=new THREE.Quaternion(),euler=new THREE.Euler(); // Shared scratch vectors and rotation for transient geometry transforms.
-    const oldTarget=new THREE.Vector3(),newTarget=new THREE.Vector3(),oldDirection=new THREE.Vector3(),newDirection=new THREE.Vector3(); // Shoulder ray endpoints and directions in socket-parent space.
-    const tilt=new THREE.Quaternion(),identity=new THREE.Quaternion(); // Relative rotation, never an absolute hand orientation.
-    function shoulderExperiment(side,plane,s,restore,diagnostics){
-      if(s.side!=='both'&&s.side!==side)return false;
-      const socket=rig?.group?.getObjectByName(side+'_hand_socket');
-      if(!socket?.parent||!rig.copySolvedShoulderForPreview?.(side,oldTarget))return false;
-      // Read the shoulder from the last canonical solve. The solver keeps it in the
-      // socket's parent space (procedural-hand-shoulder-aim.js shoulderInParent), so
-      // convert from there to portrait space. Only portrait-local Z moves.
-      socket.parent.updateWorldMatrix(true,false);socket.parent.localToWorld(oldTarget);
-      scratch.copy(oldTarget);plane.worldToLocal(scratch);
-      const originalZ=scratch.z;
-      scratch.z=boundedShoulderDepth(originalZ,0,cameraDirection.z,s.clearance,s.grazing,s.maxShift);
-      const dz=scratch.z-originalZ;
-      newTarget.copy(scratch);plane.localToWorld(newTarget);
-      socket.parent.worldToLocal(oldTarget);socket.parent.worldToLocal(newTarget);
-      oldDirection.copy(oldTarget).sub(socket.position);
-      newDirection.copy(newTarget).sub(socket.position);
-      if(oldDirection.lengthSq()<1e-10||newDirection.lengthSq()<1e-10)return false;
-      oldDirection.normalize();newDirection.normalize();
-      tilt.setFromUnitVectors(oldDirection,newDirection);
-      const angle=2*Math.acos(clamp(Math.abs(tilt.w),0,1));
-      const maxTilt=s.maxTilt*Math.PI/180;
-      if(angle>maxTilt&&angle>1e-8)tilt.slerp(identity,1-maxTilt/angle).normalize();
-      const actualAngle=2*Math.acos(clamp(Math.abs(tilt.w),0,1));
-      // Keep the existing pose and calibration. Only the relative rotation is
-      // applied before draw, and restored afterwards. Never call useIdlePose.
-      if(actualAngle>1e-8){
-        restore.push([socket,socket.position.clone(),socket.quaternion.clone(),socket.scale.clone()]);
-        socket.quaternion.premultiply(tilt);socket.updateMatrix();
-      }
-      diagnostics.push(side+': target ΔZ '+dz.toFixed(3)+' · tilt '+(actualAngle*180/Math.PI).toFixed(1)+'° · wrist Y '+socket.position.y.toFixed(3)+' (unchanged)');
-      return true;
-    }
-    // Per wing mesh: untouched source positions and per-vertex far-end weights.
-    // Positions are rewritten from the source each frame, so nothing accumulates;
-    // disabling the experiment writes the source back once.
-    const wingStates=new Map(),wingMatrix=new THREE.Matrix4(),wingNormal=new THREE.Vector3(),wingOrigin=new THREE.Vector3(),wingLocalD=new THREE.Vector3(),wingLocalMove=new THREE.Vector3(),wingNormalMatrix=new THREE.Matrix3(),wingTransposed=new THREE.Matrix3();
-    let wingList=[]; // Refreshed by the throttled rig scan, never traversed per frame.
-    function keratinTopY(mesh){
-      // GLTFLoader splits the parrot hand into per-material meshes that share one
-      // vertex buffer, so bounding boxes cannot separate digits from wing. Use the
-      // highest vertex the keratin (digit) primitive's own index references.
-      let top=-Infinity;
-      for(const sibling of mesh.parent?.children||[]){
-        const materials=Array.isArray(sibling.material)?sibling.material:[sibling.material];
-        if(!sibling.isMesh||!materials.some(m=>m?.userData?.hobunjiHandRole==='keratin'))continue;
-        const pos=sibling.geometry?.getAttribute?.('position'),index=sibling.geometry?.getIndex?.();if(!pos)continue;
-        const count=index?index.count:pos.count;
-        for(let i=0;i<count;i++)top=Math.max(top,pos.getY(index?index.getX(i):i));
-      }
-      return Number.isFinite(top)?top:null;
-    }
-    function wingState(mesh,s){
-      const position=mesh.geometry.getAttribute('position');
-      let state=wingStates.get(mesh);
-      if(!state||state.position!==position){
-        const source=Float32Array.from(position.array);let maxY=-Infinity;
-        for(let i=0;i<position.count;i++)maxY=Math.max(maxY,source[i*3+1]);
-        state={mesh,position,source,maxY,baseStart:keratinTopY(mesh),weights:new Float32Array(position.count),settingsKey:'',dirty:false};
-        wingStates.set(mesh,state);
-      }
-      const key=s.wingStart+'|'+s.wingBand;
-      if(state.settingsKey!==key){
-        state.settingsKey=key;
-        const start=(state.baseStart??state.maxY)+s.wingStart, end=start+Math.max(0,state.maxY-start)*s.wingBand;
-        for(let i=0;i<position.count;i++)state.weights[i]=state.baseStart==null?0:farWingWeight(state.source[i*3+1],start,end);
-        state.start=start;
-      }
-      return state;
-    }
-    function restoreWing(state){
-      if(!state.dirty)return;
-      state.position.array.set(state.source);state.position.needsUpdate=true;state.dirty=false;
-    }
-    // Overwear coverage: the worn overwear's own alpha (front and behind art,
-    // baked once per avatar the same way the game's wing stencil mask is),
-    // grown by a margin and feathered, sampled where the camera ray through a
-    // wing vertex meets the portrait plane.
-    const overwear={avatar:null,extras:'',status:'none',front:null,back:null,width:0,height:0,key:'',grids:null};
-    const wingPlaneMatrix=new THREE.Matrix4(),wingPlaneInverse=new THREE.Matrix4();
-    function alphaMask(canvas,mirror){
-      const w=canvas.width,h=canvas.height,data=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h).data,out=new Float32Array(w*h);
-      for(let y=0;y<h;y++)for(let x=0;x<w;x++)out[y*w+x]=data[(y*w+(mirror?w-1-x:x))*4+3]>=89?1:0; // Same .35 alpha cutoff as the game's overwear mask.
-      return out;
-    }
-    function separable(src,w,h,r,max){ // Square max (dilate) or box mean (feather): one X pass, then one Y pass.
-      if(r<=0)return src;
-      const pass=(a,dx,dy)=>{
-        const b=new Float32Array(w*h);
-        for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-          let acc=0;
-          for(let k=-r;k<=r;k++){
-            const xx=x+k*dx,yy=y+k*dy,v=xx<0||yy<0||xx>=w||yy>=h?0:a[yy*w+xx];
-            acc=max?Math.max(acc,v):acc+v;
-          }
-          b[y*w+x]=max?acc:acc/(2*r+1);
-        }
-        return b;
-      };
-      return pass(pass(src,1,0),0,1);
-    }
-    function overwearGrids(s){
-      const key=s.wingMargin+'|'+s.wingFeather;
-      if(overwear.status!=='ready')return null;
-      if(overwear.key!==key){
-        const g=m=>m&&separable(separable(m,overwear.width,overwear.height,Math.round(s.wingMargin),true),overwear.width,overwear.height,Math.round(s.wingFeather),false);
-        overwear.grids={front:g(overwear.front),back:g(overwear.back)};overwear.key=key;
-      }
-      return overwear.grids;
-    }
-    async function bakeOverwear(avatar,extras){
-      overwear.avatar=avatar;overwear.extras=extras.join(',');overwear.status='baking';overwear.front=overwear.back=overwear.grids=null;overwear.key='';
-      const profile=avatar.userData?.rigAvatarProfile,source=avatar.userData?.sourceCanvas,preview=global.NpcAvatarPreview;
-      try{
-        if(!profile||!source?.width||!preview?.renderProfileToCanvas)throw Error('overwear compositor unavailable');
-        const bake=async view=>{
-          const canvas=document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
-          await preview.renderProfileToCanvas(canvas,profile,{forceEyesOpen:true,onlyOverwear:true,overwearExtras:extras,portraitView:view});
-          if(canvas.hobunjiOverwearOnly!==true)throw Error('overwear-only render unavailable'); // Never treat the whole body as overwear.
-          return canvas;
-        };
-        const [front,back]=await Promise.all([bake('front'),avatar.userData?.backCanvas?bake('behind'):null]);
-        if(overwear.avatar!==avatar||overwear.extras!==extras.join(','))return;
-        overwear.width=front.width;overwear.height=front.height;
-        overwear.front=alphaMask(front,false);
-        overwear.back=back?alphaMask(back,true):overwear.front; // Behind art is mirrored onto the same plane coordinates.
-        overwear.status=overwear.front.some(v=>v)||overwear.back.some(v=>v)?'ready':'empty';
-      }catch(error){if(overwear.avatar===avatar&&overwear.extras===extras.join(','))overwear.status='failed: '+String(error?.message||error).slice(0,80);}
-    }
-    function sampleGrid(grid,px,py){
-      const w=overwear.width,h=overwear.height;if(!grid||!(px>=0&&py>=0&&px<=w-1&&py<=h-1))return 0;
-      const x0=Math.floor(px),y0=Math.floor(py),x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1),fx=px-x0,fy=py-y0;
-      return (grid[y0*w+x0]*(1-fx)+grid[y0*w+x1]*fx)*(1-fy)+(grid[y1*w+x0]*(1-fx)+grid[y1*w+x1]*fx)*fy;
-    }
-    function farWingExperiment(plane,s,diagnostics){
-      const meshes=wingList;
-      if(!meshes.length)return 0;
-      // Plane normal and origin in world space; distances are measured in world
-      // units so portrait-local scale cannot change the clearance.
-      wingNormal.set(0,0,1).transformDirection(plane.matrixWorld);
-      plane.getWorldPosition(wingOrigin);
-      const facing=scratch.copy(cameraWorld).sub(wingOrigin).normalize().dot(wingNormal);
-      const avatar=three.avatarModel;
-      const extras=s.wingPauldron?['pauldron']:[];
-      if(s.wingMode==='overwear'&&avatar&&(overwear.avatar!==avatar||overwear.extras!==extras.join(',')))bakeOverwear(avatar,extras);
-      const grids=s.wingMode==='overwear'?overwearGrids(s):null,grid=grids&&(facing>=0?grids.front:grids.back);
-      const modelW=Number(avatar?.userData?.portraitModelWidth)||1,modelH=Number(avatar?.userData?.portraitModelHeight)||1;
-      if(grid)wingPlaneInverse.copy(plane.matrixWorld).invert();
-      let moved=0,maxFront=-Infinity,covered=0;
-      for(const mesh of meshes){
-        const state=wingState(mesh,s);if(state.baseStart==null)continue;
-        mesh.updateWorldMatrix(true,false);
-        // d(v)=dot(M·v-O,n)=dot(v,Mᵀn)+dot(M.t-O,n); move v by M⁻¹(n·Δd).
-        wingNormalMatrix.setFromMatrix4(mesh.matrixWorld);
-        wingLocalD.copy(wingNormal).applyMatrix3(wingTransposed.copy(wingNormalMatrix).transpose());
-        const e=mesh.matrixWorld.elements;
-        const offset=(e[12]-wingOrigin.x)*wingNormal.x+(e[13]-wingOrigin.y)*wingNormal.y+(e[14]-wingOrigin.z)*wingNormal.z;
-        wingMatrix.copy(mesh.matrixWorld).invert();wingNormalMatrix.setFromMatrix4(wingMatrix);
-        wingLocalMove.copy(wingNormal).applyMatrix3(wingNormalMatrix);
-        const src=state.source,out=state.position.array,w=state.weights;
-        if(grid)wingPlaneMatrix.multiplyMatrices(wingPlaneInverse,mesh.matrixWorld);
-        const m=wingPlaneMatrix.elements;
-        out.set(src);
-        for(let i=0;i<w.length;i++){
-          if(!w[i])continue;
-          const j=i*3,d=src[j]*wingLocalD.x+src[j+1]*wingLocalD.y+src[j+2]*wingLocalD.z+offset;
-          let weight=w[i];
-          if(grid){
-            // Vertex in portrait-local space, then along the camera ray onto z=0.
-            const x=m[0]*src[j]+m[4]*src[j+1]+m[8]*src[j+2]+m[12],y=m[1]*src[j]+m[5]*src[j+1]+m[9]*src[j+2]+m[13],z=m[2]*src[j]+m[6]*src[j+1]+m[10]*src[j+2]+m[14];
-            const dz=cameraLocal.z-z,t=Math.abs(dz)>1e-6?cameraLocal.z/dz:0,hx=cameraLocal.x+(x-cameraLocal.x)*t,hy=cameraLocal.y+(y-cameraLocal.y)*t;
-            const ok=t>0&&Number.isFinite(hx)&&Number.isFinite(hy);
-            weight*=sampleGrid(grid,((ok?hx:x)/modelW+.5)*overwear.width-.5,(.5-(ok?hy:y)/modelH)*overwear.height-.5);
-            if(weight>.5)covered++;
-          }
-          const delta=farWingDistance(d,facing,s.wingClearance,s.wingGrazing,weight)-d;
-          if(weight>=.999)maxFront=Math.max(maxFront,Math.sign(facing)*(d+delta));
-          if(!delta)continue;
-          out[j]+=wingLocalMove.x*delta;out[j+1]+=wingLocalMove.y*delta;out[j+2]+=wingLocalMove.z*delta;moved++;
-        }
-        state.position.needsUpdate=true;state.dirty=true;
-      }
-      diagnostics.push('far wing ('+(grid?'overwear shape, '+covered+' covered':s.wingMode==='overwear'?'whole far end; overwear '+overwear.status:'whole far end')+'): '+meshes.length+' mesh(es) · '+moved+' vertices moved · facing '+facing.toFixed(2)+' · nearest far-end vertex '+(Number.isFinite(maxFront)?maxFront.toFixed(4):'n/a')+' (≤0 = behind portrait)');
-      return meshes.length;
+    const rotation=new THREE.Quaternion(),euler=new THREE.Euler(); // Shared scratch rotation for transient keyframe transforms.
+    function configureShared(s,enabled){
+      // The lab's sliders drive the same module the game and preview tools use.
+      const patch={enabled,shoulder:{enabled:s.shoulder,side:s.side,clearance:s.clearance,grazing:s.grazing,maxShift:s.maxShift,maxTilt:s.maxTilt},
+        wing:{enabled:s.wing,mode:s.wingMode,pauldron:s.wingPauldron,clearance:s.wingClearance,band:s.wingBand,start:s.wingStart,grazing:s.wingGrazing,margin:s.wingMargin,feather:s.wingFeather}};
+      const key=JSON.stringify(patch);
+      if(key!==configured){configured=key;shared()?.configure(patch);}
     }
     function scan(now){
       if(root!==three.rigRoot||rig!==three.avatarModel?.userData?.proceduralHandRig){root=three.rigRoot;rig=three.avatarModel?.userData?.proceduralHandRig;lastScan=-Infinity;}
       if(now-lastScan<750)return;lastScan=now;
-      const next=new Map(),wings=[];
+      const next=new Map();
       function visit(node,path){
         if(node!==root&&(node.isMesh||node.isGroup||node.isBone)&&node.name)next.set(path,node);
-        if(node.isMesh&&node.userData?.hobunjiPortraitOccludedWingLayer&&node.geometry?.getAttribute?.('position'))wings.push(node);
         const counts=new Map();
         for(const child of node.children||[]){
           const name=child.name||child.type||'object',i=counts.get(name)||0;counts.set(name,i+1);
@@ -328,8 +128,6 @@
       }
       if(root)visit(root,'');
       objects.clear();for(const [p,node] of next)objects.set(p,node);
-      wingList=wings;const live=new Set(wings);
-      for(const [mesh,state] of wingStates)if(!live.has(mesh)){restoreWing(state);wingStates.delete(mesh);}
       const current=[...next.keys()].join('\n');if(current===signature)return;signature=current;
       const old=selected();el('labTarget').replaceChildren(new Option('Select a rig object',''));
       for(const [path,node] of next)el('labTarget').append(new Option(node.name+'  ·  '+path.split('/').slice(-2,-1).join(''),path));
@@ -370,11 +168,9 @@
       const pitch=Math.asin(clamp(cameraDirection.y,-1,1))*180/Math.PI;
       const s=settings(),enabled=el('labEnabled').checked,restore=[];
       const diagnostics=[]; // Per-frame values are only shown at the existing throttled status update.
-      let correctedCount=0,geometryCount=0;
+      let geometryCount=0;
+      configureShared(s,enabled);
       try{
-        if(enabled&&s.shoulder&&rig){
-          for(const side of ['left','right'])if(shoulderExperiment(side,plane,s,restore,diagnostics))correctedCount++;
-        }
         if(enabled)for(const [path,set] of frames){
           const node=objects.get(path);if(!node||!node.parent||!Object.keys(set).length)continue;
           const v=blend(set,yaw,pitch,s.yawDead,s.pitchDead);
@@ -384,26 +180,31 @@
           euler.set(v[3]*Math.PI/180,v[4]*Math.PI/180,v[5]*Math.PI/180);
           node.quaternion.multiply(rotation.setFromEuler(euler));node.scale.multiplyScalar(v[6]);node.updateMatrix();geometryCount++;
         }
-        // Last: measure the wing against the final (tilted/keyframed) hand pose.
-        if(enabled&&s.wing){three.group.updateMatrixWorld(true);farWingExperiment(plane,s,diagnostics);}
-        else for(const state of wingStates.values())restoreWing(state);
-        draw();
+        draw(); // Shoulder tilt and far wing are applied inside the draw by the shared module, over this pose.
       }finally{
         for(let i=restore.length-1;i>=0;i--){const [node,p,q,scale]=restore[i];node.position.copy(p);node.quaternion.copy(q);node.scale.copy(scale);node.updateMatrix();}
         // Restore the exact animated transforms, not a newly generated idle pose.
         for(const [node] of restore)node.updateMatrixWorld(true);
       }
+      if(enabled&&rig&&now-lastStatus>200){ // Diagnostics only at the throttled status refresh.
+        const module=shared(),info=module?.getDebug?.(),dbg=avatar.userData?.proceduralHandRig?.getDebug?.()?.cameraGeometry;
+        for(const side of ['left','right']){
+          const t=module?.tiltFor?.(rig,side,three.camera);
+          if(t)diagnostics.push(side+': '+(dbg?.free?.[side]===false?'gripping (never tilted)':'target ΔZ '+t.dz.toFixed(3)+' · tilt '+t.angleDeg.toFixed(1)+'°'));
+        }
+        if(info&&dbg?.wings)diagnostics.push('far wing ('+info.lastMode+(info.lastMode==='overwear'?', '+info.lastCovered+' covered':'; overwear '+info.overwearStatus)+'): '+dbg.wings+' buffer(s) · '+info.lastMoved+' vertices moved · facing '+info.lastFacing.toFixed(2)+' · nearest far-end vertex '+(info.lastNearest==null?'n/a':info.lastNearest.toFixed(4))+' (≤0 = behind portrait)');
+      }
       if(now-lastStatus>200){
         lastStatus=now;
         const active=weights(yaw,pitch,s.yawDead,s.pitchDead).filter(([,w])=>w>.001).map(([k,w])=>YAWS[k%4]+'°/'+PITCHES[Math.floor(k/4)]+'° '+Math.round(w*100)+'%').join(' · ');
         const orbit=wrap(-three.rotY*180/Math.PI),shown=wrap(-renderedYaw*180/Math.PI);
-        const text='Orbit '+orbit.toFixed(1)+'°'+(Math.abs(((orbit-shown+540)%360)-180)>.05?' → game facing clamps to '+shown.toFixed(1)+'°':'')+'\nCamera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Experiment active':'BASELINE (all experiments off)')+' · '+geometryCount+' transformed object(s)\nShoulder solver: '+(correctedCount?correctedCount+' target(s) adjusted':s.shoulder&&enabled?'waiting for shoulder rig / hook':'off')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
+        const text='Orbit '+orbit.toFixed(1)+'°'+(Math.abs(((orbit-shown+540)%360)-180)>.05?' → game facing clamps to '+shown.toFixed(1)+'°':'')+'\nCamera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Experiment active':'BASELINE (all experiments off)')+' · '+geometryCount+' transformed object(s)\nShared module: '+(shared()?'js/camera-relative-hand-geometry.js':'NOT LOADED')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
         if(el('labStatus').textContent!==text)el('labStatus').textContent=text; // Compare first: unchanged writes still queue mutation records.
       }
     }
-    const api={render,three,wingStates};
+    const api={render,three};
     global.HobunjiCameraGeometryLab.active=api; // Headless/diagnostic access to the mounted preview.
     return api;
   }
-  global.HobunjiCameraGeometryLab={mount,weights,blend,shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight};
+  global.HobunjiCameraGeometryLab={mount,weights,blend};
 })(typeof window==='undefined'?globalThis:window);

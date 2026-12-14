@@ -589,6 +589,7 @@
     };
 
     let overwearOcclusion = null, overwearProfile = options.profile; // Own the current outfit across live hand-model profile edits.
+    let cameraGeometry = null; // Camera-relative shoulder tilt + far-wing flattening owner (js/camera-relative-hand-geometry.js), created with the api below.
     function syncOverwearOcclusion(modelKey) {
       if (modelKey === 'parrot') {
         if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile) || null;
@@ -648,6 +649,7 @@
         rec.calibration.add(visual); // The visual is downstream of model calibration; socket orientation remains owned by grip/shoulder systems.
         markOutline(visual); // Reassert layer 1 after every visual replacement, including the left hand.
         visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh); });
+        cameraGeometry?.attach(visual); // Registers this visual's wing primitive(s); presentation only, applied over the solved pose.
         if (typeof options.onHandVisualReplaced === 'function') {
           try { options.onHandVisualReplaced(side, visual); } // Handles async fallback-to-GLB swaps without a permanent preview polling loop.
           catch (error) { console.warn('[ProceduralHandAttachments] visual replacement callback failed:', error); }
@@ -908,7 +910,7 @@
         return out;
       },
       refreshModelProfile,
-      refreshOverwearMask(profile) { overwearProfile = profile; return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
+      refreshOverwearMask(profile) { overwearProfile = profile; cameraGeometry?.refresh(profile); return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
       setPaperHandGuideVisible, // Public only so the standalone editor can lazily toggle its locked x-ray reference.
       placePaperHandGuideWorld, // Frame driver supplies the UNCALIBRATED primary-grip frame so calibration sliders move the GLB against this fixed scaffold.
       hidePaperHandGuideTarget,
@@ -917,6 +919,7 @@
         state.disposed = true;
         state.loadGeneration++;
         overwearOcclusion?.dispose();
+        cameraGeometry?.dispose();
         unsubscribe?.();
         activeRigs.delete(api);
         parent.remove(root);
@@ -951,6 +954,7 @@
           rightShoulderAxisTwistDeg: RIGHT_SHOULDER_AXIS_TWIST_DEG,
           parrotBodyLayerPortraitOcclusion: 'ordinary-depth+owner-overwear-stencil',
           overwearOcclusion: overwearOcclusion?.debug() || null, // Mobile diagnostics report mask readiness, draws and safe fallbacks.
+          cameraGeometry: cameraGeometry?.debug() || null, // Camera-relative tilt per side, wing primitives and overwear-mask status.
           latestChange: 'Parrot body/wing geometry uses physical depth except for the owner\'s isolated overwear alpha.',
           bodySurfaceTexture: 'wavy_surface.png',
           paperHandGuide: {
@@ -964,6 +968,10 @@
         };
       },
     };
+    if (options.avatarRoot) {
+      cameraGeometry = global.HobunjiCameraRelativeHandGeometry?.create(THREE, { root: options.avatarRoot, rig: api, profile: overwearProfile }) || null;
+      for (const side of ['left', 'right']) if (sockets[side]?.visual) cameraGeometry?.attach(sockets[side].visual); // Visuals installed before the api existed.
+    }
     activeRigs.add(api);
     return api;
   }
