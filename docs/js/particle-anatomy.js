@@ -1,7 +1,45 @@
 // Semantic VFX anchors over the existing solved avatar rig. No independent skeleton.
 (function installAnatomy(global){
   'use strict';
-  const IDS=Object.freeze(['head','eyes','mouth','chest','abdomen','leftShoulder','rightShoulder','leftElbow','rightElbow','leftHand','rightHand','leftHip','rightHip','leftKnee','rightKnee','leftFoot','rightFoot','weaponGrip','weaponTip','body','ground','surface']); // Public semantic IDs; no authored world coordinates.
+  const IDS=Object.freeze(['head','eyes','leftEye','rightEye','mouth','chest','abdomen','leftShoulder','rightShoulder','leftElbow','rightElbow','leftHand','rightHand','leftHip','rightHip','leftKnee','rightKnee','leftFoot','rightFoot','weaponGrip','weaponTip','body','ground','surface']); // Public semantic IDs; no authored world coordinates.
+  // Authored top-left source-image UVs, reusable by any portrait system. Missing sides are intentional.
+  const EYE_POINTS=Object.freeze({
+    'mao-ao::male': {"left":{"u":0.654672641299725,"v":0.44278696647356175},"right":{"u":0.48063265963393004,"v":0.44278696647356175}},
+    'engh-sho::male': {"right":{"u":0.48912248201800307,"v":0.4427870684889471},"left":{"u":0.6376930985469642,"v":0.4364195741816606}},
+    'kenkari::male': {"right":{"u":0.48912248201800307,"v":0.4937253907010732},"left":{"u":0.6886315737821684,"v":0.500092680977589}},
+    'tletingan::male': {"left":{"u":0.6398155286391362,"v":0.4618889393184944},"right":{"u":0.5145917451394515,"v":0.4555216490419786}},
+    'rakakoan::male': {"right":{"u":0.49124491211017496,"v":0.4865291234032169}},
+    'mashtzarr::male': {"left":{"u":0.690754054882033,"v":0.561643485200577},"right":{"u":0.48912248201800307,"v":0.5701332565769573}},
+    'mao-ao::female': {"right":{"u":0.46153078880438275,"v":0.45339916794211405},"left":{"u":0.6440604398311727,"v":0.44703187766559827}},
+    'engh-sho::female': {"left":{"u":0.6376930985469642,"v":0.4385421572969106},"right":{"u":0.4870000519258311,"v":0.44278701748125443}},
+    'kenkari::female': {"right":{"u":0.48912248201800307,"v":0.4937253907010732},"left":{"u":0.6865091436899965,"v":0.4937253907010732}},
+    'tletingan::female': {"left":{"u":0.6483053510232092,"v":0.4894806835398074},"right":{"u":0.5358160460611706,"v":0.4852357213400782}},
+    'rakakoan::female': {"right":{"u":0.49548972128682617,"v":0.48440664230335234}},
+    'mashtzarr::female': {"left":{"u":0.7077335976347937,"v":0.5701332310731111},"right":{"u":0.4870000519258311,"v":0.5637660428119806}},
+  });
+  for(const pair of Object.values(EYE_POINTS)){for(const point of Object.values(pair))Object.freeze(point);Object.freeze(pair);}
+  const eyeDonors=Object.freeze({nuhongan:'tletingan',longoran:'tletingan',mammakhbuur:'mashtzarr',harlyao:'engh-sho',omgurku:'engh-sho',slagothim:'tletingan'}); // Known donors when an editor has not installed species config yet.
+  const normalizeSpecies=value=>String(value||'').trim().toLowerCase().replace(/[’']/g,'').replace(/_/g,'-');
+  function eyeUVs(species,gender){
+    const suffix='::'+(String(gender||'').toLowerCase()==='female'?'female':'male');
+    const config=global.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species;
+    const visited=new Set(); // Resolve the canonical parent chain once at anatomy binding; stop on malformed cycles.
+    let id=normalizeSpecies(species);
+    while(id&&!visited.has(id)){
+      visited.add(id);
+      if(Object.hasOwn(EYE_POINTS,id+suffix))return EYE_POINTS[id+suffix];
+      id=normalizeSpecies((Object.hasOwn(config||{},id)?config[id]?.parentSpecies:null)||(Object.hasOwn(eyeDonors,id)?eyeDonors[id]:null));
+    }
+    return null;
+  }
+  function eyePixels(species,gender,canvas){
+    const uv=eyeUVs(species,gender),width=Number(canvas?.width),height=Number(canvas?.height);
+    if(!uv||!(width>0&&height>0))return null;
+    const pixels={}; // Convert only existing eyes to live rig source-pixel coordinates.
+    for(const side of ['left','right'])if(uv[side])pixels[side]={x:uv[side].u*width,y:uv[side].v*height};
+    return pixels;
+  }
+  global.HobunjiPortraitEyePoints=Object.freeze({get:eyeUVs,pixelFor:eyePixels,table:()=>JSON.parse(JSON.stringify(EYE_POINTS))});
   const torsoCache=new WeakMap(); // Sample stable source-canvas rows once; mouth-only emitters never read pixels.
   const torsoFractions=[['chest',.64],['abdomen',.72],['body',.45]]; // Shared authored anatomical fractions.
   function create(root,options={}){
@@ -26,10 +64,18 @@
         for(let y=2;y<canvas.height-2;y+=4)for(let x=2;x<canvas.width-2;x+=4)if(data[(y*canvas.width+x)*4+3]>96)surfacePixels.push({x,y});
       }catch(_){/* Unreadable texture: retain available rig joints. */}
     }
+    const authoredEyes=eyePixels(avatar.userData?.speciesId,avatar.userData?.gender,canvas); // Individual anchors stay on the solved portrait, never on an estimated eye.
+    if(authoredEyes){
+      const {left,right}=authoredEyes;
+      if(left)points.set('leftEye',left);
+      if(right)points.set('rightEye',right);
+      if(left&&right)points.set('eyes',{x:(left.x+right.x)/2,y:(left.y+right.y)/2});
+      else if(left||right)points.set('eyes',left||right);
+    }
     if(canvas&&center){
       points.set('head',{x:center.x,y:center.y});
       if(b&&[b.left,b.right,b.top,b.bottom].every(Number.isFinite)){
-        points.set('eyes',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.44});
+        if(!authoredEyes)points.set('eyes',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.44});
         const mouth=global.HobunjiPortraitMouthPoints?.pixelFor?.(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);
         points.set('mouth',mouth||{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.78});
 
@@ -89,7 +135,7 @@
     function rotationFor(id,out){
       const node=nodeFor(id);
       if(node?.getWorldQuaternion)return node.getWorldQuaternion(out);
-      ensurePoint(id);if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
+      ensurePoint(id);if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','leftEye','rightEye','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
       return null;
     }
     function scaleFor(id,out){const n=nodeFor(id)||avatar;return n?.getWorldScale?.(out)||out.set(1,1,1);}
