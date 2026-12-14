@@ -455,6 +455,20 @@ function createCasingPool(T,scene,limit){
    emit(mesh.geometry,mesh.material,matrix,1,1,1,center.set(0,0,0));
  },end(){for(let i=used;i<slots.length;i++){slots[i].visible=false;slots[i].geometry=geo;slots[i].material=metal;}return used;},dispose(){for(const o of slots)scene.remove(o);for(const o of generated.values()){o.geometry.dispose();o.material.dispose();}geo.dispose();metal.dispose();}};
 }
+// A daughter remains a genuine small 3D volume after the parent neck separates.
+// Two lazy instanced meshes; no independent particle simulation or per-frame allocation.
+function createMitosisPool(T,scene,limit){
+ const cap=Math.min(48,limit*2);let sphere=null,drop=null,bubbles=null,drops=null,clock=0,n=0,d=0;
+ const p=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3(),matrix=new T.Matrix4(),color=new T.Color();
+ function mesh(fall){const g=new T.SphereGeometry(.5,12,8);if(fall){const a=g.attributes.position;for(let i=0;i<a.count;i++){const y=a.getY(i);a.setXYZ(i,a.getX(i)*(1-.68*(y+.5)),y*1.5,a.getZ(i)*(1-.68*(y+.5)));}g.computeVertexNormals();drop=g;}else sphere=g;
+   const o=new T.InstancedMesh(g,new T.MeshBasicMaterial({transparent:true,opacity:.72,depthWrite:false,toneMapped:false}),cap);o.count=0;o.visible=false;o.frustumCulled=false;o.renderOrder=4;o.userData.noOutline=true;o.raycast=()=>{};scene.add(o);return o;}
+ return {begin(t){clock=t;n=d=0;},add(profile,phase,origin,size,variant){const fall=variant===3,index=fall?d:n;if(index>=cap)return;const fi=familyIndex(profile.shape);if(fi<0)return;const seed=familySeeds[fi],speed=fi>=3?.55:1;
+   const cycle=((clock*speed*.22+seed*.159+phase*.159)%1+1)%1;if(cycle<.25||cycle>.98)return;
+   const travel=(cycle-.25)/.73,rad=size*(.12+.12*Math.min(1,travel*3))*(1-.7*Math.max(0,(travel-.75)*4));
+   p.copy(origin);p.x+=Math.sin(seed*2.3)*size*.3*travel;p.z+=Math.cos(seed*2.3)*size*.3*travel;p.y+=(fall?-1:1)*size*(.32+(fall?travel*travel:travel)*1.65);
+   scale.setScalar(Math.max(.0001,rad*2));matrix.compose(p,q,scale);const o=fall?(drops??=mesh(true)):(bubbles??=mesh(false));o.setMatrixAt(index,matrix);o.setColorAt(index,color.setHex(profile.tint));if(fall)d++;else n++;
+ },end(){for(const [o,count] of [[bubbles,n],[drops,d]]){if(!o)continue;o.count=count;o.visible=count>0;if(count){o.instanceMatrix.needsUpdate=true;if(o.instanceColor)o.instanceColor.needsUpdate=true;}}return n+d;},dispose(){for(const o of [bubbles,drops]){if(!o)continue;scene.remove(o);o.material.dispose();o.dispose?.();}sphere?.dispose();drop?.dispose();}};
+}
 function createBatch(scene,limit=capacity,options={}){
  const T=global.THREE;if(!scene||!T?.InstancedMesh||!T?.InstancedBufferAttribute)return null;
  const cap=Math.max(1,Math.min(capacity,Math.floor(limit)||capacity));
@@ -475,7 +489,7 @@ function createBatch(scene,limit=capacity,options={}){
  const viewRotation=new T.Quaternion(),billboardRotation=new T.Quaternion(),roll=new T.Quaternion(),axis=new T.Vector3(0,0,1),flow=new T.Vector3(); // Project actual world movement direction into the camera-facing wind artwork.
  const node=!!(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial),warpContext=options.refractionContext;
  let warp=null,pebbles=null,warpCount=0,pebbleCount=0,fireCount=0,fireSource=options.fireTemplate||null,loadingFire=false,previousTime=null,fireDelta=0;
- const limbs=createLimbPool(T,scene,node,warpContext,cap),casings=createCasingPool(T,scene,cap);let casingCount=0;let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
+ const limbs=createLimbPool(T,scene,node,warpContext,cap),casings=createCasingPool(T,scene,cap),mitosis=createMitosisPool(T,scene,cap);let casingCount=0,daughterCount=0;let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
  const fireSlots=[],MAX_FIRE_ANCHORS=8; // Canonical mini fire is capped separately; no extra ambient emitters for offscreen actors.
  function aux(kind){
    const isWarp=kind==='warp',g=isWarp?new T.PlaneGeometry(1,1):pebbleGeometry(T),m=isWarp?warpMaterial(T,node):pebbleMaterial(T,node),a=new T.InstancedBufferAttribute(new Float32Array(cap*4),4);
@@ -509,6 +523,7 @@ function createBatch(scene,limit=capacity,options={}){
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
    count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
+   mitosis.begin(time);
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);return;}
    scene.updateWorldMatrix(true,false);casings.begin();inverse.copy(scene.matrixWorld).invert();sceneLinear.setFromMatrix4(inverse);
@@ -543,6 +558,7 @@ function createBatch(scene,limit=capacity,options={}){
      if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth')||localizedFire;continue;}
      if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
      const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
+     if(limbRoot&&(variant===2||variant===3))mitosis.add(p,slotPhase,position,size,variant);
      const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset);
      if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,false);}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
      mesh.setMatrixAt(count,matrix);
@@ -562,12 +578,12 @@ function createBatch(scene,limit=capacity,options={}){
    if(disposed)return;
    mesh.count=count;mesh.visible=ready&&count>0;
    if(count){upload(mesh.instanceMatrix,count*16);uploadBytes=count*64;if(appearanceDirty){upload(colors,count*3);upload(styles,count*4);uploadBytes+=count*28;}}
-   casingCount=casings.end();limbStats=limbs.end();finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80;
+   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80;
    for(let i=0;i<fireSlots.length;i++){const slot=fireSlots[i];slot.anchor.visible=i<fireCount;if(i<fireCount&&fireDelta>0)slot.visual.update?.(fireDelta,true);}
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
- function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
