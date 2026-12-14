@@ -160,7 +160,8 @@
   function finishQuickFlask(reason, released = false) {
     const session = quickFlask; // Capture before restoring equipment; callbacks cannot replay this session.
     if (!session) return false;
-    const ownsSelection = ownsQuickSelection() && (released || quickFlaskCurrent());
+    // A native selection epoch survives a disappearing/reordered inventory stack. Explicit manual selection changes do not.
+    const ownsSelection = ownsQuickSelection() && (typeof deps.getEquipmentSelectionToken==='function'||released||quickFlaskCurrent());
     quickFlask = null;
     const restored = ownsSelection && deps.restoreQuickFlask?.(session.priorSlot) === true;
     session.onFinish?.({ reason, ok: released, restored, priorSlot: session.priorSlot });
@@ -677,7 +678,7 @@
     const state = aimState; // Captured aim state becomes immutable projectile data.
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     const isQuickRelease = quickFlask?.itemKey === state.itemKey; // Snapshot ownership before debiting the final bottle.
-    if (chargeStatus().charges <= 0 || (deps.inventory?.[state.itemKey] || 0) < 1) { cancelAim(); return false; }
+    if (chargeStatus().charges <= 0 || (deps.inventory?.[state.itemKey] || 0) < 1) { cancelAim('flask-stock-or-charge-lost'); return false; }
     // Build the flight sprite before debiting the inventory: a throw that changes the
     // stack's majority must retain the color of the bottle that was thrown.
     const origin = deps.getHeldWorldPosition?.() || { x: deps.getPlayer().x / (deps.TILE || 64), y: groundAt(deps.getPlayer().x/(deps.TILE||64),deps.getPlayer().y/(deps.TILE||64))+1.05, z: deps.getPlayer().y / (deps.TILE || 64) }; // Both ordinary and ranged shortcuts release from the visible bottle socket.
@@ -958,7 +959,7 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster uses a direct downward release, the original feet position, and the shared six-charge pool. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Ranged flask input pins the equipment epoch and bottle identity; failed holds never become throws. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
