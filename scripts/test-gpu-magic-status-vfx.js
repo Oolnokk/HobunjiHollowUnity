@@ -7,6 +7,32 @@ function load(path){vm.runInContext(fs.readFileSync(path,'utf8'),context,{filena
 load('docs/vendor/three/three.webgpu.global.min.js');
 load('docs/js/gpu-magic-status-vfx.js');
 const T=context.THREE,G=context.GpuMagicStatusVfx;
+// Authored eye UVs are independent of renderer/backend and follow live skinned source pixels.
+load('docs/js/particle-anatomy.js');
+const eyePoints=context.HobunjiPortraitEyePoints;
+for(const gender of ['male','female']){
+  for(const species of ['nuhongan','longoran'])assert.equal(eyePoints.get(species,gender),eyePoints.get('tletingan',gender));
+  assert.equal(eyePoints.get('mammakhbuur',gender),eyePoints.get('mashtzarr',gender));
+  assert.ok(eyePoints.get('rakakoan',gender).right);
+  assert.equal(eyePoints.get("Rakako'an",gender).left,undefined);
+}
+context.SCRATCHBONES_CONFIG={game:{appearanceEditor:{species:{derived:{parentSpecies:'rakakoan'},loop:{parentSpecies:'loop'}}}}};
+assert.equal(eyePoints.get('derived','male').left,undefined);
+assert.equal(eyePoints.get('loop','male'),null);
+context.PNGPlaneAvatar={resolveSkinnedPixelWorldPosition(_avatar,p,out){return out.set(p.x,p.y,0);}};
+const eyeRoot=new T.Group();
+eyeRoot.userData={speciesId:'rakakoan',gender:'female',sourceCanvas:{width:1000,height:500},neckRig:{headCentroidPx:{x:100,y:100},headBoundsPx:{left:50,right:150,top:50,bottom:150}}};
+const eyeAnatomy=context.ParticleAnatomy.create(eyeRoot);
+const eyePosition=new T.Vector3();
+assert.equal(eyeAnatomy.hasAnchor('leftEye'),false);
+assert.equal(eyeAnatomy.resolve('leftEye',eyePosition),null);
+assert.ok(eyeAnatomy.resolve('rightEye',eyePosition));
+assert.equal(eyePosition.x,.49548972128682617*1000);
+assert.equal(eyePosition.y,.48440664230335234*500);
+const rightEye=eyePosition.clone();
+assert.ok(eyeAnatomy.resolve('eyes',eyePosition));
+assert.ok(eyePosition.equals(rightEye));
+assert.equal(G.profiles.entrancedHealth.anchors.join(','),'leftEye,rightEye');
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(50,1,.1,100);camera.position.z=5;
 const ortho=new T.OrthographicCamera(-2,2,2,-2,.1,100);ortho.position.z=5;
 const anatomy={resolve(id,out){return out.set(id.startsWith('left')?-.3:id.startsWith('right')?.3:0,id.endsWith('Foot')?-.5:id==='head'||id==='eyes'?.7:0,0);}};
