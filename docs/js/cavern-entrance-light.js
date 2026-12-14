@@ -44,7 +44,7 @@
   }
 
   function mouthBounds(entranceTiles, mapData, surfaceYAt) {
-    const exterior = (mapData?.exits || []).filter(exit => !exit.targetMap && !exit.requiresKeyItem && !exit.hiddenUntilKeyItem); // Secret doors and returns to another underground map cannot emit outdoor light.
+    const exterior = (mapData?.exits || []).filter(exit => !exit.puzzleCaveStoneExit && !exit.targetMap && !exit.requiresKeyItem && !exit.hiddenUntilKeyItem); // Secret doors and returns to another underground map cannot emit outdoor light.
     const exit = exterior.find(record => (record.tiles || []).some(tile => entranceTiles.has(tile.join(','))));
     if (!exit) return null;
     const carved = mapData.mesh?.exteriorMouth; // Actual sculpted opening; a recarve need not have the original transition width.

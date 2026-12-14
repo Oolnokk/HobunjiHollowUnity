@@ -284,6 +284,18 @@ for(const map of puzzleCaves){
     for(let col=puzzle.room.col;col<puzzle.room.col+9;col++)
       assert(floorKeys.has(col+','+row), 'the whole challenge room remains walkable after cavern collision carving');
   assert.equal(map.creatureSpawns.length,0,'Puzzle Cave contains no inherited Den-Mother spawns');
+  const exitWall=map.puzzleCaveExitWall;
+  assert(exitWall,'puzzle cave has a permanent boundary stone exit');
+  const exit=map.exits.find(e=>e.id==='den_exit');
+  assert(exit.puzzleCaveStoneExit && !exit.generateDoor,'no generic facade or wooden door on the stone exit');
+  assert.deepEqual(JSON.parse(JSON.stringify(exit.tiles)),[[exitWall.col,exitWall.row]]);
+  assert(floorKeys.has(exitWall.col+','+exitWall.row),'exit interaction remains on playable floor');
+  assert(!floorKeys.has((exitWall.col+exitWall.dx)+','+(exitWall.row+exitWall.dz)),'door faces a nonwalkable cave boundary');
+  assert.equal(map.entrySpots.den_exit.col,exitWall.col);
+  assert.equal(map.entrySpots.den_exit.row,exitWall.row);
+  const exitProp=map.caveProps.find(p=>p.id==='puzzle-cave-boundary-exit');
+  assert(exitProp?.key==='cliffGate'&&exitProp.alwaysOpen&&exitProp.embedded,'reuse the permanently open authored interior gate');
+  assert(!map.oreRocks.some(p=>p.col===exitWall.col&&p.row===exitWall.row),'exit never overlaps mineable rock');
   assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
     rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'natural ore cannot occupy the puzzle chamber');
   assert(Object.values(puzzle.gateReachability).every(Boolean),'all generated puzzle variants pass the final closed/open traversal');
