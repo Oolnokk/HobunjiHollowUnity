@@ -52,7 +52,7 @@
 
   function fireSconceOffsets(value) {
     const count = Math.max(2, Math.min(4, Math.floor(Number(value) || 2))); // Preserve the original two fixtures when no difficulty is supplied.
-    return [[-2.55,-.15],[2.55,-.15],[-2.55,-1.75],[2.55,-1.75]].slice(0,count); // Additional fixtures stay on side aisles, not in the opened doorway.
+    return [[-2.55,-.15],[2.55,-.15],[-3,-1.7],[3,-1.7]].slice(0,count); // Ground cups occupy the reserved side-aisle tile centers; their entire .32-radius base fits on one floor tile.
   }
 
   function compose(options={}){
@@ -449,7 +449,8 @@
         })||null;
       }else for(const [index,[dx,dz]] of fireSconceOffsets(options.sconceCount).entries()){
         const px=cx+dx,pz=caveGateZ+dz; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
-        const cupY=index<2?y+1.20:(options.sampleCaveFloorY?.(px,pz)??y)+.16; // Door-side pair stays wall-mounted; extra cups sit on their own carved floor (half the .32 cylinder height).
+        const sampledFloorY=index>=2?options.sampleCaveFloorY?.(px,pz):null; // Only freestanding cups need a local floor sample at build time.
+        const cupY=index<2?y+1.20:(Number.isFinite(sampledFloorY)?sampledFloorY:y)+.16; // Preserve mounted pair; seat each ground cup by its .32 cylinder height.
         const bracket=body('stone-sconce-'+id+'-'+index,
           new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,cupY,pz);
         const flame=new THREE.Group(); // Real campfire particles replace the former opaque triangle/cone torch flame.
