@@ -251,51 +251,61 @@
 
   function isBusy(c) { return !!c?._animalAttack; }
 
-  // Use the same running charge in committed herd fights; ordinary food-web sparring remains nonlethal.
-  function tryWildlifeCharge(c, target, distance) {
-    const def = c?.def; // Shared adult/mother definition.
-    if (!def?.acceleratingCharge || !def.attacks?.includes('guardCharge') || isBusy(c) ||
-        !(c.health > 0) || c.attackCooldownT > 0 || !window.SharedHerdCombat?.fighting(c) ||
-        !target || target === c || !(target.health > 0) || target.areaId !== c.areaId ||
-        target._downed || target._denHidden || target._deathTransitionStarted ||
-        (c.herdKey && c.herdKey === target.herdKey) || c.onBranch || c._cliffClimb || c.climbing ||
-        !Number.isFinite(distance) || distance < 0 || distance > Math.max(Number(def.attackRangePx)||0,Number(def.chargeEngageRangePx)||0)) return false;
-    const cost = Math.max(0,Number(def.attackStaminaCost)||0) * (window.AnimalAttackMastery?.stat(c,'guardCharge','staminaCostMul') ?? 1); // Native mastery-adjusted base payment.
-    const tax = Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1)); // Reject unaffordable taxed attacks.
-    if (!Number.isFinite(c.stamina) || c.stamina < cost * tax) return false;
-    const ctx = fundSpecialBase(c,'guardCharge',{target,wildlifeTarget:true},cost,'wildlife charge'); // Preserve native Hyped funding.
-    if (!window.Combat.animalAttacks.start(c,'guardCharge',ctx)) {
-      window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');
-      return false;
-    }
-    c.attackCooldownT = def.attackCooldownS || 1;
-    window.__farmLog?.('[herd charge] '+(c.id||c.creatureKey)+' -> '+(target.id||target.creatureKey),'wildlife');
+  // Wildlife specials reuse the registered attacks and commit only to the actual creature opponent.
+  function wildlifeSpecialReady(c,target,distance,range) {
+    return !!(c?.def&&!isBusy(c)&&!c.isBandit&&!c.isCompanion&&c.health>0&&!(c.attackCooldownT>0)&&!c.prone&&!c.onBranch&&!c._cliffClimb&&!c.climbing&&
+      target&&target!==c&&!target.isPlayer&&!target.isNpcWalker&&target.health>0&&target.areaId===c.areaId&&!target._downed&&!target._denHidden&&!target._deathTransitionStarted&&
+      target.stableRole!=='shoulderPet'&&!(c.herdKey&&c.herdKey===target.herdKey)&&Number.isFinite(distance)&&distance>=0&&distance<=range);
+  }
+
+  function commitWildlifeSpecial(c,target,id) {
+    const def=ATTACKS[id]; // Registered native handler is authoritative for availability and full funding.
+    const ctx={target,wildlifeTarget:true};
+    if(!def||(def.canStart&&!def.canStart(c,ctx)))return false;
+    const cost=Math.max(0,Number(c.def.attackStaminaCost)||0)*(window.AnimalAttackMastery?.stat(c,id,'staminaCostMul')??1);
+    const total=cost+specialAdditionalCost(c,id,ctx,window.Combat.deps);
+    const tax=Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost')??1));
+    if(!Number.isFinite(c.stamina)||c.stamina+.0001<total*tax)return false;
+    const paid=fundSpecialBase(c,id,ctx,cost,'wildlife '+id);
+    if(!window.Combat.animalAttacks.start(c,id,paid)){window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');return false;}
+    c.attackCooldownT=c.def.attackCooldownS||1;
+    window.__farmLog?.('[wildlife '+id+'] '+(c.id||c.creatureKey)+' -> '+(target.id||target.creatureKey),'wildlife');
     return true;
   }
 
-  // The observed patrol-chase owner supplies the same authored reach as player pursuit.
-  function tryWildlifePounce(c, target, distance, engageRange) {
-    const def = c?.def;
-    if (!def?.attacks?.includes('pounce') || isBusy(c) || c.isBandit || c.isCompanion ||
-        !(c.health > 0) || c.attackCooldownT > 0 || c.prone || c.onBranch || c._cliffClimb || c.climbing ||
-        !target || target === c || target.isPlayer || target.isNpcWalker || !(target.health > 0) ||
-        target.areaId !== c.areaId || target._downed || target._denHidden || target._deathTransitionStarted ||
-        (c.herdKey && c.herdKey === target.herdKey) ||
-        !Number.isFinite(distance) || distance < 0 || distance > Math.max(Number(def.attackRangePx)||0, Number(engageRange)||0) ||
-        !window.WildlifeSpawn?.applyWildlifeSkirmishDamage) return false;
-    const cost = Math.max(0, Number(def.attackStaminaCost)||0) * (window.AnimalAttackMastery?.stat(c,'pounce','staminaCostMul') ?? 1); // Mastery-adjusted base debit.
-    const ctx = {target,wildlifeTarget:true}; // Lock the actual creature, never the nearby player party.
-    const total = cost + specialAdditionalCost(c,'pounce',ctx,window.Combat.deps); // Fund both native debits before committing.
-    const tax = Math.max(0, Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1));
-    if (!Number.isFinite(c.stamina) || c.stamina + .0001 < total * tax) return false;
-    const paid = fundSpecialBase(c,'pounce',ctx,cost,'wildlife pounce');
-    if (!start(c,'pounce',paid)) {
-      window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');
-      return false;
-    }
-    c.attackCooldownT = def.attackCooldownS || 1;
-    window.__farmLog?.('[wildlife pounce] '+(c.id||c.creatureKey)+' -> '+(target.id||target.creatureKey),'wildlife');
-    return true;
+  function tryWildlifeCharge(c,target,distance) {
+    const def=c?.def; // Running Moot and ordinary tier-granted Guard Charges retain their own authored range.
+    if(!def?.attacks?.includes('guardCharge')||!wildlifeSpecialReady(c,target,distance,Math.max(Number(def.attackRangePx)||0,Number(def.chargeEngageRangePx)||0)))return false;
+    if(!window.WildlifeSpawn?.applyWildlifeSkirmishDamage&&!window.SharedHerdCombat?.fighting(c))return false; // Legacy headless herd fixture has no spawn authority.
+    return commitWildlifeSpecial(c,target,'guardCharge');
+  }
+
+  function nativeWildlifeSignature(c) {
+    const ids=c?.def?.attacks; // The loader may still expose legacy pounce IDs during startup.
+    if(!ids?.length)return null;
+    if(ids.includes('causticPellet')||(ids.includes('pounce')&&window.HobunjiDrenkirraPellet?.isDrenkirra?.(c)))return 'causticPellet';
+    if(ids.includes('grehlrBurrow')||(ids.includes('pounce')&&/^(?:grehlr|grehlr-den-mother)$/.test(c.creatureKey||'')))return 'grehlrBurrow';
+    if(ids.includes('grehlrStink'))return 'grehlrStink';
+    if(ids.includes('swarm'))return 'swarm';
+    return null;
+  }
+
+  function tryWildlifeSignature(c,target,distance,engageRange) {
+    const id=nativeWildlifeSignature(c);
+    if(!id||!ATTACKS[id]||!window.WildlifeSpawn?.applyWildlifeSkirmishDamage)return false;
+    const tile=window.Combat.deps.TILE,base=Math.max(Number(c.def.attackRangePx)||0,Number(engageRange)||0);
+    const range=id==='causticPellet'?tile*(window.HobunjiDrenkirraPellet?.tuning?.PROJECTILE_RANGE_TILES||7.5)*.92:
+      id==='grehlrBurrow'||id==='grehlrStink'?Math.min(base,tile*(window.HobunjiGrehlrStink?.tuning?.MAX_SELECTION_RANGE_TILES||4.5)):base;
+    if(!wildlifeSpecialReady(c,target,distance,range))return false;
+    if(id==='swarm'&&(c._attachment||target._attachment||(target._attachedBy?.size||0)>=(window.Combat.attach?.config('swarm')?.maxPerHost??3)))return false;
+    return commitWildlifeSpecial(c,target,id);
+  }
+
+  function tryWildlifePounce(c,target,distance,engageRange) {
+    const def=c?.def;
+    if(!def?.attacks?.includes('pounce')||nativeWildlifeSignature(c)||!window.WildlifeSpawn?.applyWildlifeSkirmishDamage||
+      !wildlifeSpecialReady(c,target,distance,Math.max(Number(def.attackRangePx)||0,Number(engageRange)||0)))return false;
+    return commitWildlifeSpecial(c,target,'pounce');
   }
 
   function isStriking(c) {
@@ -463,7 +473,7 @@
   }
 
   window.Combat.animalAttacks = {
-    register, start, fundSpecialBase, tryWildlifeCharge, tryWildlifePounce, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
+    register, start, fundSpecialBase, tryWildlifeCharge, tryWildlifePounce, tryWildlifeSignature, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
     mostExpensiveCompanionSpecial, startFuriousSpecial,
     hypedDebug: c => ({ active: !!c?._animalAttack?.hyped, last: c?._lastHypedCreatureAttack || null }), // Pixel Probe and mobile creature diagnostics without a new widget.
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),
@@ -706,7 +716,7 @@
     state.t = 0;
     const directAngle = Math.atan2(ctx.target.y - c.y, ctx.target.x - c.x);
     const master = c.master || deps.player;
-    const awayFromMasterAngle = Math.atan2(c.y - master.y, c.x - master.x);
+    const awayFromMasterAngle = master?Math.atan2(c.y - master.y, c.x - master.x):directAngle; // Scene-free wildlife fixtures need no master.
     const targetDistancePx = Math.hypot(ctx.target.x - c.x, ctx.target.y - c.y); // Checks whether an extended-range companion charge should commit directly toward its enemy.
     const extendingCharge = c.isCompanion && targetDistancePx > (Number(c.def.attackRangePx) || 0); // Preserves the old master-defensive blend for attacks already within melee reach.
     state.acceleratingCharge = c.def.acceleratingCharge === true; // Snapshot the running profile for this committed attack.
@@ -724,7 +734,7 @@
     }
     if (state.acceleratingCharge) state.distancePx = MOOT_CHARGE_TILES * deps.TILE;
     state.halfConeRad = c.def.attackHalfConeRad;
-    state.wildlifeTarget = ctx.wildlifeTarget === true; // Selects lethal faction damage attribution.
+    state.wildlifeTarget = ctx.wildlifeTarget === true; // Route through the actual encounter's lethal/nonlethal policy.
     state.targets = gatherTargets(c, deps, ctx);
     // The same sub-stepped cone lunge as Pounce, on the blended guard bearing rather than straight at the target.
     beginConeLunge(c, state, ctx, deps, {
@@ -759,7 +769,10 @@
     const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0) * (1 + 2 * progress); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
     const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c, ...(state.wildlifeTarget ? { friendlyFire: true, factionCombat: true } : {}) }; // Shared damage attribution for both player and creature charge contacts.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
-    if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
+    if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(c,ref,chargeDamage,{
+      knockback,options:{tag:dmgTag,afflictionBonuses},damageCreature:deps.damageCreature,
+    }); // Preserve actual wildlife lethality; older headless herd fixtures use the faction fallback below.
+    else if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
     else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, chargeDamage, c.x, c.y, knockback, chargeOptions); // Scales charge afflictions for player companions.
     else deps.damageCreature(ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
     deps.playCreatureClawHit?.(c);

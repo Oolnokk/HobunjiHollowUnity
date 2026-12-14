@@ -266,4 +266,21 @@ wildVictim.areaId='other';
 assert.equal(attacks.update(wildHunter,1/60),false,'cross-area Pounce cancels');
 assert.equal(wildlifeHits.length,1);
 assert(game.includes('tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c))'),'actual patrol-chase invokes native Pounce');
+// Native non-Moot Guard Charge also uses the intended wildlife damage owner.
+const ordinaryCharge={...wildHunter,x:0,y:0,stamina:100,attackCooldownT:0,_animalAttack:null,def:{...wildHunter.def,attacks:['guardCharge'],guardChargeDamage:7}};
+const chargeVictim={...wildVictim,areaId:'cliffs',x:TILE*.7};
+assert(attacks.tryWildlifeCharge(ordinaryCharge,chargeVictim,TILE*.7));
+for(let i=0;i<60&&attacks.isBusy(ordinaryCharge);i++)attacks.update(ordinaryCharge,1/60);
+assert.equal(wildlifeHits.length,2);
+assert.equal(wildlifeHits[1][1],chargeVictim);
+assert.equal(wildlifeHits[1][2],7);
+const signed={...wildHunter,x:0,y:0,stamina:100,attackCooldownT:0,_animalAttack:null,def:{...wildHunter.def,attacks:['causticPellet']}};
+let selected=null; // Verify selection, committed context and native cost without loading browser-only particle modules here.
+attacks.register('causticPellet',{start(c,state,ctx){selected=ctx;},update(){return false;}});
+assert(attacks.tryWildlifeSignature(signed,chargeVictim,TILE*6,TILE));
+assert.equal(selected.target,chargeVictim);assert.equal(selected.wildlifeTarget,true);assert.equal(signed.stamina,90);
+attacks.cancel(signed);
+signed.attackCooldownT=0;
+assert(!attacks.tryWildlifeSignature(signed,chargeVictim,TILE*8,TILE));
+assert(game.includes('tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c))'));
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');

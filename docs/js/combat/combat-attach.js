@@ -120,7 +120,8 @@
     const hype = window.FeyHypedAttacks?.creatureDamagePayload?.(c, amount, 0, opts); // Long-lived attachment ticks use Combat.deps directly, not the per-special damage view.
     const tickDamage = hype ? hype.damage : amount; // Each second-stage Swarm tick carries reduced physical and sensory effects.
     const tickOptions = hype ? hype.opts : opts;
-    if (isPlayer(host)) hitPlayer(d, host, tickDamage, c.x, c.y, 0, tickOptions);
+    if(c._animalAttack?.ctx?.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(c,host,tickDamage,{knockback:0,options:tickOptions});
+    else if (isPlayer(host)) hitPlayer(d, host, tickDamage, c.x, c.y, 0, tickOptions);
     else if (c.isCompanion && window.CompanionOffense) window.CompanionOffense.damageCreature(d.damageCreature, c, host, tickDamage, c.x, c.y, 0, tickOptions);
     else d.damageCreature(host, tickDamage, c.x, c.y, 0, tickOptions);
   }
@@ -140,13 +141,14 @@
       if (!o || o === host || o === c || o.health <= 0 || (area && o.areaId && o.areaId !== area)) return;
       if (o._attachment?.host === host && o._attachment.stage === 'attached') return; // Other swarmers are also on the host: they ignore its swats.
       if (Math.hypot(o.x - host.x, o.y - host.y) > radius) return;
-      d.damageCreature(o, amount, host.x, host.y, 260, opts);
+      if(c._animalAttack?.ctx?.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(host,o,amount,{knockback:260,options:opts});
+      else d.damageCreature(o, amount, host.x, host.y, 260, opts);
       struck.push(o);
     };
     if (react.hitsAllies !== false) for (const o of d.hostileObjects) hitCreature(o);
     if (react.hitsOpponents) {
       for (const o of d.companionObjects) { if (o.stableRole !== 'shoulderPet') hitCreature(o); }
-      for (const p of d.players || [d.player]) {
+      for (const p of c._animalAttack?.ctx?.wildlifeTarget?[]:(d.players || [d.player])) {
         if (p.health > 0 && Math.hypot(p.x - host.x, p.y - host.y) <= radius) { hitPlayer(d, p, amount, host.x, host.y, 260, opts); struck.push(p); }
       }
     }
