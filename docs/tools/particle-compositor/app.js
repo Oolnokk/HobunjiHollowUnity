@@ -164,6 +164,8 @@
   function readAuraLayout(){
     const key=selectedAuraLayout(),store=window.HobunjiGpuAuraLayout,value=store.get(key);
     for(let i=0;i<3;i++){for(const [prefix,arr] of [['auraScale',value.scale],['auraOffset',value.offset]]){const input=$(prefix+auraAxes[i]);input.value=arr[i];input.disabled=!key;}}
+    const crystal=$('auraLayoutEffect').value,showRadius=!$('auraStackPreview').checked&&['frostbittenStamina','temperedFooting'].includes(crystal);
+    $('crystalRadiusControls').hidden=!showRadius;$('crystalBaseRadius').disabled=!showRadius;$('crystalBaseRadius').value=store.crystalRadius(crystal);
     $('auraLayoutReset').disabled=!key;
     $('auraLayoutHint').textContent=!key?'Choose a GPU status or turn on the stacked preview.':key.startsWith('shared::')?'Shared volume: all planar families on this anchor use the same transform.': 'Independent effect: this anchor has its own transform.';
   }
@@ -177,6 +179,8 @@
         store.set(key,value);readAuraLayout();render();
       };
     }
+    $('crystalBaseRadius').onchange=()=>{const store=window.HobunjiGpuAuraLayout;store.setCrystalRadius($('auraLayoutEffect').value,$('crystalBaseRadius').valueAsNumber);readAuraLayout();render();};
+    $('crystalRadiusReset').onclick=()=>{const store=window.HobunjiGpuAuraLayout;store.reset(store.crystalKey($('auraLayoutEffect').value));readAuraLayout();render();};
     $('auraLayoutReset').onclick=()=>{const key=selectedAuraLayout();if(key)window.HobunjiGpuAuraLayout.reset(key);readAuraLayout();render();};
     $('auraLayoutCopy').onclick=async()=>{const json=JSON.stringify(window.HobunjiGpuAuraLayout.table(),null,2);try{await navigator.clipboard.writeText(json);}catch(_){const area=document.createElement('textarea');area.value=json;document.body.append(area);area.select();document.execCommand('copy');area.remove();}notice('Copied GPU aura layout table. Paste into AUTHORED in config/gpu-aura-layout.js.');};
   }
