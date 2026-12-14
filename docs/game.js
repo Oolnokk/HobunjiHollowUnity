@@ -26635,6 +26635,7 @@
       function cancelQuickEquipmentActions() {
         window.Combat?.input?.abortAllPresses?.();
         window.Combat?.cancelStagedForAttacker?.(player);
+        window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('quick equipment'); // Retire charged or queued throws before handing over the hands.
         window.RangedWeapons?.cancelPlayerHold?.();
         window.RangedWeapons?.cancelPlayerAction?.();
         cancelChargeAction('quick potion');
@@ -34484,9 +34485,9 @@
         canContinueFlaskThrow:()=>heldMode==='item'&&canContinueQuickFlask(),
         getGearInventory:()=>gearInventory,
         saveGearInventory,
-        canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&!quickHeldDrinkInterrupted()
-          &&!window.RangedWeapons?.playerActionState?.()&&!window.Combat?.hasPlayerStagedAction?.()
-          &&!window.HobunjiRangedWeaponArchetypes?.ownsThrownInput?.(),
+        // A deliberate flask tap supersedes ranged windup/reload/recovery via the native handoff.
+        canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&canContinueQuickFlask()
+          &&!window.Combat?.hasPlayerStagedAction?.(),
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
