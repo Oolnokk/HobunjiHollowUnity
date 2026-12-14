@@ -153,7 +153,8 @@ const axesRoot=new T.Group(),axesLimb=new T.Group(),axesGeo=new T.BoxGeometry(.2
 axesRoot.rotation.y=Math.PI/2;axesLimb.rotation.z=.7;axesLimb.scale.set(1.4,.6,1.1);axesRoot.add(axesLimb);axesLimb.add(axesMesh);scene.add(axesRoot);
 for(const nodeMaterials of [false,true]){
  context.HobunjiRenderer={nodeMaterials};
- const testBatch=G.createBatch(scene,12),rig={...anatomy,root:axesRoot,surfaceNode:id=>id==='leftHand'?axesLimb:null};
+ const capture={canRefraction:true,registerRefractionMesh(){return ()=>{};}};
+ const testBatch=G.createBatch(scene,12,{refractionContext:capture}),rig={...anatomy,root:axesRoot,surfaceNode:id=>id==='leftHand'?axesLimb:null};
  testBatch.begin(camera,1);testBatch.add('furiousStamina',rig,0,{x:-1,y:0},1);testBatch.end();
  const mesh=scene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));
  assert.ok(mesh);const u=mesh.material.uniforms;
@@ -164,11 +165,12 @@ for(const nodeMaterials of [false,true]){
  }
  assert.equal(u.motion1.value.x,1);
  testBatch.begin(camera,2);assert.ok(testBatch.addImpact(new T.Vector3(0,.6,0),new T.Vector3(0,.6,2),new T.Vector3(1,0,0),.4));testBatch.end();
- assert.equal(testBatch.debugSnapshot().impactShouts,1);assert.equal(testBatch.debugSnapshot().limbAnchors,1);
- const hit=scene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));
+ assert.equal(testBatch.debugSnapshot().impactShouts,1);assert.equal(testBatch.debugSnapshot().limbAnchors,1);assert.equal(testBatch.debugSnapshot().lightAnchors,0);assert.equal(testBatch.debugSnapshot().limbDraws,0);assert.equal(testBatch.debugSnapshot().limbWarpDraws,1);
+ assert.ok(!scene.children.some(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light')));
+ const hit=scene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_refraction'));
  assert.equal(hit.material.uniforms.motion0.value.x,5);assert.ok(new T.Vector3(0,0,1).transformDirection(hit.matrix).distanceTo(new T.Vector3(1,0,0))<1e-6);
  assert.ok(hit.matrix.elements[14]>0&&hit.matrix.elements[14]<2);
- testBatch.begin(camera,3);testBatch.end();assert.equal(testBatch.debugSnapshot().impactShouts,0);assert.equal(hit.visible,false);testBatch.dispose();
+ testBatch.begin(camera,3);testBatch.add('furiousStamina',rig,0,{x:1,y:0},1);testBatch.end();assert.equal(testBatch.debugSnapshot().impactShouts,0);assert.equal(hit.visible,false);assert.equal(testBatch.debugSnapshot().limbDraws,1);testBatch.dispose();
 }
 scene.remove(axesRoot);axesGeo.dispose();axesMesh.material.dispose();assert.equal(scene.children.length,0);
 // Detached bubbles/drops inherit the parent surface material per instance.
@@ -350,11 +352,12 @@ S.changed(player,'panickedStamina',0);assert.equal(scene.children.length,1);
 const hitTargetRoot=new T.Group();hitTargetRoot.position.z=2;scene.add(hitTargetRoot);
 const hitTarget={health:10,root:hitTargetRoot};
 context.ParticleAnatomy={create:r=>({root:r,resolve(id,out){return id==='chest'?r.getWorldPosition(out).add(new T.Vector3(0,.6,0)):null;}})};
+context.HobunjiRenderer={nodeMaterials:true};
 S.livingGustHit(player,hitTarget,0);assert.equal(enabled,true);advance(50);
 assert.equal(S.debugSnapshot().gustImpacts,1);assert.equal(S.debugSnapshot().gpuMagic.impactShouts,1);
 assert.equal(S.debugSnapshot().magicActors,0); // The hit never adds a body status.
 root.position.x=9;advance(50);
-const hit=scene.children.find(o=>o.visible&&o.name==='gpu_magic_limb_light_glsl');assert.ok(hit&&Math.abs(hit.matrix.elements[12])<.01);
+const hit=scene.children.find(o=>o.visible&&o.name==='gpu_magic_limb_refraction_tsl');assert.equal(S.debugSnapshot().gpuMagic.lightAnchors,0);assert.ok(hit&&Math.abs(hit.matrix.elements[12])<.01);
 advance(400);assert.equal(S.debugSnapshot().gustImpacts,0);assert.equal(S.debugSnapshot().gpuMagic,null);assert.equal(enabled,false);
 scene.remove(hitTargetRoot);assert.equal(scene.children.length,1);
 

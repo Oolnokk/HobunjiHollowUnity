@@ -418,7 +418,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
  const cap=Math.min(24,limit*3),slots=[],bindings=new WeakMap(),bounds=new WeakMap(),active=new Map(),records=[]; // Reusable records, one per admitted limb. One record per live limb, shared by all planar statuses.
  const rootForward=new T.Vector3(),rootUp=new T.Vector3(),rootRise=new T.Vector3(),rootDown=new T.Vector3(),rootBack=new T.Vector3(),axisInverse=new T.Matrix4(),axisWorld=new T.Matrix4(),axisLinear=new T.Matrix3(); // Character-root axes, independent of movement and limb rotation.
  const center=new T.Vector3(),extent=new T.Vector3(),localFlow=new T.Vector3(),worldFlow=new T.Vector3(),screenFlow=new T.Vector2(),expanded=new T.Matrix4(),offset=new T.Matrix4(),inverseWorld=new T.Matrix4();
- let used=0,anchors=0,warpDraws=0,clock=0,stacked=0;
+ let used=0,anchors=0,warpDraws=0,warpOnlyDraws=0,clock=0,stacked=0; // Refraction-only hits consume pool capacity but not a light draw.
  function parts(root){
    let b=bindings.get(root);if(b)return b;
    b=[];root.traverse?.(o=>{if(o.isMesh&&!o.isSkinnedMesh&&!o.isInstancedMesh&&o.geometry?.attributes?.position&&o.geometry?.attributes?.normal&&o.material&&o.userData?.particleCompositor!==true&&[].concat(o.material).some(m=>m&&m.visible!==false&&m.colorWrite!==false))b.push(o);});
@@ -427,7 +427,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
  function visible(o,root){for(let n=o;n;n=n.parent){if(n.visible===false)return false;if(n===root)return !!o.geometry?.attributes?.position&&!!o.geometry?.attributes?.normal;}return false;}
  function geometryBounds(g){let b=bounds.get(g);if(b)return b;if(!g.boundingBox)g.computeBoundingBox?.();const box=g.userData?.portraitAura?.restBounds||g.boundingBox;if(!box||box.isEmpty())return null;box.getCenter(center);box.getSize(extent).multiplyScalar(.5);extent.set(Math.max(.0001,extent.x),Math.max(.0001,extent.y),Math.max(.0001,extent.z));b={center:center.clone(),extent:extent.clone()};bounds.set(g,b);return b;}
  function makeMesh(geometry,material){const o=new T.Mesh(geometry,material);o.name=material.name;o.matrixAutoUpdate=false;o.frustumCulled=false;o.visible=false;o.raycast=()=>{};o.renderOrder=material.name.includes('refraction')?900:3;o.userData.noOutline=true;o.userData.hobunjiNoOutline=true;o.userData.particleCompositor=true;scene.add(o);return o;}
- function slotAt(i,g){let s=slots[i];if(!s){s={light:makeMesh(g,limbMaterial(T,node,false)),warp:null,detach:null};slots.push(s);}return s;}
+ function slotAt(i,g,warpOnly){let s=slots[i];if(!s){s={light:null,warp:null,detach:null};slots.push(s);}if(!warpOnly&&!s.light)s.light=makeMesh(g,limbMaterial(T,node,false));if(warpOnly&&!s.warp){s.warp=makeMesh(g,limbMaterial(T,node,true));if(!node)s.detach=warpContext.registerRefractionMesh(s.warp);}return s;}
  function uniforms(m,p,phase,b){const u=m.uniforms;u.uTime.value=clock;u.shape.value=p.shape;u.speed.value=p.speed;u.phase.value=phase;u.tint.value.setHex(p.tint);u.center.value.copy(b.center);u.extent.value.copy(b.extent);u.localFlow.value.copy(localFlow);u.windFlow.value.copy(localFlow);u.screenFlow.value.copy(screenFlow);}
  function place(object,g){object.geometry=g;object.matrix.copy(expanded);object.matrixWorldNeedsUpdate=true;object.visible=true;}
  function resetChannels(m,o,b){
@@ -460,7 +460,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    const bit=1<<(p.shape-6),was=record.mask;record.mask|=bit;if(was&&!(was&bit)&&(was&(was-1))===0)stacked++;
    const v=animationIndex(variant);
    for(let i=record.start;i<record.end;i++){
-     const s=slots[i];applyChannel(s.light.material,p,v,s.source,direction,fx,fy);
+     const s=slots[i];if(record.warpOnly){applyChannel(s.warp.material,p,v,s.source,direction,fx,fy);continue;}applyChannel(s.light.material,p,v,s.source,direction,fx,fy);
      const need=(record.mask&11)!==0&&(node||warpContext?.canRefraction);
      if(need){
        if(!s.warp){s.warp=makeMesh(s.source.geometry,limbMaterial(T,node,true));if(!node)s.detach=warpContext.registerRefractionMesh(s.warp);}
@@ -473,20 +473,20 @@ function createLimbPool(T,scene,node,warpContext,limit){
      }
    }
  }
- function begin(t){used=0;anchors=0;warpDraws=0;stacked=0;clock=t;active.clear();}
- function add(root,p,phase,direction,fx,fy,sceneInverse,pebbleFrame,variant,layout,translation,characterRoot){
-   if(!root||root.visible===false)return false;
+ function begin(t){used=0;anchors=0;warpDraws=0;warpOnlyDraws=0;stacked=0;clock=t;active.clear();}
+ function add(root,p,phase,direction,fx,fy,sceneInverse,pebbleFrame,variant,layout,translation,characterRoot,warpOnly=false){
+   if(!root||root.visible===false||warpOnly&&!(node||warpContext?.canRefraction))return false;
    const existing=active.get(root);if(existing){const freshRock=p.shape===8&&!existing.rock;merge(existing,p,variant,direction,fx,fy);if(freshRock){existing.rock=true;pebbleFrame.copy(existing.frame);return 2;}return 1;}
    const list=parts(root);let demand=0;for(const o of list)if(visible(o,root)&&geometryBounds(o.geometry))demand++;
    if(!demand||demand>cap-used)return false;
    root.updateWorldMatrix(true,true);characterRoot?.updateWorldMatrix?.(true,false);const axes=characterRoot?.matrixWorld;
    rootForward.set(0,0,1);rootUp.set(0,1,0);if(axes){rootForward.transformDirection(axes);rootUp.transformDirection(axes);}rootRise.copy(rootUp).sub(rootForward).normalize();rootDown.set(0,-1,0);rootBack.copy(rootForward).negate();
    worldFlow.set(direction?.x||0,0,direction?.y||0);if(worldFlow.lengthSq()<1e-8)worldFlow.set(1,0,0);screenFlow.set(fx,fy);
-   const record=records[anchors]||(records[anchors]={frame:new T.Matrix4()});record.start=record.end=used;record.rock=p.shape===8;record.mask=0;record.fire=false;record.surface=null;
+   const record=records[anchors]||(records[anchors]={frame:new T.Matrix4()});record.start=record.end=used;record.rock=p.shape===8;record.mask=0;record.fire=false;record.surface=null;record.warpOnly=warpOnly;
    let largest=0; // Use the main visible limb primitive, not the wrist socket, to fit the rock cloud.
    for(const o of list){
      if(!visible(o,root))continue;const b=geometryBounds(o.geometry);if(!b)continue;
-     const s=slotAt(used++,o.geometry);
+     const s=slotAt(used++,o.geometry,warpOnly);
      // Inflate around the actual mesh's center, keeping rotations, mirrors,
      // proportions and live pose; no independent limb animation.
      const inflate=o.userData?.auraTargetRings?1:o.userData?.auraPortrait?1.045:1.38,sx=inflate*(layout?.scale[0]??1),sy=inflate*(layout?.scale[1]??1),sz=inflate*(layout?.scale[2]??1);
@@ -494,7 +494,9 @@ function createLimbPool(T,scene,node,warpContext,limit){
      expanded.multiplyMatrices(sceneInverse,o.matrixWorld).multiply(offset);
      if(translation){expanded.elements[12]+=translation.x;expanded.elements[13]+=translation.y;expanded.elements[14]+=translation.z;}
      localFlow.copy(worldFlow).transformDirection(inverseWorld.copy(o.matrixWorld).invert());
-     place(s.light,o.geometry);uniforms(s.light.material,p,phase,b);resetChannels(s.light.material,o,b);s.source=o;s.bounds=b;
+     const surface=warpOnly?s.warp:s.light; // Impact uses only the refraction material, never a visible light surface.
+     place(surface,o.geometry);uniforms(surface.material,p,phase,b);resetChannels(surface.material,o,b);s.source=o;s.bounds=b;
+     if(warpOnly){if(s.light)s.light.visible=false;warpDraws++;warpOnlyDraws++;continue;}
      if(pebbleFrame){
        const score=b.extent.x*b.extent.y*b.extent.z*Math.abs(expanded.determinant());
        if(score>largest){
@@ -514,11 +516,11 @@ function createLimbPool(T,scene,node,warpContext,limit){
    }
    record.end=used;active.set(root,record);merge(record,p,variant,direction,fx,fy);pebbleFrame.copy(record.frame);anchors++;return p.shape===8?2:1;
  }
- function end(){for(let i=used;i<slots.length;i++){const s=slots[i];s.light.visible=false;if(s.warp)s.warp.visible=false;}
+ function end(){for(let i=used;i<slots.length;i++){const s=slots[i];if(s.light)s.light.visible=false;if(s.warp)s.warp.visible=false;}
    // Do not retain retired avatar geometry references in unused slots.
-   for(let i=used;i<slots.length;i++){const s=slots[i];s.light.geometry=null;s.source=null;s.bounds=null;if(s.warp)s.warp.geometry=null;}
-   return {anchors,draws:used,warpDraws,stacked};}
- function dispose(){for(const s of slots){s.detach?.();s.light.parent?.remove(s.light);s.light.material.dispose();if(s.warp){s.warp.parent?.remove(s.warp);s.warp.material.dispose();}}slots.length=0;}
+   for(let i=used;i<slots.length;i++){const s=slots[i];if(s.light)s.light.geometry=null;s.source=null;s.bounds=null;if(s.warp)s.warp.geometry=null;}
+   return {anchors,draws:used-warpOnlyDraws,warpDraws,stacked};}
+ function dispose(){for(const s of slots){s.detach?.();if(s.light){s.light.parent?.remove(s.light);s.light.material.dispose();}if(s.warp){s.warp.parent?.remove(s.warp);s.warp.material.dispose();}}slots.length=0;}
  return {begin,add,end,dispose,surface:root=>active.get(root)?.surface,markFire(root,fire){const r=active.get(root);if(r)r.fire=fire;},hasFire(root){return !!active.get(root)?.fire;}};
 }
 
@@ -935,15 +937,15 @@ function createBatch(scene,limit=capacity,options={}){
  }
  // Snapshot-based world-space gust. The proxy exists only in the batch, never
  // on the attacker's body; its +Z axis is the confirmed attack aim.
- function addImpact(start,end,aim,progress,colorOverride=null){
-   if(!ready||impactCount>=12||admitted>=cap||!start||!end||!(progress>=0&&progress<1))return false;
+ function addImpact(start,end,aim,progress){
+   if(!ready||!(node||warpContext?.canRefraction)||impactCount>=12||admitted>=cap||!start||!end||!(progress>=0&&progress<1))return false;
    impactDirection.set(aim?.x||0,aim?.y||0,aim?.z||0);if(impactDirection.lengthSq()<1e-8)impactDirection.subVectors(end,start);if(impactDirection.lengthSq()<1e-8)return false;impactDirection.normalize();
    const distance=Math.max(.15,start.distanceTo(end)),envelope=Math.sin(Math.PI*Math.min(.999,Math.max(.04,progress)));
    let proxy=impactSlots[impactCount];if(!proxy){impactGeometry??=new T.SphereGeometry(.5,20,12);impactMaterial??=new T.MeshBasicMaterial();proxy=new T.Mesh(impactGeometry,impactMaterial);impactSlots.push(proxy);}
    impactCenter.copy(start).lerp(end,.40+.20*progress);proxy.position.copy(impactCenter);proxy.quaternion.setFromUnitVectors(impactAxis,impactDirection);
    proxy.scale.set(Math.min(.42,.20+distance*.14)*envelope,Math.min(.42,.20+distance*.14)*envelope,Math.max(.12,distance*.68)*envelope);proxy.updateMatrixWorld(true);
-   Object.assign(impactProfile,profiles.livingGust,{shoutAmount:envelope});if(/^#[0-9a-f]{6}$/i.test(colorOverride))impactProfile.tint=parseInt(colorOverride.slice(1),16);
-   const accepted=limbs.add(proxy,impactProfile,progress*2,{x:impactDirection.x,y:impactDirection.z},1,0,inverse,pebbleFrame,5,null,null,proxy);
+   Object.assign(impactProfile,profiles.livingGust,{shoutAmount:envelope}); // No source tint: the impact samples scene color exclusively.
+   const accepted=limbs.add(proxy,impactProfile,progress*2,{x:impactDirection.x,y:impactDirection.z},1,0,inverse,pebbleFrame,5,null,null,proxy,true);
    if(!accepted)return false;impactCount++;admitted++;return true;
  }
  function upload(attr,n){if(attr.clearUpdateRanges){attr.clearUpdateRanges();attr.addUpdateRange(0,n);}else if(attr.updateRange){attr.updateRange.offset=0;attr.updateRange.count=n;}attr.needsUpdate=true;}
@@ -956,7 +958,7 @@ function createBatch(scene,limit=capacity,options={}){
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(wind);destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const fields of fieldBatches.values())destroyAux(fields);fieldBatches.clear();for(const batch of motifs.values())destroyAux(batch);motifs.clear();dreadProxyMaterial?.dispose();dreadProxies.length=0;siccedGeometry?.dispose();siccedMaterial?.dispose();siccedProxies.length=0;eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+windCount+limbStats.anchors+bodyFields+headFields,windAnchors:windCount,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,bodyFields,headFields,dreadHands,siccedTargets,symbolicFields:Object.fromEntries([...fieldBatches].map(([k,b])=>[k,b.count])),mentalMotifs:Object.fromEntries([...motifs].map(([k,b])=>[k,b.count])),surroundingParticles:fieldCount*MOTES_PER_FIELD,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:[...motifs.values()].filter(b=>b.count>0).length+[...fieldBatches.values()].filter(b=>b.count>0).length+casingCount+mitosis.drawCalls()+Number(count>0)+Number(windCount>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+windCount+limbStats.anchors-impactCount+bodyFields+headFields,windAnchors:windCount,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,bodyFields,headFields,dreadHands,siccedTargets,symbolicFields:Object.fromEntries([...fieldBatches].map(([k,b])=>[k,b.count])),mentalMotifs:Object.fromEntries([...motifs].map(([k,b])=>[k,b.count])),surroundingParticles:fieldCount*MOTES_PER_FIELD,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:[...motifs.values()].filter(b=>b.count>0).length+[...fieldBatches.values()].filter(b=>b.count>0).length+casingCount+mitosis.drawCalls()+Number(count>0)+Number(windCount>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 // Shared canonical fire palette; only update an emitter when its source tint changes.
 function applyFireTint(emitter,source,tint){
