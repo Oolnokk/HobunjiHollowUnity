@@ -33,7 +33,7 @@
     const current=opts.visualSizeClass||window.CreatureGenetics?.creatureSizeClass?.(kind,opts.genotype)||def.defaultSizeClass||'medium';
     const visualSizeClass=current==='small'?'medium':'large'; // Presentation only, not inheritable.
     const next={...opts,veteran,visualSizeClass,wildlifeRole:'predator',veteranSourceDenKey:opts.denKey||null,veteranSourceHerdKey:opts.herdKey||null}; // Count toward the original population without inheriting pack behavior.
-    for(const key of ['herdKey','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','denKey','denEntranceX','denEntranceY','linkedPatchId','grazingPatchId','grazingTile','patrolRoute','patrolPoints','waterTile'])delete next[key];
+    for(const key of ['herdKey','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','denKey','denEntranceX','denEntranceY','linkedPatchId','grazingPatchId','grazingTile','patrolRoute','patrolPoints','patrolIndex','waterTile','wanderRadiusPx'])delete next[key];
     return next;
   }
   function definition(def,record,tile){
@@ -43,6 +43,7 @@
   function configure(actor){
     const record=valid(actor?.veteran),spec=tier(record);if(!spec)return;
     actor.veteran=record;actor.name=spec.label+' '+actor.name;
+    actor.homeX=actor.x;actor.homeY=actor.y; // The first wander leg starts at the solitary actor, not its source population's den/station.
     actor.veteranMasteryCap=spec.mastery; // Attack mastery policy reads this spawn-time rank limit.
     actor._veteranRenderGenotype={...actor.genotype,veteranScars:record}; // Never passed into breeding or butchered genetic data.
     debug.spawned++;debug.last={kind:actor.creatureKey,name:actor.name,rank:record.rank,health:actor.maxHealth,scale:1+spec.extraScale};
@@ -57,19 +58,28 @@
       if(actor.state!=='fleeing-low-health'&&!(actor._fleeCooldownUntil>performance.now())){actor.state='fleeing-low-health';actor.targetCreature=null;actor.targetPlayer=null;}
       return true;
     }
-    if(actor.prone||actor._animalAttack||actor.telegraphState||actor.state==='chase'||actor.state==='patrol-chase')return true;
+    if(actor.prone||actor.knockbackT>0||actor._animalAttack||actor.telegraphState||actor._enemyDodge||actor.state==='searching')return true;
+    if(actor.state==='chase'&&actor.targetPlayer?.health>0&&(!actor.targetPlayer.areaId||actor.targetPlayer.areaId===actor.areaId))return true;
     actor._veteranScanS=(actor._veteranScanS||0)-dt;if(actor._veteranScanS>0)return true;
     actor._veteranScanS=.4; // Rare idle actors scan at a bounded cadence, not every frame.
-    let best=null,bestD2=(ctx.tile*10)**2;
-    const consider=other=>{
+    const radius2=(ctx.tile*10)**2; // Same bounded sight radius for all target classes.
+    let best=null,bestD2=radius2,priority=null,priorityD2=radius2;
+    const consider=(other,important=false)=>{
       if(!other||other===actor||other.health<=0||other._downed||other._denHidden||other._inCutscene||other._deathTransitionStarted||other.state==='fleeing-low-health'||fleeing(other)||!Number.isFinite(other.x)||!Number.isFinite(other.y)||(other.areaId&&other.areaId!==actor.areaId))return;
-      const d2=(actor.x-other.x)**2+(actor.y-other.y)**2;if(d2<bestD2){bestD2=d2;best=other;}
+      const d2=(actor.x-other.x)**2+(actor.y-other.y)**2;
+      if(important){if(d2<priorityD2){priorityD2=d2;priority=other;}}
+      else if(d2<bestD2){bestD2=d2;best=other;}
     };
-    for(const target of actors||[])consider(target);for(const target of players||[])consider(target);
-    for(const walker of walkers||[])if(walker.area===actor.areaId&&walker.root?.position&&!window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id)&&!window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))consider(npcProxy(walker,actor.areaId,ctx.tile));
-    if(best){
-      // Preserve native selection; only defer a selected ordinary wildlife encounter, never retarget to a farther faction/NPC.
-      if(ctx.ambientHuntGate && window.WildlifeFoodWeb?.canStartAmbientHunt?.(actor,best,players,ctx,10,'veteran')===false)return true;
+    for(const target of actors||[])consider(target,!!(target.isCompanion||target.isBandit||target.isTribeHunter||target.isPorakanekiHunter));
+    for(const target of ctx.companions||[])consider(target,true);
+    for(const target of players||[])consider(target,true);
+    for(const walker of walkers||[])if(walker.area===actor.areaId&&walker.root?.position&&!window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id)&&!window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))consider(npcProxy(walker,actor.areaId,ctx.tile),true);
+    if(priority||best){
+      // A wandering boss must not ignore nearby players or NPCs because a closer ordinary prey animal wins the ambient scan.
+      best=priority||best;
+      if(!priority&&actor.state==='patrol-chase'&&actor.targetCreature?.health>0&&actor.targetCreature.areaId===actor.areaId)return true;
+      if(!priority&&ctx.ambientHuntGate && window.WildlifeFoodWeb?.canStartAmbientHunt?.(actor,best,players,ctx,10,'veteran')===false)return true;
+      if(actor.state!=='patrol-chase'&&actor.state!=='chase'){actor.homeX=actor.x;actor.homeY=actor.y;} // Anchor the fight to this encounter, never the original den.
       if((players||[]).includes(best)||best.isPlayer||best.isCompanion){actor.state='chase';actor.targetPlayer=best;actor.targetCreature=null;}
       else{actor.state='patrol-chase';actor.targetCreature=best;actor.targetPlayer=null;}
     }
