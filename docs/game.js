@@ -1206,7 +1206,6 @@
       function enterPronePose(entity, isPlayer, direction, temporary) {
         if (entity.prone) return false;
         window.ResourceSystem?.clearWindblownProne?.(entity); // A new unrelated knockdown cannot inherit the previous gust.
-        windProneObstacleContacts.delete(entity); // Each new fall starts without accumulated travel.
         entity._temporaryKnockdownProne = temporary === true; // Used by prone recovery and the two distinct prone attack multipliers.
         entity.prone = true;
         if (beginProneAirFall(entity, isPlayer)) {
@@ -1323,7 +1322,6 @@
         return transitionCreatureToDeath(c,c.x,c.y);
       }
 
-      const windProneObstacleContacts = new WeakMap(); // Actual travel since the last contact, with a latch against pinned-wall repeats.
       const windProneMotionSample = { x: 0, y: 0, amount: 0 }; // Shared scratch for collision-owned downwind prone travel.
       function advanceWindblownProne(entity, dt, isPlayer) {
         if (!(dt > 0) || entity._knockbackLedgeFall || entity._freeJump?.phase === 'air' ||
@@ -1343,14 +1341,8 @@
         entity.x = swept.x; entity.y = swept.y;
         if (!isPlayer && checkCreaturePitDeath(entity, startX, startY)) return true;
         const blocked = swept.blockedX || swept.blockedY; // Only actual swept collision, never a clear ledge crossing.
-        let contact = windProneObstacleContacts.get(entity); // Created only while a body is actively spinning.
-        if (!contact) { contact = { travel: 0, blocked: false }; windProneObstacleContacts.set(entity, contact); }
         const traveled = Math.hypot(entity.x - startX, entity.y - startY);
-        contact.travel += traveled;
-        const canImpact = blocked && !contact.blocked && contact.travel >= TILE - 1e-6;
-        contact.blocked = blocked;
-        if (blocked) contact.travel = 0; // Even harmless contact interrupts the run-up; no wall sliding or idle frames can bank distance.
-        if (canImpact) {
+        if (window.ResourceSystem?.recordWindblownProneTravel?.(entity, startX, startY, traveled, blocked, TILE, currentArea)) {
           const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y };
           const dirX = windProneMotionSample.x, dirY = windProneMotionSample.y;
           const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY);
@@ -11652,12 +11644,12 @@
         // prone-motion cleanup can erase stale impulses without cancelling
         // the intentional footing-break launch. Input remains locked.
         if (player.proneThrowT > 0) advancePlayerProneThrow(dt);
-        else if (!advanceWindblownProne(player, dt, true)) { player.vx = 0; player.vy = 0; }
+        else if (!window.ResourceSystem?.isWindblownProne?.(player) || !advanceWindblownProne(player, dt, true)) { player.vx = 0; player.vy = 0; }
         // Once Footing has refilled, use the same in-place recovery arc that
         // the prone dodge input already used. Waiting for the dedicated throw
         // (and any ledge fall it can become) prevents the roll from cancelling
         // displacement that still has to resolve.
-        if (!(player.proneThrowT > 0) && !player._knockbackLedgeFall
+        if (player.prone && player.health > 0 && !player._downed && !(player.proneThrowT > 0) && !player._knockbackLedgeFall
             && player._freeJump?.phase !== 'air' && !(player.climbing && player._climbFall)
             && proneRecoveryReady(player)) {
           beginSomersaultRecovery();
