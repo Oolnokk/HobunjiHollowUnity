@@ -51,6 +51,9 @@ planar.end();const stats=planar.debugSnapshot();
 assert.equal(stats.warpAnchors,4);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
 const main=scene.children.find(x=>x.name==='gpu_magic_status_batch'),warp=scene.children.find(x=>x.name==='gpu_magic_warp_batch'),rocks=scene.children.find(x=>x.name==='gpu_magic_pebbles_batch');
 assert.ok(warp&&rocks&&rocks.geometry.getAttribute('pebbleIndex').count>0);
+assert.equal(stats.pebblesPerAura,36);assert.equal(stats.pebbles,432);
+assert.equal(Math.max(...rocks.geometry.getAttribute('pebbleIndex').array),35);
+assert.equal(rocks.geometry.getAttribute('uv').count,rocks.geometry.getAttribute('position').count);
 const a=new T.Matrix4(),b=new T.Matrix4();main.getMatrixAt(0,a);
 const renderer=new T.WebGPURenderer({canvas:{width:64,height:64,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}}});renderer._bindings={getSharedBindGroup:g=>g};renderer.hasFeature=()=>false;
 for(const object of [main,warp,rocks]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
@@ -80,6 +83,8 @@ const surface=scene.children.find(o=>o.name==='gpu_magic_limb_light_tsl'),surfac
 assert.equal(surface.geometry,limbGeo);assert.equal(surfaceWarp.geometry,limbGeo);assert.ok(surface.matrix.determinant()<0);assert.ok(surface.matrix.elements[12]>.2);
 for(const object of [surface,surfaceWarp]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
 limbRoot.position.x=.8;limbBatch.begin(camera,2);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.ok(surface.matrix.elements[12]>.7);
+limbBatch.begin(camera,2.5);limbBatch.add('furiousStamina',limbAnatomy);limbBatch.end();
+const shapedRocks=scene.children.find(o=>o.name==='gpu_magic_pebbles_batch'),rockFrame=new T.Matrix4();shapedRocks.getMatrixAt(0,rockFrame);assert.ok(rockFrame.determinant()>0);assert.ok(Math.abs(rockFrame.elements[12]-.8)<.01);assert.ok(rockFrame.elements[0]<.54&&Math.abs(rockFrame.elements[0])>.1);assert.equal(limbBatch.debugSnapshot().pebbles,72);
 limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
 limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy

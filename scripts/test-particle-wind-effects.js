@@ -49,6 +49,8 @@ shaped.begin(camera,1);shaped.add('frostbittenStamina',shapedAnatomy);shaped.end
 assert.equal(shaped.debugSnapshot().limbAnchors,1);assert.equal(shaped.debugSnapshot().limbWarpDraws,1);assert.equal(wind.debugSnapshot().captures,1);
 const glLight=scene.children.find(o=>o.name==='gpu_magic_limb_light_glsl');assert.equal(glLight.geometry,limbGeo);
 assert.ok(glLight.material.fragmentShader.includes('gust=t*3.8'));
+shaped.begin(camera,1.5);shaped.add('furiousStamina',shapedAnatomy);shaped.end();
+const rock=scene.children.find(o=>o.name==='gpu_magic_pebbles_batch');assert.equal(shaped.debugSnapshot().pebbles,72);assert.equal(rock.material.uniforms.stoneMap.value.name,'assets/textures/carved_smooth.png');assert.ok(rock.material.fragmentShader.includes('texture2D(stoneMap,vStoneUv)'));
 shaped.begin(null,2);shaped.end();draws.length=0;wind.render(camera);assert.equal(wind.debugSnapshot().captures,0);
 shaped.dispose();scene.remove(limbRoot);assert.equal(limbMesh.geometry,limbGeo);limbGeo.dispose();limbMesh.material.dispose();
 wind.dispose();wind.dispose();

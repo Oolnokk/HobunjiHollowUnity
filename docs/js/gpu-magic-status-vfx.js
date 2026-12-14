@@ -173,24 +173,53 @@ function warpMaterial(T,node){
 function makeAuxMesh(T,scene,geo,mat,cap,name){
  const mesh=new T.InstancedMesh(geo,mat,cap);mesh.name=name;mesh.count=0;mesh.visible=false;mesh.frustumCulled=false;mesh.raycast=()=>{};mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;mesh.userData.particleCompositor=true;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh);return mesh;
 }
+// One static, densely packed tetrahedron cloud per admitted Hronal anchor.
+const PEBBLES_PER_AURA=36; // Six times the previous count; the GPU animates all 36 in a single batch.
+const PEBBLE_TEXTURE_PATH='assets/textures/carved_smooth.png';
+const pebbleTextures=new WeakMap(); // One shared texture per Three runtime, independent of scene/batch lifetime.
+function pebbleTexture(T){
+ let tex=pebbleTextures.get(T);if(tex)return tex;
+ if(global.document&&T.TextureLoader){
+   try{tex=new T.TextureLoader().load(PEBBLE_TEXTURE_PATH);}catch(_){}
+ }
+ if(!tex){tex=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);tex.needsUpdate=true;}
+ if('colorSpace' in tex&&T.SRGBColorSpace)tex.colorSpace=T.SRGBColorSpace;
+ else if(T.sRGBEncoding)tex.encoding=T.sRGBEncoding;
+ tex.wrapS=tex.wrapT=T.ClampToEdgeWrapping;tex.name=PEBBLE_TEXTURE_PATH;pebbleTextures.set(T,tex);return tex;
+}
 function pebbleGeometry(T){
- // Exact Hronal lich shrapnel primitive (TetrahedronGeometry(.11)); shrink
- // to pebble size and repeat six static copies. Animation is vertex-side.
- const source=new T.TetrahedronGeometry(.11),positions=source.attributes.position.array,normal=source.attributes.normal.array,n=positions.length/3,vertices=new Float32Array(positions.length*6),normals=new Float32Array(normal.length*6),indices=new Float32Array(n*6);
- for(let i=0;i<6;i++){vertices.set(positions,i*positions.length);normals.set(normal,i*normal.length);indices.fill(i,i*n,(i+1)*n);}
- source.dispose();const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(vertices,3));g.setAttribute('normal',new T.BufferAttribute(normals,3));g.setAttribute('pebbleIndex',new T.BufferAttribute(indices,1));return g;
+ // Same tetrahedron as the Hronal lich. Reuse the existing per-face
+ // surface unwrap before duplicating the static geometry, preserving the
+ // PNG's own ink treatment instead of generating another outline.
+ const source=new T.TetrahedronGeometry(.11);
+ let mapped=global.HobunjiSurfaceStretchUV?.mapGeometry?.(source,{avoidCollapsedUvs:true})||source;
+ if(mapped.index){const flat=mapped.toNonIndexed();if(mapped!==source)mapped.dispose();mapped=flat;}
+ const positions=mapped.attributes.position.array,normal=mapped.attributes.normal.array,uv=mapped.attributes.uv.array,n=positions.length/3;
+ const vertices=new Float32Array(positions.length*PEBBLES_PER_AURA),normals=new Float32Array(normal.length*PEBBLES_PER_AURA),uvs=new Float32Array(uv.length*PEBBLES_PER_AURA),indices=new Float32Array(n*PEBBLES_PER_AURA);
+ for(let i=0;i<PEBBLES_PER_AURA;i++){vertices.set(positions,i*positions.length);normals.set(normal,i*normal.length);uvs.set(uv,i*uv.length);indices.fill(i,i*n,(i+1)*n);}
+ if(mapped!==source)mapped.dispose();source.dispose();
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(vertices,3));g.setAttribute('normal',new T.BufferAttribute(normals,3));g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('pebbleIndex',new T.BufferAttribute(indices,1));return g;
 }
 function pebbleMaterial(T,node){
  const common={depthTest:true,depthWrite:true,toneMapped:false};
+ const map=pebbleTexture(T); // Shared authored texture sampled once per visible fragment.
  if(node){
-   const N=T.TSL,{positionLocal,attribute,uniform,vec3,vec4,sin,cos,mix,step,fract,abs}=N,m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_lich_pebbles_tsl';
-   const time=uniform(0);m.uniforms={uTime:time};const i=attribute('pebbleIndex','float'),style=attribute('magicStyle','vec4'),a=time.mul(.7).add(i.mul(2.399963)).add(style.w),r=sin(i.mul(7.7)).mul(.07).add(.32),q=positionLocal.mul(.30),spin=a.mul(2);
-   m.positionNode=vec3(q.x.mul(cos(spin)).sub(q.z.mul(sin(spin))),q.y,q.x.mul(sin(spin)).add(q.z.mul(cos(spin)))).add(vec3(cos(a).mul(r),sin(a.mul(1.6).add(i)).mul(.20),sin(a).mul(.30)));
-   const color=mix(vec3(.171,.124,.100),vec3(.83,.21,.035),step(.77,fract(i.mul(.37))));m.fragmentNode=vec4(color.mul(abs(attribute('normal','vec3').y).mul(.32).add(.68)),1);return m;
+   const N=T.TSL,{positionLocal,attribute,uniform,vec3,vec4,sin,cos,mix,step,fract,abs,sqrt,max,texture,uv}=N,m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_lich_pebbles_tsl';
+   const time=uniform(0);m.uniforms={uTime:time};
+   const i=attribute('pebbleIndex','float'),style=attribute('magicStyle','vec4'),seed=fract(i.mul(.61803399)),a=time.mul(seed.mul(.7).add(.8)).add(i.mul(2.399963)).add(style.w);
+   // Stratified latitudes and radii, not one thin ring. Most particles
+   // circulate just inside the light boundary, leaving room for the limb.
+   const y=i.add(.5).div(PEBBLES_PER_AURA).mul(2).sub(1),horizontal=sqrt(max(0,y.mul(y).oneMinus())),radius=seed.mul(.105).add(.315),spin=a.mul(2.1);
+   const q=positionLocal.mul(seed.mul(.23).add(.24));
+   m.positionNode=vec3(q.x.mul(cos(spin)).sub(q.z.mul(sin(spin))),q.y,q.x.mul(sin(spin)).add(q.z.mul(cos(spin)))).add(vec3(cos(a).mul(horizontal).mul(radius),y.mul(radius).add(sin(a.mul(1.7)).mul(.018)),sin(a).mul(horizontal).mul(radius)));
+   const color=mix(vec3(.58,.43,.34),vec3(1,.48,.17),step(.82,fract(i.mul(.37))));
+   const art=texture(map,uv()).rgb;
+   m.fragmentNode=vec4(art.mul(color).mul(abs(attribute('normal','vec3').y).mul(.32).add(.68)),1);return m;
  }
- return new T.ShaderMaterial({...common,name:'gpu_magic_lich_pebbles_glsl',uniforms:{uTime:{value:0}},vertexShader:'attribute float pebbleIndex;attribute vec4 magicStyle;uniform float uTime;varying vec3 vColor;void main(){float i=pebbleIndex,a=uTime*.7+i*2.399963+magicStyle.w,r=sin(i*7.7)*.07+.32;vec3 q=position*.30;float spin=a*2.0;vec3 p=vec3(q.x*cos(spin)-q.z*sin(spin),q.y,q.x*sin(spin)+q.z*cos(spin))+vec3(cos(a)*r,sin(a*1.6+i)*.20,sin(a)*.30);vColor=mix(vec3(.171,.124,.100),vec3(.83,.21,.035),step(.77,fract(i*.37)))*(abs(normal.y)*.32+.68);gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.0);}',fragmentShader:'varying vec3 vColor;void main(){gl_FragColor=vec4(vColor,1.0);\n#include <encodings_fragment>\n}'});
+ return new T.ShaderMaterial({...common,name:'gpu_magic_lich_pebbles_glsl',uniforms:{uTime:{value:0},stoneMap:{value:map}},
+ vertexShader:'attribute float pebbleIndex;attribute vec4 magicStyle;uniform float uTime;varying vec3 vColor;varying vec2 vStoneUv;void main(){float i=pebbleIndex,seed=fract(i*.61803399),a=uTime*(seed*.7+.8)+i*2.399963+magicStyle.w,y=(i+.5)/36.0*2.0-1.0,h=sqrt(max(0.0,1.0-y*y)),r=seed*.105+.315;vec3 q=position*(seed*.23+.24);float spin=a*2.1;vec3 p=vec3(q.x*cos(spin)-q.z*sin(spin),q.y,q.x*sin(spin)+q.z*cos(spin))+vec3(cos(a)*h*r,y*r+sin(a*1.7)*.018,sin(a)*h*r);vColor=mix(vec3(.58,.43,.34),vec3(1.0,.48,.17),step(.82,fract(i*.37)))*(abs(normal.y)*.32+.68);vStoneUv=uv;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.0);}',
+ fragmentShader:'uniform sampler2D stoneMap;varying vec3 vColor;varying vec2 vStoneUv;void main(){gl_FragColor=vec4(texture2D(stoneMap,vStoneUv).rgb*vColor,1.0);\n#include <encodings_fragment>\n}'});
 }
-
 
 function limbMaterial(T,node,isWarp){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.FrontSide};
@@ -245,11 +274,12 @@ function createLimbPool(T,scene,node,warpContext,limit){
  function uniforms(m,p,phase,b){const u=m.uniforms;u.uTime.value=clock;u.shape.value=p.shape;u.speed.value=p.speed;u.phase.value=phase;u.tint.value.setHex(p.tint);u.center.value.copy(b.center);u.extent.value.copy(b.extent);u.localFlow.value.copy(localFlow);u.screenFlow.value.copy(screenFlow);}
  function place(object,g){object.geometry=g;object.matrix.copy(expanded);object.matrixWorldNeedsUpdate=true;object.visible=true;}
  function begin(t){used=0;anchors=0;warpDraws=0;clock=t;}
- function add(root,p,phase,direction,fx,fy,sceneInverse){
+ function add(root,p,phase,direction,fx,fy,sceneInverse,pebbleFrame){
    if(!root||root.visible===false)return false;
    const list=parts(root);let demand=0;for(const o of list)if(visible(o,root)&&geometryBounds(o.geometry))demand++;
    if(!demand||demand>cap-used)return false;
    root.updateWorldMatrix(true,true);worldFlow.set(direction?.x||0,0,direction?.y||0);if(worldFlow.lengthSq()<1e-8)worldFlow.set(1,0,0);screenFlow.set(fx,fy);
+   let largest=0; // Use the main visible limb primitive, not the wrist socket, to fit the rock cloud.
    for(const o of list){
      if(!visible(o,root))continue;const b=geometryBounds(o.geometry);if(!b)continue;
      const s=slotAt(used++,o.geometry);
@@ -260,6 +290,18 @@ function createLimbPool(T,scene,node,warpContext,limit){
      expanded.multiplyMatrices(sceneInverse,o.matrixWorld).multiply(offset);
      localFlow.copy(worldFlow).transformDirection(inverseWorld.copy(o.matrixWorld).invert());
      place(s.light,o.geometry);uniforms(s.light.material,p,phase,b);
+     if(p.shape===8&&pebbleFrame){
+       const score=b.extent.x*b.extent.y*b.extent.z*Math.abs(expanded.determinant());
+       if(score>largest){
+         largest=score;
+         // Map normalized cloud coordinates into the inflated limb bounds.
+         // Reflect one local axis back for InstancedMesh (negative instance
+         // determinants are unsupported); the cloud is symmetric in that axis.
+         const mirror=expanded.determinant()<0?-1:1;
+         offset.makeScale(b.extent.x*2*mirror,b.extent.y*2,b.extent.z*2);offset.setPosition(b.center);
+         pebbleFrame.multiplyMatrices(expanded,offset);
+       }
+     }
      const needsWarp=(p.shape===6||p.shape===7||p.shape===9)&&(node||warpContext?.canRefraction);
      if(needsWarp){if(!s.warp){s.warp=makeMesh(o.geometry,limbMaterial(T,node,true));if(!node)s.detach=warpContext.registerRefractionMesh(s.warp);}
        place(s.warp,o.geometry);uniforms(s.warp.material,p,phase,b);warpDraws++;
@@ -290,6 +332,7 @@ function createBatch(scene,limit=capacity,options={}){
  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
  scene.add(mesh);
  const position=new T.Vector3(),scale=new T.Vector3(),toward=new T.Vector3(),cameraRotation=new T.Quaternion(),sceneRotation=new T.Quaternion(),matrix=new T.Matrix4(),inverse=new T.Matrix4(),tint=new T.Color();
+ const pebbleFrame=new T.Matrix4(); // Conforming Hronal cloud transform is written by the live limb pool.
  const viewRotation=new T.Quaternion(),billboardRotation=new T.Quaternion(),roll=new T.Quaternion(),axis=new T.Vector3(0,0,1),flow=new T.Vector3(); // Project actual world movement direction into the camera-facing wind artwork.
  const node=!!(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial),warpContext=options.refractionContext;
  let warp=null,pebbles=null,warpCount=0,pebbleCount=0,fireCount=0,fireSource=options.fireTemplate||null,loadingFire=false,previousTime=null,fireDelta=0;
@@ -353,8 +396,8 @@ function createBatch(scene,limit=capacity,options={}){
        continue; // No tinted quad, not even on unsupported renderers.
      }
      admitted++;
-     const limb=p.shape>=6&&p.shape<=9&&/(Hand|Foot)$/.test(p.anchors[i])&&limbs.add(anatomy.surfaceNode?.(p.anchors[i]),p,slotPhase,direction,fx,fy,inverse);
-     if(limb){if(p.shape===8){pebbles??=aux('pebbles');addAux(pebbles,pebbleCount++,p,slotPhase,1,0);localizedFire=addFire()||localizedFire;}continue;}
+     const limb=p.shape>=6&&p.shape<=9&&/(Hand|Foot)$/.test(p.anchors[i])&&limbs.add(anatomy.surfaceNode?.(p.anchors[i]),p,slotPhase,direction,fx,fy,inverse,pebbleFrame);
+     if(limb){if(p.shape===8){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);localizedFire=addFire()||localizedFire;}continue;}
      mesh.setMatrixAt(count,matrix);
      if(slotProfiles[count]!==p||slotPhases[count]!==slotPhase){
        slotProfiles[count]=p;slotPhases[count]=slotPhase;appearanceDirty=true;
@@ -377,7 +420,7 @@ function createBatch(scene,limit=capacity,options={}){
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,canonicalFireAnchors:fireCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
