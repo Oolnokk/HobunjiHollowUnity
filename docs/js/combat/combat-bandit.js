@@ -523,7 +523,8 @@
       await window.NpcAvatarPreview.renderProfileToCanvas(headMaskCanvas, profile, { forceEyesOpen: true, headCosmeticsOnly: true });
     }
     const headGate = window.PNGPlaneAvatar.npcHeadGateFor?.(roster.appearance?.speciesId, roster.headGate) ?? roster.headGate; // All non-Harlyao humanoid enemies default to legacy; authored workshop overrides and skeleton defaults remain intact.
-    const neckPivotPx = roster.rootledoot ? null : (window.PNGPlaneAvatar.detectHeadRigPixels?.(headCanvas, originalHeadRigFront, 12)?.pivotPx
+    const headPixels = roster.rootledoot ? null : window.PNGPlaneAvatar.detectHeadRigPixels?.(headCanvas, originalHeadRigFront, 12); // Reuse the authored head scan for both the neck pivot and ranged hit classification.
+    const neckPivotPx = roster.rootledoot ? null : (headPixels?.pivotPx
       || window.PNGPlaneAvatar.detectNeckPivotPx?.(originalHeadRigFront, 12)); // A Rootledoot is a single rigid root portrait, not an articulated head.
     const neckPivotNormalized = neckPivotPx
       ? { x: neckPivotPx.x / frontCanvas.width, y: neckPivotPx.y / frontCanvas.height }
@@ -615,7 +616,6 @@
     group.userData.portraitModelWidth = modelWidth;
     group.userData.portraitModelHeight = modelHeight;
     if (frontNeckSkin) {
-      const headPixels = window.PNGPlaneAvatar.detectHeadRigPixels?.(headCanvas, originalHeadRigFront, 12);
       group.userData.sourceCanvas = originalHeadRigFront;
       group.userData.neckRig = {
         available:true, skinnedPlane:frontNeckSkin.mesh,
@@ -623,6 +623,7 @@
         neckLocal:{...frontNeckSkin.neckLocal}, // Plane-space neck pivot; the bone's own position is now relative to the spine bone.
         spinePosteriorY:frontNeckSkin.spinePosteriorY,
         spineBase:frontNeckSkin.spineBase,
+        detectionMethod:headPixels?.method, // RangedWeapons requires a genuine head-only alpha centroid, not a fallback neck pivot.
         headCentroidPx:headPixels?.centroidPx || neckPivotPx,
         headBoundsPx:window.PNGPlaneAvatar.headGateBounds?.(headPixels?.boundsPx, headGate, roster.appearance?.speciesId, headMaskCanvas, false, roster.equippedCosmetics) || headPixels?.boundsPx || null,
       }; // Head-relative poses (including blowguns) now share the player's real mouth/head frame.
