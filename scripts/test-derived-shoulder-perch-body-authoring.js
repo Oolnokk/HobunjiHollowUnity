@@ -18,7 +18,7 @@ const host = { // In-memory profile and appearance registries consumed by every 
 const donorPerches = { // Donor fixture values plus the Mao-ao reference, all authored independent of pose-orbit scale.
   'tletingan::male': 0.957582, 'tletingan::female': 1.016629,
   'engh-sho::male': 0.896974, 'engh-sho::female': 0.950541,
-  'mashtzarr::male': 1.569091, 'mashtzarr::female': 1.3575,
+  'mashtzarr::male': 1.569091, 'mashtzarr::female': 1.433186,
   'mao-ao::male': 1, 'mao-ao::female': 0.972531,
 };
 const donorPortraitScales = { tletingan: 0.85, 'engh-sho': 0.95, mashtzarr: 1.18, 'mao-ao': 0.8 }; // Latest authored portraitScale, consumed when constructing each donor fixture.

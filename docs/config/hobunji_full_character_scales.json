@@ -171,14 +171,14 @@
     "female": {
       "height": 0.99,
       "beltlineHeightPercent": 28.8933,
-      "x": 0.7610344827586207,
+      "x": 0.8482614190287054,
       "y": 0.99,
       "portraitHeight": 0.99,
       "legLength": 0.99,
-      "handScale": 1.0771465143757384,
-      "footScale": 1.265647154391493,
-      "head": 0.5482320280537699,
-      "offsetY": -0.095
+      "handScale": 1.118232383597538,
+      "footScale": 1.177086719576356,
+      "head": 0.5976018688696423,
+      "offsetY": -0.02
     }
   },
   "mammakhbuur": {
