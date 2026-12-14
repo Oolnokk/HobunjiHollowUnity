@@ -658,9 +658,12 @@
   function withHeldBabyDepth(camera,draw){
     lastHeldBabyRearView=false;
     if(held?.kind!=='familyBaby'||!held.group?.visible||!camera?.matrixWorld)return draw();
+    // A hidden carrier (cutscene/zone transition) must not modify even the child's render state.
+    for(let node=held.group.parent;node;node=node.parent)if(node.visible===false)return draw();
     const portrait=backCarryPortrait(carryDeps()?.playerMesh);
     if(!portrait?.matrixWorld)return draw();
-    camera.updateMatrixWorld?.();
+    if(camera.updateWorldMatrix)camera.updateWorldMatrix(true,false);
+    else camera.updateMatrixWorld?.();
     portrait.updateWorldMatrix?.(true,false);
     const p=portrait.matrixWorld.elements,c=camera.matrixWorld.elements; // Live portrait +Z and camera.
     const rear=camera.isOrthographicCamera
@@ -3076,6 +3079,7 @@
     // Shared carry pose for non-player carriers (FamilyBabyBurdens.spouseCarry): same math as the player.
     solveCarryMount,carrierPosteriorLocal,mountCarryOnPortrait,
     withHeldBabyDepth,
+    refreshFamilyCarryRendering:burden=>{if(burden&&(held===burden||backCarried===burden))setHeldRearXray(burden);}, // Immediate proxy rebuild reconciliation, not a render-loop scan.
     isHeldBabySortMesh:mesh=>heldRenderOrders.get(mesh)?.mode==='heldBaby'||heldBabyLimbs.has(mesh), // Only the live hand slot.
     isStowedSortMesh:mesh=>stowedDepthMeshes.has(mesh)||heldRenderOrders.get(mesh)?.mode==='stowed',
     stowedDepthParts:()=>stowedDepthMeshes.values(),
@@ -3087,7 +3091,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Held children use physical depth, with rear-portrait priority for their carrier.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,heldBabyDepth:{active:held?.kind==='familyBaby',rearView:lastHeldBabyRearView,limbs:heldBabyLimbs.size,renderOrder:held?.kind==='familyBaby'?CARRIED_VESSEL_RENDER_ORDER:null},heldBabyMount:held?.kind==='familyBaby'?{carrierPosteriorY:window.PlayerBodyTransformComposer?.getPosteriorY?.(),bodyHeight:carryDeps()?.playerMesh?.userData?.portraitModelHeight,position:held.group.position.toArray(),anchor:held.data?.carryable?.billboardAnchor}:null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Held children use physical depth, with rear-portrait priority for their carrier.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,heldBabyDepth:{active:held?.kind==='familyBaby',rearView:lastHeldBabyRearView,limbs:heldBabyLimbs.size,renderOrder:held?.kind==='familyBaby'?CARRIED_VESSEL_RENDER_ORDER:null},heldBabyMount:held?.kind==='familyBaby'?{carrierPosteriorY:window.PlayerBodyTransformComposer?.getPosteriorY?.(),bodyHeight:carryDeps()?.playerMesh?.userData?.portraitModelHeight,position:held.group?.position?.toArray?.()||null,anchor:held.data?.carryable?.billboardAnchor}:null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null,flameBubbleColors:v.flameBubbleColors||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),
