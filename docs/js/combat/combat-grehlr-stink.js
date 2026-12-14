@@ -244,7 +244,7 @@
     state.hitCount = 0;
     state.windedApplied = 0;
 
-    for (const target of gatherTargets(creature, deps)) {
+    for (const target of state.wildlifeTarget?(targetIsUsable(creature,state.target)?[state.target]:[]):gatherTargets(creature, deps)) {
       if (!deps.inCone(creature.x, creature.y, state.sprayAngle, target.x, target.y, rangePx, halfConeRad)) continue;
       state.hitCount += 1;
       state.windedApplied += applyWindedStamina(target, creature);
@@ -292,13 +292,14 @@
     state.stage = 'lunge'; // Attack selection immediately hands movement to this attack, not the chase AI.
     state.t = 0;
     state.target = target;
-    state.targetKind = targetKindFor(creature, target, deps);
+    state.wildlifeTarget=context?.wildlifeTarget===true;
+    state.targetKind = state.wildlifeTarget?'creature':targetKindFor(creature, target, deps);
     window.Combat.animalAttacks.beginConeLunge(creature, state, context, deps, {
       rangePx: tuning.RANGE_TILES * deps.TILE, // The real spray cone decides where the Grehlr stops.
       halfConeRad: tuning.HALF_CONE_DEG * Math.PI / 180,
       maxDistancePx: tuning.LUNGE_MAX_TILES * deps.TILE,
       speedPxS: creature.isCompanion ? Math.max(tuning.LUNGE_SPEED_TILES_S, tuning.LUNGE_MAX_TILES / (window.Combat?.animalAttacks?.companionLungeTuning?.durationS || 0.12)) * deps.TILE : tuning.LUNGE_SPEED_TILES_S * deps.TILE, // Companion special uses a weapon-speed approach; wild spray retains its authored charge.
-      targets: gatherTargets(creature, deps),
+      targets: state.wildlifeTarget?(targetIsUsable(creature,target)?[target]:[]):gatherTargets(creature, deps),
     });
     state.startFacing = state.lungeAngle;
     state.sprayAngle = state.lungeAngle; // A single committed direction is used by movement and the rear emitter.

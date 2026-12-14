@@ -356,7 +356,10 @@
       afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER },
       attacker: creature, animalAttackId: 'causticPellet', // Delayed projectile keeps its own mastery identity.
     }; // Used to make the projectile affliction-heavy while explicitly preserving zero default ranged Footing damage.
-    if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
+    if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(creature,target,damage,{
+      sourceX:projectile.prevX,sourceY:projectile.prevY,knockback:tuning.KNOCKBACK_PX_S,options,damageCreature:deps.damageCreature,
+    });
+    else if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
       if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
       else deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Workshop/legacy deps without the authority.
     }
@@ -388,7 +391,7 @@
       distancePx: 0,
       maxDistancePx: tuning.PROJECTILE_RANGE_TILES * deps.TILE,
       mesh,
-      targets: gatherTargets(creature, deps),
+      targets: state.wildlifeTarget?[{kind:'creature',ref:state.target}]:gatherTargets(creature, deps), // No unintended player-party interception.
       dead: false,
     }; // Used for the complete in-flight pellet state during this animal attack.
     if (mesh) {
@@ -493,7 +496,8 @@
     state.stage = 'charge';
     state.t = 0;
     state.target = context?.target || null;
-    state.targetKind = targetKindFor(creature, state.target, deps); // Used as debug/route metadata for the intended actor.
+    state.wildlifeTarget=context?.wildlifeTarget===true; // Animal fights retain the committed opponent.
+    state.targetKind = state.wildlifeTarget?'creature':targetKindFor(creature, state.target, deps); // Used as debug/route metadata for the intended actor.
     state.fired = false;
     state.projectiles = [];
     state.lastResult = 'CHARGING';

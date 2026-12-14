@@ -6,7 +6,7 @@
 
   const PROFILES = Object.freeze({
     nelk: Object.freeze({ hunts: ['puktuk'], huntRadiusTiles: 13 }),
-    puktuk: Object.freeze({ forage: 'burrow', particles: 'snow', fightBackAgainst: ['nelk'] }),
+    puktuk: Object.freeze({ forage: 'burrow', particles: 'snow', fleeFrom: ['nelk'] }),
     nazgraku: Object.freeze({ forage: 'berry-tuber', particles: 'dirt', guardFood: true }),
   }); // Species-driven food/defense declarations; future species add rules here, not diet enums.
   const BOLT_MIN_TILES = 1.2; // Used by forage destination generation.
@@ -258,16 +258,14 @@
   }
   function onSkirmishHit(attacker, target) {
     if (!target || !attacker || target.health <= 0) return;
-    const counter = profile(target)?.fightBackAgainst;
-    if (!counter?.includes(kindOf(attacker)) || target.health / (target.maxHealth || 1) <= 0.3) return;
+    if (target.veteran || target._nestDefense || !profile(target)?.fleeFrom?.includes(kindOf(attacker))) return;
     target._animalSleeping = false;
-    target.state = 'patrol-chase';
-    target.targetCreature = attacker; // Defending does not make Puktuk hunt unprovoked.
-    const state = stateFor(target);
-    state.phase = 'rest';
-    state.t = 0;
-    debug.defensive++;
-    debug.last = 'puktuk retaliated against ' + kindOf(attacker);
+    cancelForage(target); // Release the current dig/chew pose before starting a collision-aware escape.
+    if (!window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) {
+      target.state = 'fleeing-low-health'; // Legacy isolated tools without the threat module retain the ordinary retreat path.
+      target.targetCreature = null; target.targetPlayer = null;
+    }
+    debug.last = 'puktuk fled from ' + kindOf(attacker);
     window.__farmLog?.('[food-web] ' + debug.last, 'wildlife');
   }
   function isDefending(c) { return !!stateForIfPresent(c)?.guardTarget; }

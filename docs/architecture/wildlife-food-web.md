@@ -4,10 +4,10 @@ The wildlife food web extends the existing `updateHostiles` and `WildlifeSpawn` 
 
 ## Rules instead of three food factions
 
-`docs/js/wildlife-food-web.js` exports `window.WildlifeFoodWeb.PROFILES`. A species may independently declare `hunts`, `forage`, `particles`, `fightBackAgainst`, and `guardFood`:
+`docs/js/wildlife-food-web.js` exports `window.WildlifeFoodWeb.PROFILES`. A species may independently declare `hunts`, `forage`, `particles`, `fleeFrom`, and `guardFood`:
 
 - **Nelk:** hunts Puktuk only. It acquires the nearest eligible live Puktuk within 13 tiles at a throttled interval, regardless of foliage-patch assignment. Being a carnivore does not mean it automatically targets every creature or player.
-- **Puktuk:** non-hostile, grouped Western Slope foragers. Their food is *small burrowing animals in snow*, represented by a repeatedly generated nearby dig site, without spawning or allocating an actual prey actor. Puktuk retaliates against Nelk when struck, but retreats after its Health falls to the existing skirmish threshold.
+- **Puktuk:** non-hostile, grouped Western Slope foragers. Their food is *small burrowing animals in snow*, represented by a repeatedly generated nearby dig site, without spawning or allocating an actual prey actor. Puktuk flees when approached by predators or struck by Nelk, using collision-aware panic rather than an ordinary counterattack. Even when cornered it continues attempting escape; temporary nest defense remains a separate behavior.
 - **Nazgraku:** non-hunting Northern Cliffs gatherers, in one extra three-to-five-animal forager group, independent of the two daily rotating Moot/Voorg-Ass herd slots. They seek existing wild berry bushes first (using `WildBerries.nearestAvailableBerry`, reservations, and `removeBerryBush`); otherwise, they assign a hidden tuber tile. They fight animals, bandits, and players that approach their food site and stop pursuing after the intruder leaves.
 
 The old `diet` and `wildlifeRole` values remain compatibility hints for barn fodder, earlier species, and Porakaneki faction logic. They do **not** define the new selective hunting relationships.
@@ -33,7 +33,7 @@ Actual combat-equipped NPCs (bandits/Porakaneki) use the existing actor-vs-actor
 ## Integration and diagnostics
 
 - `game.js`: food-web targeting before ordinary aggro, optional foraging branch after overnight den behavior, sprite pose before mesh sync, global particle tick, and cleanup on death.
-- `wildlife-spawn.js`: independent forager group slots, Puktuk defensive skirmish callback, and Western Slope Puktuk/Nelk den registration.
+- `wildlife-spawn.js`: independent forager group slots, Puktuk flight skirmish callback, and Western Slope Puktuk/Nelk den registration.
 - `creature-genetics.js`: Puktuk no longer occupies the generic predator/farm-meat-diet category.
 - `scripts/test-wildlife-food-web.js`: no-WebGL behavioral checks.
 - `window.WildlifeFoodWeb.getDebug()` and `window.__farmLog` report hunting, defense, diving, chewing, and particle count for mobile-safe inspection.

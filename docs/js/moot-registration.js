@@ -52,6 +52,8 @@
       aggroRangePx: tile * 8, leashRangePx: tile * 8.5,
       attackDamage: 18, guardChargeDamage: 18, attackTag: 'blunt',
       attackRangePx: tile * 1.4, attackHalfConeRad: Math.PI / 3,
+      chargeEngageRangePx: tile * 6.4, // Used by the AI selector; only the shorter attack cone actually hits.
+      acceleratingCharge: true, // Enables the Moot-specific running version of native Guard Charge.
       attackStaminaCost: 11, attackCooldownS: 2.0,
       attacks: ['guardCharge'], realAttackEvery: 1, // Reuse the native cone charge; it now deals blunt Health damage for this species.
       defaultSizeClass: existing.defaultSizeClass || 'large',
@@ -67,6 +69,8 @@
       ...existingMother,
       label: 'Herd-Mother',
       hostile: false,
+      acceleratingCharge: baseMoot.acceleratingCharge,
+      chargeEngageRangePx: baseMoot.chargeEngageRangePx,
       defaultSizeClass: 'large',
       spriteAspect: baseMoot.spriteAspect,
       lootPool: baseMoot.lootPool,

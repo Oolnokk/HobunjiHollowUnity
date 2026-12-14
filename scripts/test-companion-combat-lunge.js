@@ -168,4 +168,119 @@ const wildTired = { ...tired, isCompanion: false, stamina: 7, _animalAttack: nul
 assert.equal(attacks.start(wildTired, 'costlySpecial', { target }), true, 'pet Stamina restriction must not disable wild signature attacks');
 attacks.cancel(wildTired);
 
+
+// Moot uses the same dispatcher, but separates the engagement radius from the contact cone.
+sandbox.window.Combat.meleeHit = (c, t, opts) => Math.hypot(t.x - c.x, t.y - c.y) <= opts.rangePx;
+const moot = { ...actor, creatureKey: 'moot', x: 0, y: 0, isCompanion: false, _animalAttack: null,
+  def: { ...actor.def, attackRangePx: TILE * 1.4, chargeEngageRangePx: TILE * 6.4, acceleratingCharge: true, guardChargeDamage: 18 } };
+const mootHits = []; // Capture health damage, knockback, and blunt tag from the real native dispatcher.
+sandbox.window.Combat.deps.damagePlayer = (...args) => mootHits.push(args);
+assert.equal(attacks.companionEngagementRangePx(moot, TILE), TILE * 6.4);
+function runMoot(distance, frameS, wallX = Infinity) {
+  const victim = { ...target, x: distance, y: 0 };
+  const runner = { ...moot, x: 0, _animalAttack: null };
+  sandbox.window.Combat.deps.players = [victim];
+  sandbox.window.Combat.deps.canOccupyAt = x => x <= wallX;
+  assert(attacks.start(runner, 'guardCharge', { target: victim }));
+  const firstX = runner.x;
+  attacks.update(runner, frameS);
+  const firstStep = runner.x - firstX;
+  const secondX = runner.x;
+  if (attacks.isBusy(runner)) attacks.update(runner, frameS);
+  const secondStep = runner.x - secondX;
+  for (let step = 0; step < 240 && attacks.isBusy(runner); step++) attacks.update(runner, frameS);
+  assert(!attacks.isBusy(runner), 'running charge finishes within its finite travel budget');
+  return { runner, firstStep, secondStep };
+}
+runMoot(TILE, 1/60);
+assert.equal(mootHits[0][0], 18, 'close contact uses base damage');
+assert.equal(mootHits[0][3], 450, 'close contact uses base knockback');
+assert.equal(mootHits[0][4].tag, 'blunt');
+const farCharge = runMoot(TILE * 6, 1/60);
+assert(farCharge.secondStep > farCharge.firstStep, 'running charge accelerates');
+assert(mootHits[1][0] > mootHits[0][0] && mootHits[1][3] > mootHits[0][3], 'longer travel increases damage and knockback');
+assert(mootHits[1][0] <= 54 && mootHits[1][3] <= 1125);
+const slowerFrames = runMoot(TILE * 6, 1/30);
+assert(Math.abs(slowerFrames.runner.x - farCharge.runner.x) <= TILE * .21, 'frame rate changes travel only within the bounded contact substep');
+assert(Math.abs(mootHits[2][0] - mootHits[1][0]) < 1.5, 'damage remains stable across frame rates');
+const wallCharge = runMoot(TILE * 6, 1/60, TILE);
+assert(wallCharge.runner.x <= TILE);
+assert.equal(mootHits.length, 3, 'blocked charge cannot damage a distant target');
+sandbox.window.Combat.deps.canOccupyAt = () => true;
+
+// Actual herd charge: a closer player and herd mate must not intercept the committed strike.
+const herdVictim = { ...target, x:TILE*5, y:0, health:60, herdKey:'opposing' };
+const herdMoot = { ...moot, x:0, y:0, stamina:100, health:100, herdKey:'moot', attackCooldownT:0, _animalAttack:null, def:{...moot.def,attacks:['guardCharge']} };
+const friendly = { ...herdVictim, x:TILE, herdKey:'moot' };
+const unrelatedPlayer = { ...target, x:TILE, isPlayer:true };
+const factionHits = [];
+sandbox.window.SharedHerdCombat = { fighting: c => c === herdMoot };
+sandbox.window.Combat.deps.players = [unrelatedPlayer];
+sandbox.window.Combat.deps.hostileObjects = new Set([herdMoot,herdVictim,friendly]);
+sandbox.window.Combat.deps.companionObjects = [];
+sandbox.window.Combat.deps.damageCreature = (...args) => factionHits.push(args);
+assert(!attacks.tryWildlifeCharge(herdMoot,friendly,TILE),'cannot charge its own herd');
+assert(attacks.tryWildlifeCharge(herdMoot,herdVictim,TILE*5),'commits at extended range');
+assert.equal(herdMoot.stamina,90,'native cost paid once');
+for(let i=0;i<240&&attacks.isBusy(herdMoot);i++)attacks.update(herdMoot,1/60);
+assert.equal(factionHits.length,1);
+assert.equal(factionHits[0][0],herdVictim);
+assert.equal(factionHits[0][5].factionCombat,true);
+assert.equal(factionHits[0][5].friendlyFire,true);
+assert.equal(mootHits.length,3,'unrelated player never receives faction charge');
+herdMoot.x=0;herdMoot.attackCooldownT=0;herdMoot.stamina=0;
+assert(!attacks.tryWildlifeCharge(herdMoot,herdVictim,TILE*5),'unaffordable charge never commits');
+herdMoot.stamina=100;
+assert(attacks.tryWildlifeCharge(herdMoot,herdVictim,TILE*5));
+herdVictim.areaId='other';
+assert.equal(attacks.update(herdMoot,1/60),false,'cross-area target cancels charge');
+assert(!attacks.isBusy(herdMoot));
+assert.equal(factionHits.length,1);
+assert(game.includes('tryWildlifeCharge?.(c,prey,pdist)'),'hostile AI starts the named attack');
+assert(game.includes('c._voorgRearKickThreat || c._animalAttack?.ctx?.wildlifeTarget'),'patrol-chase preserves committed strikes');
+// Native wildlife Pounce commits to an actual creature, not the unrelated player in its leap path.
+const wildVictim = {...target, x:TILE*2, health:50, herdKey:'rival'};
+const wildHunter = {...actor, isCompanion:false, creatureKey:'gar-wolf', x:0, y:0, stamina:100, maxStamina:100, herdKey:'pack', attackCooldownT:0, _animalAttack:null,
+  def:{...actor.def, attacks:['pounce'], attackDamage:12}};
+const wildlifeHits = []; // Capture the native skirmish authority, including named hit details.
+sandbox.window.WildlifeSpawn = {applyWildlifeSkirmishDamage(...args){wildlifeHits.push(args);}};
+sandbox.window.Combat.deps.players = [unrelatedPlayer];
+assert(!attacks.tryWildlifePounce(wildHunter,{...wildVictim,herdKey:'pack'},TILE*2,TILE*3),'same herd cannot be targeted');
+assert(!attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*4,TILE*3),'outside authored reach cannot commit');
+wildHunter.stamina=0;
+assert(!attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*2,TILE*3),'cannot commit without full stamina payment');
+wildHunter.stamina=100;
+assert(attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*2,TILE*3));
+assert.equal(wildHunter._animalAttack.state.targets.length,1);
+assert.equal(wildHunter._animalAttack.state.targets[0].ref,wildVictim);
+assert(wildHunter.stamina<90,'native extra pounce cost is funded as well as base');
+for(let i=0;i<240&&attacks.isBusy(wildHunter);i++)attacks.update(wildHunter,1/60);
+assert.equal(wildlifeHits.length,1);
+assert.equal(wildlifeHits[0][1],wildVictim);
+assert.equal(wildlifeHits[0][2],12);
+assert.equal(wildlifeHits[0][3].options.tag,'sharp');
+assert.equal(mootHits.length,3,'wildlife Pounce never damages an unrelated player');
+wildHunter.x=0;wildHunter.attackCooldownT=0;wildHunter.stamina=100;
+assert(attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*2,TILE*3));
+wildVictim.areaId='other';
+assert.equal(attacks.update(wildHunter,1/60),false,'cross-area Pounce cancels');
+assert.equal(wildlifeHits.length,1);
+assert(game.includes('tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c))'),'actual patrol-chase invokes native Pounce');
+// Native non-Moot Guard Charge also uses the intended wildlife damage owner.
+const ordinaryCharge={...wildHunter,x:0,y:0,stamina:100,attackCooldownT:0,_animalAttack:null,def:{...wildHunter.def,attacks:['guardCharge'],guardChargeDamage:7}};
+const chargeVictim={...wildVictim,areaId:'cliffs',x:TILE*.7};
+assert(attacks.tryWildlifeCharge(ordinaryCharge,chargeVictim,TILE*.7));
+for(let i=0;i<60&&attacks.isBusy(ordinaryCharge);i++)attacks.update(ordinaryCharge,1/60);
+assert.equal(wildlifeHits.length,2);
+assert.equal(wildlifeHits[1][1],chargeVictim);
+assert.equal(wildlifeHits[1][2],7);
+const signed={...wildHunter,x:0,y:0,stamina:100,attackCooldownT:0,_animalAttack:null,def:{...wildHunter.def,attacks:['causticPellet']}};
+let selected=null; // Verify selection, committed context and native cost without loading browser-only particle modules here.
+attacks.register('causticPellet',{start(c,state,ctx){selected=ctx;},update(){return false;}});
+assert(attacks.tryWildlifeSignature(signed,chargeVictim,TILE*6,TILE));
+assert.equal(selected.target,chargeVictim);assert.equal(selected.wildlifeTarget,true);assert.equal(signed.stamina,90);
+attacks.cancel(signed);
+signed.attackCooldownT=0;
+assert(!attacks.tryWildlifeSignature(signed,chargeVictim,TILE*8,TILE));
+assert(game.includes('tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c))'));
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');
