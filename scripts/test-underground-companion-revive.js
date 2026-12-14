@@ -105,8 +105,8 @@ for (const map of ['map_i_cavern_test', 'map_i_dev_random_ruin']) {
   companion.x = 1040;
   held = true;
   assert(route('interactA', buttons()[0], 'controller:X'));
-  win.CorpseHoldLoot.update(3.9);
-  assert(companion._downed, 'not revived before the base four-second hold');
+  win.CorpseHoldLoot.update(29.9);
+  assert(companion._downed, 'one rally second remains after 59 pulses with no natural ticks');
   win.CorpseHoldLoot.update(0.2);
   assert(!companion._downed && companion.health === 20, 'shared hold revives in place at half Health');
   assert.equal(companion.x, 1040);
@@ -138,13 +138,13 @@ router.setClaims('npc-command-wheel', [{ actionId: 'interactA', label: 'Talk / C
 assert.equal(prepare('interactA').holdTargetId, reviveButton.holdTargetId, 'real press-time arbitration agrees with the revive prompt even over NPC claims');
 router.clearClaims('npc-command-wheel');
 start();
-for (let i = 0; i < 7; i++) {
+for (let i = 0; i < 59; i++) {
   combat = i % 2 === 0;
   visibleAction = combat ? 'slash' : 'corpse_hold_loot';
   assert.match(buttons()[0].label, /Revive Moro/, 'combat toggling does not hide the eligible revive even near an NPC');
   win.CorpseHoldLoot.update(0.5);
 }
-assert(companion._downed && win.CorpseHoldLoot.debugSnapshot().holdT === 3.5, 'HUD switching never resets captured revive');
+assert(companion._downed && win.CorpseHoldLoot.debugSnapshot().holdT === 29.5, 'HUD switching never resets captured revive');
 win.CorpseHoldLoot.update(0.5);
 assert(!companion._downed && companion.health === 20, 'revive completes in combat');
 release();
@@ -169,7 +169,8 @@ win.CorpseHoldLoot.update(3);
 router.routePhysical(null, 'release', { source: 'controller:X' }); start();
 win.CorpseHoldLoot.update(1);
 assert(companion._downed && win.CorpseHoldLoot.debugSnapshot().holdT === 1, 'release/repress between ticks starts fresh');
-win.CorpseHoldLoot.update(3);
+assert.equal(win.CompanionDowned.debugSnapshot().downed[0].remainingS, 50, 'completed pulses survive interruptions and repress');
+win.CorpseHoldLoot.update(25);
 assert(!companion._downed);
 release();
 // A keyboard hold stays pinned to the original pet if a closer pet is downed.
@@ -182,7 +183,7 @@ companions.push(second);
 assert(win.CompanionDowned.tryDown(second));
 assert.equal(buttons()[0].holdTargetId, 'companion-revive:wolf', 'arch also remains pinned while the original pet is in reach');
 assert.equal(reviveTarget(reviveButton.holdTargetId).id, 'companion-revive:wolf');
-win.CorpseHoldLoot.update(3);
+win.CorpseHoldLoot.update(29);
 assert(!companion._downed && second._downed, 'only the captured original pet revives');
 release('keyboard:KeyE');
 win.CompanionDowned.revive('wolf2');

@@ -839,9 +839,10 @@ function hunterDebug(api, zoneId, campId, index) {
     const player=combatDeps.player,T=combatDeps.TILE;
     player.x=32*T;player.y=32*T;player.physicalFeetY=0;
     let playerDown=true,petDown=true,revivals=0,petRevivals=0,cancellations=0;
+    let playerRemaining=10,petRemaining=60; // No passive time tick in this planner-only fixture.
     const pet={stableId:'audit-pet',x:player.x+T,y:player.y,physicalFeetY:0,areaId:currentArea};
-    contextWindow.PlayerDowned={isDowned:()=>playerDown,secondWind(reason){assert.equal(reason,'tribal-rescue');playerDown=false;revivals++;return true;}};
-    contextWindow.CompanionDowned={hasDowned:()=>petDown,liveDownedActors:()=>petDown?[pet]:[],isDowned:actor=>actor===pet&&petDown,CONFIG:{reviveHoldSeconds:4},holdSecondsFor:()=>4,revive(id){assert.equal(id,pet.stableId);petDown=false;petRevivals++;return true;}};
+    contextWindow.PlayerDowned={isDowned:()=>playerDown,applyRevivePulses(pulses,reason){assert.equal(reason,'tribal-rescue');playerRemaining+=pulses;if(playerRemaining<20)return false;playerDown=false;revivals++;return true;}};
+    contextWindow.CompanionDowned={hasDowned:()=>petDown,liveDownedActors:()=>petDown?[pet]:[],isDowned:actor=>actor===pet&&petDown,applyRevivePulses(id,pulses,reviver,reason){assert.equal(id,pet.stableId);assert.equal(reason,'tribal-rescue');petRemaining-=pulses;if(petRemaining>0)return false;petDown=false;petRevivals++;return true;}};
     contextWindow.Combat={cancelStagedForAttacker(){cancellations++;},isStaggered:e=>!!e.staggered};
     const mk=(id,x)=>({id,x,y:player.y,physicalFeetY:0,health:20,maxHealth:20,areaId:currentArea,
       isBandit:true,isTribeHunter:true,tribeId:'porakaneki',porakanekiCampId:camp.id,_porakanekiPlannerControlled:true,
@@ -857,15 +858,15 @@ function hunterDebug(api, zoneId, campId, index) {
     api.__test.updateChunkEcology();
     assert.equal(a._chunkCombatTarget,null,'rescue outranks shared enemy');
     for(let i=0;i<9;i++)assert.equal(api.__test.tryRescue(ha,.2),true);
-    assert.equal(revivals,0,'full hold required');
+    assert.equal(revivals,0,'full bar required');assert.equal(playerRemaining,13,'three half-second pulses applied');
     a.staggered=true;api.__test.tryRescue(ha,.2);a.staggered=false;
     assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'stagger interrupts hold');
     for(let i=0;i<5;i++)api.__test.tryRescue(ha,.2);
     a.health--;api.__test.tryRescue(ha,.2);
     assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'damage without stagger interrupts the hold too');
-    for(let i=0;i<10;i++)api.__test.tryRescue(ha,.2);
+    for(let i=0;i<13;i++)api.__test.tryRescue(ha,.2);
     assert.equal(revivals,1);assert.equal(cancellations,1);
-    for(let i=0;i<20;i++)api.__test.tryRescue(hb,.2);
+    for(let i=0;i<150;i++)api.__test.tryRescue(hb,.2);
     assert.equal(petRevivals,1);
     api.__test.refreshRescueAssignments();api.__test.updateChunkEcology();
     assert.equal(a._chunkCombatTarget,threat,'resume combat after rescue');

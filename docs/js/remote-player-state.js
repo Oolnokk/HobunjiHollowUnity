@@ -16,7 +16,7 @@
   // the player (or their companion) revives them at half Health; running out
   // of time respawns them.
 
-  const DEFAULTS = { bleedOutSeconds: 30, reviveHealthFraction: 0.5, hitPenaltySeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
+  const DEFAULTS = { bleedOutSeconds: 20, initialBleedOutSeconds: 10, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltySeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
   const cfg = () => ({ ...DEFAULTS, ...(window.PlayerDowned?.CONFIG || {}) });
   const clockNow = () => (window.SimClock ? window.SimClock.now() : performance.now());
 
@@ -48,7 +48,8 @@
   const remainingBleedOutS = p => states.get(p)?.remainingS ?? 0;
 
   function down(player, reason) {
-    states.set(player, { remainingS: cfg().bleedOutSeconds });
+    const c = cfg(); // Each remote avatar owns its own countdown and full-bar threshold.
+    states.set(player, { remainingS: c.initialBleedOutSeconds, totalS: c.bleedOutSeconds });
     player.health = cfg().downedHealth;
     player._downed = true;
     player.vx = 0; player.vy = 0;
@@ -66,6 +67,51 @@
     player.invulnUntil = clockNow() + c.reviveInvulnSeconds * 1000;
     emit('revive', player, { reason });
     return true;
+  }
+
+  // Same half-second rescue pulses as the local combat-downed state.
+  function applyRevivePulses(player, pulses, reason = 'assisted-revive') {
+    const s = states.get(player);
+    if (!s || s.remainingS <= 0 || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
+    s.remainingS = Math.min(s.totalS, s.remainingS + pulses * cfg().reviveSecondsPerPulse);
+    return s.remainingS >= s.totalS && revive(player, reason);
+  }
+
+  const HOLD_PREFIX = 'player-revive:'; // Captured actor-registry id, never a saved entity property.
+  function findAimedDownedPlayer(col, row, deps, holdTargetId = null) {
+    if (holdTargetId !== null && !holdTargetId.startsWith(HOLD_PREFIX)) return null;
+    const registry = window.ActorRegistry, reviver = deps?.player, tile = deps?.TILE;
+    if (!registry || !reviver || !(tile > 0) || reviver.health <= 0 || window.PlayerDowned?.isDowned?.()) return null;
+    const area = deps.getCurrentArea?.();
+    let best = null, bestDist = Infinity; // Closest reachable downed guest, or the already captured guest.
+    for (const target of registry.getPlayers()) {
+      if (target === reviver || !isDowned(target) || remainingBleedOutS(target) <= 0 || registry.isElsewhere(target, area)) continue;
+      const id = registry.idOf(target);
+      if (!id || (holdTargetId !== null && holdTargetId !== HOLD_PREFIX + id)) continue;
+      if (Number.isFinite(reviver.physicalFeetY) && Number.isFinite(target.physicalFeetY) && Math.abs(reviver.physicalFeetY - target.physicalFeetY) >= 0.9) continue;
+      const dist = Math.hypot(target.x - reviver.x, target.y - reviver.y);
+      if (dist > tile * 2.4 || dist >= bestDist) continue;
+      if (dist > tile * 1.3 && Math.hypot((col + 0.5) * tile - target.x, (row + 0.5) * tile - target.y) > tile * 1.6) continue;
+      best = target; bestDist = dist;
+    }
+    return best;
+  }
+
+  function getHoldButton(col, row, deps, holdTargetId = null) {
+    const target = findAimedDownedPlayer(col, row, deps, holdTargetId);
+    if (!target) return null;
+    return { icon: '✚', label: 'Hold to Revive ' + (target.name || 'Player'), action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: HOLD_PREFIX + window.ActorRegistry.idOf(target), promptRoot: target.avatarRef?.group || null };
+  }
+
+  function getHoldTarget(col, row, deps, holdTargetId = null) {
+    const target = findAimedDownedPlayer(col, row, deps, holdTargetId);
+    if (!target) return null;
+    return {
+      id: HOLD_PREFIX + window.ActorRegistry.idOf(target), type: 'player_revive', promptRoot: target.avatarRef?.group || null,
+      holdLabel: 'Reviving ' + (target.name || 'Player') + '...',
+      onRevivePulses: pulses => applyRevivePulses(target, pulses),
+      getReviveProgress: () => { const s = states.get(target); return s ? s.remainingS / s.totalS : 1; },
+    };
   }
 
   function die(player, reason) {
@@ -139,7 +185,7 @@
   });
 
   window.RemotePlayerState = {
-    attach, detach, applyHit, noteKillBy, revive, update, isDowned, remainingBleedOutS, onEvent, setRespawnPoint,
+    attach, detach, applyHit, noteKillBy, revive, applyRevivePulses, getHoldButton, getHoldTarget, update, isDowned, remainingBleedOutS, onEvent, setRespawnPoint,
     debugSnapshot: () => Array.from(tracked).map(p => ({ id: window.ActorRegistry?.idOf(p), health: p.health, downed: isDowned(p), remainingS: remainingBleedOutS(p) })),
   };
   window.DamageAuthority?.setRemotePlayerHandler?.(applyHit); // Hits on any non-local player land here.

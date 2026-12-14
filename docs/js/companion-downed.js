@@ -5,8 +5,9 @@
 // until one of these happens:
 //   * its auto-revive timer runs out (60 s base, shortened by Quick Rally) and
 //     it reappears at its master's side;
-//   * someone holds Interact on it (js/corpse-hold-loot.js drives the timer;
-//     Heel to Master / Rallying Presence shorten it) and it gets up in place;
+//   * someone holds Interact on it (js/corpse-hold-loot.js sends rescue pulses;
+//     Heel to Master / Rallying Presence strengthen them) and the same rally
+//     countdown reaches zero, getting it up in place;
 //   * the owner respawns after dying, uses Return to Camp / Return to Farm, or
 //     holds Interact on a Root Totem, which revives it and brings it to them.
 //
@@ -18,7 +19,7 @@
 
   const CONFIG = Object.freeze({
     autoReviveSeconds: 60,       // Base wait before a downed companion gets up by itself.
-    reviveHoldSeconds: 4,        // Base held-Interact duration on the companion.
+    reviveSecondsPerPulse: 1,    // Extra rally time removed per half-second of direct rescue.
     totemHoldSeconds: 3,         // Base held-Interact duration on a Root Totem (also teleports the pet).
     reviveHealthFraction: 0.5,   // Health fraction restored on any revive.
     reviveReachTiles: 2.4,       // How close the reviver must be to the companion.
@@ -176,6 +177,22 @@
     return Math.max(0.25, base * (resilience()?.reviveHoldMultiplier?.(entryFor(stableId), isOwner) ?? 1));
   }
 
+  // Direct rescue and automatic rally share this Stable entry's timer. Completed
+  // pulses survive interrupted gestures, while the ordinary timer keeps ticking.
+  function applyRevivePulses(stableId, pulses, reviver = deps?.player, reason = 'hold-revive') {
+    const record = downed.get(stableId);
+    if (!record || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
+    const multiplier = holdSecondsFor(stableId, 1, reviver); // Existing owner/anyone perks increase assistance speed.
+    record.remainingS = Math.max(0, record.remainingS - pulses * CONFIG.reviveSecondsPerPulse / multiplier);
+    if (record.remainingS <= 0) return revive(stableId, { reason });
+    return false;
+  }
+
+  function getReviveProgress(stableId) {
+    const record = downed.get(stableId);
+    return record ? Math.max(0, Math.min(1, 1 - record.remainingS / record.totalS)) : 1;
+  }
+
   function reticleNear(actorX, actorY, col, row, slackTiles) {
     const T = deps.TILE;
     return Math.hypot((col + 0.5) * T - actorX, (row + 0.5) * T - actorY) <= slackTiles * T;
@@ -215,9 +232,12 @@
 
   // Interact prompt offered through the shared hold action (corpse_hold_loot).
   function getHoldButton(col, row) {
-    if (!deps || !downed.size || !reviverCanAct()) return null;
-    const press = window.GameplayInputRouter?.getWorldContextPress?.('corpse_hold_loot'); // A live rescue owns the displayed pet as well as the timer.
-    const holdTargetId = typeof press?.holdTargetId === 'string' && press.holdTargetId.startsWith('companion-revive:') ? press.holdTargetId : null;
+    if (!deps || !reviverCanAct()) return null;
+    const press = window.GameplayInputRouter?.getWorldContextPress?.('corpse_hold_loot'); // A live rescue owns the displayed target as well as the timer.
+    const holdTargetId = typeof press?.holdTargetId === 'string' && /^(?:companion|player)-revive:/.test(press.holdTargetId) ? press.holdTargetId : null;
+    const playerButton = window.RemotePlayerState?.getHoldButton?.(col, row, deps, holdTargetId);
+    if (playerButton) return playerButton;
+    if (holdTargetId?.startsWith('player-revive:') || !downed.size) return null;
     const actor = findAimedDownedCompanion(col, row, holdTargetId);
     if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: `companion-revive:${actor.stableId}`, promptRoot: actor.avatarRef?.group || null };
     if (holdTargetId !== null) return null; // An invalid captured target cannot display another rescue or recall until release.
@@ -226,17 +246,21 @@
     return null;
   }
 
-  // Shaped like the world object corpse-hold-loot.js drives: it calls
-  // onAction('obj_loot_corpse') once holdSeconds have elapsed.
+  // Direct rescues receive pulses from the shared world hold; totem recall keeps
+  // its original fixed-duration onAction contract.
   function getHoldTarget(col, row, holdTargetId = null) {
-    if (!deps || !downed.size || !reviverCanAct()) return null;
+    if (!deps || !reviverCanAct()) return null;
+    const playerTarget = window.RemotePlayerState?.getHoldTarget?.(col, row, deps, holdTargetId);
+    if (playerTarget) return playerTarget;
+    if (holdTargetId?.startsWith('player-revive:') || !downed.size) return null;
     const actor = findAimedDownedCompanion(col, row, holdTargetId);
     if (actor) {
       const stableId = actor.stableId;
       return {
         id: `companion-revive:${stableId}`, type: 'companion_revive', promptRoot: actor.avatarRef?.group || null,
-        holdSeconds: holdSecondsFor(stableId, CONFIG.reviveHoldSeconds), holdLabel: `Reviving ${displayName(actor, stableId)}...`,
-        onAction: () => ({ ok: revive(stableId, { reason: 'hold-revive' }), message: '' }),
+        holdLabel: `Reviving ${displayName(actor, stableId)}...`,
+        onRevivePulses: pulses => applyRevivePulses(stableId, pulses),
+        getReviveProgress: () => getReviveProgress(stableId),
       };
     }
     if (holdTargetId !== null) return null; // A captured pet rescue must never turn into a totem recall.
@@ -318,6 +342,8 @@
     liveDownedActors,
     revive,
     reviveAll,
+    applyRevivePulses,
+    getReviveProgress,
     getHoldButton,
     getHoldTarget,
     holdSecondsFor,

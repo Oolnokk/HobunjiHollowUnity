@@ -109,16 +109,20 @@
     if (!target || target.tzatzulCapturedBy || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return false;
     const local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player;
     if (target === local) return !!window.PlayerDowned?.isDowned?.();
+    if (window.ActorRegistry?.isPlayer?.(target)) return !window.ActorRegistry.isElsewhere(target, currentArea()) && !!window.RemotePlayerState?.isDowned?.(target);
     return !!window.CompanionDowned?.isDowned?.(target) && (!target.areaId || target.areaId === currentArea());
   }
   function refreshRescueAssignments() {
     const local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player;
-    if (!window.PlayerDowned?.isDowned?.() && !window.CompanionDowned?.hasDowned?.()) {
+    const remotePlayers = window.ActorRegistry?.getPlayers?.() || []; // Existing registered player roster; no world scan.
+    const hasRemoteDown = remotePlayers.some(p => p !== local && window.RemotePlayerState?.isDowned?.(p) && rescueTargetValid(p));
+    if (!window.PlayerDowned?.isDowned?.() && !window.CompanionDowned?.hasDowned?.() && !hasRemoteDown) {
       if(rescueAssignments.size)rescueAssignments.clear();
       return; // The ordinary planner allocates no rescue roster in healthy gameplay.
     }
     const targets = []; // Player first, then their actual live downed companions.
     if (window.PlayerDowned?.isDowned?.() && rescueTargetValid(local)) targets.push(local);
+    for (const remote of remotePlayers) if (remote !== local && rescueTargetValid(remote)) targets.push(remote);
     if (window.CompanionDowned?.hasDowned?.()) {
       for (const pet of window.CompanionDowned.liveDownedActors?.() || []) if (rescueTargetValid(pet)) targets.push(pet);
     }
@@ -2568,7 +2572,7 @@
     const target = assignment.target;
     if (!canRescue(entity) || !rescueTargetValid(target)) { rescueAssignments.delete(entity); return false; }
     const T = combatDeps.TILE, local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps.player;
-    const playerTarget = target === local; // Existing player and pet revive APIs remain authoritative.
+    const playerTarget = target === local || window.ActorRegistry?.isPlayer?.(target); // Existing local/remote player and pet timers remain authoritative.
     if (!assignment.started) {
       assignment.started=true; // Cancel the actual staged attack owner before the first rescue movement.
       window.Combat?.cancelStagedForAttacker?.(entity);
@@ -2623,12 +2627,17 @@
     }
     assignment.stalledS=0; assignment.approachS=0; assignment.lastX=entity.x; assignment.lastY=entity.y;
     if (tookDamage) assignment.progress=0;
-    else assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted hold.
-    const hold = playerTarget ? 2 : (window.CompanionDowned?.holdSecondsFor?.(target.stableId,window.CompanionDowned?.CONFIG?.reviveHoldSeconds ?? 4,entity) || 4);
-    if (assignment.progress+1e-6 >= hold) {
-      const success = playerTarget ? window.PlayerDowned?.secondWind?.('tribal-rescue') : window.CompanionDowned?.revive?.(target.stableId,{reason:'tribal-rescue'});
-      rescueAssignments.delete(entity);
+    else assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted pulse.
+    const interval = window.PlayerDowned?.CONFIG?.revivePulseSeconds ?? 0.5;
+    const pulses = Math.floor((assignment.progress + 1e-9) / interval);
+    if (pulses > 0) {
+      assignment.progress = Math.max(0, assignment.progress - pulses * interval); // Only the incomplete pulse resets on interruption.
+      const success = target === local
+        ? window.PlayerDowned?.applyRevivePulses?.(pulses,'tribal-rescue')
+        : playerTarget ? window.RemotePlayerState?.applyRevivePulses?.(target,pulses,'tribal-rescue')
+          : window.CompanionDowned?.applyRevivePulses?.(target.stableId,pulses,entity,'tribal-rescue');
       if (success) {
+        rescueAssignments.delete(entity);
         state.lastReason = `tribal-rescue:${hunter.id}:${playerTarget?'player':target.stableId}`;
         window.__farmLog?.(`[${KEY}] ${state.lastReason}`, 'wildlife');
       }
