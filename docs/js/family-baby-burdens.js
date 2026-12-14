@@ -138,6 +138,7 @@
       || original?.headPose.offsetZ !== head.offsetZ
       || Math.abs(width - (group.userData.familyBabyModelWidth || width)) > .0001
       || Math.abs(height - (group.userData.familyBabyModelHeight || height)) > .0001;
+    const limbRootBefore = group.children.find(node => node.name === 'family_baby_kicking_limbs'); // Direct child identity detects late GLB replacement without another traversal.
     if (rebuilt) {
       const replacement = createProxy(entry.child, walker);
       if (!replacement) return; // Preserve the visible old carry while the new NPC loads.
@@ -162,6 +163,9 @@
           if (plane.material.map !== textures[index]) { plane.material.map = textures[index]; plane.material.needsUpdate = true; }
         });
       }
+    }
+    if (rebuilt || limbRootBefore !== group.children.find(node => node.name === 'family_baby_kicking_limbs')) {
+      window.Shattercasks?.refreshFamilyCarryRendering?.(entry.burden); // Reconcile the new portrait and limbs together before the next draw.
     }
     group.userData.familyBabyModelWidth = width; group.userData.familyBabyModelHeight = height;
     group.userData.familyBabyRearArt = data.backTextureUsesSilhouette ? 'colored-front-fallback' : 'authored-back';
