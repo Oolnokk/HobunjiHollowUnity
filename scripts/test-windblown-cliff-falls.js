@@ -53,3 +53,47 @@ assert(game.includes('tryWindblownLedgeFall(c, motion'));
 assert(jump.includes('markWindFall(state, supportedMotion, state.feetY)'));
 assert(climb.includes("fallOffBalconyInAir({ x: dx, y: dz }, { x, z }, motion)"));
 console.log('Windblown cliff falls: shared preflight, directional gate, single ownership, and landing impact passed.');
+
+
+// Exercise the actual prone motion owner with controlled swept collision receipts.
+{
+  const from = game.indexOf('const windProneObstacleContacts');
+  const to = game.indexOf('function advanceCreatureProneThrow', from);
+  assert(from >= 0 && to > from);
+  const hits = []; // Collision-strength receipts, independent of rendering and frame size.
+  let dx = 0, blocked = false, amount = 50;
+  const W = {
+    ResourceSystem: {
+      sampleWindblownProne: (_actor, out) => { Object.assign(out, { x: 1, y: 0, amount }); return true; },
+      getAffliction: () => amount,
+    },
+    KnockbackCollisionImpact: { resolveStrength: (_actor, _descriptor, strength) => { hits.push(strength); } },
+    FormatUtils: { clamp: (x, a, b) => Math.max(a, Math.min(x, b)) },
+    GridTileAccessors: { getActiveMinCol: () => 0, getActiveCols: () => 100, getActiveRows: () => 100 },
+  };
+  const advance = new Function('window', 'TILE', 'PLAYER_RADIUS', 'canPlayerOccupy',
+    'canOccupyCreatureGround', 'sweepKnockbackMotion', 'checkCreaturePitDeath',
+    'knockbackCollisionDescriptorAt', 'knockbackImpactHooks', 'clearKnockbackLedgeMotion',
+    'beginKnockbackLedgeFall', game.slice(from, to) + '\nreturn advanceWindblownProne;')(
+    W, 64, 10, () => true, () => true,
+    actor => ({ x: actor.x + dx, y: actor.y, blockedX: blocked }),
+    () => false, () => ({ kind: 'stone' }), () => ({}), () => {}, () => {});
+  for (const isPlayer of [true, false]) {
+    const victim = { x: 100, y: 100 }; // Independent travel history for each actor.
+    const step = (distance, hit) => { dx = distance; blocked = hit; advance(victim, .1, isPlayer); };
+    const before = hits.length;
+    step(30, false); step(20, true);
+    assert.equal(hits.length, before, 'sub-tile contact must be harmless');
+    step(0, true); step(40, false); step(24, true);
+    assert.equal(hits.length, before + 1, 'exactly one tile of actual movement arms impact');
+    assert.equal(hits.at(-1), 1, '50 Windblown produces one tile of collision strength');
+    step(0, true); step(0, true);
+    assert.equal(hits.length, before + 1, 'a pinned victim cannot repeatedly take impact damage');
+    amount = 100;
+    step(32, false); step(32, true);
+    assert.equal(hits.length, before + 2, 'a full new tile of travel rearms impact');
+    assert.equal(hits.at(-1), 2, '100 Windblown doubles collision strength');
+    amount = 50;
+  }
+}
+console.log('Windblown prone impacts: one-tile run-up, pinned contact suppression and severity scaling passed.');
