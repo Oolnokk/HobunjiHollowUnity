@@ -31,7 +31,7 @@ function leadProgress(state,now){const a=state.leadWrap;if(!a)return 1;const t=M
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet')return;
  const flag=id==='bleedingHealth'?BLOOD:id==='exhausted'||id==='blackStamina'?PUFF:0;
- const magical=global.GpuMagicStatusVfx?.has(id)===true;
+ const magical=(global.GpuMagicStatusVfx?.isEnabled?.(id)??global.GpuMagicStatusVfx?.has(id))===true;
  if(!flag&&!magical)return;let state=states.get(entity);
  if(!state){if(!(amount>0))return;state={ref:typeof WeakRef==='function'?new WeakRef(entity):{deref:()=>entity},mask:0,puff:null,blood:null,root:null,missing:0,magic:new Set(),phase:(magicPhase++*.61803398875)%6.28318530718};states.set(entity,state);actors.add(state);}
  if(magical){
