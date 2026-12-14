@@ -244,8 +244,8 @@ assert(/FamilyBabyCarryPose\.applyTo\([\s\S]*?group\.userData\.familyBabyGripAnc
   'baby rebuilds feed the shared carry solver REAL infant posterior and neck anchors');
 assert(files.family.includes('hobunjiFamilyBabyPhysicalCarry'),
   'both baby portrait paths identify themselves as physical baby art');
-assert(files.hierarchy.includes("'baby.carrierForeground'") && files.compositor.includes("'baby.carrierForeground'"),
-  'the editable x-ray hierarchy and renderer both know the baby-only rule');
+assert(!files.hierarchy.includes("'baby.carrierForeground'") && !files.compositor.includes("'baby.carrierForeground'"),
+  'obsolete foreground setting cannot override physical child depth');
 
 // Exercise the real carried-material reconciliation methods without booting the world.
 const start = files.burden.indexOf('  function restoreCarriedMaterial(');
@@ -256,31 +256,59 @@ const makeHarness = new Function('window', `
   const backXray=new Map(), heldRenderOrders=new Map(), frontXray=new Map(),
     skinnedRearOverlays=new Map(), rearHeadwearXray=new Map();
   const stowedDepthMeshes=new Set(); // Required by the live stowed-material reconciliation.
-  const CARRIED_VESSEL_RENDER_ORDER=1.4, HELD_BABY_FOREGROUND_ORDER=30, STOWED_BURDEN_RENDER_ORDER=2.15;
+  const CARRIED_VESSEL_RENDER_ORDER=1.4, STOWED_BURDEN_RENDER_ORDER=2.15;
+  const heldBabyLimbs=new Set(); let lastHeldBabyRearView=false;
   let held=null, backCarried=null;
   const carryDeps=()=>({playerMesh:{}}),backCarryRoot=()=>({});
+  const backCarryPortrait=()=>({matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}});
   const syncCarrierRearPortrait=()=>{}, restoreRearHeadwear=()=>{}, removeSkinnedRearOverlay=()=>{};
   ${liveMethods}
-  return {setHeldRearXray,setHeld:value=>held=value,setBack:value=>backCarried=value,snapshots:heldRenderOrders};
+  return {setHeldRearXray,setHeld:value=>held=value,setBack:value=>backCarried=value,snapshots:heldRenderOrders,withHeldBabyDepth};
 `);
 const xray = { XrayHierarchy: { get: () => 'on' } };
 const harness = makeHarness(xray);
 const material = { depthWrite: false, depthTest: true, transparent: false };
-const mesh = { isMesh: true, userData: {}, material, renderOrder: 3 };
-const baby = { kind: 'familyBaby', meshColliders: [mesh], group: { traverse() {} } };
+const mesh = { isMesh: true, parent: {}, userData: {}, material, renderOrder: 3 };
+const limbMaterial={depthWrite:true,depthTest:true,transparent:false};
+const limb={isMesh:true,parent:{},userData:{familyBabyLimbPart:true,shattercaskKeepsOwnDepth:true},material:limbMaterial,renderOrder:0};
+const baby = { kind: 'familyBaby', meshColliders: [mesh], group: { visible:true,traverse(fn) { fn(limb); } } };
 harness.setHeld(baby); harness.setHeldRearXray(baby);
-assert.equal(mesh.renderOrder, 30, 'held infant paints after the normal 28-ranked pants mesh');
-assert.equal(material.depthWrite, true, 'held infant alpha writes physical depth to protect the later pants overlay');
+assert.equal(mesh.renderOrder, 1.4, 'held child draws before carrier rear plane, not in global foreground');
+assert.equal(material.depthWrite, true, 'front view preserves physical depth');
+const camera=z=>({matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,z,1]}});
+harness.withHeldBabyDepth(camera(5),()=>{
+  assert.equal(material.depthWrite,true,'front view writes depth');
+  assert.equal(limbMaterial.transparent,false,'front limbs remain opaque');
+});
+harness.withHeldBabyDepth(camera(-5),()=>{
+  assert.equal(material.depthWrite,false,'rear view permits carrier rear portrait coverage');
+  assert.equal(material.depthTest,true,'rear view respects world depth');
+  assert.equal(limbMaterial.depthWrite,false,'rear priority includes limbs');
+  assert.equal(limbMaterial.depthTest,true,'limbs respect world depth');
+  assert.equal(limbMaterial.transparent,true,'limbs draw after opaque world');
+});
+assert.equal(material.depthWrite,true,'rear draw restores physical child depth');
+assert.equal(limbMaterial.depthWrite,true,'rear draw restores limb depth');
+assert.equal(limbMaterial.transparent,false,'rear draw restores limb queue');
+assert.equal(limb.renderOrder,0,'rear draw restores limb order');
+assert.throws(()=>harness.withHeldBabyDepth(camera(-5),()=>{throw Error('draw interruption');}),/draw interruption/);
+assert.equal(material.depthWrite,true,'interrupted draw restores child depth');
+assert.equal(limbMaterial.transparent,false,'interrupted draw restores limb queue');
 assert.equal(material.depthTest, true, 'real world obstacles still occlude a held infant');
 assert.equal(material.transparent, true, 'infant retains its alpha-cutout front silhouette');
 xray.XrayHierarchy.get = () => 'off';
 harness.setHeldRearXray(baby);
-assert.equal(mesh.renderOrder, 1.4, 'turning the baby rule off uses original physical carry order');
-assert.equal(material.depthWrite, false, 'normal held burden depth rule is restored when opted out');
+assert.equal(mesh.renderOrder, 1.4, 'legacy setting does not alter physical carry order');
+assert.equal(material.depthWrite, true, 'old settings cannot disable physical child depth');
 xray.XrayHierarchy.get = () => 'on';
 harness.setHeld(null); harness.setBack(baby); harness.setHeldRearXray(baby);
 assert.equal(mesh.renderOrder, 2.15, 'back-stowing preserves the ordinary owner-back sandwich');
 assert.equal(material.depthWrite, false, 'back-stowed infant does not stamp foreground depth');
+harness.withHeldBabyDepth(camera(-5),()=>assert.equal(limbMaterial.depthWrite,true,'stowed limbs untouched by held-only rear exception'));
+harness.setBack(null); harness.setHeld(baby); harness.setHeldRearXray(baby);
+assert.equal(material.depthWrite,true,'unstowing restores physical depth');
+assert.equal(mesh.renderOrder,1.4,'unstowing restores held color order');
+harness.setHeld(null);
 harness.setBack(null); harness.setHeldRearXray(null);
 assert.equal(mesh.renderOrder, 3, 'dropping restores the original render order');
 assert.equal(material.transparent, false, 'dropping restores the original material state');
