@@ -68,5 +68,34 @@ const after=()=>wing.onAfterRender();
   assert.equal(m.stencilWrite,false);assert.equal(window.HobunjiOwnerStencilUnsafeRenderers.has(gpu),true,'failed GPU release quarantines shared bit');
   const count=draws.length;before();after();assert.equal(draws.length,count,'unsafe renderer does not borrow bit again');
   rig.dispose();assert.equal(disposed,12,'each completed nonempty pair releases both textures and four materials');
-  console.log('Overwear hand stencil ownership, cleanup, empty and stale masks: PASS');
+  // A pauldron-only outfit with exactly one painted hand must never stamp
+  // the other hand. Use readable mock canvases for the real clipping path.
+  const textures=[];let seenOptions=null;
+  window.document.createElement=()=>({
+    width:2,height:2,pixels:new Uint8Array(16),
+    getContext(){const self=this;return {
+      drawImage(source){self.pixels.set(source.pixels);},
+      getImageData(){return {data:self.pixels.slice()};},
+      putImageData(image){self.pixels.set(image.data);}
+    };}
+  });
+  window.PNGPlaneAvatar.makePortraitTexture=(_three,c)=>{textures.push([c.pixels[3],c.pixels[7],c.pixels[11],c.pixels[15]]);return {dispose(){disposed++;}};};
+  window.NpcAvatarPreview.renderProfileToCanvas=async(c,p,o)=>{
+    seenOptions=o;c.pixels.fill(255);c.hobunjiOverwearOnly=true;
+  };
+  root.userData.shoulderMaskPreviewRecord={width:2,height:2,left:[0],right:[]};
+  const overrides=new Map();root.userData.shoulderMaskPreviewRenderOptions={layerImageOverrides:overrides};
+  const custom=M.create(T,root,null,{speciesId:'kenkari',gender:'male'});
+  const left={},right={},mat=material();custom.attach(left,'left');custom.attach(right,'right');
+  const ready=await custom.refresh({pauldron:{id:'shoulder_plate'}});
+  assert.equal(ready,true,custom.debug().status);
+  assert.equal(seenOptions.includeShoulderPauldrons,true,'pauldron-only bake requested');
+  assert.equal(seenOptions.layerImageOverrides,overrides);
+  assert.deepEqual(textures,[[255,0,0,0],[255,0,0,0]]);
+  const safe={stencil:true,drawObjectNow:()=>true};
+  right.onBeforeRender(safe,scene,{},null,mat,null);assert.equal(mat.stencilWrite,false);right.onAfterRender();
+  left.onBeforeRender(safe,scene,{},null,mat,null);assert.equal(mat.stencilFunc,5);left.onAfterRender();
+  assert.equal(mat.stencilWrite,false);
+  custom.dispose();
+  console.log('Overwear/pauldron hand stencil ownership, per-hand intersection, cleanup, empty and stale masks: PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -88,8 +88,8 @@
     canvas.onpointermove=e=>{if(drag?.id!==e.pointerId)return;const p=point(e);paint(drag.p,p,drag.set);drag.p=p;e.preventDefault();};
     const end=e=>{if(drag?.id!==e.pointerId)return;drag=null;saveStroke();};
     canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=end;
-    el('shoulderMaskUndo').onclick=()=>{const i=undo.findLastIndex(x=>x.key===key);if(i<0)return;record=undo.splice(i,1)[0].record;dirty=true;saveStroke();};
-    el('shoulderMaskClear').onclick=()=>{checkpoint();record[activeSide]=[];dirty=true;saveStroke();};
+    el('shoulderMaskUndo').onclick=()=>{if(!record)return;const i=undo.findLastIndex(x=>x.key===key);if(i<0)return;record=undo.splice(i,1)[0].record;dirty=true;saveStroke();};
+    el('shoulderMaskClear').onclick=()=>{if(!record)return;checkpoint();record[activeSide]=[];dirty=true;saveStroke();};
     el('shoulderMaskExport').onclick=()=>{
       const blob=new Blob([JSON.stringify(library,null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob);
       const a=document.createElement('a');a.href=url;a.download='hand-shoulder-occlusion-masks.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -108,10 +108,12 @@
     if(drag){drag=null;saveStroke();}
     model=next;key=String(species).toLowerCase()+'::'+gender;profile=nextProfile;base=nextBase;
     const eligible=/^(kenkari|rakakoan)::/.test(key);
-    host.hidden=!eligible;
-    if(!eligible)return;
     const token=++loadToken;
-    // Explicit blank draft is a meaningful preview; it never reuses whole-garment legacy behavior.
+    host.hidden=true;record=null;undo=undo.filter(entry=>entry.key===key);
+    if(!eligible)return;
+    // Until the selected library arrives, use an empty per-model preview record.
+    // Do not let painting or an old async load write into the next species.
+    model.userData.shoulderMaskPreviewRecord=empty();
     if(loadedBase!==base){
       const repoLibrary=await api.loadLibrary(base);
       if(token!==loadToken||model!==next)return;
@@ -120,8 +122,9 @@
       loadedBase=base;if(repoLibrary.error)saveError='Repository mask library unavailable: '+repoLibrary.error;
     }
     if(model!==next)return;
-    record=current()||empty();
-    refreshMask();render();
+    const alias=key.replace(/^rakakoan::/,'kenkari::');
+    record=current()|| (library.characters[alias]?JSON.parse(JSON.stringify(library.characters[alias])):empty());
+    host.hidden=false;refreshMask();render();
   }
   let last=0;
   function tick(now,three){
