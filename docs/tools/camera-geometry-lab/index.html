@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script defer src="../../js/tap-reliability.js?v=20261010a"></script>
 <title>Hobunji Camera Geometry Lab</title>
-<link rel="stylesheet" href="style.css?v=20261214lab1">
+<link rel="stylesheet" href="style.css?v=20261214lab2">
 <!-- The game's own bundled three.js (window.THREE with GLTFLoader and the r128 compatibility layer). -->
 <script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
 <!-- The same runtime rig modules the game uses for a portrait character, in game order: portrait compositor, spine, neck rig, hands, feet, rig scale, facing deadzone. -->
+<!-- One frame driver with the game's pre-render checkpoint: hands are solved once before the lab's experiments, as in game. -->
+<script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
 <script src="../../config/scratchbones-config.js?v=20261213trapAudio1"></script>
 <script src="../../js/color-fill.js?v=20261211hd4123d6"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
@@ -63,7 +65,7 @@
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="camera-geometry-lab.js?v=20261214lab1"></script>
-<script src="app.js?v=20261214lab1"></script>
+<script src="camera-geometry-lab.js?v=20261214lab2"></script>
+<script src="app.js?v=20261214lab2"></script>
 </body>
 </html>

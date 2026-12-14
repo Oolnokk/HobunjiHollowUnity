@@ -20,7 +20,7 @@
   scene.add(new THREE.HemisphereLight(0xffffff,0x24303b,1.2));
   const sun=new THREE.DirectionalLight(0xffffff,1.1);sun.position.set(2.5,4,3);scene.add(sun);
   const camera=new THREE.PerspectiveCamera(38,1,.01,100);camera.position.set(0,.55,three.zoom);
-  const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+  const renderer=new THREE.WebGLRenderer({antialias:true,stencil:true,preserveDrawingBuffer:true}); // Stencil as in game (renderer-backend.js): the overwear wing mask needs it.
   renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));E.host.appendChild(renderer.domElement);
   const group=new THREE.Group();group.name='CameraGeometryLabViewRoot';scene.add(group);
   scene.add(new THREE.GridHelper(4,16,0x4b6175,0x263440));
@@ -38,7 +38,12 @@
   canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
   canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab')}); // The lab owns group rotation (with the game's facing deadzone).
-  (function loop(now){requestAnimationFrame(loop);lab.render(now,()=>renderer.render(scene,camera));})(performance.now());
+  // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
+  // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
+  const scheduler=window.RuntimeFrameScheduler;
+  const draw=()=>renderer.render(scene,camera),checkpoint=()=>scheduler.checkpoint('pre-render');
+  if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
+  else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw);})(performance.now());
 
   // --- Runtime data: the game's cosmetics catalog and species list. ---
   status('Loading portrait configuration…');

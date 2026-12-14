@@ -132,10 +132,11 @@
     function shoulderExperiment(side,plane,s,restore,diagnostics){
       if(s.side!=='both'&&s.side!==side)return false;
       const socket=rig?.group?.getObjectByName(side+'_hand_socket');
-      if(!socket?.parent||!rig.parent||!rig.copySolvedShoulderForPreview?.(side,oldTarget))return false;
-      // Read the shoulder from the last canonical solve, then convert the point
-      // from the actual rig parent to portrait space. Only portrait-local Z moves.
-      rig.parent.localToWorld(oldTarget);
+      if(!socket?.parent||!rig.copySolvedShoulderForPreview?.(side,oldTarget))return false;
+      // Read the shoulder from the last canonical solve. The solver keeps it in the
+      // socket's parent space (procedural-hand-shoulder-aim.js shoulderInParent), so
+      // convert from there to portrait space. Only portrait-local Z moves.
+      socket.parent.updateWorldMatrix(true,false);socket.parent.localToWorld(oldTarget);
       scratch.copy(oldTarget);plane.worldToLocal(scratch);
       const originalZ=scratch.z;
       scratch.z=boundedShoulderDepth(originalZ,0,cameraDirection.z,s.clearance,s.grazing,s.maxShift);
@@ -350,13 +351,14 @@
       if(!perpReady){perp.init({angleDiff:(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b))});perpReady=true;}
       return perp.perpClamp(facingState,Math.atan2(Math.sin(raw),Math.cos(raw)),labPerps).effectiveTarget;
     }
-    function render(now,draw){
+    function render(now,draw,prepare){ // prepare: the page's pre-render pose solve (RuntimeFrameScheduler checkpoint), run after facing and before any experiment.
       now=Number.isFinite(now)?now:performance.now();
       const dt=last?Math.min(.05,Math.max(0,(now-last)/1000)):0;last=now;
       if(el('labOrbit').checked&&!three.drag)three.rotY=wrap((three.rotY+numeric('labSpeed')*Math.PI/180*dt)*180/Math.PI)*Math.PI/180;
       if(el('labSweep').checked&&!three.drag){three.rotX=Math.sin(now/3500)*Math.PI/3;el('labElevation').value=Math.round(three.rotX*180/Math.PI);el('labElevationOut').textContent=el('labElevation').value;}
       renderedYaw=facingYaw(three.rotY);
       three.group.rotation.set(three.rotX,renderedYaw,0);
+      prepare?.(); // Hands are solved for this facing first; experiments below then modify that solved pose for this draw only.
       scan(now);
       const avatar=three.avatarModel;
       if(!avatar||!root){draw();return;}
