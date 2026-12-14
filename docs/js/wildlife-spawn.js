@@ -1471,6 +1471,35 @@
     return recovered;
   }
 
+  function fixedHerdDefinition(speciesKey,isMother,creatureKey) {
+    const def=deps.CREATURE_DB[creatureKey]; // One definition owner for fresh and restored herd actors.
+    if(!def)return null;
+    if(isMother)return {...def,label:'Herd-Mother',hostile:false};
+    if(speciesKey==='uumkaoii-wild')return {...def,attackDamage:8,attackRangePx:deps.TILE*.85,attackStaminaCost:6,attackCooldownS:1.1,attackTag:'blunt',attackHalfConeRad:Math.PI/4,aggroRangePx:deps.TILE*6,leashRangePx:deps.TILE*9};
+    return def;
+  }
+  function restoreRoamingHerdMember(zoneId,herdKey,speciesKey,saved,position) {
+    const isMother=saved.isHerdMother===true,motherConfig=ROAMING_HERD_MOTHERS[speciesKey]; // Use authored mother/offspring mapping instead of trusting an arbitrary saved item key.
+    const creatureKey=isMother?motherConfig?.kind:speciesKey;
+    if(creatureKey!==saved.creatureKey)return null;
+    const def=fixedHerdDefinition(speciesKey,isMother,creatureKey);if(!def)return null;
+    const num=(key,fallback)=>Number.isFinite(saved[key])?saved[key]:fallback;
+    const point=value=>Number.isFinite(value?.x)&&Number.isFinite(value?.y)?{x:value.x,y:value.y}:null;
+    const x=position.x,y=position.y,homeX=num('homeX',x),homeY=num('homeY',y);
+    const opts={id:saved.id,def,areaId:zoneId,streamVisuals:true,wildlifeRole:'prey',herdKey,state:'idle',
+      genotype:saved.genotype&&typeof saved.genotype==='object'&&!Array.isArray(saved.genotype)?JSON.parse(JSON.stringify(saved.genotype)):null,
+      wildlifeTier:Math.max(0,Math.min(7,Math.floor(num('wildlifeTier',0)))),facing:num('facing',0),
+      homeX,homeY,herdHomeX:num('herdHomeX',homeX),herdHomeY:num('herdHomeY',homeY),herdSleepX:num('herdSleepX',homeX),herdSleepY:num('herdSleepY',homeY),
+      herdSleepOffsetX:num('herdSleepOffsetX',0),herdSleepOffsetY:num('herdSleepOffsetY',0),wanderRadiusPx:deps.TILE*ROAMING_HERD_WANDER_TILES,
+      grazingTile:point(saved.grazingTile),grazingPatchId:typeof saved.grazingPatchId==='string'||Number.isFinite(saved.grazingPatchId)?saved.grazingPatchId:null,waterTile:point(saved.waterTile),
+      ...(isMother?{isHerdMother:true,herdMotherLabel:'Herd-Mother',carriedBabyItemKey:motherConfig.babyItemKey,carriedBabyCount:Math.max(0,Math.min(4,Math.floor(num('carriedBabyCount',0))))}:{}),
+      ...(Number.isInteger(saved.masteryRank)&&saved.masteryRank>=0&&saved.masteryRank<=3?{_restoreHerdMasteries:true,_animalMasteryRank:saved.masteryRank,_animalMasteries:saved.masteries&&typeof saved.masteries==='object'?JSON.parse(JSON.stringify(saved.masteries)):{} }:{})};
+    const c=deps.makeCreatureEntity(creatureKey,x,y,opts);if(!c)return null;
+    c.health=Math.min(c.maxHealth,Math.max(.001,num('health',c.maxHealth))); // Restore after resource initialization, respecting current authored caps.
+    c.stamina=Math.min(c.maxStamina,Math.max(0,num('stamina',c.maxStamina)));
+    return c; // HerdMigration inserts all restored members atomically.
+  }
+
   function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
@@ -1514,8 +1543,7 @@
       const isMother = i === motherIndex;
       const creatureKey = isMother ? motherConfig.kind : speciesKey;
       const opts = {
-        ...(fixedHerd&&isMother ? {def:{...deps.CREATURE_DB[creatureKey],label:'Herd-Mother',hostile:false}} : {}),
-        ...(fixedHerd&&speciesKey==='uumkaoii-wild'&&!isMother ? {def:{...deps.CREATURE_DB[creatureKey],attackDamage:8,attackRangePx:deps.TILE*.85,attackStaminaCost:6,attackCooldownS:1.1,attackTag:'blunt',attackHalfConeRad:Math.PI/4,aggroRangePx:deps.TILE*6,leashRangePx:deps.TILE*9}} : {}), // Passive adults need a usable defensive attack when the herd rallies.
+        ...(fixedHerd?{def:fixedHerdDefinition(speciesKey,isMother,creatureKey)}:{}), // Shared by the restore factory.
         homeX: anchor.x + Math.cos(formationAngle) * homeOffset,
         homeY: anchor.y + Math.sin(formationAngle) * homeOffset,
         state: 'idle',
@@ -1603,7 +1631,7 @@
     if (!zdef) return;
     if (!shelterOnly) deliverFestivalAnimalReleases(zoneId); // No festival release event during the march.
     const migration=deps.herdMigrationEnabled?window.HerdMigration:null;
-    if(migration){migration.sync(currentDenTurnoverIdentity().key,caveCivilDay());migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly);}
+    if(migration){migration.sync(currentDenTurnoverIdentity().key,caveCivilDay());migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly,restoreRoamingHerdMember);}
     const normalSpecies = migration?[]:(zdef.roamingHerdSpecies || []); // Moots and Voorg-Asses use the same daily rotating slots.
     const normalCount = normalSpecies.length ? Math.max(1, Math.floor(Number(zdef.roamingHerdCount) || 1)) : 0;
     const foragers = Array.isArray(zdef.roamingForagerSpecies) ? zdef.roamingForagerSpecies : []; // Separate authored slots so Nazgraku never crowds out Voorg-Ass.
