@@ -1,4 +1,4 @@
-// Mutation-driven status effects. Only blood, exhaustion puffs and actual punishment bursts are live.
+// Mutation-driven status effects. Existing blood/puffs/bursts and GPU anatomical magic cues.
 (function(global){
 'use strict';
 const ID='status-vfx',states=new WeakMap(),actors=new Set(),anatomies=new WeakMap(),recipes=new Map(),pending=new Set(); // Weak ownership allows a streamed actor to return without leaking a retired actor.
@@ -7,6 +7,9 @@ const INSTANT_STATUS_IDS=new Set(['woundedHealth','woundedStamina','infectedStam
 const burstCooldowns=new WeakMap(); // Per-life, per-effect throttle independent of persistent status ownership.
 let registered=false,enabled=false,elapsed=0,lastError='',cycleSprites=0,cycleInstances=0,droppedBursts=0;
 let viewFrustum,viewProjection,viewBounds; // One conservative camera test per affected actor on the existing status tick.
+const magicActors=new Set(); // Subset of existing status owners with active GPU cues; no scan of unaffected actors.
+let magicBatch=null; // Shared scene batch, allocated only while a magical status is active.
+let magicError=''; // Mobile diagnostics; shader failures never affect resource state.
 let culledActors=0; // Report how many otherwise eligible actors are outside the view.
 function ensure(){
  const next=actors.size>0;
@@ -18,19 +21,25 @@ function stop(state,key){
  cycleSprites-=loop.spriteCapacity||0;cycleInstances--;if(!loop.disposed)loop.dispose();
 }
 function cleanup(state){stop(state,'puff');stop(state,'blood');state.root=null;}
-function remove(entity,state){cleanup(state);actors.delete(state);if(entity)states.delete(entity);}
+function disposeMagicBatch(){if(magicBatch){magicBatch.dispose();magicBatch=null;}}
+function remove(entity,state){cleanup(state);actors.delete(state);magicActors.delete(state);if(!magicActors.size)disposeMagicBatch();if(entity)states.delete(entity);}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet')return;
  const flag=id==='bleedingHealth'?BLOOD:id==='exhausted'||id==='blackStamina'?PUFF:0;
- if(!flag)return;let state=states.get(entity);
- if(!state){if(!(amount>0))return;state={ref:typeof WeakRef==='function'?new WeakRef(entity):{deref:()=>entity},mask:0,puff:null,blood:null,root:null,missing:0};states.set(entity,state);actors.add(state);}
- if(amount>0)state.mask|=flag;else{state.mask&=~flag;stop(state,flag===PUFF?'puff':'blood');}
- if(!state.mask)remove(entity,state);ensure();
+ const magical=global.GpuMagicStatusVfx?.has(id)===true;
+ if(!flag&&!magical)return;let state=states.get(entity);
+ if(!state){if(!(amount>0))return;state={ref:typeof WeakRef==='function'?new WeakRef(entity):{deref:()=>entity},mask:0,puff:null,blood:null,root:null,missing:0,magic:new Set()};states.set(entity,state);actors.add(state);}
+ if(magical){
+   if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size)disposeMagicBatch();}}
+ }else if(amount>0)state.mask|=flag;else{state.mask&=~flag;stop(state,flag===PUFF?'puff':'blood');}
+ if(!state.mask&&!state.magic.size)remove(entity,state);ensure();
 }
 function initialize(entity){
  if(!entity)return;const old=states.get(entity);if(old)remove(entity,old);burstCooldowns.delete(entity);
  if(entity.afflictions?.bleedingHealth>0)changed(entity,'bleedingHealth',entity.afflictions.bleedingHealth);
- if(entity.exhaustion?.active)changed(entity,'exhausted',99);ensure();
+ if(entity.exhaustion?.active)changed(entity,'exhausted',99);
+ for(const id of global.GpuMagicStatusVfx?.ids||[]){const amount=entity.afflictions?.[id]||entity._timedCombatDebuffs?.[id]?.stacks||0;if(amount>0)changed(entity,id,amount);}
+ ensure();
 }
 function belongsTo(node,root){for(let p=node;p;p=p.parent)if(p===root)return true;return false;}
 function anatomyFor(entity,root,now){
@@ -90,7 +99,7 @@ function start(entity,state,root,scene,key,id,anchor,now){
 function update(entity,state,scene,now,delta,cull){
  if(!entity||entity.health<=0){remove(entity,state);return;}
  if(entity.exhaustion?.active===false&&state.mask&PUFF){state.mask&=~PUFF;stop(state,'puff');}
- if(!state.mask){remove(entity,state);return;}
+ if(!state.mask&&!state.magic.size){remove(entity,state);return;}
  if(!scene||global.Combat?.shouldPresentCombatVfx?.(entity,scene)===false){if(state.root)cleanup(state);return;}
  const root=rootFor(entity);
  if(!root?.getWorldPosition||!inScene(root,scene)){
@@ -112,15 +121,32 @@ function update(entity,state,scene,now,delta,cull){
  if(state.mask&BLOOD)start(entity,state,root,scene,'blood','bleedingHealth','abdomen',now);
 }
 function safeUpdate(entity,state,scene,now,delta,cull){try{update(entity,state,scene,now,delta,cull);}catch(e){lastError=String(e.message||e);cleanup(state);}}
+function drawMagic(scene,camera,now,playerState){
+ if(!magicActors.size||!scene||!camera){disposeMagicBatch();return;}
+ try{
+   if(magicBatch?.scene!==scene){disposeMagicBatch();magicBatch=global.GpuMagicStatusVfx.createBatch(scene);}
+   if(!magicBatch)return;
+   magicBatch.begin(camera,now/1000);
+   const draw=state=>{const actor=state.ref.deref(),root=state.root;if(!actor||!(actor.health>0)||!root||!inScene(root,scene))return;
+     const anatomy=anatomyFor(actor,root,now);for(const id of state.magic)magicBatch.add(id,anatomy);};
+   if(playerState?.magic.size)draw(playerState);
+   for(const state of magicActors)if(state!==playerState)draw(state);
+   magicBatch.end();magicError='';
+ }catch(e){magicError=String(e.message||e);disposeMagicBatch();}
+}
 function frame({deltaMs}){
- elapsed+=Math.max(0,deltaMs||0);if(elapsed<125)return;const delta=elapsed;elapsed=0;
+ elapsed+=Math.max(0,deltaMs||0);const needsStatusTick=elapsed>=125;
+ if(!needsStatusTick&&!magicActors.size)return;
  const pipeline=global.WorldRenderPipeline,scene=pipeline?.getActiveScene?.(),now=global.performance?.now?.()??Date.now();
  const player=global.Combat?.deps?.player,playerState=player&&states.get(player); // Player gets first access to available pools.
- if(playerState)safeUpdate(player,playerState,scene,now,delta,false);
- const cull=!!scene&&actors.size>Number(!!playerState)&&prepareView(pipeline.camera);
- culledActors=0;
- for(const state of actors){if(state===playerState)continue;safeUpdate(state.ref.deref(),state,scene,now,delta,cull);}
- ensure();
+ if(needsStatusTick){const delta=elapsed;elapsed=0;
+   if(playerState)safeUpdate(player,playerState,scene,now,delta,false);
+   const cull=!!scene&&actors.size>Number(!!playerState)&&prepareView(pipeline.camera);
+   culledActors=0;
+   for(const state of actors){if(state===playerState)continue;safeUpdate(state.ref.deref(),state,scene,now,delta,cull);}
+   ensure();
+ }
+ if(magicActors.size)drawMagic(scene,pipeline?.camera,now,playerState);
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError})});
+global.StatusVfx=Object.freeze({changed,initialize,trigger,debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gpuMagic:magicBatch?.debugSnapshot()||null,magicError})});
 })(window);
