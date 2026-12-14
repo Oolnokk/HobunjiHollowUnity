@@ -168,4 +168,44 @@ const wildTired = { ...tired, isCompanion: false, stamina: 7, _animalAttack: nul
 assert.equal(attacks.start(wildTired, 'costlySpecial', { target }), true, 'pet Stamina restriction must not disable wild signature attacks');
 attacks.cancel(wildTired);
 
+
+// Moot uses the same dispatcher, but separates the engagement radius from the contact cone.
+sandbox.window.Combat.meleeHit = (c, t, opts) => Math.hypot(t.x - c.x, t.y - c.y) <= opts.rangePx;
+const moot = { ...actor, creatureKey: 'moot', x: 0, y: 0, isCompanion: false, _animalAttack: null,
+  def: { ...actor.def, attackRangePx: TILE * 1.4, chargeEngageRangePx: TILE * 6.4, acceleratingCharge: true, guardChargeDamage: 18 } };
+const mootHits = []; // Capture health damage, knockback, and blunt tag from the real native dispatcher.
+sandbox.window.Combat.deps.damagePlayer = (...args) => mootHits.push(args);
+assert.equal(attacks.companionEngagementRangePx(moot, TILE), TILE * 6.4);
+function runMoot(distance, frameS, wallX = Infinity) {
+  const victim = { ...target, x: distance, y: 0 };
+  const runner = { ...moot, x: 0, _animalAttack: null };
+  sandbox.window.Combat.deps.players = [victim];
+  sandbox.window.Combat.deps.canOccupyAt = x => x <= wallX;
+  assert(attacks.start(runner, 'guardCharge', { target: victim }));
+  const firstX = runner.x;
+  attacks.update(runner, frameS);
+  const firstStep = runner.x - firstX;
+  const secondX = runner.x;
+  if (attacks.isBusy(runner)) attacks.update(runner, frameS);
+  const secondStep = runner.x - secondX;
+  for (let step = 0; step < 240 && attacks.isBusy(runner); step++) attacks.update(runner, frameS);
+  assert(!attacks.isBusy(runner), 'running charge finishes within its finite travel budget');
+  return { runner, firstStep, secondStep };
+}
+runMoot(TILE, 1/60);
+assert.equal(mootHits[0][0], 18, 'close contact uses base damage');
+assert.equal(mootHits[0][3], 450, 'close contact uses base knockback');
+assert.equal(mootHits[0][4].tag, 'blunt');
+const farCharge = runMoot(TILE * 6, 1/60);
+assert(farCharge.secondStep > farCharge.firstStep, 'running charge accelerates');
+assert(mootHits[1][0] > mootHits[0][0] && mootHits[1][3] > mootHits[0][3], 'longer travel increases damage and knockback');
+assert(mootHits[1][0] <= 54 && mootHits[1][3] <= 1125);
+const slowerFrames = runMoot(TILE * 6, 1/30);
+assert(Math.abs(slowerFrames.runner.x - farCharge.runner.x) <= TILE * .21, 'frame rate changes travel only within the bounded contact substep');
+assert(Math.abs(mootHits[2][0] - mootHits[1][0]) < 1.5, 'damage remains stable across frame rates');
+const wallCharge = runMoot(TILE * 6, 1/60, TILE);
+assert(wallCharge.runner.x <= TILE);
+assert.equal(mootHits.length, 3, 'blocked charge cannot damage a distant target');
+sandbox.window.Combat.deps.canOccupyAt = () => true;
+
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');
