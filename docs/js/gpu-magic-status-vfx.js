@@ -750,8 +750,9 @@ function createBatch(scene,limit=capacity,options={}){
    root?.getWorldQuaternion?.(fieldQuat)||fieldQuat.identity();
    if(headOnly){
      const bounds=avatar?.userData?.neckRig?.headBoundsPx,canvas=avatar?.userData?.sourceCanvas;
-     const hw=bounds&&canvas?.width?Math.max(.18,width*(bounds.right-bounds.left)/canvas.width):width*.65;
-     const hh=bounds&&canvas?.height?Math.max(.18,height*(bounds.bottom-bounds.top)/canvas.height):height*.42;
+     const validBounds=bounds&&[bounds.left,bounds.right,bounds.top,bounds.bottom].every(Number.isFinite)&&bounds.right>bounds.left&&bounds.bottom>bounds.top;
+     const hw=validBounds&&canvas?.width?Math.max(.18,width*(bounds.right-bounds.left)/canvas.width):width*.65;
+     const hh=validBounds&&canvas?.height?Math.max(.18,height*(bounds.bottom-bounds.top)/canvas.height):height*.42;
      fieldCenter.copy(fieldHead);fieldScale.set(hw*1.75,hh*1.6,hw*1.7);
    }else{
      const left=anatomy.resolve('leftFoot',fieldFoot),right=anatomy.resolve('rightFoot',fieldOther);
@@ -761,7 +762,7 @@ function createBatch(scene,limit=capacity,options={}){
      fieldScale.set(width*1.25,span+height*.25,width*1.10);
    }
    const motif=authored?mentalMotifs[id]:null;
-   if(motif==='rearFlames'){if(!anatomy.resolve('body',fieldCenter))fieldCenter.copy(fieldHead).lerp(fieldFoot,.4);fieldScale.set(width*1.2,height*.92,width*1.10);}
+   if(motif==='rearFlames'){if(!anatomy.resolve('body',fieldCenter))fieldCenter.copy(fieldHead).addScaledVector(fieldOther.set(0,-1,0).applyQuaternion(fieldQuat),height*.36);fieldScale.set(width*1.2,height*.92,width*1.10);}
    if(layout){fieldCenter.x+=layout.offset[0];fieldCenter.y+=layout.offset[1];fieldCenter.z+=layout.offset[2];fieldScale.x*=layout.scale[0];fieldScale.y*=layout.scale[1];fieldScale.z*=layout.scale[2];}
    if(motif){let batch=motifs.get(motif);if(!batch){const g=motifGeometry(T,motif),m=motifMaterial(T,node,motif),style=new T.InstancedBufferAttribute(new Float32Array(cap*4),4),color=new T.InstancedBufferAttribute(new Float32Array(cap*3),3);style.setUsage(T.DynamicDrawUsage);color.setUsage(T.DynamicDrawUsage);g.setAttribute('fieldStyle',style);g.setAttribute('fieldTint',color);batch={object:makeAuxMesh(T,scene,g,m,cap,'gpu_magic_'+motif+'_batch'),style,color,count:0};batch.object.renderOrder=4;motifs.set(motif,batch);}
      if(batch.count>=cap)return false;const index=batch.count++;fieldWorld.compose(fieldCenter,fieldQuat,fieldScale);matrix.multiplyMatrices(inverse,fieldWorld);batch.object.setMatrixAt(index,matrix);fieldColor.setHex(p.tint);batch.color.setXYZ(index,fieldColor.r,fieldColor.g,fieldColor.b);batch.style.setXYZW(index,4,variant,p.speed,phase);headFields++;return true;}
