@@ -1207,7 +1207,7 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
 <script src="../../config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
 <script>window.__hobunjiCharacterDimensionsNoAutoMeasure = true;</script> <!-- Full Character Scale starts exact bare-PNG measurement only after finishing its own portrait queue. -->
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script> <!-- Shared pixel-accurate floor-to-crown measurements, already used by gameplay. -->
-<script src="../../js/local-db-overrides.js?v=20261213coatInversion3"></script> <!-- Reuses the gameplay NPC species composer. -->
+<script src="../../js/local-db-overrides.js?v=20261213coatInversion4"></script> <!-- Reuses the gameplay NPC species composer. -->
 <script src="../../js/animal-chathead-frame.js?v=20261213coatInversion3"></script>
 <script src="../../js/transform-dump-utils.js?v=20261017h3ce7f8d"></script>
 <script src="../../js/spouse-kiss-motion.js?v=20261129h956e12f"></script>
@@ -1823,18 +1823,30 @@ function defaultCreatureGenotype(kind) {
   return genotype;
 }
 
+// Inverting species share two pigments, even when their older editor profiles stored per-pattern colors.
+function syncCreatureInversionColors(kind, genotype, secondary) {
+  const spec = creatureSpeciesConfig(kind); // The runtime registry determines which overlays invert the body.
+  if (!spec?.primaryColorPatterns?.length) return genotype;
+  const first = spec.patterns[0]; // Legacy first-pattern color supplies B when an explicit secondary gene is absent.
+  genotype.secondary = { color: normalizeHexColor(secondary || genotype.secondary?.color || genotype[first]?.color, genotype.base.color) };
+  for (const id of spec.patterns) {
+    if (genotype[id]) genotype[id].color = spec.primaryColorPatterns.includes(id) ? genotype.base.color : genotype.secondary.color;
+  }
+  return genotype;
+}
+
 function normalizeCreatureGenotype(kind, source) {
   const fallback = defaultCreatureGenotype(kind);
   const result = { base: { color: normalizeHexColor(source?.base?.color, fallback.base.color) } };
   for (const patternId of creatureSpeciesConfig(kind)?.patterns || []) {
-    const incoming = source?.[patternId] || {};
+    const incoming = source?.[patternId] || (patternId === 'overcoat' ? source?.coloredneck : null) || {}; // Older Moot profiles use coloredneck.
     result[patternId] = {
-      enabled: incoming.enabled === true,
+      enabled: incoming.enabled === true && (incoming.copies == null || Number(incoming.copies) > 0),
       copies: Number(incoming.copies) > 0 ? Math.max(1, Math.round(Number(incoming.copies))) : 1,
       color: normalizeHexColor(incoming.color, fallback[patternId].color),
     };
   }
-  return result;
+  return syncCreatureInversionColors(kind, result, source?.secondary?.color);
 }
 
 function loadCreatureProfiles() {
@@ -1865,7 +1877,7 @@ function loadCreatureProfile(kind) {
 function creatureLayerRow(layerId, label, color, enabled = true, description = '') {
   return `<div class="creatureColorRow" data-creature-row="${escapeHtml(layerId)}">
     <div class="creatureLayerLabel">
-      <div class="creatureLayerToggle">${layerId === 'base' ? '' : `<input type="checkbox" data-creature-enabled="${escapeHtml(layerId)}" ${enabled ? 'checked' : ''}>`}<b>${escapeHtml(label)}</b></div>
+      <div class="creatureLayerToggle">${layerId === 'base' || layerId === 'secondary' ? '' : `<input type="checkbox" data-creature-enabled="${escapeHtml(layerId)}" ${enabled ? 'checked' : ''}>`}<b>${escapeHtml(label)}</b></div>
       <span>${escapeHtml(description)}</span>
     </div>
     <input type="color" value="${escapeHtml(color)}" data-creature-color-picker="${escapeHtml(layerId)}" aria-label="${escapeHtml(label)} color">
@@ -1889,10 +1901,13 @@ function refreshCreatureEditor() {
   $('creatureFrameSelect').value = frames.includes(state.creature.frame) ? state.creature.frame : frames[0] || 'idle';
   state.creature.frame = $('creatureFrameSelect').value;
   state.creature.genotype = normalizeCreatureGenotype(state.creature.kind, state.creature.genotype);
-  $('creatureBaseControl').innerHTML = creatureLayerRow('base', 'Base fur', state.creature.genotype.base.color, true, 'Masked recolor of the base creature sprite');
+  const inversion = spec?.primaryColorPatterns?.length > 0; // Display the two shared pigments explicitly for inversion species.
+  $('creatureBaseControl').innerHTML = creatureLayerRow('base', inversion ? 'Body color A' : 'Base fur', state.creature.genotype.base.color, true, inversion ? 'Colors the active inversion overlay, or the plain body' : 'Masked recolor of the base creature sprite')
+    + (inversion ? creatureLayerRow('secondary', 'Body color B', state.creature.genotype.secondary.color, true, 'Colors the body when the inversion overlay is active') : '');
   $('creaturePatternControls').innerHTML = (spec?.patterns || []).map(patternId => {
     const layer = state.creature.genotype[patternId];
-    return creatureLayerRow(patternId, titleCasePattern(patternId), layer.color, layer.enabled, 'Repository pattern overlay');
+    const description = inversion ? (spec.primaryColorPatterns.includes(patternId) ? 'Uses A; active pattern swaps body to B' : 'Uses shared body color B') : 'Repository pattern overlay';
+    return creatureLayerRow(patternId, titleCasePattern(patternId), layer.color, layer.enabled, description);
   }).join('');
   updateCreatureJson();
 }
@@ -1921,14 +1936,25 @@ function updateCreatureJson() {
 function setCreatureLayerColor(layerId, value) {
   const normalized = normalizeHexColor(value, '');
   if (!normalized) return false;
-  if (layerId === 'base') state.creature.genotype.base.color = normalized;
-  else if (state.creature.genotype[layerId]) state.creature.genotype[layerId].color = normalized;
-  else return false;
-  document.querySelector(`[data-creature-color-picker="${CSS.escape(layerId)}"]`)?.setAttribute('value', normalized);
-  const picker = document.querySelector(`[data-creature-color-picker="${CSS.escape(layerId)}"]`);
-  const input = document.querySelector(`[data-creature-color-text="${CSS.escape(layerId)}"]`);
-  if (picker) picker.value = normalized;
-  if (input && input.value !== normalized) input.value = normalized;
+  const genotype = state.creature.genotype; // Shared preview genotype and exported profile.
+  const spec = creatureSpeciesConfig();
+  const inversion = spec?.primaryColorPatterns?.length > 0;
+  if (!genotype[layerId]) return false;
+  if (inversion) {
+    const pigment = layerId === 'base' || spec.primaryColorPatterns.includes(layerId) ? 'base' : 'secondary'; // Pattern controls edit their actual shared pigment.
+    genotype[pigment].color = normalized;
+    syncCreatureInversionColors(state.creature.kind, genotype);
+  } else {
+    genotype[layerId].color = normalized;
+  }
+  const changedIds = inversion ? ['base', 'secondary', ...spec.patterns] : [layerId]; // Keep duplicate swatches synchronized without rebuilding the editor.
+  for (const id of changedIds) {
+    const color = genotype[id].color;
+    const picker = document.querySelector(`[data-creature-color-picker="${CSS.escape(id)}"]`);
+    const input = document.querySelector(`[data-creature-color-text="${CSS.escape(id)}"]`);
+    if (picker) { picker.setAttribute('value', color); picker.value = color; }
+    if (input && input.value !== color) input.value = color;
+  }
   saveCreatureProfile();
   updateCreatureJson();
   scheduleCreatureRender();
@@ -1952,7 +1978,7 @@ function randomizeCreatureAppearance() {
   if ((creatureSpeciesConfig()?.patterns || []).length && !creatureSpeciesConfig().patterns.some(id => genotype[id].enabled)) {
     genotype[creatureSpeciesConfig().patterns[Math.floor(Math.random() * creatureSpeciesConfig().patterns.length)]].enabled = true;
   }
-  state.creature.genotype = genotype;
+  state.creature.genotype = syncCreatureInversionColors(state.creature.kind, genotype);
   saveCreatureProfile();
   refreshCreatureEditor();
   renderCreatureAvatar({ busy: true });
