@@ -26671,6 +26671,7 @@
         if(index<0){
           const payload=window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Recover a valid restored stack whose runtime definition is missing.
           if(!payload||window.AlchemySystem?.ensureRecipeItemDef?.(payload.recipeId,payload.potencyTier)!==itemKey)return null;
+          window.InventoryWheelList?.invalidate?.(); // Payload-only registration may leave the cached item definitions unchanged.
           index=getInventoryStackItems().findIndex(entry=>entry.key===itemKey);
           if(index<0)return null;
         }
@@ -31929,6 +31930,7 @@
         const sameSelection=()=>equipmentSelectionEpoch===selectionEpoch&&currentArea===area;
         const arc=()=>window._desktopSelectionArc;
         const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !sitInteraction && !ridingRopeControl()
+          && !window.TribalGreatCamps?.isSafeRoom?.(currentArea)
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools');
         const report=(phase,reason)=>window.AlchemyFlasks?.recordRangedInput?.(source,phase,reason);
@@ -34244,6 +34246,7 @@
       const combatInputButton=document.getElementById('btnCombatInput'); // Touch equivalent of the same physical combat-input state machine.
       let touchCombatExecutor=null;
       if(combatInputButton)window.GameplayInputRouter.bindPointerGesture(combatInputButton,'combatInput','touch-combat',{
+        exclusive:true, // Touch, keyboard and controller must share one semantic gesture owner.
         press(event){
           if(touchCombatExecutor)return false;
           const executor=combatInputExecutor('touch-combat:'+event.pointerId);
@@ -34537,13 +34540,13 @@
         equipQuickFlask,
         restoreQuickFlask,
         canContinueQuickFlask,
-        canContinueFlaskThrow:()=>heldMode==='item'&&canContinueQuickFlask(),
+        canContinueFlaskThrow:()=>heldMode==='item'&&canContinueQuickFlask()&&!window.TribalGreatCamps?.isSafeRoom?.(currentArea),
         getGearInventory:()=>gearInventory,
         saveGearInventory,
         onRangedFlaskCancelled:reason=>{if(!menuOpen&&!dialogueOpen&&!paused&&!document.hidden)showToast('Flask throw interrupted ('+reason+').',false,false);},
         // A deliberate flask tap supersedes ranged windup/reload/recovery via the native handoff.
         canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&canContinueQuickFlask()
-          &&!window.Combat?.hasPlayerStagedAction?.(),
+          &&!window.Combat?.hasPlayerStagedAction?.()&&!window.TribalGreatCamps?.isSafeRoom?.(currentArea),
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
@@ -34590,6 +34593,7 @@
       window.PixelProbeReports?.register?.('ranged-flask',()=>{
         const F=window.AlchemyFlasks; // Both pre-dispatch and post-dispatch evidence helps distinguish a missing binding from a blocked draw.
         const bindings=window.InputBindings?.getCurrentBindings?.();
+        const routing=window.GameplayInputRouter?.snapshot?.(); // Real routed edges supplement the unshifted binding lookup.
         const routes=Object.fromEntries(['desktop','controller'].map(device=>{
           const code=bindings?.[device]?.combatInput||null;
           const fallback=device==='desktop'?'KeyQ':'Button5';
@@ -34598,7 +34602,9 @@
         return ['Ranged flask: '+JSON.stringify({routes,heldMode,activeTool,currentArea,selectionEpoch:equipmentSelectionEpoch,
           pendingInput:heldRangedCombatInput?.source||null,charge:F?.chargeStatus?.(),debug:F?.rangedFlaskDebug?.(),
           staged:!!window.Combat?.hasPlayerStagedAction?.(),locks:window.CharacterActionLocks?.getDebug?.(),
-          controllerOwner:window.ControllerInput?.owner||null,modeShifts:bindings?.modeShifts||[]})];
+          controllerOwner:window.ControllerInput?.owner||null,controllerStatus:window.HOBUNJI_CONTROLLER_STATUS||null,
+          lastPhysical:routing?.lastPhysical,physicalPresses:routing?.physicalPresses,exclusiveOwners:routing?.exclusiveActionOwners,
+          modeShifts:bindings?.modeShifts||[]})];
       },{atClick:true});
 
       window.PerpRotation?.init({
