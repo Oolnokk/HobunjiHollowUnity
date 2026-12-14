@@ -63,7 +63,7 @@
       select(shader,'Direction source','windDirectionMode',['angle','target']);
       if(refract)numbers(shader,[['Distortion (pixels)','distortionStrength',0,100,1],['Wave width','ringWidth',.025,.5,.01],['Turbulence (medium/heavy)','turbulence',0,2,.05],['RGB separation (heavy)','chromatic',0,1,.05]]);
       else{property(shader,'Wind color','colorA','color');numbers(shader,[['Line count','lineCount',1,12,1],['Line length','lineLength',.08,.9,.02],['Line thickness','lineWidth',.003,.06,.001],['Curvature','curvature',-2,2,.1],['Scroll speed','scroll',-4,4,.1]]);}
-      const anchors=makeSection(host,'Anchoring & placement',true);select(anchors,'Source anchor','anchor',anchorIds);select(anchors,'Target anchor','targetAnchor',anchorIds);select(anchors,'Simulation space','space',['released','attached']);vector(anchors,'Offset','offset');
+      const anchors=makeSection(host,'Anchoring & placement',true);field(anchors,'Source anchor','select',l.anchor,{options:anchorIds},v=>change(d=>{d.layers[selected].anchor=v;d.layers[selected].anchors=[];}));select(anchors,'Target anchor','targetAnchor',anchorIds);select(anchors,'Simulation space','space',['released','attached']);vector(anchors,'Offset','offset');
       const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);return;
     }
     if(l.type!=='fire'){

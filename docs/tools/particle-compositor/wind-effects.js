@@ -32,8 +32,8 @@ function refractionFragment(mode){
  pulse?'float r=length(p);float edge=r-(.18+.64*age);vec2 normal=p/max(.001,r);':
  medium?'float r=length(vec2(p.x*.8,p.y*1.24));float edge=r-(.22+.58*age);vec2 normal=normalize(vec2(p.x*.8,p.y*1.24)+vec2(.0001));':
  'float r=length(p);float edge=r-(.2+.62*age);vec2 normal=p/max(.001,r);',
- 'float wave=sin(edge/max(.015,ringWidth)*3.14159)*exp(-pow(edge/max(.015,ringWidth),2.0)*2.4);',
- medium?'wave+=.38*sin((edge+.17)*21.0)*exp(-pow((edge+.17)*5.0,2.0))*sin(p.y*17.0+age*10.0)*turbulence;':'',
+ 'float scaledEdge=edge/max(.015,ringWidth);float wave=sin(scaledEdge*3.14159)*exp(-scaledEdge*scaledEdge*2.4);',
+ medium?'float wake=(edge+.17)*5.0;wave+=.38*sin((edge+.17)*21.0)*exp(-wake*wake)*sin(p.y*17.0+age*10.0)*turbulence;':'',
  'float boundary=1.0-smoothstep(.82,1.0,length(p));',
  medium?'boundary*=smoothstep(-.75,.15,p.x);normal=normalize(normal+vec2(.55,0.0));':'',
  'vec2 rotated=vec2(normal.x*direction.x-normal.y*direction.y,normal.x*direction.y+normal.y*direction.x);',
@@ -48,7 +48,7 @@ function refractionFragment(mode){
 function create(T,renderer,scene){
  const distortionScene=new T.Scene(),copyScene=new T.Scene(),copyCamera=new T.Camera(),geometry=new T.PlaneGeometry(1,1); // Shared quad geometry.
  const depthSupported=!!(renderer.capabilities?.isWebGL2||renderer.extensions?.has?.('WEBGL_depth_texture'));
- const resolution=new T.Vector2(1,1),size=new T.Vector2(),active=new Set(); // Capture is lazy; wind-only previews never allocate a target.
+ const resolution=new T.Vector2(1,1),size=new T.Vector2(),active=new Set(),orientations=new Set(); // Capture is lazy; wind-only previews never allocate a target.
  let capture=null,copyMaterial=null,copyMesh=null,disposed=false,last={captures:0,draws:0,samples:0,width:0,height:0};
  function ensureCapture(){
    if(!depthSupported)throw Error('Real refraction requires depth-texture support; wind lines remain available.');
@@ -77,6 +77,14 @@ function create(T,renderer,scene){
    (refract?distortionScene:root).add(mesh);if(refract)active.add(mesh);
    const origin=new T.Vector3(),dest=new T.Vector3(),dir=new T.Vector3(),viewDir=new T.Vector3(),offset=new T.Vector3(...l.offset),q=new T.Quaternion(),rootQ=new T.Quaternion(),axis=new T.Vector3(0,0,1);
    const theta=l.windDirection*Math.PI/180;let captured=false,previous=-1,retired=false;
+   function orient(camera){
+     if(!mesh.visible||!camera)return;
+     camera.getWorldQuaternion(q);viewDir.copy(dir).applyQuaternion(rootQ.copy(q).invert());
+     const angle=Math.atan2(viewDir.y,viewDir.x);u.direction.value.set(Math.cos(angle),Math.sin(angle));
+     if(!refract){root.getWorldQuaternion(rootQ);q.premultiply(rootQ.invert());}
+     mesh.quaternion.copy(q).multiply(rootQ.setFromAxisAngle(axis,angle));
+   }
+   orientations.add(orient);
    function update(dt,phase,camera){
      const elapsed=phase-l.start,total=l.duration+l.life;
      if(phase<previous)captured=false;previous=phase;
@@ -87,24 +95,20 @@ function create(T,renderer,scene){
        else dir.set(Math.cos(theta),0,Math.sin(theta));
        origin.add(offset);captured=true;
      }
-     const age=Math.min(1,elapsed/total),isLine=!refract;
-     camera.updateWorldMatrix(true,false);camera.getWorldQuaternion(q);
-     viewDir.copy(dir).applyQuaternion(rootQ.copy(q).invert());
-     const angle=Math.atan2(viewDir.y,viewDir.x);
-     u.direction.value.set(Math.cos(angle),Math.sin(angle));
+     const age=Math.min(1,elapsed/total);
      // World-space travel is independent of the orbit camera; the quad is
      // aligned to the projected flow so streaks point in the selected direction.
      mesh.position.copy(origin).addScaledVector(dir,l.speed*elapsed);
-     if(!refract){root.worldToLocal(mesh.position);root.getWorldQuaternion(rootQ);q.premultiply(rootQ.invert());}
-     mesh.quaternion.copy(q).multiply(rootQ.setFromAxisAngle(axis,angle));
+     if(!refract)root.worldToLocal(mesh.position);
      const scale=l.size*Math.max(.01,sampleCurve(l.sizeCurve,age));
      mesh.scale.set(scale*l.stretch,scale,1);
      u.age.value=age;u.clock.value=elapsed;u.opacity.value=l.opacity*sampleCurve(l.opacityCurve,age);
      mesh.visible=u.opacity.value>.001;return mesh.visible?1:0;
    }
-   return {update,dispose(){if(retired)return;retired=true;active.delete(mesh);mesh.parent?.remove(mesh);mat.dispose();}};
+   return {update,dispose(){if(retired)return;retired=true;active.delete(mesh);orientations.delete(orient);mesh.parent?.remove(mesh);mat.dispose();}};
  }
  function render(camera){
+   if(orientations.size){camera.updateWorldMatrix(true,false);for(const orient of orientations)orient(camera);}
    const previousTarget=renderer.getRenderTarget(),previousClear=renderer.autoClear,previousReset=renderer.info.autoReset;
    let count=0,samples=0;
    for(const mesh of active)if(mesh.visible){count++;samples+=mesh.material.fragmentShader.includes('uv+shift*chromatic')?3:1;}

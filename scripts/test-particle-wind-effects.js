@@ -1,0 +1,40 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const context={console,navigator:{},self:{}};context.window=context;vm.createContext(context);
+function load(path){vm.runInContext(fs.readFileSync(path,'utf8'),context,{filename:path});}
+load('docs/vendor/three/three.webgpu.global.min.js');
+load('docs/js/particle-compositor.js');
+load('docs/tools/particle-compositor/wind-effects.js');
+const T=context.THREE,A=context.ParticleCompositor,W=context.ParticleWindEffects;
+const presets=['shout-distortion-cheap','shout-distortion-medium','shout-distortion-heavy','shout-distortion-pulse','wind-lines-directional','wind-lines-gust'];
+for(const id of presets){
+ const p=A.preset(id),recipe=A.normalize({version:1,layers:[p]});
+ assert.equal(JSON.stringify(recipe.layers[0]),JSON.stringify(p));
+ assert.equal(A.capacityFor(recipe).particles,1);assert.equal(A.capacityFor(recipe).sprites,0);
+}
+assert.equal(A.normalizeLayer({type:'refraction',windMode:'gust',distortionStrength:999}).windMode,'cheap');
+assert.equal(A.normalizeLayer({type:'refraction',distortionStrength:999}).distortionStrength,100);
+assert.equal(A.normalizeLayer({type:'wind-shader',lineCount:999}).lineCount,12);
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(45,1,.03,40);camera.position.set(0,1,5);camera.lookAt(0,.5,0);
+let target=null,width=320,height=240;const draws=[];
+const renderer={capabilities:{isWebGL2:true},info:{autoReset:true,reset(){}},autoClear:true,getRenderTarget:()=>target,setRenderTarget:t=>{target=t;},getDrawingBufferSize:v=>v.set(width,height),render(s,c){draws.push({s,c,target,clear:this.autoClear});}};
+const wind=W.create(T,renderer,scene);
+const source=new T.Group(),dest=new T.Group();source.position.set(0,.5,0);dest.position.set(1,.5,0);scene.add(source,dest);
+function make(ids){return A.create({version:1,layers:ids.map(A.preset)},{scene,camera,windEffects:wind,anchors:{source,target:dest}});}
+let instance=make(['wind-lines-directional']);instance.update(.2,camera);wind.render(camera);
+assert.equal(draws.length,1);assert.equal(wind.debugSnapshot().captures,0);assert.equal(instance.liveCount,1);
+const line=instance.root.children[0];const before=line.quaternion.clone();camera.position.x=3;camera.lookAt(0,.5,0);wind.render(camera);
+assert.ok(before.angleTo(line.quaternion)>.1,'orbit while paused reorients the wind');
+instance.dispose();draws.length=0;
+instance=make(['shout-distortion-cheap','shout-distortion-heavy']);instance.update(.3,camera);wind.render(camera);
+assert.equal(draws.length,3,'one scene draw, one copy, one distortion scene');
+assert.equal(draws[0].s,scene);assert.ok(draws[0].target.depthTexture);
+assert.equal(draws[1].target,null);assert.equal(draws[2].clear,false);
+assert.equal(wind.debugSnapshot().captures,1);assert.equal(wind.debugSnapshot().draws,3);assert.equal(wind.debugSnapshot().samples,4);
+assert.equal(renderer.autoClear,true);assert.equal(renderer.info.autoReset,true);assert.equal(target,null);
+const oldTarget=draws[0].target;width=640;wind.render(camera);assert.equal(oldTarget.width,640);
+instance.dispose();draws.length=0;wind.render(camera);assert.equal(draws.length,1);assert.equal(wind.debugSnapshot().captures,0);
+const unsupported=A.create({version:1,layers:[A.preset('shout-distortion-cheap')]},{scene,camera});assert.equal(unsupported.capacity,0);unsupported.dispose();
+wind.dispose();wind.dispose();
+assert.ok(W.refractionFragment('heavy').includes('uv+shift*chromatic'));assert.ok(!W.refractionFragment('cheap').includes('uv+shift*chromatic'));
+console.log('Wind presets: round-trip, budgets, actual Three objects, orbit, shared capture, resize, cleanup and preview-only gating passed.');
