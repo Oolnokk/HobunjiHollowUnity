@@ -818,6 +818,7 @@
     const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
     const baseIds=state?.base||emptyState.base;
     if (!baseIds.length && (coffin || !state?.flourishes?.[event.slotId])) return; // Unenchanted impacts avoid all downstream power and grant work.
+    if(baseIds.includes('livingGust')&&!event.metadata?.feyHypedReplay)window.StatusVfx?.livingGustHit?.(event.attacker,target); // Actual confirmed hit, never attack startup.
     const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
     const impactPower = comboEffectScale(event) * (event.metadata?.feyHypedReplay ? Math.max(0, Number(event.metadata.feyHypedRatio) || 0) : 1); // Split fixed buildup, reserve grants and sensory probabilities, not damage-derived recovery.
     const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower*impactPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
@@ -974,6 +975,7 @@
           attacker: context.attacker,
         });
       }
+      if(strength>0)window.StatusVfx?.livingGustHit?.(context.attacker,target);
       affected++;
     }
     return affected;
