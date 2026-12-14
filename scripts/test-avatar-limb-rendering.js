@@ -196,39 +196,37 @@ layeredFoot.onBeforeRender = function originalBefore() {};
 layeredFoot.onAfterRender = function originalAfter() {};
 layeredFoot.matrixWorld.elements[14] = 1;
 const depthSource = read('docs/js/procedural-leg-animation.js'); // Real foot draw-time push implementation, not a stand-in translation.
-const depthStart = depthSource.indexOf('    function installFootDepthPush(foot) {');
-const depthEnd = depthSource.indexOf('    const childLimbMetadata =', depthStart); // Isolate the rendering closure from attachment metadata.
-assert(depthStart >= 0 && depthEnd > depthStart, 'found real camera-relative foot depth hook');
-class EyeVector {
-  setFromMatrixPosition(matrix) {
-    const e = matrix.elements;
-    this.x = e[12]; this.y = e[13]; this.z = e[14];
-    return this;
-  }
-} // The only THREE.Vector3 method used by the extracted rendering hook.
-const depthState = { footDepthPush: 0.4, leftTarget: { z: 0 }, rightTarget: { z: 0 } }; // Applied render offset without changing physical foot targets.
-const installRealDepthPush = new Function('THREE', 'state', 'root', 'externalFootTargets', 'externalFootExtendedReach',
-  'const pushCamera = new THREE.Vector3(); const rootScaleY = () => 1;\n'
-  + depthSource.slice(depthStart, depthEnd) + '\nreturn installFootDepthPush;')(
-    { Vector3: EyeVector }, depthState, { matrixWorld: new Matrix4() }, null, false);
+const depthStart = depthSource.indexOf('    const PANTS_FOOT_UNDER_COS');
+const depthEnd = depthSource.indexOf('    const childLimbMetadata =', depthStart);
+assert(depthStart >= 0 && depthEnd > depthStart, 'found real owner-local foot coverage hook');
+const depthState = {pantsFootOcclusion:{ready:true,mesh:{parent:{},visible:true,material:{visible:true}}}};
+let footMasks=0,footReleases=0;
+const pantsWindow={PantsGarmentRenderer:{beginFootOcclusion(){footMasks++;return true;},finishFootOcclusion(){footReleases++;}}};
+layeredFoot.parent={matrixWorld:new Matrix4()}; // Shin points toward knee above the shoe.
+layeredFoot.parent.matrixWorld.elements[13]=1;
+layeredFoot.parent.matrixWorld.elements[14]=1;
+const installRealDepthPush = new Function('THREE','state','externalFootTargets','externalFootExtendedReach','window',
+  depthSource.slice(depthStart, depthEnd) + '\nreturn installFootDepthPush;')({},depthState,null,false,pantsWindow);
 installRealDepthPush(layeredFoot);
 const layeredRig = { group: group([layeredFoot]), dispose() {} };
 loadParity('feet', layeredRig);
-const eyeCamera = { isPerspectiveCamera: true, matrixWorld: new Matrix4(), layers: { mask: 1 } }; // Simulated camera looking at the foot.
+const eyeCamera = { isPerspectiveCamera: true, matrixWorld: new Matrix4(), layers: { mask: 1 } };
 eyeCamera.matrixWorld.elements[14] = 5;
+eyeCamera.matrixWorld.elements[13] = 2;
 const finishLayeredBase = draw(layeredFoot, {}, eyeCamera, { colorWrite: true });
-const visibleFootZ = layeredFoot.matrixWorld.elements[14]; // Same matrix cached by the parity hook for the later shell.
-assert(visibleFootZ < 1, 'perspective base draw pushes the foot farther from the camera');
+const visibleFootZ = layeredFoot.matrixWorld.elements[14];
+assert.equal(visibleFootZ,1,'visible draw keeps physical foot depth');
+assert.equal(footMasks,1,'normal view uses owner mask');
 finishLayeredBase();
-assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 1) < 1e-6, 'base draw restores physical foot position');
-layeredFoot.matrixWorld.elements[14] = 2; // An intervening body/compositor change must survive the outline pass.
+assert.equal(footReleases,1,'base draw releases owner mask');
+layeredFoot.matrixWorld.elements[14] = 2;
 const finishLayeredShell = draw(layeredFoot, { overrideMaterial: shell }, eyeCamera, shell);
-assert(Math.abs(layeredFoot.matrixWorld.elements[14] - visibleFootZ) < 1e-6, 'shell draws the last visible depth-correct foot pose');
+assert(Math.abs(layeredFoot.matrixWorld.elements[14] - visibleFootZ) < 1e-6, 'shell draws the last visible foot pose');
 finishLayeredShell();
-assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 2) < 1e-6, 'shell restores pre-draw matrix, not the temporary foot depth push');
+assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 2) < 1e-6, 'shell restores pre-draw matrix');
 const finishLayeredWater = draw(layeredFoot, {}, { ...eyeCamera, layers: { mask: 1 << 26 } }, { colorWrite: false });
 finishLayeredWater();
-assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 2) < 1e-6, 'water-mask pass also completely unwinds both transform hooks');
+assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 2) < 1e-6, 'water-mask pass also restores the pre-draw matrix');
 
 async function testPortraitLayers() {
   const draws = []; // Records the compositing order from the actual portrait renderer.

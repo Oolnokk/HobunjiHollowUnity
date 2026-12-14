@@ -38,64 +38,57 @@ const otherHook=function unknownAnimation(){}; // Arbitrary custom animation mus
 const mkMesh=(hook=null)=>({isMesh:true,visible:true,children:[],isSkinnedMesh:false,isInstancedMesh:false,frustumCulled:true,
   geometry:{morphAttributes:{}},material:{isShaderMaterial:false},userData:{},onBeforeRender:hook||noop});
 assert.match(leg,/mesh\.onBeforeRender = function footDepthPushBefore\(/,
-  'foot pose installs a camera-relative draw-time depth push');
+  'foot pose installs the owner-local draw hook');
 assert.match(leg,/mesh\.onBeforeRender\.__hobunjiScreenSpaceInvariantDepthPush\s*=/,
-  'screen-preserving known depth-push hooks receive explicit provenance, not a wildcard trust');
-assert.match(leg,/!camera\?\.isPerspectiveCamera/,
-  'orthographic cameras skip the camera-scaled depth push');
-assert.match(leg,/let k = 1 \+ \(state\.footDepthPush \+ fore\) \/ distance/,
-  'the certified push starts from uniform eye-relative scaling');
-assert.match(leg,/k = groundSafeDepthFactor\(k, pushCamera\.y, bottom, root\.matrixWorld\.elements\[13\]\)/,
-  'the same scale is capped against the world floor before drawing');
-assert.match(leg,/e\[column\] \*= k; e\[column \+ 1\] \*= k; e\[column \+ 2\] \*= k/,
-  'every spatial matrix column uses the identical capped scale');
-for (const [i, axis] of [[12,'x'],[13,'y'],[14,'z']]) {
-  assert(leg.includes(`e[${i}] = pushCamera.${axis} + (e[${i}] - pushCamera.${axis}) * k`),
-    'all submesh translations scale about the same camera origin, preserving perspective projection');
-}
+  'known matrix-invariant foot hooks receive explicit provenance');
 assert.match(foot,/previousBefore\.__hobunjiScreenSpaceInvariantDepthPush === true/,
-  'only previously certified foot push hooks may expose safe two-pose scissor bounds');
-// Execute the real draw hook using a tiny matrix fixture; no stencil renderer is needed.
+  'only previously certified foot hooks may expose safe two-pose scissor bounds');
+// Execute the real angle policy and draw hook with independently posed shins.
 {
-  const start=leg.indexOf('    // Restore geometric pants/foot depth:');
+  const start=leg.indexOf('    const PANTS_FOOT_UNDER_COS');
   const end=leg.indexOf('    const childLimbMetadata',start);
-  assert(start>=0&&end>start,'extract shared production foot draw hook');
+  assert(start>=0&&end>start,'extract production owner-mask hook');
   const matrix=(x=0,y=0,z=0)=>({elements:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1])});
-  class CameraVector {
-    setFromMatrixPosition(m){[this.x,this.y,this.z]=m.elements.slice(12,15);return this;}
-  }
-  const root={matrixWorld:matrix()};
   const garment={ready:true,mesh:{parent:{},visible:true,material:{visible:true}}};
-  const state={pantsFootOcclusion:garment,footDepthPush:.2,leftTarget:{z:0},rightTarget:{z:0}};
-  const window={PantsGarmentRenderer:{beginFootOcclusion(){throw Error('live foot must not stamp pants');},finishFootOcclusion(){throw Error('live foot must not release pants');}}};
-  const makeHook=new Function('THREE','root','state','usesFloorContact','transformedFootBottomY','groundSafeDepthFactor','externalFootTargets','externalFootExtendedReach','window',leg.slice(start,end)+'\nreturn installFootDepthPush;');
-  const camera={isPerspectiveCamera:true,matrixWorld:matrix(0,2,5)};
-  function fixture(contact=false,extended=false) {
-    const mesh={isMesh:true,userData:{},matrixWorld:matrix(1,.5,0),onBeforeRender(){},onAfterRender(){}};
-    const shoe={userData:contact?{groundSupportBox:{}}:{},matrixWorld:matrix(1,.5,0),traverse(fn){fn(mesh);}};
-    const before=Array.from(mesh.matrixWorld.elements);
-    const install=makeHook({Vector3:CameraVector},root,state,()=>contact,()=>0,(desired,cy,by,fy)=>Math.max(1,Math.min(desired,(cy-fy)/(cy-by))),extended,extended,window);
-    install(shoe);
-    return {mesh,shoe,before};
+  const state={pantsFootOcclusion:garment};
+  let stamps=0,releases=0,available=true;
+  const window={PantsGarmentRenderer:{beginFootOcclusion(_T,owner,_r,_s,_c,_foot,material){assert.equal(owner,garment);assert(material);stamps++;return available;},finishFootOcclusion(){releases++;}}};
+  const make=new Function('THREE','state','externalFootTargets','externalFootExtendedReach','window',leg.slice(start,end)+'\nreturn {installFootDepthPush,pantsFootViewDot};');
+  const camera={isPerspectiveCamera:true,matrixWorld:matrix(0,2,5)}, material={colorWrite:true};
+  function fixture(knee=matrix(0,1,0),extended=false,side='left') {
+    const mesh={isMesh:true,userData:{},matrixWorld:matrix(),onBeforeRender(){},onAfterRender(){}};
+    const shoe={name:side+'_foot',userData:{},matrixWorld:matrix(),parent:{matrixWorld:knee},traverse(fn){fn(mesh);}};
+    make({},state,extended,extended,window).installFootDepthPush(shoe);
+    return {mesh,shoe};
   }
-  const {mesh,shoe,before}=fixture();
-  mesh.onBeforeRender({}, {}, camera);
-  const k=shoe.userData.groundDepthFactor;
-  assert(k>1,'geometric push actually runs with a ready garment');
-  const e=mesh.matrixWorld.elements;
-  assert(Math.abs(e[12]-(before[12]*k))<1e-6);
-  assert(Math.abs((e[13]-2)-(before[13]-2)*k)<1e-6);
-  assert(Math.abs((e[14]-5)-(before[14]-5)*k)<1e-6);
-  mesh.onAfterRender();
-  assert.deepEqual(Array.from(e),before,'draw restores the unmodified world matrix');
-  for(const mode of ['hidden','unready','disposed','detached','suspended','orthographic','contact','extended']){
+  function draw(f,c=camera,scene={},m=material) {
+    const original=Array.from(f.mesh.matrixWorld.elements);
+    f.mesh.onBeforeRender({},scene,c,{},m);
+    assert.deepEqual(Array.from(f.mesh.matrixWorld.elements),original,'physical depth is unchanged during draw');
+    f.mesh.onAfterRender();
+    assert.deepEqual(Array.from(f.mesh.matrixWorld.elements),original,'physical depth is unchanged after draw');
+  }
+  const left=fixture(),right=fixture(matrix(0,-1,0),false,'right');
+  draw(left);assert.equal(stamps,1);assert.equal(releases,1);
+  draw(right);assert.equal(stamps,1);assert.equal(releases,1);
+  assert.equal(garment.footOcclusion.right.mode,'underside');
+  assert(garment.footOcclusion.left.viewDot>0&&garment.footOcclusion.right.viewDot<0,'separate signed angles');
+  draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,-2,5)});assert.equal(stamps,1);
+  draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,0,5)});assert.equal(stamps,2);
+  draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,-.5,5)});assert.equal(stamps,3,'shallow tolerance');
+  draw(left,{isOrthographicCamera:true,matrixWorld:matrix(0,-999,5)});assert.equal(stamps,4,'orthographic direction ignores position');
+  draw(fixture(matrix()));assert.equal(stamps,4,'degenerate shin fails closed');
+  draw(fixture(matrix(0,1,0),true));assert.equal(stamps,4,'exact contact bypasses mask');
+  for(const mode of ['hidden','unready','disposed','detached','suspended']){
     garment.mesh.visible=mode!=='hidden';garment.ready=mode!=='unready';garment.disposed=mode==='disposed';
     garment.mesh.parent=mode==='detached'?null:{};garment.footOcclusionSuspended=mode==='suspended';
-    const f=fixture(mode==='contact',mode==='extended');
-    f.mesh.onBeforeRender({}, {}, {...camera,isPerspectiveCamera:mode!=='orthographic'});
-    assert.deepEqual(Array.from(f.mesh.matrixWorld.elements),f.before,mode+' must not displace the foot');
-    f.mesh.onAfterRender();
+    draw(left);assert.equal(stamps,4,mode+' skips mask');
   }
+  garment.footOcclusionSuspended=false;
+  const unsupported={userData:{}};draw(left,camera,{overrideMaterial:unsupported},unsupported);assert.equal(stamps,4,'unsupported pass skips mask');
+  const shell={userData:{hobunjiGeneratedShellOutline:true}};draw(left,camera,{overrideMaterial:shell},shell);assert.equal(stamps,5);assert.equal(releases,5);
+  available=false;draw(left);assert.equal(stamps,6);assert.equal(releases,5,'unavailable stencil uses physical depth without a release');
+  assert.equal(garment.footOcclusion.left.mode,'physical-depth');
 }
 const trustMatch=foot.match(/if \((!previousBefore[\s\S]*?)\) \{\s*\/\/ The foot-depth push/);
 assert(trustMatch,'extract real foot parity registration guard');
