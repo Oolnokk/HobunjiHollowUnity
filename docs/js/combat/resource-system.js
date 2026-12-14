@@ -199,7 +199,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 150% of available speed on the ground and 225% in midair at 100 points; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); a Windblown Footing break spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 150% of available speed on the ground and 225% in midair at 100 points; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -532,7 +532,7 @@
   // an authored displacement/velocity and let their original collision owner
   // resolve the composed vector; no status writes actor coordinates itself.
   const windMotionFrames = new WeakSet(); // Used to suppress an idle drift pass when a native movement path already handled wind.
-  const windProneStates = new WeakMap(); // Wind-caused Footing breaks retain their last gust until normal prone recovery.
+  const windProneStates = new WeakMap(); // Windblown knockdowns retain their last gust until normal prone recovery.
   const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
   const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
   const windDirectionEntries = new Set(); // Weak entry references let rendering skip the entire roster in calm weather.
@@ -633,9 +633,23 @@
     return true;
   }
 
+  function beginWindblownProne(entity) {
+    if (!entity?.prone || !(entity.health > 0) || entity._downed || entity.somersaultRecovering) return false;
+    if (windProneStates.has(entity)) return true; // Preserve the collision run-up if the movement depletion callback also reports this fall.
+    const amount = windblownAmount(entity); // Only a live gust at prone entry can start a spin.
+    if (!(amount > 0)) return false;
+    const direction = windblownDirection(entity); // Use the existing world-space gust; initialize only if missing.
+    windProneStates.set(entity, { direction, amount, travel: 0, blocked: false });
+    windFootingRemainders.delete(entity);
+    return true;
+  }
+
   function isWindblownProne(entity) {
-    return !!entity?.prone && entity.health > 0 && !entity._downed && !entity.somersaultRecovering
-      && windProneStates.has(entity) && entity.footing < getProneRecoveryFootingTarget(entity);
+    if (!entity?.prone || !(entity.health > 0) || entity._downed || entity.somersaultRecovering || !windProneStates.has(entity)) return false;
+    if (hasTimedDebuff(entity, 'knockdown')) return true; // A timed knockdown can keep a victim prone even at full Footing.
+    return entity._temporaryKnockdownProne === true
+      ? !(entity.footing > 0)
+      : entity.footing < getProneRecoveryFootingTarget(entity);
   }
 
   function sampleWindblownProne(entity, out) {
@@ -651,7 +665,7 @@
   }
 
   function recordWindblownProneTravel(entity, startX, startY, traveled, blocked, tile, area) {
-    const state = windProneStates.get(entity); // The same lifetime as the wind-caused prone break.
+    const state = windProneStates.get(entity); // The same lifetime as the windblown knockdown.
     if (!state || !(tile > 0)) return false;
     if (state.area !== area || state.endX !== startX || state.endY !== startY) {
       state.travel = 0; state.blocked = false; // Teleports, ledge landings and area transitions cannot bank a previous run-up.
@@ -739,9 +753,8 @@
       if (lost > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, lost, "windblownStamina"); // Only committed, unabsorbed movement Footing loss can vocalize.
       if (lost > 0 && entity.footing <= 0 && !entity.prone) {
         windFootingRemainders.delete(entity); // A prior fall never lends a fractional charge to the next recovery.
-        const direction = windDirections.get(entity); // Capture the actual gust before the prone owner interrupts movement.
         (onDepleted || window.Combat?.deps?.movementFootingDepleted)?.(entity, motion.windX, motion.windY);
-        if (entity.prone && direction) windProneStates.set(entity, { direction, amount: windblownAmount(entity), travel: 0, blocked: false });
+        beginWindblownProne(entity); // Idempotent fallback for movement owners that enter prone outside game.js.
       }
     }
   }
@@ -2242,7 +2255,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown, hasOtherWindblown, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
+    sampleWindblown, hasOtherWindblown, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
     clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
