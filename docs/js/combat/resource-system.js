@@ -199,7 +199,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 300% of available speed on the ground and 450% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Tothal storms build it in gusts; fire and interiors accelerate recovery."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 150% of available speed on the ground and 225% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -658,13 +658,13 @@
     const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
     const reference = Math.max(0, Number.isFinite(suppliedReference) ? suppliedReference : Math.hypot(baseX, baseY)); // In the same units as the caller's vector (velocity or displacement).
     const airMultiplier = windAirMultiplier(entity, options.airborne); // Only wind changes, never authored steering or vertical physics.
-    const strength = reference * amount * .03 * airMultiplier; // Strong directional drift, up to 3x native speed on the ground.
+    const strength = reference * amount * .015 * airMultiplier; // Additive drift: up to 1.5x native speed on the ground; Footing cost remains independent.
     const voluntary = options.voluntary === false ? 0 : Math.hypot(baseX, baseY);
     const dot = voluntary > 1e-8 ? (baseX * direction.x + baseY * direction.y) / voluntary : 0;
     const alignment = Math.max(0, Math.min(1, dot));
     const duration = Math.max(0, Number(options.dt) || 0);
     return { x: baseX + direction.x * strength, y: baseY + direction.y * strength,
-      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y };
+      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y, windStrength: strength }; // Actual additive displacement in caller units; zero budget must not authorize a fall.
   }
 
   // A mounted pair shares one physical trajectory, not two successive moves.

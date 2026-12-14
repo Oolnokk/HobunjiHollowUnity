@@ -249,6 +249,7 @@
       external: options.external === true, source: options.source || 'rope swing',
       ropeId: options.ropeId ?? flight.ropeId ?? null, deliberate: options.deliberate !== false,
     }; // Native free-fall and ruin rope release use the same elevation/state contract.
+    if (options.windFall?.wind && options.windFall.windStrength > 0) markWindFall(state, options.windFall, feetY);
     player._freeJump = state;
     player.x = x * deps.TILE; player.y = z * deps.TILE;
     player.vx = 0; player.vy = 0;
@@ -458,6 +459,8 @@
     const dx = (motion?.x ?? direction.x * travel) + carryX, dz = (motion?.y ?? direction.z * travel) + carryZ;
     const segments = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
     let traveled = 0; // Actual swept distance in tile units, including accepted wall slides.
+    const windSupportSweep = state.phase === 'supported' && motion?.windStrength > 0; // Only wind-affected raised walks pay the extra support probe.
+    const leftSupport = () => { const support = highestSupport(player.x / deps.TILE, player.y / deps.TILE, state.feetY + CONFIG.maxStepUp); return !support || support.y < state.feetY - CONFIG.maxStepUp; };
     try {
     for (let i = 0; i < segments; i++) {
       const x = player.x / deps.TILE + dx / segments;
@@ -474,6 +477,7 @@
         traveled += Math.hypot(slide.x - player.x / deps.TILE, slide.z - player.y / deps.TILE);
         player.x = slide.x * deps.TILE; player.y = slide.z * deps.TILE;
         debug.slides++;
+        if (windSupportSweep && leftSupport()) break; // Do not skip across a narrow unsupported gap in a single gust.
         if (state.phase === 'air' && tryAirGrab(state, direction.strength ? direction : state.lastDirection || direction, previousY)) return; // Also catch at the swept slide point, not only before the frame.
         continue;
       }
@@ -486,11 +490,13 @@
       traveled += Math.hypot(dx, dz) / segments;
       player.x = x * deps.TILE; player.y = z * deps.TILE;
       state.lastX = x; state.lastZ = z;
+      if (windSupportSweep && leftSupport()) break; // Stop at the first unsupported swept point; gravity takes over next tick.
       if (state.phase === 'air' && tryAirGrab(state, direction.strength ? direction : state.lastDirection || direction, previousY)) return; // Fast rope swings can cross a grip between frame starts; sample each swept movement segment.
     }
     } finally {
       if (motion?.wind) rs.commitMovement?.(player, motion, Math.min(1, traveled / Math.max(1e-8, Math.hypot(dx, dz))));
     }
+    return motion; // Supported movement uses the actual composed direction when it loses support.
   }
 
   function slideOffTerrain(state, previous, seconds) {
@@ -518,24 +524,37 @@
     return true;
   }
 
+  function markWindFall(state, motion, startY) {
+    state.windFall = { startY, dirX: motion.windX, dirY: motion.windY }; // Only set on departure from a raised support.
+    state.deliberate = false;
+    state.noGrab = true; // Like a cliff shove, the fall owns movement until landing.
+  }
+
+  function resolveUncontrolledLanding(player, state, dropWorld) {
+    if (!state.proneFall && !state.windFall) return null;
+    return window.HobunjiCliffFallImpact?.resolve?.(player, {
+      dropWorld, dropTiers: window.FallSystem?.dropTiers?.(dropWorld) ?? dropWorld / 2.5,
+      dirX: state.windFall?.dirX || 0, dirY: state.windFall?.dirY || 0,
+    });
+  }
+
   function land(state, support) {
     const player = deps.player;
     state.feetY = support.y;
     state.vy = 0;
     debug.landings++;
     debug.lastEvent = 'landed on ' + support.kind;
-    const dropWorld = Math.max(0, (state.proneFall ? state.proneFallStartY : state.launchGround) - support.y);
-    const vaultDive = state.vault && !state.proneFall && window.BattleTactics?.vaultLanding?.(player,support.y); // A downward attack owns the one cliff impact.
-    if(state.vault&&state.proneFall)window.BattleTactics?.cancelVault?.(player);
-    const cliffImpact = state.proneFall ? window.HobunjiCliffFallImpact?.resolve?.(player, {
-      dropWorld, dropTiers: window.FallSystem?.dropTiers?.(dropWorld) ?? dropWorld / 2.5,
-      dirX: 0, dirY: 0,
-    }) : null; // Same Health/Footing/affliction profile as a knockback off a real cliff.
+    const dropStart = state.proneFall ? Math.max(state.proneFallStartY, state.windFall?.startY ?? -Infinity) : (state.windFall?.startY ?? state.launchGround); // Actual departure height, not an earlier jump's launch point.
+    const dropWorld = Math.max(0, dropStart - support.y);
+    const vaultDive = state.vault && !state.proneFall && !state.windFall && window.BattleTactics?.vaultLanding?.(player,support.y); // A downward attack owns the one cliff impact.
+    if(state.vault&&(state.proneFall||state.windFall))window.BattleTactics?.cancelVault?.(player);
+    const cliffImpact = resolveUncontrolledLanding(player, state, dropWorld); // Same Health/Footing/affliction profile as a knockback off a real cliff.
     if (!cliffImpact && !vaultDive) window.FallSystem?.land?.(player, {
       dropWorld, deliberate: state.deliberate !== false, source: state.source || 'free jump',
     });
     if (cliffImpact?.lethal) { reset(player, 'lethal prone cliff landing'); return; }
     state.proneFall = false; // A supported roof landing must not charge the impact again on its next tick.
+    if (state.windFall) { state.windFall = null; state.noGrab = false; state.deliberate = true; state.launchGround = support.y; } // Future ordinary departures must not inherit this fall's height or intent.
     if (handOffBalcony(player, support)) return;
     if (support.kind === 'ground') {
       window.DevRandomRuin?.acceptFreeJumpLanding?.(support.y); // Prevent multi-story ruins from charging the same drop a second time.
@@ -599,7 +618,7 @@
         state.feetY + CONFIG.maxStepUp);
       if (support && support.y >= state.feetY - CONFIG.maxStepUp) {
         state.feetY = support.y;
-        if (!nativeDodge) stepMovement(state, remaining, CONFIG.groundTilesPerSecond); // The native dodge sweeps X/Z at authored speed with elevation-aware collision.
+        const supportedMotion = !nativeDodge ? stepMovement(state, remaining, CONFIG.groundTilesPerSecond) : null; // The native dodge still owns its own sweep.
         const after = highestSupport(player.x / deps.TILE, player.y / deps.TILE,
           state.feetY + CONFIG.maxStepUp);
         if (after && after.y >= state.feetY - CONFIG.maxStepUp) {
@@ -609,6 +628,9 @@
           setElevation(player, state);
           player.vx = 0; player.vy = 0;
           return !nativeDodge; // Do not swallow the game's ordinary dodge update.
+        }
+        if (supportedMotion?.wind && supportedMotion.windStrength > 0 && (player.x - motionStartX) * supportedMotion.windX + (player.y - motionStartY) * supportedMotion.windY > 1e-6) {
+          markWindFall(state, supportedMotion, state.feetY); // Only a downwind, accepted departure is an involuntary cliff impact.
         }
         if (!nativeDodge) remaining = 0; // The supported sweep already consumed this frame's horizontal time; never apply wind twice when stepping off an edge.
       }
@@ -658,10 +680,7 @@
         } else {
           player.x = state.safeX * deps.TILE; player.y = state.safeZ * deps.TILE;
           const dropWorld = 7;
-          const cliffImpact = state.proneFall ? window.HobunjiCliffFallImpact?.resolve?.(player, {
-            dropWorld, dropTiers: window.FallSystem?.dropTiers?.(dropWorld) ?? dropWorld / 2.5,
-            dirX: 0, dirY: 0,
-          }) : null;
+          const cliffImpact = resolveUncontrolledLanding(player, state, dropWorld);
           if (!cliffImpact) window.FallSystem?.land?.(player, { dropWorld, source: 'unsupported jump fall' });
           reset(player, 'unsupported fall returned to safe ground');
         }

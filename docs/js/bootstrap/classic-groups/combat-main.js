@@ -35,7 +35,7 @@
     "js/combat/combat-charged-breaker.js?v=20261214burst75",
     "js/combat/combat-flurry.js?v=20261214burst75",
     "js/combat/combat-loadout-ui.js?v=20261213comboTactics1",
-    "js/combat/combat-enchantments.js?v=20261213comboEnchant2",
+    "js/combat/combat-enchantments.js?v=20261214windMovementHalf1",
     "js/combat/fey-illusions.js?v=20261213comboEnchant1",
     "js/combat/fey-hyped-attacks.js?v=20261214predictPursuit3",
     "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
