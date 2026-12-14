@@ -76,7 +76,7 @@ assert.match(game, /CompanionCombatResponse\?\.shouldRestartApproach\?\.\(st, di
   'live AI abandons unproductive backup movement');
 assert.match(game, /rescueActive[\s\S]{0,1000}c\._stage = null/,
   'stale rescue targeting does not cause ordinary combat state to be abandoned');
-assert.match(game, /else if \(rescueActive\) \{[\s\S]{0,400}rescueHost\.y/,
+assert.match(game, /else if \(rescueActive\) \{[\s\S]{0,400}tickCompanionRescue\(c, dt, travelCreatureToward, isCreatureSwimming\(c\)\)/,
   'swarm rescue blocks ordinary follow and chase movement');
 assert.match(game, /downedFocus\.health > 0 && !downedFocus\._downed/,
   'companion never pursues an invalid owner-downed focus');
