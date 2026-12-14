@@ -441,7 +441,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    root.updateWorldMatrix(true,true);characterRoot?.updateWorldMatrix?.(true,false);const axes=characterRoot?.matrixWorld;
    rootForward.set(0,0,1);rootUp.set(0,1,0);if(axes){rootForward.transformDirection(axes);rootUp.transformDirection(axes);}rootRise.copy(rootUp).sub(rootForward).normalize();rootDown.copy(rootUp).negate();rootBack.copy(rootForward).negate();
    worldFlow.set(direction?.x||0,0,direction?.y||0);if(worldFlow.lengthSq()<1e-8)worldFlow.set(1,0,0);screenFlow.set(fx,fy);
-   const record=records[anchors]||(records[anchors]={frame:new T.Matrix4()});record.start=record.end=used;record.rock=p.shape===8;record.mask=0;record.fire=false;
+   const record=records[anchors]||(records[anchors]={frame:new T.Matrix4()});record.start=record.end=used;record.rock=p.shape===8;record.mask=0;record.fire=false;record.surface=null;
    let largest=0; // Use the main visible limb primitive, not the wrist socket, to fit the rock cloud.
    for(const o of list){
      if(!visible(o,root))continue;const b=geometryBounds(o.geometry);if(!b)continue;
@@ -457,7 +457,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
      if(pebbleFrame){
        const score=b.extent.x*b.extent.y*b.extent.z*Math.abs(expanded.determinant());
        if(score>largest){
-         largest=score;
+         largest=score;record.surface=s.light;
          // Map normalized cloud coordinates into the inflated limb bounds.
          // Reflect one local axis back for InstancedMesh (negative instance
          // determinants are unsupported); the cloud is symmetric in that axis.
@@ -478,7 +478,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    for(let i=used;i<slots.length;i++){const s=slots[i];s.light.geometry=null;s.source=null;s.bounds=null;if(s.warp)s.warp.geometry=null;}
    return {anchors,draws:used,warpDraws,stacked};}
  function dispose(){for(const s of slots){s.detach?.();s.light.parent?.remove(s.light);s.light.material.dispose();if(s.warp){s.warp.parent?.remove(s.warp);s.warp.material.dispose();}}slots.length=0;}
- return {begin,add,end,dispose,markFire(root,fire){const r=active.get(root);if(r)r.fire=fire;},hasFire(root){return !!active.get(root)?.fire;}};
+ return {begin,add,end,dispose,surface:root=>active.get(root)?.surface,markFire(root,fire){const r=active.get(root);if(r)r.fire=fire;},hasFire(root){return !!active.get(root)?.fire;}};
 }
 
 // Cosmetic casings reuse the furniture editor's faceted ice/stone geometry.
@@ -548,19 +548,31 @@ function createCasingPool(T,scene,limit,node){
 // Two lazy instanced meshes; no independent particle simulation or per-frame allocation.
 const DAUGHTER_SCALE=.15; // Relative to the previously authored bubble/drop dimensions.
 function createMitosisPool(T,scene,limit,node){
- const cap=Math.min(48,limit*2);let sphere=null,drop=null,bubbles=null,drops=null,clock=0,n=0,d=0;
- const p=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3(),matrix=new T.Matrix4(),color=new T.Color(),travelAxis=new T.Vector3(),forward=new T.Vector3(),up=new T.Vector3(),originCenter=new T.Vector3();
+ const cap=Math.min(48,limit*2);let sphere=null,drop=null,bubbles=null,drops=null,clock=0,n=0,d=0,frame=0;const detachments=new WeakMap(); // One launch snapshot per root, family and animation.
+ const p=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3(),matrix=new T.Matrix4(),color=new T.Color(),travelAxis=new T.Vector3(),forward=new T.Vector3(),up=new T.Vector3(),sample=new T.Vector3();
  function mesh(fall){const g=new T.SphereGeometry(.5,12,8);if(fall){const a=g.attributes.position;for(let i=0;i<a.count;i++){const y=a.getY(i);a.setXYZ(i,a.getX(i)*(1-.68*(y+.5)),y*1.5,a.getZ(i)*(1-.68*(y+.5)));}g.computeVertexNormals();drop=g;}else sphere=g;
    const material=limbMaterial(T,node,false,true);material.uniforms.extent.value.set(.5,fall?.75:.5,.5);
    const tints=new T.InstancedBufferAttribute(new Float32Array(cap*3),3),styles=new T.InstancedBufferAttribute(new Float32Array(cap*3),3);tints.setUsage(T.DynamicDrawUsage);styles.setUsage(T.DynamicDrawUsage);g.setAttribute('daughterTint',tints);g.setAttribute('daughterStyle',styles);
    const o=new T.InstancedMesh(g,material,cap);o.instanceMatrix.setUsage(T.DynamicDrawUsage);o.name=fall?'gpu_magic_droplet_volumes':'gpu_magic_bubble_volumes';o.count=0;o.visible=false;o.frustumCulled=false;o.renderOrder=4;o.userData.noOutline=true;o.raycast=()=>{};scene.add(o);return o;}
- return {begin(t){clock=t;n=d=0;},add(profile,phase,origin,size,variant,characterRoot,sceneInverse,surfaceFrame){const fall=variant===3,index=fall?d:n;if(index>=cap)return;const fi=familyIndex(profile.shape);if(fi<0)return;const seed=familySeeds[fi],speed=fi>=3?.55:1;
-   const cycle=(((clock*speed+seed+phase)*.22)%1+1)%1;if(cycle<.25||cycle>.98)return;
+ return {begin(t){clock=Number.isFinite(t)?t%4096:0;n=d=0;frame++;},add(profile,phase,origin,size,variant,characterRoot,sceneInverse,limbRoot,surface){const fall=variant===3,index=fall?d:n;if(index>=cap)return;const fi=familyIndex(profile.shape);if(fi<0)return;const seed=familySeeds[fi],speed=fi>=3?.55:1;
+   const elapsed=(clock*speed+seed+phase)*.22,turn=Math.floor(elapsed),cycle=elapsed-turn;if(cycle<.25||cycle>.98)return;
    const travel=(cycle-.25)/.73,rad=size*(.12+.12*Math.min(1,travel*3))*(1-.7*Math.max(0,(travel-.75)*4));
-   forward.set(0,0,1);up.set(0,1,0);if(characterRoot?.matrixWorld){forward.transformDirection(characterRoot.matrixWorld);up.transformDirection(characterRoot.matrixWorld);}travelAxis.copy(up);if(fall)travelAxis.negate();else travelAxis.sub(forward).normalize();if(sceneInverse)travelAxis.transformDirection(sceneInverse);
-   p.copy(origin);let surfaceDistance=size*.32;
-   if(surfaceFrame){originCenter.setFromMatrixPosition(surfaceFrame);p.copy(originCenter);const e=surfaceFrame.elements;surfaceDistance=.5*(Math.abs(travelAxis.x*e[0]+travelAxis.y*e[1]+travelAxis.z*e[2])+Math.abs(travelAxis.x*e[4]+travelAxis.y*e[5]+travelAxis.z*e[6])+Math.abs(travelAxis.x*e[8]+travelAxis.y*e[9]+travelAxis.z*e[10]));}
-   p.addScaledVector(travelAxis,surfaceDistance+size*(fall?travel*travel:travel)*1.65);
+   let records=detachments.get(limbRoot);if(!records){records=[];detachments.set(limbRoot,records);}
+   const key=fi*2+Number(fall);let launch=records[key];
+   if(launch?.frame===frame)return; // Same family cannot duplicate detached volume on a stacked surface.
+   if(!launch||launch.turn!==turn||launch.frame<frame-1){
+     forward.set(0,0,1);up.set(0,1,0);if(characterRoot?.matrixWorld){forward.transformDirection(characterRoot.matrixWorld);up.transformDirection(characterRoot.matrixWorld);}
+     travelAxis.copy(up);if(fall)travelAxis.negate();else travelAxis.sub(forward).normalize();
+     if(sceneInverse)travelAxis.transformDirection(sceneInverse);
+     p.copy(origin).addScaledVector(travelAxis,size*.32);
+     // Choose a point on the actual expanded mesh, not on its rectangular
+     // bounding box (the portrait can have transparent holes). Bounded work
+     // only at launch; no per-frame vertex scan.
+     const attr=surface?.geometry?.attributes?.position;
+     if(attr?.count){let best=-Infinity;const stride=Math.max(1,Math.ceil(attr.count/512));for(let i=0;i<attr.count;i+=stride){sample.fromBufferAttribute(attr,i).applyMatrix4(surface.matrix);const score=sample.dot(travelAxis);if(score>best){best=score;p.copy(sample);}}}
+     launch={turn,frame,origin:p.clone(),axis:travelAxis.clone()};records[key]=launch;
+   }
+   launch.frame=frame;p.copy(launch.origin).addScaledVector(launch.axis,size*(fall?travel*travel:travel)*1.65);
    scale.setScalar(Math.max(.0001,rad*2*DAUGHTER_SCALE));matrix.compose(p,q,scale);const o=fall?(drops??=mesh(true)):(bubbles??=mesh(false));o.setMatrixAt(index,matrix);color.setHex(profile.tint);o.geometry.getAttribute('daughterTint').setXYZ(index,color.r,color.g,color.b);o.geometry.getAttribute('daughterStyle').setXYZ(index,profile.shape,profile.speed,phase);if(fall)d++;else n++;
  },end(){for(const [o,count] of [[bubbles,n],[drops,d]]){if(!o)continue;o.count=count;o.visible=count>0;if(count){o.material.uniforms.uTime.value=clock;for(const [attr,length] of [[o.instanceMatrix,count*16],[o.geometry.getAttribute('daughterTint'),count*3],[o.geometry.getAttribute('daughterStyle'),count*3]]){if(attr.clearUpdateRanges){attr.clearUpdateRanges();attr.addUpdateRange(0,length);}else if(attr.updateRange){attr.updateRange.offset=0;attr.updateRange.count=length;}attr.needsUpdate=true;}}}return n+d;},drawCalls(){return Number(n>0)+Number(d>0);},dispose(){for(const o of [bubbles,drops]){if(!o)continue;scene.remove(o);o.material.dispose();o.dispose?.();}sphere?.dispose();drop?.dispose();}};
 }
@@ -669,7 +681,7 @@ function createBatch(scene,limit=capacity,options={}){
      const limbRoot=p.shape===6?null:shell?.mesh||virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
      const characterRoot=anatomy.root||anatomy.avatar||null;
      const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset,characterRoot);
-     if(limb&&(variant===2||variant===3))mitosis.add(p,slotPhase,position,size,variant,characterRoot,inverse,pebbleFrame);
+     if(limb&&(variant===2||variant===3))mitosis.add(p,slotPhase,position,size,variant,characterRoot,inverse,limbRoot,limbs.surface(limbRoot));
      if(limb){if(limb===2&&!portrait){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,false);}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
      if(portrait){admitted--;dropped++;continue;} // Never replace a missing silhouette with a floating billboard.
      mesh.setMatrixAt(count,matrix);
