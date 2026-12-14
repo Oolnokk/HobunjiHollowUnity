@@ -217,7 +217,9 @@ assert.deepEqual(stickTransitions,[[0.85,0.1]],'closing selection menu cannot tr
 stickScope.rx=0; stickScope.ry=0; pollTargetStick();
 stickScope.rx=-0.85; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
 assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'neutral then left flick switches target');
-stickScope.rx=-0.3; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+stickScope.rx=-0.3; stickScope.controllerCameraX=-0.3; stickScope.controllerCameraY=0.1; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+assert.equal(stickScope.controllerCameraX,0,'target-owned return-to-neutral does not rotate camera');
+assert.equal(stickScope.controllerCameraY,0,'target-owned return-to-neutral suppresses both axes');
 assert.equal(stickScope.down.size,0,'releasing the stick cannot trigger a remapped input while it crosses the threshold');
 stickScope.rx=0; stickScope.ry=0; pollTargetStick();
 stickTargetAvailable=false; stickScope.rx=0.85; stickScope.down=new Set(['RightStickRight']); stickScope.controllerCameraX=0.85;
