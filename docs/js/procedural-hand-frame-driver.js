@@ -502,7 +502,7 @@
     const V = record.THREE.Vector3;
     const s = record.weaponReachScratch ||= { a:new V(), b:new V(), shoulder:new V(), delta:new V(),
       world:new V(), origin:new V(), localOrigin:new V(), localTarget:new V(),
-      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(), wrist:new V(), hand:new V(),
+      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(), wrist:new V(), hand:new V(), near:new V(),
       debug:{ feasible:true, floorConflict:false, rightBefore:0, rightAfter:0, leftBefore:null, leftAfter:null,
         rightLimit:0,leftLimit:null,residual:0,endpoint:'animation-author-wrist',offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
     const d = s.debug;
@@ -514,9 +514,9 @@
     // The Animation Author's arm length is measured to the wrist. The hand
     // aims its wrist back up the arm, so the grip may sit one grip-to-wrist
     // length beyond it.
-    // A rigid wing (Kenkari) has no arm: its wrist sits on the shoulder.
+    // A rigid wing (Kenkari) has only a quarter-length upper arm before its wrist.
     const handLength = side => rig.copyWristOffsetLocal?.(side, s.hand)?.length?.() || 0;
-    const armLength = side => rig.rigidArm ? 0 : Number(rig.armLengthForSide(side));
+    const armLength = side => Number(rig.armLengthForSide(side)) * (rig.rigidArm ? .25 : 1);
     const ra = armLength('right') + handLength('right');
     if (!(ra>0) || !rig.shoulderPositionLocal('right',s.shoulder)) return false;
     s.a.copy(s.shoulder).sub(parent.worldToLocal(s.wrist.copy(right.position)));
@@ -542,6 +542,14 @@
     }
     if(!allowCorrection)return false; // Last pass reports the real post-fit wrist, not the idealized linear projection.
     d.feasible=fit(s.delta,s.a,ra,second,rb);
+    if(rig.rigidArm){
+      // A wing longer than its upper arm cannot fold its grip in closer than
+      // wing - upper arm: push a too-close grip straight out from the shoulder.
+      const minReach=Math.max(0,handLength('right')-armLength('right'));
+      s.near.copy(s.a).sub(s.delta);
+      const near=s.near.length();
+      if(near<minReach&&near>1e-9)s.delta.addScaledVector(s.near,(near-minReach)/near);
+    }
     if(s.delta.lengthSq()<1e-10)return false;
     parent.localToWorld(s.origin.set(0,0,0));
     parent.localToWorld(s.world.copy(s.delta)).sub(s.origin);

@@ -808,8 +808,9 @@ assert.match(shoulderAimSource, /out\.copy\(base\)\.multiply\(localCorrectionQua
 assert.match(shoulderAimSource, /!freeSide\[side\].*copyGripWristBasis\?\.\(side, wristBasis\)/, 'both gripped hands must measure the rendered anatomical basis');
 assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(basis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
 assert.match(shoulderAimSource, /const gripWeight = rigid \? 1 : held \|\| elbowSolve\?\.source === 'pose-authored-bend' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips; a rigid wing aims fully');
-assert.match(shoulderAimSource, /if \(rig\.rigidArm\) \{ \/\/ A wing is one rigid bone from the shoulder/, 'a rigid wing arm has no elbow');
-assert.match(shoulderAimSource, /neutralWrist\.copy\(shoulder\);/, 'an idle rigid wing pins its wrist to the shoulder target');
+assert.match(shoulderAimSource, /const RIGID_WING_UPPER_ARM = 0\.25;/, 'a wing has a half-regular upper arm (a quarter of the arm length)');
+assert.match(shoulderAimSource, /if \(rig\.rigidArm\) \{ \/\/ A wing's wrist is the elbow/, 'a wing\'s wrist is its elbow');
+assert.match(shoulderAimSource, /rigidWingElbow\(shoulder,socket\.position,rigidWingUpperArm\(side,armReach\),wing,rigidAimTarget,poseRuntime\?\.currentElbow\?\.\(side,avatarRoot\)\|\|null\)/, 'a held wing places its elbow by two-bone IK, nearest the authored elbow');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');
 assert.match(shoulderAimSource, /componentSpace: 'hand-local'/, 'shoulder diagnostics must expose the hand-local hinge space');
 assert.doesNotMatch(shoulderAimSource, /weights\.yaw|localYawAxis|rotationVector/, 'the retired third shoulder hinge and parent-space rotation-vector gating must stay removed');

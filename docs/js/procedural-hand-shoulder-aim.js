@@ -592,15 +592,47 @@
     // back up the arm instead of at an invented bend (which floated idle hands).
     const elbowMid = new THREE.Vector3(), elbowAxis = new THREE.Vector3(), elbowBend = new THREE.Vector3();
     const elbowWrist = new THREE.Vector3();
+    // Parrot wings (Kenkari, Rakako'an): the wing's wrist is the elbow, and the
+    // upper arm from the shoulder to it is half a regular upper arm (a quarter
+    // of the Animation Author arm length). The wing itself is the forearm.
+    const RIGID_WING_UPPER_ARM = 0.25;
+    function rigidWingUpperArm(side, armReach = null) {
+      return (armReach || rig.armLengthForSide?.(side) || armGuideLength(side)) * RIGID_WING_UPPER_ARM;
+    }
+    // Two-bone placement of a held wing's elbow: upper arm from the shoulder,
+    // wing (grip to wrist) from the grip. Of all elbows those lengths allow, it
+    // takes the one closest to the pose's authored elbow (heavy stance etc.);
+    // without one it bends downward.
+    const wingAxis = new THREE.Vector3(), wingPole = new THREE.Vector3();
+    function rigidWingElbow(shoulder, grip, upper, wing, out, authored = null) {
+      wingAxis.copy(grip).sub(shoulder);
+      const d = wingAxis.length();
+      if (!(d > 1e-9)) return out.copy(shoulder).setY(shoulder.y - upper);
+      wingAxis.multiplyScalar(1 / d);
+      if (d >= upper + wing || d <= Math.abs(upper - wing)) return out.copy(shoulder).addScaledVector(wingAxis, upper);
+      const along = (upper * upper - wing * wing + d * d) / (2 * d);
+      const height = Math.sqrt(Math.max(0, upper * upper - along * along));
+      if (authored) wingPole.set(Number(authored.x) || 0, Number(authored.y) || 0, Number(authored.z) || 0); // Shoulder-relative authored elbow.
+      else wingPole.set(0, -1, 0);
+      wingPole.addScaledVector(wingAxis, -wingPole.dot(wingAxis)); // Perpendicular to the shoulder-grip line.
+      if (wingPole.lengthSq() < 1e-10) wingPole.set(0, -1, 0).addScaledVector(wingAxis, wingAxis.y);
+      if (wingPole.lengthSq() < 1e-10) wingPole.set(0, 0, 1).addScaledVector(wingAxis, -wingAxis.z);
+      wingPole.normalize();
+      return out.copy(shoulder).addScaledVector(wingAxis, along).addScaledVector(wingPole, height);
+    }
     function resolveElbowInParent(side, shoulder, target = guideElbow, wrist = null, armReach = null) {
       const socket = socketFor(side);
       if (!socket || !shoulder) return null;
       const hand = wrist || rig.copyWristLocal?.(side, elbowWrist) || socket.position; // The wrist the author's arm length is measured to.
-      if (rig.rigidArm) { // A wing is one rigid bone from the shoulder: no elbow, no forearm.
+      if (rig.rigidArm) { // A wing's wrist is the elbow: a short upper arm, then the rigid wing as the forearm.
+        const upper = rigidWingUpperArm(side, armReach);
         const span = hand.distanceTo(shoulder);
-        target.copy(shoulder);
-        return { elbow: target, source: 'rigid-wing', authoredOffset: null, diagnosticArmLength: 0, upperArmLength: 0,
-          forearmLength: 0, shoulderWristDistance: span, authoredPolylineLength: 0, resolvedPolylineLength: 0, elbowReachClamped: false };
+        if (span > 1e-9) target.copy(hand).sub(shoulder).multiplyScalar(upper / span).add(shoulder);
+        else target.copy(shoulder).y -= upper;
+        const authored = poseRuntime?.currentElbow?.(side, avatarRoot) || null; // Reported; the wing IK bends toward it.
+        return { elbow: target, source: 'rigid-wing', authoredOffset: authored ? { x: authored.x, y: authored.y, z: authored.z } : null, diagnosticArmLength: upper, upperArmLength: upper,
+          forearmLength: target.distanceTo(hand), shoulderWristDistance: span, authoredPolylineLength: upper,
+          resolvedPolylineLength: upper + target.distanceTo(hand), elbowReachClamped: false };
       }
       const authoredOffset = poseRuntime?.currentElbow?.(side, avatarRoot) || null; // Shoulder-relative bend hint in the same local space.
       const armLength = armReach || rig.armLengthForSide?.(side) || armGuideLength(side);
@@ -717,8 +749,8 @@
       guide.elbow.position.copy(elbow);
       guide.shoulder.position.copy(shoulder);
       guide.wrist.position.copy(wrist);
-      guide.elbow.visible = true; // Every arm has a halfway elbow (a rigid wing's sits on its shoulder).
-      // placePaperStrip hides a zero-length bone (a rigid wing has no upper arm).
+      guide.elbow.visible = true; // Every arm has an elbow (a wing's is its wrist).
+      // placePaperStrip hides a zero-length bone.
       guide.root.userData.armLength = elbowSolve.diagnosticArmLength;
       guide.root.userData.armLengthSource = avatarRoot.userData?.armLengthSource || 'fallback';
       guide.root.userData.upperArmLength = elbowSolve.upperArmLength;
@@ -782,7 +814,8 @@
       return true;
     }
     const solvedAim={gripAngle:0,palmNormalAngle:0,appliedGripAngle:0,appliedPalmNormalAngle:0}; // Reused diagnostics for both solve paths.
-    const rigidHang={source:'rigid-wing-hang',elbow:new THREE.Vector3()}; // Idle wing aim target, mirrored above the shoulder.
+    const rigidHang={source:'rigid-wing-hang',elbow:new THREE.Vector3()}; // Idle wing aim target, mirrored above the elbow.
+    const rigidAimTarget=new THREE.Vector3(); // The point each wing aims its wrist end at this frame.
     function aimSide(side) {
       if (disposed) return false;
       const socket = socketFor(side);
@@ -805,11 +838,16 @@
       // their authored translation; ordinary idle poses pivot around the wrist.
       const rigidIdle=freeSide[side]&&neutralWristAnchored[side]&&rig.rigidArm;
       if(rigidIdle){
-        // A wing's wrist sits on the shoulder target and the wing hangs toward
-        // the authored rest point (posterior Y + length offset) below it.
-        neutralWrist.copy(shoulder);
-        rigidHang.elbow.copy(shoulder).multiplyScalar(2).sub(socket.position); // Aim the wrist end away from the rest point.
-        if(rigidHang.elbow.distanceToSquared(shoulder)<1e-10)rigidHang.elbow.copy(shoulder).y+=1;
+        // A wing's wrist is the elbow, a short upper arm below the shoulder
+        // toward the authored rest point (posterior Y + length offset), and the
+        // wing hangs on toward that rest point from there.
+        const authoredElbow=poseRuntime?.currentElbow?.(side,avatarRoot)||null; // Nearest reachable point to an authored elbow, if the pose has one.
+        if(authoredElbow)rigidHang.elbow.set(Number(authoredElbow.x)||0,Number(authoredElbow.y)||0,Number(authoredElbow.z)||0);
+        else rigidHang.elbow.copy(socket.position).sub(shoulder);
+        if(rigidHang.elbow.lengthSq()<1e-10)rigidHang.elbow.set(0,-1,0);
+        neutralWrist.copy(shoulder).addScaledVector(rigidHang.elbow.normalize(),rigidWingUpperArm(side,armReach));
+        rigidHang.elbow.copy(neutralWrist).multiplyScalar(2).sub(socket.position); // Aim the wrist end away from the rest point.
+        rigidAimTarget.copy(rigidHang.elbow);
         solveWristOrientation(side,shoulder,neutralWrist,authoredQuaternion,wristBasis,false,weights,rigidHang,outputQuaternion);
         if(rig.copyWristOffsetLocal?.(side,wristOffsetScratch,outputQuaternion,null))socket.position.copy(neutralWrist).sub(wristOffsetScratch);
         actualWrist.copy(neutralWrist);
@@ -825,9 +863,11 @@
         else actualWrist.copy(socket.position);
         outputQuaternion.copy(authoredQuaternion);
         if(rig.rigidArm){
-          // A held wing pivots about its grip: point it from the grip straight
-          // at the shoulder, so its wrist end lands on the shoulder target.
-          solveWristOrientation(side,shoulder,socket.position,authoredQuaternion,wristBasis,true,weights,null,outputQuaternion);
+          // A held wing pivots about its grip: place the elbow by two-bone IK
+          // and point the wing from the grip at it, so its wrist lands there.
+          const wing=rig.copyWristOffsetLocal?.(side,wristOffsetScratch,authoredQuaternion,calibration)?.length?.()||0;
+          rigidWingElbow(shoulder,socket.position,rigidWingUpperArm(side,armReach),wing,rigidAimTarget,poseRuntime?.currentElbow?.(side,avatarRoot)||null);
+          solveWristOrientation(side,rigidAimTarget,socket.position,authoredQuaternion,wristBasis,true,weights,null,outputQuaternion);
           if(rig.copyWristOffsetLocal?.(side,actualWrist,outputQuaternion,calibration))actualWrist.add(socket.position);
         }else for(let pass=0;pass<2;pass++){
           const nextElbow=resolveElbowInParent(side,shoulder,guideElbow,actualWrist,armReach);
@@ -838,7 +878,7 @@
         }
       }
       const elbowSolve=resolveElbowInParent(side,shoulder,guideElbow,actualWrist,armReach);
-      const elbow=rigidIdle?rigidHang.elbow:elbowSolve?.source==='pose-authored-bend'?elbowSolve.elbow:shoulder; // Same aim rule as solveWristOrientation.
+      const elbow=rig.rigidArm?rigidAimTarget:elbowSolve?.source==='pose-authored-bend'?elbowSolve.elbow:shoulder; // Same aim rule as solveWristOrientation.
       targetDirection.copy(elbow).sub(actualWrist).normalize();
       const {gripAngle,palmNormalAngle,appliedGripAngle,appliedPalmNormalAngle}=solvedAim;
       socket.quaternion.copy(outputQuaternion);
