@@ -252,12 +252,26 @@
       + '</div>';
   }
 
+  function renderHipGripDiagnostics(){
+    const pose=window.HipGripPose?.snapshot?.(); // Existing solver telemetry, no actor scan or canvas readback.
+    if(!pose)return '';
+    const fmt=n=>Number.isFinite(n)?n.toFixed(3):'n/a';
+    const who=pose.actor?deps.esc(String(pose.actor))+' → '+deps.esc(String(pose.host)):'none yet';
+    return `<div style="padding:8px 0;border-bottom:1px solid #374151">
+      <div style="font-weight:600">Hip grip neck IK</div>
+      <div>Live solves: ${pose.active} · awaiting rig/anchor: ${pose.pending}</div>
+      <div>Last sample: ${who}${pose.limited?' · stretch limited':''}</div>
+      <div>Mouth-to-hip error (tiles): front ${fmt(pose.residual)} · back ${fmt(pose.backResidual)}</div>
+      <div>CPU ms (pose only): last ${fmt(pose.lastMs)} · mean ${fmt(pose.meanMs)} · peak ${fmt(pose.peakMs)}</div>
+    </div>`;
+  }
+
   function renderWildlifeDebugPanel() {
     syncWildlifeTabVisibility();
     const container = document.getElementById('wildlifeDenList');
     if (!container) return;
     if(!container._herdMireBound){container._herdMireBound=true;container.addEventListener('change',event=>{if(event.target?.classList?.contains('herd-mire-toggle'))window.HerdMigration?.setMire(event.target.checked);});} // Delegation survives census DOM refreshes.
-    const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
+    const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderHipGripDiagnostics() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
     if (!window.WildlifeSpawn.getDenGenotypes().size) {
       container.innerHTML = censusHtml + '<div style="opacity:.6;padding:8px 0">No den-family genotypes generated yet this session. Roaming herds are reported separately above because they do not belong to caverns.</div>';
       return;
