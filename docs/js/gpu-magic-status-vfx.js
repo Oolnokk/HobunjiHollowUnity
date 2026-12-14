@@ -19,7 +19,7 @@ const profiles=Object.freeze({
  resoluteFooting:profile(FEET,0xd8e7ff,11,6,0.48,.62),
  resoluteHealth:profile(PORTRAIT,0xe8efff,11,5,0.48,.74),
  mirroredHealth:profile(HANDS,0xb0c7dd,9,4,.65,.55),
- windblownStamina:profile(FEET,0xcdeaff,6,3,2.7,.65),
+ windblownStamina:profile(Object.freeze(['body']),0xe7f5ff,6,6,.65,1.5),
  leadboundStamina:profile(FEET,0x777e88,8,3,-.35,.62),
  soulweightedHealth:profile(PORTRAIT,0x9274bb,9,3,.8,.75),
  veilmarkedHealth:profile(PORTRAIT,0xa1d8d5,11,5,1.35,.70),
@@ -171,7 +171,41 @@ function makeMaterial(T){
  return new T.ShaderMaterial({...common,name:'gpu_magic_status_glsl',uniforms:{uTime:{value:0}},vertexShader,fragmentShader});
 }
 
-// Warp instances are separate: ordinary statuses never ask the GPU for a scene
+// Original distortion-demo "Wind lines · directional" artwork. A separate
+ // lightweight batch avoids executing the six strokes for unrelated aura pixels.
+ function directionalWindMaterial(T,node){
+   const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.DoubleSide};
+   if(node){
+     const N=T.TSL,{uv,attribute,varying,uniform,vec4,sin,fract,clamp,smoothstep,max,abs}=N;
+     const m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_directional_wind_tsl';
+     const clock=uniform(0);m.uniforms={uTime:clock};
+     const style=varying(attribute('magicStyle','vec4'),'vWindStyle'),tint=varying(attribute('magicTint','vec3'),'vWindTint'),p=uv(),time=clock.add(style.w.mul(.1));
+     let ink=N.float(0);
+     for(let j=0;j<6;j++){
+       const seed=fract(sin(N.float((j+1)*127.1)).mul(43758.5453)),x=fract(seed.add(time.mul(.65).mul(seed.mul(.6).add(.7))));
+       const dx=p.x.sub(x).div(.35),y=seed.sub(.5).mul(.065).add((j+.5)/6);
+       const bend=sin(dx.mul(Math.PI).add(seed.mul(2))).mul(.09).add(dx.mul(dx).mul(.1)).mul(1.2);
+       const taper=sin(clamp(dx.add(.5),0,1).mul(Math.PI));
+       const stroke=smoothstep(.013*.42,.013,abs(p.y.sub(y).sub(bend)).div(max(.15,taper))).oneMinus().mul(taper);
+       ink=max(ink,stroke);
+     }
+     const edge=smoothstep(0,.08,p.x).mul(smoothstep(.92,1,p.x).oneMinus()).mul(smoothstep(0,.06,p.y)).mul(smoothstep(.94,1,p.y).oneMinus());
+     m.fragmentNode=vec4(tint,ink.mul(edge).mul(.92));return m;
+   }
+   return new T.ShaderMaterial({...common,name:'gpu_magic_directional_wind_glsl',uniforms:{uTime:{value:0}},vertexShader,
+     fragmentShader:`uniform float uTime;varying vec2 vMagicUv;varying vec3 vMagicTint;varying vec4 vMagicStyle;
+     float hash(float n){return fract(sin(n*127.1)*43758.5453);}
+     void main(){float ink=0.0,clock=uTime+vMagicStyle.w*.1;vec2 p=vMagicUv;
+       for(int i=0;i<6;i++){float j=float(i),seed=hash(j+1.0),x=fract(seed+clock*.65*(.7+.6*seed));
+         float dx=(p.x-x)/.35,y=(j+.5)/6.0+(seed-.5)*.065;
+         float bend=1.2*(sin(dx*3.14159265+seed*2.0)*.09+dx*dx*.1),taper=sin(clamp(dx+.5,0.0,1.0)*3.14159265);
+         float stroke=(1.0-smoothstep(.013*.42,.013,abs(p.y-y-bend)/max(.15,taper)))*taper;ink=max(ink,stroke);}
+       float edge=smoothstep(0.0,.08,p.x)*(1.0-smoothstep(.92,1.0,p.x))*smoothstep(0.0,.06,p.y)*(1.0-smoothstep(.94,1.0,p.y));
+       gl_FragColor=vec4(vMagicTint,ink*edge*.92);
+     }`});
+ }
+
+ // Warp instances are separate: ordinary statuses never ask the GPU for a scene
 // capture. Editor GLSL shares its existing color/depth capture; native Three
 // uses the renderer-owned shared viewport texture. No CPU readback.
 function warpMaterial(T,node){
@@ -727,20 +761,21 @@ function createBatch(scene,limit=capacity,options={}){
  const pebbleFrame=new T.Matrix4(); // Conforming Hronal cloud transform is written by the live limb pool.
  const viewRotation=new T.Quaternion(),billboardRotation=new T.Quaternion(),roll=new T.Quaternion(),axis=new T.Vector3(0,0,1),flow=new T.Vector3(); // Project actual world movement direction into the camera-facing wind artwork.
  const node=!!(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial),warpContext=options.refractionContext;
- let warp=null,pebbles=null,warpCount=0,pebbleCount=0,fireCount=0,fireSource=options.fireTemplate||null,loadingFire=false,previousTime=null,fireDelta=0;
+ let wind=null,windCount=0,warp=null,pebbles=null,warpCount=0,pebbleCount=0,fireCount=0,fireSource=options.fireTemplate||null,loadingFire=false,previousTime=null,fireDelta=0;
  const limbs=createLimbPool(T,scene,node,warpContext,cap),casings=createCasingPool(T,scene,cap,node),mitosis=createMitosisPool(T,scene,cap,node);let casingCount=0,daughterCount=0;let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
  const fireSlots=[],MAX_FIRE_ANCHORS=8; // Canonical mini fire is capped separately; no extra ambient emitters for offscreen actors.
  function aux(kind){
-   const isWarp=kind==='warp',g=isWarp?new T.PlaneGeometry(1,1):pebbleGeometry(T),m=isWarp?warpMaterial(T,node):pebbleMaterial(T,node),a=new T.InstancedBufferAttribute(new Float32Array(cap*4),4);
+   const isWarp=kind==='warp',isWind=kind==='directional_wind',g=isWarp||isWind?new T.PlaneGeometry(1,1):pebbleGeometry(T),m=isWarp?warpMaterial(T,node):isWind?directionalWindMaterial(T,node):pebbleMaterial(T,node),a=new T.InstancedBufferAttribute(new Float32Array(cap*4),4);
    a.setUsage(T.DynamicDrawUsage);g.setAttribute('magicStyle',a);
+   let colorAttr=null;if(isWind){colorAttr=new T.InstancedBufferAttribute(new Float32Array(cap*3),3);colorAttr.setUsage(T.DynamicDrawUsage);g.setAttribute('magicTint',colorAttr);}
    let flowAttr=null;if(isWarp){flowAttr=new T.InstancedBufferAttribute(new Float32Array(cap*2),2);flowAttr.setUsage(T.DynamicDrawUsage);g.setAttribute('magicFlow',flowAttr);}
    const object=makeAuxMesh(T,scene,g,m,cap,'gpu_magic_'+kind+'_batch');object.renderOrder=isWarp?900:3;
    let detach=null;if(isWarp&&!node){try{detach=warpContext.registerRefractionMesh(object);}catch(e){scene.remove(object);g.dispose();m.dispose();throw e;}}
-   return {object,style:a,flow:flowAttr,detach};
+   return {object,style:a,flow:flowAttr,color:colorAttr,detach};
  }
  function destroyAux(a){if(!a)return;a.detach?.();a.object.parent?.remove(a.object);a.object.dispose?.();a.object.geometry.dispose();a.object.material.dispose();}
- function addAux(a,i,p,phase,fx,fy){a.object.setMatrixAt(i,matrix);a.style.setXYZW(i,p.shape,p.frequency,p.speed,phase);a.flow?.setXY(i,fx,fy);}
- function finishAux(a,n){if(!a)return;a.object.count=n;a.object.visible=n>0;if(n){upload(a.object.instanceMatrix,n*16);upload(a.style,n*4);if(a.flow)upload(a.flow,n*2);a.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;}}
+ function addAux(a,i,p,phase,fx,fy){a.object.setMatrixAt(i,matrix);a.style.setXYZW(i,p.shape,p.frequency,p.speed,phase);a.flow?.setXY(i,fx,fy);if(a.color){tint.setHex(p.tint);a.color.setXYZ(i,tint.r,tint.g,tint.b);}}
+ function finishAux(a,n){if(!a)return;a.object.count=n;a.object.visible=n>0;if(n){upload(a.object.instanceMatrix,n*16);upload(a.style,n*4);if(a.flow)upload(a.flow,n*2);if(a.color)upload(a.color,n*3);a.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;}}
  function getFire(){
    if(fireSource)return fireSource;const owner=global.AuthoredFurniture,cached=owner?.peek?.('campfire')?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false);
    if(cached)return fireSource=cached;
@@ -761,7 +796,7 @@ function createBatch(scene,limit=capacity,options={}){
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
-   fieldCount=0;bodyFields=0;headFields=0;dreadHands=0;siccedTargets=0;for(const batch of motifs.values())batch.count=0;for(const batch of fieldBatches.values())batch.count=0;impactCount=0;count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
+   fieldCount=0;bodyFields=0;headFields=0;dreadHands=0;siccedTargets=0;for(const batch of motifs.values())batch.count=0;for(const batch of fieldBatches.values())batch.count=0;impactCount=0;count=0;admitted=0;pureHalos=0;dropped=0;windCount=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    mitosis.begin(time);
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);casings.begin();return;}
@@ -865,11 +900,12 @@ function createBatch(scene,limit=capacity,options={}){
      if(p.shape===10)position.y+=.38; // Above the head, not painted on the face.
      const virtualEye=eye?eyeRoot(anatomy,anchor):null;
      position.applyMatrix4(inverse);
-     const size=eye?EYE_DIAMETER:p.size;scale.set(size*sx*(p.shape===6?1.55:1),size*sy,size*sz);matrix.compose(position,billboardRotation,scale);
+     const size=eye?EYE_DIAMETER:p.size;scale.set(size*sx*(p.shape===6?2.3:1),size*sy,size*sz);matrix.compose(position,billboardRotation,scale);
      const slotPhase=Math.fround(phase+i*.87);
      // Demented now draws the luminous halo in the main batch, including on fallback renderers.
      if(p.shape===10)pureHalos++;
      admitted++;
+     if(id==='windblownStamina'){wind??=aux('directional_wind');addAux(wind,windCount++,p,slotPhase,fx,fy);continue;}
      if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth',color!==null?colorOverride:null)||localizedFire;continue;}
      if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
      const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
@@ -908,12 +944,12 @@ function createBatch(scene,limit=capacity,options={}){
    if(disposed)return;
    mesh.count=count;mesh.visible=ready&&count>0;
    if(count){upload(mesh.instanceMatrix,count*16);uploadBytes=count*64;if(appearanceDirty){upload(colors,count*3);upload(styles,count*4);uploadBytes+=count*28;}}
-   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();for(const fields of fieldBatches.values()){const n=fields.count;fields.object.count=n;fields.object.visible=ready&&n>0;if(n){upload(fields.object.instanceMatrix,n*16);upload(fields.style,n*4);upload(fields.color,n*3);fields.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;uploadBytes+=n*92;}}for(const batch of motifs.values()){const n=batch.count;batch.object.count=n;batch.object.visible=ready&&n>0;if(n){upload(batch.object.instanceMatrix,n*16);upload(batch.style,n*4);upload(batch.color,n*3);batch.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;uploadBytes+=n*92;}}finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80+daughterCount*88;
+   daughterCount=mitosis.end();casingCount=casings.end();limbStats=limbs.end();for(const fields of fieldBatches.values()){const n=fields.count;fields.object.count=n;fields.object.visible=ready&&n>0;if(n){upload(fields.object.instanceMatrix,n*16);upload(fields.style,n*4);upload(fields.color,n*3);fields.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;uploadBytes+=n*92;}}for(const batch of motifs.values()){const n=batch.count;batch.object.count=n;batch.object.visible=ready&&n>0;if(n){upload(batch.object.instanceMatrix,n*16);upload(batch.style,n*4);upload(batch.color,n*3);batch.object.material.uniforms.uTime.value=mat.uniforms.uTime.value;uploadBytes+=n*92;}}finishAux(wind,windCount);finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=windCount*92+warpCount*88+pebbleCount*80+daughterCount*88;
    for(let i=0;i<fireSlots.length;i++){const slot=fireSlots[i];slot.anchor.visible=i<fireCount;if(i<fireCount&&fireDelta>0)slot.visual.update?.(fireDelta,true);}
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
- function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const fields of fieldBatches.values())destroyAux(fields);fieldBatches.clear();for(const batch of motifs.values())destroyAux(batch);motifs.clear();dreadProxyMaterial?.dispose();dreadProxies.length=0;siccedGeometry?.dispose();siccedMaterial?.dispose();siccedProxies.length=0;eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors+bodyFields+headFields,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,bodyFields,headFields,dreadHands,siccedTargets,symbolicFields:Object.fromEntries([...fieldBatches].map(([k,b])=>[k,b.count])),mentalMotifs:Object.fromEntries([...motifs].map(([k,b])=>[k,b.count])),surroundingParticles:fieldCount*MOTES_PER_FIELD,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:[...motifs.values()].filter(b=>b.count>0).length+[...fieldBatches.values()].filter(b=>b.count>0).length+casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(wind);destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const fields of fieldBatches.values())destroyAux(fields);fieldBatches.clear();for(const batch of motifs.values())destroyAux(batch);motifs.clear();dreadProxyMaterial?.dispose();dreadProxies.length=0;siccedGeometry?.dispose();siccedMaterial?.dispose();siccedProxies.length=0;eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
+ return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+windCount+limbStats.anchors+bodyFields+headFields,windAnchors:windCount,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,bodyFields,headFields,dreadHands,siccedTargets,symbolicFields:Object.fromEntries([...fieldBatches].map(([k,b])=>[k,b.count])),mentalMotifs:Object.fromEntries([...motifs].map(([k,b])=>[k,b.count])),surroundingParticles:fieldCount*MOTES_PER_FIELD,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:[...motifs.values()].filter(b=>b.count>0).length+[...fieldBatches.values()].filter(b=>b.count>0).length+casingCount+mitosis.drawCalls()+Number(count>0)+Number(windCount>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 // Shared canonical fire palette; only update an emitter when its source tint changes.
 function applyFireTint(emitter,source,tint){

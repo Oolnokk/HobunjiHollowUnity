@@ -82,16 +82,17 @@ for(let i=0;i<6;i++)planar.add('furiousStamina',anatomy);
 for(let i=0;i<4;i++)planar.add(i%2?'kindlingHealth':'burningHealth',anatomy);
 planar.end();const stats=planar.debugSnapshot();
 assert.equal(stats.warpAnchors,4);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
-const main=scene.children.find(x=>x.name==='gpu_magic_status_batch'),warp=scene.children.find(x=>x.name==='gpu_magic_warp_batch'),rocks=scene.children.find(x=>x.name==='gpu_magic_pebbles_batch');
-assert.ok(warp&&rocks&&rocks.geometry.getAttribute('pebbleIndex').count>0);
+const wind=scene.children.find(x=>x.name==='gpu_magic_directional_wind_batch'),main=scene.children.find(x=>x.name==='gpu_magic_status_batch'),warp=scene.children.find(x=>x.name==='gpu_magic_warp_batch'),rocks=scene.children.find(x=>x.name==='gpu_magic_pebbles_batch');
+assert.equal(stats.windAnchors,1);assert.ok(wind?.visible&&wind.count===1);assert.ok(warp&&rocks&&rocks.geometry.getAttribute('pebbleIndex').count>0);
 assert.equal(stats.pebblesPerAura,36);assert.equal(stats.pebbles,432);
 assert.equal(Math.max(...rocks.geometry.getAttribute('pebbleIndex').array),35);
 assert.equal(rocks.geometry.getAttribute('uv').count,rocks.geometry.getAttribute('position').count);
-const a=new T.Matrix4(),b=new T.Matrix4();main.getMatrixAt(0,a);
+const a=new T.Matrix4(),b=new T.Matrix4();wind.getMatrixAt(0,a);assert.ok(Math.abs(new T.Vector3().setFromMatrixColumn(a,0).length()-1.5*2.3)<1e-5);
 const renderer=new T.WebGPURenderer({canvas:{width:64,height:64,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}}});renderer._bindings={getSharedBindGroup:g=>g};renderer.hasFeature=()=>false;
-for(const object of [main,warp,rocks]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
-planar.begin(camera,2);planar.add('windblownStamina',anatomy,0,{x:-1,y:0});planar.end();main.getMatrixAt(0,b);assert.ok(a.elements[0]*b.elements[0]<0,'reversing imposed wind reverses streak direction');assert.equal(planar.debugSnapshot().canonicalFireAnchors,0);assert.equal(retired,8);
-planar.dispose();assert.equal(scene.children.length,0);
+for(const object of [main,wind,warp,rocks]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
+planar.begin(camera,2);planar.add('windblownStamina',anatomy,0,{x:-1,y:0});planar.end();wind.getMatrixAt(0,b);assert.ok(a.elements[0]*b.elements[0]<0,'reversing imposed wind reverses streak direction');assert.equal(planar.debugSnapshot().canonicalFireAnchors,0);assert.equal(retired,8);
+planar.begin(camera,3);planar.end();assert.equal(wind.visible,false);planar.dispose();assert.equal(scene.children.length,0);
+context.HobunjiRenderer={nodeMaterials:false};const classicWind=G.createBatch(scene,2);classicWind.begin(camera,1);classicWind.add('windblownStamina',anatomy,0,{x:1,y:0},undefined,'#22cc88');classicWind.end();const classic=scene.children.find(x=>x.name==='gpu_magic_directional_wind_batch');assert.ok(classic?.visible);assert.match(classic.material.fragmentShader,/i<6/);assert.match(classic.material.fragmentShader,/clock\*\.65/);assert.equal(classicWind.debugSnapshot().drawCalls,1);assert.equal(classicWind.debugSnapshot().warpAnchors,0);classicWind.dispose();assert.equal(scene.children.length,0);
 delete context.AuthoredFurniture;
 // Demented's firefly swarm uses a single admitted field and enchantment tint.
 context.HobunjiRenderer={nodeMaterials:true};
