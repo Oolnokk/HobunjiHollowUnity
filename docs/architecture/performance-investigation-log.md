@@ -1,6 +1,6 @@
 # Performance investigation log
 
-## 14 Dec 2026: portrait breathing moves to the GPU; world portraits recompose only when the face changes
+## 14 Dec 2026: NPC portraits breathe only right in front of the player; GPU breathing added (off by default)
 
 **Problem.** `world-portrait-life.js` recomposed the player's portrait (and one nearby NPC at a time) every 0.16 s so it could breathe and blink: about 96 `drawImage` calls into a 200x200 canvas, then a copy into the texture canvas and an upload. Chrome defers the raster to that copy, so each refresh showed up as a 3-6 ms hitch. The breathing it existed for is a 4x6 grid warp that only widens the lower torso by about 2% (`config/animations/breathing-default.json`).
 
@@ -11,9 +11,10 @@
   - `amount(t)` is one scalar per avatar per frame.
   - The GLSL patch adds the offset at `begin_vertex`; its TSL twin adds it to `positionLocal` before the node material's skinning step.
 - `world-portrait-life.js` keeps up to 6 (player) or 4 (NPC) finished composites per avatar, keyed by expression and eyes open/closed. It recomposes only for a face it has not cached; a blink after the first one is a copy and upload. The blink is asked once through `PortraitBlink.shouldRender` and passed in as `blinkOverride`, so the shared per-head timing advances exactly as before.
-- Emote overlays warp head layers too, so while one plays the portrait uses the old 2D path, as does a breathing animation that is not one field times a scalar. `portrait.worldLife.gpuBreathing: false` restores the 2D path everywhere.
+- Emote overlays warp head layers too, so while one plays the portrait uses the old 2D path.
+- **Defaults** (decided after review): the vertex method is off (`portrait.worldLife.gpuBreathing: true` turns it on). The player keeps 2D breathing. An NPC breathes (2D) only within `breathTiles` (2) and inside `breathConeDeg` (120°) of the player's facing. Every other NPC within the old 5-tile radius shows cached faces: blinks and expressions, but no breathing, and no recomposite unless its face changes.
 
-**Result** (headless, `?renderer=webgl`, main and branch side by side, 25 s profiles):
+**Result with the vertex method on** (headless, `?renderer=webgl`, main and branch side by side, 25 s profiles). With the default (vertex method off), the player costs what it did on main; NPC savings depend on how many NPCs stand within 2 tiles in front of the player:
 
 | | main | branch |
 |---|---|---|

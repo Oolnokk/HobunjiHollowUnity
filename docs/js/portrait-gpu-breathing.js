@@ -6,6 +6,9 @@
 // calls plus a texture upload) about six times a second for the player and
 // every nearby NPC, only to move the lower torso by about two percent.
 //
+// Off by default (portrait.worldLife.gpuBreathing: true enables it; see
+// world-portrait-life.js for what breathes without it).
+//
 // Here the same warp becomes a per-vertex offset on the already-skinned
 // portrait plane (png-plane-avatar.js buildSkinnedPlaneGeometry, 28x36 cells):
 //   offset(vertex) = amount(t) * field(vertex)

@@ -15642,6 +15642,7 @@
       window.WorldPortraitLife.init({
         getCurrentArea: () => currentArea,
         getPlayerTile: () => ({ x: player.x / TILE, y: player.y / TILE }),
+        getPlayerAngle: () => player.angle, // Facing cone for NPC 2D breathing.
         getPlayerAvatar: () => ({ group: playerAvatarGroup, frontCanvas: playerAvatarFrontCanvas, profile: playerAvatarProfile, generation: playerAvatarRefreshGeneration }),
         rnd,
       });

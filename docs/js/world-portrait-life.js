@@ -22,7 +22,12 @@
 // state changes; a blink is a copy and texture upload, not a recomposite.
 // An emote overlay (it also warps head layers) or a breathing animation the
 // GPU path cannot express uses the 2D recomposite path above while it lasts.
-// worldLife.gpuBreathing: false restores the 2D path everywhere.
+// GPU breathing is off by default (worldLife.gpuBreathing: true turns it on).
+// Without it the player keeps 2D breathing, but an NPC only breathes in 2D
+// when it stands right in front of the player (worldLife.breathTiles, within
+// worldLife.breathConeDeg of the player's facing); every other nearby NPC
+// shows cached faces (blinks and expressions, no breathing), so the steady
+// ~6 Hz recomposite is paid by at most the NPCs the player is facing.
 //
 // game.js calls init(deps) once and tickNpc/tickPlayer from its frame loop.
 (() => {
@@ -66,7 +71,9 @@
       nearTiles: Math.min(farTiles, Math.max(0, num(cfg.nearTiles, 2))), // Conversational-distance NPCs blink at the ordinary cadence.
       farTiles,
       midIntervalMul: Math.max(1, num(cfg.midIntervalMul, 4)), // Peripheral NPCs use a quarter the refresh frequency.
-      gpuBreathing: cfg.gpuBreathing !== false && !!window.PortraitGpuBreathing,
+      gpuBreathing: cfg.gpuBreathing === true && !!window.PortraitGpuBreathing, // Vertex method is opt-in.
+      breathTiles: Math.min(farTiles, Math.max(0, num(cfg.breathTiles, 2))), // NPC 2D breathing: right up close...
+      breathConeDeg: Math.min(360, Math.max(0, num(cfg.breathConeDeg, 120))), // ...and in front of the player.
     };
   }
 
@@ -116,13 +123,13 @@
     state.map.set(key, canvas);
     while (state.map.size > limit) state.map.delete(state.map.keys().next().value); // Oldest first.
     if (!state.headUrl && canvas.hobunjiBlinkHeadUrl) state.headUrl = canvas.hobunjiBlinkHeadUrl;
-    const rect = window.PortraitGpuBreathing.dominantRect(canvas.hobunjiBreathingRects);
+    const rect = window.PortraitGpuBreathing?.dominantRect(canvas.hobunjiBreathingRects); // Only GPU breathing needs it.
     if (rect) { state.rect = rect; state.canvasWidth = canvas.width; state.canvasHeight = canvas.height; }
   }
 
   function prepareGpu(state, group, decomp) {
     const plane = planeOf(group);
-    if (!plane || !decomp || !state.rect) return false;
+    if (!plane || !decomp || !state.rect || !window.PortraitGpuBreathing) return false;
     return window.PortraitGpuBreathing.prepare(window.THREE, plane, decomp, state.rect, state.canvasWidth, state.canvasHeight);
   }
 
@@ -133,7 +140,7 @@
     stats.variantRenders++;
     return Promise.resolve(window.NpcAvatarPreview.renderProfileToCanvas(scratch, profile, {
       breathingComposer: staticComposer(composer, wanted.expression), seatId,
-      blinkOverride: wanted.blink, recordBreathingRects: true,
+      blinkOverride: wanted.blink, recordBreathingRects: !!window.PortraitGpuBreathing,
     })).then(rendered => (rendered === false ? null : scratch));
   }
 
@@ -148,6 +155,29 @@
 
   function npcSeatId(walker) {
     return window.DialogueContent?.dialogueSeatId(walker) || walker.rec?.id || walker.rec?.name || 'npc';
+  }
+
+  // Close enough, and inside the player's facing cone, to be worth 2D breathing.
+  function npcBreathesIn2D(cfg, walker) {
+    const pos = walker.root?.position, player = deps.getPlayerTile();
+    if (!pos || !player) return false;
+    const dx = pos.x - player.x, dz = pos.z - player.y, distSq = dx * dx + dz * dz;
+    if (!(distSq <= cfg.breathTiles ** 2)) return false;
+    const angle = deps.getPlayerAngle?.();
+    if (!Number.isFinite(angle) || distSq < 1e-6 || cfg.breathConeDeg >= 360) return true;
+    const cos = (Math.cos(angle) * dx + Math.sin(angle) * dz) / Math.sqrt(distSq); // player.angle is in the same x/y tile plane.
+    return cos >= Math.cos(cfg.breathConeDeg * Math.PI / 360);
+  }
+
+  // How this NPC's portrait is drawn right now:
+  //   variants: cached faces swapped on blink/expression (decomp: GPU breathing on top, or none)
+  //   otherwise: the 2D recomposite with breathing (and any emote warp)
+  function npcMode(cfg, walker, composer, seatId, nowMs) {
+    if (!composer || composer.hasOverlayFor?.(seatId, nowMs)) return { variants: false, decomp: null }; // Emotes warp head layers: 2D.
+    const decomp = gpuDecomp(cfg, walker.avatarGroup, composer, seatId, nowMs);
+    if (decomp) return { variants: true, decomp };
+    if (npcBreathesIn2D(cfg, walker)) return { variants: false, decomp: null };
+    return { variants: true, decomp: null };
   }
 
   function npcVariants(walker) {
@@ -165,16 +195,15 @@
     const nowMs = Date.now();
     const dialogueOwned = !!window.DialogueContent?.ownsWorldPortrait?.(walker); // The dialogue compositor already animates the same real portrait (2D breathing included).
     if (!Number.isFinite(walker._portraitLifePhaseOffsetMs)) walker._portraitLifePhaseOffsetMs = deps.rnd() * 4000; // Different NPCs blink and breathe out of phase.
-    let seatId = null, decomp = null, decided = false;
+    let seatId = null, mode = null;
     const decide = () => {
-      if (decided) return decomp;
-      decided = true;
+      if (mode) return mode;
       seatId = composer ? npcSeatId(walker) : null;
-      decomp = dialogueOwned ? null : gpuDecomp(cfg, walker.avatarGroup, composer, seatId, nowMs);
-      return decomp;
+      mode = dialogueOwned ? { variants: false, decomp: null } : npcMode(cfg, walker, composer, seatId, nowMs);
+      return mode;
     };
     if (window.PortraitGpuBreathing?.isPrepared(planeOf(walker.avatarGroup))) {
-      setBreathAmount(walker.avatarGroup, decide(), composer, walker._portraitLifePhaseOffsetMs, nowMs); // Every frame, every in-area walker with a field: GPU only.
+      setBreathAmount(walker.avatarGroup, decide().decomp, composer, walker._portraitLifePhaseOffsetMs, nowMs); // Every frame, every in-area walker with a field: GPU only.
     }
     walker._portraitLifeT = (walker._portraitLifeT || 0) + dt;
 
@@ -188,7 +217,7 @@
     if (dialogueOwned) { if (walker._portraitVariants) walker._portraitVariants.applied = null; return; } // Dialogue repaints the canvas; reapply ours afterwards.
     if (distanceSquared > cfg.nearTiles ** 2) interval *= cfg.midIntervalMul;
     if (walker._portraitLifeT < interval) return;
-    if (decide() && composer && window.NpcAvatarPreview && window.PNGPlaneAvatar) {
+    if (decide().variants && composer && window.NpcAvatarPreview && window.PNGPlaneAvatar) {
       if (!walker._portraitLifeExpressionSet) {
         composer.setDefaultExpression(seatId, window.DialogueContent?.npcRestingExpression?.(walker.rec) || walker.profile.restingExpression || null);
         walker._portraitLifeExpressionSet = true;
@@ -200,7 +229,7 @@
       if (state.applied === wanted.key) { walker._portraitLifeT = 0; stats.variantSkips++; return; } // Same face: breathing alone needs no pixels.
       if (state.map.has(wanted.key)) {
         walker._portraitLifeT = 0;
-        prepareGpu(state, walker.avatarGroup, decomp);
+        prepareGpu(state, walker.avatarGroup, mode.decomp);
         applyVariant(state, wanted.key, walker.avatarGroup, walker.avatarFrontCanvas);
         return;
       }
@@ -241,8 +270,7 @@
     const liveGroup = walker.avatarGroup; // Reject async results if the NPC avatar is rebuilt or unloaded before completion.
     const liveProfile = walker.profile; // Outfit changes create a new profile; never restore an older face/clothing composite.
     const startingExpression = composer.getExpression?.(launchSeatId); // A newer dialogue/emote expression must win over this in-flight render.
-    const launchDecomp = gpuDecomp(cfg, liveGroup, composer, launchSeatId, Date.now());
-    const variantState = launchDecomp ? npcVariants(walker) : null;
+    const variantState = npcMode(cfg, walker, composer, launchSeatId, Date.now()).variants ? npcVariants(walker) : null;
     const wanted = variantState && (variantState.wanted?.key === variantState.wantKey && variantState.wanted)
       || (variantState ? wantedVariant(variantState, composer, launchSeatId, Date.now()) : null);
     if (variantState && wanted) variantState.wantKey = wanted.key;

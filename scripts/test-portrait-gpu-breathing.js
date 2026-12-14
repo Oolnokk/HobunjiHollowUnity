@@ -121,7 +121,10 @@ window.NpcAvatarPreview = { renderProfileToCanvas(canvas, profile, options) {
 window.PNGPlaneAvatar = { refreshSinglePlaneAvatarModel(group, canvas) { uploads.push(canvas.face); return true; } };
 vm.runInContext(read('docs/js/world-portrait-life.js'), context);
 const life = window.WorldPortraitLife;
-life.init({ getCurrentArea: () => 'farm', getPlayerTile: () => ({ x: 0, y: 0 }), getPlayerAvatar: () => avatar, rnd: () => 0.5 });
+let playerAngle = 0; // Facing +x.
+life.init({ getCurrentArea: () => 'farm', getPlayerTile: () => ({ x: 0, y: 0 }), getPlayerAngle: () => playerAngle, getPlayerAvatar: () => avatar, rnd: () => 0.5 });
+assert.equal(life.config().gpuBreathing, false, 'the vertex method is off by default');
+window.SCRATCHBONES_CONFIG = { game: { portrait: { worldLife: { gpuBreathing: true } } } };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   life.tickPlayer(1); await flush();
@@ -182,9 +185,29 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   npc.root.position.x = 50; life.tickNpc(npc, 1);
   assert.equal(npc._portraitVariants, null, 'leaving the radius frees the cached faces');
 
-  window.SCRATCHBONES_CONFIG = { game: { portrait: { worldLife: { gpuBreathing: false } } } };
+  // Default (no vertex method): the player breathes in 2D; NPCs only right in front of the player.
+  window.SCRATCHBONES_CONFIG = {};
   const before = renders.length;
   life.tickPlayer(1); await flush();
-  assert(renders.length === before + 1 && renders.at(-1).legacy, 'gpuBreathing: false restores the 2D path');
+  assert(renders.length === before + 1 && renders.at(-1).legacy, 'the player keeps 2D breathing');
+  const npcAt = (id, x, z) => ({ rec: { id }, area: 'farm', root: { position: { x, z } }, profile: {}, avatarFrontCanvas: makeCanvas(),
+    avatarGroup: { userData: { frontTexture: {}, speciesId: 'mao', gender: 'f' } } });
+  const lastFor = id => renders.filter(r => r.seat === id).at(-1);
+  const front = npcAt('npc-front', 1.5, 0.2);
+  life.tickNpc(front, 1); await flush();
+  assert(lastFor('npc-front').legacy, 'an NPC right in front of the player breathes in 2D');
+  life.tickNpc(front, 1); await flush();
+  assert.equal(renders.filter(r => r.seat === 'npc-front').length, 2, 'and keeps recomposing to breathe');
+  const behind = npcAt('npc-behind', -1.5, 0);
+  life.tickNpc(behind, 1); await flush();
+  assert(!lastFor('npc-behind').legacy, 'an NPC behind the player gets a static cached face');
+  for (let i = 0; i < 5; i++) { life.tickNpc(behind, 1); await flush(); }
+  assert.equal(renders.filter(r => r.seat === 'npc-behind').length, 1, 'and never recomposes while its face is unchanged');
+  const ahead = npcAt('npc-ahead', 3.5, 0);
+  life.tickNpc(ahead, 1); await flush();
+  assert(!lastFor('npc-ahead').legacy, 'in front but beyond breathTiles: static face');
+  playerAngle = Math.PI; // Turn around: the one behind is now in front.
+  life.tickNpc(behind, 1); await flush();
+  assert(lastFor('npc-behind').legacy, 'turning to face an NPC starts its breathing');
   console.log('portrait GPU breathing: ok');
 })().catch(error => { console.error(error); process.exit(1); });
