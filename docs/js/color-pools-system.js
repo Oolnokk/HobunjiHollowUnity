@@ -59,7 +59,7 @@
     const spec = window.CreatureGeneticsRender?.SPECIES?.[kind];
     if (!genotype || !spec) return [];
     const regions = [];
-    if (genotype.base?.color) regions.push({ id: 'base', label: 'Base coat', color: genotype.base.color });
+    if (genotype.base?.color) regions.push({ id: 'base', label: 'Base coat', color: window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || genotype.base.color });
     for (const patternId of spec.patterns || []) {
       if (spec.baseColorPatterns?.includes(patternId)) continue; // Grehlr beard shares the base coat dye and motif; never offer an independent paintable beard region.
       const layer = genotype[patternId];

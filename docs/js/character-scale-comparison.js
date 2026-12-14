@@ -2086,8 +2086,24 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     return exitingPromise;
   }
 
+  function comparisonRuntimeReady() {
+    return !!window.MultiAvatarAnimationAuthor
+      && !!host()
+      && !!window.HobunjiCharacterRigScale
+      && !!window.NpcAvatarPreview
+      && !!window.PNGPlaneAvatar
+      && !!window.ProceduralLegAnimation
+      && !!window.ProceduralHandFrameDriver
+      && !!window.HobunjiFullScaleBodyInputGuard?.applyScaleField
+      && !!window.HobunjiGameplayBackdrop?.getScene?.(); // Do not expose an actionable tab before the complete preview runtime and scene exist.
+  }
+
   function install() {
-    if (!ensureUi()) return false;
+    if (!document.getElementById(TAB_ID) && !ensureUi()) return false;
+    const tab = document.getElementById(TAB_ID); // Mount the panel early so its input/presentation adapters can attach during repository loading.
+    const ready = comparisonRuntimeReady();
+    if (tab.disabled !== !ready) tab.disabled = !ready;
+    if (!ready || !ensureUi()) return false; // Expose the actionable API only after the runtime is ready.
     window.HobunjiFullCharacterScaleComparison = Object.freeze({
       enter,
       exit,
@@ -2165,14 +2181,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
 
   let attempts = 0;
   const timer = setInterval(() => {
-    const ready = !!window.MultiAvatarAnimationAuthor
-      && !!host()
-      && !!window.HobunjiCharacterRigScale
-      && !!window.NpcAvatarPreview
-      && !!window.PNGPlaneAvatar
-      && !!window.ProceduralLegAnimation
-      && !!window.ProceduralHandFrameDriver;
-    if ((ready && install()) || ++attempts >= 600) clearInterval(timer);
+    if (install() || ++attempts >= 2400) clearInterval(timer); // Bounded startup-only retry follows the author's 120-second repository runtime budget.
   }, 50);
   install();
 })();

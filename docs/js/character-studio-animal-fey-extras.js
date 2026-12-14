@@ -33,6 +33,7 @@
     'dabinggi-hound': ['mitts', 'spectacles', 'stripes'],
     grehlr: ['mitts', 'coloredstripe', 'beard', 'spectacles'], // Same draw order as the genetics renderer, even before its module loads.
     drenkirra: ['bodystripes', 'spectacles'],
+    moot: ['overcoat', 'mitts'],
     uumkaoii: ['shell'],
     nelk: ['cape', 'brushtail', 'spectacles'], // Cape under brushtail.
     nazgraku: ['spectacles'],
@@ -77,7 +78,7 @@
 
   function baseColoredPattern(kind, patternId) {
     const rules = window.CreatureGeneticsRender?.SPECIES?.[kind]?.baseColorPatterns; // Prefer live compositor rules; retain the same Grehlr fallback while modules load.
-    return (kind === 'drenkirra' && patternId === 'bodystripes') || (Array.isArray(rules) ? rules.includes(patternId) : kind === 'grehlr' && patternId === 'beard');
+    return (kind === 'drenkirra' && patternId === 'bodystripes') || (kind === 'moot' && patternId === 'overcoat') || (Array.isArray(rules) ? rules.includes(patternId) : kind === 'grehlr' && patternId === 'beard');
   }
   function colorLayersFor(kind) {
     return ['base', 'secondary']; // Base-colored Grehlr beard has only presence, never an independent hex override.
@@ -90,6 +91,11 @@
     if (kind === 'uumkaoii') {
       if (!overrides.base && overrides.fur) overrides.base = overrides.fur;
       if (!overrides.shell && overrides.plates) overrides.shell = overrides.plates;
+    }
+    if (kind === 'moot' && genotype.coloredneck) {
+      genotype.overcoat ||= genotype.coloredneck; // Resolve old authored profiles before deriving shared B.
+      delete genotype.coloredneck;
+      overrides.overcoat ||= overrides.coloredneck;
     }
     const first = patternIdsFor(kind)[0]; // First old pattern is the B fallback.
     if (!overrides.secondary && first) overrides.secondary = overrides[first] || overrides[patternIdsFor(kind).find(id => !baseColoredPattern(kind, id) && overrides[id])];

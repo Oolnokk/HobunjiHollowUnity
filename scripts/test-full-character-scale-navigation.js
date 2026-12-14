@@ -38,6 +38,7 @@ const injected = editor.slice(0, editor.lastIndexOf(PROBE)) + [
   '      buildLineup = async () => { throw Error("failed preview image"); };',
   '      return enter();',
   '    },',
+  '    comparisonRuntimeReady,',
   '    exit,',
   '    get state() { return { active, building, exiting: !!exitingPromise,',
   '      currentTab: document.body.dataset.animationAuthorMode,',
@@ -102,6 +103,17 @@ const context = vm.createContext({
 });
 vm.runInContext(injected, context);
 const api = window.__navigationTest; // Private test-only controls are not exposed by the shipped editor.
+assert.equal(api.comparisonRuntimeReady(), false, 'early tab bootstrap cannot proceed without the real rig runtimes');
+window.HobunjiCharacterRigScale = {};
+window.NpcAvatarPreview = {};
+window.PNGPlaneAvatar = {};
+assert.equal(api.comparisonRuntimeReady(), false, 'portrait runtime alone is not sufficient');
+window.ProceduralLegAnimation = {};
+assert.equal(api.comparisonRuntimeReady(), true, 'complete rig runtime and scene permit startup');
+const handDriver = window.ProceduralHandFrameDriver;
+delete window.ProceduralHandFrameDriver;
+assert.equal(api.comparisonRuntimeReady(), false, 'missing hand driver blocks startup');
+window.ProceduralHandFrameDriver = handDriver;
 
 async function visit(from, to) {
   nativeRoot.visible = true;

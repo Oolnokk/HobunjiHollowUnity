@@ -132,7 +132,7 @@
         if (gene.enabled === false || (gene.copies != null && Number(gene.copies) <= 0)) return [];
       } else if (!trait?.enabled) return [];
       const kind = normalizeKind(furHood.kind); // The shared gene wins over obsolete per-mask mirrors in modern hides.
-      const primary = (kind === 'grehlr' && id === 'beard') || (kind === 'drenkirra' && id === 'bodystripes');
+      const primary = (kind === 'grehlr' && id === 'beard') || (kind === 'drenkirra' && id === 'bodystripes') || (kind === 'moot' && id === 'overcoat');
       const shared = genome.secondary?.color ? (primary ? genome.base?.color : genome.secondary.color) : null;
       const color = colorHex(shared || gene?.color || trait?.color);
       return color ? [{ geneId: id, colorHex: color }] : [];

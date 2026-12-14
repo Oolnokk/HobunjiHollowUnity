@@ -95,8 +95,8 @@ vm.runInNewContext(fs.readFileSync('docs/js/creature-genetics-render.js', 'utf8'
 
   assert.deepEqual(rgbAt(0), [0x11, 0x22, 0x33], 'bodystripes use the stored base color');
   assert.deepEqual(rgbAt(1), [0xaa, 0xbb, 0xcc], 'spectacles use shared body color B');
-  assert.deepEqual(rgbAt(2), expectedAnchoredBase([0x11, 0x22, 0x33]),
-    'base retains body color A through the authored #68D127 base-coat anchor');
+  assert.deepEqual(rgbAt(2), expectedAnchoredBase([0xaa, 0xbb, 0xcc]),
+    'expressed bodystripes swap the base to B through the authored #68D127 anchor');
   assert.equal(genotype.base.color, '#112233', 'rendering does not mutate inherited base color');
   assert.equal(genotype.bodystripes.color, '#aabbcc', 'rendering does not mutate inherited pattern color');
 
