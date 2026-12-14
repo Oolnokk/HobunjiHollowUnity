@@ -23,7 +23,7 @@ const player = { x: 1000, y: 1000, health: 100 };
 const companion = { isCompanion: true, stableRole: 'companion', stableId: 'wolf', master: player,
   name: 'Moro', x: 1040, y: 1000, health: 40, maxHealth: 40, avatarRef: { group: {} } };
 const reticle = { col: 16, row: 15 };
-const corpseButton = { action: 'corpse_hold_loot', label: 'Hold to Search' };
+const corpseButton = { action: 'corpse_hold_loot', label: 'Hold to Search', requiresHold: true, holdTargetId: 'corpse' };
 let corpseLoots = 0;
 const corpse = { id: 'corpse', holdSeconds: 2, getButtons: () => [corpseButton],
   onAction: () => { corpseLoots++; return { ok: true }; } };
@@ -128,7 +128,7 @@ assert(win.CompanionDowned.tryDown(companion));
 const reviveButton = buttons()[0];
 assert.match(reviveButton.label, /Revive Moro/, 'direct revive remains offered in combat');
 assert.equal(reviveButton.holdTargetId, 'companion-revive:wolf');
-assert(!router.canOfferWorldAction(corpseButton), 'ordinary corpse looting stays blocked');
+assert(router.canOfferWorldAction(corpseButton), 'ordinary corpse looting is available in combat');
 assert(!router.canOfferWorldAction({ action: 'corpse_hold_loot', holdTargetId: 'companion-totem:1,1' }), 'totem recall stays blocked');
 held = true;
 const start = (source = 'controller:X') => assert(route('interactA', reviveButton, source));
@@ -204,4 +204,15 @@ visibleAction = 'corpse_hold_loot';
 held = true; win.CorpseHoldLoot.update(5);
 assert(companion._downed, 'a generic held input and stale arch label cannot start a rescue');
 held = false; win.CorpseHoldLoot.update(0);
+// A real ordinary corpse press must use the same ownership and action-lock checks as a direct revive.
+win.CompanionDowned.revive('wolf'); corpsePresent = true; combat = true;
+assert.equal(buttons()[0], corpseButton);
+assert(route('interactA', corpseButton, 'keyboard:E'));
+visibleAction = 'slash'; win.CorpseHoldLoot.update(1);
+playerLocked = true; win.CorpseHoldLoot.update(1); playerLocked = false; win.CorpseHoldLoot.update(3);
+assert.equal(corpseLoots, 0, 'an action lock cancels a captured corpse search until release');
+release('keyboard:E');
+assert(route('interactA', corpseButton, 'keyboard:E')); visibleAction = 'slash'; win.CorpseHoldLoot.update(2);
+assert.equal(corpseLoots, 1, 'real underground search completes during combat without the arch owning it');
+release('keyboard:E');
 console.log('Underground companion revive prompt and shared hold tests passed.');

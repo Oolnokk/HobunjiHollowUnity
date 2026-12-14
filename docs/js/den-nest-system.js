@@ -164,6 +164,8 @@
   const _alphaCanvasCache = new WeakMap(); // Canvas -> cached ImageData used by opaque-pixel ray hits without repeated readback.
   let _nestContentSerial = 0; // Used to give every visible egg/baby a stable session id for hold-target tracking and debug output.
   let _nestTakeHudEl = null, _nestTakeLabelEl = null, _nestTakeFillEl = null;
+  let _nestPress = null; // Exact routed world press owning collection progress.
+  let _blockedNestPress = null; // Damage, invalid aim or completion cancels this gesture until release.
   let _activeNestContentHoldId = null; // Used to reset the hold if the reticle moves from one clutch member to another.
   let _lastFocusedNestContent = null; // Used by mobile-visible diagnostics and the interaction-ray overlay.
   const _nestContentDebug = {
@@ -956,6 +958,14 @@
     return _currentAimedNestContent()?.nest || null;
   }
 
+  function getFocusedContentId() { return _lastFocusedNestContent?.record?.id || null; } // The prompt already resolved the precise egg/baby; no second raycast.
+
+  function interruptNestHold() {
+    const press = window.GameplayInputRouter?.getWorldContextPress?.('nest_take');
+    if (press) _blockedNestPress = press;
+    if (deps) { deps.setNestHoldT(0); deps.player._nestTakeActive = false; }
+  }
+
   function refreshInteractionFocusDebug() {
     if (!deps.getShowInteractionRaycast()) return;
     // Match computeActionButtons priority: an opaque egg/baby pixel owns the
@@ -975,9 +985,17 @@
     const nest = focused?.nest || null;
     const content = focused?.record || null;
     const contentId = content?.id || null;
-    const holdDown = deps.getActionHeldDown(); // Physical input state used by the common combat-interrupted hold contract.
-    const holdAllowed = window.GameplayInputRouter?.canContinueHold?.('nest_take', holdDown) ?? holdDown; // A nest hold may not start or resume during the same press once combat begins.
-    const taking = nest && content && deps.getActiveAction() === 'nest_take' && holdAllowed;
+    const router = window.GameplayInputRouter; // The existing input authority owns the physical press independently of the arch.
+    const routed = typeof router?.getWorldContextPress === 'function';
+    const press = routed ? router.getWorldContextPress('nest_take') : null;
+    if (routed && press !== _nestPress) {
+      _nestPress = press; deps.setNestHoldT(0); _activeNestContentHoldId = null;
+      if (_blockedNestPress !== press) _blockedNestPress = null;
+    }
+    if (press && (!press.holdTargetId || press.holdTargetId !== contentId || deps.canContinueNestHold?.() === false)) _blockedNestPress = press;
+    const holdDown = routed ? !!press && _blockedNestPress !== press : deps.getActionHeldDown(); // Legacy standalone adapters use the original held-action contract.
+    const holdAllowed = router?.canContinueHold?.('nest_take', holdDown) ?? holdDown;
+    const taking = nest && content && (routed || deps.getActiveAction() === 'nest_take') && holdAllowed;
     deps.player._nestTakeActive = !!taking;
 
     if (!taking || (_activeNestContentHoldId && _activeNestContentHoldId !== contentId)) {
@@ -994,6 +1012,7 @@
     if (_nestTakeFillEl) _nestTakeFillEl.style.width = Math.min(100, (nestHoldT / NEST_TAKE_HOLD_S) * 100) + '%';
     _nestTakeHudEl?.classList.add('visible');
     if (nestHoldT >= NEST_TAKE_HOLD_S) {
+      if (press) _blockedNestPress = press; // At most one collection attempt per captured physical press.
       deps.setNestHoldT(0);
       deps.player._nestTakeActive = false;
       _activeNestContentHoldId = null;
@@ -1112,6 +1131,8 @@
       alphaThreshold: NEST_CONTENT_ALPHA_THRESHOLD,
       holdSeconds: NEST_TAKE_HOLD_S,
       activeHoldContentId: _activeNestContentHoldId,
+      capturedHoldContentId: _nestPress?.holdTargetId || null,
+      holdInterrupted: !!_nestPress && _blockedNestPress === _nestPress,
       focusedContentId: _lastFocusedNestContent?.record?.id || null,
       focusedItemKey: _lastFocusedNestContent?.nest?.itemKey || null,
       babyRecords,
@@ -1160,7 +1181,7 @@
     init: (injectedDeps) => { init(injectedDeps); _bindListeners(); },
     teleportToRandomDen, warpToDenAnchor,
     isPlayerNearDenNest, aimedCavernNest, currentAimedNest,
-    refreshInteractionFocusDebug, updateNestInteraction, debugSnapshot,
+    refreshInteractionFocusDebug, updateNestInteraction, getFocusedContentId, interruptNestHold, debugSnapshot,
   };
   window.__denNestContentDebug = { snapshot: debugSnapshot };
 })();

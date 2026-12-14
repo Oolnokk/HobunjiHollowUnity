@@ -914,7 +914,7 @@
               const healthPopup = window.WorldPopupText?.showCombatEffect?.(target, 'health', healthLost, true, 'impact'); // Actual branch-landing Health popup, if visible.
               const footingPopup = window.WorldPopupText?.showCombatEffect?.(target, 'footing', footingLost, true, 'impact'); if (healthPopup != null || footingPopup != null) window.WorldPopupText?.showImpactCallout?.(target);
             }
-            if (target === player) { _nestHoldT = 0; target._nestTakeActive = false; }
+            if (target === player) { _nestHoldT = 0; target._nestTakeActive = false; window.DenNestSystem?.interruptNestHold?.(); }
             if (target.lunging) {
           if (target === player && !Number.isFinite(target.lungeFlightWorldY)
             && Number(target.lungeHopCurrent) > KNOCKBACK_LEDGE_HEIGHT_EPSILON) {
@@ -1231,6 +1231,7 @@
         if (isPlayer) {
           _nestHoldT = 0;
           player._nestTakeActive = false;
+          window.DenNestSystem?.interruptNestHold?.();
           window.CorpseHoldLoot?.interrupt?.();
         } else {
           // Direct perk/buff applications must perform the same instantaneous
@@ -6239,6 +6240,7 @@
         if (!environmentalImpact && !staggerless) {
           _nestHoldT = 0; // getting hit interrupts a den-nest egg/baby take
           player._nestTakeActive = false;
+          window.DenNestSystem?.interruptNestHold?.();
           window.CorpseHoldLoot?.interrupt(); // ...and a hold-to-loot body
           window.ChestLockpicking?.interruptHit?.(); // A landed hit releases lockpicking without scoring the unfinished set as a miss.
         }
@@ -30109,7 +30111,7 @@
         // A direct rescue is independent of combat-sensitive NPC, nest and hive priorities. Root Totems retain their normal priority.
         const companionHoldButton = (worldOnly || !(heldMode === 'tool' && activeTool === 'adventuring'))
           ? window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row) : null;
-        if (companionHoldButton?.holdTargetId && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (companionHoldButton?.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);
         const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
@@ -30173,7 +30175,7 @@
           if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
-          if (companionHoldButton && !companionHoldButton.holdTargetId && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+          if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
           // Corpses settle in dens, mine floors and the test ruin too, but
           // this early-return branch never asked for them, so indoor kills
           // (skeletons, liches, bandits, den creatures) were never lootable.
@@ -30191,7 +30193,7 @@
           _lastOfferedCorpseId = aimedCorpse?.id || null;
           if (aimedCorpse) {
             const eligible = eligibleWorldButtons(aimedCorpse.getButtons(corpseReticle));
-            if (eligible.length) return eligible; // A skeleton's Search hold must not displace Cut/Slash during combat.
+            if (eligible.length) return eligible; // Search is independently bound to Interact A/B, including during combat.
           }
           const devRuinActions = currentArea === 'map_i_dev_random_ruin'
             ? window.DevRandomRuinInteractions?.getActionButtons?.()
@@ -30208,7 +30210,7 @@
           const nest = window.GameplayInputRouter?.canOfferWorldAction?.('nest_take') === false ? null : window.DenNestSystem.currentAimedNest();
           if (nest) {
             const label = nest.liveBirth ? 'Hold to Take Baby' : 'Hold to Take Egg';
-            return [{ icon: nest.liveBirth ? '🐾' : '🥚', label, action: 'nest_take', style: 'primary', allowed: true, worldInteraction: true, promptRoot: nest.mesh || null }];
+            return [{ icon: nest.liveBirth ? '🐾' : '🥚', label, action: 'nest_take', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: window.DenNestSystem.getFocusedContentId?.(), promptRoot: nest.mesh || null }];
           }
           const bReticle = getReticleTile();
           const bInteractable = _buildingInteractables.get(currentArea + ',' + bReticle.col + ',' + bReticle.row);
@@ -30287,7 +30289,7 @@
           ? window.DenNestSystem.currentAimedNest() : null;
         if (zoneNest) {
           const label = zoneNest.liveBirth ? 'Hold to Take Baby' : 'Hold to Take Egg';
-          return [{ icon: zoneNest.liveBirth ? '🐾' : '🥚', label, action: 'nest_take', style: 'primary', allowed: true, worldInteraction: true, promptRoot: zoneNest.mesh || null }];
+          return [{ icon: zoneNest.liveBirth ? '🐾' : '🥚', label, action: 'nest_take', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: window.DenNestSystem.getFocusedContentId?.(), promptRoot: zoneNest.mesh || null }];
         }
 
         // A standing honeyfuzzle hive stump under the reticle: one long hold
@@ -30298,7 +30300,7 @@
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
-        if (companionHoldButton && !companionHoldButton.holdTargetId && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
 
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
@@ -30818,11 +30820,11 @@
                 return;
               }
               const claimInput = el.dataset.worldInput || physicalInputAction;
-              // Hive and pet rescue holds use the same validated target and ownership as a bound Interact press, never the legacy drag/fire gesture.
-              if (act === 'hive_harvest' || (act === 'corpse_hold_loot' && el.dataset.holdTargetId?.startsWith('companion-revive:'))) {
+              // All loot/rescue holds use the validated world-press path, never the legacy drag/fire gesture.
+              if (act === 'hive_harvest' || act === 'corpse_hold_loot' || act === 'nest_take') {
                 _seatedPressExecutor = () => true; // Consume blocked/stale presses and prevent generic touch drag/release from firing.
                 const target = window.GameplayInputRouter.isWorldInput(claimInput) ? prepareWorldInput(claimInput) : null;
-                if (target?.action === act && target.holdTargetId && (act === 'hive_harvest' || target.holdTargetId === el.dataset.holdTargetId) && !el.classList.contains('blocked')) {
+                if (target?.action === act && target.holdTargetId && target.holdTargetId === el.dataset.holdTargetId && !el.classList.contains('blocked')) {
                   const source = 'touch-arch:' + ev.pointerId;
                   if (beginRoutedWorldHold(target, claimInput, source)) _seatedPressExecutor = (_action, phase) => finishOverflowWorldHold(claimInput, source, phase);
                 }
@@ -30836,10 +30838,6 @@
                 _contextPressId = 'touch:' + ev.pointerId;
                 window.GameplayInputRouter.beginContextPress(_contextPressId, claimInput, act);
               }
-              // Continuous world interactions use the same press-time selected
-              // action contract as Drenkirra nests, so their frame timers can
-              // begin immediately instead of waiting for pointer release.
-              if (act === 'nest_take' || act === 'corpse_hold_loot') activeAction = act;
               _flaskGesture = act === 'alchemy_flask_primary';
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming && !el.classList.contains('blocked') && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea,act)) { interruptBandagingForAction('alchemy_flask_primary');window.AlchemyFlasks?.beginAim?.(); } // A touch hold only targets; release starts the automated tap pose.
@@ -35590,6 +35588,8 @@
         getActionHeldDown: () => actionHeldDown,
         getNestHoldT: () => _nestHoldT,
         setNestHoldT: (v) => { _nestHoldT = v; },
+        canContinueNestHold: () => !menuOpen && !dialogueOpen && !paused && !farmEditMode && !sitInteraction && !ridingRopeControl() && sceneTransDir === 0 && !areaLoadingGeneration()
+          && !player.prone && !player.dodging && !player.climbing && !window.Combat?.isStaggered?.(player) && !window.PlayerDowned?.isDowned?.() && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions'),
         currentPlayerInteractionRay,
         activeSurfaceYAtWorld,
         inventory,
@@ -35964,7 +35964,9 @@
           return window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row, holdTargetId) || null;
         },
         getAimedHoldCorpse: () => {
-          if (window.PlayerDowned?.isDowned?.()) return null; // A downed player cannot loot, harvest or revive.
+          if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || ridingRopeControl() || sceneTransDir !== 0 || areaLoadingGeneration()
+              || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
+              || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null; // Match the press-time action eligibility throughout a search.
           const reticle = getReticleTile(); // Same aimed/sticky corpse lookup the Loot button uses.
           // Match the indoor prompt's priority: a nearby corpse must not steal a companion's revive hold.
           if (_isBuildingArea(currentArea)) {

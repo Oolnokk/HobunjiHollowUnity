@@ -42,7 +42,7 @@ assert.equal(router.overflowNeedsHold(row('obj_hold',{holdSeconds:1})),true);
 router.configure({isInCombat:()=>true});
 const combatRows=[row('talk',{world:true}),row('trade',{world:true}),row('corpse_hold_loot',{world:true,worldInteraction:true,requiresHold:true})];
 const combatWheel=router.projectWorldOverflow(combatRows,isWorld);
-assert.equal(combatWheel[1].overflowChoices.find(b=>b.action==='corpse_hold_loot').allowed,false,'combat-ineligible hold remains visible but cannot be committed');
+assert.equal(combatWheel[1].overflowChoices.find(b=>b.action==='corpse_hold_loot').allowed,true,'loot holds remain usable in the world overflow during combat');
 router.configure({isInCombat:()=>false});
 const burden=controls.map(b=>({...b,controlState:'burden'}));
 const burdenRows=router.projectControlOverflow([...burden,nav],'burden');
