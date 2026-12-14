@@ -305,5 +305,62 @@
     return { root: inverted, layer }; // Callers animate layer with setGrowth() and discard the owner on reroll.
   }
 
-  window.IceStalagmiteCoverage = { build, buildCeiling, setGrowth, selfTest, MAX_SPIKES }; // Shared by gameplay, furniture author, and mobile diagnostics.
+  // A crystal casing is a single connected surface: replace selected shell
+  // triangles with inset, faceted extrusions instead of appending spike meshes.
+  // Source GLB geometry is read-only. The caller caches the resulting geometry.
+  function buildShell(T, source, settings={}) {
+    const position=source?.getAttribute?.('position');if(!position||position.count<3)return null;
+    if(!source.boundingBox)source.computeBoundingBox();
+    const bounds=source.boundingBox;if(!bounds||bounds.isEmpty())return null;
+    const size=bounds.getSize(new T.Vector3()),span=Math.max(.0001,Math.min(size.x||Infinity,size.y||Infinity,size.z||Infinity));
+    const direction=settings.direction?.clone().normalize()||null; // Fixed rig-backward for stone; ice grows along the face normal.
+    const random=randomGenerator(settings.seed||'crystal-shell'),index=source.index,triangles=Math.floor((index?.count||position.count)/3);
+    const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),ab=new T.Vector3(),ac=new T.Vector3(),normal=new T.Vector3(),mid=new T.Vector3();
+    const read=(i,v)=>v.fromBufferAttribute(position,index?index.getX(i):i);
+    const candidates=[]; // Cold-path only; sample broad outward faces with deterministic spacing.
+    for(let i=0;i<triangles;i++){
+      read(i*3,a);read(i*3+1,b);read(i*3+2,c);
+      normal.crossVectors(ab.subVectors(b,a),ac.subVectors(c,a));const area=normal.length();if(!(area>1e-10))continue;normal.multiplyScalar(1/area);
+      if(direction&&normal.dot(direction)<.18)continue;
+      if(!direction&&normal.y<-.65)continue; // Avoid growing ice through the walking sole.
+      mid.copy(a).add(b).add(c).multiplyScalar(1/3);
+      candidates.push({i,mid:mid.clone(),weight:area*(.75+random()*.5)});
+    }
+    const selected=new Set(),count=Math.min(12,Math.max(1,Math.floor(settings.count||7)));
+    for(let j=0;j<count&&candidates.length;j++){
+      let best=-1,score=-1;
+      for(let k=0;k<candidates.length;k++){
+        const candidate=candidates[k];let spacing=1;
+        for(const chosen of selected)spacing=Math.min(spacing,candidate.mid.distanceTo(chosen.mid)/Math.max(span*.5,.0001));
+        const value=candidate.weight*(.08+.92*Math.min(1,spacing)**2);if(value>score){score=value;best=k;}
+      }
+      if(best<0)break;selected.add(candidates[best]);candidates.splice(best,1);
+    }
+    const spikes=new Set([...selected].map(v=>v.i)),positions=[],colors=[],tint=new T.Color(settings.color??0x9cd7f2);
+    function tri(p0,p1,p2,shade0,shade1=shade0,shade2=shade0){
+      for(const [p,shade] of [[p0,shade0],[p1,shade1],[p2,shade2]]){positions.push(p.x,p.y,p.z);colors.push(clamp(tint.r*shade,0,1),clamp(tint.g*shade,0,1),clamp(tint.b*shade,0,1));}
+    }
+    for(let i=0;i<triangles;i++){
+      read(i*3,a);read(i*3+1,b);read(i*3+2,c);
+      normal.crossVectors(ab.subVectors(b,a),ac.subVectors(c,a)).normalize();
+      const shade=.79+.18*Math.abs(normal.y)+.12*Math.abs(normal.z);
+      if(!spikes.has(i)){tri(a,b,c,shade);continue;}
+      const verts=[a,b,c],origin=a.clone().add(b).add(c).multiplyScalar(1/3),axis=direction||normal;
+      const height=span*(.48+random()*.62); // Same sharp, short-shouldered crystalline profile as furniture growth.
+      const base=verts.map(v=>v.clone().lerp(origin,.10)),middle=base.map(v=>v.clone().lerp(origin,.55).addScaledVector(axis,height*.28)),tip=origin.clone().addScaledVector(axis,height);
+      for(let k=0;k<3;k++){
+        const next=(k+1)%3,facet=shade*(.85+random()*.23);
+        // Preserve every original triangle edge; the inset and shoulder are
+        // joined to its original vertices, so there are no floating bases.
+        tri(verts[k],verts[next],base[next],shade);tri(verts[k],base[next],base[k],shade);
+        tri(base[k],base[next],middle[next],facet*.88,facet*.88,facet*1.06);
+        tri(base[k],middle[next],middle[k],facet*.88,facet*1.06,facet*1.06);
+        tri(middle[k],middle[next],tip,facet*1.06,facet*1.06,facet*1.22);
+      }
+    }
+    const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.computeVertexNormals();geometry.computeBoundingBox();
+    geometry.userData.crystalShell={sourceTriangles:triangles,spikes:spikes.size,direction:direction?.toArray()||null};return geometry;
+  }
+
+  window.IceStalagmiteCoverage = { build, buildCeiling, buildShell, setGrowth, selfTest, MAX_SPIKES }; // Shared by gameplay, furniture author, and mobile diagnostics.
 })();
