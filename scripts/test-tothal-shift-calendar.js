@@ -85,14 +85,61 @@ assert.equal(cells.length, 28);
 const marked = cells.filter(cell => cell.children.some(marker => marker.textContent === '🌪 Tothal Shift'));
 assert.equal(marked.length, 1);
 assert.equal(marked[0], cells[23], 'calendar marks the exact raw shift date');
-assert.match(marked[0]['aria-label'], /Tothal Shift/);
+assert.match(marked[0]['aria-label'], /Tothal Shift at midnight/);
+assert.match(marked[0].title, /midnight \(00:00\)/);
 // Exercise the real dispatcher with controllable async generation and a large clock skip.
 async function testDispatcher() {
   const game = fs.readFileSync('docs/game.js', 'utf8');
   const start = game.indexOf('      function checkTothalShift(force = false) {');
   const end = game.indexOf('      window.forceTothalShift =', start);
   assert(start >= 0 && end > start);
-  assert.match(game, /function onClockHour\(info\) \{[\s\S]*?if \(info\.hour === 0\) checkTothalShift\(\);/);
+  // Run the real game hour handler through the authoritative clock, rather than
+  // just checking source text; unrelated hourly services are inert adapters.
+  const hourStart = game.indexOf('      function onClockHour(info) {');
+  const hourEnd = game.indexOf('      function onNewDay()', hourStart);
+  assert(hourStart >= 0 && hourEnd > hourStart);
+  const edge = fixture({ day: 22, time01: 0.75 - 1 / 1440 });
+  vm.runInContext(festivalSource, edge.context);
+  const shifts = []; // Captures exactly when game.js requests regeneration.
+  Object.assign(edge.window, {
+    WeatherFX: { updateRainState() {}, checkForMajorStorm() {} },
+    FarmAnimals: { tickBreedingProgress() {} },
+  });
+  const makeHour = new Function('window', 'checkTothalShift', 'farmExpansion', 'MORNING_HOUR', 'worldObjectMorningTick', '_saveWorldCalendarHourly',
+    game.slice(hourStart, hourEnd) + '\nreturn onClockHour;');
+  edge.clock.registerClockHandlers({ onHour: makeHour(edge.window,
+    () => shifts.push([edge.calendar.day, edge.clock.getHour(), edge.clock.tothalCycle()]),
+    { active: false }, 6, () => {}, () => {}) });
+  edge.clock.advanceClock({ minutes: 1, source: 'test' });
+  assert.deepEqual(shifts, [], 'non-shift midnight does not read or rebuild wilderness');
+  edge.clock.advanceClock({ hours: 24, source: 'test' });
+  assert.deepEqual(shifts, [[23, 0, 2]], 'real game hour handler fires on the scheduled midnight only');
+  edge.clock.advanceClock({ hours: 6, source: 'test' });
+  assert.equal(shifts.length, 1, 'morning hour handler does not repeat the shift');
+  // Exercise actual persistence functions against dirty/old and current scenes.
+  const deltaStart = game.indexOf('      function recordWildernessChunkTileDelta(');
+  const deltaEnd = game.indexOf('      function restoreWildernessChunkState(', deltaStart);
+  assert(deltaStart >= 0 && deltaEnd > deltaStart);
+  const makeDeltas = new Function('window', 'currentTothalYear', 'wildernessChunkTileSize',
+    'let _tothalShiftInFlight = false, _wildernessChunkTileStateYear = 1;\n' +
+    'const _dirtyZoneScenes = new Set(), _wildernessChunkTileDeltas = new Map(), _zoneScenes = new Map([["zone", {grid: [[{type:"grass"}]]}]]);\n' +
+    game.slice(deltaStart, deltaEnd) +
+    '\nreturn {recordWildernessChunkTileDelta, serializeWildernessChunkState, dirty: _dirtyZoneScenes, flight: v => { _tothalShiftInFlight = v; }, generation: v => { _wildernessChunkTileStateYear = v; _wildernessChunkTileDeltas.clear(); }};');
+  let cycle = 1; // Simulated live seed for the real tile persistence helpers.
+  const deltas = makeDeltas({}, () => cycle, () => 16);
+  assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), true);
+  assert.equal(Object.keys(deltas.serializeWildernessChunkState().zones).length, 1);
+  cycle = 2;
+  assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), false);
+  assert.deepEqual(deltas.serializeWildernessChunkState().zones, {});
+  deltas.generation(2);
+  deltas.flight(true);
+  assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), false);
+  deltas.flight(false);
+  deltas.dirty.add('zone');
+  assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), false);
+  deltas.dirty.delete('zone');
+  assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), true);
   const calendar = { day: 23, time01: 0.75 - 1 / 1440 };
   const calls = [], releases = [];
   let savedCycle = 1;

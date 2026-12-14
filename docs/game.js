@@ -17882,6 +17882,10 @@
       }
 
       function recordWildernessChunkTileDelta(mapId, col, row) {
+        // An occupied zone can retain its old scene until re-entry. Never
+        // attribute edits from that scene (or an in-flight shift) to the new seed.
+        if (_tothalShiftInFlight || _dirtyZoneScenes.has(mapId)) return false;
+        if (_wildernessChunkTileStateYear !== null && _wildernessChunkTileStateYear !== currentTothalYear()) return false;
         const tile = _zoneScenes.get(mapId)?.grid?.[row]?.[col];
         if (!tile) return false;
         const chunkTiles = wildernessChunkTileSize();
@@ -17930,7 +17934,9 @@
 
       function serializeWildernessChunkState() {
         const zones = {};
-        for (const [mapId, chunks] of _wildernessChunkTileDeltas) {
+        // A clock skip can advance the cycle before async regeneration finishes.
+        // Do not serialize the previous generation's coordinates under the new seed.
+        for (const [mapId, chunks] of _wildernessChunkTileStateYear === currentTothalYear() ? _wildernessChunkTileDeltas : []) {
           const serializedChunks = {};
           for (const [chunkKey, tiles] of chunks) serializedChunks[chunkKey] = [...tiles.values()];
           zones[mapId] = serializedChunks;
@@ -29762,7 +29768,7 @@
       function onClockHour(info) {
         // The blizzard peak is civil midnight, before the 06:00 gameplay rollover.
         // The authoritative hour edge also covers Sleep/Wait and developer skips.
-        if (info.hour === 0) checkTothalShift();
+        if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()

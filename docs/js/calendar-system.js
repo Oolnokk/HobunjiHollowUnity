@@ -639,8 +639,8 @@
           marker.textContent = '🌪 Tothal Shift';
           marker.style.cssText = 'font-size:10px;line-height:1.2;white-space:normal;color:#91c8ff';
           cell.appendChild(marker);
-          cell.title = 'Tothal Shift: wilderness reshapes at 06:00.';
-          cell.setAttribute('aria-label', `${dayOfMonth(d)} ${MONTH_NAMES[calViewMonthIndex]} — Tothal Shift`);
+          cell.title = 'Tothal Shift: wilderness reshapes at midnight (00:00).';
+          cell.setAttribute('aria-label', `${dayOfMonth(d)} ${MONTH_NAMES[calViewMonthIndex]} — Tothal Shift at midnight`);
         }
         daysWrap.appendChild(cell);
       }
