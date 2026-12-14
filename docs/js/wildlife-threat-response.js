@@ -5,7 +5,7 @@
   'use strict';
   if (window.WildlifeThreatResponse) return;
 
-  const HERD_SPECIES = new Set(['moot', 'voorg-ass', 'puktuk']); // Puktuks reuse predator panic, but do not use the warning/kick or cornered retaliation rules.
+  const HERD_SPECIES = new Set(['moot', 'voorg-ass', 'puktuk', 'uumkaoii-wild', 'uumkaoii']); // Puktuks reuse predator panic, but do not use the warning/kick or cornered retaliation rules.
   const PREDATOR_SIGHT_TILES = 12; // Wild adults notice an approaching predator before its melee reach.
   const PREDATOR_SCAN_S = 0.22; // Each herd member checks the existing actor roster at about 4.5 Hz, staggered.
   const PANIC_GRACE_MS = 1650; // A fleeing herd keeps running briefly after the predator disappears behind cover.
@@ -128,6 +128,7 @@
   function update(c, dt, actors, players, ctx) {
     if (!c || c.health <= 0 || c.isCompanion || c.isBandit || c.banditCompanion || !ctx?.tile) return; // Never apply wild hunting/flight speed profiles to humanoids or beastmaster-owned AI.
     const kind = herdSpecies(c);
+    if(kind==='moot'&&c.herdKey&&window.SharedHerdCombat?.eligible(c))return; // Existing territorial owner warns; the shared herd chooses combat and retreat.
     if (!kind) {
       if (!c._nestDefense) speedUpWildMovement(c, ctx.tile); // Temporary maternal stat changes never nest under movement speed overlays.
       else if (c._wildPursuitOriginalDef) {
@@ -177,7 +178,7 @@
     }
     if (state.corneredUntil && (c.state === 'chase' || c.state === 'patrol-chase')) return;
     if (updateNestDefense(c)) return; // Maternal defense outranks ordinary visitor wariness, but never predator flight.
-    if (kind === 'puktuk') return; // Ordinary Puktuk does not threaten approaching visitors.
+    if (kind === 'puktuk'||kind==='uumkaoii'||kind==='uumkaoii-wild') return; // Ordinary Puktuk does not threaten approaching visitors.
     if (c._denHidden || c.prone || c.knockbackT > 0 || c.state === 'fleeing-low-health' ||
         c.state === 'return' || c._fleeCooldownUntil > nowMs()) return;
 
