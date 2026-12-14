@@ -82,6 +82,14 @@ assert.equal(W.MootRegistration.ensureRendererSpecies(), true);
   const alternateBase = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', { ...genotype, base: { color: '#3366B9', copies: 2 }, secondary: { color: '#D4A640' } });
   assert(rgb(alternateBase, 0)[2] > rgb(alternateBase, 0)[0], 'changing A changes the overcoat');
   assert.deepEqual(rgb(alternateBase, 4), rgb(explicit, 4), 'changing A does not change mitt pigment B');
+  const coatOnly = { ...genotype, secondary: { color: '#3366B9' }, mitts: { copies: 0, enabled: false } }; // Exposes underlying body pixels without the mitts covering them.
+  const coatOnlyFrame = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', coatOnly);
+  assert(rgb(coatOnlyFrame, 4)[2] > rgb(coatOnlyFrame, 4)[0], 'active overcoat makes underlying base sprite use B');
+  assert(rgb(coatOnlyFrame, 0)[0] > rgb(coatOnlyFrame, 0)[2], 'overcoat itself still uses A');
+  const disabled = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', { ...coatOnly, overcoat: { ...coatOnly.overcoat, enabled: false } });
+  assert(rgb(disabled, 4)[0] > rgb(disabled, 4)[2], 'disabled overcoat returns the underlying base to A');
+  const changedB = { ...coatOnly, secondary: { color: '#D4A640' } };
+  assert.notEqual(W.CreatureGeneticsRender.genotypeSignature('moot', coatOnly), W.CreatureGeneticsRender.genotypeSignature('moot', changedB), 'active inversion includes B in the cache key even without mitts');
   const firstPixels = Array.from(first.pixels); // Used to prove cached repeated compositions return identical pixels.
   const second = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', genotype);
   assert.deepEqual(Array.from(second.pixels), firstPixels, 'repeat rendering is pixel-stable');

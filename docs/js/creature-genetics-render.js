@@ -84,7 +84,7 @@
       baseShadeReferenceHex: '#68D127', // Authored full-strength Drenkirra base-coat color; species without this field retain automatic peak fallback.
       base: { idle: 'assets/creaturesprites/drenkirra_idle.png', run1: 'assets/creaturesprites/drenkirra_run1.png', run2: 'assets/creaturesprites/drenkirra_run2.png' },
       patterns: ['bodystripes', 'spectacles'],
-      primaryColorPatterns: ['bodystripes'], // Uses body color A without swapping the base.
+      primaryColorPatterns: ['bodystripes'], // Expressed primary overlays invert the visible base to body color B.
       eyes: { open: 'assets/creaturesprites/drenkirra_eye.png', blink: 'assets/creaturesprites/drenkirra_blink.png' },
     },
     // Uumkao'ii now owns three locomotion frames and a permanent shell over a recolorable base.
@@ -556,6 +556,10 @@
 
   function patternTintColor(kind, patternId, genotype) {
     if (SPECIES[kind]?.baseColorPatterns?.includes(patternId) || SPECIES[kind]?.primaryColorPatterns?.includes(patternId)) return genotype?.base?.color || null;
+    return secondaryTintColor(kind, genotype);
+  }
+
+  function secondaryTintColor(kind, genotype) {
     if (genotype?.secondary?.color) return genotype.secondary.color;
     if (window.CreatureGenetics?.secondaryColor) return window.CreatureGenetics.secondaryColor(kind, genotype);
     const ids = SPECIES[kind]?.patterns || []; // Standalone tools use the same first-pattern B fallback.
@@ -563,6 +567,16 @@
     if (genotype?.[first]?.color) return genotype[first].color;
     const fallback = ids.find(id => !SPECIES[kind]?.baseColorPatterns?.includes(id) && !SPECIES[kind]?.primaryColorPatterns?.includes(id) && genotype?.[id]?.color);
     return genotype?.[first]?.color || genotype?.[fallback]?.color || genotype?.base?.color || null;
+  }
+
+  function baseTintColor(kind, genotype) {
+    genotype = effectiveGenotype(kind, genotype); // Legacy coloredneck uses the same visible color roles as overcoat.
+    const primary = genotype?.base?.color; // Unpatterned animals retain inherited body color A.
+    const inverted = primary && SPECIES[kind]?.primaryColorPatterns?.some(id => {
+      const layer = genotype?.[id]; // Only expressed alleles invert the body, not hidden carriers.
+      return layer?.enabled !== false && layer?.copies > 0;
+    });
+    return inverted ? secondaryTintColor(kind, genotype) || primary : primary;
   }
 
   function compactHashText(value) {
@@ -879,7 +893,7 @@
     const tMasks = performance.now();
     markComposeStage('base recolor');
     const mask = masks?.[kind]?.[frame];
-    const baseColor = genotype?.base?.color; // Primary body pigment always colors the base.
+    const baseColor = baseTintColor(kind, genotype); // Expressed inversion patterns use B for the underlying body.
     const fullBaseRecolor = spec.fullBaseRecolor === true; // Used by species whose base sprite itself is the recolorable coat instead of requiring a separate region mask.
     const sourceKey = !mask && !fullBaseRecolor && spec.baseRecolorKeyHex // Mask-less species whose coat is identified by its authored source color.
       ? { hex: spec.baseRecolorKeyHex, hueTolerance: spec.baseRecolorHueTolerance, minSaturationRatio: spec.baseRecolorMinSaturationRatio, minValue: spec.baseRecolorMinValue }
@@ -1115,7 +1129,7 @@
     genotype = effectiveGenotype(kind, genotype); // Legacy Uumkao'ii genes still get a correct stable cache signature.
     const spec = SPECIES[kind];
     if (!spec) return 'none';
-    const parts = [genotype?.base?.color || ''];
+    const parts = [baseTintColor(kind, genotype) || '']; // Include the actual visible base pigment even when only the inverted overlay is active.
     for (const id of spec.patterns) {
       const l = genotype?.[id];
       const tintColor = l?.enabled !== false && l?.copies > 0 ? patternTintColor(kind, id, genotype) : null; // Resolve only visible patterns; cache tracks shared pigments, not inactive or obsolete mirrors.
@@ -1130,7 +1144,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { preloadSource: loadImage, adoptSourceCache, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ gpuRecolor: window.GpuColorFill?.status?.() || null, recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { preloadSource: loadImage, adoptSourceCache, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, baseTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ gpuRecolor: window.GpuColorFill?.status?.() || null, recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);

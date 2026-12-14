@@ -270,9 +270,9 @@
     const spec = window.CreatureGeneticsRender?.SPECIES?.[kind];
     const ids = spec?.patterns || patternIdsFor(kind);
     const regions = [];
-    if (genotype?.base?.color) regions.push({ id: 'base', label: 'Base coat', color: genotype.base.color });
+    if (genotype?.base?.color) regions.push({ id: 'base', label: 'Base coat', color: window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || genotype.base.color });
     for (const id of ids) {
-      if (patternUsesBaseCoatColor(kind, id) && kind !== 'drenkirra') continue; // A Grehlr beard uses base-coat Color Pools paint and must not appear as a separate region.
+      if (patternUsesBaseCoatColor(kind, id) && kind !== 'drenkirra' && kind !== 'moot') continue; // A Grehlr beard uses base-coat Color Pools paint and must not appear as a separate region.
       const layer = genotype?.[id];
       if (!layer?.color || layer.enabled === false || !(Number(layer.copies) > 0)) continue;
       regions.push({ id, label: title(id), color: layer.color });
@@ -813,7 +813,7 @@
     if (!meta) return null;
     const masks = await loadMasks(); // Base-coat mask prevents tint from coloring non-fur authored regions.
     const mask = masks?.[kind]?.idle || null; // Character Studio renders the idle frame only.
-    const baseColor = genotype?.base?.color; // Match runtime body color A.
+    const baseColor = window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || genotype?.base?.color; // Match runtime visible base pigment.
     const baseSource = baseColor && mask ? await recoloredSource(baseUrl, baseColor, mask) : await loadImage(baseUrl); // Recolored base or untouched source for dual-region species.
     const width = baseSource.naturalWidth || baseSource.width; // Canvas width shared by all precisely registered overlay PNGs.
     const height = baseSource.naturalHeight || baseSource.height; // Canvas height shared by all precisely registered overlay PNGs.
@@ -824,7 +824,7 @@
     for (const patternId of patternIds) {
       const layer = genotype?.[patternId]; // Authored allele determines whether and how this pattern is drawn.
       if (!layer?.color || Number(layer.copies) <= 0 || layer.enabled === false) continue;
-      const renderColor = patternUsesBaseCoatColor(kind, patternId) ? baseColor : genotype.secondary?.color; // Uses the same A/B assignment as runtime.
+      const renderColor = patternUsesBaseCoatColor(kind, patternId) ? genotype?.base?.color : genotype.secondary?.color; // Uses the same A/B assignment as runtime.
       try {
         const layerCanvas = await recoloredSource(patternUrl(kind, patternId), renderColor, null); // Recolors the exact existing breeding pattern PNG.
         ctx.drawImage(layerCanvas, 0, 0, width, height);
