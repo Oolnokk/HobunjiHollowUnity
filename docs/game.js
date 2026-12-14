@@ -6538,10 +6538,57 @@
         return out.set(target.x / TILE, feetY + 0.4, target.y / TILE);
       }
 
+      let manualVitalsTarget = null; // Presentation-only focus; never written into manualAutoTarget or combat aim.
+      let manualVitalsArea = null; // Prevent retained focus from surviving area changes.
+      let manualVitalsScanAt = -Infinity; // Bound manual candidate scans to 15 Hz, not the render rate.
+      const manualVitalsAimPoint = new THREE.Vector3(); // Reused for each candidate in the HUD scan.
+
+      function clearManualVitalsFocus() {
+        manualVitalsTarget = null;
+        manualVitalsArea = null;
+        manualVitalsScanAt = -Infinity;
+      }
+
+      function updateEnemyVitalsAimHud(paused) {
+        const hud = window.PlayerVitals; // The HUD consumes focus, never initiates lock-on.
+        if (!hud?.refreshTargetVitalsHud) return;
+        if (paused || menuOpen || dialogueOpen || sitInteraction || farmEditMode || characterViewMode.enabled
+          || cutscenePreviewActive || sceneTransDir !== 0 || window.AuthoredCutsceneRuntime?.isActive?.()
+          || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
+          || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
+          || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.()) {
+          clearManualVitalsFocus();
+          hud.refreshTargetVitalsHud(null);
+          return;
+        }
+        const locked = findAutoTarget(); // Cached actual lock has precedence over manual HUD focus.
+        if (locked) {
+          clearManualVitalsFocus();
+          hud.refreshTargetVitalsHud(locked);
+          return;
+        }
+        if (manualVitalsArea !== currentArea) {
+          clearManualVitalsFocus();
+          manualVitalsArea = currentArea;
+        }
+        if (manualVitalsTarget && !autoTargetCandidatePresent(manualVitalsTarget)) {
+          manualVitalsTarget = null; // Death/despawn/hiding immediately invalidate even between scans.
+          manualVitalsScanAt = -Infinity;
+        }
+        const now = performance.now(); // UI scan throttle is independent of simulation time.
+        if (now < manualVitalsScanAt || now - manualVitalsScanAt >= 1000 / 15) {
+          manualVitalsScanAt = now;
+          const ray = currentPlayerAimRay() || currentPlayerInteractionRay(); // The live reticle/cursor, not a combat convergence or lock-on direction.
+          const maxDist = Math.max(TILE * LOCK_ON_ACQUIRE_TILES, autoTargetRange()); // Display nearby enemies, and ranged enemies within their weapon's reach.
+          manualVitalsTarget = window.AutoTargetCycle.manualHudTarget(hostileObjects, manualVitalsTarget, ray,
+            c => autoTargetCandidateValid(c, maxDist), c => resolveAutoTargetAimPoint(c, manualVitalsAimPoint), autoTargetVisible);
+        }
+        hud.refreshTargetVitalsHud(manualVitalsTarget);
+      }
+
       function updateMobileAutoTargetCamera(dt) {
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
-        window.PlayerVitals?.refreshTargetVitalsHud?.(target); // Present the existing lock; the HUD never initiates targeting.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
           || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
           || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
@@ -29275,7 +29322,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        else { resetAutoTargetCameraTracking(); window.PlayerVitals?.refreshTargetVitalsHud?.(null); } // Paused camera must not keep the last lock pose.
+        else resetAutoTargetCameraTracking(); // Paused camera must not keep the last lock pose.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
@@ -29293,6 +29340,8 @@
           updateShoulderSurfReticleAim();
           window.PerfProfiler?.end(reticlePerf);
         }
+
+        updateEnemyVitalsAimHud(paused); // Sample the current camera after its pose/reticle update, separate from combat targeting.
 
         // Throttled to ~7Hz, not every frame — drives the tree-fade targets
         // (opacity and, while a tree is actually blocking, depthWrite).
@@ -33382,6 +33431,9 @@
               return rect ? { id, width: rect.width, height: rect.height, centerX: rect.left + rect.width / 2, centerY: rect.top + rect.height / 2 } : { id, missing: true };
             }),
             selectedTarget: manualAutoTarget?.id ?? manualAutoTarget?.def?.label ?? null,
+            manualVitalsTarget: manualVitalsTarget?.id ?? manualVitalsTarget?.def?.label ?? null,
+            manualVitalsAcquireDeg: window.AutoTargetCycle.HUD_ACQUIRE_RAD * 180 / Math.PI,
+            manualVitalsRetainDeg: window.AutoTargetCycle.HUD_RETAIN_RAD * 180 / Math.PI,
             availableTarget: availableTarget?.id ?? availableTarget?.def?.label ?? null,
             active: mobileAutoCameraActive,
             targetLocked: !!manualAutoTarget,
