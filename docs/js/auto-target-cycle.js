@@ -65,5 +65,40 @@
     return best; // No wrap to the opposite direction on a directional flick.
   }
 
-  root.AutoTargetCycle = { next, nextDirectional };
+  // Manual vitals focus is presentation only: a narrow acquisition cone and a wider retention cone.
+  const HUD_ACQUIRE_RAD = 3 * Math.PI / 180; // New targets must be deliberately aimed at.
+  const HUD_RETAIN_RAD = 10 * Math.PI / 180; // Keep the displayed enemy while aim drifts around it.
+  const HUD_SWITCH_MARGIN_RAD = 0.75 * Math.PI / 180; // Prevent tiny differences in overlapping acquisition cones from flickering.
+
+  function manualHudTarget(hostiles, selected, ray, isCandidate, aimPoint, isVisible) {
+    if (!hostiles || !ray?.origin || !ray?.direction) return null;
+    const { origin, direction } = ray;
+    const magnitude = Math.hypot(direction.x, direction.y, direction.z); // Accept normalized or unnormalized aim rays.
+    if (!(magnitude > 0) || !Number.isFinite(magnitude)) return null;
+    function sample(c) {
+      const point = aimPoint(c); // Existing body-center resolver uses world-space tile units.
+      if (!point) return null;
+      const x = point.x - origin.x, y = point.y - origin.y, z = point.z - origin.z;
+      const distance = Math.hypot(x, y, z); // Depth is a tie-break only.
+      if (!(distance > 0) || !Number.isFinite(distance)) return null;
+      const dot = (x * direction.x + y * direction.y + z * direction.z) / (distance * magnitude);
+      if (!(dot > 0)) return null; // Never select behind the aim ray.
+      return { angle: Math.acos(Math.min(1, dot)), distance };
+    }
+    const previous = selected && isCandidate(selected) ? sample(selected) : null; // Existing selection must remain live and in range.
+    const retained = previous && previous.angle <= HUD_RETAIN_RAD && isVisible(selected);
+    let best = null, bestAngle = Infinity, bestDistance = Infinity; // Only acquisition-cone candidates compete with the retained target.
+    for (const c of hostiles) {
+      if (c === selected || !isCandidate(c)) continue;
+      const hit = sample(c);
+      if (!hit || hit.angle > HUD_ACQUIRE_RAD || hit.angle > bestAngle ||
+          (hit.angle === bestAngle && hit.distance >= bestDistance)) continue;
+      if (retained && hit.angle + HUD_SWITCH_MARGIN_RAD >= previous.angle) continue;
+      if (!isVisible(c)) continue;
+      best = c; bestAngle = hit.angle; bestDistance = hit.distance;
+    }
+    return best || (retained ? selected : null);
+  }
+
+  root.AutoTargetCycle = { next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
 })(typeof window !== 'undefined' ? window : globalThis);
