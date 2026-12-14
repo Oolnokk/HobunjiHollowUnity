@@ -289,7 +289,8 @@ function ensureThreePreview(){
     R.three.zoom=Math.max(1.1,Math.min(8,R.three.zoom+Math.sign(e.deltaY)*0.2));
     camera.position.z=R.three.zoom;e.preventDefault();
   },{passive:false});
-  (function loop(){requestAnimationFrame(loop);renderer.render(scene,camera)})();
+  const geometryLab=window.HobunjiCameraGeometryLab?.mount({THREE,three:R.three,host:document.getElementById('cameraGeometryLab'),standalone:geometryLabMode}); // Preview-only geometry experiments wrap this render, never world rendering.
+  (function loop(now){requestAnimationFrame(loop);if(geometryLab)geometryLab.render(now,()=>renderer.render(scene,camera));else renderer.render(scene,camera)})();
   E.threeStatus.textContent='3D scene ready; loading runtime rig…';
   return true;
 }

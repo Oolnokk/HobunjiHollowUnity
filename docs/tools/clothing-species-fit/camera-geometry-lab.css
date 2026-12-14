@@ -1,0 +1,13 @@
+.camera-geometry-lab{padding:12px;border:1px solid #526173;border-radius:8px;margin-top:8px;color:inherit}
+.camera-geometry-lab h2{margin:12px 0 6px}
+.camera-geometry-lab label{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:12px}
+.camera-geometry-lab input[type=checkbox]{width:auto}
+.camera-geometry-lab input[type=range],.camera-geometry-lab input[type=number],.camera-geometry-lab select{min-width:0;width:100%}
+.camera-geometry-lab .lab-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+.camera-geometry-lab .lab-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.camera-geometry-lab pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;color:#a9c9e8;margin:8px 0}
+.camera-lab-mode main.previews>.shell,.camera-lab-mode main.previews>.shell+div{display:none}
+.camera-lab-mode main.previews>.threeHost{flex:0 0 auto;height:min(52vh,440px);min-height:240px}
+.camera-lab-mode main.previews{height:auto;max-height:none;position:static;overflow:visible}
+.camera-lab-mode main.previews>div:first-child{display:none}
+@media(max-width:820px){.camera-lab-mode .grid{display:flex;flex-direction:column}.camera-lab-mode main.previews{order:-1}.camera-lab-mode main.previews>.threeHost{height:44vh}}
