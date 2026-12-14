@@ -225,7 +225,7 @@
     nazgraku: ['spectacles'],
     honeyfuzzle: ['tailfeathers', 'spectacles'], // Tail art is always rendered; only the differently colored secondary tail is an expressed allele.
   };
-  const LIVESTOCK_BASE_COAT_COLOR_PATTERNS = { grehlr: new Set(['beard']), drenkirra: new Set(['bodystripes']) }; // Used by breeding, gifting, trait UI and valuation to keep Grehlr beard fur identical to its base coat.
+  const LIVESTOCK_BASE_COAT_COLOR_PATTERNS = { grehlr: new Set(['beard']), drenkirra: new Set(['bodystripes']), moot: new Set(['overcoat']) }; // Primary pigment overlays share body color A in breeding, gifting, trait UI and valuation.
   function _patternUsesBaseCoatColor(kind, id) {
     return !!LIVESTOCK_BASE_COAT_COLOR_PATTERNS[kind]?.has(id);
   }
@@ -612,8 +612,8 @@
     if (!baseColor || !enabledIds.length) {
       return { amount: LIVESTOCK_SELL_RULES.baseValue, tier: 'Common', contrastScore: 0, comparison: baseColor ? `Plain ${_furPaletteName(baseColor)} coat` : 'Plain specimen' };
     }
-    const contrastPatternId = enabledIds.find(id => !_patternUsesBaseCoatColor(kind, id)); // Base-colored beards still add pattern rarity but must not hide the contrast of another expressed marking.
-    const patternColor = contrastPatternId ? (secondaryColor(kind, genotype) || baseColor) : baseColor; // Purely base-colored overlays contribute no false color contrast.
+    const contrastPatternId = enabledIds.find(id => !_patternUsesBaseCoatColor(kind, id) || (kind === 'moot' && id === 'overcoat') || (kind === 'drenkirra' && id === 'bodystripes')); // Inversion overlays expose both A and B; ordinary base-colored beards do not.
+    const patternColor = contrastPatternId ? (secondaryColor(kind, genotype) || baseColor) : baseColor; // Contrast between A and B is symmetric even when the visible body uses B.
     const contrast = _furColorContrastScore(baseColor, patternColor);
     const contrastBonus = Math.round(contrast.score * (0.9 + 0.45 * enabledIds.length));
     const patternBonus = LIVESTOCK_PATTERN_BONUSES[Math.min(enabledIds.length, LIVESTOCK_PATTERN_BONUSES.length - 1)];

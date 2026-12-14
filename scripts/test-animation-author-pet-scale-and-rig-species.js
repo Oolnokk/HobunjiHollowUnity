@@ -109,6 +109,28 @@ for (const [type, name, key] of [['npc', 'shoulderPerch', 'mao-ao::male'], ['cre
 }
 assert.match(author, /const authoredScale = target\.characters\[key\]\?\.anchors\?\.shoulderPerch\?\.scale/, 'rig autosave migrations must preserve custom grip multipliers');
 assert.match(author, /CREATURE_DEFAULTS\[baseKind\]/, 'alpha animal previews must inherit the source species color instead of gray');
+const colorStart = author.indexOf('function syncCreatureInversionColors(');
+const colorEnd = author.indexOf('function loadCreatureProfiles()', colorStart);
+assert(colorStart > 0 && colorEnd > colorStart);
+const colorScope = {
+  creatureSpeciesConfig: () => registry.moot,
+  defaultCreatureGenotype: () => ({ base: { color: '#112233' }, overcoat: { color: '#445566' }, mitts: { color: '#778899' } }),
+  normalizeHexColor: (color, fallback) => /^#[0-9a-f]{6}$/i.test(color || '') ? color.toLowerCase() : fallback,
+};
+const colorResult = vm.runInNewContext(author.slice(colorStart, colorEnd) + `
+  const modern = normalizeCreatureGenotype('moot', { base: { color: '#112233' }, secondary: { color: '#aabbcc' }, overcoat: { color: '#112233', enabled: true, copies: 2 }, mitts: { color: '#aabbcc' } });
+  const legacy = normalizeCreatureGenotype('moot', { base: { color: '#112233' }, coloredneck: { color: '#aabbcc', enabled: true, copies: 2 } });
+  const carrier = normalizeCreatureGenotype('moot', { base: { color: '#112233' }, overcoat: { color: '#aabbcc', enabled: true, copies: 0 } });
+  modern.secondary.color = '#ff5500';
+  syncCreatureInversionColors('moot', modern);
+  ({ modern, legacy, carrier });
+`, colorScope);
+assert.equal(colorResult.modern.secondary.color, '#ff5500', 'Preview preserves and edits explicit B independently');
+assert.equal(colorResult.modern.overcoat.color, '#112233', 'Primary overlay retains A');
+assert.equal(colorResult.modern.mitts.color, '#ff5500', 'Secondary marking follows edited B');
+assert.equal(colorResult.legacy.secondary.color, '#aabbcc', 'Legacy coloredneck retains B');
+assert.equal(colorResult.legacy.overcoat.enabled, true, 'Legacy marking remains active');
+assert.equal(colorResult.carrier.overcoat.enabled, false, 'Zero-copy marking cannot activate inversion');
 
 const resetStart = author.indexOf('function resetCanonicalCharacterShoulderPerchV1524(actor) {'); // Extracts the actual on-page reset implementation, not a separately replicated formula.
 const resetEnd = author.indexOf('const baseResetAttachmentRigAnchorToRepositoryDefaultV1524', resetStart);

@@ -69,9 +69,9 @@ assert.equal(render.genotypeSignature('grehlr', grehlrLegacyColor),
   'Changing only the obsolete beard dye does not make a distinct render cache key');
 const drenkirraSwapped = { base: { color: '#AABBCC' }, bodystripes: { color: '#334455', enabled: true, copies: 2 } }; // Swapped coat-color regression: body uses stripes pigment, stripes use base pigment.
 assert.equal(render.patternTintColor('drenkirra', 'bodystripes', drenkirraSwapped), drenkirraSwapped.base.color);
-assert.equal(render.genotypeSignature('drenkirra', drenkirraSwapped),
+assert.notEqual(render.genotypeSignature('drenkirra', drenkirraSwapped),
   render.genotypeSignature('drenkirra', { ...drenkirraSwapped, bodystripes: { ...drenkirraSwapped.bodystripes, color: '#DD8844' } }),
-  'Unused B pigment cannot invalidate a primary-only stripe composite');
+  'Visible B pigment invalidates an expressed stripe composite');
 assert.notEqual(render.genotypeSignature('drenkirra', drenkirraSwapped),
   render.genotypeSignature('drenkirra', { ...drenkirraSwapped, bodystripes: { ...drenkirraSwapped.bodystripes, enabled: false } }),
   'Disabling Drenkirra stripes changes visible pattern expression');
@@ -302,7 +302,7 @@ for (const [kind, ids] of Object.entries(genetics.PATTERN_DEFS)) {
   for (const genes of [a, b, genetics.crossOffspring(a, b, kind, 0), genetics.crossOffspring(a, b, kind, 1), genetics.makeRareGiftGenotype(kind, 3)]) {
     assert(genes.base?.color && genes.secondary?.color, kind + ' has both body pigments');
     for (const id of ids) {
-      const primary = (kind === 'grehlr' && id === 'beard') || (kind === 'drenkirra' && id === 'bodystripes');
+      const primary = (kind === 'grehlr' && id === 'beard') || (kind === 'drenkirra' && id === 'bodystripes') || (kind === 'moot' && id === 'overcoat');
       assert.equal(genes[id].color, primary ? genes.base.color : genes.secondary.color, kind + ':' + id + ' shares its assigned body color');
     }
   }

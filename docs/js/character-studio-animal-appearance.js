@@ -15,6 +15,7 @@
     'dabinggi-hound': ['mitts', 'spectacles', 'stripes'],
     grehlr: ['mitts', 'coloredstripe', 'beard', 'spectacles'], // Fallback uses the same overlay order as gameplay, including the base-colored beard.
     drenkirra: ['bodystripes', 'spectacles'],
+    moot: ['overcoat', 'mitts'],
     uumkaoii: ['shell'],
     nelk: ['cape', 'brushtail', 'spectacles'], // Brushtail is above the cape.
     nazgraku: ['spectacles'],
@@ -166,7 +167,7 @@
   }
   function patternUsesBaseCoatColor(kind, patternId) {
     const authored = window.CreatureGeneticsRender?.SPECIES?.[kind]?.baseColorPatterns; // Prefer the runtime compositor when Character Studio has loaded it.
-    return (kind === 'drenkirra' && patternId === 'bodystripes') || (Array.isArray(authored) ? authored.includes(patternId) : kind === 'grehlr' && patternId === 'beard'); // Startup fallback keeps the beard locked to its base color.
+    return (kind === 'drenkirra' && patternId === 'bodystripes') || (kind === 'moot' && patternId === 'overcoat') || (Array.isArray(authored) ? authored.includes(patternId) : kind === 'grehlr' && patternId === 'beard'); // Startup fallback keeps the beard locked to its base color.
   }
   function defaultAnimalGenotype(kind) {
     const palette = paletteFor(kind); // Supplies breeding-authored colors for initial editable genotype fields.
@@ -182,6 +183,10 @@
   }
   function normalizeGenotype(kind, source) {
     const genotype = source && typeof source === 'object' ? clone(source) : defaultAnimalGenotype(kind); // Editable copy prevents UI mutations from sharing nested objects with imported JSON.
+    if (kind === 'moot' && genotype.coloredneck) {
+      genotype.overcoat ||= genotype.coloredneck; // Preserve the legacy allele and its B fallback before normalizing colors.
+      delete genotype.coloredneck;
+    }
     if (kind === 'uumkaoii') {
       if (!genotype.base && genotype.fur) genotype.base = { ...genotype.fur }; // Keeps the animal's previous coat color in imported NPC appearances.
       if (!genotype.shell && genotype.plates) genotype.shell = { ...genotype.plates }; // Plates now inherit as one mandatory shell overlay.
@@ -270,9 +275,11 @@
     const spec = window.CreatureGeneticsRender?.SPECIES?.[kind];
     const ids = spec?.patterns || patternIdsFor(kind);
     const regions = [];
-    if (genotype?.base?.color) regions.push({ id: 'base', label: 'Base coat', color: genotype.base.color });
+    const inversionPatterns = spec?.primaryColorPatterns || (kind === 'moot' ? ['overcoat'] : kind === 'drenkirra' ? ['bodystripes'] : []); // Distinguish paintable inversion overlays from continuous coat extensions.
+    const inverted = inversionPatterns.some(id => genotype?.[id]?.enabled !== false && genotype?.[id]?.copies > 0); // Startup fallback while the renderer loads.
+    if (genotype?.base?.color) regions.push({ id: 'base', label: 'Base coat', color: window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || (inverted && genotype.secondary?.color) || genotype.base.color });
     for (const id of ids) {
-      if (patternUsesBaseCoatColor(kind, id) && kind !== 'drenkirra') continue; // A Grehlr beard uses base-coat Color Pools paint and must not appear as a separate region.
+      if (patternUsesBaseCoatColor(kind, id) && !inversionPatterns.includes(id)) continue; // A Grehlr beard uses base-coat Color Pools paint and must not appear as a separate region.
       const layer = genotype?.[id];
       if (!layer?.color || layer.enabled === false || !(Number(layer.copies) > 0)) continue;
       regions.push({ id, label: title(id), color: layer.color });
@@ -813,7 +820,7 @@
     if (!meta) return null;
     const masks = await loadMasks(); // Base-coat mask prevents tint from coloring non-fur authored regions.
     const mask = masks?.[kind]?.idle || null; // Character Studio renders the idle frame only.
-    const baseColor = genotype?.base?.color; // Match runtime body color A.
+    const baseColor = window.CreatureGeneticsRender?.baseTintColor?.(kind, genotype) || genotype?.base?.color; // Match runtime visible base pigment.
     const baseSource = baseColor && mask ? await recoloredSource(baseUrl, baseColor, mask) : await loadImage(baseUrl); // Recolored base or untouched source for dual-region species.
     const width = baseSource.naturalWidth || baseSource.width; // Canvas width shared by all precisely registered overlay PNGs.
     const height = baseSource.naturalHeight || baseSource.height; // Canvas height shared by all precisely registered overlay PNGs.
@@ -824,7 +831,7 @@
     for (const patternId of patternIds) {
       const layer = genotype?.[patternId]; // Authored allele determines whether and how this pattern is drawn.
       if (!layer?.color || Number(layer.copies) <= 0 || layer.enabled === false) continue;
-      const renderColor = patternUsesBaseCoatColor(kind, patternId) ? baseColor : genotype.secondary?.color; // Uses the same A/B assignment as runtime.
+      const renderColor = patternUsesBaseCoatColor(kind, patternId) ? genotype?.base?.color : genotype.secondary?.color; // Uses the same A/B assignment as runtime.
       try {
         const layerCanvas = await recoloredSource(patternUrl(kind, patternId), renderColor, null); // Recolors the exact existing breeding pattern PNG.
         ctx.drawImage(layerCanvas, 0, 0, width, height);
@@ -959,7 +966,7 @@
       }
       const script = document.createElement('script'); // Loads only the breeding definition module; the Character Studio does not call its runtime init().
       script.dataset.characterStudioCreatureGenetics = '1';
-      script.src = docsUrl('js/creature-genetics.js?v=20261206skeeriMammal2'); // Prevents stale allele definitions when Character Studio loads the breeding module independently.
+      script.src = docsUrl('js/creature-genetics.js?v=20261213coatInversion3'); // Prevents stale allele definitions when Character Studio loads the breeding module independently.
       script.onload = () => { debugState.lastAction = 'breeding pattern definitions loaded'; syncUi(true); resolve(true); };
       script.onerror = () => { debugState.lastError = 'creature-genetics.js failed to load; using fallback pattern ids'; resolve(false); };
       document.head.appendChild(script);
@@ -990,6 +997,7 @@
     patternIdsFor,
     defaultAnimalGenotype,
     normalizeGenotype,
+    paintableSurfaceRegions, // Shared with regression tests to validate the actual region selection.
     nearestPresetColor: (kind, layerId, color) => normalizedPaletteColor(color, paletteFor(kind, layerId)), // Shared by custom-hex reset.
     renderStudioAnimal,
     refreshSurfacePatternStatuses,
