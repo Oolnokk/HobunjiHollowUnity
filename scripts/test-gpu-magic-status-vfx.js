@@ -163,6 +163,29 @@ for(const nodeMaterials of [false,true]){
  daughters.dispose();
 }
 scene.remove(daughterRoot);daughterSource.geometry.dispose();daughterSource.material.dispose();assert.equal(scene.children.length,0);
+// Eye volume centers must remain at the authored world anchor, including
+// with a transformed scene or orbiting camera. No generic camera offset.
+const eyeScene=new T.Scene();eyeScene.position.set(1,-.3,.2);eyeScene.rotation.y=.45;eyeScene.scale.setScalar(1.2);
+const eyeCam=new T.PerspectiveCamera(50,1,.1,100),expectedEye=new T.Vector3(.12,.88,.04),eyeWorld=new T.Vector3(),eyeSize=new T.Vector3();
+const oneEye={resolve(id,out){return id==='rightEye'?out.copy(expectedEye):null;}};
+for(const nodeMaterials of [false,true]){
+ context.HobunjiRenderer={nodeMaterials};const b=G.createBatch(eyeScene,8);
+ for(const angle of [0,Math.PI/2,Math.PI]){
+   eyeCam.position.set(Math.sin(angle)*5,1,Math.cos(angle)*5);eyeCam.lookAt(0,0,0);
+   b.begin(eyeCam,1);b.add('entrancedHealth',oneEye);b.end();eyeScene.updateMatrixWorld(true);
+   const eye=eyeScene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));
+   assert.ok(eye);assert.equal(b.debugSnapshot().limbAnchors,1);eye.getWorldPosition(eyeWorld);eye.getWorldScale(eyeSize);
+   assert.ok(eyeWorld.distanceTo(expectedEye)<1e-7,'eye sphere center is camera independent and equals the authored world anchor');
+   for(const axis of ['x','y','z'])assert.ok(Math.abs(eyeSize[axis]-.13*.3*1.38)<1e-7,'eye volume uses the new spherical 30% scale');
+   assert.equal(eye.material.uniforms.warpStrength.value,.3);
+ }
+ // Explicitly authored layout offsets remain available, but are never implicit.
+ const eyeKey=G.layoutKey('entrancedHealth','rightEye');layout.set(eyeKey,{scale:[1,1,1],offset:[.015,-.02,.01]});
+ b.begin(eyeCam,2);b.add('entrancedHealth',oneEye);b.end();eyeScene.updateMatrixWorld(true);
+ const eye=eyeScene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));eye.getWorldPosition(eyeWorld);
+ assert.ok(eyeWorld.distanceTo(expectedEye.clone().add(new T.Vector3(.015,-.02,.01)))<1e-7);layout.reset(eyeKey);
+ b.dispose();assert.equal(eyeScene.children.length,0);
+}
 // Static casing geometry and direction are independent of live movement.
 const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
 const casingAnatomy={...anatomy,surfaceNode:()=>casingRoot};
@@ -172,6 +195,20 @@ casingBatch.begin(camera,4);casingBatch.add('temperedFooting',casingAnatomy,0,{x
 assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().pebbleAnchors,0);
 const stone=scene.children.find(o=>o.visible&&o.material?.vertexColors&&o.geometry?.userData?.crystalShell);assert.ok(stone);const stoneMatrix=stone.matrix.clone(),stoneGeometry=stone.geometry;assert.ok(stoneGeometry.userData.crystalShell.spikes>0);assert.equal(stoneGeometry.userData.crystalShell.direction.join(','),'0,0,-1');assert.equal(stoneGeometry.getAttribute('position').count/3,stoneGeometry.userData.crystalShell.sourceTriangles+14*stoneGeometry.userData.crystalShell.spikes);
 casingBatch.begin(camera,5);casingBatch.add('temperedFooting',casingAnatomy,0,{x:-1,y:0});casingBatch.end();assert.ok(stoneMatrix.equals(stone.matrix));assert.equal(stone.geometry,stoneGeometry);
+assert.equal(layout.crystalRadius('temperedFooting'),.9);
+assert.ok(layout.setCrystalRadius('temperedFooting',.35));assert.equal(layout.crystalRadius('frostbittenStamina'),.9);
+assert.equal(layout.table()[layout.crystalKey('temperedFooting')].baseRadius,.35);
+casingBatch.begin(camera,5.1);casingBatch.add('temperedFooting',casingAnatomy);casingBatch.end();
+assert.notEqual(stone.geometry,stoneGeometry);assert.equal(stone.geometry.userData.crystalShell.baseRadius,.35);
+assert.equal(stone.geometry.userData.crystalShell.spikes,stoneGeometry.userData.crystalShell.spikes);
+assert.equal(stone.geometry.getAttribute('position').count,stoneGeometry.getAttribute('position').count);
+const narrow=stone.geometry;
+casingBatch.begin(camera,5.2);casingBatch.add('temperedFooting',casingAnatomy);casingBatch.end();assert.equal(stone.geometry,narrow);
+layout.reset(layout.crystalKey('temperedFooting'));
+casingBatch.begin(camera,5.3);casingBatch.add('temperedFooting',casingAnatomy);casingBatch.end();assert.equal(stone.geometry,stoneGeometry);
+assert.equal(layout.setCrystalRadius('temperedFooting',NaN),false);
+assert.equal(layout.setCrystalRadius('windblownStamina',.3),false);
+
 casingBatch.begin(camera,6);casingBatch.add('frostbittenStamina',casingAnatomy);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().limbWarpDraws,0);
 casingBatch.begin(camera,7);casingBatch.add('leadboundStamina',casingAnatomy,0,null,undefined,null,null,.5);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(scene.children.find(o=>o.visible&&o.material?.name==='gpu_magic_lead_wrap_glsl').material.uniforms.progress.value,.5);
 casingBatch.dispose();scene.remove(casingRoot);assert.equal(scene.children.length,0);
