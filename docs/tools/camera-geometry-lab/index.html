@@ -8,37 +8,42 @@
 <link rel="stylesheet" href="style.css?v=20261214lab1">
 <!-- The game's own bundled three.js (window.THREE with GLTFLoader and the r128 compatibility layer). -->
 <script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
-<!-- The same runtime rig modules the game uses for a portrait character: portrait compositor, neck rig, feet, hands, rig scale, facing deadzone. -->
+<!-- The same runtime rig modules the game uses for a portrait character, in game order: portrait compositor, spine, neck rig, hands, feet, rig scale, facing deadzone. -->
 <script src="../../config/scratchbones-config.js?v=20261213trapAudio1"></script>
 <script src="../../js/color-fill.js?v=20261211hd4123d6"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
 <script src="../../js/portrait-utils.js?v=20261214hb8f6316"></script>
 <script src="../../js/npc-avatar-preview-utils.js?v=20261213materialAudit4"></script>
+<script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
+<script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
+<!-- The game's hand/rig script list, in the order js/held-action-animations.js loads it (includes the authored-rig snapshot bootstrap). -->
+<script src="../../config/hand-model-profiles.js?v=20260919handreview1"></script>
+<script src="../../config/hand-shoulder-points.js?v=20260818b"></script>
+<script src="../../config/hand-shoulder-pose-profiles.js?v=20260920localhinge1"></script>
+<script src="../../js/procedural-hand-foot-material-roles.js?v=20260821e"></script>
+<script src="../../js/hand-tool-grips.js?v=20261214h6be0ee2"></script>
+<script src="../../js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80"></script>
+<script src="../../js/dual-wield-weapon-visuals.js?v=20261214h03f9b09"></script>
+<script src="../../js/hand-grip-modes.js?v=20261214h06a27ff"></script>
+<script src="../../js/hand-shoulder-pose-runtime.js?v=20261127h15a9a05"></script>
+<script src="../../js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a"></script>
+<script src="../../js/portrait-hand-shoulder-scan.js?v=20260818c"></script>
+<script src="../../js/portrait-hand-shoulder-scan-species.js?v=20260818a"></script>
+<script src="../../js/overwear-hand-occlusion.js?v=20261212overwearHandAudit2"></script>
+<script src="../../js/procedural-hand-attachments.js?v=20261214noShellTrim1"></script>
+<script src="../../js/procedural-hand-outline-parity.js?v=20261214h9a6f445"></script>
+<script src="../../js/attachment-rig-latest-authored-snapshot.js?v=20261213coatScaleReady2"></script>
+<script src="../../js/procedural-hand-scale-free-world.js?v=20261213h0746dc8"></script>
+<script src="../../js/procedural-hand-shoulder-aim.js?v=20261214hfaa4e08"></script>
+<script src="../../js/procedural-hand-frame-driver.js?v=20261214handskip1"></script>
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
-<script src="../../config/hand-model-profiles.js?v=20261109geom-preview1"></script>
-<script src="../../config/hand-shoulder-points.js?v=20261214lab1"></script>
-<script src="../../config/hand-shoulder-pose-profiles.js?v=20261214lab1"></script>
-<script src="../../js/procedural-hand-foot-material-roles.js?v=20261214lab1"></script>
-<script src="../../js/hand-tool-grips.js?v=20261214lab1"></script>
-<script src="../../js/hand-grip-modes.js?v=20261214lab1"></script>
-<script src="../../js/hand-shoulder-pose-runtime.js?v=20261123npcBabyCarry1"></script>
-<script src="../../js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a"></script>
-<script src="../../js/portrait-hand-shoulder-scan.js?v=20261214lab1"></script>
-<script src="../../js/portrait-hand-shoulder-scan-species.js?v=20261214lab1"></script>
-<script src="../../js/procedural-hand-attachments.js?v=20261214h3668363"></script>
-<script src="../../js/procedural-hand-outline-parity.js?v=20261214lab1"></script>
-<script src="../../config/character-rig-scale-defaults.js?v=20261213nuhonganSize90v1"></script>
-<script src="../../js/attachment-rig-latest-authored-snapshot-core.js?v=20261201bakedLimbs2"></script>
-<script src="../../js/character-rig-maoao-authored-20260905.js?v=20260905b"></script>
+<script src="../../js/pants-garment-renderer.js?v=20261213hea14175"></script>
+<script src="../../js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2"></script>
 <script src="../../js/perp-rotation.js?v=20261129perchedAudit1"></script>
-<script src="../../js/procedural-hand-scale-free-world.js?v=20261214lab1"></script>
-<script src="../../js/procedural-hand-shoulder-aim.js?v=20261214hfaa4e08"></script>
-<script src="../../js/character-rig-scale.js?v=20261202rigScale2"></script>
-<script src="../../js/character-rig-scale-avatar-runtime.js?v=20261126neckAudit2"></script>
-<script src="../../js/procedural-hand-frame-driver.js?v=20261214lab1"></script>
+<script src="../../js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2"></script>
 </head>
 <body>
 <div class="app">

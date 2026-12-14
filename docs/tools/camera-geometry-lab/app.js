@@ -49,7 +49,8 @@
       fetch(new URL('config/species/index.json',docs)).then(r=>{if(!r.ok)throw Error('species index HTTP '+r.status);return r.json();}),
     ]);
   }catch(error){status('Could not load game data: '+(error?.message||error));return;}
-  window.applyHobunjiAttachmentRigProfileCorrections?.();
+  if(document.readyState==='loading')await new Promise(resolve=>addEventListener('DOMContentLoaded',resolve,{once:true})); // The rig bootstrap applies the authored snapshot (portrait placement/scale, limbs) then.
+  await window.HobunjiLatestAuthoredRigReady;
   const optionCache=cosmetics.optionCache;
   const pauldrons=[...new Set(optionCache.values())].filter(o=>o?.slot==='pauldron');
   const garmentName=o=>o.id==='none'?'None':(o.label||o.id)+(o.label&&o.label!==o.id?' ('+o.id+')':''); // Species variants share labels; the id tells them apart.

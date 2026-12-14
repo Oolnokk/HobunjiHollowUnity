@@ -177,9 +177,7 @@
         const count=index?index.count:pos.count;
         for(let i=0;i<count;i++)top=Math.max(top,pos.getY(index?index.getX(i):i));
       }
-      if(Number.isFinite(top))return top;
-      let trim=null;for(let n=mesh;n&&!trim;n=n.parent)trim=n.userData?.parrotBodyShellTrim||null;
-      return Number.isFinite(trim?.maxShellY)?trim.maxShellY:null;
+      return Number.isFinite(top)?top:null;
     }
     function wingState(mesh,s){
       const position=mesh.geometry.getAttribute('position');
