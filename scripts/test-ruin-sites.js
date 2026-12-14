@@ -94,6 +94,9 @@ assert.strictEqual(CS.nextTothalShiftDay(5), 24);
 assert.strictEqual(CS.nextTothalShiftDay(24), 48);
 async function testEntranceCollision() {
   const world = {}; // Runs the real registry and ruin-site builder with minimal mesh adapters.
+  const tunnelAsset = JSON.parse(read('docs/config/furniture-authored/ruinEntranceTunnel.json')); // Shared original used by both cave and wilderness entrances.
+  const originalTunnel = JSON.stringify(tunnelAsset); // Detect mutations of the cached cave furniture.
+  const tunnelVariants = []; // Capture the exact transformed data received by the furniture builder.
   class Group {
     constructor() {
       this.type = 'Group';
@@ -120,24 +123,34 @@ async function testEntranceCollision() {
     traverse(fn) { fn(this); }
   }
   class Box3 {
-    setFromObject() { return this; }
+    setFromObject(object) {
+      if (object.userData.ruinSiteKey === 'ruinEntranceDoor') {
+        const {x,y,z} = object.position; // Minimal fixture bounds centered at the real placed seal.
+        this.min = {x:x-.2,y,z:z-.2}; this.max = {x:x+.2,y:y+2,z:z+.2};
+      }
+      return this;
+    }
     expandByScalar() { return this; }
   }
   Object.assign(world, {
     THREE: { Group, Box3 },
     RuinSiteLocales: RL,
-    AuthoredFurniture: { load: () => Promise.resolve(), peek: key => key === 'ruinTargetPillar', buildGroup: () => {
+    AuthoredFurniture: { load: () => Promise.resolve(), peek: key => key === 'ruinEntranceTunnel' ? tunnelAsset : key === 'ruinTargetPillar' || key === 'ruinEntranceDoor', buildGroup: data => {
+      if (data?.key === 'ruinEntranceTunnel') tunnelVariants.push(data);
       const group = new Group(); group.add(new StaticRuinPart()); group.add(new StaticRuinPart(true));
       return group; // Each authored target has ordinary masonry and a deliberate camera-facing effect.
     } },
   });
-  const context = vm.createContext({ window: world, THREE: world.THREE }); // Only pillar pieces are needed for this collision fixture.
+  const context = vm.createContext({ window: world, THREE: world.THREE }); // Exercise the same entrance placement path with minimal mesh bounds.
   for (const file of ['area-footprint-blockers', 'wilderness-placement-rules', 'ruin-sites']) vm.runInContext(read(`docs/js/${file}.js`), context);
   const zone = 'map_cliff_collision'; // Test zone avoids story vault side effects.
   const scene = Object.assign(new Group(), { type: 'Scene' }); // Live scene used to publish and replace the runtime collision index.
   const sites = world.RuinSites; // Registers the same geometry provider as gameplay.
   const blockers = world.AreaFootprintBlockers; // Queried by movement and projectiles.
   sites.init({ getCurrentArea: () => zone, NORMAL_TOP: 0, PLATEAU_UNIT: 2.5 });
+  const otherFacings = ['east','south','west'].map((facing, index) => ({
+    category:RL.CATEGORY, localeId:facing, objects:[{kind:'ruinDoor',x:30+10*index,y:30,visual:{facing}}],
+  })); // Distant cardinal copies do not interfere with the original collision fixture.
   sites.registerWorkspace(zone, { localeInstances: [{
     category: RL.CATEGORY, localeId: 'test', objects: [
       { kind: 'ruinDoor', x: 8, y: 8 },
@@ -145,9 +158,35 @@ async function testEntranceCollision() {
       { kind: 'ruinSlot', id: 'other', x: 20, y: 20 },
       { kind: 'ruinSlot', id: 'negative', x: -8, y: -8 },
     ],
-  }] });
-  sites.buildZoneMeshes(scene, [], zone);
+  }, ...otherFacings] });
+  const grid = []; grid[12] = []; grid[12][8] = {elevTier:2}; // Rear-most original host-cliff probe must still sample the same high tier.
+  sites.buildZoneMeshes(scene, grid, zone);
   await new Promise(resolve => setImmediate(resolve));
+  const records = sites.debugSnapshot().rendered[zone].sites; // Runtime geometry diagnostics include the old anchor and the new door line.
+  const vectors = [[0,-1],[1,0],[0,1],[-1,0]]; // North, east, south, west in world-tile coordinates.
+  const close = (actual,expected,message) => assert(Math.abs(actual-expected)<1e-8,message);
+  assert.equal(records.length,4);
+  for (let i=0;i<records.length;i++) {
+    const record=records[i], [dx,dz]=vectors[i];
+    close(record.doorPoint.x-record.cliffAnchor.x,dx,'door shifts exactly one tile along facing X');
+    close(record.doorPoint.z-record.cliffAnchor.z,dz,'door shifts exactly one tile along facing Z');
+    close(record.approach.x-record.cliffAnchor.x,3.2*dx,'courtyard approach X stays fixed');
+    close(record.approach.z-record.cliffAnchor.z,3.2*dz,'courtyard approach Z stays fixed');
+    assert.equal(sites.objectAt(zone,Math.floor(record.doorPoint.x),Math.floor(record.doorPoint.z))?.type,'ruin_door','shifted seal retains interaction');
+    assert.equal(sites.objectAt(zone,Math.floor(record.approach.x),Math.floor(record.approach.z))?.type,'ruin_door','original return point retains interaction');
+  }
+  close(records[0].heightScale,5.15/3.57,'host cliff height probes are not moved toward the courtyard');
+  assert.equal(tunnelVariants.length,4);
+  for (const variant of tunnelVariants) for (const part of variant.parts) {
+    const old=tunnelAsset.parts.find(p=>p.id===part.id).transform, next=part.transform;
+    if (part.id==='brow') { close(next.z,old.z,'brow stays aligned with shifted door'); continue; }
+    close(1+next.z+next.sz/2,old.z+old.sz/2+1,'front lip projects one extra tile');
+    close(1+next.z-next.sz/2,old.z-old.sz/2,'rear masonry remains embedded at original depth');
+  }
+  assert.equal(JSON.stringify(tunnelAsset),originalTunnel,'outdoor extension never mutates the shared cave asset');
+  const seal=records[0].doorPoint, former=records[0].cliffAnchor;
+  assert.equal(blockers.blocksBox(zone,seal.x,seal.z),true,'seal collider follows the shifted door');
+  assert.equal(blockers.blocksBox(zone,former.x,former.z),false,'no stale seal collider remains at old door line');
   const ruinParts=[]; scene.traverse(node => { if (node.isMesh) ruinParts.push(node); }); // Inspect real built descendants after the async ruin-site scene publish.
   assert.ok(ruinParts.length>0,'ruin site generated authored visual parts');
   const stoneParts=ruinParts.filter(node=>!node.userData.billboardSurface);
