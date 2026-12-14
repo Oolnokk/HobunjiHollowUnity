@@ -15,6 +15,7 @@
   const THREE = window.THREE;
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
   const DEFAULT_FUSE_SECONDS = 10;
+  const ENEMY_FUSE_SECONDS = 14; // Shared live fuse for Skeeri and plinth demolitionists.
   const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
   const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
@@ -445,15 +446,15 @@
     const handRoot=enemy?.avatarRef?.handRigAvatarRoot;
     const scene=enemy?.scene||body?.parent||currentScene();
     const mapId=String(options.mapId||enemy?.areaId||currentArea());
-    if (!body?.isObject3D||!handRoot?.userData||!scene) return null;
+    if (!body?.isObject3D||!handRoot?.userData||!scene || options.canAttach?.() === false) return null;
     const bomb=await spawn({
       mapId,scene,id:options.id||('hronal_witch_bomb_carrier_'+(++spawnSerial)),
       x:0,y:0,z:0,fuseSeconds:options.fuseSeconds??DEFAULT_FUSE_SECONDS,hanging:false,
-      onLost:options.onLost,
+      onLost:options.onLost,onPickup:options.onPickup,
     });
     if (!bomb) return null;
-    if (!body.parent || (Number(enemy.health)||0)<=0) {
-      window.Shattercasks?.discardBurden?.(bomb); // A late async load must not attach an item to an already-despawned/dead enemy.
+    if (!body.parent || (Number(enemy.health)||0)<=0 || options.canAttach?.() === false) {
+      window.Shattercasks?.discardBurden?.(bomb); // A late asset load cannot attach to an invalid, displaced or dead carrier.
       return null;
     }
     const previousPickup=bomb.onPickup,previousLost=bomb.onLost;
@@ -585,7 +586,7 @@
   }
   createGroupFactory();
   window.HronalWitchBombs=Object.freeze({
-    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
+    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,ENEMY_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
     registerBreakable,dropEnemyBomb,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
   });

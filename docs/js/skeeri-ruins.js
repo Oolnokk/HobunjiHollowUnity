@@ -754,7 +754,7 @@
     state.pendingBomb=true;
     try{
       const bomb=await bombs.spawn({mapId:session.mapId,scene:session.scene,variant:session.theme,
-        x:bird.x,y:bird.y-.6,z:bird.z,fuseSeconds:14,hanging:false}); // The dropped sphere is an ordinary pickable/throwable witch-bomb of THIS ruin's tradition (frost in Tothal, plasm in Kanthic).
+        x:bird.x,y:bird.y-.6,z:bird.z,fuseSeconds:bombs.ENEMY_FUSE_SECONDS??14,hanging:false}); // The dropped sphere is an ordinary pickable/throwable witch-bomb of THIS ruin's tradition (frost in Tothal, plasm in Kanthic).
       if(!bomb)return;
       if(!isActive(session)||!(state.actor.health>0)){window.Shattercasks.discardBurden?.(bomb);return;}
       bomb.combatAttackOutcome=window.ResourceSystem?.createAttackOutcome?.(state.actor); // Fuse/impact owns the bombing result, not the return flight.

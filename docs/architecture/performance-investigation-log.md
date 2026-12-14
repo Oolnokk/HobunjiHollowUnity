@@ -32,6 +32,26 @@ The cost is time-based (about 6 Hz), so on a device it was a recurring hitch rat
 - Frozen portraits (an optimization setting, off by default) draw a baked copy and do not breathe.
 - Cutscene `breathing` stages still render 2D into the walker's canvas.
 
+## 14 Dec 2026: town/farm static batch groups join the hidden-static matrix skip; what else the post-#2759 profile shows
+
+**Setup.** Headless. A 16-enemy arena profile of #2759's code, a node census of the town scene (3,257 nodes), and side-by-side 25 s town profiles of main and this change.
+
+**Fixed: town houses and NPC farm plots recomputed every matrix on every render while hidden.**
+- `farm-tile-render-batches.js` hides each `hobunjiStaticBatchGroup` member for the world render and draws merged batches instead. In town those groups hold about 1,890 of the 3,257 scene nodes (houses 1,379, NPC farm plots 511), and none moved in 4 s.
+- `hidden-static-matrix-skip.js` skips hidden, already-computed nodes under static roots, but did not list this flag, so three.js still recomputed all of those hidden members in every render.
+- It now lists the flag, as `aux-pass-root-prune.js` already did. Visible children (an unbatched door) keep the normal walk.
+- The batcher's own full scans call `group.updateMatrixWorld()` natively, so batch geometry never depended on the render walk.
+- Result: subtrees skipped per walk 22 → 1,513. Town, ms per frame (two runs each): `walkScene` 2.08 → 1.46, all `updateMatrixWorld` 2.32 → 1.48, `updateMatrix` 1.27 → 0.85. About 0.6–0.8 ms per frame. Screenshots from the same spot show the same houses and paving.
+- Test: `scripts/test-hidden-static-matrix-skip.js` (batch members skipped, visible door still updated); fails on the old code.
+
+**Looked at, not changed: the portrait "life" refresh** (blink/breathing, `world-portrait-life.js`).
+- The player's portrait recomposes about every 0.16 s, plus one nearby NPC at a time: 96 `drawImage` layer draws (pre-tinted 234×173 layer canvases into the 200×200 portrait).
+- Chrome defers the raster to the first read, so the ~5 ms shows up on the copy into the texture canvas: the first copy took 3–6 ms and an immediate second copy 0 ms.
+- Making the 200×200 canvases `willReadFrequently` changed nothing (the work is the raster, not a GPU read-back). The compositor's own JS is negligible.
+- It is time-based (~6 Hz), not per frame, so at device frame rates it reads as a ~5 ms hitch about every 160 ms rather than a large average. A fix means caching the layers a blink/breath step does not change, which is a compositor change. Left for a decision.
+
+**Biggest JS cost left: the renderer's own bookkeeping.** At 16 enemies three.js self time is about 10 ms/frame: matrix updates about 2.6, `project` about 1.0, then per-draw node/binding updates. Draw count stays the larger lever (see the back-face skip and hand/foot merge entries).
+
 ## 14 Dec 2026: recheck after 105 commits on main; hand-rig grip-mode lookups stop building the stance debug snapshot
 
 **Setup.** Headless, side-by-side builds of the #2741 merge point (8a55daa) and main (8703f50). Dev Testing Arena at 0, 6 and 16 enemies (alternating `bandit:grunt` and `omgurku:hunter`), and the town centre (38 walkers, 2 armed). 25 s CPU profiles each. This machine ran slower than on 13 Dec, but equally for both builds.

@@ -359,6 +359,33 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  const directVoid=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:.45,z:6,fuseSeconds:120});
  runtimeWindow.HronalWitchBombs.tick(.016);
  assert.equal(directVoid.exploded,true,'unsupported settled bombs are discarded by the same hazard check');
+ // Production carried-bomb API: physical creation, planting, expiration and hand cleanup.
+ testArea='map_enemy_fuse_runtime';testGrid=null;
+ const body=new RuntimeGroup();scene.add(body);
+ const hands={userData:{}};
+ const bomber={health:10,scene,avatarRef:{group:body,handRigAvatarRoot:hands},surfaceYOverride:()=>0};
+ const enemyBombApi=runtimeWindow.HronalWitchBombs; // Production implementation rather than encounter mock.
+ assert.equal(enemyBombApi.ENEMY_FUSE_SECONDS,14);
+ const live=await enemyBombApi.spawnCarriedByEnemy(bomber,{mapId:testArea,fuseSeconds:enemyBombApi.ENEMY_FUSE_SECONDS});
+ const born=live.spawnedAtMs;
+ assert.equal(live.enemyCarrier,bomber);
+ assert.equal(hands.userData.proceduralHeldItemTarget.holder,live.group);
+ clock+=5000;enemyBombApi.tick(.016);
+ assert.equal(live.group.userData.hronalFuse.remainingSeconds,9);
+ assert(enemyBombApi.dropEnemyBomb(live));
+ assert.equal(live.spawnedAtMs,born);
+ assert.equal(live.fuseSeconds,14);
+ assert.equal(hands.userData.proceduralHeldItemTarget,null);
+ clock+=8999;enemyBombApi.tick(.016);assert(!live.exploded);
+ clock+=1;enemyBombApi.tick(.016);assert(live.exploded,'planted sphere detonates exactly 14s from physical creation');
+ const next=await enemyBombApi.spawnCarriedByEnemy(bomber,{mapId:testArea,fuseSeconds:enemyBombApi.ENEMY_FUSE_SECONDS});
+ assert(next && next!==live && next.spawnedAtMs===clock);
+ clock+=14000;enemyBombApi.tick(.016);
+ assert(next.exploded,'carrier can lose bomb to live fuse before planting');
+ assert.equal(hands.userData.proceduralHeldItemTarget,null,'held detonation releases hand target');
+ let attachChecks=0; // Asset resolution must revalidate the carrier.
+ assert.equal(await enemyBombApi.spawnCarriedByEnemy(bomber,{mapId:testArea,canAttach:()=>++attachChecks===1}),null);
+ assert.equal(hands.userData.proceduralHeldItemTarget,null);
  console.log('Hronal Witch-bomb runtime: tube world transform, configured fuse, single-payload lock, accelerating glyph pulse and blast cleanup/unlock/re-dispense PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 

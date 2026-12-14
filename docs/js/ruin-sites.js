@@ -34,7 +34,11 @@
   const STORY_VAULT_ZONE = 'map_western_slope'; // The one moving, world-persistent quest burrow is independent of normal Tothal-cycle hole state.
   const STORY_VAULT_ID = 'garanki_story_vault'; // Stable identity for the unique talisman vault and its eventual map marker.
   const FACING_VECTORS = { north:{ x:0, z:-1 }, east:{ x:1, z:0 }, south:{ x:0, z:1 }, west:{ x:-1, z:0 } }; // Outward (approach) direction per authored facing.
-  const DOOR_INSET = .3; // Leaf sits this far inside the cliff line so the tunnel's front lip frames it.
+  const DOOR_INSET = .3; // Original cliff-relative anchor, retained for terrain probes and the courtyard approach.
+  const CLIFF_DOOR_EXTENSION = 1; // Outdoor housing and seal project one world tile farther out.
+  const TUNNEL_HALF_WIDTH = 1.95; // Authored brow is the widest part of the outdoor housing.
+  const TUNNEL_FRONT_LIP = .94; // Authored brow extends this far outward from the door.
+  const SIDE_SLOT_CLEARANCE = 2.75; // Side pillar/debris centers stay outside the extended housing, including at 1x locale density.
   const PILLAR_HALF = .43;
   const TUNNEL_HEIGHT = 3.57; // ruinEntranceTunnel roof top in its authored units.
   const BLOCKER_CELL_SIZE = 4; // Broad-phase cell size in world tiles for static entrance pieces.
@@ -427,7 +431,14 @@
   function build(key) {
     const data = A.peek(key);
     if (!data) return null;
-    const group = A.buildGroup(data);
+    // Extend only outdoor masonry; cave interiors share the same authored asset.
+    const outdoorData = key === 'ruinEntranceTunnel' && Array.isArray(data.parts) ? {
+      ...data,
+      parts: data.parts.map(part => ['wall_left', 'wall_right', 'roof', 'floor'].includes(part.id) ? {
+        ...part, transform:{ ...part.transform, z:part.transform.z - CLIFF_DOOR_EXTENSION / 2, sz:part.transform.sz + CLIFF_DOOR_EXTENSION },
+      } : part), // Keep the rear edge fixed in world space after moving the door; the brow moves with the front.
+    } : data;
+    const group = A.buildGroup(outdoorData);
     if (!group) return null;
     group.userData.ruinSiteKey = key;
     prepareStaticPieceCulling(group); // Doors, tunnels, pillars, rubble and burrow meshes share the same per-part frustum policy.
@@ -468,20 +479,35 @@
   function layoutFor(site) {
     const out = FACING_VECTORS[site.facing] || FACING_VECTORS.north;
     const depth = site.facing === 'north' || site.facing === 'south' ? site.door.h : site.door.w;
-    const doorPoint = { x:site.door.x - out.x * (depth / 2 + DOOR_INSET), z:site.door.z - out.z * (depth / 2 + DOOR_INSET) };
-    const approach = { x:doorPoint.x + out.x * 3.2, z:doorPoint.z + out.z * 3.2 };
+    const cliffAnchor = { x:site.door.x - out.x * (depth / 2 + DOOR_INSET), z:site.door.z - out.z * (depth / 2 + DOOR_INSET) }; // Stable pre-extension placement reference.
+    const doorPoint = { x:cliffAnchor.x + out.x * CLIFF_DOOR_EXTENSION, z:cliffAnchor.z + out.z * CLIFF_DOOR_EXTENSION };
+    const approach = { x:cliffAnchor.x + out.x * 3.2, z:cliffAnchor.z + out.z * 3.2 }; // Preserve the existing courtyard return point and pillar aim.
     const rng = rngFor(site.id);
-    const slots = site.slots.slice();
+    const slots = site.slots.map(slot => {
+      if (!['obj_slot_5', 'obj_slot_6'].includes(slot.id)) return slot;
+      const across = (slot.x - doorPoint.x) * -out.z + (slot.z - doorPoint.z) * out.x; // Signed cross-door offset of the two authored cliff-side slots.
+      const shift = Math.sign(across) * Math.max(0, SIDE_SLOT_CLEARANCE - Math.abs(across)); // Normal 2x layouts already have sufficient lateral room.
+      return { ...slot, x:slot.x - out.z * shift, z:slot.z + out.x * shift };
+    });
     for (let i = slots.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
     const targetCount = Math.max(1, Math.round(config('sites.targetPillars', 3)));
     const debrisKeys = ['ruinPillarBroken', 'ruinPillarStump', 'ruinRubblePile'];
     const debrisChance = config('sites.debrisChance', .75);
     const roles = slots.map((slot, index) => {
       if (index < targetCount) return { ...slot, role:'target', key:'ruinTargetPillar', id:`target_${slot.id}` };
-      if (rng() < debrisChance) return { ...slot, role:'debris', key:debrisKeys[Math.floor(rng() * debrisKeys.length)], rotation:rng() * Math.PI * 2 };
+      if (rng() < debrisChance) {
+        let key = debrisKeys[Math.floor(rng() * debrisKeys.length)];
+        const rotation = rng() * Math.PI * 2; // Consume the original seeded draws even when a large debris piece needs substitution.
+        const across = Math.abs((slot.x - doorPoint.x) * -out.z + (slot.z - doorPoint.z) * out.x); // Local horizontal distance from the seal center.
+        const along = (slot.x - doorPoint.x) * out.x + (slot.z - doorPoint.z) * out.z; // Positive toward the courtyard.
+        const clearance = Math.hypot(Math.max(0, across - TUNNEL_HALF_WIDTH), Math.max(0, along - TUNNEL_FRONT_LIP)); // Conservative distance to the front/side housing envelope.
+        const radius = key === 'ruinPillarBroken' ? 1.8 : key === 'ruinPillarStump' ? 1 : .75; // Conservative rotated authored debris radii.
+        if (clearance < radius) key = 'ruinRubblePile'; // Keep debris in tight slots without a fallen column or loose chip crossing the masonry.
+        return { ...slot, role:'debris', key, rotation };
+      }
       return { ...slot, role:'empty' };
     });
-    return { out, doorPoint, approach, roles, rotation:Math.atan2(out.x, out.z) };
+    return { out, cliffAnchor, doorPoint, approach, roles, rotation:Math.atan2(out.x, out.z) };
   }
 
   // ── Rendering ─────────────────────────────────────────────────────────────
@@ -596,7 +622,7 @@
     // lip instead of standing proud of a one-tier (2.5 unit) step.
     let cliffTop = y;
     for (const inward of [1.2, 2, 2.8]) {
-      const px = layout.doorPoint.x - layout.out.x * inward, pz = layout.doorPoint.z - layout.out.z * inward;
+      const px = layout.cliffAnchor.x - layout.out.x * inward, pz = layout.cliffAnchor.z - layout.out.z * inward; // Probe the same host rock despite the outward door shift.
       cliffTop = Math.max(cliffTop, groundY(zGrid, px, pz, null));
     }
     const heightScale = Math.max(.78, Math.min(1.45, (cliffTop - y + .15) / TUNNEL_HEIGHT));
@@ -647,11 +673,11 @@
     }
     const doorObject = makeDoorObject(record);
     const span = 1.6;
-    for (let dz = -2.5; dz <= 3.5; dz += .5) { // Include the authored 3.2-tile approach in the entrance interaction index.
+    for (let dz = -2.5; dz <= 3.5; dz += .5) { // Retain the existing interaction footprint, which includes the new seal and unchanged approach.
       for (let dx = -span; dx <= span; dx += .5) {
         const along = { x:layout.out.x * dz, z:layout.out.z * dz }; // dz > 0 is out toward the approach.
         const across = { x:layout.out.z * dx, z:-layout.out.x * dx };
-        const cx = Math.floor(layout.doorPoint.x + along.x + across.x), cz = Math.floor(layout.doorPoint.z + along.z + across.z);
+        const cx = Math.floor(layout.cliffAnchor.x + along.x + across.x), cz = Math.floor(layout.cliffAnchor.z + along.z + across.z);
         runtime.cells.set(`${cx},${cz}`, doorObject);
       }
     }
@@ -1280,7 +1306,7 @@
     debugSnapshot:() => ({
       ...debug, cycle:cycle(), active:activeVisit, pending:pendingVisit?.id||null, rangedHookInstalled,
       zones:Object.fromEntries([...sitesByZone].map(([zoneId, sites]) => [zoneId, sites.map(site => ({ id:site.id, facing:site.facing, door:site.door, state:entranceState(site.id) }))])),
-      rendered:Object.fromEntries([...rendered].map(([zoneId, runtime]) => [zoneId, { sites:runtime.sites.map(record => ({ id:record.site.id, doorPoint:record.layout.doorPoint, approach:record.layout.approach, y:record.y, pillars:record.pillars.map(p => ({ id:p.slot.id, x:p.slot.x, z:p.slot.z, struck:p.struck })), spent:!!record.rubble })), holes:runtime.holes.map(h => h.id), blockers:runtime.blockers.length, cells:runtime.cells.size }])),
+      rendered:Object.fromEntries([...rendered].map(([zoneId, runtime]) => [zoneId, { sites:runtime.sites.map(record => ({ id:record.site.id, doorPoint:record.layout.doorPoint, cliffAnchor:record.layout.cliffAnchor, approach:record.layout.approach, heightScale:record.heightScale, y:record.y, pillars:record.pillars.map(p => ({ id:p.slot.id, x:p.slot.x, z:p.slot.z, struck:p.struck })), spent:!!record.rubble })), holes:runtime.holes.map(h => h.id), blockers:runtime.blockers.length, cells:runtime.cells.size }])),
       holes:state().holes, bossSites:state().bossSites||{},
       authored:progressStore().authored, // In-game debug snapshot shows original seeds, completion and current buried coordinates.
       progress:activeRuinProgress()?{seed:activeRuinProgress().seed,checkpoint:activeRuinProgress().travel?.activeCheckpoint}:null, // Mobile-readable evidence of the three unique key-guardian graves.

@@ -46,7 +46,11 @@
     if (!d) return false;
     return d.wildernessChunk === true || d.denseForestWall === true || d.hobunjiPathSurface === true
       || d.plateauMesaRenderBatched === true || d.backgroundScenery === true
-      || d.wildernessLandmarkScenery === true || d.isWildernessGrassChunkGroup === true;
+      || d.wildernessLandmarkScenery === true || d.isWildernessGrassChunkGroup === true
+      // Town/farm houses and NPC farm plots: farm-tile-render-batches.js hides their batched members during each world render
+      // and draws merged copies, so those members are hidden at walk time (about 1,900 of the town's 3,300 nodes). The batcher's
+      // own full scans call group.updateMatrixWorld() natively, so batch geometry never depended on this walk.
+      || d.hobunjiStaticBatchGroup === true;
   }
 
   let fullWalk = false; // Set for the duration of one backstop walk.
