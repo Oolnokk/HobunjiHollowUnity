@@ -313,6 +313,7 @@
     if(!source.boundingBox)source.computeBoundingBox();
     const bounds=source.boundingBox;if(!bounds||bounds.isEmpty())return null;
     const size=bounds.getSize(new T.Vector3()),span=Math.max(.0001,Math.min(size.x||Infinity,size.y||Infinity,size.z||Infinity));
+    const baseRadius=clamp(Number.isFinite(settings.baseRadius)?settings.baseRadius:.9,.05,.98); // Fraction of the source face radius; inset always stays inside its original edges.
     const direction=settings.direction?.clone().normalize()||null; // Fixed rig-backward for stone; ice grows along the face normal.
     const random=randomGenerator(settings.seed||'crystal-shell'),index=source.index,triangles=Math.floor((index?.count||position.count)/3);
     const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),ab=new T.Vector3(),ac=new T.Vector3(),normal=new T.Vector3(),mid=new T.Vector3();
@@ -347,7 +348,7 @@
       if(!spikes.has(i)){tri(a,b,c,shade);continue;}
       const verts=[a,b,c],origin=a.clone().add(b).add(c).multiplyScalar(1/3),axis=direction||normal;
       const height=span*(.48+random()*.62); // Same sharp, short-shouldered crystalline profile as furniture growth.
-      const base=verts.map(v=>v.clone().lerp(origin,.10)),middle=base.map(v=>v.clone().lerp(origin,.55).addScaledVector(axis,height*.28)),tip=origin.clone().addScaledVector(axis,height);
+      const base=verts.map(v=>v.clone().lerp(origin,1-baseRadius)),middle=base.map(v=>v.clone().lerp(origin,.55).addScaledVector(axis,height*.28)),tip=origin.clone().addScaledVector(axis,height);
       for(let k=0;k<3;k++){
         const next=(k+1)%3,facet=shade*(.85+random()*.23);
         // Preserve every original triangle edge; the inset and shoulder are
@@ -359,7 +360,7 @@
       }
     }
     const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.computeVertexNormals();geometry.computeBoundingBox();
-    geometry.userData.crystalShell={sourceTriangles:triangles,spikes:spikes.size,direction:direction?.toArray()||null};return geometry;
+    geometry.userData.crystalShell={sourceTriangles:triangles,spikes:spikes.size,baseRadius,direction:direction?.toArray()||null};return geometry;
   }
 
   window.IceStalagmiteCoverage = { build, buildCeiling, buildShell, setGrowth, selfTest, MAX_SPIKES }; // Shared by gameplay, furniture author, and mobile diagnostics.
