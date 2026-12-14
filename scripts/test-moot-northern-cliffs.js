@@ -194,7 +194,7 @@ const modernWins = windowStub.CreatureGenetics.normalizeLegacyGenotype('moot', {
 assert.equal(modernWins.overcoat.color, modernWins.base.color);
 assert.equal(child.overcoat.color, child.base.color, 'Offspring overcoat shares body color A');
 assert.equal(child.mitts.color, child.secondary.color, 'Offspring mitts share body color B');
-const contrastingCoat = { base: { color: '#111111' }, secondary: { color: '#eeeeee' }, overcoat: { copies: 2, enabled: true, color: '#111111' }, mitts: { copies: 0, enabled: false } }; // Visible A/B contrast exists even without mitts.
+const contrastingCoat = { base: { color: '#6a412e' }, secondary: { color: '#c7aa77' }, overcoat: { copies: 2, enabled: true, color: '#6a412e' }, mitts: { copies: 0, enabled: false } }; // Use distinct actual fixture palette entries; visible A/B contrast exists even without mitts.
 assert(windowStub.CreatureGenetics.sellValueFor(contrastingCoat, 'moot').contrastScore > 0, 'Overcoat inversion counts toward livestock color contrast');
 assert.equal(windowStub.CreatureGeneticsRender.SPECIES.moot.primaryColorPatterns[0], 'overcoat', 'Renderer matches Drenkirra primary-pigment rule');
 assert(!('coloredneck' in modernWins));
