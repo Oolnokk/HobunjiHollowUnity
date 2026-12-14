@@ -76,6 +76,23 @@ let corrected = false;
 for (let i = 0; i < 30 && !corrected; i++) { render(); corrected = trunk.matrixWorld.elements[12] === 40; }
 assert.ok(corrected, 'the backstop full walk refreshes hidden static subtrees');
 
+// Town/farm static batch groups: farm-tile-render-batches.js hides batched members for the render and draws merged
+// copies, so the members are hidden during the walk and skipped once computed; an unbatched child (a door) stays visible
+// and keeps updating every render.
+const house = new THREE.Group(); house.userData.hobunjiStaticBatchGroup = true; house.position.set(10, 0, 10); scene.add(house);
+const walls = Array.from({ length: 5 }, (_, i) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()); m.position.x = i; house.add(m); return m; });
+const door = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()); house.add(door);
+const renderBatched = () => { for (const w of walls) w.visible = false; const n = render(); for (const w of walls) w.visible = true; return n; }; // Batcher's suspend/restore around the render.
+renderBatched(); // Members computed once while hidden.
+assert.equal(walls[4].matrixWorld.elements[12], 14, 'batch members get their world matrix on the first walk');
+const unbatched = render(); // Every member visible: all walked.
+const batched = renderBatched();
+assert.equal(batched, unbatched - walls.length, 'hidden batch members are skipped on later walks');
+door.rotation.y = 1; door.position.z = 0.5; // An animated, unbatched child.
+renderBatched();
+assert.equal(door.matrixWorld.elements[14], 10.5, 'a visible child of a static batch group still updates');
+assert.ok(api.isStaticRoot(house));
+
 api.setEnabled(false);
 assert.equal(hook.appliesTo({ worldScene: true, scene }), false, 'A/B switch restores the native walk');
 assert.equal(hook.appliesTo({ worldScene: false, scene }), false);
