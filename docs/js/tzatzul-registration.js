@@ -22,6 +22,7 @@
   const PECK_ANGLE_RAD = Math.PI * 0.29; // Hammer-like rotation about portrait Z, not a horizontal translation.
   const last = { registered: false, peckRegistered: false, rigLoaded: false, error: null }; // Mobile debug snapshot does not retain creature references.
   let rigPromise = null; // Coalesces fetch/image decoding across every bird and hatchling.
+  let readyRigAssets = null; // Already decoded source art supports synchronous remount after wildlife streaming.
   function hash(str) {
     let value = 2166136261 >>> 0; // Deterministic per-map palette offset; not tied to the gameplay RNG stream.
     for (const ch of String(str || '')) value = Math.imul(value ^ ch.charCodeAt(0), 16777619) >>> 0;
@@ -173,12 +174,11 @@
     ]).then(([settings, flying, perched, wings, eyes, blink]) => {
       const authored = window.FlyingAnimalRig.normalize(settings); // Validate the serialized talon/socket and seven-point perch spline.
       last.rigLoaded = true;
-      return { settings: authored, images: { flying, perched, wings, eyes, blink } };
+      return (readyRigAssets = { settings: authored, images: { flying, perched, wings, eyes, blink } });
     }).catch(error => { rigPromise = null; last.error = String(error); throw error; }); // Failed image fetches are retryable.
     return rigPromise;
   }
-  async function createRig(identity = null, options = {}) {
-    const { settings, images } = await loadRig();
+  function buildRig({ settings, images }, identity, options) {
     const instance = window.FlyingAnimalRig.create(settings, images);
     if (options.undeformedPerch) instance.setPerchSpline(null); // Hatchling uses flat perched art, oriented as flying.
     instance.talonCarry = settings.talonCarry; // Live actors use the same authored socket and payload poses as the editor.
@@ -210,9 +210,15 @@
     }
     return instance;
   }
+  async function createRig(identity = null, options = {}) {
+    return buildRig(await loadRig(), identity, options);
+  }
+  function createReadyRig(identity = null, options = {}) {
+    return readyRigAssets ? buildRig(readyRigAssets, identity, options) : null;
+  }
   function debugSnapshot() { return { ...last, hatchlingScale: { ...HATCHLING_SCALE },
     exampleColors: Array.from({ length: 6 }, (_, i) => identityFor('map_northern_cliffs', i).tintHex) }; }
   window.TzatzulRegistration = Object.freeze({ KIND, HATCHLING_KIND, SPRITES, HATCHLING_SCALE,
-    identityFor, register, registerPeck, loadRig, createRig, debugSnapshot });
+    identityFor, register, registerPeck, loadRig, createRig, createReadyRig, debugSnapshot });
   registerPeck(); // Combat.animalAttacks exists at script load time, long before WildlifeSpawn.init.
 })();

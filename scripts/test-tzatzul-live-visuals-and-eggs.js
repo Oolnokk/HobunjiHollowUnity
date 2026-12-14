@@ -75,6 +75,7 @@ const visualWorld = {
 };
 vm.runInNewContext(read('docs/js/tzatzul-live-visuals.js'), visualWorld);
 const visuals = visualWorld.window.TzatzulLiveVisuals;
+function frame(dt, area) { const count = visuals.tick(dt,area); latePresentation(); return count; } // Reproduce the real simulation -> pre-render order.
 function avatar() {
   const group = { children: [], parent: {}, userData: {},
     add(node) { this.children.push(node); node.parent = this; },
@@ -93,29 +94,29 @@ hostiles.add(adult);
 visuals.init({ hostileObjects: hostiles, getCurrentArea: () => 'map_northern_cliffs' });
 async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
 (async () => {
-  assert.equal(visuals.tick(0.016, 'map_northern_cliffs'), 1);
+  assert.equal(frame(0.016, 'map_northern_cliffs'), 1);
   await flush();
   assert.equal(created.length, 1, 'only one bird rig is allocated');
   assert.equal(visuals.snapshot().liveRigs, 1);
   assert.equal(created[0].root.scale.x, 2.2, 'flying rig inherits native creature portrait height');
   assert.equal(adult.avatarRef.frontPlane.visible, false);
   assert.equal(adult.avatarRef.backPlane.visible, false);
-  visuals.tick(0.016, 'map_northern_cliffs');
+  frame(0.016, 'map_northern_cliffs');
   assert.equal(painted.at(-1).pose, 'perched');
   assert.equal(painted.at(-1).blinkShut, true, 'the custom bird rig gets the native individual blink state');
   const cameraProvider = visualWorld.window.Combat.deps.getActiveCamera; // Reproduce an early area load with no combat camera available yet.
   visualWorld.window.Combat.deps.getActiveCamera = () => null;
   const beforeNoCamera = painted.length; // Counts actual authored pose updates rather than hidden default sprites.
-  visuals.tick(0.016, 'map_northern_cliffs');
+  frame(0.016, 'map_northern_cliffs');
   assert.equal(painted.length, beforeNoCamera + 1,
     'camera-less area bootstrap still updates the real articulated bird pose');
   visualWorld.window.Combat.deps.getActiveCamera = cameraProvider;
   adult._animalAttack = { id: 'pounce' };
-  visuals.tick(0.016, 'map_northern_cliffs');
+  frame(0.016, 'map_northern_cliffs');
   assert.equal(painted.at(-1).pose, 'flap', 'pouncing Tzatzul display the articulated wings');
   adult.tzatzulFlightPose = 'glide';
   adult.tzatzulCarrying = true;
-  visuals.tick(0.016, 'map_northern_cliffs');
+  frame(0.016, 'map_northern_cliffs');
   assert.deepEqual([painted.at(-1).pose, painted.at(-1).carrying], ['glide', true],
     'later flight/prey AI can choose glide and gripping-portrait art directly');
   assert.equal(visuals.snapshot().scans, 1, 'only the initial tick scans the full hostile roster');
@@ -125,11 +126,11 @@ async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
   adult.avatarRef.frontPlane = replacement;
   const beforeTint = tintChecks.length;
   adult.hitFlashT = .15;
-  visuals.tick(.016, 'map_northern_cliffs');
+  frame(.016, 'map_northern_cliffs');
   assert.equal(replacement.visible, false, 'a regenerated untinted native portrait never covers the colored flying rig');
   assert.equal(tintChecks.length, beforeTint, 'custom bird tint is not forced over a legitimate hit flash');
   adult.hitFlashT = 0;
-  visuals.tick(.016, 'map_northern_cliffs');
+  frame(.016, 'map_northern_cliffs');
   assert.equal(tintChecks.length, beforeTint + 1, 'individual color is restored once the damage flash ends');
   assert.equal(visuals.snapshot().refreshedPlanes, 1, 'mobile diagnostics count the native replacement');
   const combatColors=[]; // Capture real late palette requests after native hit writes.
@@ -141,21 +142,27 @@ async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
   assert.equal(adult.avatarRef.backPlane.visible,false,'late hit cannot reveal the raw back');
   assert.equal(combatColors.at(-1)[0],true,'hit retains its combat palette');
   adult.hitFlashT=0;
+  visuals.tick(.016,'map_northern_cliffs');
+  adult.tzatzulFlightPose='flap'; adult.tzatzulCarrying=false; // Flight AI changes after the wildlife tick.
+  const beforeLateSolve=painted.length;
+  latePresentation();
+  assert.equal(painted.at(-1).pose,'flap','final pose includes same-frame flight AI writes');
+  assert.equal(painted.length,beforeLateSolve+1,'one late pose solve, not a second simulation solve');
   const hatchling = { id:'test-hatchling', creatureKey:'tzatzul-hatchling', health:30,
     x:180, y:220, state:'idle', areaId:'map_northern_cliffs',
     def:{modelWidth:.85}, avatarRef:avatar() }; // A real registered creature, not decorative hatchling artwork.
   hostiles.add(hatchling);
-  for(let step=0;step<7;step++)visuals.tick(.25,'map_northern_cliffs'); // Complete one bounded creature-registration scan.
+  for(let step=0;step<7;step++)frame(.25,'map_northern_cliffs'); // Complete one bounded creature-registration scan.
   await flush();
-  visuals.tick(.016,'map_northern_cliffs'); // Mount the rig and render its first stationary frame.
+  frame(.016,'map_northern_cliffs'); // Mount the rig and render its first stationary frame.
   const childRig=created.at(-1);
   assert.equal(childRig.options.undeformedPerch,true,'hatchling opts out of the adult seated spline');
   assert.equal(painted.at(-1).pose,'hatchling','perched pixels use flight-oriented hatchling pose');
   hatchling.x+=6;
-  visuals.tick(.05,'map_northern_cliffs');
+  frame(.05,'map_northern_cliffs');
   assert(childRig.root.position.y>0,'moving hatchling performs a visible upward hop');
   hostiles.delete(hatchling);
-  visuals.tick(.016,'map_northern_cliffs');
+  frame(.016,'map_northern_cliffs');
   assert(childRig.disposed,'the hatchling rig is cleaned up with its owner');
 
   adult.health=0; adult.state='dying'; hostiles.delete(adult); corpses.add(adult);
@@ -166,19 +173,24 @@ async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
   assert.equal(combatColors.at(-1)[0],false,'death restores the normal coat');
   assert.equal(adult.avatarRef.frontPlane.visible,false);
   adult.state='corpse';
-  visuals.tick(.016,'map_northern_cliffs');
+  frame(.016,'map_northern_cliffs');
   assert.equal(visuals.snapshot().tracked,1,'settled corpse stays tracked');
   visuals.release(adult,'native avatar disposal');
   assert.equal(created[0].disposed,true);
   adult.avatarRef=avatar();
-  for(let i=0;i<8;i++)visuals.tick(.25,'map_northern_cliffs');
-  await flush();
+  const create = visualWorld.window.TzatzulRegistration.createRig; // Simulate the decoded shared source cache after an earlier mount.
+  visualWorld.window.TzatzulRegistration.createReadyRig = (identity, options) => {
+    create(identity,options); return created.at(-1);
+  };
+  assert.equal(visuals.trackTzatzulCorpse(adult),true,'stream promotion directly registers the corpse');
+  delete visualWorld.window.TzatzulRegistration.createReadyRig;
+  assert.equal(adult.avatarRef.frontPlane.visible,false,'cached mount hides raw art before the first promoted draw');
   const remounted=created.at(-1); // Corpse-only scan restores the same individual.
   assert.notEqual(remounted,created[0]);
   assert.equal(remounted.identity.tintHex,adult.tzatzulIdentity.tintHex);
   assert.equal(adult.avatarRef.frontPlane.visible,false,'streamed-back corpse retains appearance');
   corpses.delete(adult);
-  visuals.tick(.016,'map_northern_cliffs');
+  frame(.016,'map_northern_cliffs');
   assert.equal(remounted.disposed,true,'actual removal releases the rig');
   assert.equal(visuals.snapshot().tracked,0);
 
@@ -187,11 +199,11 @@ async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
   hostiles.add(late);
   let resolveLate = null; // Captures the single pending creation for the disappearance test.
   createDelay = (resolve) => { resolveLate = resolve; };
-  for (let step = 0; step < 9; step++) visuals.tick(.25, 'map_northern_cliffs'); // Real tick clamps frame delta to 0.25s; emulate successive frames, not a multi-second hitch.
+  for (let step = 0; step < 9; step++) frame(.25, 'map_northern_cliffs'); // Real tick clamps frame delta to 0.25s; emulate successive frames, not a multi-second hitch.
   await flush();
   assert(resolveLate, 'new flying rig began asynchronous creation');
   hostiles.delete(late);
-  visuals.tick(.016, 'map_northern_cliffs');
+  frame(.016, 'map_northern_cliffs');
   resolveLate(created.at(-1));
   await flush();
   assert.equal(created.at(-1).disposed, true, 'late loader disposes its own rig after the animal vanished');

@@ -159,6 +159,19 @@
     _updateScorch(c); // Match the existing death clock, including settled corpses.
   }
 
+  function releaseFlyingRigScorch(c, root) {
+    if (!Array.isArray(c._deathScorch) || !root?.traverse) return;
+    const materials = new Set(); // Only disposal touches this set, never the frame loop.
+    root.traverse(object => {
+      if (!object.isMesh) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) if (material) materials.add(material);
+    });
+    for (let i=c._deathScorch.length-1;i>=0;i--) {
+      const entry=c._deathScorch[i];
+      if (entry.rigOwned && materials.has(entry.material)) c._deathScorch.splice(i,1);
+    }
+  }
+
   function _updateScorch(c) {
     if (!c._deathScorch) return;
     const brightness = 1 - 0.94 * Math.min(1, (Number(c.deathT) || 0) / 0.32); // Lerp across the first 320 ms, then hold the char on the corpse.
@@ -421,6 +434,8 @@
     deps.corpseObjects.add(c);
     activeDyingCorpses.add(c); // The newly dying entity needs short-lived animation updates.
     _prepareScorch(c);
+    window.TzatzulLiveVisuals?.trackTzatzulCorpse?.(c); // Early deaths can mount even before the first ordinary scan.
+    window.TzatzulFlightRuntime?.settleDeadFlight?.(c); // The settled body must not remain pinned by its last airborne phase.
     _spawnSpray(c);
   }
 
@@ -471,6 +486,8 @@
         if (c.avatarRef.legs) c.avatarRef.legs.update(0, 0, true);
       }
     });
+    attempt(() => window.TzatzulFlightRuntime?.settleDeadFlight?.(c));
+    attempt(() => window.TzatzulLiveVisuals?.trackTzatzulCorpse?.(c));
     const reason = errors.filter(Boolean).map(value => value?.stack || value?.message || String(value)).join(' | ') || 'unknown death-transition interruption'; // Used in the copyable mobile debug record.
     deathDebug.lastRecovery = { at: Date.now(), creature: c.id || c.def?.label || 'creature', areaId: c.areaId || '', col, row, reason };
     try { window.__farmLog?.(`[creature-death] recovered ${deathDebug.lastRecovery.creature} as a corpse after: ${reason}`, 'combat'); } catch (_) {}
@@ -633,6 +650,7 @@
     if (!recorded) grp.rotation.set(Number(c.deathRestRotX) || 0, Number(c.deathRestRotY) || 0, Number.isFinite(c.deathRestRotZ) ? c.deathRestRotZ : Math.PI / 2);
     if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
     if (c.deathCause === 'fire') { _prepareScorch(c); c.deathT = Number(c.deathDurationS) || 1; _updateScorch(c); }
+    window.TzatzulLiveVisuals?.trackTzatzulCorpse?.(c); // Reattach cached appearance on the promotion frame, after the settled pose/scorch is ready.
     if (window.BurningEntityHazards?.isBurning?.(c)) window.BurningAfflictionVfx?.syncEntity?.(c, grp); // Rebuilt corpse rig regains any unexpired flame.
     return true;
   }
@@ -647,6 +665,7 @@
     canInteractWithLootBag,
     restoreSettledPose,
     applyFlyingRigScorch,
+    releaseFlyingRigScorch,
     settleAsCorpse,
     recover,
     updateCorpses,

@@ -818,6 +818,14 @@
     else seekFood(bird);
     return true;
   }
+  function settleDeadFlight(bird) {
+    if (!bird?._tzFlight || bird.health > 0) return false;
+    window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
+    const state = bird._tzFlight; // Retire the last flight leg so wildlife corpse streaming no longer treats it as airborne.
+    state.phase = 'perched'; state.segment = null; state.target = null; state.fallbackFoe = null; state.meal = null;
+    bird.tzatzulFlightPose = 'perched'; bird.tzatzulDivePitchRad = 0;
+    return true;
+  }
   let lastArea = null; // Changed-zone detection refreshes scene roots and abandons previous player pursuit.
   function update(dt) {
     if (!deps?.hostileObjects) return;
@@ -836,7 +844,7 @@
       if (!deps.hostileObjects.has(bird) || !(bird.health > 0)) {
         if (bird._tzFlight?.captive) releaseCaptive(bird._tzFlight.captive,
           !(bird.health > 0) ? 'carrier died' : 'owner or prey unavailable');
-        window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
+        if (!settleDeadFlight(bird)) window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
         actors.delete(bird); // The visual owner retains lootable corpses and handles despawns independently.
         continue;
       }
@@ -922,7 +930,7 @@
         captive: c._tzFlight?.captive?.creatureKey || null })) };
   }
   window.TzatzulFlightRuntime = Object.freeze({
-    init, ensureZone, update, onDayAdvance, debugSnapshot,
+    init, ensureZone, update, onDayAdvance, debugSnapshot, settleDeadFlight,
     TERRITORY_TILES, // Audio uses the outdoor hunting extent; Tzatzul are populated per zone, not by player distance.
     hasCaptives: () => captured.size > 0, // Gate the wildlife draw hook without scanning the roster.
     releaseProneCaptive: prey => releaseCaptive(prey, 'knocked prone midair'), // Called only by the shared prone transition; preserves position for physical descent.

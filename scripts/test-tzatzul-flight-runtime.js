@@ -558,3 +558,11 @@ for (let frame = 0; frame < 30; frame++) w.TzatzulFlightRuntime.update(.1);
 assert.equal(veteran._tzFlight.phase, 'search', 'a blocked sleep site triggers a scout leg');
 assert.equal(veteran._tzFlight.sleepLandingBlocked, true);
 assert.equal(w.TzatzulFlightRuntime.debugSnapshot().swoops, huntsBeforeDusk, 'a blocked sleep site does not restart the hunt');
+
+// A dead indoor or outdoor bird must not remain pinned by its last committed flight.
+const deadInFlight={health:0,_tzFlight:{phase:'swoop',segment:{},target:player},tzatzulDivePitchRad:1};
+assert(w.TzatzulFlightRuntime.settleDeadFlight(deadInFlight));
+assert.equal(deadInFlight._tzFlight.phase,'perched');
+assert.equal(deadInFlight._tzFlight.segment,null);
+assert.equal(deadInFlight._tzFlight.target,null);
+assert.equal(deadInFlight.tzatzulDivePitchRad,0);
