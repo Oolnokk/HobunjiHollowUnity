@@ -80,6 +80,12 @@
     const floor = WILDLIFE_RARITY_FLOORS[rarity] ?? 0;
     return clampTier(Math.max(floor, rollDangerTier(geographicTier, random, townValue) + Math.floor((floor + 1) / 2)));
   }
+  function motherHealth(tier) {
+    return Math.max(1, Math.round(70 * CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06))); // Shared Den/Herd-Mother baseline for ordinary mothers and veteran boss floors.
+  }
+  function veteranMotherHealthMultiplier(rank) {
+    return 3 * Math.pow(1.4, Math.max(0, Math.min(3, Math.floor(Number(rank) || 1) - 1))); // Scarred begins at triple mother HP; subsequent ranks compound by 40%.
+  }
   function wildlifeMasteryCap(tier, mother) {
     return mother ? Math.min(3, 1 + progressionStep(tier)) : Math.min(3, progressionStep(tier));
   }
@@ -96,7 +102,7 @@
     const result = { ...def }; // All changes belong to this individual, never the species catalog.
     if (!veteran && (mother || tier > 0)) {
       const captain = CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06); // Captain-equivalent HP/Stamina independent of weapon.
-      result.maxHealth = Math.max(1, Math.round(mother ? 70 * captain : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
+      result.maxHealth = Math.max(1, Math.round(mother ? motherHealth(tier) : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
       result.maxStamina = Math.max(1, Math.round(mother ? 46 * captain : (Number(def.maxStamina) || 1) * (1 + tier * .06)), Math.ceil((Number(def.attackStaminaCost) || 0) * 2));
       const grade = global.MetalReinforcement?.multiplierAtRank?.(reforgeRank(tier)); // Shared captain-grade offensive progression.
       const baseGrade = global.MetalReinforcement?.multiplierAtRank?.(0);
@@ -105,6 +111,10 @@
         if (/damage$/i.test(key) && typeof def[key] === 'number' && Number.isFinite(def[key]) && def[key] > 0) result[key] = Math.max(1, Math.round(def[key] * power));
       }
       if (mother && Number.isFinite(def.attackDamage) && def.attackDamage > 0) result.attackDamage = Math.max(result.attackDamage, Math.round(17 * captain * (1 + Math.min(5,2 + progressionStep(tier)) * .06) * (Number.isFinite(grade) ? grade : 1)));
+    }
+    if (veteran) {
+      const multiplier = veteranMotherHealthMultiplier(opts.veteran.rank); // A floor, preserving stronger authored species/encounter HP instead of reducing it.
+      result.maxHealth = Math.max(Number(def.maxHealth) || 1, Math.ceil(motherHealth(tier) * multiplier));
     }
     if (canCharge) {
       const native = Array.isArray(def.attacks) ? def.attacks : []; // Preserve every authored species attack, append only once.
