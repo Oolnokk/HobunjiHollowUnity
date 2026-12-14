@@ -10,6 +10,7 @@ const native = game.slice(game.indexOf('function quickHeldDrinkInterrupted('), g
 const windupStart = game.indexOf('startThrowWindup: itemKey => {');
 const windup = game.slice(windupStart, game.indexOf('        refreshItemScroll:', windupStart)); // Include the production neutral-to-strike-to-recovery adapters.
 const gate = game.match(/canThrowRangedFlask:(\(\)=>[\s\S]*?),\n\s*getHeldWorldPosition:/)[1]; // Exercise the actual native adapter.
+const input = game.slice(game.indexOf('let heldRangedCombatInput = null;'),game.indexOf('      function physicalGameplayExecutor(')); // Exercise the real press/release owner, not only the flask API.
 const run = new Function('assert', `
   const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
@@ -29,7 +30,14 @@ const run = new Function('assert', `
   const document = { hidden: false, dispatchEvent(event) { events.push(event); }, addEventListener(name, fn) { listeners[name] = fn; } };
   const addEventListener = (name, fn) => { listeners[name] = fn; };
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
-  const performance = { now: () => 1000 };
+  let clock=1000, nextTimer=0, arcMode=null, arcOpens=0, arcCommits=0, arcCloses=0; // Deterministic physical gesture adapters.
+  let sitInteraction=null;
+  const performance = { now: () => clock };
+  const pendingTimers=new Map(), toasts=[];
+  const setTimeout=fn=>{pendingTimers.set(++nextTimer,fn);return nextTimer;};
+  const clearTimeout=id=>pendingTimers.delete(id);
+  const ridingRopeControl=()=>false, desktopTapWindowMs=()=>350;
+  const showToast=message=>toasts.push(message);
   class Vec {
     set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
     setScalar(n) { return this.set(n,n,n); }
@@ -44,6 +52,7 @@ const run = new Function('assert', `
   class Material { constructor(options) { Object.assign(this, options); } dispose() {} }
   const scene = new Group();
   const window = {
+    _desktopSelectionArc:{currentMode:()=>arcMode,openEntries:()=>{arcMode='entries:ranged-flasks';arcOpens++;},releaseSelection:()=>{arcCommits++;arcMode=null;},close:()=>{arcCloses++;arcMode=null;}},
     HudUpdate: { refreshItemScroll() {} },
     HeldActionAnimations: {throwFlask:{durationS:.5,strikeFrac:.56}},
     CharacterActionLocks: { isLocked: () => interactionLocked },
@@ -68,6 +77,7 @@ const run = new Function('assert', `
   function refreshActionBar() {}
   function setActiveTool(slot, opts) { restored.push({slot,silent:opts.silent}); heldMode = 'tool'; activeTool = slot; }
   ${native}
+  ${input}
   ${flask}
   const F = window.AlchemyFlasks;
   F.init({
@@ -188,6 +198,49 @@ const run = new Function('assert', `
   gear.rangedFlaskLoadout=[];
   assert.equal(F.throwSelectedRangedFlask(),false);
   assert.equal(F.rangedFlaskDebug().lastAttempt.reason,'empty-selected-slot');
+  // Physical RB taps during a frame hitch must not silently open the selection arch.
+  gear.rangedFlaskLoadout=['venom']; currentArea='cave'; F.update(0);
+  const controllerTap=combatInputExecutor('controller:Button5');
+  assert.equal(controllerTap('combatInput','press'),true);
+  assert.equal(pendingTimers.size,0,'Controller uses observed still-down samples, never a wall-clock timer');
+  clock+=500; // The release was observed after a long frame, with no held sample past the threshold.
+  assert.equal(controllerTap('combatInput','release'),true);
+  assert.equal(F.rangedFlaskDebug().lastInput.reason,'throw-started');
+  assert.equal(arcOpens,0);
+  F.update(.27);F.update(.02);F.update(0,.22);
+  assert.equal(inventory.flask0,undefined);
+  assert.equal(F.rangedFlaskDebug().lastThrow.phase,'released');
+  inventory.flask0=1;currentArea='farm';F.update(0);
+  const controllerHold=combatInputExecutor('controller:Button5');
+  controllerHold('combatInput','press');clock+=350;
+  assert.equal(heldRangedCombatInput.openIfHeld(clock),true);
+  assert.equal(heldRangedCombatInput.openIfHeld(clock+10),true);
+  assert.equal(arcOpens,1,'Repeated held samples never reset the chosen highlight');
+  controllerHold('combatInput','release');
+  assert.equal(arcCommits,1);assert.equal(inventory.flask0,1);
+  const keyboard=combatInputExecutor('keyboard:KeyQ');
+  keyboard('combatInput','press');
+  assert.equal(pendingTimers.size,1);
+  heldRangedCombatInput.openFlasks(); // Mouse wheel opens early.
+  assert.equal(pendingTimers.size,0,'Early wheel open clears the pending hold timer');
+  keyboard('combatInput','cancel');
+  assert.equal(arcCloses,1);assert.equal(inventory.flask0,1);
+  gear.rangedFlaskLoadout=[];
+  const empty=combatInputExecutor('keyboard:KeyQ');
+  empty('combatInput','press');empty('combatInput','release');
+  assert.equal(F.rangedFlaskDebug().lastInput.reason,'empty-selected-slot');
+  assert.match(toasts.at(-1),/Assign a flask/);
+  gear.rangedFlaskLoadout=['venom'];
+  // An unrelated legacy recipe/context failure must not prevent flask ownership resolution.
+  inventory.obsoletePotion=1;
+  window.AlchemySystem.POTION_ITEMS.obsoletePotion={recipeId:'removed'};
+  window.AlchemySystem.potionCategoryState=()=>{throw Error('unrelated restorative query');};
+  const touch=combatInputExecutor('touch-combat:2');
+  touch('combatInput','press');touch('combatInput','release');
+  assert.equal(F.rangedFlaskDebug().lastInput.reason,'throw-started');
+  F.update(.27);F.update(.02);F.update(0,.22);
+  assert.equal(inventory.flask0,undefined);
+  assert.equal(inventory.obsoletePotion,1);
 `);
 run(assert);
 console.log('Quick flask native handoff, release, cancellation and ordinary-item regressions passed.');
