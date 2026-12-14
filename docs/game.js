@@ -29503,6 +29503,7 @@
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.
+          window.HipGripPose?.pinVisuals(currentArea,player,playerMesh); // Only attached hip-biters; existing painted neck and live leg pivots.
           renderWorldPasses(now);
           window.PerfProfiler?.end(worldRenderPerf);
         }
