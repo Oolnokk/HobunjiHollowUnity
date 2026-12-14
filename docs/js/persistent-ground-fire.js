@@ -166,8 +166,11 @@
       while(zones.length&&(zones.length>=MAX_ZONES||tileCount()+patch.cells.size>MAX_TILES))dispose(zones.shift());
       zones.push(patch);buildVisual(patch);
     }
-    if(touched)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3,projectDown};
-    return touched>0;
+    // Resolve actual 3D impact contact even when no ground tile accepts the flame.
+    const worldTargets = (source === 'fireFlask' || source === 'flameShattercask') &&
+      window.AdventuringTools?.igniteArea?.({area,x:px,y:floorY,z:pz,radius:range,allowCamps:!!creditOpts});
+    if(touched||worldTargets)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3,projectDown,worldTargets:!!worldTargets};
+    return touched>0 || !!worldTargets;
   }
   // Test live tile flames using their physical world-space extent, never asynchronous particle bounds.
   // Called only when an unlit torch strikes; no new render objects or frame work.

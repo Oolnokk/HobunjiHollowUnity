@@ -2174,13 +2174,17 @@
     return true;
   }
 
-  function igniteTorchMelee(zoneId, matches) {
+  function igniteTorchMelee(zoneId, matches, all = false) {
     if (!deps?.isZoneArea(zoneId) || zoneId !== deps.getCurrentArea()) return false;
     const meshes = _banditCampMeshes.get(zoneId);
-    const tent = _banditZoneTents(zoneId).find(prop => !prop.destroyed && !prop.burning && matches(meshes?.get(prop.id)?.mesh));
-    if (!tent) return false;
-    burnBanditTent(zoneId, tent);
-    return true;
+    let ignited = false; // Area flames may catch several tents at once.
+    for (const tent of _banditZoneTents(zoneId)) {
+      if (tent.destroyed || tent.burning || !matches(meshes?.get(tent.id)?.mesh)) continue;
+      burnBanditTent(zoneId, tent);
+      ignited = true;
+      if (!all) break;
+    }
+    return ignited;
   }
 
   function igniteTorchSegment(zoneId,start,end,maxT=1,radius=0) {
