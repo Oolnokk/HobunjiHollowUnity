@@ -90,6 +90,7 @@
 
   const owners=new Set();
   const ownerByRig=new WeakMap();
+  const ownerByRoot=new WeakMap(); // Avatar root -> owner, for js/overwear-hand-occlusion.js's hand-off check.
   const installedScenes=new WeakSet();
   const stats={owners:0,tiltDraws:0,wingPasses:0,wingRewrites:0,wingSkipped:0,lastMoved:0,lastCovered:0,lastFacing:0,lastNearest:null,lastMode:'',overwearStatus:''};
 
@@ -440,7 +441,7 @@
       tilt:{left:tiltCache(),right:tiltCache()},meshSide:new WeakMap(),seenScenes:new WeakSet(),
       wings:[],wingByAttribute:new Map(),
       overwear:{generation:0,status:'none',extras:null,profile:undefined,front:null,back:null,width:0,height:0,gridKey:'',grids:null}};
-    ownerByRig.set(rig,owner); // Weak: the shoulder tilt is looked up per draw; only wing owners join the iterated set.
+    ownerByRig.set(rig,owner);ownerByRoot.set(root,owner); // Weak: the shoulder tilt is looked up per draw; only wing owners join the iterated set.
     let top=rig.group||root;while(top.parent)top=top.parent;
     if(top.isScene)installScene(top); // Lazily installed from the first hand draw otherwise.
     const api={
@@ -454,7 +455,7 @@
         if(owner.disposed)return;
         owner.disposed=true;owner.overwear.generation++;
         for(const state of owner.wings)restoreWing(state);
-        owners.delete(owner);ownerByRig.delete(rig);stats.owners=owners.size;
+        owners.delete(owner);ownerByRig.delete(rig);if(ownerByRoot.get(root)===owner)ownerByRoot.delete(root);stats.owners=owners.size;
       },
       debug(){
         return {status:owner.overwear.status,wings:owner.wings.length,weighted:owner.wings.reduce((n,s)=>n+s.indices.length,0),
@@ -472,6 +473,15 @@
     tiltFor(rig,side,camera){const owner=ownerFor(rig);if(!owner||!S)return null;const t=computeTilt(owner,side,camera);return {valid:t.valid,angleDeg:t.angle*180/Math.PI,dz:t.dz};},
     getDebug(){return {...stats,revision,settings:getSettings(),owners:[...owners].map(o=>({status:o.overwear.status,wings:o.wings.length,
       tilt:{left:o.tilt.left.angle*180/Math.PI,right:o.tilt.right.angle*180/Math.PI}}))};},
+    // True when this avatar's far wing is kept behind its overwear by geometry (the wing
+    // really sits behind the portrait), so the older screen-space overwear stencil in
+    // js/overwear-hand-occlusion.js must not also cut the hand: that mask hides hand
+    // pixels over the overwear even when the hand is in front of it (an x-ray look).
+    geometricOverwearOcclusion(root){
+      const owner=root?ownerByRoot.get(root):null;
+      if(!owner||owner.disposed||!owner.wings.length||!settings.enabled||!settings.wing.enabled)return false;
+      return settings.wing.mode==='band'||owner.overwear.status==='ready'; // Until the mask bakes, the stencil keeps covering.
+    },
     debugOwners(){return [...owners].map(o=>({root:o.root,rig:o.rig,wingMeshes:o.wings.map(w=>w.mesh)}));}, // Headless/diagnostic access only.
     shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight,
   };
