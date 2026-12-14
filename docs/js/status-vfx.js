@@ -58,16 +58,18 @@ function setLivingGustHeld(entity,held){
  if(state)state.gustHeld=!!held;
 }
 function livingGustHit(entity,target,attackAngle){
+ try{
  const T=global.THREE,scene=global.WorldRenderPipeline?.getActiveScene?.();
  if(!T||!scene||!entity||!target||global.Combat?.shouldPresentCombatVfx?.(entity,scene)===false)return;
  const attackerRoot=rootFor(entity),targetRoot=rootFor(target);if(!attackerRoot?.getWorldPosition||!targetRoot?.getWorldPosition||!inScene(attackerRoot,scene)||!inScene(targetRoot,scene))return;
  const now=global.performance?.now?.()??Date.now(),start=new T.Vector3(),end=new T.Vector3(),aim=new T.Vector3();
- function position(actor,root,out){const anatomy=anatomyFor(actor,root,now);if(!anatomy.resolve?.('chest',out)){root.getWorldPosition(out);out.y+=.55;}return out;}
+ function position(actor,root,out){try{const anatomy=anatomyFor(actor,root,now);if(anatomy.resolve?.('chest',out))return out;}catch(_){}root.getWorldPosition(out);out.y+=.55;return out;}
  position(entity,attackerRoot,start);position(target,targetRoot,end);
  if(!Number.isFinite(start.x+start.y+start.z+end.x+end.y+end.z))return;
  const angle=Number.isFinite(attackAngle)?attackAngle:Number(entity.angle);
  if(Number.isFinite(angle))aim.set(Math.cos(angle),0,Math.sin(angle));else aim.subVectors(end,start).normalize();
  if(gustImpacts.length>=12)gustImpacts.shift();gustImpacts.push({scene,start,end,aim,at:now});ensure();
+ }catch(error){lastError=String(error.message||error);} // Presentation failure must never interrupt a committed hit.
 }
 function belongsTo(node,root){for(let p=node;p;p=p.parent)if(p===root)return true;return false;}
 function anatomyFor(entity,root,now){
