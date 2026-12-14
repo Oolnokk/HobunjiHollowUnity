@@ -907,7 +907,7 @@
       const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
       entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
     } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
-    if ((id === 'bleedingHealth' || window.GpuMagicStatusVfx?.has(id)) && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Presentation start/stop only; never process per-point recovery.
+    if ((previousAmount > 0) !== (entity.afflictions[id] > 0) && (id === 'bleedingHealth' || window.GpuMagicStatusVfx?.has(id))) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Presentation start/stop only; never process per-point recovery.
     if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);

@@ -96,9 +96,10 @@ function createBatch(scene,limit=capacity){
  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
  scene.add(mesh);
  const position=new T.Vector3(),scale=new T.Vector3(),toward=new T.Vector3(),cameraRotation=new T.Quaternion(),sceneRotation=new T.Quaternion(),matrix=new T.Matrix4(),inverse=new T.Matrix4(),tint=new T.Color();
- let count=0,dropped=0,ready=false,disposed=false;
+ const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap); // Palette/style buffers change only when slot ownership changes.
+ let count=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
-   count=0;dropped=0;ready=!!camera&&!disposed;
+   count=0;dropped=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    if(!ready)return;
    scene.updateWorldMatrix(true,false);inverse.copy(scene.matrixWorld).invert();
    camera.getWorldQuaternion(cameraRotation);toward.set(0,0,1).applyQuaternion(cameraRotation);
@@ -114,9 +115,13 @@ function createBatch(scene,limit=capacity){
      // but normal world depth still occludes it behind walls and other actors.
      position.addScaledVector(toward,.055).applyMatrix4(inverse);
      scale.set(p.size,p.size,1);matrix.compose(position,cameraRotation,scale);
-     mesh.setMatrixAt(count,matrix);tint.setHex(p.tint);
-     colors.setXYZ(count,tint.r,tint.g,tint.b);
-     styles.setXYZW(count,p.shape,p.frequency,p.speed,phase+i*.87);
+     mesh.setMatrixAt(count,matrix);
+     const slotPhase=Math.fround(phase+i*.87);
+     if(slotProfiles[count]!==p||slotPhases[count]!==slotPhase){
+       slotProfiles[count]=p;slotPhases[count]=slotPhase;appearanceDirty=true;
+       tint.setHex(p.tint);colors.setXYZ(count,tint.r,tint.g,tint.b);
+       styles.setXYZW(count,p.shape,p.frequency,p.speed,slotPhase);
+     }
      count++;
    }
  }
@@ -124,10 +129,10 @@ function createBatch(scene,limit=capacity){
  function end(){
    if(disposed)return;
    mesh.count=count;mesh.visible=ready&&count>0;
-   if(count){upload(mesh.instanceMatrix,count*16);upload(colors,count*3);upload(styles,count*4);}
+   if(count){upload(mesh.instanceMatrix,count*16);uploadBytes=count*64;if(appearanceDirty){upload(colors,count*3);upload(styles,count*4);uploadBytes+=count*28;}}
  }
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();}
- return Object.freeze({scene,begin,add,end,dispose,debugSnapshot:()=>({anchors:count,dropped,capacity:cap,drawCalls:count?1:0,backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-count,debugSnapshot:()=>({anchors:count,dropped,capacity:cap,uploadBytes,drawCalls:count?1:0,backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
