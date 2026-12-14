@@ -1044,7 +1044,7 @@
   // A committed directional step off a wilderness balcony is real airborne
   // movement, not a scripted teleport. This deliberately leaves manual
   // jumpFromBalcony alone for its existing authored jump-down/roll action.
-  function fallOffBalconyInAir(raw, outside) {
+  function fallOffBalconyInAir(raw, outside, windFall = null) {
     const player = deps?.player;
     const shelf = window.CliffRouteNetwork?.shelfAt?.(currentCliffNetwork(), player?.onCliffBalcony);
     if (!player || !shelf || player.climbing || !window.PlayerJump?.beginFlight || !outside) return false;
@@ -1052,6 +1052,14 @@
     if (length <= 0.01) return false;
     const nx = raw.x / length, nz = raw.y / length; // Normalized movement aimed across the shelf lip.
     const takeoffY = balconyTopAt(shelf, player.x / deps.TILE, player.y / deps.TILE); // Sample the final standing point inside the lip.
+    if (windFall) { // Wind may request a much longer stride than a manual step: sweep from the real feet to the departure point.
+      const sx = player.x / deps.TILE, sz = player.y / deps.TILE;
+      const count = Math.max(1, Math.ceil(Math.hypot(outside.x - sx, outside.z - sz) / .08));
+      for (let i = 1; i <= count; i++) {
+        const t = i / count;
+        if (window.PlayerJump.canOccupyAir?.(sx + (outside.x - sx) * t, sz + (outside.z - sz) * t, takeoffY) === false) return false;
+      }
+    }
     let launchX = outside.x, launchZ = outside.z; // Actual physical edge is slightly beyond the walkability inset.
     for (let probe = 0; probe < 8; probe++) {
       if (window.PlayerJump?.canOccupyAir?.(launchX, launchZ, takeoffY) === false) return false;
@@ -1066,7 +1074,7 @@
       x: launchX, y: takeoffY, z: launchZ,
       vx: nx * 0.6, vy: 0, vz: nz * 0.6,
       safeX: player.x / deps.TILE, safeZ: player.y / deps.TILE,
-    }, { source: 'cliff balcony fall', deliberate: true });
+    }, { source: windFall ? 'windblown balcony fall' : 'cliff balcony fall', deliberate: !windFall, windFall });
     if (!flight) { player.onCliffBalcony = balconyId; return false; }
     window.FallSystem?.clearEdgeIntent?.(player);
     player._edgeToe = 0;
@@ -1094,10 +1102,16 @@
     }
     const raw = deps.getMovementInput?.() || { x: 0, y: 0 };
     const length = Math.hypot(raw.x, raw.y);
-    if (length > 0.22) {
-      const distance = Math.min(1, length) * 2.1 * Math.max(0, dt); // Travel in tiles for both the destination and the blocker sweep.
-      const x = player.x / deps.TILE + raw.x / length * distance;
-      const z = player.y / deps.TILE + raw.y / length * distance;
+    const reference = 2.1 * Math.max(0, dt); // Native balcony walk budget, in tiles.
+    const intentX = length > .22 ? raw.x / length * Math.min(1, length) * reference : 0;
+    const intentZ = length > .22 ? raw.y / length * Math.min(1, length) * reference : 0;
+    const rs = window.ResourceSystem;
+    const motion = rs?.hasWindblown?.(player) ? rs.composeMovement?.(player, intentX, intentZ, { mode: 'walk', scalarApplied: true, reference, dt, voluntary: length > .22, airborne: false }) : null;
+    const dx = motion?.x ?? intentX, dz = motion?.y ?? intentZ;
+    const distance = Math.hypot(dx, dz); // Travel in tiles for both the destination and the blocker sweep.
+    if (distance > 1e-6) {
+      const x = player.x / deps.TILE + dx;
+      const z = player.y / deps.TILE + dz;
       const supported = window.CliffElevatedSurfaces?.canStandOn
         ? window.CliffElevatedSurfaces.canStandOn(net, shelf.id, x, z, -0.12)
         : window.CliffRouteNetwork.shelfContains(shelf, x, z, -0.12);
@@ -1115,6 +1129,13 @@
       }
       if(supported&&!blocked) {
         player.x = x * deps.TILE; player.y = z * deps.TILE;
+        if (motion?.wind) rs.commitMovement?.(player, motion, 1);
+      } else if(!blocked && motion?.wind && motion.windStrength > 0 && dx * motion.windX + dz * motion.windY > 1e-6) {
+        // Involuntary downwind movement skips the deliberate hold at the lip.
+        // Never use a scripted fallback if physical collision prevents release.
+        const fell = fallOffBalconyInAir({ x: dx, y: dz }, { x, z }, motion);
+        rs.commitMovement?.(player, motion, fell ? Math.min(1, Math.hypot(player.x / deps.TILE - fromX, player.y / deps.TILE - fromZ) / distance) : 0);
+        if (fell) return true; // Do not run any old shelf logic after physical flight owns the actor.
       } else if(!blocked) {
         // A locked gate stops movement. At a genuine ledge edge the player
         // stops at the lip and must hold outward briefly to step off, so
@@ -1130,6 +1151,7 @@
           }
         }
       }
+      if (motion?.wind && blocked) rs.commitMovement?.(player, motion, 0);
       if (supported && !blocked) { window.FallSystem?.clearEdgeIntent?.(player); player._edgeToe = 0; }
     } else if (player._edgeCommitS) { window.FallSystem?.edgeIntent?.(player, dt, false); player._edgeToe = 0; }
     player.vx = 0; player.vy = 0;
