@@ -42,6 +42,30 @@ const block=source.slice(start,stop);
 const geometryAPI=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber', 'const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2; let lastHeadshot=null; '+block+';return {headshotForImpact,headshotZone,impactPower};')(window,THREE,deps,()=>body,a=>a.node,(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
 const shot=(actor,x,y,r=.01)=>geometryAPI.headshotForImpact(actor,new Vec(x,y,-2),new Vec(x,y,-.9),r);
 assert(shot(humanoid,0,2.5),'centroid shot classifies even on a short step across the body AABB');
+
+ // Exercise the actual hostile avatar metadata producer rather than constructing
+ // an idealized humanoid fixture that already has the required detection tag.
+ const banditSource = fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
+ const rigStart = banditSource.indexOf('    if (frontNeckSkin) {\n      group.userData.sourceCanvas = originalHeadRigFront;');
+ const rigEnd = banditSource.indexOf('\n    if (roster.specialLichId',rigStart);
+ assert(rigStart >= 0 && rigEnd > rigStart,'locate the live hostile rig metadata producer');
+ const buildHostileRig = new Function('window','headPixels','neckPivotPx', `
+   const group = {userData:{}}, originalHeadRigFront = {};
+   const frontNeckSkin = {neckLocal:{x:0,y:0},mesh:{}};
+   const headGate = null, headMaskCanvas = null, roster = {appearance:{speciesId:'test'}};
+   ${banditSource.slice(rigStart,rigEnd)}
+   return group;
+ `);
+ const detected = {method:'head-sprite-alpha-centroid',centroidPx:{x:50,y:25},boundsPx:{left:40,right:60,top:15,bottom:35}};
+ const hostile = {...humanoid,isBandit:true,node:buildHostileRig(window,detected,{x:50,y:35})};
+ assert(shot(hostile,0,2.5),'actual hostile rig metadata enables humanoid headshots');
+ assert(!shot(hostile,0,1.4),'hostile torso does not become a headshot');
+ assert.equal(geometryAPI.impactPower({itemKey:'crossbow'},hostile,new Vec(0,2.5,-2),new Vec(0,2.5,-.9),.01).multiplier,2);
+ const fallbackHostile = {...hostile,node:buildHostileRig(window,{method:'full-avatar-fallback',centroidPx:{x:50,y:25},boundsPx:null},{x:50,y:25})};
+ assert(!shot(fallbackHostile,0,2.5),'fallback pivot is not a real hostile head');
+ const missingHostile = {...hostile,node:buildHostileRig(window,null,{x:50,y:25})};
+ assert(!shot(missingHostile,0,2.5),'missing head mask cannot award a headshot');
+
 assert(!shot(humanoid,0,1.4),'torso is not a headshot');
 assert(!shot(humanoid,.6,2.5),'off-center shot is not a headshot');
 assert(!shot({...humanoid,node:{userData:{neckRig:{available:true,detectionMethod:'full-avatar-fallback'}}}},0,2.5),'missing head sprite cannot create speculative headshots');
