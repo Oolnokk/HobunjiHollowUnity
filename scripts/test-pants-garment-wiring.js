@@ -279,7 +279,7 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
 // Execute the production scoped-depth owner without constructing WebGL garments.
 {
  const source=fs.readFileSync('docs/js/pants-garment-renderer.js','utf8'); // Exercise the actual garment callback, independent of WebGL.
- const start=source.indexOf('    const depthBiasLimits=new Map();'),end=source.indexOf('    // Scratch matrices are per garment',start);
+ const start=source.indexOf('    const depthBiasLimits=new Map();'),end=source.indexOf('    const createMesh =',start);
  assert(start>=0 && end>start,'found scoped-depth owner in production source');
  let revision=0; // Simulates replacing placeholder feet with final GLBs after attaching the pants.
  const pushes=[]; // Records the actual draw-only offsets sent to the leg animator.
@@ -294,10 +294,9 @@ assert.strictEqual(hybrid.equippedCosmetics,undefined,'checking the hybrid does 
  assert.equal(handle.depthBiasBase,.3,'original attach-time depth bias remains the baseline after GLB replacement');
  assert.equal(handle.getFootDepthBiasDebug().anatomyRevision,1,'mobile diagnostics still report the current GLB anatomy revision');
  assert.equal(pushes.at(-1),0,'GLB replacement alone cannot change the foot-depth offset');
- handle.setDepthBiasLimit('close-contact',null);assert.equal(handle.maskUniforms.uPantsDepthBias.value,.1);assert.equal(handle.cuffDepthLimit,.1);
+ handle.setDepthBiasLimit('close-contact',null);assert.equal(handle.maskUniforms.uPantsDepthBias.value,.1);
  handle.setDepthBiasLimit('other',null);assert.equal(handle.maskUniforms.uPantsDepthBias.value,.3,'last release restores the original attach-time pull');
- assert.equal(pushes.at(-1),0,'releasing a garment cuff scope never displaces the feet');
- assert.equal(handle.cuffDepthLimit,Infinity,'last scope release restores unrestricted cuff clearance');
+ assert.equal(pushes.at(-1),.3,'original paired-animation scope behavior remains intact');
  assert(!source.slice(start,end).includes('footFrontLift'),'GLB bounds rescans are removed from the scoped-depth owner');
 }
 {

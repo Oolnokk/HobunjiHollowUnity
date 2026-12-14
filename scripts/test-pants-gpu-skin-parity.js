@@ -60,30 +60,8 @@ const portraitRestZ = model.getObjectByName('frontPlane').position.z; // Genuine
 assert(handle.basePositions.every((coordinate, i) => (i % 3 !== 2) || Math.abs(coordinate - portraitRestZ) < 1e-6),
   'unanimated pants lie on the portrait plane, never 0.012 units in front of opaque portrait pixels');
 
-// Pants now own their cuff depth; attaching clothing must never move the actual feet.
-// Exercise the exact affine target on both camera sides and projection types.
-{
-  const box = {min:{x:-.1,y:-.08,z:-.2},max:{x:.1,y:.12,z:.3}};
-  const rest = new THREE.Vector3(.2,.1,0);
-  for (const reverse of [false,true]) for (const perspective of [false,true]) {
-    const view = new THREE.Matrix4().makeRotationY(reverse ? Math.PI : 0);
-    view.setPosition(0,0,-5);
-    const inverse = view.clone().invert(), shoe = view.clone();
-    shoe.setPosition(.3,.5,-4);
-    const out = new THREE.Matrix4();
-    assert(Renderer.buildCameraCuffMatrix(out,inverse,view,shoe,box,rest.x,rest.y,perspective,.1,Infinity));
-    const seam = rest.clone().applyMatrix4(out).applyMatrix4(view);
-    const toe = reverse ? .2 : .3;
-    assert(seam.z > -4 + toe, 'cuff lies in front of the nearest foot extent');
-    if(perspective) {
-      assert(Math.abs(seam.x / -seam.z - .3/4)<1e-6);
-      assert(Math.abs(seam.y / -seam.z - .5/4)<1e-6);
-    } else {assert(Math.abs(seam.x-.3)<1e-6);assert(Math.abs(seam.y-.5)<1e-6);}
-    const edge = rest.clone().add(new THREE.Vector3(.1,0,0)).applyMatrix4(out).applyMatrix4(view);
-    assert(Math.abs(edge.z-seam.z)<1e-6,'cuff is camera-facing');
-    assert(!Renderer.buildCameraCuffMatrix(out,inverse,view,shoe,box,rest.x,rest.y,perspective,.1,0),'zero-depth scope bypasses the cuff');
-  }
-}
+// The feet remain farther from the camera than the coplanar pants: the separate camera-space
+// foot push must be recalculated when the garment depth moves to the portrait's rest plane.
 const nearFoot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshBasicMaterial());
 nearFoot.position.set(0, 0.2, 0.1); // A foot projects 0.15 avatar-local units ahead of its portrait.
 model.add(nearFoot);
@@ -94,7 +72,8 @@ const footCheck = Renderer.attach(THREE, {
   garmentRecord: rigs.garments.pants_basic, characterRecord: rigs.characters.__default, meshBudget: 'npc',
 });
 assert(footCheck, 'depth-check pants attach to the same actual avatar');
-assert.strictEqual(footPush, 0, 'garment attachment leaves foot depth unchanged');
+assert(Math.abs(footPush - 0.16) < 1e-5,
+  'a foot protruding 0.15 ahead of the portrait is pushed 0.16 behind the coplanar pants, including safety margin');
 footCheck.dispose(); model.remove(nearFoot); nearFoot.geometry.dispose(); nearFoot.material.dispose();
 const material = new THREE.MeshBasicMaterial();
 handle.mesh = new THREE.Mesh(handle.geometry, material); handle.material = material; model.add(handle.mesh);

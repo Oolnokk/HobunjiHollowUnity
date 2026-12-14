@@ -546,7 +546,7 @@
       }
       // The ring is looped around the pole where the 2D calf bone crosses the spline (not at a spline vertex).
       const crossing = Core.boneSplineCrossing(legBones[side].knee, legBones[side].ankle, polyline);
-      rings[side] = { crossing, anchor: sampleAt(crossing), influence, hoop }; // Reuse the authored ankle neighborhood for the camera-facing cuff.
+      rings[side] = { crossing, anchor: sampleAt(crossing), influence };
     }
     // Debug splines: the belt spline and the two ankle (leg opening) splines, as bilinear samples of the skinned grid so they
     // show exactly where those authored curves currently sit on the deformed garment.
@@ -606,9 +606,6 @@
     'uniform mat3 uPantsBoneM[4];',
     'uniform vec3 uPantsBoneT[4];',
     'uniform vec3 uPantsRingShift[2];',
-    'attribute vec2 pantsCuffWeight;',
-    'uniform vec2 uPantsCuffActive;',
-    'uniform mat4 uPantsCuffMatrix[2];',
   ].join('\n');
   const GPU_SKIN_VERTEX_BODY = [
     'if (uPantsGpuSkin > 0.5) {',
@@ -620,33 +617,10 @@
     '  pantsSkinned += uPantsRingShift[0] * pantsRingInfluence.x + uPantsRingShift[1] * pantsRingInfluence.y;',
     '  vPantsLocal = pantsSkinned.xy;', // The mask lives in portrait space: skinned, before the spine carries it.
     '  transformed = pantsSkinned + pantsSpineShift;',
-    '  vec2 cw = pantsCuffWeight * uPantsCuffActive;',
-    '  if (cw.x > 0.0 && cw.x >= cw.y) transformed = mix(transformed, (uPantsCuffMatrix[0] * vec4(position, 1.0)).xyz, cw.x);',
-    '  else if (cw.y > 0.0) transformed = mix(transformed, (uPantsCuffMatrix[1] * vec4(position, 1.0)).xyz, cw.y);',
     '} else {',
     '  vPantsLocal = position.xy - pantsSpineShift.xy;', // CPU path: the buffer already includes the spine shift.
     '}',
   ].join('\n');
-  // Build the old camera-facing cuff as an affine rest-grid -> model-space transform.
-  // Use the actual shoe's cached local envelope projected onto camera depth, not a per-frame mesh scan.
-  function buildCameraCuffMatrix(out, inverseView, view, footView, box, restX, restY, perspective, near, limit) {
-    const e = footView.elements, m = view.elements;
-    const distance = -e[14];
-    if (!box || !(distance > near) || !Number.isFinite(distance) || !(limit > 0)) return false;
-    const extent = Math.max(0, e[2] * (e[2] >= 0 ? box.max.x : box.min.x)
-      + e[6] * (e[6] >= 0 ? box.max.y : box.min.y)
-      + e[10] * (e[10] >= 0 ? box.max.z : box.min.z));
-    const push = Math.min(extent + Math.max(.001, extent * .02), limit, (distance - near) * .9);
-    const fraction = perspective ? push / distance : 0;
-    const scale = 1 - fraction; // Preserve the projected ankle centre and seam width in perspective.
-    const sx = Math.hypot(m[0], m[1], m[2]) * (m[0] < 0 ? -1 : 1) * scale;
-    const sy = Math.hypot(m[4], m[5], m[6]) * scale;
-    const x = e[12] * scale - restX * sx, y = e[13] * scale - restY * sy, z = e[14] + push;
-    if (!(push > 0) || !Number.isFinite(sx + sy + x + y + z)) return false;
-    out.set(sx, 0, 0, x, 0, sy, 0, y, 0, 0, 0, z, 0, 0, 0, 1).premultiply(inverseView);
-    return push; // Actual world-space clearance for the existing mobile diagnostic.
-  }
-
   let gpuSkinGlobal = true; // A/B switch for diagnostics (PantsGarmentRenderer.setGpuSkinning).
 
   // WebGPURenderer: the same GPU skin and overlay mask in TSL (js/node-material-ports.js).
@@ -662,7 +636,7 @@
     const arraySlot = (name, index, initial) => ports.fromDrawn(initial, frame => U(frame)?.[name]?.value?.[index]);
     let local = null; // vPantsLocal, shared by the position and opacity steps of one build.
     ports.extend(material, 'setupPosition', 'pants-gpu-skin', function pantsSkinNode(builder, base) {
-      const { attribute, positionGeometry, vec2, vec4, varying, select, mix } = THREE.TSL;
+      const { attribute, positionGeometry, vec2, varying, select } = THREE.TSL;
       const w0 = attribute('pantsSkinW0', 'vec4'), w1 = attribute('pantsSkinW1', 'float');
       const ring = attribute('pantsRingInfluence', 'vec2'), spine = attribute('pantsSpineShift', 'vec3');
       const bone = i => arraySlot('uPantsBoneM', i, new THREE.Matrix3()).mul(positionGeometry).add(arraySlot('uPantsBoneT', i, new THREE.Vector3()));
@@ -671,11 +645,7 @@
       const gpu = slot('uPantsGpuSkin', 0).greaterThan(0.5);
       // The mask lives in portrait space: skinned, before the spine carries it (CPU path: the buffer includes the shift).
       local = varying(select(gpu, skinned.xy, positionGeometry.xy.sub(spine.xy)), 'vPantsLocal');
-      const cw = attribute('pantsCuffWeight', 'vec2').mul(slot('uPantsCuffActive', new THREE.Vector2()));
-      const right = cw.y.greaterThan(cw.x); // Match GLSL's deterministic left tie-break.
-      const cuff = i => arraySlot('uPantsCuffMatrix', i, new THREE.Matrix4()).mul(vec4(positionGeometry, 1)).xyz;
-      const posed = mix(skinned.add(spine), select(right, cuff(1), cuff(0)), select(right, cw.y, cw.x));
-      this.positionNode = select(gpu, posed, positionGeometry);
+      this.positionNode = select(gpu, skinned.add(spine), positionGeometry);
       return base();
     });
     ports.extend(material, 'setupDiffuseColor', 'pants-mask', function pantsMaskNode(builder, base) {
@@ -704,14 +674,11 @@
     handle.geometry.setAttribute('pantsSkinW0', new THREE.BufferAttribute(w0, 4));
     handle.geometry.setAttribute('pantsSkinW1', new THREE.BufferAttribute(w1, 1));
     handle.geometry.setAttribute('pantsRingInfluence', new THREE.BufferAttribute(ring, 2));
-    handle.geometry.setAttribute('pantsCuffWeight', new THREE.BufferAttribute(handle.cuffWeights || new Float32Array(count * 2), 2));
     Object.assign(handle.maskUniforms, {
       uPantsGpuSkin: { value: 0 },
       uPantsBoneM: { value: [0, 1, 2, 3].map(() => new THREE.Matrix3()) },
       uPantsBoneT: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
       uPantsRingShift: { value: [new THREE.Vector3(), new THREE.Vector3()] },
-      uPantsCuffActive: { value: new THREE.Vector2() }, // Per-draw valid sides; zero leaves ordinary skinning untouched.
-      uPantsCuffMatrix: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
     });
     handle.gpuSkinOption = enabled !== false;
     handle.gpuSkinActive = false;
@@ -1008,7 +975,6 @@
         for (const index of [sample.i, sample.i + 1, sample.i + stride, sample.i + stride + 1]) waistOwners[index] = 1;
       }
       const cuffOwners = new Uint8Array(stride * stride);
-      const cuffWeights = handle.cuffWeights = new Float32Array(stride * stride * 2); // Static GPU cuff blend, zero for skirts.
       for (let sideIndex = 0; fitCuffs && sideIndex < LEG_SIDES.length; sideIndex++) {
         const side = LEG_SIDES[sideIndex];
         for (const sample of handle.splineSpec[side + 'Ankle'].samples) {
@@ -1021,11 +987,6 @@
           for (const side of LEG_SIDES) if (handle.rings[side]) handle.rings[side].influence[i] = 0;
           continue;
         }
-        if (fitCuffs && cuffOwners[i] !== 3) for (let sideIndex = 0; sideIndex < LEG_SIDES.length; sideIndex++) {
-          const ring = handle.rings[LEG_SIDES[sideIndex]];
-          if (!ring || (cuffOwners[i] && cuffOwners[i] !== (1 << sideIndex))) continue;
-          cuffWeights[i * 2 + sideIndex] = (cuffOwners[i] ? 1 : ring.hoop[i]) * (1 - handle.waistWidthInfluence[i]);
-        }
         if (handle.waistWidthInfluence[i] > 0 || (cuffOwners[i] !== 1 && cuffOwners[i] !== 2)) continue;
         const calfChannel = cuffOwners[i] === 1 ? 2 : 4;
         for (let c = 0; c < 5; c++) handle.weights[i * 5 + c] = c === calfChannel ? 1 : 0;
@@ -1037,7 +998,7 @@
     }
     installGpuSkin(THREE, handle, gpuSkin);
 
-    const depthBiasLimits=new Map(); // Paired close-contact animations may limit the garment's camera-facing cuff displacement.
+    const depthBiasLimits=new Map(); // Paired close-contact animations may limit the feet-behind-pants cosmetic push.
     let appliedFootDepthBias=0; // Report the current drawing-only foot offset in mobile diagnostics.
     const applyFootDepthBias=()=>{
       let bias=handle.depthBiasBase||0; // Restores normal pants coverage automatically when animation scopes release.
@@ -1045,9 +1006,7 @@
       appliedFootDepthBias=bias;
       handle.footOcclusionSuspended=depthBiasLimits.size>0 && bias===0; // Honor exact-contact animation scopes.
       handle.maskUniforms.uPantsDepthBias.value=bias;
-      handle.cuffDepthLimit = Infinity; // Only explicitly scoped limits cap the physical shoe clearance.
-      for (const value of depthBiasLimits.values()) handle.cuffDepthLimit = Math.min(handle.cuffDepthLimit, value);
-      legHandle.setFootDepthPush?.(0); // Feet remain at their genuine 3D depth, including during scoped poses.
+      legHandle.setFootDepthPush?.(bias); // Do not move the garment or the physical foot placement.
     };
     handle.setDepthBiasLimit=(owner,limit=null)=>{
       if(!owner)return false;
@@ -1057,41 +1016,14 @@
       applyFootDepthBias();
       return true;
     };
-    handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()],cameraCuffs:handle.cuffDebug||null,footOcclusion:handle.footOcclusion||null}); // Diagnostic snapshot on mobile.
-    // Scratch matrices are per garment, reused for both cuffs and all color/depth replays.
-    const cuffView = new THREE.Matrix4(), cuffInverse = new THREE.Matrix4(), cuffFootView = new THREE.Matrix4();
-    handle.cuffFeet = [null, null]; // Refreshed with the neutral fit after GLB/anatomy changes.
-    handle.cuffRest = [new THREE.Vector2(), new THREE.Vector2()]; // Authored rest seam centre, after waist/cuff fitting.
-    handle.cuffDebug = { mode: 'camera-facing', activeLeft: false, activeRight: false, leftPush: 0, rightPush: 0, footOffset: 0 };
-    function prepareCameraCuffs(mesh, camera) {
-      const uniforms = handle.maskUniforms, active = uniforms.uPantsCuffActive.value;
-      active.set(0, 0);
-      handle.cuffDebug.activeLeft = handle.cuffDebug.activeRight = false;
-      handle.cuffDebug.leftPush = handle.cuffDebug.rightPush = 0;
-      if (!fitCuffs || !handle.gpuSkinActive || handle.disposed || handle.appearance.cut === 'underwear'
-          || !(handle.cuffDepthLimit > 0) || !camera?.matrixWorldInverse) return;
-      cuffView.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
-      if (!(Math.abs(cuffView.determinant()) > 1e-12)) return;
-      cuffInverse.copy(cuffView).invert();
-      const near = Number(camera.near) > 0 ? camera.near : .001;
-      for (let i = 0; i < LEG_SIDES.length; i++) {
-        const shoe = handle.cuffFeet[i], rest = handle.cuffRest[i];
-        if (!shoe?.parent || !shoe.userData?.groundSupportBox || !handle.rings[LEG_SIDES[i]]) continue;
-        cuffFootView.multiplyMatrices(camera.matrixWorldInverse, shoe.matrixWorld);
-        const push = buildCameraCuffMatrix(uniforms.uPantsCuffMatrix.value[i], cuffInverse, cuffView, cuffFootView,
-            shoe.userData.groundSupportBox, rest.x, rest.y, camera.isPerspectiveCamera === true, near, handle.cuffDepthLimit);
-        if (!push) continue;
-        if (i === 0) { active.x = 1; handle.cuffDebug.activeLeft = true; handle.cuffDebug.leftPush = push; }
-        else { active.y = 1; handle.cuffDebug.activeRight = true; handle.cuffDebug.rightPush = push; }
-      }
-    }
+    handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()],footOcclusion:handle.footOcclusion||null}); // Diagnostic snapshot on mobile.
     const createMesh = canvas => {
       const surface = global.HobunjiSpritePngSurface;
       const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
       // Pants and the portrait share the exact rest plane. Favor the portrait on coplanar pixels
       // from EITHER camera direction; a negative polygon offset (and the old +0.012 local depth)
       // previously forced the garment in front of opaque portrait art. Animated legs still use
-      // genuine 3D depth; only the ankle neighborhoods may face the camera in front of their shoes.
+      // genuine 3D depth, while the separate foot camera-depth push keeps feet behind pants.
       const overrides = { side: DOUBLE_SIDE, depthTest: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 };
       const material = surface?.makeMaterial ? surface.makeMaterial(THREE, texture, `${name}-pants`, overrides) : new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.01, ...overrides });
       // Pixels covered by arm/overwear/pauldron/hood art stay in front of the pants: the portrait underneath shows through there.
@@ -1102,7 +1034,7 @@
         Object.assign(shader.uniforms, handle.maskUniforms);
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', `#include <common>\nvarying vec2 vPantsLocal;\n${GPU_SKIN_VERTEX_DECLARATIONS}`)
-          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${GPU_SKIN_VERTEX_BODY}`); // GPU skin blends the local cuff geometry without moving the waist or shoes.
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${GPU_SKIN_VERTEX_BODY}`); // No depth pull here: pants are pure 3D proximity against the avatar's own planes; the feet are pushed away instead.
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', '#include <common>\nvarying vec2 vPantsLocal;\nuniform sampler2D uPantsMask;\nuniform float uPantsMaskOn;\nuniform vec2 uPantsMaskO;\nuniform vec4 uPantsMaskInv;')
           .replace('#include <alphatest_fragment>', 'if (uPantsMaskOn > 0.5) { vec2 pd = vPantsLocal - uPantsMaskO; vec2 pc = vec2(uPantsMaskInv.x * pd.x + uPantsMaskInv.y * pd.y, uPantsMaskInv.z * pd.x + uPantsMaskInv.w * pd.y); float pantsInside = step(0.0, pc.x) * step(pc.x, 1.0) * step(0.0, pc.y) * step(pc.y, 1.0); diffuseColor.a *= 1.0 - pantsInside * texture2D(uPantsMask, vec2(pc.x, 1.0 - pc.y)).a; }\n#include <alphatest_fragment>');
@@ -1145,14 +1077,6 @@
         handle.material?.dispose?.();
         handle.texture?.dispose?.();
         handle.mesh.material = material;
-      }
-      if (!handle.cuffDrawInstalled) {
-        const mesh = handle.mesh, before = mesh.onBeforeRender; // Preserve earlier compositor hooks.
-        mesh.onBeforeRender = function cameraCuffsBefore(renderer, scene, camera, ...args) {
-          before?.call(this, renderer, scene, camera, ...args);
-          prepareCameraCuffs(this, camera);
-        };
-        handle.cuffDrawInstalled = true;
       }
       if (handle.portraitPriority && !handle.restorePriorityColor) handle.restorePriorityColor = installPortraitPriorityColor(handle.mesh);
       handle.restorePriorityColor?.(); // Safe across asynchronous material swaps.
@@ -1609,7 +1533,7 @@
     handle.model.updateMatrixWorld?.(true);
     const worldElements = handle.model.matrixWorld.elements;
     handle.depthBiasBase = footLift * Math.hypot(worldElements[0], worldElements[1], worldElements[2]); // How far the feet protrude toward the camera, in world units.
-    handle.maskUniforms.uPantsDepthBias.value = handle.depthBiasBase; // Historical depth diagnostic; actual cuff clearance follows its own shoe envelope.
+    handle.maskUniforms.uPantsDepthBias.value = handle.depthBiasBase; // Stored feet-covering distance (scoped limits can lower it); drives the feet's depth push, not the garment.
     if (!handle.captureRest()) { handle.dispose(); return null; } // Never bind a new garment to an invalid stance.
     applyFootDepthBias();
     handle.baseOriginal = new Float32Array(handle.basePositions); // The art as the portrait places it, before the alignment below (which is redone whenever the rest stance changes).
@@ -1736,23 +1660,6 @@
         return Math.max(...xs) - Math.min(...xs);
       };
       handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : autoSeed ? 'automatic-seed' : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
-      // Fit the two camera-facing rest centres from the same bilinear ankle seam used by the skin.
-      // The physical left/right mapping follows the authored portrait mirror, including late GLB replacements.
-      if (fitCuffs) for (let i = 0; i < LEG_SIDES.length; i++) {
-        const side = LEG_SIDES[i], physical = portraitsFlipped() ? 1 - i : i;
-        handle.cuffFeet[i] = footObjects?.[physical] || legHandle.group?.getObjectByName?.(LEG_SIDES[physical] + '_foot') || null;
-        const sample = handle.rings[side]?.anchor;
-        if (!sample) continue;
-        const base = handle.basePositions, stride = (SEGMENTS + 1) * 3;
-        const index = sample.i * 3;
-        const a = index, b = index + 3, c = index + stride, e = c + 3;
-        const sampleAxis = axis => {
-          const top = base[a + axis] + (base[b + axis] - base[a + axis]) * sample.fx;
-          const bottom = base[c + axis] + (base[e + axis] - base[c + axis]) * sample.fx;
-          return top + (bottom - top) * sample.fy;
-        };
-        handle.cuffRest[i].set(sampleAxis(0), sampleAxis(1));
-      }
       const restPosition = handle.geometry.getAttribute('position'); // CPU/debug preview also sees the latest rest hem immediately.
       restPosition.array.set(handle.basePositions);
       restPosition.needsUpdate = true;
@@ -1903,7 +1810,7 @@
   }
 
   global.PantsGarmentRenderer = Object.freeze({
-    beginFootOcclusion, finishFootOcclusion, buildCameraCuffMatrix, // Geometry regression hook for the shared WebGL/WebGPU cuff transform.
+    beginFootOcclusion, finishFootOcclusion,
     attach,
     attachToLegs,
     syncPresentation,
@@ -1927,6 +1834,6 @@
     taperTorsoBeltPoint, // Geometry regression hook to prove the same alpha width adjustment does not change knees/ankles.
     posteriorPortraitYForAvatar: (THREE, avatarGroup, legGroup) => { const plane = findPortraitPlane(avatarGroup), nodes = findLegNodes({ group: legGroup }); return plane && nodes ? posteriorPortraitY(THREE, avatarGroup, plane, nodes) : null; },
     hasRigFor: (speciesId, gender, garmentId = DEFAULT_GARMENT_ID) => !!(rigConfig().garments?.[garmentId] && resolveCharacter(speciesId, gender)),
-    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, alphaDrawTriangles: h.alphaDrawTriangles ?? null, fullGridTriangles: 2 * h.segments * h.segments, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation. Pants use roughly two default portraits worth of triangles; transparent cells are omitted from color submissions. Camera-facing GPU cuffs keep shoes at physical depth; no live owner-foot stencil draws.' }),
+    debugSnapshot: () => ({ live: handles.size, garments: Object.keys(rigConfig().garments || {}), characters: Object.keys(rigConfig().characters || {}), footDepthBias: [...handles].filter(h => !h.disposed).slice(0, 12).map(h => ({ name: h.name, ...h.getFootDepthBiasDebug?.(), neckTurnSamples: h.neckTurnSampleCount || 0, alphaDrawTriangles: h.alphaDrawTriangles ?? null, fullGridTriangles: 2 * h.segments * h.segments, portraitPriority: h.portraitPriority === true })), lastChange: 'Authored waistbands retain width and centre; missing waist values use automatic torso alpha fitting. Cuffs still fit the feet; waistband follows portrait neck rotation. Pants use roughly two default portraits worth of triangles; transparent cells are omitted from color and owner-foot stencil submissions.' }),
   });
 })(window);
