@@ -25,6 +25,7 @@
   const listeners = new Set();
   let respawnPoint = null;             // (player) => { x, y, areaId? } | null
   let ticking = false;
+  let simulationOwned = false; // Production gameLoop supplies the same capped, hit-stop-aware dt as local bleed-out and rescue holds.
 
   const emit = (type, player, extra) => {
     const ev = { type, id: window.ActorRegistry?.idOf(player) || null, ...extra };
@@ -164,15 +165,25 @@
   const noteKillBy = player => revive(player, 'kill');
 
   function update(dt) {
+    if (!Number.isFinite(dt) || dt < 0) return;
     for (const p of tracked) {
       const s = states.get(p);
       if (s) { s.remainingS -= dt; if (s.remainingS <= 1e-9) die(p, 'bleed-out'); }
     }
   }
 
+  function useSimulationClock() {
+    simulationOwned = true;
+    if (ticking) window.RuntimeFrameScheduler?.unregister?.('RemotePlayerState');
+    ticking = false;
+  }
+
   function ensureTicking() {
-    if (ticking || !window.RuntimeFrameScheduler?.register) return;
-    window.RuntimeFrameScheduler.register('RemotePlayerState', frame => update(Math.max(0, Number(frame?.deltaMs) || 0) / 1000), {
+    if (simulationOwned || ticking || !window.RuntimeFrameScheduler?.register) return;
+    // Standalone adapters keep their scheduler owner; production never double-ticks.
+    window.RuntimeFrameScheduler.register('RemotePlayerState', frame => {
+      if (!simulationOwned) update(Math.max(0, Number(frame?.deltaMs) || 0) / 1000);
+    }, {
       phase: 'pre-game', owner: 'RemotePlayerState', description: 'Bleed-out timers and respawn for non-local players.',
     });
     ticking = true;
@@ -195,7 +206,7 @@
   });
 
   window.RemotePlayerState = {
-    attach, detach, applyHit, noteKillBy, revive, applyRevivePulses, getHoldButton, getHoldTarget, hasDownedInArea, update, isDowned, remainingBleedOutS, onEvent, setRespawnPoint,
+    attach, detach, applyHit, noteKillBy, revive, applyRevivePulses, getHoldButton, getHoldTarget, hasDownedInArea, useSimulationClock, update, isDowned, remainingBleedOutS, onEvent, setRespawnPoint,
     debugSnapshot: () => Array.from(tracked).map(p => ({ id: window.ActorRegistry?.idOf(p), health: p.health, downed: isDowned(p), remainingS: remainingBleedOutS(p) })),
   };
   window.DamageAuthority?.setRemotePlayerHandler?.(applyHit); // Hits on any non-local player land here.

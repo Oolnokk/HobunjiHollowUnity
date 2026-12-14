@@ -85,6 +85,17 @@ local.x = 500; dummy.follow(true);
 scheduled.DevDummyPlayer({ deltaMs: 1000 });
 assert.ok(d.x > 100, 'follows the local player');
 
+// Production switches to the game's exact simulation delta, never raw scheduler time as well.
+nowMs += 5000;
+dmg.hit(d, 999, 0, 0, 0, {});
+assert.equal(rps.remainingBleedOutS(d), 10);
+rps.useSimulationClock();
+scheduled.RemotePlayerState?.({ deltaMs: 20000 });
+assert.equal(rps.remainingBleedOutS(d), 10, 'raw scheduler cannot double-tick after ownership changes');
+rps.update(.5);
+assert.equal(rps.remainingBleedOutS(d), 9.5, 'game-simulation dt is the only countdown');
+assert(rps.noteKillBy(d));
+
 // Despawn leaves only the local player.
 assert.equal(dummy.despawn(), true);
 assert.equal(reg.playerCount(), 1);

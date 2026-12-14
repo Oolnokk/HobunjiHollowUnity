@@ -29075,6 +29075,8 @@
             window.CompanionDowned?.update?.(dt); // Downed-companion timers/pose and deferred revive teleports (js/companion-downed.js).
           }
           window.PlayerDowned?.update?.(dt); // Bleed-out timer and Health pin while the player is down (js/player-downed.js).
+          window.RemotePlayerState?.update?.(dt); // Same simulation clock as local downing and held rescue, including pause/hit-stop.
+          window.TribeCamps?.advanceRescues?.(dt); // Planner validates contact; gameLoop owns actual rescue pulse timing.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) window.Rootledoots?.tick?.(dt); // Module returns immediately outside eligible zones and throttles chunk checks.
           window.PlayerCrawl?.update?.(dt); // Lean/lowering channels and blend for the downed crawl (js/player-crawl.js).
           // Runs in every area so any phase of a mount transition is cleared
@@ -35996,6 +35998,8 @@
         getBaseYaw: () => playerMesh.rotation.y,
         getPlayerMesh: () => playerMesh,
       });
+      window.RemotePlayerState?.useSimulationClock?.(); // Avoid raw browser-frame time on the combat rescue countdown.
+      window.TribeCamps?.useSimulationClock?.(); // NPC rescue pulses use the exact same game simulation delta.
       window.PlayerDowned?.init({
         player, showToast,
         die: reason => respawnPlayer(reason),

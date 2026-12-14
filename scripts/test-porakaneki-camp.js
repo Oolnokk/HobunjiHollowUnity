@@ -872,6 +872,19 @@ function hunterDebug(api, zoneId, campId, index) {
     assert.equal(petRevivals,1);
     api.__test.refreshRescueAssignments();api.__test.updateChunkEcology();
     assert.equal(a._chunkCombatTarget,threat,'resume combat after rescue');
+    // Production separates 5Hz planner contact from simulation-clock pulses.
+    playerDown=true;playerRemaining=10;
+    contextWindow.TribeCamps.useSimulationClock();
+    api.__test.refreshRescueAssignments();
+    assert(api.__test.tryRescue(ha,.2));
+    assert.equal(playerRemaining,10,'planner does not credit raw wall time in production');
+    contextWindow.TribeCamps.advanceRescues(.25);
+    assert.equal(playerRemaining,10,'partial simulation pulse');
+    contextWindow.TribeCamps.advanceRescues(.25);
+    assert.equal(playerRemaining,11,'one completed simulation pulse');
+    a.staggered=true;contextWindow.TribeCamps.advanceRescues(1);a.staggered=false;
+    assert.equal(playerRemaining,11,'incapacitation between planner ticks prevents additional pulses');
+    playerDown=false;api.__test.refreshRescueAssignments();
     playerDown=true;player.physicalFeetY=3;
     api.__test.refreshRescueAssignments();
     for(let i=0;i<16;i++)api.__test.tryRescue(ha,.2);

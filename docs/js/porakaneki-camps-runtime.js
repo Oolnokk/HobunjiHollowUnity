@@ -43,6 +43,7 @@
   const burnedTentIds = new Set(); // World/cycle-scoped hunting tent destruction ledger.
   let burnIdentity = null, burnWorld = null, burnCycle = 0, burnDirty = false, nextBurnSave = 0;
   const rescueAssignments = new Map(); // One live rescuer per downed target, allocated only while rescue is needed.
+  let simulationOwnsRescueClock = false; // Production uses gameLoop dt; standalone planners retain their original tick adapter.
   let rescueRetries = new WeakMap(); // Short per-rescuer backoff when a physical approach is blocked.
   const RESCUE_REACH_TILES = 1.8, RESCUE_STALL_S = 3; // Reach and no-progress limits for the existing movement planner.
   const tribeRuntimes = []; // Every created tribe, in creation order; later tribes place their camps around earlier tribes' sites.
@@ -114,6 +115,16 @@
     if (target === local) return !!window.PlayerDowned?.isDowned?.();
     if (window.ActorRegistry?.isPlayer?.(target)) return !window.ActorRegistry.isElsewhere(target, currentArea()) && !!window.RemotePlayerState?.isDowned?.(target);
     return !!window.CompanionDowned?.isDowned?.(target) && (!target.areaId || target.areaId === currentArea());
+  }
+  function rescueContactValid(entity, assignment) {
+    const target = assignment.target;
+    return assignment.inContact && !window.DevTestingSwitchbox?.flags?.noNpcBehavior &&
+      entity.health > 0 && !entity._deathTransitionStarted && !entity.tzatzulCapturedBy && !entity._cliffClimb?.obstacleHop &&
+      entity.areaId === currentArea() && entity.avatarRef?.group?.visible !== false &&
+      !entity.prone && !(entity.knockbackT > 0) && !window.Combat?.isStaggered?.(entity) &&
+      entity.health >= assignment.lastHealth && rescueTargetValid(target) &&
+      Math.hypot(entity.x - target.x, entity.y - target.y) <= combatDeps.TILE * RESCUE_REACH_TILES &&
+      (!Number.isFinite(entity.physicalFeetY) || !Number.isFinite(target.physicalFeetY) || Math.abs(entity.physicalFeetY - target.physicalFeetY) < .9);
   }
   function refreshRescueAssignments() {
     const local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player;
@@ -2575,8 +2586,7 @@
     const target = assignment.target;
     assignment.inContact = false; // Each planner step revalidates contact for a natural rally finishing in place.
     if (!canRescue(entity) || !rescueTargetValid(target)) { rescueAssignments.delete(entity); return false; }
-    const T = combatDeps.TILE, local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps.player;
-    const playerTarget = target === local || window.ActorRegistry?.isPlayer?.(target); // Existing local/remote player and pet timers remain authoritative.
+    const T = combatDeps.TILE;
     if (!assignment.started) {
       assignment.started=true; // Cancel the actual staged attack owner before the first rescue movement.
       window.Combat?.cancelStagedForAttacker?.(entity);
@@ -2633,8 +2643,17 @@
     if (tookDamage) assignment.progress=0;
     else {
       assignment.inContact = true;
-      assignment.progress += Math.min(Math.max(0, Number(dt) || 0), TICK_INTERVAL_S * 2); // Include ordinary scheduler jitter, not long hitches.
+      assignment.advance = advanceRescue; // Owning tribe handles completion/logging; no per-frame closure allocation.
+      assignment.hunterId = hunter.id;
+      if (!simulationOwnsRescueClock) advanceRescue(entity, assignment, Math.min(Math.max(0, Number(dt) || 0), TICK_INTERVAL_S * 2));
     }
+    return true; // Rescue takes precedence over even an already committed shared-enemy encounter.
+  }
+
+  function advanceRescue(entity, assignment, dt) {
+    const target = assignment.target, local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps.player;
+    const playerTarget = target === local || window.ActorRegistry?.isPlayer?.(target);
+    assignment.progress += dt;
     const interval = window.PlayerDowned?.CONFIG?.revivePulseSeconds ?? 0.5;
     const pulses = Math.floor((assignment.progress + 1e-9) / interval);
     if (pulses > 0) {
@@ -2645,11 +2664,10 @@
           : window.CompanionDowned?.applyRevivePulses?.(target.stableId,pulses,entity,'tribal-rescue');
       if (success) {
         rescueAssignments.delete(entity);
-        state.lastReason = `tribal-rescue:${hunter.id}:${playerTarget?'player':target.stableId}`;
+        state.lastReason = `tribal-rescue:${assignment.hunterId}:${playerTarget?'player':target.stableId}`;
         window.__farmLog?.(`[${KEY}] ${state.lastReason}`, 'wildlife');
       }
     }
-    return true; // Revival takes precedence over even an already committed shared-enemy encounter.
   }
 
   function updateDetailedHunter(hunter, dt, sleeping = false) {
@@ -2723,7 +2741,7 @@
     if (hunter.entity?._cliffClimb?.obstacleHop) {
       const assignment=rescueAssignments.get(hunter.entity);
       if(assignment){
-        assignment.progress=0;assignment.stalledS+=dt;
+        assignment.progress=0;assignment.inContact=false;assignment.stalledS+=dt;
         if(assignment.stalledS>=RESCUE_STALL_S){
           rescueRetries.set(hunter.entity,{target:assignment.target,until:nowMs()+4000});
           rescueAssignments.delete(hunter.entity);
@@ -3247,9 +3265,19 @@
       return null;
     },
     hasSharedEnemyNearby: entity => hasSharedEnemyNearby(entity),
+    useSimulationClock() { simulationOwnsRescueClock = true; },
+    advanceRescues(dt) {
+      if (!simulationOwnsRescueClock || !rescueAssignments.size || !(dt > 0) || !Number.isFinite(dt)) return;
+      for (const [entity, assignment] of rescueAssignments) {
+        if (!rescueContactValid(entity, assignment)) {
+          assignment.progress = 0; assignment.inContact = false; continue;
+        }
+        assignment.advance?.(entity, assignment, dt);
+      }
+    },
     isActivelyRescuing(target) { // Consult existing assignments only on a pet's rally-completion edge.
       for (const [entity, assignment] of rescueAssignments) {
-        if (assignment.target === target && assignment.inContact && entity.health > 0 && !entity.prone && !(entity.knockbackT > 0) && !window.Combat?.isStaggered?.(entity) && entity.health >= assignment.lastHealth && rescueTargetValid(target)) return true;
+        if (assignment.target === target && rescueContactValid(entity, assignment)) return true;
       }
       return false;
     },
