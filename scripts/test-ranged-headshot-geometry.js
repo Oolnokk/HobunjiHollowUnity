@@ -111,6 +111,10 @@ assert(!shot(missingHostile,0,2.5),'missing head mask cannot award a headshot');
   const mountedGeometry=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber','const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2;let lastHeadshot=null;'+block+';return {headshotForImpact};')(window,THREE,broadDeps,broad.actorHitbox,actorNode,(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
   assert(mountedGeometry.headshotForImpact(mounted,new Vec(1.5,3,-2),new Vec(1.5,3,-.49),.01),'actual elevated rider head is classified');
   assert(!mountedGeometry.headshotForImpact(mounted,new Vec(0,.5,-2),new Vec(0,.5,-.49),.01),'lower-body shot is not a rider headshot');
+  // This ray crosses the lower body, then would reach the displaced head if
+  // extended. A hit on the first component must not tunnel into the second.
+  assert(!mountedGeometry.headshotForImpact(mounted,new Vec(-.6,-.5,0),new Vec(.1,.667,0),.01),'lower-body impact cannot become an extended-ray headshot');
+  assert(!mountedGeometry.headshotForImpact(mounted,new Vec(-.6,-.5,0),new Vec(1.5,3,0),.01),'lower body takes precedence even on a long projectile sweep');
   window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition=realResolver;
 }
 
