@@ -228,7 +228,7 @@
     if (!target?.addEventListener) return;
     const sourceFor = event => namespace + ':' + event.pointerId; // Shared identity for capture, loss and physical release.
     target.addEventListener('pointerdown', event => {
-      routePhysical(actionId, 'press', {source:sourceFor(event),event}, (_id, phase, detail) => {
+      routePhysical(actionId, 'press', {source:sourceFor(event),event,exclusive:handlers.exclusive===true}, (_id, phase, detail) => {
         if (phase === 'press') return handlers.press(detail.event);
         const terminal = detail.event || {pointerId:event.pointerId,type:'pointercancel'};
         return phase === 'release' ? handlers.release?.(terminal) : handlers.cancel?.(terminal);
