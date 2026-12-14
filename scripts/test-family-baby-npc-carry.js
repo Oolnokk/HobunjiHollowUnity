@@ -131,6 +131,34 @@ assert.match(burdens, /\} else clearNpcGrip\(entry\); \/\/ Back stow frees the h
 for (const where of [/onPickup: \(\) => \{\n\s*clearNpcGrip\(entry\);/, /child\.carryBy = null; child\.carryPose = null;\n\s*clearNpcGrip\(entry\);/, /entry\.disposing = true;\n\s*clearNpcGrip\(entry\);/])
   assert.match(burdens, where, 'grip released on hand-off / settle / discard');
 
+// Exercise the live mesh registry: rebuilds, hand-off and stow retire exact mesh identities.
+{
+  const start=burdens.indexOf('  function refreshNpcHeldMeshes(');
+  const end=burdens.indexOf('  function solveNpcCarry(',start);
+  const npcHeldEntries=new Set(),npcHeldMeshOwners=new Map();
+  const api=new Function('npcHeldEntries','npcHeldMeshOwners',
+    burdens.slice(start,end)+'\nreturn {refreshNpcHeldMeshes,clearNpcGrip};')(npcHeldEntries,npcHeldMeshOwners);
+  const art={isMesh:true,userData:{hobunjiFamilyBabyPhysicalCarry:true}};
+  const limb={isMesh:true,userData:{familyBabyLimbPart:true}};
+  const other={isMesh:true,userData:{}};
+  let visuals=[art,limb,other]; // Replacing an asynchronously loaded limb must retire its old mesh identity.
+  const entry={child:{id:'c1'},npcGripRoot:{userData:{proceduralHeldItemTarget:{familyBabyId:'c1'}}},
+    burden:{group:{traverse(fn){visuals.forEach(fn);}}}};
+  npcHeldEntries.add(entry); api.refreshNpcHeldMeshes(entry);
+  assert.deepEqual(entry.npcHeldMeshes,[art,limb]);
+  assert.equal(npcHeldMeshOwners.get(art),entry);
+  assert.equal(npcHeldMeshOwners.has(other),false);
+  const newLimb={isMesh:true,userData:{familyBabyLimbPart:true}};
+  visuals=[art,newLimb]; api.refreshNpcHeldMeshes(entry);
+  assert.equal(npcHeldMeshOwners.has(limb),false);
+  assert.equal(npcHeldMeshOwners.get(newLimb),entry);
+  const oldRoot=entry.npcGripRoot; api.clearNpcGrip(entry);
+  assert.equal(npcHeldEntries.size,0);
+  assert.equal(npcHeldMeshOwners.size,0);
+  assert.equal(entry.npcHeldMeshes,null);
+  assert.equal(oldRoot.userData.proceduralHeldItemTarget,null);
+}
+
 // Elbow runtime: the NPC target's elbows drive that NPC's arms; others are untouched.
 const window = { };
 vm.runInNewContext(runtime, { window, globalThis: window, console, Math, Number, Object, Array, String });
