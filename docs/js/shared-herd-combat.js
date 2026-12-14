@@ -3,6 +3,7 @@
   'use strict';
   const STEP_S = .25; // Group perception cadence, independent of render frame rate.
   const RETREAT_FRACTION = .35; // Living adults relative to the original group size.
+  const GRAZE_S = 90; // Shared route dwell time, measured in simulation seconds.
   const RETREAT_S = 20; // Prevent immediate re-engagement on the same grazing footprint.
   const SPECIES = new Set(['moot','voorg-ass','puktuk','uumkaoii-wild','uumkaoii']);
   const groups = new Map(); // Area-local records, rebuilt from the authoritative live roster.
@@ -45,10 +46,35 @@
     let best=null,d=0;
     for(const p of patches){const n=distance2(lead,{x:(p.centroid.x+.5)*tile,y:(p.centroid.y+.5)*tile});if(n>d){best=p;d=n;}}
     g.destination=best?{x:(best.centroid.x+.5)*tile,y:(best.centroid.y+.5)*tile}:null;
+    if(best)assignPatch(g,best,tile);
     for(const c of g.members){clearCombat(c);c._animalSleeping=false;c.scaleY=1;c.state='return';
-      if(g.destination){c.homeX=g.destination.x;c.homeY=g.destination.y;c.herdHomeX=c.homeX;c.herdHomeY=c.homeY;c.herdSleepX=c.homeX;c.herdSleepY=c.homeY;}
+      if(g.destination&&!best){c.homeX=g.destination.x;c.homeY=g.destination.y;}
     }
     window.__farmLog?.('[herd] '+g.herdKey+' retreated with '+g.members.length+'/'+g.initial,'wildlife');
+  }
+  function assignPatch(g,patch,tile) {
+    g.patchId=patch.id;g.dwell=GRAZE_S;
+    for(let i=0;i<g.members.length;i++){
+      const c=g.members[i],p=patch.tiles[Math.floor(i*patch.tiles.length/g.members.length)];
+      c.grazingPatchId=patch.id;c.grazingTile={x:p.x,y:p.y};
+      c.herdHomeX=(patch.centroid.x+.5)*tile;c.herdHomeY=(patch.centroid.y+.5)*tile;
+      c.homeX=(p.x+.5)*tile;c.homeY=(p.y+.5)*tile;c.herdSleepX=c.herdHomeX;c.herdSleepY=c.herdHomeY;
+      c.wanderTarget=null;c._travelPath=null;
+    }
+  }
+  function planGrazing(g,layout,tile,elapsed) {
+    const patches=(layout?.foliagePatches||[]).filter(p=>p.id!=null&&p.tiles?.length&&p.centroid);
+    if(!patches.length)return;
+    if(g.patchId==null){
+      const current=patches.find(p=>p.id===g.members[0].grazingPatchId)||patches.reduce((best,p)=>distance2(g.members[0],{x:(p.centroid.x+.5)*tile,y:(p.centroid.y+.5)*tile})<distance2(g.members[0],{x:(best.centroid.x+.5)*tile,y:(best.centroid.y+.5)*tile})?p:best);
+      assignPatch(g,current,tile);return;
+    }
+    if(!g.members.some(c=>c.state==='at-station-grazing'||c.state==='foraging-dig'||c.state==='foraging-chew'))return;
+    g.dwell-=elapsed;
+    if(g.dwell>0||patches.length<2)return;
+    const index=patches.findIndex(p=>p.id===g.patchId);
+    assignPatch(g,patches[(index+1)%patches.length],tile);
+    for(const c of g.members)if(!c._animalSleeping&&!c.prone&&!(c.knockbackT>0)&&!['herd-panic','chase','patrol-chase','fleeing-low-health'].includes(c.state)){c.state='return';window.WildlifeFoodWeb?.cancelForage?.(c);}
   }
   function end(g) {
     g.mode='idle';g.target=null;g.opponent=null;g.reason=null;
@@ -78,6 +104,7 @@
       }
       if(g.mode==='fight'&&(!live(g.target,area)||distance2(g.members[0],g.target)>(tile*16)**2))end(g);
       if(g.mode==='idle'){
+        planGrazing(g,layout,tile,elapsed);
         const mother=g.members.find(c=>c.isHerdMother);
         if(mother){
           const near=other=>live(other,area)&&other!==mother&&other.herdKey!==mother.herdKey&&distance2(mother,other)<=(tile*1.75)**2;
@@ -111,9 +138,9 @@
     const other=g.opponent?groups.get(g.area+'|'+g.opponent):null;
     const target=other?choose(c,other.members,g.area):g.target;if(!target)return false;
     c._animalSleeping=false;c.scaleY=1;c._voorgRearKickThreat=null;
-    const playerSide=target.isPlayer||target.isCompanion||(players||[]).includes(target);
+    const playerSide=target.isPlayer||(target.isCompanion&&!target.banditCompanion)||(players||[]).includes(target);
     c.state=playerSide?'chase':'patrol-chase';c.targetPlayer=playerSide?target:null;c.targetCreature=playerSide?null:target;
     return true;
   }
-  window.SharedHerdCombat=Object.freeze({tick,apply,onHit,controlled,fighting,opposing,eligible,snapshot:()=>[...groups.values()].map(g=>({key:g.key,mode:g.mode,initial:g.initial,living:g.members.length,reason:g.reason,opponent:g.opponent}))});
+  window.SharedHerdCombat=Object.freeze({tick,apply,onHit,controlled,fighting,opposing,eligible,snapshot:()=>[...groups.values()].map(g=>({key:g.key,mode:g.mode,initial:g.initial,living:g.members.length,reason:g.reason,opponent:g.opponent,patchId:g.patchId,dwell:g.dwell}))});
 })();
