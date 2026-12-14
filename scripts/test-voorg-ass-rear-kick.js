@@ -321,6 +321,35 @@ async function main() {
     }
   }
 
+  // Herd-owned animal fight: native kick retains its impact but cannot force individual flight.
+  const herdActor={...wild,id:'herd-voorg',x:0,y:0,stamina:100,health:80,herdKey:'a',state:'patrol-chase',attackCooldownT:0,
+    _animalAttack:null,_voorgRearKickSpent:false,_voorgRearKickThreat:null,_voorgRearKickCooldownUntil:0,
+    def:{...wild.def,attacks:['rearKick'],attackStaminaCost:10,attackCooldownS:2}};
+  const herdVictim={...target,x:30,y:0,health:50,herdKey:'b'};
+  const herdHits=[]; // Record the real dispatcher impact and exact target.
+  herdActor.targetCreature=herdVictim;
+  windowStub.SharedHerdCombat={fighting:c=>c===herdActor,controlled:c=>c===herdActor};
+  windowStub.ResourceSystem={spendStamina(c,cost){c.stamina-=cost;}};
+  windowStub.WildlifeSpawn={applyWildlifeSkirmishDamage(...args){herdHits.push(args);}};
+  windowStub.Combat.deps=companionDeps;
+  const herdKick=windowStub.VoorgAssRearKick;
+  const dispatcher=windowStub.Combat.animalAttacks;
+  assert(!herdKick.tryHerdAttack(herdActor,{...herdVictim,herdKey:'a'},30),'no same-herd kick');
+  assert(herdKick.tryHerdAttack(herdActor,herdVictim,30),'native rear kick starts against herd opponent');
+  assert.equal(herdActor.stamina,90);
+  await settle();
+  for(let i=0;i<300&&dispatcher.isBusy(herdActor);i++)dispatcher.update(herdActor,1/60);
+  assert(!dispatcher.isBusy(herdActor),'herd kick finishes normally');
+  assert.equal(herdHits.length,1);
+  assert.equal(herdHits[0][1],herdVictim);
+  assert.equal(herdHits[0][3].knockback,1900);
+  assert(herdHits[0][3].options.footingDamageMultiplier>=80);
+  assert.equal(herdActor.state,'patrol-chase','only herd may retreat');
+  assert.equal(herdActor.targetCreature,herdVictim);
+  assert.equal(herdActor._voorgRearKickSpent,false);
+  herdActor.attackCooldownT=0;
+  assert(!herdKick.tryHerdAttack(herdActor,herdVictim,30),'native signature cooldown also governs herd kicks');
+  assert(game.includes('VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist)'),'actual patrol chase dispatches herd rear kick');
   console.log('Voorg-Ass rear-kick split pose, delayed art, Footing, knockback, flee and companion cooldown passed.');
 }
 

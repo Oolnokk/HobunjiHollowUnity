@@ -142,7 +142,8 @@
     const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
     const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= Math.max(Number(actor.def.attackRangePx) || 0, Number(actor.def.chargeEngageRangePx) || 0));
     const eligible = canCharge || !attacks.includes('guardCharge') ? attacks : attacks.filter(id => id !== 'guardCharge');
-    const available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible;
+    let available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible; // Full hips do not block other attacks.
+    if(available.includes('rearKick')&&window.SharedHerdCombat?.fighting(actor)&&window.VoorgAssRearKick?.canUse(actor)===false)available=available.filter(id=>id!=='rearKick'); // Herd kicks share the existing signature cooldown, including player-facing fights.
     if(!available.length)return null;
     const index = Math.min(available.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * available.length)));
     return available[index];

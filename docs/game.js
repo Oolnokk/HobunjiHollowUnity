@@ -8644,7 +8644,7 @@
                 if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
-                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.acceleratingCharge&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c))))) {
+                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c))))) {
                   aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);

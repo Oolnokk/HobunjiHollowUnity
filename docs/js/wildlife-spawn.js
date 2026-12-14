@@ -221,17 +221,9 @@
       damage(target, Math.max(0, amount), attacker.x, attacker.y, knockback, opts);
       return;
     }
-    if(window.SharedHerdCombat?.opposing(attacker,target)||window.SharedHerdCombat?.fighting(attacker)&&window.SharedHerdCombat?.eligible(attacker)) {
-      damage(target,Math.max(0,amount),attacker.x,attacker.y,knockback,{...opts,friendlyFire:true,factionCombat:true}); // Real herd combat uses ordinary death authority, not the wildlife sparring floor.
-      return;
-    }
-    const factionTarget = target?.isBandit === true || target?.isTribeHunter === true || target?.isPorakanekiHunter === true || target?.banditCompanion === true;
-    if (factionTarget) {
-      // Predator-vs-humanoid encounters are real observed combat, not the
-      // abstract non-lethal wildlife sparring model. They can kill either
-      // faction, but remain tagged actor-vs-actor so Porakaneki reputation
-      // never mistakes a predator hit for player aggression.
-      damage(target, Math.max(0, amount), attacker.x, attacker.y, knockback, {...opts,friendlyFire:true,factionCombat:true});
+    if (isLethalWildlifeEncounter(attacker,target)) {
+      // Real herd/faction combat uses ordinary death authority, not the skirmish floor.
+      damage(target,Math.max(0,amount),attacker.x,attacker.y,knockback,{...opts,friendlyFire:true,factionCombat:true});
       return;
     }
     const floor = target.maxHealth * WILDLIFE_HP_FLOOR_FRACTION;

@@ -38,6 +38,24 @@
     return isVoorgAss(creature) && now >= (Number(creature?._voorgRearKickCooldownUntil) || 0);
   }
 
+  // Only committed herd fights may repeatedly use the native defensive kick without individually fleeing.
+  function tryHerdAttack(c,target,distance) {
+    const api=window.Combat?.animalAttacks, def=c?.def;
+    if(!def?.attacks?.includes(ATTACK_ID)||!isVoorgAss(c)||!canUse(c)||!api||api.isBusy(c)||
+        !window.SharedHerdCombat?.fighting(c)||!(c.health>0)||c.attackCooldownT>0||c.prone||c.onBranch||c._cliffClimb||c.climbing||
+        !target||target===c||target.isPlayer||target.isNpcWalker||!(target.health>0)||target.areaId!==c.areaId||
+        target._downed||target._denHidden||target._deathTransitionStarted||c.herdKey&&c.herdKey===target.herdKey||
+        !Number.isFinite(distance)||distance<0||distance>Math.max(Number(def.attackRangePx)||0,window.Combat.deps.TILE*1.18)||
+        !window.WildlifeSpawn?.applyWildlifeSkirmishDamage)return false;
+    const cost=Math.max(0,Number(def.attackStaminaCost)||0)*(window.AnimalAttackMastery?.stat(c,ATTACK_ID,'staminaCostMul')??1); // Normal mastery-adjusted base payment.
+    const tax=Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost')??1));
+    if(!Number.isFinite(c.stamina)||c.stamina<cost*tax)return false;
+    const ctx=api.fundSpecialBase(c,ATTACK_ID,{target,wildlifeTarget:true,herdBattle:true},cost,'herd rear kick');
+    if(!api.start(c,ATTACK_ID,ctx)){window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');return false;}
+    c.attackCooldownT=def.attackCooldownS||1;
+    return true;
+  }
+
   function frameKey(creature, rest) {
     const kind = 'voorg-ass'; // Both the herd mother and the adult use exactly the same keyed coat art.
     const signature = window.CreatureGeneticsRender?.genotypeSignature?.(kind, creature.genotype) || JSON.stringify(creature.genotype || null);
@@ -135,6 +153,7 @@
   function start(creature, state, context, deps) {
     const target = context?.target;
     state.target = target; // Strike is committed to the original target, even if it subsequently evades.
+    state.herdBattle = context?.herdBattle === true || !!window.SharedHerdCombat?.fighting(creature); // Group combat owns the post-kick retreat policy.
     state.stage = 'lunge'; // Selection commits immediately: no separate attack-range or AI retry gate.
     state.t = 0;
     state.lungeElapsedS = 0; // Logs the actual time spent moving when the committed charge stops.
@@ -162,7 +181,7 @@
     });
     state.angleToward = state.lungeAngle; // Remains locked through charge, turn, and strike.
     creature.scaleY = 1;
-    if (creature.isCompanion && !context?.feyHypedEcho) {
+    if ((creature.isCompanion || state.herdBattle) && !context?.feyHypedEcho) {
       const duration = Math.max(1000, Number(creature.def?.rearKickCooldownS || 9) * 1000);
       creature._voorgRearKickCooldownUntil = performance.now() + (Number.isFinite(duration) ? duration : DEFAULT_COOLDOWN_MS);
     }
@@ -264,7 +283,8 @@
     if (state) { state.kickParticleBatch = null; state.kickParticles = []; }
   }
 
-  function finish(creature) {
+  function finish(creature, state) {
+    if (state?.herdBattle || window.SharedHerdCombat?.controlled?.(creature)) return; // The group may continue attacking or retreat together; no unilateral escape.
     if (creature?._animalAttack?.hyped?.phase === 0) return; // Wild Voorg-Ass must complete both Hyped rear kicks before entering the fleeing AI state.
     if (!creature.isCompanion && isVoorgAss(creature)) {
       creature._voorgRearKickSpent = true; // Prevents repeated defensive kicks while this wild animal escapes.
@@ -295,6 +315,9 @@
     const hitOptions = { tag: 'blunt', attacker: creature, footingDamageMultiplier: footingMultiplier };
     const isPlayer = target === deps.player || (deps.players || []).includes(target);
     if (isPlayer) { if (window.DamageAuthority) window.DamageAuthority.hit(target, DAMAGE, creature.x, creature.y, KNOCKBACK_PX_S, hitOptions); else deps.damagePlayer(DAMAGE, creature.x, creature.y, KNOCKBACK_PX_S, hitOptions); }
+    else if (state.herdBattle && window.WildlifeSpawn?.applyWildlifeSkirmishDamage) window.WildlifeSpawn.applyWildlifeSkirmishDamage(creature,target,DAMAGE,{
+      knockback:KNOCKBACK_PX_S,options:hitOptions,damageCreature:deps.damageCreature,
+    }); // Same lethal faction authority as a bite; retain the real Footing multiplier.
     else if (creature.isCompanion && window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, DAMAGE, creature.x, creature.y, KNOCKBACK_PX_S, hitOptions);
     else deps.damageCreature(target, DAMAGE, creature.x, creature.y, KNOCKBACK_PX_S, hitOptions);
     deps.playCreatureClawHit?.(creature);
@@ -357,7 +380,7 @@
     applyKickSprite(creature, state, deps, REAR_LIFT_DEG * (1 - easing));
     if (state.t >= RECOVERY_S) {
       clearKickParticles(state);
-      finish(creature);
+      finish(creature, state);
       return false;
     }
     return true;
@@ -368,7 +391,7 @@
     creature.vx = 0;
     creature.vy = 0;
     // Genuine external interruption (e.g. death) still performs the existing retreat cleanup.
-    if (!creature.isCompanion && isVoorgAss(creature) && creature._voorgRearKickThreat) finish(creature);
+    if (!creature.isCompanion && isVoorgAss(creature) && creature._voorgRearKickThreat) finish(creature, creature._animalAttack?.state);
   }
 
   window.Combat?.animalAttacks?.register?.(ATTACK_ID, {
@@ -378,5 +401,5 @@
     isStriking: state => state?.stage === 'lunge' || state?.stage === 'strike',
     isWindingUp: state => state?.stage === 'windup',
   });
-  window.VoorgAssRearKick = Object.freeze({ isVoorgAss, canUse, isHoldingKickPose, tuning: { LUNGE_MAX_TILES, LUNGE_DURATION_S, LUNGE_SPEED_TILES_S, WINDUP_S, STRIKE_S, KICK_POSE_HOLD_S, RECOVERY_S, DAMAGE, KNOCKBACK_PX_S, DEFAULT_COOLDOWN_MS, MAX_CACHED_KICK_FRAMES, COMPOSITE_GRACE_S, REAR_LIFT_DEG, REAR_LIFT_STEPS, IMPACT_PARTICLE_COUNT }, cacheSize: () => spriteCache.size }); // Mobile console-free diagnostics.
+  window.VoorgAssRearKick = Object.freeze({ isVoorgAss, canUse, tryHerdAttack, isHoldingKickPose, tuning: { LUNGE_MAX_TILES, LUNGE_DURATION_S, LUNGE_SPEED_TILES_S, WINDUP_S, STRIKE_S, KICK_POSE_HOLD_S, RECOVERY_S, DAMAGE, KNOCKBACK_PX_S, DEFAULT_COOLDOWN_MS, MAX_CACHED_KICK_FRAMES, COMPOSITE_GRACE_S, REAR_LIFT_DEG, REAR_LIFT_STEPS, IMPACT_PARTICLE_COUNT }, cacheSize: () => spriteCache.size }); // Mobile console-free diagnostics.
 })();

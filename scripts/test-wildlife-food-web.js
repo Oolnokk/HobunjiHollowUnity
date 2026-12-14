@@ -113,4 +113,32 @@ assert.match(wildlife, /const wildPackGenotype = denGenotype/, 'wild Nelk share 
 assert.match(wildlife, /denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' \? 'large' : null/, 'wild Nelk adults keep Large presentation without changing genes');
 assert.match(game, /const visualGenotype = opts\.visualSizeClass && opts\.genotype/, 'the creature constructor separates adult display size from inheritable Size');
 assert.match(wildlife, /if \(herdGenotype\) herdGenotype\.sizeClass = 'large'/, 'wild Nazgraku continue spawning as Large foragers');
+// Run the real wildlife damage authority, not a duplicate implementation.
+vm.runInContext(wildlife,context,{filename:'wildlife-spawn.js'});
+const impacts=[]; // Exact requested damage and metadata at the native combat boundary.
+win.WildlifeSpawn.init({HOSTILE_BITE_KNOCKBACK_PX_S:15,damageCreature:(...args)=>impacts.push(args)});
+win.SharedHerdCombat={opposing:(a,b)=>!!a.herdKey&&!!b.herdKey&&a.herdKey!==b.herdKey,fighting:()=>false,eligible:()=>false,controlled:()=>false};
+const predator={x:1,y:2,def:{attackTag:'sharp'},herdKey:'a'};
+const neutral={health:22,maxHealth:100};
+const rival={...neutral,herdKey:'b'};
+const damageApi=win.WildlifeSpawn;
+assert(!damageApi.isLethalWildlifeEncounter(predator,neutral),'ordinary wildlife remains nonlethal');
+assert(damageApi.isLethalWildlifeEncounter(predator,rival),'opposing herds use lethal combat');
+assert(damageApi.isLethalWildlifeEncounter(predator,{isCompanion:true}));
+assert(damageApi.isLethalWildlifeEncounter(predator,{isBandit:true}));
+assert(!damageApi.isLethalWildlifeEncounter(predator,{isNpcWalker:true}));
+const namedImpact={knockback:222,options:{tag:'blunt',afflictionBonuses:{test:1},footingDamageMultiplier:80}};
+damageApi.applyWildlifeSkirmishDamage(predator,neutral,99,namedImpact);
+assert.equal(impacts[0][1],10,'ordinary named impact still obeys the preexisting 12% skirmish floor');
+assert.equal(impacts[0][4],222);
+assert.equal(impacts[0][5].tag,'blunt');
+assert.equal(impacts[0][5].footingDamageMultiplier,80);
+assert.equal(impacts[0][5].wildlifeSkirmishFloor,12);
+damageApi.applyWildlifeSkirmishDamage(predator,rival,99,namedImpact);
+assert.equal(impacts[1][1],99,'lethal herd impact is not clamped');
+assert.equal(impacts[1][5].factionCombat,true);
+assert.equal(impacts[1][5].attacker,predator);
+let wrapped=0; // Hyped echoes retain their own actor-local damage wrapper.
+damageApi.applyWildlifeSkirmishDamage(predator,rival,99,{...namedImpact,damageCreature:()=>wrapped++});
+assert.equal(wrapped,1);assert.equal(impacts.length,2);
 console.log('Wildlife food-web relationships and dig/defense regression passed');
