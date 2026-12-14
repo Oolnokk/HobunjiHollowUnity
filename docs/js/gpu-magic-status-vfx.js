@@ -439,7 +439,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    const list=parts(root);let demand=0;for(const o of list)if(visible(o,root)&&geometryBounds(o.geometry))demand++;
    if(!demand||demand>cap-used)return false;
    root.updateWorldMatrix(true,true);characterRoot?.updateWorldMatrix?.(true,false);const axes=characterRoot?.matrixWorld;
-   rootForward.set(0,0,1);rootUp.set(0,1,0);if(axes){rootForward.transformDirection(axes);rootUp.transformDirection(axes);}rootRise.copy(rootUp).sub(rootForward).normalize();rootDown.copy(rootUp).negate();rootBack.copy(rootForward).negate();
+   rootForward.set(0,0,1);rootUp.set(0,1,0);if(axes){rootForward.transformDirection(axes);rootUp.transformDirection(axes);}rootRise.copy(rootUp).sub(rootForward).normalize();rootDown.set(0,-1,0);rootBack.copy(rootForward).negate();
    worldFlow.set(direction?.x||0,0,direction?.y||0);if(worldFlow.lengthSq()<1e-8)worldFlow.set(1,0,0);screenFlow.set(fx,fy);
    const record=records[anchors]||(records[anchors]={frame:new T.Matrix4()});record.start=record.end=used;record.rock=p.shape===8;record.mask=0;record.fire=false;record.surface=null;
    let largest=0; // Use the main visible limb primitive, not the wrist socket, to fit the rock cloud.
@@ -562,7 +562,7 @@ function createMitosisPool(T,scene,limit,node){
    if(launch?.frame===frame)return; // Same family cannot duplicate detached volume on a stacked surface.
    if(!launch||launch.turn!==turn||launch.frame<frame-1){
      forward.set(0,0,1);up.set(0,1,0);if(characterRoot?.matrixWorld){forward.transformDirection(characterRoot.matrixWorld);up.transformDirection(characterRoot.matrixWorld);}
-     travelAxis.copy(up);if(fall)travelAxis.negate();else travelAxis.sub(forward).normalize();
+     if(fall)travelAxis.set(0,-1,0);else travelAxis.copy(up).sub(forward).normalize();
      if(sceneInverse)travelAxis.transformDirection(sceneInverse);
      p.copy(origin).addScaledVector(travelAxis,size*.32);
      // Choose a point on the actual expanded mesh, not on its rectangular
