@@ -26,6 +26,7 @@
   const recoveryAxis = new THREE.Vector3(1, 0, 0); // Used by recovery rolls; dodge direction blends X/Z while prone recovery keeps +X.
   const tumbleAxis = new THREE.Vector3(1, 0, 0); // Reused by player prone-hit flips without per-frame vector allocation.
   const tumbleRotation = new THREE.Quaternion(); // Reused by updateTumble; the recorded prone tail stays the neutral starting/ending pose.
+  const windProneFallbackAxis = new THREE.Vector3(1, 0, 0); // Stable horizontal fallback independent of earlier dodge direction.
   const windProneAxis = new THREE.Vector3(0, 1, 0); // Vertical-axis boomerang spin, distinct from the ordinary end-over-end tumble.
   const windProneRotation = new THREE.Quaternion(); // Reused across all wind-prone actors.
   const windProneBase = new THREE.Quaternion(); // Recorded horizontal base, kept independent of the ordinary tumble.
@@ -536,7 +537,7 @@
       state.pivot.quaternion.copy(CREATURE_BASIS_QUATERNION).multiply(windProneRotation).multiply(CREATURE_BASIS_INVERSE);
       state.pivot.position.y = (body.localPosition.y - state.baseBodyY + lift) * state.heightScale;
     } else if (playerPose) {
-      windProneBase.setFromAxisAngle(recoveryAxis, Math.PI / 2); // Safe horizontal fallback while the clip library is loading.
+      windProneBase.setFromAxisAngle(windProneFallbackAxis, Math.PI / 2); // Safe horizontal fallback while the clip library is loading.
       publishBodyPose(windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase), lift - .25, false, phase);
       return;
     } else {
@@ -820,7 +821,7 @@
   function update(dt) {
     const player = window.Combat?.deps?.player; // The local body's unique prone animation shares the existing ragdoll channel.
     if (window.ResourceSystem?.isWindblownProne?.(player)) {
-      if (!playback.active) {
+      if (!playback.active || (playback.bank !== 'breakThrow' && playback.bank !== 'tumble' && playback.bank !== 'windblown-prone')) {
         playback.active = true; playback.bank = 'breakThrow'; playback.clip = null; playback.direction = 'front';
       }
       if (!playback.clip) {
@@ -844,7 +845,7 @@
       playback.bank = 'breakThrow';
       playback.holding = true;
       if (tail) applyFrame(tail, tail, 0);
-      else publishBodyPose(windProneBase.setFromAxisAngle(recoveryAxis, Math.PI / 2), -.25); // Hold a non-spinning horizontal pose until the get-up owner takes over.
+      else publishBodyPose(windProneBase.setFromAxisAngle(windProneFallbackAxis, Math.PI / 2), -.25); // Hold a non-spinning horizontal pose until the get-up owner takes over.
       return;
     }
     if (playback.bank === 'tumble') {
