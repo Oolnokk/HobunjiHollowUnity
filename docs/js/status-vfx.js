@@ -26,6 +26,8 @@ function stop(state,key){
 function cleanup(state){stop(state,'puff');stop(state,'blood');state.root=null;state.localizedFire=false;}
 function disposeMagicBatch(){if(magicBatch){magicBatch.dispose();magicBatch=null;}for(const state of visibleMagic)state.localizedFire=false;}
 function remove(entity,state){cleanup(state);actors.delete(state);magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}if(entity)states.delete(entity);}
+const LEAD_WRAP_MS=360; // Reversible cosmetic transition; gameplay status expires immediately.
+function leadProgress(state,now){const a=state.leadWrap;if(!a)return 1;const t=Math.max(0,Math.min(1,(now-a.at)/LEAD_WRAP_MS));return a.from+(a.to-a.from)*t;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet')return;
  const flag=id==='bleedingHealth'?BLOOD:id==='exhausted'||id==='blackStamina'?PUFF:0;
@@ -33,7 +35,11 @@ function changed(entity,id,amount){
  if(!flag&&!magical)return;let state=states.get(entity);
  if(!state){if(!(amount>0))return;state={ref:typeof WeakRef==='function'?new WeakRef(entity):{deref:()=>entity},mask:0,puff:null,blood:null,root:null,missing:0,magic:new Set(),phase:(magicPhase++*.61803398875)%6.28318530718};states.set(entity,state);actors.add(state);}
  if(magical){
-   if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);state.tints?.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}}}
+   if(id==='leadboundStamina'){
+     const now=global.performance?.now?.()??Date.now(),to=amount>0?1:0;
+     if(state.leadWrap?.to!==to){state.leadWrap={at:now,from:state.leadWrap?leadProgress(state,now):0,to};}
+     if(to||state.magic.has(id)){state.magic.add(id);magicActors.add(state);}
+   }else if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);state.tints?.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}}}
  }else if(amount>0)state.mask|=flag;else{state.mask&=~flag;stop(state,flag===PUFF?'puff':'blood');}
  if(!state.mask&&!state.magic.size)remove(entity,state);ensure();
 }
@@ -101,6 +107,7 @@ function start(entity,state,root,scene,key,id,anchor,now){
 }
 function update(entity,state,scene,now,delta,cull){
  if(!entity||entity.health<=0){remove(entity,state);return;}
+ if(state.leadWrap?.to===0&&now-state.leadWrap.at>=LEAD_WRAP_MS){state.magic.delete('leadboundStamina');state.leadWrap=null;if(!state.magic.size)magicActors.delete(state);}
  if(entity.exhaustion?.active===false&&state.mask&PUFF){state.mask&=~PUFF;stop(state,'puff');}
  if(!state.mask&&!state.magic.size){remove(entity,state);return;}
  if(!scene||global.Combat?.shouldPresentCombatVfx?.(entity,scene)===false){if(state.root)cleanup(state);return;}
@@ -138,7 +145,7 @@ function drawMagic(scene,camera,now){
      const anatomy=anatomyFor(actor,root,now);
      state.localizedFire=false;
      const x=Number(actor.x),y=Number(actor.y);if(Number.isFinite(x+y)){const dx=x-state.motionX,dy=y-state.motionY;if(Number.isFinite(dx+dy)&&dx*dx+dy*dy>1e-6){state.flowX=dx;state.flowY=dy;}state.motionX=x;state.motionY=y;}motionSample.x=state.flowX||0;motionSample.y=state.flowY||0;
-     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const fire=magicBatch.add(id,anatomy,state.phase,direction,undefined,state.tints?.get(id));if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
+     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const fire=magicBatch.add(id,anatomy,state.phase,direction,undefined,state.tints?.get(id),null,id==='leadboundStamina'?leadProgress(state,now):1);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
    }
    magicBatch.end();magicError='';
  }catch(e){magicError=String(e.message||e);magicRetryAt=now+2000;disposeMagicBatch();}
