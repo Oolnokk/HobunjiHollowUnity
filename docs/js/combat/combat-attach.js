@@ -404,7 +404,7 @@
     c._banditLungeHopCurrent = 0;
     c._attachVisualSpread = 1;
     releaseRescuer(state, reason === 'rescued');
-    if (att && host && Number.isFinite(host.x)) { // Set down beside the host, never inside it.
+    if (att && host && Number.isFinite(host.x) && (!state.cfg.groundApproach || (att.stage==='attached' && c.health>0 && state.cfg.validateHost?.(c,host)!==false))) { // Set down beside the host, never inside it.
       const angle = Math.atan2(c.y - host.y, c.x - host.x) || Math.random() * Math.PI * 2;
       const away = d.TILE * 0.9;
       for (const a of [angle, angle + 1.2, angle - 1.2, angle + Math.PI]) {
@@ -538,7 +538,7 @@
       const dx = host.x - c.x, dy = host.y - c.y, dist = Math.hypot(dx, dy);
       const contact = cfg.contactPx ?? (cfg.groundApproach?Math.max(d.TILE*.45,Number(c.def?.attackRangePx)||d.TILE*.85):d.TILE * 0.45);
       const timeout=state.t >= (cfg.approachTimeoutS ?? 0.7);
-      const groundContact=cfg.groundApproach&&dist<=contact&&(window.Combat.meleeHit?.(c,host,{rangePx:contact,halfConeRad:Math.PI})??true);
+      const groundContact=cfg.groundApproach&&dist<=contact&&(!cfg.canLatch||cfg.canLatch(c,host))&&(window.Combat.meleeHit?.(c,host,{rangePx:contact,halfConeRad:Math.PI})??true);
       if(cfg.groundApproach&&!groundContact&&timeout){detach(c,state,'missed-contact');return false;} // No timeout teleport for grounded bites.
       if (cfg.groundApproach?groundContact:(dist <= contact || timeout)) {
         state.stage = 'attached'; state.t = 0;
@@ -551,7 +551,7 @@
         return true;
       }
       const attackSpeed = c.isCompanion ? Math.max(cfg.approachSpeedPxS ?? 520, d.TILE * (window.Combat?.animalAttacks?.companionLungeTuning?.maxTiles || 2.6) / (window.Combat?.animalAttacks?.companionLungeTuning?.durationS || 0.12)) : (cfg.approachSpeedPxS ?? 520); // Companions close quickly while keeping attach-specific hovering and host alignment.
-      const step = Math.min(dist, attackSpeed * dt);
+      const step = Math.min(dist, attackSpeed * dt, cfg.groundApproach?d.TILE*.25:Infinity); // Grounded approaches cannot tunnel on coarse ticks.
       const nx=c.x+dx/Math.max(.001,dist)*step,ny=c.y+dy/Math.max(.001,dist)*step;
       if(!cfg.groundApproach||!d.canOccupyAt||d.canOccupyAt(nx,ny,d.TILE*.2)){c.x=nx;c.y=ny;} // Only legacy airborne attaches ignore terrain.
       c.facing = Math.atan2(dy, dx);
@@ -568,7 +568,8 @@
     while (state.tickAcc >= interval) {
       state.tickAcc -= interval;
       if (cfg.onTick) cfg.onTick(c, host, state); else defaultTick(c, host, cfg);
-      if (!hostAlive(host)) { detach(c, state, 'host-died'); return false; }
+      if(state.ended||c._attachment?.host!==host)return false; // A lethal tick can synchronously release both grips.
+      if (!hostAlive(host)||(cfg.validateHost&&!cfg.validateHost(c,host))) { detach(c, state, 'host-died'); return false; }
     }
 
     if (state.id === 'swarm' && tryRescueSwarm(c, host, state, dt)) return false;

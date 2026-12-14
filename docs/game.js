@@ -860,7 +860,7 @@
         if(gripRelease){
           speedPxS=gripRelease.speed;
           const result=target===player?damagePlayer(gripRelease.damage,fromX,fromY,0,gripRelease.opts):damageCreature(target,gripRelease.damage,fromX,fromY,0,gripRelease.opts);
-          if(result?.lethal||target.health<=0||target._downed||target._deathTransitionStarted||target===player&&window.PlayerDowned?.isDowned?.())return;
+          if(result?.lethal||target.health<=0||target._downed||target._deathTransitionStarted||target===player&&window.PlayerDowned?.isDowned?.())return 'hip-grip-lethal';
         }
         const hitAngle = Math.atan2(target.y - fromY, target.x - fromX);
         if (target === player && target._freeJump?.phase === 'air') {
@@ -5981,6 +5981,7 @@
         if (window.FestivalDuels?.defeat?.(c)) return false;
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
+        window.HipGrip?.releaseAll(c,'death');
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
         window.BattleTactics?.releaseHook?.('target-death',c); // Restore the recorded pose and ground position before corpse ownership.
         c._deathTransitionStarted = true; // Prevent duplicate rewards and corpse creation from overlapping lethal events.
@@ -6210,8 +6211,8 @@
           }
         }
         const popupCredit = window.WorldPopupText?.isLocalCombatSource?.(dmgOpts?.attacker) === true; // Explicit attacker only; nearby NPC combat never earns credit.
-        if (fromX !== undefined) applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit);
-        if(c._deathTransitionStarted||c._downed||c.health<=0)return; // Release conversion can be lethal.
+        const shove=fromX!==undefined?applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit):null;
+        if(shove==='hip-grip-lethal'||c._deathTransitionStarted||c._downed||c.health<=0)return; // Release conversion can be lethal.
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
@@ -6265,8 +6266,8 @@
           // rule as damageCreature above, mirrored onto whatever combo/quick-
           // attack/charged-breaker strike the player was mid-windup on.
           window.Combat?.cancelAllStaged?.();
-          if (fromX !== undefined) applyKnockback(player, fromX, fromY, knockbackPxS * (resourceDamage.knockbackMultiplier ?? 1));
-          if(player.health<=0||window.PlayerDowned?.isDowned?.())return;
+          const shove=fromX!==undefined?applyKnockback(player, fromX, fromY, knockbackPxS * (resourceDamage.knockbackMultiplier ?? 1)):null;
+          if(shove==='hip-grip-lethal'||player.health<=0||window.PlayerDowned?.isDowned?.())return;
           applyHitStagger(player, true, player.angle, player.x, player.y, fromX, fromY, resourceDamage.footing);
           if (!player.prone) player._proneAirFallStartY = null; // Normal staggers never retain a stale aerial snapshot.
         }
@@ -6292,6 +6293,7 @@
       }); // Shared registry is initialized once and can be used by future sacred-ground mechanics.
 
       function respawnPlayer(reason = 'death') {
+        window.HipGrip?.releaseAll(player,'respawn'); // A new life cannot inherit a previous life’s attachments.
         window.ResourceSystem?.clearTimedDebuff?.(player, 'knockdown'); // No death/checkpoint may carry timed immobilization into the next life.
         player._temporaryKnockdownProne = false; // Reset 1.75x attack vulnerability and the temporary source before any respawn branch.
         if (player.prone) {
@@ -8764,7 +8766,7 @@
                   if (alignment.eligible) { c.facing = alignment.nextFacing; aimAngle = alignment.nextFacing; }
                 } else {
                 c.facing = alignment.desiredFacing;
-                const hadNamedAttack = !!def.attacks?.length;
+                const hadNamedAttack = !!def.attacks?.some(id=>id!=='hipGrip'); // A full pair of hips does not suppress the ordinary bite fallback.
                 const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd, targetPlayer); // Shared commit-time selection includes the animal's actual Guard Charge.
                 const specialCost = def.attackStaminaCost * (creatureSpecialId ? (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1) : 1); // Wild named attacks use the real selected mastery cost.
                 if (c.stamina < specialCost || (hadNamedAttack && !creatureSpecialId)) {
@@ -28967,6 +28969,7 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        window.HipGrip?.pruneInvalid(); // Check only the small active attachment set across scene transitions.
         if(bootResidencyPending&&gameStarted){
           const loader=window.LoadingScreenRuntime;
           const foreground=document.documentElement?.classList;

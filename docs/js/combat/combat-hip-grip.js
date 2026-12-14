@@ -6,16 +6,17 @@
   const ID='hipGrip', SLOW=.4, VULNERABILITY=.5, AFFIX_PER_HEALTH=2;
   const TICK_S=.5, DAMAGE_SCALE=.15, RELEASE_DAMAGE_PER_TILE=4; // Provisional: 30% ordinary bite damage per second; body-impact damage per lost tile.
   const SPECIES=new Set(['gar-wolf','gar-wolf-alpha','gar-wolf-den-mother','dabinggi-hound','puktuk']);
+  const riders=new Set(); // Only reserved/attached actors, never the wildlife roster.
   let last=null; // Mobile diagnostics contain scalar identifiers only.
   const kind=c=>c?.creatureKey||'';
   const eligible=c=>SPECIES.has(kind(c))&&!c._downed&&c.stableRole!=='shoulderPet'&&c.stableRole!=='mount';
   function withDefinition(key,def){return def&&SPECIES.has(key)&&!def.attacks?.includes(ID)?{...def,attacks:[...(def.attacks||[]),ID]}:def;}
-  function grips(host,approach=false){
-    const out=[];for(const c of host?._attachedBy||[]){const a=c._attachment;if(a?.id===ID&&a.host===host&&c.health>0&&(approach||a.stage==='attached'))out.push(c);}return out;
+  function grips(host,approach=false,includeStale=false){
+    const out=[];for(const c of host?._attachedBy||[]){const a=c._attachment;if(a?.id===ID&&a.host===host&&(includeStale||validPair(c,host))&&(approach||a.stage==='attached'))out.push(c);}return out;
   }
   function activeCount(host,source){
-    if(!host?._attachedBy)return 0;let count=0; // No allocation or global roster scan on the stat hot path.
-    for(const c of host._attachedBy){const a=c._attachment;if(c!==source&&c.health>0&&a?.id===ID&&a.host===host&&a.stage==='attached')count++;}
+    if(!host?._attachedBy||!liveHost(host))return 0;let count=0; // No allocation or global roster scan on the stat hot path.
+    for(const c of host._attachedBy){const a=c._attachment;if(c!==source&&a?.id===ID&&a.host===host&&a.stage==='attached'&&validPair(c,host))count++;}
     return Math.min(2,count);
   }
   const movementMultiplier=host=>Math.max(.2,1-SLOW*activeCount(host));
@@ -24,12 +25,14 @@
   const liveHost=h=>h&&h.health>0&&!h._downed&&!h._deathTransitionStarted&&!h._denHidden&&!h._inCutscene&&!h._timeKnockedOut&&h.stableRole!=='shoulderPet';
   const areaOf=c=>window.ActorRegistry?.areaOf?.(c)||c?.areaId||c?.area||null;
   const sameArea=(c,h)=>!areaOf(c)||!areaOf(h)||areaOf(c)===areaOf(h);
+  const validPair=(c,h)=>liveHost(h)&&c?.health>0&&!c._downed&&!c._deathTransitionStarted&&!c._denHidden&&sameArea(c,h)&&!h.onBranch&&!h._cliffClimb;
   const facing=h=>Number.isFinite(h.facing)?h.facing:Number(h.angle)||0;
   function freeSide(c,h){
     const occupied=grips(h,true).map(a=>a._attachment.slot),angle=facing(h);
     const side=(-Math.sin(angle)*(c.x-h.x)+Math.cos(angle)*(c.y-h.y))>=0?1:-1;
     return !occupied.includes(side)?side:!occupied.includes(-side)?-side:null;
   }
+  function reserveSlot(c,h){const side=freeSide(c,h);if(side!=null)riders.add(c);return side;}
   function canStart(c,h){
     if(!eligible(c)||!liveHost(h)||c===h||!sameArea(c,h)||c._attachment||h._attachment||c.onBranch||c._cliffClimb||c._cliffRouteTravel||h.onBranch||h._cliffClimb)return false;
     const tile=Number(window.Combat.deps?.TILE)||64,reach=Math.max(tile*.45,Number(c.def?.attackRangePx)||tile*.85);
@@ -50,8 +53,10 @@
   }
   function buildupForLoss(h,opts,lost){return opts?.hipGripTick&&lost>0&&eligible(opts.attacker)?{id:afflictionId(opts.attacker),amount:lost*AFFIX_PER_HEALTH}:null;}
   function releaseAll(h,reason='released'){
-    const list=grips(h,true);for(const c of list){const state=c._attachment?.state;if(c._animalAttack)window.Combat.animalAttacks.cancel(c);else if(state)attach.endManual(c,state,reason);}return list.length;
+    const list=grips(h,true,true);for(const c of list)releaseRider(c,reason);return list.length;
   }
+  function releaseRider(c,reason){const state=c._attachment?.state;if(c._attachment?.id!==ID){riders.delete(c);return;}if(c._animalAttack)window.Combat.animalAttacks.cancel(c);else if(state)attach.endManual(c,state,reason);}
+  function pruneInvalid(){for(const c of riders){const a=c._attachment;if(a?.id!==ID){riders.delete(c);continue;}if(!validPair(c,a.host))releaseRider(c,'host-lost');}}
   function releaseForKnockback(h,speed,duration,tile){
     if(!(speed>0)||!(tile>0))return null;const list=grips(h);if(!list.length)return null;
     const remainingSpeed=speed*.5,lostTiles=(speed-remainingSpeed)*Math.max(0,Number(duration)||0)/tile;
@@ -61,10 +66,10 @@
     releaseAll(h,'knockback');last={event:'knockback release',host:h.id||h.creatureKey||'player',count:list.length,lostTiles,damage:raw,affliction:{...fixedAfflictionBuildup}};
     window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');return result;
   }
-  attach.register(ID,{label:'Hip Grip',durationS:Infinity,cooldownS:2,tickIntervalS:TICK_S,maxPerHost:2,immuneToHost:false,staggerImmune:false,groundApproach:true,canStart,reserveSlot:freeSide,
-    validateHost:(c,h)=>liveHost(h)&&sameArea(c,h)&&!h.onBranch&&!h._cliffClimb,resolvePose,onTick,
+  attach.register(ID,{label:'Hip Grip',durationS:Infinity,cooldownS:2,tickIntervalS:TICK_S,maxPerHost:2,immuneToHost:false,staggerImmune:false,groundApproach:true,canStart,reserveSlot,
+    validateHost:validPair,canLatch:(c,h)=>!h.dodging&&!h._enemyDodge&&!(h.dodgeT>0)&&!(h.invulnUntil>performance.now()),resolvePose,onTick,
     onAttach(c,h){last={event:'attached',attacker:c.id||kind(c),host:h.id||h.creatureKey||'player',slot:c._attachment?.slot};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');},
-    onDetach(c,h,reason){last={event:'detached',attacker:c.id||kind(c),host:h?.id||h?.creatureKey||'player',reason};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');}});
+    onDetach(c,h,reason){riders.delete(c);window.HipGripPose?.release(c);last={event:'detached',attacker:c.id||kind(c),host:h?.id||h?.creatureKey||'player',reason};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');}});
   function tryWildlife(c,h,distance){
     const api=window.Combat.animalAttacks,def=c?.def;
     if(!def?.attacks?.includes(ID)||api.isBusy(c)||c.attackCooldownT>0||!window.SharedHerdCombat?.fighting(c)||!canStart(c,h)||!Number.isFinite(distance))return false;
@@ -74,5 +79,5 @@
     const ctx=api.fundSpecialBase(c,ID,{target:h,wildlifeTarget:true},cost,'wildlife hip grip');
     if(!api.start(c,ID,ctx))return false;c.attackCooldownT=def.attackCooldownS||1;return true;
   }
-  window.HipGrip=Object.freeze({id:ID,eligible,withDefinition,canStart,activeCount,movementMultiplier,incomingMultiplier,buildupForLoss,releaseForKnockback,releaseAll,tryWildlife,snapshot:()=>last&&({...last})});
+  window.HipGrip=Object.freeze({id:ID,eligible,withDefinition,canStart,activeCount,movementMultiplier,incomingMultiplier,buildupForLoss,releaseForKnockback,releaseAll,tryWildlife,pruneInvalid,forEachRider:fn=>riders.forEach(fn),snapshot:()=>last&&({...last})});
 })();
