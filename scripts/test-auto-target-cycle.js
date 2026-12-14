@@ -10,7 +10,7 @@ const vm = require('node:vm');
 
 const win = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/auto-target-cycle.js'), 'utf8'), { window: win });
-const { next } = win.AutoTargetCycle;
+const { next, nextDirectional, manualHudTarget } = win.AutoTargetCycle;
 
 const origin = { x: 0, y: 0 }, right = { x: 1, y: 0 }; // Screen-right is +x.
 const a = { x: -2, y: 5 }, b = { x: 0, y: 5 }, c = { x: 3, y: 5 }, far = { x: 9, y: 5 };
@@ -46,4 +46,36 @@ const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8')
 assert.ok(html.indexOf('js/auto-target-cycle.js?v=') > 0 && html.indexOf('js/auto-target-cycle.js?v=') < html.indexOf('src="game.js?v='),
   'helper loads before game.js');
 
-console.log('Auto-target cycle test passed');
+// Camera coordinates: negative Z is forward; positive Y is up.
+const current = { x: 0, y: 0, z: -5 };
+const tree = { x: 0.4, y: 4, z: -5 };
+const ground = { x: 3, y: 0, z: 2 };
+const leftGround = { x: -3, y: 0, z: -5 };
+const below = { x: 0, y: -3, z: -5 };
+const group = new Set([tree, ground, current, leftGround, below]);
+const point = c => c;
+assert.equal(nextDirectional(group, current, all, point, 1, 0), ground, 'sideways skips elevated nearby enemy for ground enemy behind');
+assert.equal(nextDirectional(group, current, all, point, 0, -1), tree, 'up selects elevated enemy');
+assert.equal(nextDirectional(group, current, all, point, 0, 1), below, 'down selects lower enemy');
+assert.equal(nextDirectional(group, current, all, point, -1, 0), leftGround, 'left selects left enemy');
+assert.equal(nextDirectional(group, current, c => c !== ground, point, 1, 0), null, 'no suitable direction does not wrap');
+assert.equal(nextDirectional(group, current, all, point, 0, 0), null, 'neutral does not switch');
+const diagonal = { x: 2, y: 2, z: -5 };
+assert.equal(nextDirectional([...group, diagonal], current, all, point, 1, -1), diagonal, 'diagonal honors both axes');
+const rayAt = (degrees = 0) => ({origin:{x:0,y:0,z:0}, direction:{x:Math.sin(degrees*Math.PI/180),y:0,z:-Math.cos(degrees*Math.PI/180)}});
+const actorAt = degrees => ({x:5*Math.sin(degrees*Math.PI/180),y:0,z:-5*Math.cos(degrees*Math.PI/180)});
+const first = actorAt(2), second = actorAt(7);
+const crowd = new Set([first,second]);
+const focus = (previous, degrees, eligible=all, visible=all) => manualHudTarget(crowd, previous, rayAt(degrees), eligible, point, visible);
+assert.equal(focus(null, 0),first,'near-miss aim acquires within narrow cone');
+assert.equal(focus(null, -2),null,'outside acquisition cone does not acquire');
+assert.equal(focus(first, -2),first,'retention radius is wider');
+assert.equal(focus(first, 4),first,'aim between clustered actors does not steal focus');
+assert.equal(focus(first, 7),second,'intentional aim at neighbor overrides retention');
+assert.equal(focus(first, -9),null,'outside retention cone clears');
+assert.equal(focus(first, 2, c=>c!==first),null,'invalid previous target clears');
+assert.equal(focus(first, 2, all, c=>c!==first),null,'occluded previous target clears');
+assert.equal(manualHudTarget([ground],null,rayAt(),all,point,all),null,'behind-camera enemy cannot acquire manual HUD');
+assert.ok(game.includes('cycleAutoTarget(rx, ry)'), 'controller forwards both stick axes');
+assert.ok(game.includes('window.AutoTargetCycle.manualHudTarget('), 'manual HUD uses independent focus helper');
+console.log('Auto-target cycle and manual vitals focus tests passed');
