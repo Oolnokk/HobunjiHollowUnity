@@ -808,8 +808,9 @@ function harness({ rock = null, furniture = null, wall = null, pit = null, start
   const shoulder = setup(1, 100, Math.PI / 2, true);
   const blocked = setup(1, 100, 0, false, true);
   const near = (a,b) => assert(Math.abs(a-b) < 1e-6, a + ' != ' + b);
-  near(withWind.dx, base.dx * 3.25); near(against.dx, base.dx * 1.25);
-  near(idle.dx, base.dx * 2.25); near(idle.footing, 100);
+  near(withWind.dx, base.dx * 3); near(against.dx, base.dx);
+  near(idle.dx, base.dx * 2); near(idle.footing, 100);
+  near(setup(-1, 50).dx, 0); // Exactly 50 Windblown points cancel full-speed opposing airborne movement.
   near(withWind.footing, 88); near(against.footing, 100); // 60 Footing/s at full airborne Windblown, over 0.2 s.
   near(demented.dx, idle.dx); near(demented.dy, base.dx); near(demented.footing, 100);
   near(shoulder.dx, withWind.dx); near(shoulder.dy, 0);

@@ -177,6 +177,46 @@ console.log('Footing timing checks passed.');
   rs.clearWindblownProne(victim);
   victim.footing = 0;
   assert.equal(rs.isWindblownProne(victim), false, 'ordinary prone cannot inherit a retired gust');
+
+  // Exercise the actual shared game entry, rather than a second implementation
+  // of the Windblown condition. Both actors use the same resource lease.
+  const entryStart = gameSource.indexOf('function enterPronePose(');
+  const entryEnd = gameSource.indexOf('function enterProneIfFootingDepleted(', entryStart);
+  assert(entryStart >= 0 && entryEnd > entryStart);
+  const makeActor = () => rs.initEntity({ health:100, maxHealth:100, stamina:100, maxStamina:100, footing:100, maxFooting:100 });
+  for (const isPlayer of [true, false]) {
+    const knocked = makeActor();
+    const enter = new Function('window', 'player', 'beginProneAirFall',
+      gameSource.slice(entryStart, entryEnd) + '\nreturn enterPronePose;')(live, knocked, () => false);
+    rs.addAffliction(knocked, 'windblownStamina', 50);
+    knocked.footing = 0; // An ordinary weapon hit, not the wind movement callback.
+    assert.equal(enter(knocked, isPlayer, 'front', false), true);
+    assert.equal(rs.sampleWindblownProne(knocked, gust), true, 'external Footing break starts spin');
+    assert.equal(gust.amount, 50);
+    assert.equal(gust.x, 1);
+    assert.equal(rs.beginWindblownProne(knocked), true, 'duplicate notification is idempotent');
+    knocked.footing = rs.getProneRecoveryFootingTarget(knocked);
+    assert.equal(rs.isWindblownProne(knocked), false, 'normal refill still ends spin');
+    knocked.prone = false;
+    rs.removeAffliction(knocked, 'windblownStamina', 100);
+    knocked.footing = 0;
+    assert.equal(enter(knocked, isPlayer, 'front', false), true);
+    assert.equal(rs.isWindblownProne(knocked), false, 'new windless knockdown cannot inherit an old gust');
+
+    knocked.prone = false;
+    knocked.footing = knocked.maxFooting;
+    rs.addAffliction(knocked, 'windblownStamina', 50);
+    rs.applyTimedDebuff(knocked, 'knockdown', 2);
+    assert.equal(enter(knocked, isPlayer, 'front', true), true);
+    assert.equal(rs.isWindblownProne(knocked), true, 'timed knockdown spins at full Footing');
+    assert.equal(knocked.footing, knocked.maxFooting, 'spin does not drain Footing for timed knockdown');
+    rs.removeAffliction(knocked, 'windblownStamina', 100);
+    assert.equal(rs.sampleWindblownProne(knocked, gust), true, 'active spin retains the last gust');
+    rs.clearTimedDebuff(knocked, 'knockdown');
+    assert.equal(rs.isWindblownProne(knocked), false, 'timed recovery ends spin without requiring a Footing refill');
+    knocked.somersaultRecovering = true;
+    assert.equal(rs.beginWindblownProne(knocked), false, 'get-up must not restart spin');
+  }
 }
 console.log('Real wind Footing resistance, shield conversion and recovery gate checks passed.');
 
