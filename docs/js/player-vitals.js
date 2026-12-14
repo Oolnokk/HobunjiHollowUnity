@@ -698,7 +698,7 @@
     setClass(root, 'is-active', visibleCount > 0);
   }
 
-  // Presentation consumes the camera owner's actual lock, never a targeting query.
+  // Presentation consumes the camera owner's actual lock or manual HUD focus, never a targeting query.
   function refreshTargetVitalsHud(candidate) {
     if (!deps?.player) return;
     const rs = window.ResourceSystem;
