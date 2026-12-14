@@ -105,6 +105,7 @@
         scale: PARROT_MODEL_SCALE,
         // Kenkari/Rakako'an use the shared setup with the source handedness flipped.
         mirrorX: false,
+        rigidArm: true, // The wing is the whole arm: its wrist sits on the shoulder target and it swings from there as one rigid bone.
         handFromTool: defaultHandTransformForModel('parrot'),
         toolGrip: identityTransform(),
         materialRoles: { MAT_None_7a4e2e: 'body', MAT_EyeSurface_0c0c0c: 'keratin' },
@@ -354,6 +355,7 @@
     next.models = next.models || {};
     for (const [modelKey, model] of Object.entries(next.models)) {
       if (!model || typeof model !== 'object') continue;
+      if (typeof model.rigidArm !== 'boolean') model.rigidArm = DEFAULT_DATA.models?.[modelKey]?.rigidArm === true; // Older saves predate the flag.
       const modelScale = Number(model.scale);
       const hasSavedScale = Number.isFinite(modelScale) && modelScale > 0;
       if (!hasSavedScale) {

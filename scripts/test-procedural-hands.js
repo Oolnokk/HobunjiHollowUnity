@@ -807,7 +807,9 @@ assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.
 assert.match(shoulderAimSource, /out\.copy\(base\)\.multiply\(localCorrectionQuaternion\)/, 'shared hinge correction must right-multiply the authored hand frame');
 assert.match(shoulderAimSource, /!freeSide\[side\].*copyGripWristBasis\?\.\(side, wristBasis\)/, 'both gripped hands must measure the rendered anatomical basis');
 assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(basis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
-assert.match(shoulderAimSource, /const gripWeight = held \|\| elbowSolve\?\.source === 'pose-authored-bend' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
+assert.match(shoulderAimSource, /const gripWeight = rigid \? 1 : held \|\| elbowSolve\?\.source === 'pose-authored-bend' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips; a rigid wing aims fully');
+assert.match(shoulderAimSource, /if \(rig\.rigidArm\) \{ \/\/ A wing is one rigid bone from the shoulder/, 'a rigid wing arm has no elbow');
+assert.match(shoulderAimSource, /neutralWrist\.copy\(shoulder\);/, 'an idle rigid wing pins its wrist to the shoulder target');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');
 assert.match(shoulderAimSource, /componentSpace: 'hand-local'/, 'shoulder diagnostics must expose the hand-local hinge space');
 assert.doesNotMatch(shoulderAimSource, /weights\.yaw|localYawAxis|rotationVector/, 'the retired third shoulder hinge and parent-space rotation-vector gating must stay removed');
@@ -826,7 +828,7 @@ assert.match(shoulderPoseRuntimeSource, /activeThrownChargeItemKey\?\.\(\)[\s\S]
 assert.match(shoulderPoseRuntimeSource, /RangedWeapons\?\.isPlayerThrownFireThroughStrike\?\.\(\) === true/, 'ranged hand targeting must consume the real thrown-action phase API rather than debug state');
 assert.doesNotMatch(shoulderPoseRuntimeSource, /__rangedDebug|WeaponToolStances\?\.debugSnapshot/, 'gameplay hand targeting must never depend on diagnostic snapshots');
 assert.match(shoulderPoseRuntimeSource, /if \(!rangedWindupStrikeActive\(\)\) return weights;[\s\S]*return \{ \.\.\.weights, grip: 0 \}/, 'thrown Windup\/Strike must disable only the local grip-axis correction while preserving palm-normal targeting');
-assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngle - wristLeeway\.palmNormal\) \* weights\.palmNormal/, 'palm-normal targeting must correct only excess wrist deviation');
+assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngle - wristLeeway\.palmNormal\) \* palmWeight/, 'palm-normal targeting must correct only excess wrist deviation');
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /elbowMid\.copy\(shoulder\)\.add\(hand\)\.multiplyScalar\(\.5\)/, 'the elbow sits halfway between the shoulder anchor and the hand point');
 assert.match(shoulderAimSource, /const half = armLength \/ 2/, 'upper arm and forearm each take half of the Animation Author arm length');

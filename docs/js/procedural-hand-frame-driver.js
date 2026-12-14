@@ -502,24 +502,29 @@
     const V = record.THREE.Vector3;
     const s = record.weaponReachScratch ||= { a:new V(), b:new V(), shoulder:new V(), delta:new V(),
       world:new V(), origin:new V(), localOrigin:new V(), localTarget:new V(),
-      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(), wrist:new V(),
+      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(), wrist:new V(), hand:new V(),
       debug:{ feasible:true, floorConflict:false, rightBefore:0, rightAfter:0, leftBefore:null, leftAfter:null,
-        rightLimit:0,leftLimit:null,residual:0,endpoint:'animation-author-hand-point',offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
+        rightLimit:0,leftLimit:null,residual:0,endpoint:'animation-author-wrist',offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
     const d = s.debug;
     d.feasible=true;d.floorConflict=false;d.leftBefore=d.leftAfter=d.leftLimit=null;d.offsetWorld.fill(0);
     parent.updateWorldMatrix?.(true,false);
     holder.updateWorldMatrix?.(true,false);
     const basis = visual || visualGripBasisDelta(record,holder,liveBake);
     const right = handSocketAfterGripMode(record,toolSocketWorld(record,holder,primaryGrip,basis,liveBake));
-    const ra = Number(rig.armLengthForSide('right'));
+    // The Animation Author's arm length is measured to the wrist. The hand
+    // aims its wrist back up the arm, so the grip may sit one grip-to-wrist
+    // length beyond it.
+    // A rigid wing (Kenkari) has no arm: its wrist sits on the shoulder.
+    const handLength = side => rig.copyWristOffsetLocal?.(side, s.hand)?.length?.() || 0;
+    const armLength = side => rig.rigidArm ? 0 : Number(rig.armLengthForSide(side));
+    const ra = armLength('right') + handLength('right');
     if (!(ra>0) || !rig.shoulderPositionLocal('right',s.shoulder)) return false;
-    // Same hand point the Animation Author's arm length is measured to.
     s.a.copy(s.shoulder).sub(parent.worldToLocal(s.wrist.copy(right.position)));
     d.rightLimit=ra;d.rightBefore=d.rightAfter=s.a.length();
     let rb=0, second=null, leftWeight=1; // A blended hand translates by its grip weight.
     if(secondaryGrip?.position && !ensureFallbackState(record).overridden?.left){
       const left=handSocketAfterGripMode(record,toolSocketWorld(record,holder,secondaryGrip,basis,liveBake));
-      rb=Number(rig.armLengthForSide('left'));
+      rb=armLength('left')+handLength('left');
       if(rb>0 && rig.shoulderPositionLocal('left',s.shoulder)){
         const gripWeight=Number(secondaryGrip.influence);
         const influence=Number.isFinite(gripWeight)?Math.max(0,Math.min(1,gripWeight)):1;

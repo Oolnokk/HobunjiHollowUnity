@@ -958,6 +958,7 @@
       copyNeutralWristOffsetLocal(side,out) {
         return copyWristOffsetLocal(side,out,idleQuaternion,null); // The reference pose is the authored relaxed hand, not any live combat rotation.
       },
+      get rigidArm() { return profiles?.data?.models?.[state.modelKey]?.rigidArm === true; }, // Wing hands: wrist on the shoulder, one rigid bone.
       copyWristLocal(side,out) {
         const rec=sockets[side];
         return rec&&copyWristOffsetLocal(side,out) ? out.add(rec.socket.position) : null;

@@ -14,36 +14,20 @@
 (() => {
   'use strict';
 
-  const VERSION = 41; // Dec 14: Mashtzarr proportions from rig export (33) at each gender's previous height; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
+  const VERSION = 42; // Dec 14: Mashtzarr width/height/head/hand-foot axes from rig export (34). v41: Dec 14: Mashtzarr proportions from rig export (33) at each gender's previous height; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
   // character floor frame: hands hang along y (length), feet point along z (length).
   const LONGORAN_HAND_SCALE_AXES = Object.freeze({ x: 0.72, y: 1, z: 0.8 });
   const LONGORAN_FOOT_SCALE_AXES = Object.freeze({ x: 0.7, y: 0.85, z: 1 });
-  // Dec 14 rig export (33): authored Mashtzarr male proportions (width, height,
-  // leg, head, head offset, hands, feet), authored at height 1.16. The male keeps
-  // his previous height (1.255) with these proportions, and a width halfway
-  // between his previous width and the proportional one. The female applies the
-  // old female/male ratio of every setting to the new male.
-  const MASHTZARR_PROPORTIONS = Object.freeze({"x":0.6,"y":1.16,"legLength":1.16,"head":0.6423728813559323,"offsetY":-0.095,"hand":1.105,"foot":1.298375});
-  const MASHTZARR_PART_SCALE_AXES = Object.freeze({ x: 0.65, y: 0.65, z: 0.65 }); // Rig export (33) hand and foot axes, both genders.
-  const MASHTZARR_PREVIOUS = Object.freeze({ // Pre-export adult defaults; only their female/male ratios are still used.
-    male: Object.freeze({ x: 0.955, y: 1.255, legLength: 1.255, head: 0.9856, offsetY: -0.095, hand: 1.105, foot: 1.298375 }),
-    female: Object.freeze({ x: 1.01, y: 0.99, legLength: 0.99, head: 0.8475, offsetY: -0.02, hand: 0.95, foot: 1 }),
+  // Dec 14 rig export (34): Mashtzarr adult settings exactly as authored in the Animation Author.
+  const MASHTZARR_PART_SCALE_AXES = Object.freeze({ // Rig export (34) hand and foot axes per gender.
+    male: Object.freeze({ x: 0.65, y: 0.65, z: 0.65 }),
+    female: Object.freeze({ x: 0.78, y: 0.78, z: 0.78 }),
   });
-  const MASHTZARR_MALE_SIZE = MASHTZARR_PREVIOUS.male.y / MASHTZARR_PROPORTIONS.y;
-  const MASHTZARR_MALE = Object.freeze({
-    x: (MASHTZARR_PROPORTIONS.x * MASHTZARR_MALE_SIZE + MASHTZARR_PREVIOUS.male.x) / 2,
-    y: MASHTZARR_PROPORTIONS.y * MASHTZARR_MALE_SIZE,
-    legLength: MASHTZARR_PROPORTIONS.legLength * MASHTZARR_MALE_SIZE,
-    head: MASHTZARR_PROPORTIONS.head * MASHTZARR_MALE_SIZE,
-    offsetY: MASHTZARR_PROPORTIONS.offsetY, // A fraction of the avatar's own height, so it already scales.
-    hand: MASHTZARR_PROPORTIONS.hand * MASHTZARR_MALE_SIZE,
-    foot: MASHTZARR_PROPORTIONS.foot * MASHTZARR_MALE_SIZE,
-  });
-  const MASHTZARR_FEMALE = Object.freeze(Object.fromEntries(Object.entries(MASHTZARR_MALE)
-    .map(([key, value]) => [key, value * MASHTZARR_PREVIOUS.female[key] / MASHTZARR_PREVIOUS.male[key]])));
+  const MASHTZARR_MALE = Object.freeze({ x: 0.65, y: 1.255, legLength: 1.255, head: 0.6949810052600819, offsetY: -0.095, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Rig export (34).
+  const MASHTZARR_FEMALE = Object.freeze({ x: 0.9, y: 1.188, legLength: 1.188, head: 0.7171222426435707, offsetY: -0.02, hand: 1.027801724137931, foot: 1.081896551724138 }); // Rig export (34).
   const mashtzarrScale = v => Object.freeze({ x: v.x, y: v.y, legLength: v.legLength, head: v.head, offsetY: v.offsetY });
   const mashtzarrLimbs = v => Object.freeze([v.hand, v.foot]);
   // Original main parity was a historical checkpoint; the newer uploaded JSON is now authoritative.
@@ -60,8 +44,8 @@
     'engh-sho::female': Object.freeze({"x":0.745,"y":0.765,"legLength":0.765,"head":0.7895,"offsetY":0}),
     'mao-ao::male': Object.freeze({"x":0.8168,"y":1.089,"legLength":1.089,"head":0.726,"offsetY":0}),
     'mao-ao::female': Object.freeze({"x":0.895,"y":0.94,"legLength":0.94,"head":0.7813,"offsetY":0}),
-    'mashtzarr::male': mashtzarrScale(MASHTZARR_MALE), // Rig export (33) proportions at the previous male height.
-    'mashtzarr::female': mashtzarrScale(MASHTZARR_FEMALE), // New male × old female/male ratios.
+    'mashtzarr::male': mashtzarrScale(MASHTZARR_MALE), // Rig export (34).
+    'mashtzarr::female': mashtzarrScale(MASHTZARR_FEMALE), // Rig export (34).
     'mammakhbuur::male': Object.freeze({"x":0.96,"y":1.69,"legLength":1.69,"head":0.9771,"offsetY":-0.095}),
     'mammakhbuur::female': Object.freeze({"x":1.0153,"y":1.3331,"legLength":1.3331,"head":0.8402,"offsetY":-0.02}),
     'harlyao::male': Object.freeze({"x":0.96,"y":1.014,"legLength":1.014,"head":0.9474,"offsetY":0}),
@@ -163,9 +147,13 @@
   const explicitPartAxes = Object.freeze({
     longoran: Object.freeze({ hand: uniformAxes(LONGORAN_HAND_SCALE_AXES), foot: uniformAxes(LONGORAN_FOOT_SCALE_AXES) }),
     nuhongan: Object.freeze({ hand: uniformAxes(NUHONGAN_HAND_SCALE_AXES), foot: uniformAxes(NUHONGAN_PART_SCALE_AXES) }),
-    mashtzarr: Object.freeze({ hand: MASHTZARR_PART_SCALE_AXES, foot: MASHTZARR_PART_SCALE_AXES }), // Rig export (33): both genders.
   }); // Preserve intentional Longoran/Nuhongan styling independent of body proportions.
-  const partAxesFor = (species, gender, part) => explicitPartAxes[normalizeSpecies(species)]?.[part] || neutralPartAxes;
+  const genderedPartAxes = Object.freeze({
+    'mashtzarr::male': Object.freeze({ hand: MASHTZARR_PART_SCALE_AXES.male, foot: MASHTZARR_PART_SCALE_AXES.male }),
+    'mashtzarr::female': Object.freeze({ hand: MASHTZARR_PART_SCALE_AXES.female, foot: MASHTZARR_PART_SCALE_AXES.female }),
+  });
+  const partAxesFor = (species, gender, part) => genderedPartAxes[`${normalizeSpecies(species)}::${normalizeGender(gender)}`]?.[part]
+    || explicitPartAxes[normalizeSpecies(species)]?.[part] || neutralPartAxes;
 
   function migrateLegacyPartAxes(species, gender, part, axes) {
     const baseline = UPLOADED_SCALE_RESTORE[`${normalizeSpecies(species)}::${normalizeGender(gender)}`];

@@ -415,7 +415,7 @@
   // Cache versions below are bumped whenever their held-item authoring contract changes.
   // This matters on the stable game/editor URLs where the parent held-action script URL itself may be cached.
   const handScripts = [
-    new URL('config/hand-model-profiles.js?v=20260919handreview1', docsBase).href,
+    new URL('config/hand-model-profiles.js?v=20261214h8f56b18', docsBase).href,
     new URL('config/hand-shoulder-points.js?v=20260818b', docsBase).href,
     new URL('config/hand-shoulder-pose-profiles.js?v=20260920localhinge1', docsBase).href,
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
