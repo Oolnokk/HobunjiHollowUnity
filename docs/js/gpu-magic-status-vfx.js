@@ -741,6 +741,7 @@ function createBatch(scene,limit=capacity,options={}){
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
  let fieldCount=0,bodyFields=0,headFields=0,dreadHands=0;const motifs=new Map(),fieldBatches=new Map(),dreadProxies=[];let dreadProxyMaterial=null;
+ const dreadRotation=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2); // Authored +Y top becomes character +Z; former bottom points backward (-Z).
  const fieldHead=new T.Vector3(),fieldFoot=new T.Vector3(),fieldOther=new T.Vector3(),fieldCenter=new T.Vector3(),fieldScale=new T.Vector3(),fieldQuat=new T.Quaternion(),fieldWorld=new T.Matrix4(),fieldColor=new T.Color(),fieldRootScale=new T.Vector3();
  function addField(p,anatomy,phase,variant,headOnly,layout,id,authored){
    if(fieldCount>=cap)return false;
@@ -780,7 +781,9 @@ function createBatch(scene,limit=capacity,options={}){
    const g=options.dreadGeometry||dreadGeometry(T);if(!g||!anatomy.resolve(anchor,fieldCenter)||!Number.isFinite(fieldCenter.x+fieldCenter.y+fieldCenter.z))return false;
    let proxy=dreadProxies[dreadHands];if(!proxy){dreadProxyMaterial??=new T.MeshBasicMaterial();proxy=new T.Mesh(g,dreadProxyMaterial);dreadProxies.push(proxy);}proxy.geometry=g;
    const root=anatomy.root||anatomy.avatar;root?.getWorldQuaternion?.(fieldQuat)||fieldQuat.identity();root?.getWorldScale?.(fieldRootScale)||fieldRootScale.set(1,1,1);
-   proxy.position.copy(fieldCenter);proxy.quaternion.copy(fieldQuat).multiply(roll.setFromAxisAngle(axis,Math.PI));const size=.26*Math.max(.1,Math.abs(fieldRootScale.y));proxy.scale.set(anchor==='leftShoulder'?size:-size,size,size);proxy.updateMatrixWorld(true);
+   proxy.position.copy(fieldCenter);proxy.quaternion.copy(fieldQuat).multiply(dreadRotation);
+   const size=.26*.75*Math.max(.1,Math.abs(fieldRootScale.y)); // 75% of the previous shoulder-hand scale, retaining species scaling.
+   proxy.scale.set(anchor==='leftShoulder'?size:-size,size,size);proxy.updateMatrixWorld(true);
    sceneOffset.set(layout?.offset[0]??0,layout?.offset[1]??0,layout?.offset[2]??0).applyMatrix3(sceneLinear);
    if(!limbs.add(proxy,p,phase,null,1,0,inverse,pebbleFrame,4,layout,sceneOffset,root))return false;dreadHands++;return true;
  }
