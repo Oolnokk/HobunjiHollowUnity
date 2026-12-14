@@ -1793,8 +1793,8 @@
     if(opts?.wildlifeSkirmishFloor>0)rememberWildlifeDot(entity,id,added,opts.wildlifeSkirmishFloor);
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
-    if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
-      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
+    if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || AFFLICTIONS[id]?.tags?.includes('poison') || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup and constitution setup both count as participation; later exploitation need not guess who helped.
     }
     showAttackEffect(entity, id, added, opts);
     return added;

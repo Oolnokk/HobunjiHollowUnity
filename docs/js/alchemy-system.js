@@ -751,7 +751,7 @@
       else {
         added = resource?.addAffliction?.(entity, id, amount); // Preserve the NPC splash's existing magnitude rules.
         if (resource?.AFFLICTIONS?.[id]?.family && resource.AFFLICTIONS[id].family !== 'enhanced') resource.recordCombatImpact?.(entity, impactOpts, added);
-        if (added > 0 && (resource?.AFFLICTIONS?.[id]?.family === 'damage' || ['entrancedHealth','bruisedHealth','frostbittenStamina'].includes(id))) window.PlayerDowned?.recordDamageContribution?.(entity, impactOpts, added);
+        if (added > 0 && (resource?.AFFLICTIONS?.[id]?.family === 'damage' || resource?.AFFLICTIONS?.[id]?.tags?.includes('poison') || ['entrancedHealth','bruisedHealth','frostbittenStamina'].includes(id))) window.PlayerDowned?.recordDamageContribution?.(entity, impactOpts, added);
       }
       // Alchemical buildup is not a weapon hit: present its actual delta without changing combat attribution or modifiers.
       if (options.splash && added > 0) {

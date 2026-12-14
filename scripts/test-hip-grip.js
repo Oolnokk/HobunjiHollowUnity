@@ -58,5 +58,6 @@ const poisoned={health:20,maxHealth:100,stamina:100,maxStamina:100,areaId:'zone'
 R.applyDamage(poisoned,4,{attacker:b,hipGripTick:true,wildlifeSkirmishFloor:12});
 assert.equal(R.getAffliction(poisoned,'poisonedHealth'),8);
 for(let i=0;i<100;i++)R.tick(poisoned,.25,{healthRecoveryBlocked:true,healthRegenPerSec:0});
-assert.equal(poisoned.health,12,'natural nonlethal poison depletion honors floor');
-console.log('PASS hip reservation, additive modifiers, own-source exclusion, loss-based buildup, knockback release, area, blocked contact and source-scoped nonlethal bleed/poison');
+assert.equal(poisoned.health,16,'constitution poison recovers without inflicting damage');
+assert.equal(R.getAffliction(poisoned,'poisonedHealth'),0,'grip poison dissipates rather than becoming damage');
+console.log('PASS hip reservation, additive modifiers, own-source exclusion, loss-based buildup, knockback release, area, blocked contact and source-scoped nonlethal bleed and constitution poison');

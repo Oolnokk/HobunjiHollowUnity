@@ -1482,11 +1482,7 @@
     RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;
     if (opts.heavy) {
-      const bonus = Math.min(RS.getAffliction(entity, "bruisedHealth"), finalDamage);
-      if (bonus > 0) {
-        RS.removeAffliction(entity, "bruisedHealth", bonus);
-        finalDamage += bonus;
-      }
+      finalDamage += RS.spendVulnerability(entity, "bruisedHealth", finalDamage); // Same payoff even if the corrosion wrapper has not loaded yet.
     }
 
     finalDamage *= RS.exhaustionIncomingMultiplier?.(entity) ?? 1; // Apply before Drunken Health conversion and enhanced Health absorption, once.

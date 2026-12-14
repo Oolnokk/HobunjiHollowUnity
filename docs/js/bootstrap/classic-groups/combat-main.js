@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261214constitutionAudit2",
+    "js/combat/combat-core.js?v=20261214constitutionCredit4",
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
     "js/combat/battle-tactics.js?v=20261214burst75",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
