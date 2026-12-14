@@ -69,6 +69,19 @@ const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scen
 halo.dispose();assert.equal(scene.children.length,0);
 context.HobunjiRenderer={nodeMaterials:false};
 const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,0);noWarp.dispose();
+// Live GLB geometry, not a replacement sphere: preserve pose, mirror, ownership and cleanup.
+const limbRoot=new T.Group(),limbGeo=new T.BoxGeometry(.18,.25,.13),sourceMesh=new T.Mesh(limbGeo,new T.MeshBasicMaterial());limbRoot.add(sourceMesh);scene.add(limbRoot);
+limbRoot.position.set(.3,.4,0);limbRoot.rotation.z=.4;limbRoot.scale.x=-1;
+const limbAnatomy={...anatomy,surfaceNode:id=>id==='leftHand'?limbRoot:null};
+context.HobunjiRenderer={nodeMaterials:true};
+const limbBatch=G.createBatch(scene,8);limbBatch.begin(camera,1);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();
+assert.equal(limbBatch.debugSnapshot().limbAnchors,1);assert.equal(limbBatch.debugSnapshot().limbDraws,1);assert.equal(limbBatch.debugSnapshot().limbWarpDraws,1);
+const surface=scene.children.find(o=>o.name==='gpu_magic_limb_light_tsl'),surfaceWarp=scene.children.find(o=>o.name==='gpu_magic_limb_refraction_tsl');
+assert.equal(surface.geometry,limbGeo);assert.equal(surfaceWarp.geometry,limbGeo);assert.ok(surface.matrix.determinant()<0);assert.ok(surface.matrix.elements[12]>.2);
+for(const object of [surface,surfaceWarp]){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}
+limbRoot.position.x=.8;limbBatch.begin(camera,2);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.ok(surface.matrix.elements[12]>.7);
+limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
+limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
 // recipe tests separately cover blood/puffs and their reserved budgets.
 let tick,enabled=false,clock=0;
