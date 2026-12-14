@@ -333,7 +333,7 @@
   <script src="debug.js?v=20261213holsterAudit1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
-  <script src="config/scratchbones-config.js?v=20261213trapAudio1"></script>
+  <script src="config/scratchbones-config.js?v=20261214h4e25c30"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261211hd4123d6"></script>
   <script src="js/gpu-color-fill.js?v=20261211gpu1"></script>
@@ -357,8 +357,8 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261212overwearBlink3"></script>
-  <script src="js/portrait-breathing.js?v=20260831syllable4"></script>
+  <script src="js/portrait-utils.js?v=20261214h5be37bc"></script>
+  <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261213materialAudit4"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
@@ -1142,7 +1142,8 @@
   <script src="js/perception-mask-renderer.js?v=20261205h81d49ca"></script>
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261210tileCadence1"></script>
-  <script src="js/world-portrait-life.js?v=20261116nearbyExpressions1"></script>
+  <script src="js/portrait-gpu-breathing.js?v=20261214gpuBreath3"></script>
+  <script src="js/world-portrait-life.js?v=20261214breathOptions1"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3299,7 +3300,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261213combatLoot2"></script>
+  <script src="game.js?v=20261214hfce2cfe"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

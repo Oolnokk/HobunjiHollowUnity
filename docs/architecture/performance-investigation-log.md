@@ -1,5 +1,37 @@
 # Performance investigation log
 
+## 14 Dec 2026: NPC portraits breathe only right in front of the player; GPU breathing added (off by default)
+
+**Problem.** `world-portrait-life.js` recomposed the player's portrait (and one nearby NPC at a time) every 0.16 s so it could breathe and blink: about 96 `drawImage` calls into a 200x200 canvas, then a copy into the texture canvas and an upload. Chrome defers the raster to that copy, so each refresh showed up as a 3-6 ms hitch. The breathing it existed for is a 4x6 grid warp that only widens the lower torso by about 2% (`config/animations/breathing-default.json`).
+
+**Change.**
+- `js/portrait-gpu-breathing.js` turns the warp into a per-vertex offset on the already-skinned portrait plane: `offset = amount(t) * field(vertex)`.
+  - The field is built once per geometry from the layer rects the composite drew (`portrait-utils.js` records them with `recordBreathingRects`).
+  - The offset fades out by each vertex's neck/head skin weight, because the 2D warp never moved head layers.
+  - `amount(t)` is one scalar per avatar per frame.
+  - The GLSL patch adds the offset at `begin_vertex`; its TSL twin adds it to `positionLocal` before the node material's skinning step.
+- `world-portrait-life.js` keeps up to 6 (player) or 4 (NPC) finished composites per avatar, keyed by expression and eyes open/closed. It recomposes only for a face it has not cached; a blink after the first one is a copy and upload. The blink is asked once through `PortraitBlink.shouldRender` and passed in as `blinkOverride`, so the shared per-head timing advances exactly as before.
+- Emote overlays warp head layers too, so while one plays the portrait uses the old 2D path.
+- **Defaults** (decided after review): the vertex method is off (`portrait.worldLife.gpuBreathing: true` turns it on). The player keeps 2D breathing. An NPC breathes (2D) only within `breathTiles` (2) and inside `breathConeDeg` (120°) of the player's facing. Every other NPC within the old 5-tile radius shows cached faces: blinks and expressions, but no breathing, and no recomposite unless its face changes.
+- **Configuration.** All of this is the `game.portrait.worldLife` block in `config/scratchbones-config.js`: `playerBreathing`, `limitNpcBreathRange` + `breathTiles`, `limitNpcBreathCone` + `breathConeDeg`, `gpuBreathing`. Render Optimization settings (Character rendering) expose the same switches and sliders per device through `WorldPortraitLife.setOption`; their defaults follow the config file.
+
+**Result with the vertex method on** (headless, `?renderer=webgl`, main and branch side by side, 25 s profiles). With the default (vertex method off), the player costs what it did on main; NPC savings depend on how many NPCs stand within 2 tiles in front of the player:
+
+| | main | branch |
+|---|---|---|
+| farm: portrait composites (player + NPC) | 27 + 14 | 0 + 2 |
+| farm: `renderProfile` + `refreshSinglePlaneAvatarModel`, ms/frame | 0.97 + 1.44 | 0.03 + 0.07 |
+| town: portrait composites | 43 + 0 | 0 + 0 |
+| town: same, ms/frame | 0.24 + 1.49 | 0.00 + 0.00 |
+
+The cost is time-based (about 6 Hz), so on a device it was a recurring hitch rather than a steady per-frame share. Isolated renders of the player plane on WebGL and on WebGPURenderer's WebGL2 backend with the amount pinned at 0, 1 and 8 show the lower torso widening while the head stays put. `scripts/test-portrait-gpu-breathing.js` checks that `amount * field` reproduces the 2D grid points (error < 1e-6), the field placement, the head fade, and the caching.
+
+**Limits.**
+- The whole composite moves, so hair or a beard drawn over the torso rides along with it (sub-pixel at 1x).
+- Back faces take the front face's offset at the same position.
+- Frozen portraits (an optimization setting, off by default) draw a baked copy and do not breathe.
+- Cutscene `breathing` stages still render 2D into the walker's canvas.
+
 ## 14 Dec 2026: town/farm static batch groups join the hidden-static matrix skip; what else the post-#2759 profile shows
 
 **Setup.** Headless. A 16-enemy arena profile of #2759's code, a node census of the town scene (3,257 nodes), and side-by-side 25 s town profiles of main and this change.

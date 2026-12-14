@@ -15,6 +15,20 @@
 // updates outside conversational distance and one NPC composite in flight.
 // The player's refresh has its own independent slot.
 //
+// GPU breathing (js/portrait-gpu-breathing.js): breathing is a vertex offset
+// on the skinned portrait plane, so the portrait only needs new pixels when
+// its eyes or mouth change. Each avatar keeps a few finished composites keyed
+// by expression and eyes-open/closed, built once and swapped in when that
+// state changes; a blink is a copy and texture upload, not a recomposite.
+// An emote overlay (it also warps head layers) or a breathing animation the
+// GPU path cannot express uses the 2D recomposite path above while it lasts.
+// GPU breathing is off by default (worldLife.gpuBreathing: true turns it on).
+// Without it the player keeps 2D breathing, but an NPC only breathes in 2D
+// when it stands right in front of the player (worldLife.breathTiles, within
+// worldLife.breathConeDeg of the player's facing); every other nearby NPC
+// shows cached faces (blinks and expressions, no breathing), so the steady
+// ~6 Hz recomposite is paid by at most the NPCs the player is facing.
+//
 // game.js calls init(deps) once and tickNpc/tickPlayer from its frame loop.
 (() => {
   'use strict';
@@ -40,12 +54,26 @@
     getOverlayOnlyPoints: () => null,
     getAnimData: () => null,
   });
-  const stats = { npcRefreshes: 0, npcUploads: 0, npcStaleSkips: 0, npcDistanceSkips: 0, npcBudgetSkips: 0, playerRefreshes: 0, playerCombatExpressionChanges: 0, playerCombatCacheBuilds: 0, playerCombatCacheApplies: 0 }; // Existing on-demand snapshot includes crowd throttling without per-frame logging.
+  const PLAYER_VARIANT_LIMIT = 6; // Resting, combat frown, yap, laugh ... times eyes open/closed.
+  const NPC_VARIANT_LIMIT = 4; // 200x200 canvases per nearby NPC; dropped when it leaves the radius.
+  let playerVariants = null; // { generation, map, headUrl, rect, applied, wantKey }
+  const stats = { variantRenders: 0, variantApplies: 0, variantSkips: 0, legacyRenders: 0, npcRefreshes: 0, npcUploads: 0, npcStaleSkips: 0, npcDistanceSkips: 0, npcBudgetSkips: 0, playerRefreshes: 0, playerCombatExpressionChanges: 0, playerCombatCacheBuilds: 0, playerCombatCacheApplies: 0 }; // Existing on-demand snapshot includes crowd throttling without per-frame logging.
 
   function init(injectedDeps) { deps = injectedDeps; }
 
+  // Runtime overrides (Render Optimization settings) win over the authored
+  // game.portrait.worldLife block in config/scratchbones-config.js.
+  const runtimeOptions = {};
+  const OPTION_KEYS = ['gpuBreathing', 'playerBreathing', 'limitNpcBreathRange', 'breathTiles', 'limitNpcBreathCone', 'breathConeDeg'];
+  function setOption(name, value) {
+    if (!OPTION_KEYS.includes(name)) return undefined;
+    if (value === undefined || value === null) delete runtimeOptions[name]; else runtimeOptions[name] = value;
+    if (playerVariants) playerVariants.applied = null; // Next tick re-decides which path paints the player.
+    return config()[name];
+  }
+
   function config() {
-    const cfg = window.SCRATCHBONES_CONFIG?.game?.portrait?.worldLife || {};
+    const cfg = { ...(window.SCRATCHBONES_CONFIG?.game?.portrait?.worldLife || {}), ...runtimeOptions };
     const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
     const farTiles = Math.min(5, Math.max(0, num(cfg.farTiles, 5))); // Nearby faces are visible while walking; cap old 12/24-tile overrides to avoid remote NPC recomposition.
     return {
@@ -54,7 +82,122 @@
       nearTiles: Math.min(farTiles, Math.max(0, num(cfg.nearTiles, 2))), // Conversational-distance NPCs blink at the ordinary cadence.
       farTiles,
       midIntervalMul: Math.max(1, num(cfg.midIntervalMul, 4)), // Peripheral NPCs use a quarter the refresh frequency.
+      gpuBreathing: cfg.gpuBreathing === true && !!window.PortraitGpuBreathing, // Vertex method is opt-in.
+      playerBreathing: cfg.playerBreathing !== false, // Off: the player shows cached faces like a distant NPC.
+      limitNpcBreathRange: cfg.limitNpcBreathRange !== false, // NPC 2D breathing: right up close...
+      breathTiles: Math.min(farTiles, Math.max(0, num(cfg.breathTiles, 2))),
+      limitNpcBreathCone: cfg.limitNpcBreathCone !== false, // ...and in front of the player.
+      breathConeDeg: Math.min(360, Math.max(0, num(cfg.breathConeDeg, 120))),
     };
+  }
+
+  // ── GPU breathing + cached face variants ─────────────────────────────
+
+  function planeOf(group) {
+    const rig = group?.userData?.neckRig;
+    return rig?.available && rig.skinnedPlane?.isSkinnedMesh ? rig.skinnedPlane : null;
+  }
+
+  // The breathing decomposition for this avatar, or null when the GPU path
+  // cannot stand in for the 2D warp right now.
+  function gpuDecomp(cfg, group, composer, seatId, nowMs) {
+    if (!cfg.gpuBreathing || !composer || !planeOf(group)) return null;
+    if (composer.hasOverlayFor?.(seatId, nowMs)) return null; // Emotes warp head layers too: 2D while they play.
+    const anim = composer.getAnimData?.(group.userData.speciesId, group.userData.gender);
+    return anim ? window.PortraitGpuBreathing.decompose(anim) : null;
+  }
+
+  // Every frame: the breathing scalar on the plane (0 = undeformed).
+  function setBreathAmount(group, decomp, composer, phaseOffsetMs, nowMs) {
+    const plane = planeOf(group);
+    if (!plane || !window.PortraitGpuBreathing?.isPrepared(plane)) return;
+    const amount = decomp && composer?.enabled !== false ? window.PortraitGpuBreathing.amountAt(decomp, nowMs + (phaseOffsetMs || 0)) : 0;
+    window.PortraitGpuBreathing.setAmount(plane, amount);
+  }
+
+  function staticComposer(composer, expression) {
+    const fixed = Object.create(composer); // Shared overrides/default-expression maps, no body warp.
+    fixed.hobunjiStaticBreathingOf = composer; // portrait-utils.js keeps its canonical beard/hood cache for this.
+    fixed.getExpression = () => expression;
+    fixed.getInterpolatedPoints = () => null;
+    fixed.getOverlayOnlyPoints = () => null;
+    return fixed;
+  }
+
+  // Which face the portrait should show now. Asking for the blink advances
+  // the shared per-head blink timing exactly as one composite used to.
+  function wantedVariant(state, composer, seatId, nowMs) {
+    const expression = composer.getExpression?.(seatId, nowMs) || 'neutral';
+    const blink = !!(state.headUrl && window.PortraitBlink?.shouldRender(state.headUrl, nowMs));
+    return { key: `${expression}|${blink ? 1 : 0}`, expression, blink };
+  }
+
+  function rememberVariant(state, key, canvas, limit) {
+    state.map.delete(key);
+    state.map.set(key, canvas);
+    while (state.map.size > limit) state.map.delete(state.map.keys().next().value); // Oldest first.
+    if (!state.headUrl && canvas.hobunjiBlinkHeadUrl) state.headUrl = canvas.hobunjiBlinkHeadUrl;
+    const rect = window.PortraitGpuBreathing?.dominantRect(canvas.hobunjiBreathingRects); // Only GPU breathing needs it.
+    if (rect) { state.rect = rect; state.canvasWidth = canvas.width; state.canvasHeight = canvas.height; }
+  }
+
+  function prepareGpu(state, group, decomp) {
+    const plane = planeOf(group);
+    if (!plane || !decomp || !state.rect || !window.PortraitGpuBreathing) return false;
+    return window.PortraitGpuBreathing.prepare(window.THREE, plane, decomp, state.rect, state.canvasWidth, state.canvasHeight);
+  }
+
+  function renderVariant(profile, width, height, composer, seatId, wanted) {
+    const scratch = document.createElement('canvas'); // Detached: an async load can never half-overwrite the live portrait.
+    scratch.width = width;
+    scratch.height = height;
+    stats.variantRenders++;
+    return Promise.resolve(window.NpcAvatarPreview.renderProfileToCanvas(scratch, profile, {
+      breathingComposer: staticComposer(composer, wanted.expression), seatId,
+      blinkOverride: wanted.blink, recordBreathingRects: !!window.PortraitGpuBreathing,
+    })).then(rendered => (rendered === false ? null : scratch));
+  }
+
+  function applyVariant(state, key, group, liveCanvas) {
+    const canvas = state.map.get(key);
+    if (!canvas || !copyPortraitCanvas(liveCanvas, canvas)) return false;
+    if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, liveCanvas)) return false;
+    state.applied = key;
+    stats.variantApplies++;
+    return true;
+  }
+
+  function npcSeatId(walker) {
+    return window.DialogueContent?.dialogueSeatId(walker) || walker.rec?.id || walker.rec?.name || 'npc';
+  }
+
+  // Close enough, and inside the player's facing cone, to be worth 2D breathing.
+  function npcBreathesIn2D(cfg, walker) {
+    const pos = walker.root?.position, player = deps.getPlayerTile();
+    if (!pos || !player) return false;
+    const dx = pos.x - player.x, dz = pos.z - player.y, distSq = dx * dx + dz * dz;
+    if (cfg.limitNpcBreathRange && !(distSq <= cfg.breathTiles ** 2)) return false; // Unlimited: the 5-tile portrait-life radius.
+    const angle = deps.getPlayerAngle?.();
+    if (!cfg.limitNpcBreathCone || !Number.isFinite(angle) || distSq < 1e-6 || cfg.breathConeDeg >= 360) return true;
+    const cos = (Math.cos(angle) * dx + Math.sin(angle) * dz) / Math.sqrt(distSq); // player.angle is in the same x/y tile plane.
+    return cos >= Math.cos(cfg.breathConeDeg * Math.PI / 360);
+  }
+
+  // How this NPC's portrait is drawn right now:
+  //   variants: cached faces swapped on blink/expression (decomp: GPU breathing on top, or none)
+  //   otherwise: the 2D recomposite with breathing (and any emote warp)
+  function npcMode(cfg, walker, composer, seatId, nowMs) {
+    if (!composer || composer.hasOverlayFor?.(seatId, nowMs)) return { variants: false, decomp: null }; // Emotes warp head layers: 2D.
+    const decomp = gpuDecomp(cfg, walker.avatarGroup, composer, seatId, nowMs);
+    if (decomp) return { variants: true, decomp };
+    if (npcBreathesIn2D(cfg, walker)) return { variants: false, decomp: null };
+    return { variants: true, decomp: null };
+  }
+
+  function npcVariants(walker) {
+    const state = walker._portraitVariants;
+    if (state && state.group === walker.avatarGroup && state.canvas === walker.avatarFrontCanvas && state.profile === walker.profile) return state;
+    return (walker._portraitVariants = { group: walker.avatarGroup, canvas: walker.avatarFrontCanvas, profile: walker.profile, map: new Map(), headUrl: null, rect: null, applied: null, wantKey: null });
   }
 
   function tickNpc(walker, dt) {
@@ -62,6 +205,20 @@
     if (!deps || !cfg.enabled || !walker || walker.area !== deps.getCurrentArea()) return; // No work for walkers outside the player's scene.
     if (walker._portraitLifePending || !walker.avatarGroup?.userData?.frontTexture || walker.avatarGroup.userData.namedAnimalNpc
         || !walker.avatarFrontCanvas || !walker.profile) return; // Named animals animate a different visible creature plane; their hidden NPC portrait must not use the nearby face budget.
+    const composer = window.portraitBreathingComposer;
+    const nowMs = Date.now();
+    const dialogueOwned = !!window.DialogueContent?.ownsWorldPortrait?.(walker); // The dialogue compositor already animates the same real portrait (2D breathing included).
+    if (!Number.isFinite(walker._portraitLifePhaseOffsetMs)) walker._portraitLifePhaseOffsetMs = deps.rnd() * 4000; // Different NPCs blink and breathe out of phase.
+    let seatId = null, mode = null;
+    const decide = () => {
+      if (mode) return mode;
+      seatId = composer ? npcSeatId(walker) : null;
+      mode = dialogueOwned ? { variants: false, decomp: null } : npcMode(cfg, walker, composer, seatId, nowMs);
+      return mode;
+    };
+    if (window.PortraitGpuBreathing?.isPrepared(planeOf(walker.avatarGroup))) {
+      setBreathAmount(walker.avatarGroup, decide().decomp, composer, walker._portraitLifePhaseOffsetMs, nowMs); // Every frame, every in-area walker with a field: GPU only.
+    }
     walker._portraitLifeT = (walker._portraitLifeT || 0) + dt;
 
     let interval = cfg.intervalS;
@@ -70,10 +227,27 @@
     if (!pos || !playerTile || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)
         || !Number.isFinite(playerTile.x) || !Number.isFinite(playerTile.y)) return;
     const distanceSquared = (pos.x - playerTile.x) ** 2 + (pos.z - playerTile.y) ** 2; // No square root or geometry rebuild for the proximity check.
-    if (distanceSquared > cfg.farTiles ** 2) { stats.npcDistanceSkips++; return; }
-    if (window.DialogueContent?.ownsWorldPortrait?.(walker)) return; // The dialogue compositor already animates the same real portrait.
+    if (distanceSquared > cfg.farTiles ** 2) { stats.npcDistanceSkips++; walker._portraitVariants = null; return; } // Frees its cached faces; the last one stays on the texture.
+    if (dialogueOwned) { if (walker._portraitVariants) walker._portraitVariants.applied = null; return; } // Dialogue repaints the canvas; reapply ours afterwards.
     if (distanceSquared > cfg.nearTiles ** 2) interval *= cfg.midIntervalMul;
     if (walker._portraitLifeT < interval) return;
+    if (decide().variants && composer && window.NpcAvatarPreview && window.PNGPlaneAvatar) {
+      if (!walker._portraitLifeExpressionSet) {
+        composer.setDefaultExpression(seatId, window.DialogueContent?.npcRestingExpression?.(walker.rec) || walker.profile.restingExpression || null);
+        walker._portraitLifeExpressionSet = true;
+      }
+      const state = npcVariants(walker);
+      const wanted = wantedVariant(state, composer, seatId, nowMs);
+      state.wantKey = wanted.key;
+      state.wanted = wanted;
+      if (state.applied === wanted.key) { walker._portraitLifeT = 0; stats.variantSkips++; return; } // Same face: breathing alone needs no pixels.
+      if (state.map.has(wanted.key)) {
+        walker._portraitLifeT = 0;
+        prepareGpu(state, walker.avatarGroup, mode.decomp);
+        applyVariant(state, wanted.key, walker.avatarGroup, walker.avatarFrontCanvas);
+        return;
+      }
+    } else if (walker._portraitVariants) walker._portraitVariants.applied = null; // The 2D path below owns the pixels now.
     if (!walker._portraitLifeQueued && readyNpcQueue.length < MAX_QUEUED_NPCS) {
       walker._portraitLifeQueued = true;
       readyNpcQueue.push(walker);
@@ -98,11 +272,10 @@
     }
     if (!nextWalker) return;
     walker = nextWalker;
-    const composer = window.portraitBreathingComposer;
     if (!composer || !window.NpcAvatarPreview || !window.PNGPlaneAvatar) return;
-    const seatId = window.DialogueContent?.dialogueSeatId(walker) || walker.rec?.id || walker.rec?.name || 'npc';
+    const launchSeatId = npcSeatId(walker);
     if (!walker._portraitLifeExpressionSet) {
-      composer.setDefaultExpression(seatId, window.DialogueContent?.npcRestingExpression?.(walker.rec) || walker.profile.restingExpression || null);
+      composer.setDefaultExpression(launchSeatId, window.DialogueContent?.npcRestingExpression?.(walker.rec) || walker.profile.restingExpression || null);
       walker._portraitLifeExpressionSet = true;
     }
     if (!Number.isFinite(walker._portraitLifePhaseOffsetMs)) walker._portraitLifePhaseOffsetMs = deps.rnd() * 4000; // Different NPCs blink out of phase.
@@ -110,29 +283,45 @@
     const liveCanvas = walker.avatarFrontCanvas; // The actual in-world portrait source, not the dialogue UI or a second mesh.
     const liveGroup = walker.avatarGroup; // Reject async results if the NPC avatar is rebuilt or unloaded before completion.
     const liveProfile = walker.profile; // Outfit changes create a new profile; never restore an older face/clothing composite.
-    const startingExpression = composer.getExpression?.(seatId); // A newer dialogue/emote expression must win over this in-flight render.
+    const startingExpression = composer.getExpression?.(launchSeatId); // A newer dialogue/emote expression must win over this in-flight render.
+    const variantState = npcMode(cfg, walker, composer, launchSeatId, Date.now()).variants ? npcVariants(walker) : null;
+    const wanted = variantState && (variantState.wanted?.key === variantState.wantKey && variantState.wanted)
+      || (variantState ? wantedVariant(variantState, composer, launchSeatId, Date.now()) : null);
+    if (variantState && wanted) variantState.wantKey = wanted.key;
     walker._portraitLifeT = 0;
     walker._portraitLifePending = true;
     npcLifePending = true;
     stats.npcRefreshes++;
-    try {
-      const scratch = document.createElement('canvas'); // Render offscreen so an async asset load cannot partly overwrite the live portrait.
-      scratch.width = liveCanvas.width;
-      scratch.height = liveCanvas.height;
-      Promise.resolve(window.NpcAvatarPreview.renderProfileToCanvas(scratch, liveProfile, {
-        breathingComposer: composer, seatId, breathingPhaseOffsetMs: walker._portraitLifePhaseOffsetMs,
-      })).then(rendered => {
-        const currentPos = walker.root?.position;
-        const currentPlayer = deps.getPlayerTile();
-        const currentRadius = config().farTiles;
-        if (rendered === false || walker.avatarGroup !== liveGroup || walker.avatarFrontCanvas !== liveCanvas
+    const stillValid = () => {
+      const currentPos = walker.root?.position;
+      const currentPlayer = deps.getPlayerTile();
+      const currentRadius = config().farTiles;
+      return !(walker.avatarGroup !== liveGroup || walker.avatarFrontCanvas !== liveCanvas
             || walker.profile !== liveProfile || walker.area !== deps.getCurrentArea()
             || liveGroup.userData.namedAnimalNpc || window.DialogueContent?.ownsWorldPortrait?.(walker)
             || !liveGroup?.userData?.frontTexture || !currentPos || !currentPlayer
             || !Number.isFinite(currentPos.x) || !Number.isFinite(currentPos.z)
             || !Number.isFinite(currentPlayer.x) || !Number.isFinite(currentPlayer.y)
-            || (currentPos.x - currentPlayer.x) ** 2 + (currentPos.z - currentPlayer.y) ** 2 > currentRadius ** 2
-            || composer.getExpression?.(seatId) !== startingExpression) {
+            || (currentPos.x - currentPlayer.x) ** 2 + (currentPos.z - currentPlayer.y) ** 2 > currentRadius ** 2);
+    };
+    try {
+      if (variantState) {
+        renderVariant(liveProfile, liveCanvas.width, liveCanvas.height, composer, launchSeatId, wanted).then(scratch => {
+          if (!scratch || !stillValid() || walker._portraitVariants !== variantState) { stats.npcStaleSkips++; return; }
+          rememberVariant(variantState, wanted.key, scratch, NPC_VARIANT_LIMIT);
+          prepareGpu(variantState, liveGroup, gpuDecomp(config(), liveGroup, composer, launchSeatId, Date.now()));
+          if (variantState.wantKey === wanted.key && applyVariant(variantState, wanted.key, liveGroup, liveCanvas)) stats.npcUploads++;
+        }).catch(() => {}).finally(() => { walker._portraitLifePending = false; npcLifePending = false; });
+        return;
+      }
+      const scratch = document.createElement('canvas'); // Render offscreen so an async asset load cannot partly overwrite the live portrait.
+      scratch.width = liveCanvas.width;
+      scratch.height = liveCanvas.height;
+      stats.legacyRenders++;
+      Promise.resolve(window.NpcAvatarPreview.renderProfileToCanvas(scratch, liveProfile, {
+        breathingComposer: composer, seatId: launchSeatId, breathingPhaseOffsetMs: walker._portraitLifePhaseOffsetMs,
+      })).then(rendered => {
+        if (rendered === false || !stillValid() || composer.getExpression?.(launchSeatId) !== startingExpression) {
           stats.npcStaleSkips++;
           return;
         }
@@ -196,16 +385,47 @@
     const avatar = deps.getPlayerAvatar();
     if (!avatar.group?.userData?.frontTexture || avatar.group?.userData?.maskboundHeadHidden || !avatar.frontCanvas || !avatar.profile) return;
     ensurePlayerCombatFrownCache(avatar); // Warm the current outfit/species frown before combat so the first dodge/lunge ghost can carry it synchronously.
-    if (!cfg.enabled || playerLifePending) return;
+    if (!cfg.enabled) return;
+    const composer = window.portraitBreathingComposer;
+    const nowMs = Date.now();
+    const decomp = gpuDecomp(cfg, avatar.group, composer, 'player', nowMs);
+    setBreathAmount(avatar.group, decomp, composer, 0, nowMs); // Every frame, on the GPU.
+    if (playerLifePending) return;
     playerLifeT += dt;
     if (playerLifeT < cfg.intervalS) return;
     playerLifeT = 0;
-    const composer = window.portraitBreathingComposer;
     if (!composer || !window.NpcAvatarPreview || !window.PNGPlaneAvatar) return;
     const generation = avatar.generation; // A gear/cosmetic refresh mid-flight replaces the avatar; stale results are dropped below.
     const expressionVersion = playerCombatExpressionVersion; // Paired with this render so a combat-state change can invalidate its eventual texture upload.
+    if (decomp || (!cfg.playerBreathing && !composer.hasOverlayFor?.('player', nowMs))) { // Cached faces: GPU breathing on top, or none.
+      if (playerVariants?.generation !== generation || playerVariants.group !== avatar.group || playerVariants.canvas !== avatar.frontCanvas) {
+        playerVariants = { generation, group: avatar.group, canvas: avatar.frontCanvas, map: new Map(), headUrl: null, rect: null, applied: null, wantKey: null };
+      }
+      const state = playerVariants;
+      const wanted = wantedVariant(state, composer, 'player', nowMs);
+      state.wantKey = wanted.key;
+      if (state.applied === wanted.key) { stats.variantSkips++; return; } // Same face: breathing alone needs no pixels.
+      if (state.map.has(wanted.key)) {
+        prepareGpu(state, avatar.group, decomp);
+        if (applyVariant(state, wanted.key, avatar.group, avatar.frontCanvas) && playerCombatFrown && wanted.expression === 'frown') playerCombatExpressionApplied = true;
+        return;
+      }
+      playerLifePending = true;
+      stats.playerRefreshes++;
+      renderVariant(avatar.profile, avatar.frontCanvas.width, avatar.frontCanvas.height, composer, 'player', wanted).then(scratch => {
+        const current = deps.getPlayerAvatar();
+        if (!scratch || playerVariants !== state || generation !== current.generation || current.group !== state.group) return;
+        rememberVariant(state, wanted.key, scratch, PLAYER_VARIANT_LIMIT);
+        prepareGpu(state, current.group, gpuDecomp(config(), current.group, composer, 'player', Date.now()));
+        if (state.wantKey !== wanted.key || expressionVersion !== playerCombatExpressionVersion || current.group?.userData?.maskboundHeadHidden) return; // A newer face is wanted; this one stays cached.
+        if (applyVariant(state, wanted.key, current.group, current.frontCanvas) && playerCombatFrown && wanted.expression === 'frown') playerCombatExpressionApplied = true;
+      }).catch(() => {}).finally(() => { playerLifePending = false; });
+      return;
+    }
+    if (playerVariants) playerVariants.applied = null; // The 2D path below owns the pixels now.
     playerLifePending = true;
     stats.playerRefreshes++;
+    stats.legacyRenders++;
     window.NpcAvatarPreview.renderProfileToCanvas(avatar.frontCanvas, avatar.profile, {
       breathingComposer: composer, seatId: 'player',
     }).then(() => {
@@ -238,6 +458,7 @@
       ensurePlayerCombatFrownCache(avatar);
       if (next) applyCachedPlayerCombatFrown(avatar); // Ready cache makes the live player frown synchronous before Combat.update samples a ghost this frame.
     }
+    if (playerVariants) playerVariants.applied = null; // The combat frown cache may have replaced the cached face.
     playerLifeT = Infinity; // Normal portrait-life render still follows so breathing/blinking continue with the correct expression.
     if (!config().enabled) renderPlayerExpressionOnce(avatar); // Portrait life is off, so tickPlayer will never repaint; restore/apply the face with one static render.
     else if (!playerLifePending) tickPlayer(0);
@@ -269,8 +490,9 @@
     tickNpc,
     tickPlayer,
     setPlayerCombatExpression,
+    setOption, // Runtime override of one worldLife key (null clears it); returns the effective value.
     getPlayerAvatar: () => deps?.getPlayerAvatar?.() || null, // Canonical live player portrait/profile for composite grapples; no clone of game.js state.
     isPlayerCombatExpressionApplied: () => !playerCombatFrown || playerCombatExpressionApplied,
-    snapshot: () => ({ ...stats, npcLifePending, npcQueueLength: readyNpcQueue.length, playerCombatFrown, playerCombatExpressionVersion, playerCombatExpressionApplied, playerCombatFrownCacheGeneration, playerCombatFrownCacheReady: !!playerCombatFrownCache, config: config() }),
+    snapshot: () => ({ ...stats, playerVariantCount: playerVariants?.map.size || 0, playerVariantApplied: playerVariants?.applied || null, gpuBreathing: window.PortraitGpuBreathing?.snapshot?.() || null, npcLifePending, npcQueueLength: readyNpcQueue.length, playerCombatFrown, playerCombatExpressionVersion, playerCombatExpressionApplied, playerCombatFrownCacheGeneration, playerCombatFrownCacheReady: !!playerCombatFrownCache, config: config() }),
   };
 })();
