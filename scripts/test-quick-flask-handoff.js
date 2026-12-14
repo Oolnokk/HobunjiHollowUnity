@@ -11,11 +11,13 @@ const windupStart = game.indexOf('startThrowWindup: itemKey => {');
 const windup = game.slice(windupStart, game.indexOf('        refreshItemScroll:', windupStart)); // Include the production neutral-to-strike-to-recovery adapters.
 const gate = game.match(/canThrowRangedFlask:(\(\)=>[\s\S]*?),\n\s*getHeldWorldPosition:/)[1]; // Exercise the actual native adapter.
 const input = game.slice(game.indexOf('let heldRangedCombatInput = null;'),game.indexOf('      function physicalGameplayExecutor(')); // Exercise the real press/release owner, not only the flask API.
+const selectedItem = game.slice(game.indexOf('function getActiveInventoryItem('),game.indexOf('      function cycleActiveInventoryItem(')); // Production selection, including inventory reordering.
 const run = new Function('assert', `
   const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
   let heldMode = 'tool', activeTool = 'ranged', activeItemIndex = 0, currentArea = 'farm';
   let _quickHeldDrink = null, _heldDrinkPhase = null, _heldThrowAimT = 0, _heldThrowAnimProgress = 0;
+  let quickFlaskPinnedItem=null; // Native temporary selection pin.
   let equipmentSelectionEpoch=0, _heldItemPlane=null, _heldThrowReleased=false, _heldThrowTapAnimation=null; // Real adapter state, including explicit equipment ownership.
   let sceneTransDir = 0, cutscenePreviewActive = false, menuOpen = false, dialogueOpen = false, paused = false;
   let heldChargeInputId = null, actionHeldDown = false;
@@ -67,7 +69,7 @@ const run = new Function('assert', `
     },
   };
   function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0).map(key => ({key})); }
-  function getActiveInventoryItem() { return getInventoryStackItems()[activeItemIndex] || null; }
+  ${selectedItem}
   function interruptBandagingForAction() { bandageCancels++; }
   function updateHeldItemHolder(dt, item) { const shown=item||getActiveInventoryItem(); if(shown){_heldItemPlane ||= {visible:true};holderSamples.push({key:shown.key, aim:_heldThrowAimT, progress:_heldThrowAnimProgress});} }
   function cancelChargeAction() {}
@@ -241,6 +243,36 @@ const run = new Function('assert', `
   F.update(.27);F.update(.02);F.update(0,.22);
   assert.equal(inventory.flask0,undefined);
   assert.equal(inventory.obsoletePotion,1);
+  // Existing inventory indices can shift under a temporary flask without a manual equipment change.
+  inventory.flask0=2; currentArea='cave';F.update(48);
+  assert.equal(F.throwSelectedRangedFlask(),true,'reordered stack fixture begins');
+  delete inventory.potion; // Earlier stack disappears while winding up.
+  assert.equal(getActiveInventoryItem().key,'flask0');
+  F.update(.27);F.update(.02);F.update(0,.22);
+  assert.equal(inventory.flask0,1);assert.equal(heldMode,'tool');
+  currentArea='farm';F.update(0);
+  assert.equal(F.throwSelectedRangedFlask(),true,'lost stock fixture begins');
+  delete inventory.flask0;
+  F.update(.1);
+  assert.equal(heldMode,'tool','Lost stock must restore the ranged weapon, not leave the hands in item mode');
+  assert.equal(F.rangedFlaskDebug().lastThrow.restored,true);
+  assert.equal(F.rangedFlaskDebug().lastThrow.ok,false);
+  inventory.flask0=1;
+  const changed=combatInputExecutor('controller:Button5');
+  changed('combatInput','press');equipmentSelectionEpoch++;
+  changed('combatInput','release');
+  assert.equal(F.rangedFlaskDebug().lastInput.reason,'equipment-changed');
+  assert.equal(inventory.flask0,1);
+  const failedHold=combatInputExecutor('controller:Button5');
+  failedHold('combatInput','press');clock+=400;
+  const openEntries=window._desktopSelectionArc.openEntries;
+  window._desktopSelectionArc.openEntries=()=>{};
+  assert.equal(heldRangedCombatInput.openIfHeld(clock),false);
+  failedHold('combatInput','release');
+  window._desktopSelectionArc.openEntries=openEntries;
+  assert.equal(F.rangedFlaskDebug().lastInput.reason,'selector-unavailable');
+  assert.equal(F.isQuickFlaskActive(),false);
+  assert.equal(inventory.flask0,1);
 `);
 run(assert);
 console.log('Quick flask native handoff, release, cancellation and ordinary-item regressions passed.');
