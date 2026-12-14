@@ -312,6 +312,8 @@ function limbMaterial(T,node,isWarp){
 }
 // Bounded pools of surface draws; originals keep their geometry/material and
 // transforms. Each admitted anchor can use multiple visible GLB primitives.
+function sharedVolume(p,anchor){return /(?:Hand|Foot|Eye)$/.test(anchor)&&(p.shape>=6&&p.shape<=9||p.shape>=11);}
+function layoutKey(id,anchor){const p=profiles[id];return global.HobunjiGpuAuraLayout?.keyFor(id,anchor,!!p&&sharedVolume(p,anchor))||((p&&sharedVolume(p,anchor))?'shared':id)+'::'+anchor;}
 function createLimbPool(T,scene,node,warpContext,limit){
  const cap=Math.min(24,limit*3),slots=[],bindings=new WeakMap(),bounds=new WeakMap(),active=new Map(),records=[]; // Reusable records, one per admitted limb. One record per live limb, shared by all planar statuses.
  const center=new T.Vector3(),extent=new T.Vector3(),localFlow=new T.Vector3(),worldFlow=new T.Vector3(),screenFlow=new T.Vector2(),expanded=new T.Matrix4(),offset=new T.Matrix4(),inverseWorld=new T.Matrix4();
@@ -361,7 +363,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    }
  }
  function begin(t){used=0;anchors=0;warpDraws=0;stacked=0;clock=t;active.clear();}
- function add(root,p,phase,direction,fx,fy,sceneInverse,pebbleFrame,variant){
+ function add(root,p,phase,direction,fx,fy,sceneInverse,pebbleFrame,variant,layout,translation){
    if(!root||root.visible===false)return false;
    const existing=active.get(root);if(existing){const freshRock=p.shape===8&&!existing.rock;merge(existing,p,variant,direction,fx,fy);if(freshRock){existing.rock=true;pebbleFrame.copy(existing.frame);return 2;}return 1;}
    const list=parts(root);let demand=0;for(const o of list)if(visible(o,root)&&geometryBounds(o.geometry))demand++;
@@ -374,9 +376,10 @@ function createLimbPool(T,scene,node,warpContext,limit){
      const s=slotAt(used++,o.geometry);
      // Inflate around the actual mesh's center, keeping rotations, mirrors,
      // proportions and live pose; no independent limb animation.
-     const inflate=1.38;
-     offset.makeScale(inflate,inflate,inflate);offset.setPosition(b.center.x*(1-inflate),b.center.y*(1-inflate),b.center.z*(1-inflate));
+     const inflate=1.38,sx=inflate*(layout?.scale[0]??1),sy=inflate*(layout?.scale[1]??1),sz=inflate*(layout?.scale[2]??1);
+     offset.makeScale(sx,sy,sz);offset.setPosition(b.center.x*(1-sx),b.center.y*(1-sy),b.center.z*(1-sz));
      expanded.multiplyMatrices(sceneInverse,o.matrixWorld).multiply(offset);
+     if(translation){expanded.elements[12]+=translation.x;expanded.elements[13]+=translation.y;expanded.elements[14]+=translation.z;}
      localFlow.copy(worldFlow).transformDirection(inverseWorld.copy(o.matrixWorld).invert());
      place(s.light,o.geometry);uniforms(s.light.material,p,phase,b);resetChannels(s.light.material,o);s.source=o;s.bounds=b;
      if(pebbleFrame){
@@ -421,6 +424,7 @@ function createBatch(scene,limit=capacity,options={}){
  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
  scene.add(mesh);
  const position=new T.Vector3(),scale=new T.Vector3(),toward=new T.Vector3(),cameraRotation=new T.Quaternion(),sceneRotation=new T.Quaternion(),matrix=new T.Matrix4(),inverse=new T.Matrix4(),tint=new T.Color();
+ const worldOffset=new T.Vector3(),sceneOffset=new T.Vector3(),sceneLinear=new T.Matrix3(),fireScale=new T.Vector3(1,1,1); // Live authoring transforms shared by the aura and attachments.
  const pebbleFrame=new T.Matrix4(); // Conforming Hronal cloud transform is written by the live limb pool.
  const viewRotation=new T.Quaternion(),billboardRotation=new T.Quaternion(),roll=new T.Quaternion(),axis=new T.Vector3(0,0,1),flow=new T.Vector3(); // Project actual world movement direction into the camera-facing wind artwork.
  const node=!!(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial),warpContext=options.refractionContext;
@@ -453,7 +457,7 @@ function createBatch(scene,limit=capacity,options={}){
      e.size=Math.max(.018,(source.size||.19)*.24);e.radius=(source.radius||.13)*.48;e.speed=(source.speed||.7)*.30;e.spread=(source.spread||.3)*.36;e.gravity=(source.gravity||0)*.36;e.rate=Math.max(3,Math.round((source.rate||38)*.19));
      try{const visual=global.AuthoredFurniture.createEmitterVisual(anchor,e,8);if(!visual)throw Error('Canonical fire visual unavailable');if(visual.points)visual.points.renderOrder=3;slot={anchor,visual};fireSlots.push(slot);slot.visual.update?.(.05,true);}catch(e){scene.remove(anchor);return false;}
    }
-   slot.anchor.position.copy(position);slot.anchor.visible=true;fireCount++;return true;
+   slot.anchor.position.copy(position);slot.anchor.scale.copy(fireScale);slot.anchor.visible=true;fireCount++;return true;
  }
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
@@ -461,16 +465,16 @@ function createBatch(scene,limit=capacity,options={}){
    count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);return;}
-   scene.updateWorldMatrix(true,false);inverse.copy(scene.matrixWorld).invert();
+   scene.updateWorldMatrix(true,false);inverse.copy(scene.matrixWorld).invert();sceneLinear.setFromMatrix4(inverse);
    camera.getWorldQuaternion(cameraRotation);viewRotation.copy(cameraRotation).invert();toward.set(0,0,1).applyQuaternion(cameraRotation);
    scene.getWorldQuaternion(sceneRotation);cameraRotation.premultiply(sceneRotation.invert());
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
- const eyeRoots=new WeakMap();let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
+ const eyeRoots=new WeakMap(),tintedProfile={};let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
  function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);}root.position.copy(position);root.quaternion.copy(billboardRotation);root.scale.set(.13,.105,.10);root.updateMatrixWorld(true);return root;}
  function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
-   const p=base&&color!==null&&(base.shape===10||base.shape===12)?{...base,tint:color}:base;if(!ready||!p||!anatomy?.resolve)return false;
+   const p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;
    let localizedFire=false,fx=1,fy=0;billboardRotation.copy(cameraRotation);
    if(p.shape===6&&direction){flow.set(Number(direction.x)||0,0,Number(direction.y)||0).applyQuaternion(viewRotation);const angle=Math.atan2(flow.y,flow.x);if(flow.x*flow.x+flow.y*flow.y>1e-8){fx=Math.cos(angle);fy=Math.sin(angle);billboardRotation.multiply(roll.setFromAxisAngle(axis,angle));}}
    for(let i=0;i<p.anchors.length;i++){
@@ -478,17 +482,20 @@ function createBatch(scene,limit=capacity,options={}){
      if(!anatomy.resolve(p.anchors[i],position)||!Number.isFinite(position.x+position.y+position.z))continue;
      // A tiny camera-facing offset avoids burying a cue inside the hand/portrait,
      // but normal world depth still occludes it behind walls and other actors.
-     position.addScaledVector(toward,.055);
+     const anchor=p.anchors[i],layout=global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor));
+     const sx=layout?.scale[0]??1,sy=layout?.scale[1]??1,sz=layout?.scale[2]??1;
+     worldOffset.set(layout?.offset[0]??0,layout?.offset[1]??0,layout?.offset[2]??0);sceneOffset.copy(worldOffset).applyMatrix3(sceneLinear);fireScale.set(sx,sy,sz);
+     position.add(worldOffset).addScaledVector(toward,.055);
      if(p.shape===10)position.y+=.38; // Above the head, not painted on the face.
-     const eye=p.anchors[i].endsWith('Eye'),virtualEye=eye?eyeRoot(anatomy,p.anchors[i]):null;
+     const eye=anchor.endsWith('Eye'),virtualEye=eye?eyeRoot(anatomy,anchor):null;
      position.applyMatrix4(inverse);
-     const size=eye?.13:p.size;scale.set(size*(p.shape===6?1.55:1),size,size);matrix.compose(position,billboardRotation,scale);
+     const size=eye?.13:p.size;scale.set(size*sx*(p.shape===6?1.55:1),size*sy,size*sz);matrix.compose(position,billboardRotation,scale);
      const slotPhase=Math.fround(phase+i*.87);
      // Demented now draws the luminous halo in the main batch, including on fallback renderers.
      if(p.shape===10)pureHalos++;
      admitted++;
-     const limbRoot=virtualEye||((p.shape>=6&&p.shape<=9||p.shape>=11)&&/(Hand|Foot)$/.test(p.anchors[i])?anatomy.surfaceNode?.(p.anchors[i]):null);
-     const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant);
+     const limbRoot=virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
+     const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset);
      if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,addFire());}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
      mesh.setMatrixAt(count,matrix);
      if(slotProfiles[count]!==base||slotPhases[count]!==slotPhase||slotTints[count]!==p.tint){
@@ -514,5 +521,5 @@ function createBatch(scene,limit=capacity,options={}){
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
  return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
-global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
+global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,layoutKey,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);

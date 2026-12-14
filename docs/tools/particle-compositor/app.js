@@ -139,7 +139,49 @@
     $('undo').disabled=!history.length;$('redo').disabled=!future.length;$('solo').setAttribute('aria-pressed',String(solo));
     $('play').textContent=playing?'Pause':'Play';$('scrub').max=previewDef().duration;
   }
+
+  // One editable transform per shared mass; independent cues use their status key.
+  const auraStackChoices=[['auraTothal','frostbittenStamina'],['auraHronal','furiousStamina'],['auraKanthic','mirroredHealth'],['auraOhthic','unshackledStamina'],['auraFey','hypedStamina']];
+  const auraAxes=['X','Y','Z'];
+  function selectedAuraLayout(){
+    const id=$('auraLayoutEffect').value,anchor=$('auraLayoutAnchor').value,G=window.GpuMagicStatusVfx;
+    return G?.profiles[id]?.anchors.includes(anchor)?G.layoutKey(id,anchor):null;
+  }
+  function fillAuraSelect(select,items,prior){
+    select.replaceChildren();for(const item of items){const option=el('option',item.label);option.value=item.id;select.append(option);}
+    if(items.some(item=>item.id===prior))select.value=prior;
+  }
+  function refreshAuraLayout(keep=true){
+    const G=window.GpuMagicStatusVfx,store=window.HobunjiGpuAuraLayout;if(!G||!store)return;
+    const effect=$('auraLayoutEffect'),anchor=$('auraLayoutAnchor'),prior=keep?effect.value:'',priorAnchor=anchor.value;
+    const id=def?.id?.replace(/^status-/,'');
+    const ids=$('auraStackPreview').checked?auraStackChoices.filter(([c])=>Number($(c).value)>=0).map(([,s])=>s):G.has(id)?[id]:[];
+    fillAuraSelect(effect,ids.map(s=>({id:s,label:statusEntries.get(s)?.name||s.replace(/([a-z])([A-Z])/g,'$1 $2')})),prior);
+    fillAuraSelect(anchor,(G.profiles[effect.value]?.anchors||[]).map(s=>({id:s,label:s})),priorAnchor);
+    readAuraLayout();
+  }
+  function readAuraLayout(){
+    const key=selectedAuraLayout(),store=window.HobunjiGpuAuraLayout,value=store.get(key);
+    for(let i=0;i<3;i++){for(const [prefix,arr] of [['auraScale',value.scale],['auraOffset',value.offset]]){const input=$(prefix+auraAxes[i]);input.value=arr[i];input.disabled=!key;}}
+    $('auraLayoutReset').disabled=!key;
+    $('auraLayoutHint').textContent=!key?'Choose a GPU status or turn on the stacked preview.':key.startsWith('shared::')?'Shared volume: all planar families on this anchor use the same transform.': 'Independent effect: this anchor has its own transform.';
+  }
+  function bindAuraLayout(){
+    $('auraLayoutEffect').onchange=()=>{const id=$('auraLayoutEffect').value;fillAuraSelect($('auraLayoutAnchor'),(window.GpuMagicStatusVfx.profiles[id]?.anchors||[]).map(s=>({id:s,label:s})),null);readAuraLayout();};
+    $('auraLayoutAnchor').onchange=readAuraLayout;
+    for(const [i,axis] of auraAxes.entries())for(const prefix of ['auraScale','auraOffset']){
+      const input=$(prefix+axis);
+      input.onchange=()=>{const key=selectedAuraLayout(),store=window.HobunjiGpuAuraLayout;if(!key)return;const prev=store.get(key),value={scale:[...prev.scale],offset:[...prev.offset]},n=input.valueAsNumber;if(!Number.isFinite(n)){readAuraLayout();return;}
+        if(prefix==='auraScale'){if($('auraUniformScale').checked)value.scale.fill(n);else value.scale[i]=n;}else value.offset[i]=n;
+        store.set(key,value);readAuraLayout();render();
+      };
+    }
+    $('auraLayoutReset').onclick=()=>{const key=selectedAuraLayout();if(key)window.HobunjiGpuAuraLayout.reset(key);readAuraLayout();render();};
+    $('auraLayoutCopy').onclick=async()=>{const json=JSON.stringify(window.HobunjiGpuAuraLayout.table(),null,2);try{await navigator.clipboard.writeText(json);}catch(_){const area=document.createElement('textarea');area.value=json;document.body.append(area);area.select();document.execCommand('copy');area.remove();}notice('Copied GPU aura layout table. Paste into AUTHORED in config/gpu-aura-layout.js.');};
+  }
+
   function refresh(){
+    refreshAuraLayout();
     $('statusWindControl').hidden=false;
     $('effectName').value=def.name;$('effectId').value=def.id;$('seed').value=def.seed;
     renderLayers();renderFields();renderSurfaces();drawTimeline();syncTransport();rebuildPreview();
@@ -179,7 +221,7 @@
     if(window.IntersectionObserver)new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){lastFrame=0;if(playing)queue();else render();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0}).observe($('viewport'));
   }
   function updateMarkers(){if(!markers)return;markers.visible=$('showAnchors').checked&&!!npcReference;if(!markers.visible)return;const layer=def.layers[selected],active=new Set(layer?.anchors?.length?layer.anchors:[layer?.anchor]);for(const id of anatomyIds){if(id==='surface')continue;let node=markerNodes.get(id);if(!node){node=new T.Mesh(markerGeometry,markerMaterial);node.userData.anchorId=id;node.renderOrder=1000;markerNodes.set(id,node);markers.add(node);}node.visible=!!npcReference.anatomy.resolve(id,markerScratch);if(node.visible){node.position.copy(markerScratch);node.material=active.has(id)?markerSelectedMaterial:markerMaterial;}}}
-  function render(){if(renderer&&visible){updateMarkers();const id=def?.id?.replace(/^status-/,'');const show=$('gpuStatus')?.checked&&npcReference&&($('auraStackPreview').checked||window.GpuMagicStatusVfx?.has(id));if(show){try{gpuPreview??=window.GpuMagicStatusVfx.createBatch(scene,16,{refractionContext:windEffects,fireTemplate});gpuPreview?.begin(camera,preview?.time||0);const angle=(Number($('statusWindDirection').value)||0)*Math.PI/180;const direction={x:Math.cos(angle),y:Math.sin(angle)};if($('auraStackPreview').checked){const a=npcReference.anatomy;for(const [control,status] of [['auraTothal','frostbittenStamina'],['auraHronal','furiousStamina'],['auraKanthic','mirroredHealth'],['auraOhthic','unshackledStamina'],['auraFey','hypedStamina']]){const v=Number($(control).value);if(v>=0)gpuPreview?.add(status,a,0,direction,v,$('feyPreviewColor').value);}}else gpuPreview?.add(id,npcReference.anatomy,0,direction,undefined,$('feyPreviewColor').value);gpuPreview?.end();}catch(e){gpuPreview?.dispose();gpuPreview=null;error(e);}}else if(gpuPreview){gpuPreview.dispose();gpuPreview=null;}if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}windEffects.render(camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
+  function render(){if(renderer&&visible){updateMarkers();const id=def?.id?.replace(/^status-/,'');const show=$('gpuStatus')?.checked&&npcReference&&($('auraStackPreview').checked||window.GpuMagicStatusVfx?.has(id));if(show){try{gpuPreview??=window.GpuMagicStatusVfx.createBatch(scene,16,{refractionContext:windEffects,fireTemplate});gpuPreview?.begin(camera,preview?.time||0);const angle=(Number($('statusWindDirection').value)||0)*Math.PI/180;const direction={x:Math.cos(angle),y:Math.sin(angle)};if($('auraStackPreview').checked){const a=npcReference.anatomy;for(const [control,status] of auraStackChoices){const v=Number($(control).value);if(v>=0)gpuPreview?.add(status,a,0,direction,v,$('feyPreviewColor').value);}}else gpuPreview?.add(id,npcReference.anatomy,0,direction,undefined,$('feyPreviewColor').value);gpuPreview?.end();}catch(e){gpuPreview?.dispose();gpuPreview=null;error(e);}}else if(gpuPreview){gpuPreview.dispose();gpuPreview=null;}if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}windEffects.render(camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
   function removeReference(){surfaceGeneration++;surfaceRoot=null;surfaceSignature='';if(npcReference){window.ActorSurfaceEffects.clear(npcReference.root);npcReference.dispose();npcReference=null;}if(reference){reference.parent?.remove(reference);reference.geometry.dispose();reference.material.map?.dispose();reference.material.dispose();reference=null;}}
   async function populateNpcs(){const records=await window.ParticleNpcPreview.catalogue();const picker=$('npcPicker');if(picker.options.length>1)return records;picker.replaceChildren();for(const n of records){const option=el('option',n.name+' · '+n.appearance.speciesId);option.value=n.id;picker.append(option);}picker.value=records.find(n=>n.id==='garanki_gabu')?.id||records[0]?.id||'';picker.disabled=false;return records;}
   async function updateReference(){
@@ -311,9 +353,10 @@
   }
   async function populateStatuses(){const response=await fetch(assetBase+'config/particle-effects/affliction-library.json',{cache:'no-cache'});if(!response.ok)throw new Error('Affliction library unavailable.');const data=await response.json(),groups=new Map();for(const original of data.entries){for(const entry of [original,...(original.instantPath?[{...original,id:original.id+'-burst',name:original.name+' · instantaneous',path:original.instantPath,metaphor:'Action-triggered punishment burst'}]:[])]){statusEntries.set(entry.id,entry);if(!groups.has(entry.category)){const g=el('optgroup');g.label=({'affliction':'Afflictions','enhanced':'Enhanced resources','debuff':'Timed debuffs','resource-state':'Exhaustion states'})[entry.category]||entry.category;$('statusRecipe').append(g);groups.set(entry.category,g);}const o=el('option',entry.id.endsWith('-burst')||entry.gameplayCycle?entry.name:entry.name+(window.GpuMagicStatusVfx?.has(entry.id)?' · live GPU cue':' · preview only'));o.value=entry.id;groups.get(entry.category).append(o);}}}
   function bind(){
+    bindAuraLayout();
     $('statusRecipe').onchange=async()=>{const entry=statusEntries.get($('statusRecipe').value);if(!entry)return;try{const response=await fetch(assetBase+'config/particle-effects/'+entry.path,{cache:'no-cache'});if(!response.ok)throw new Error('Status recipe unavailable: '+entry.name);let raw=await response.json();if(window.GpuMagicStatusVfx?.replacesLegacy(entry.id))raw={...raw,layers:[],effectMode:'cycle'};solo=false;playing=true;importJson(raw);$('statusWindControl').hidden=false;$('loop').checked=def.effectMode==='cycle';$('statusMetaphor').textContent=(entry.id.endsWith('-burst')||entry.gameplayCycle?'':window.GpuMagicStatusVfx?.has(entry.id)?(window.GpuMagicStatusVfx?.replacesLegacy(entry.id)?'New planar GPU aura replaces the old 2D particles. ':'GPU cue active in gameplay; authored particle layers remain preview-only. '):'Not active in gameplay. ')+entry.metaphor;$('scenario').value='impact';if(!npcReference){$('reference').value='npc';if(!referenceLoading)await updateReference();}else rebuildPreview();}catch(e){error(e);}};
     populateStatuses().catch(e=>error(e));
-    $('npcPicker').onchange=()=>{if($('reference').value==='npc')updateReference();};$('showAnchors').onchange=()=>render();$('gpuStatus').onchange=()=>render();$('statusWindDirection').oninput=()=>render();$('auraStackPreview').onchange=async()=>{$('auraStackControls').hidden=!$('auraStackPreview').checked;if($('auraStackPreview').checked&&!npcReference){$('reference').value='npc';if(!referenceLoading)await updateReference();}render();};for(const id of ['auraTothal','auraHronal','auraKanthic','auraOhthic','auraFey','feyPreviewColor'])$(id).onchange=()=>render();
+    $('npcPicker').onchange=()=>{if($('reference').value==='npc')updateReference();};$('showAnchors').onchange=()=>render();$('gpuStatus').onchange=()=>render();$('statusWindDirection').oninput=()=>render();$('auraStackPreview').onchange=async()=>{$('auraStackControls').hidden=!$('auraStackPreview').checked;refreshAuraLayout();if($('auraStackPreview').checked&&!npcReference){$('reference').value='npc';if(!referenceLoading)await updateReference();}render();};for(const id of ['auraTothal','auraHronal','auraKanthic','auraOhthic','auraFey','feyPreviewColor'])$(id).onchange=()=>{refreshAuraLayout();render();};
     $('repoRecipe').onchange=async()=>{const id=$('repoRecipe').value;if(!id)return;try{const response=await fetch(assetBase+'config/particle-effects/'+id+'.json',{cache:'no-cache'});if(!response.ok)throw new Error('Recipe unavailable: '+id);importJson(await response.json());playing=true;rebuildPreview();}catch(e){error(e);}finally{$('repoRecipe').value='';}};
     const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'scattershot',label:'Scattershot · sharp pain'},{value:'pulse-rays',label:'Pulsing pain rays'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'shout-distortion-cheap',label:'Distortion · cheap radial shockwave'},{value:'shout-distortion-medium',label:'Distortion · directional pressure wave'},{value:'shout-distortion-heavy',label:'Distortion · heavy chromatic shockwave'},{value:'shout-distortion-pulse',label:'Distortion · spherical pulse'},{value:'wind-lines-directional',label:'Stylized wind · directional lines'},{value:'wind-lines-gust',label:'Stylized wind · gust burst'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}

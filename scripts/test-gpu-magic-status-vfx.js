@@ -5,6 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const context={console,navigator:{},self:{}};context.window=context;vm.createContext(context);
 function load(path){vm.runInContext(fs.readFileSync(path,'utf8'),context,{filename:path});}
 load('docs/vendor/three/three.webgpu.global.min.js');
+load('docs/config/gpu-aura-layout.js');
 load('docs/js/gpu-magic-status-vfx.js');
 const T=context.THREE,G=context.GpuMagicStatusVfx;
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(50,1,.1,100);camera.position.z=5;
@@ -69,6 +70,7 @@ const haloMesh=scene.children.find(o=>o.name==='gpu_magic_status_batch'),haloMat
 assert.ok(haloMatrix.elements[13]>.7,'pure halo sits above the head');
 assert.equal(scene.children.find(o=>o.name==='gpu_magic_status_batch').visible,true);
 const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scene;hb.build();assert.match(hb.fragmentShader,/@fragment/);
+const haloKey=G.layoutKey('dementedStamina','head');context.HobunjiGpuAuraLayout.set(haloKey,{scale:[2,1,1],offset:[.1,.2,0]});halo.begin(camera,2);halo.add('dementedStamina',anatomy);halo.end();haloMesh.getMatrixAt(0,haloMatrix);assert.ok(Math.abs(haloMatrix.elements[12]-.1)<.01);assert.ok(haloMatrix.elements[13]>.9);assert.ok(haloMatrix.elements[0]>2);context.HobunjiGpuAuraLayout.reset(haloKey);
 halo.dispose();assert.equal(scene.children.length,0);
 context.HobunjiRenderer={nodeMaterials:false};
 const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,1);noWarp.dispose();
@@ -90,6 +92,13 @@ assert.equal(limbBatch.debugSnapshot().limbAnchors,1);assert.equal(limbBatch.deb
 const blend=surface.material.uniforms;assert.equal(blend.plumes.value.y,1);assert.equal(blend.trails.value.z,1);assert.equal(blend.blobs.value.x,1);assert.equal(blend.stack.value.y,1);assert.equal(blend.stack.value.z,1);assert.equal(blend.stack.value.w,1);assert.equal(surfaceWarp.material.uniforms.trails.value.z,1);
 limbBatch.begin(camera,2.85);limbBatch.add('windblownStamina',{...limbAnatomy,surfaceNode:id=>id==='leftFoot'?limbRoot:null},0,{x:0,y:1},0);limbBatch.add('furiousStamina',limbAnatomy,0,{x:1,y:0},1);limbBatch.end();assert.ok(Math.abs(surface.material.uniforms.windFlow.value.dot(surface.material.uniforms.localFlow.value))<.01,'wind and wake directions remain independent');
 limbBatch.begin(camera,2.9);limbBatch.add('mirroredHealth',limbAnatomy);limbBatch.end();assert.equal(surface.material.uniforms.plumes.value.y,0);assert.equal(surface.material.uniforms.trails.value.z,0);
+const layout=context.HobunjiGpuAuraLayout,key=G.layoutKey('frostbittenStamina','leftHand');
+assert.equal(key,G.layoutKey('furiousStamina','leftHand'));
+assert.ok(layout.set(key,{scale:[1.5,2,1],offset:[.12,.20,0]}));
+limbBatch.begin(camera,2.95);limbBatch.add('furiousStamina',limbAnatomy);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();
+assert.ok(Math.abs(surface.matrix.elements[12]-.92)<.01);assert.ok(Math.abs(surface.matrix.elements[13]-.60)<.01);assert.ok(Math.abs(surface.matrix.elements[0])>1.5);
+assert.equal(surfaceWarp.matrix.elements[12],surface.matrix.elements[12]);shapedRocks.getMatrixAt(0,rockFrame);assert.ok(Math.abs(rockFrame.elements[12]-.92)<.01);
+layout.reset(key);
 limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
 limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
