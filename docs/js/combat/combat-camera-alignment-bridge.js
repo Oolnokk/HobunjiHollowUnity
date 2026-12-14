@@ -754,7 +754,8 @@
   function resolveSweptLungeEntry(liveDeps) {
     const player = liveDeps?.player;
     const finalCookieSweep = player?._cookieFinalSweep === true && player.lungeHitTest?.halfConeRad >= Math.PI && !player.prone; // Only the explicit native final-frame receipt permits a completed sweep.
-    if (!player?.lunging && !finalCookieSweep) {
+    const finalPursuitSweep = player?._comboPursuitFinalSweep === true && player.lungeHitTest?.comboPursuit === true && !player.prone; // Only a native completed grounded pursuit may sweep after movement ends.
+    if (!player?.lunging && !finalCookieSweep && !finalPursuitSweep) {
       lungeSweepAnchor = null;
       activeLungeReticleTarget = null; // Natural lunge completion releases movement's frozen endpoint without touching the newest attack's strike target.
       activeLungeMomentum = null; // The staged action retains its own recorded contact until its strike.
@@ -911,6 +912,7 @@
         recordError('lunge-sweep', error);
       } finally {
         if (liveDeps?.player?._cookieFinalSweep) liveDeps.player._cookieFinalSweep = false; // Consume the one-frame receipt before the staged strike.
+        if (liveDeps?.player?._comboPursuitFinalSweep) liveDeps.player._comboPursuitFinalSweep = false;
       }
       return previousUpdate.apply(this, arguments);
     }

@@ -469,6 +469,28 @@ tickLungeTimer(timerActor,.1);assert.equal(tickLungeTimer(timerActor,.2),0,'floa
 timerActor.lungeT=.25;assert.equal(tickLungeTimer(timerActor,0),.25,'paused frame keeps real remaining travel');
 assert(Math.abs(tickLungeTimer(timerActor,.249)-.001)<1e-9,'meaningful remaining travel is not rounded away');
 
+// Exercise the exact native impulse integration statements at different frame sizes.
+// An enemy shoved for .18s at 1000px/s must not travel beyond its 180px receipt.
+for(const [start,end,actorName,dtName,timer,vx,vy,px,py] of [
+  ['const knockbackDt = Math.min(entityDt, c.knockbackT);','const pitStartX=c.x','c','entityDt','knockbackT','knockbackVX','knockbackVY','nkx','nky'],
+  ['const knockbackDt = Math.min(dt, c.knockbackT);','const ckSwept =','c','dt','knockbackT','knockbackVX','knockbackVY','nkx','nky'],
+  ['const throwDt = Math.min(dt, c.proneThrowT);','const throwVX =','c','dt','proneThrowT','proneThrowVX','proneThrowVY','nextX','nextY'],
+  ['const knockbackDt = Math.min(dt, player.knockbackT);','const kbSwept =','player','dt','knockbackT','knockbackVX','knockbackVY','desiredX','desiredY'],
+  ['const throwDt = Math.min(dt, player.proneThrowT);','const swept =','player','dt','proneThrowT','proneThrowVX','proneThrowVY','desiredX','desiredY'],
+]) {
+  const from=gameSource.indexOf(start),to=gameSource.indexOf(end,from);
+  assert(from>=0&&to>from,'native shove integration extraction: '+start);
+  const advance=vm.runInNewContext('('+actorName+','+dtName+')=>{'+gameSource.slice(from,to)+actorName+'.x='+px+';'+actorName+'.y='+py+';}',{
+    window:{GridTileAccessors:{getActiveMinCol:()=>-100,getActiveCols:()=>100,getActiveRows:()=>100},FormatUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))}},TILE:64,PLAYER_RADIUS:0,
+  });
+  for(const dt of [1/144,1/60,1/30,.1,.25]) {
+    const actor={x:0,y:100,[timer]:.18,[vx]:1000,[vy]:200};
+    for(let n=0;actor[timer]>0&&n<100;n++) advance(actor,dt);
+    assert(Math.abs(actor.x-180)<1e-8 && Math.abs(actor.y-136)<1e-8,'actual shove equals the receipt at frame delta '+dt+' for '+start);
+    assert.equal(actor[timer],0,'impulse completes exactly');
+  }
+}
+
 // Grounded downward camera aim must not scale away a paid horizontal pursuit bonus.
 const savedGroundProfile = windowStub.Combat.meleeLungeProfile;
 const savedGroundRoster = deps.hostileObjects;
@@ -595,7 +617,22 @@ assert.equal(player.lungeDistancePx, 0, 'hop lunge freezes horizontal travel at 
 assert.equal(player.lungeHitTest, null, 'hop lunge stops re-testing once its horizontal endpoint is fixed');
 assert(nativeUpdateCalls >= 2, 'native Combat.update continues to run through the bridge');
 
-// Restore the pre-#2334 lifetime: completed movement is no longer eligible for a post-hoc sweep.
+// Grounded earned cone travel owns the same explicit final-frame handoff as cookies.
+player.x=0;player.y=0;player.lunging=false;player.lungeLandingPending=false;player.lungeFlightWorldY=null;
+perspectivePointY=.15;
+deps.beginCombatLunge(640,.1,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
+player.x=320;player.lungeT=0;player.lunging=false;
+player._comboPursuitFinalSweep=true;
+windowStub.Combat.update(.1);
+assert(player.x>57&&player.x<58.5,'final earned cone frame clamps at first reachable contact');
+assert.equal(player._comboPursuitFinalSweep,false,'earned final receipt is consumed exactly once');
+assert.equal(player.lunging,false,'final cone sweep never restarts travel');
+const earnedStopX=player.x;
+windowStub.Combat.update(.1);
+assert.equal(player.x,earnedStopX,'no repeated post-completion rewind');
+assert.match(gameSource,/player\._comboPursuitFinalSweep = !airborne && player\.lungeHitTest\?\.comboPursuit === true/,'native movement publishes only grounded pursuit completion');
+
+// Restore the pre-#2334 lifetime: ordinary completed movement is no longer eligible for a post-hoc sweep.
 player.x = 0;
 player.y = 0;
 player.lunging = false;
