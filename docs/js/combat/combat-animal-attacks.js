@@ -273,6 +273,31 @@
     return true;
   }
 
+  // The observed patrol-chase owner supplies the same authored reach as player pursuit.
+  function tryWildlifePounce(c, target, distance, engageRange) {
+    const def = c?.def;
+    if (!def?.attacks?.includes('pounce') || isBusy(c) || c.isBandit || c.isCompanion ||
+        !(c.health > 0) || c.attackCooldownT > 0 || c.prone || c.onBranch || c._cliffClimb || c.climbing ||
+        !target || target === c || target.isPlayer || target.isNpcWalker || !(target.health > 0) ||
+        target.areaId !== c.areaId || target._downed || target._denHidden || target._deathTransitionStarted ||
+        (c.herdKey && c.herdKey === target.herdKey) ||
+        !Number.isFinite(distance) || distance < 0 || distance > Math.max(Number(def.attackRangePx)||0, Number(engageRange)||0) ||
+        !window.WildlifeSpawn?.applyWildlifeSkirmishDamage) return false;
+    const cost = Math.max(0, Number(def.attackStaminaCost)||0) * (window.AnimalAttackMastery?.stat(c,'pounce','staminaCostMul') ?? 1); // Mastery-adjusted base debit.
+    const ctx = {target,wildlifeTarget:true}; // Lock the actual creature, never the nearby player party.
+    const total = cost + specialAdditionalCost(c,'pounce',ctx,window.Combat.deps); // Fund both native debits before committing.
+    const tax = Math.max(0, Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1));
+    if (!Number.isFinite(c.stamina) || c.stamina + .0001 < total * tax) return false;
+    const paid = fundSpecialBase(c,'pounce',ctx,cost,'wildlife pounce');
+    if (!start(c,'pounce',paid)) {
+      window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');
+      return false;
+    }
+    c.attackCooldownT = def.attackCooldownS || 1;
+    window.__farmLog?.('[wildlife pounce] '+(c.id||c.creatureKey)+' -> '+(target.id||target.creatureKey),'wildlife');
+    return true;
+  }
+
   function isStriking(c) {
     const aa = c?._animalAttack;
     return !aa?.approach && !!(aa?.def?.isStriking?.(aa.state, c));
@@ -438,7 +463,7 @@
   }
 
   window.Combat.animalAttacks = {
-    register, start, fundSpecialBase, tryWildlifeCharge, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
+    register, start, fundSpecialBase, tryWildlifeCharge, tryWildlifePounce, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
     mostExpensiveCompanionSpecial, startFuriousSpecial,
     hypedDebug: c => ({ active: !!c?._animalAttack?.hyped, last: c?._lastHypedCreatureAttack || null }), // Pixel Probe and mobile creature diagnostics without a new widget.
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),
@@ -525,7 +550,8 @@
     // genuinely dodgeable.
     state.angle = Math.atan2(ctx.target.y - c.y, ctx.target.x - c.x);
     state.aimPitch = window.Combat?.meleeAimSolution?.(c, ctx.target, state.angle, 0)?.pitch || 0; // Used by the pounce's real 3D pie-prism collider.
-    state.targets = gatherTargets(c, deps);
+    state.wildlifeTarget = ctx.wildlifeTarget === true; // Preserve the native wildlife lethality policy at impact.
+    state.targets = gatherTargets(c, deps, ctx);
     state.rangePx = c.def.attackRangePx;
     state.halfConeRad = c.def.attackHalfConeRad;
     state.damage = c.def.attackDamage;
@@ -635,7 +661,10 @@
     const ref = stopReason === 'target' ? state.lungeContact : null; // The first living target the moving cone caught.
     if (!ref) return false; // Ran out of travel or hit terrain: stop in place.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
-    if (isPlayer) hitPlayer(deps, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
+    if (state.wildlifeTarget) window.WildlifeSpawn?.applyWildlifeSkirmishDamage(c, ref, state.damage, {
+      knockback: POUNCE_KNOCKBACK_PX_S, options: {tag:dmgTag, afflictionBonuses}, damageCreature: deps.damageCreature,
+    }); // Reuse real faction damage or the existing ordinary skirmish floor; Hyped keeps its actor-local damage wrapper.
+    else if (isPlayer) hitPlayer(deps, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
     else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c }); // Whistle/Sicced empowerment for player companions; wild attackers pass through unchanged.
     else deps.damageCreature(ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
     deps.playCreatureClawHit?.(c);

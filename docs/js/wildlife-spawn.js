@@ -202,17 +202,27 @@
   // WILDLIFE_HP_FLOOR_FRACTION, and forces the target into
   // 'fleeing-low-health' once it's hurt enough, even if it was already
   // below threshold before this hit.
-  function applyWildlifeSkirmishDamage(attacker, target, amount) {
+  function isLethalWildlifeEncounter(attacker,target) {
+    return !!target && !target.isNpcWalker && (
+      target.isCompanion && !target.banditCompanion ||
+      window.SharedHerdCombat?.opposing(attacker,target) ||
+      window.SharedHerdCombat?.fighting(attacker) && window.SharedHerdCombat?.eligible(attacker) ||
+      target.isBandit === true || target.isTribeHunter === true || target.isPorakanekiHunter === true || target.banditCompanion === true
+    );
+  }
+
+  function applyWildlifeSkirmishDamage(attacker, target, amount, impact = null) {
+    const damage = impact?.damageCreature || deps.damageCreature; // Native special may provide its actor-local Hyped damage owner.
+    const knockback = impact?.knockback ?? deps.HOSTILE_BITE_KNOCKBACK_PX_S;
+    const opts = { ...impact?.options, tag: impact?.options?.tag || attacker.def?.attackTag || 'sharp', attacker }; // Named hit retains its authored type and buildup.
     if (target?.isNpcWalker) return window.WildlifeFoodWeb?.npcWalkerStrike?.(attacker, target) || false; // Named scheduling walkers lack Combat Health; defend/scare without inflicting fabricated damage.
     // Player-owned animal companions are real hostile targets of predator bites, not wildlife sparring prey.
     if (target?.isCompanion && !target.banditCompanion) {
-      deps.damageCreature(target, Math.max(0, amount), attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, {
-        tag: attacker.def?.attackTag || 'sharp', attacker,
-      });
+      damage(target, Math.max(0, amount), attacker.x, attacker.y, knockback, opts);
       return;
     }
     if(window.SharedHerdCombat?.opposing(attacker,target)||window.SharedHerdCombat?.fighting(attacker)&&window.SharedHerdCombat?.eligible(attacker)) {
-      deps.damageCreature(target,Math.max(0,amount),attacker.x,attacker.y,deps.HOSTILE_BITE_KNOCKBACK_PX_S,{tag:attacker.def?.attackTag||'sharp',attacker,friendlyFire:true,factionCombat:true}); // Real herd combat uses ordinary death authority, not the wildlife sparring floor.
+      damage(target,Math.max(0,amount),attacker.x,attacker.y,knockback,{...opts,friendlyFire:true,factionCombat:true}); // Real herd combat uses ordinary death authority, not the wildlife sparring floor.
       return;
     }
     const factionTarget = target?.isBandit === true || target?.isTribeHunter === true || target?.isPorakanekiHunter === true || target?.banditCompanion === true;
@@ -221,17 +231,12 @@
       // abstract non-lethal wildlife sparring model. They can kill either
       // faction, but remain tagged actor-vs-actor so Porakaneki reputation
       // never mistakes a predator hit for player aggression.
-      deps.damageCreature(target, Math.max(0, amount), attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, {
-        tag: attacker.def?.attackTag || 'sharp',
-        friendlyFire: true,
-        factionCombat: true,
-        attacker,
-      });
+      damage(target, Math.max(0, amount), attacker.x, attacker.y, knockback, {...opts,friendlyFire:true,factionCombat:true});
       return;
     }
     const floor = target.maxHealth * WILDLIFE_HP_FLOOR_FRACTION;
     const clamped = Math.max(0, Math.min(amount, target.health - floor));
-    if (clamped > 0) deps.damageCreature(target, clamped, attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, { tag: attacker.def?.attackTag || 'sharp', attacker, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
+    if (clamped > 0) damage(target, clamped, attacker.x, attacker.y, knockback, {...opts, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
     if (window.SharedHerdCombat?.controlled(target)) return; // A group decision cannot be overridden by an individual skirmish.
     if (target.health > 0 && target.health / target.maxHealth <= WILDLIFE_FLEE_HP_THRESHOLD) {
       if (target.state === 'herd-panic' || window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) return;
@@ -2456,6 +2461,7 @@
     init,
     populateZone,
     applyWildlifeSkirmishDamage,
+    isLethalWildlifeEncounter,
     denKeyFor,
     denCavernMapId,
     denCavernZoneOf: (mapId) => _denCavernZoneOf.get(mapId),

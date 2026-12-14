@@ -238,4 +238,32 @@ assert(!attacks.isBusy(herdMoot));
 assert.equal(factionHits.length,1);
 assert(game.includes('tryWildlifeCharge?.(c,prey,pdist)'),'hostile AI starts the named attack');
 assert(game.includes('c._voorgRearKickThreat || c._animalAttack?.ctx?.wildlifeTarget'),'patrol-chase preserves committed strikes');
+// Native wildlife Pounce commits to an actual creature, not the unrelated player in its leap path.
+const wildVictim = {...target, x:TILE*2, health:50, herdKey:'rival'};
+const wildHunter = {...actor, isCompanion:false, creatureKey:'gar-wolf', x:0, y:0, stamina:100, maxStamina:100, herdKey:'pack', attackCooldownT:0, _animalAttack:null,
+  def:{...actor.def, attacks:['pounce'], attackDamage:12}};
+const wildlifeHits = []; // Capture the native skirmish authority, including named hit details.
+sandbox.window.WildlifeSpawn = {applyWildlifeSkirmishDamage(...args){wildlifeHits.push(args);}};
+sandbox.window.Combat.deps.players = [unrelatedPlayer];
+assert(!attacks.tryWildlifePounce(wildHunter,{...wildVictim,herdKey:'pack'},TILE*2,TILE*3),'same herd cannot be targeted');
+assert(!attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*4,TILE*3),'outside authored reach cannot commit');
+wildHunter.stamina=0;
+assert(!attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*2,TILE*3),'cannot commit without full stamina payment');
+wildHunter.stamina=100;
+assert(attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*2,TILE*3));
+assert.equal(wildHunter._animalAttack.state.targets.length,1);
+assert.equal(wildHunter._animalAttack.state.targets[0].ref,wildVictim);
+assert(wildHunter.stamina<90,'native extra pounce cost is funded as well as base');
+for(let i=0;i<240&&attacks.isBusy(wildHunter);i++)attacks.update(wildHunter,1/60);
+assert.equal(wildlifeHits.length,1);
+assert.equal(wildlifeHits[0][1],wildVictim);
+assert.equal(wildlifeHits[0][2],12);
+assert.equal(wildlifeHits[0][3].options.tag,'sharp');
+assert.equal(mootHits.length,3,'wildlife Pounce never damages an unrelated player');
+wildHunter.x=0;wildHunter.attackCooldownT=0;wildHunter.stamina=100;
+assert(attacks.tryWildlifePounce(wildHunter,wildVictim,TILE*2,TILE*3));
+wildVictim.areaId='other';
+assert.equal(attacks.update(wildHunter,1/60),false,'cross-area Pounce cancels');
+assert.equal(wildlifeHits.length,1);
+assert(game.includes('tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c))'),'actual patrol-chase invokes native Pounce');
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');

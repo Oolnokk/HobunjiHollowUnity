@@ -72,12 +72,12 @@
     onDetach(c,h,reason){riders.delete(c);window.HipGripPose?.release(c);last={event:'detached',attacker:c.id||kind(c),host:h?.id||h?.creatureKey||'player',reason};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');}});
   function tryWildlife(c,h,distance){
     const api=window.Combat.animalAttacks,def=c?.def;
-    if(!def?.attacks?.includes(ID)||api.isBusy(c)||c.attackCooldownT>0||!window.SharedHerdCombat?.fighting(c)||!canStart(c,h)||!Number.isFinite(distance))return false;
+    if(!def?.attacks?.includes(ID)||c.herdKey&&c.herdKey===h?.herdKey||api.isBusy(c)||c.attackCooldownT>0||!window.WildlifeSpawn?.isLethalWildlifeEncounter?.(c,h)||!canStart(c,h)||!Number.isFinite(distance))return false;
     const cost=Math.max(0,Number(def.attackStaminaCost)||0)*(window.AnimalAttackMastery?.stat(c,ID,'staminaCostMul')??1);
     const tax=Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost')??1));
     if(!Number.isFinite(c.stamina)||c.stamina<cost*tax)return false;
     const ctx=api.fundSpecialBase(c,ID,{target:h,wildlifeTarget:true},cost,'wildlife hip grip');
-    if(!api.start(c,ID,ctx))return false;c.attackCooldownT=def.attackCooldownS||1;return true;
+    if(!api.start(c,ID,ctx)){window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');return false;}c.attackCooldownT=def.attackCooldownS||1;return true;
   }
   window.HipGrip=Object.freeze({id:ID,eligible,withDefinition,canStart,activeCount,movementMultiplier,incomingMultiplier,buildupForLoss,releaseForKnockback,releaseAll,tryWildlife,pruneInvalid,forEachRider:fn=>riders.forEach(fn),snapshot:()=>last&&({...last})});
 })();
