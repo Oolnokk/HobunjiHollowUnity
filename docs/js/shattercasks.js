@@ -354,7 +354,8 @@
   const rearHeadwearXray=new Map(); // Separate skinned rear HEAD and its headwear pass were missing from the vessel x-ray.
   const CARRIED_VESSEL_RENDER_ORDER=1.4; // Used by held parts; 1.5 is reserved for weapon/tool PNG overlay classification.
   const CARRIED_REAR_RENDER_ORDER=2.4; // Held-only rear PNG remains above the hand-carried Burden.
-  const HELD_BABY_FOREGROUND_ORDER=30; // Only a held infant: later than the player portrait and 28-ranked pants; never the 1.5 weapon replay.
+  const heldBabyLimbs=new Set(); // Child limb meshes, refreshed at existing carry-state polls.
+  let lastHeldBabyRearView=false; // Existing mobile debug reports the rear-face exception.
   const STOWED_REAR_RENDER_ORDER=2.05; // Behind a back-stowed Burden while still above ordinary opaque world meshes.
   const STOWED_REAR_HAT_RENDER_ORDER=2.08; // Headwear belongs to the same back-PNG occlusion side while stowed.
   const STOWED_BURDEN_RENDER_ORDER=2.15; // The actual stowed furniture draws between the two portrait PNG faces.
@@ -586,6 +587,7 @@
   }
   function setHeldRearXray(cask) {
     stowedDepthMeshes.clear();
+    heldBabyLimbs.clear();
     const heldXray=cask&&usesCarrierXray(held); // Only legacy carryables enter the depthless hand layer.
     const backXrayActive=cask&&usesCarrierXray(backCarried); // Only legacy back burdens need split portrait ordering.
     if(!heldXray&&!backXrayActive) {
@@ -610,8 +612,11 @@
     // every time, including after transitions, rather than leaving stale x-ray
     // state on whichever object was last selected.
     const activeMeshes=new Map(); // Associates each currently carried geometry with its held/back rendering rule.
-    const babyForeground=held?.kind==='familyBaby'&&window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off'; // One lookup per carry refresh, never per mesh/frame.
-    if(heldXray)for(const mesh of held.meshColliders||[])activeMeshes.set(mesh,babyForeground?'babyForeground':'held');
+    const heldBaby=held?.kind==='familyBaby'; // Infants and toddlers share the physical carry kind.
+    if(heldXray)for(const mesh of held.meshColliders||[])activeMeshes.set(mesh,heldBaby?'heldBaby':'held');
+    if(heldXray&&heldBaby)held.group?.traverse?.(node=>{
+      if(node.isMesh&&node.userData?.familyBabyLimbPart)heldBabyLimbs.add(node);
+    });
     // The render pass applies to every visible part of the back Burden,
     // including non-colliding decals and newly loaded furniture detail.
     if(backXrayActive)for(const mesh of carriedVisualMeshes(backCarried))activeMeshes.set(mesh,'stowed');
@@ -632,11 +637,11 @@
       // 1.5 is reserved for the weapon replay. A stowed Burden instead enters
       // the PNG transparent draw queue so renderOrder can place it between the
       // owner's rear and front faces, even when the furniture is normally opaque.
-      mesh.renderOrder=mode==='stowed'?STOWED_BURDEN_RENDER_ORDER:mode==='babyForeground'?HELD_BABY_FOREGROUND_ORDER:CARRIED_VESSEL_RENDER_ORDER;
+      mesh.renderOrder=mode==='stowed'?STOWED_BURDEN_RENDER_ORDER:CARRIED_VESSEL_RENDER_ORDER;
       for(const [material,original] of snapshot.materials){
-        const transparent=mode==='stowed'||mode==='babyForeground'?true:original.transparent;
-        const depthTest=mode==='stowed'||mode==='babyForeground'?true:original.depthTest;
-        const depthWrite=mode==='babyForeground'; // Solid infant alpha writes depth: later pants x-ray cannot paint through its silhouette.
+        const transparent=mode==='stowed'||mode==='heldBaby'?true:original.transparent;
+        const depthTest=mode==='stowed'||mode==='heldBaby'?true:original.depthTest;
+        const depthWrite=mode==='heldBaby'; // Physical child depth except during the scoped rear-facing color draw.
         if(material.depthWrite!==depthWrite||material.transparent!==transparent||material.depthTest!==depthTest){
           material.depthWrite=depthWrite;
           material.transparent=transparent;
@@ -646,6 +651,66 @@
       }
     }
     syncCarrierRearPortrait(backXrayActive?backCarryRoot():carryDeps()?.playerMesh,!!backXrayActive);
+  }
+  // The rear portrait exception is scoped to the live in-arms child's color
+  // draw. World depth tests remain active and all material state is restored
+  // before outline/depth replays. No new draw or scene traversal is required.
+  function withHeldBabyDepth(camera,draw){
+    lastHeldBabyRearView=false;
+    const playerChild=held?.kind==='familyBaby'&&held.group?.visible?held:null; // Player's actual hand slot.
+    const npcEntries=window.FamilyBabyBurdens?.heldNpcVisuals?.(); // Only active spouse-held entries, no scan of family or NPC registries.
+    if((!playerChild&&!npcEntries)||!camera?.matrixWorld)return draw();
+    if(camera.updateWorldMatrix)camera.updateWorldMatrix(true,false);
+    else camera.updateMatrixWorld?.();
+    const c=camera.matrixWorld.elements; // Shared current camera transform.
+    let materials,orders; // Allocate only if at least one rear-facing carried child needs an override.
+    function visible(node){
+      for(;node;node=node.parent)if(node.visible===false)return false;
+      return true;
+    }
+    function isRear(group,portrait){
+      if(!group?.visible||!visible(group)||!portrait?.matrixWorld||!visible(portrait))return false;
+      portrait.updateWorldMatrix?.(true,false);
+      const p=portrait.matrixWorld.elements; // Actual portrait forward axis, not logical movement heading.
+      return camera.isOrthographicCamera
+        ? c[8]*p[8]+c[9]*p[9]+c[10]*p[10]<0
+        : (c[12]-p[12])*p[8]+(c[13]-p[13])*p[9]+(c[14]-p[14])*p[10]<0;
+    }
+    function defer(mesh,order){
+      if(!mesh?.parent||mesh.visible===false)return;
+      if(order!==undefined){
+        (orders||=new Map()).set(mesh,mesh.renderOrder);
+        mesh.renderOrder=order;
+      }
+      for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material])){
+        if(!material)continue;
+        materials||=new Map();
+        if(materials.has(material))continue;
+        materials.set(material,[material.depthWrite,material.depthTest,material.transparent]);
+        material.depthTest=true;material.depthWrite=false;material.transparent=true;
+      }
+    }
+    try{
+      if(playerChild&&isRear(playerChild.group,backCarryPortrait(carryDeps()?.playerMesh))){
+        lastHeldBabyRearView=true;
+        for(const [mesh,snapshot] of heldRenderOrders)if(snapshot.mode==='heldBaby')defer(mesh);
+        for(const mesh of heldBabyLimbs)defer(mesh,CARRIED_VESSEL_RENDER_ORDER-.01);
+      }
+      if(npcEntries)for(const entry of npcEntries){
+        if(entry.child?.carryBy!=='spouse'||entry.child.carryPose!=='arms'||entry.burden?.flying)continue;
+        const root=entry.npcGripRoot,group=entry.burden?.group; // Exact carrier avatar, not the player or child's hidden walker.
+        const portrait=root?.userData?.neckRig?.skinnedPlane||root?.getObjectByName?.('npc_avatar_front_plane');
+        if(!isRear(group,portrait))continue;
+        for(const mesh of entry.npcHeldMeshes||[])
+          defer(mesh,CARRIED_VESSEL_RENDER_ORDER-(mesh.userData?.familyBabyLimbPart ? .01 : 0));
+      }
+      return draw();
+    }finally{
+      if(orders)for(const [mesh,order] of orders)mesh.renderOrder=order;
+      if(materials)for(const [material,[write,test,transparent]] of materials){
+        material.depthWrite=write;material.depthTest=test;material.transparent=transparent;
+      }
+    }
   }
   function carryDeps() { return window.ProceduralHandAttachments?.gameDeps || deps() || {}; }
   // Held and stowed Burdens share the species/gender-adjusted posterior frame.
@@ -3030,9 +3095,12 @@
     // (otherwise every portrait sorts at order 2 and a stowed Burden at 2.15 paints over the front face).
     // Shared carry pose for non-player carriers (FamilyBabyBurdens.spouseCarry): same math as the player.
     solveCarryMount,carrierPosteriorLocal,mountCarryOnPortrait,
+    withHeldBabyDepth,
+    refreshFamilyCarryRendering:burden=>{if(burden&&(held===burden||backCarried===burden))setHeldRearXray(burden);}, // Immediate proxy rebuild reconciliation, not a render-loop scan.
+    isHeldBabySortMesh:mesh=>heldRenderOrders.get(mesh)?.mode==='heldBaby'||heldBabyLimbs.has(mesh), // Only the live hand slot.
     isStowedSortMesh:mesh=>stowedDepthMeshes.has(mesh)||heldRenderOrders.get(mesh)?.mode==='stowed',
     stowedDepthParts:()=>stowedDepthMeshes.values(),
-    carrierSortMeshes:()=>[...heldRenderOrders.keys(),...[...skinnedRearOverlays.values()].map(record=>record.overlay),...rearHeadwearXray.keys()],
+    carrierSortMeshes:()=>[...heldRenderOrders.keys(),...heldBabyLimbs,...[...skinnedRearOverlays.values()].map(record=>record.overlay),...rearHeadwearXray.keys()],
     registerHangingBurden,registerBurden:registerHangingBurden,createHangingBurden,createHangingShattercask,releaseBurdenDownward,releaseBurdenWithVelocity,detachHeldBurden,refreshBurdenBounds,discardBurden,registerBurdenFactory,registerBurdenImpactHandler,
     getBurden:(id,mapId=area())=>records.get(String(mapId))?.vases.get(String(id))||null,
     activeBurdenRecords:(mapId=area())=>[...(records.get(String(mapId))?.vases.values()||[])],
@@ -3040,7 +3108,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Flame Shattercask openings use the two standard looted Fire Flask colors instead of a floating flame indicator.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Held children use physical depth, with rear-portrait priority for their carrier.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,heldBabyDepth:{active:held?.kind==='familyBaby',rearView:lastHeldBabyRearView,limbs:heldBabyLimbs.size,renderOrder:held?.kind==='familyBaby'?CARRIED_VESSEL_RENDER_ORDER:null},heldBabyMount:held?.kind==='familyBaby'?{carrierPosteriorY:window.PlayerBodyTransformComposer?.getPosteriorY?.(),bodyHeight:carryDeps()?.playerMesh?.userData?.portraitModelHeight,position:held.group?.position?.toArray?.()||null,anchor:held.data?.carryable?.billboardAnchor}:null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null,flameBubbleColors:v.flameBubbleColors||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),

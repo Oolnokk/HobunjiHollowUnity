@@ -459,6 +459,79 @@ delete target.knockbackT;
 delete target.knockbackVX;
 delete target.knockbackVY;
 
+// The real native clock must release movement at the same epsilon as the staged attack clock.
+const timerStart=gameSource.indexOf('const travelDt = Math.min(Math.max(0, lungeDt)');
+const timerEnd=gameSource.indexOf('const t = 1 - player.lungeT / player.lungeDur;',timerStart);
+assert(timerStart>=0 && timerEnd>timerStart,'native lunge timer extraction boundaries');
+const tickLungeTimer=vm.runInNewContext('(player,lungeDt)=>{'+gameSource.slice(timerStart,timerEnd)+'return player.lungeT;}');
+const timerActor={lungeT:.1+.2};
+tickLungeTimer(timerActor,.1);assert.equal(tickLungeTimer(timerActor,.2),0,'floating point residue cannot deny next staged impact movement');
+timerActor.lungeT=.25;assert.equal(tickLungeTimer(timerActor,0),.25,'paused frame keeps real remaining travel');
+assert(Math.abs(tickLungeTimer(timerActor,.249)-.001)<1e-9,'meaningful remaining travel is not rounded away');
+
+// Exercise the exact native impulse integration statements at different frame sizes.
+// An enemy shoved for .18s at 1000px/s must not travel beyond its 180px receipt.
+for(const [start,end,actorName,dtName,timer,vx,vy,px,py] of [
+  ['const knockbackDt = Math.min(entityDt, c.knockbackT);','const pitStartX=c.x','c','entityDt','knockbackT','knockbackVX','knockbackVY','nkx','nky'],
+  ['const knockbackDt = Math.min(dt, c.knockbackT);','const ckSwept =','c','dt','knockbackT','knockbackVX','knockbackVY','nkx','nky'],
+  ['const throwDt = Math.min(dt, c.proneThrowT);','const throwVX =','c','dt','proneThrowT','proneThrowVX','proneThrowVY','nextX','nextY'],
+  ['const knockbackDt = Math.min(dt, player.knockbackT);','const kbSwept =','player','dt','knockbackT','knockbackVX','knockbackVY','desiredX','desiredY'],
+  ['const throwDt = Math.min(dt, player.proneThrowT);','const swept =','player','dt','proneThrowT','proneThrowVX','proneThrowVY','desiredX','desiredY'],
+]) {
+  const from=gameSource.indexOf(start),to=gameSource.indexOf(end,from);
+  assert(from>=0&&to>from,'native shove integration extraction: '+start);
+  const advance=vm.runInNewContext('('+actorName+','+dtName+')=>{'+gameSource.slice(from,to)+actorName+'.x='+px+';'+actorName+'.y='+py+';}',{
+    window:{GridTileAccessors:{getActiveMinCol:()=>-100,getActiveCols:()=>100,getActiveRows:()=>100},FormatUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))}},TILE:64,PLAYER_RADIUS:0,
+  });
+  for(const dt of [1/144,1/60,1/30,.1,.25]) {
+    const actor={x:0,y:100,[timer]:.18,[vx]:1000,[vy]:200};
+    for(let n=0;actor[timer]>0&&n<100;n++) advance(actor,dt);
+    assert(Math.abs(actor.x-180)<1e-8 && Math.abs(actor.y-136)<1e-8,'actual shove equals the receipt at frame delta '+dt+' for '+start);
+    assert.equal(actor[timer],0,'impulse completes exactly');
+  }
+}
+
+// Grounded downward camera aim must not scale away a paid horizontal pursuit bonus.
+const savedGroundProfile = windowStub.Combat.meleeLungeProfile;
+const savedGroundRoster = deps.hostileObjects;
+const profileStart=coreSource.indexOf('  function meleeLungeProfile(');
+const profileEnd=coreSource.indexOf('  // Shared held-windup curve.',profileStart);
+assert(profileStart>=0 && profileEnd>profileStart,'real lunge profile extraction boundaries');
+windowStub.Combat.meleeLungeProfile=vm.runInNewContext(coreSource.slice(profileStart,profileEnd)+'\nmeleeLungeProfile',{
+  THREE:{MathUtils:{clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),lerp:(a,b,t)=>a+(b-a)*t}},
+  deps:{TILE:64},MAX_MELEE_AIM_PITCH_RAD:Math.PI/2,MELEE_LEAP_START_PITCH_RAD:12*Math.PI/180,
+});
+deps.hostileObjects = [];
+player.x = 0; player.y = 0; player.lunging = false;
+player.lungeLandingPending = false; player.lungeFlightWorldY = null;
+perspectivePointY = -9.45; // From the .55 body origin to x=10: -45 degrees.
+deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI, comboPursuit:true, comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx - 352) < 1e-6, 'only authored 64px is halved; all 320px earned travel survives');
+assert(Math.abs(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx - 160) < 1e-6);
+player.lunging = false;
+player.lungeLandingPending=true;player.lungeFlightWorldY=2;
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0,'existing aerial chain must not receive ground-only correction');
+player.lunging=false;player.lungeLandingPending=false;player.lungeFlightWorldY=null;
+player._freeJump={phase:'air'};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0,'native free jump is not grounded');
+player.lunging=false;delete player._freeJump;
+windowStub.ResourceSystem={movementMultiplier:()=>.5};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx-176)<1e-6,'mobility scales both components exactly once');
+delete windowStub.ResourceSystem;
+player.lunging=false;
+deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI});
+assert(Math.abs(player.lungeDistancePx - 192) < 1e-6, 'unearned downward travel retains the old profile');
+player.lunging = false; perspectivePointY = 10.55;
+deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI, comboPursuit:true, comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx - 384*.75*Math.cos(Math.PI/4)) < 1e-6, 'upward pursuit retains its real 3D budget');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0);
+player.lunging = false; player.lungeFlightWorldY = null; player._cookieAirborne = false;
+deps.hostileObjects = savedGroundRoster;
+windowStub.Combat.meleeLungeProfile = savedGroundProfile;
+
 // Circular pursuit stays flat even with an elevated camera target. Neither
 // the travel reconstruction nor a swept sample may pitch the attack upward.
 const savedPursuitBox = targetBox;
@@ -544,7 +617,22 @@ assert.equal(player.lungeDistancePx, 0, 'hop lunge freezes horizontal travel at 
 assert.equal(player.lungeHitTest, null, 'hop lunge stops re-testing once its horizontal endpoint is fixed');
 assert(nativeUpdateCalls >= 2, 'native Combat.update continues to run through the bridge');
 
-// Restore the pre-#2334 lifetime: completed movement is no longer eligible for a post-hoc sweep.
+// Grounded earned cone travel owns the same explicit final-frame handoff as cookies.
+player.x=0;player.y=0;player.lunging=false;player.lungeLandingPending=false;player.lungeFlightWorldY=null;
+perspectivePointY=.15;
+deps.beginCombatLunge(640,.1,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
+player.x=320;player.lungeT=0;player.lunging=false;
+player._comboPursuitFinalSweep=true;
+windowStub.Combat.update(.1);
+assert(player.x>57&&player.x<58.5,'final earned cone frame clamps at first reachable contact');
+assert.equal(player._comboPursuitFinalSweep,false,'earned final receipt is consumed exactly once');
+assert.equal(player.lunging,false,'final cone sweep never restarts travel');
+const earnedStopX=player.x;
+windowStub.Combat.update(.1);
+assert.equal(player.x,earnedStopX,'no repeated post-completion rewind');
+assert.match(gameSource,/player\._comboPursuitFinalSweep = !airborne && player\.lungeHitTest\?\.comboPursuit === true/,'native movement publishes only grounded pursuit completion');
+
+// Restore the pre-#2334 lifetime: ordinary completed movement is no longer eligible for a post-hoc sweep.
 player.x = 0;
 player.y = 0;
 player.lunging = false;

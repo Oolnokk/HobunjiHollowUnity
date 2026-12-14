@@ -1312,9 +1312,10 @@
 
       function advanceCreatureProneThrow(c, dt) {
         if (!(c.proneThrowT > 0)) return false;
-        c.proneThrowT = Math.max(0, c.proneThrowT - dt);
-        const nextX = c.x + (Number(c.proneThrowVX) || 0) * dt;
-        const nextY = c.y + (Number(c.proneThrowVY) || 0) * dt;
+        const throwDt = Math.min(dt, c.proneThrowT); // Last frame may spend only the remaining impulse recorded for pursuit.
+        c.proneThrowT = Math.max(0, c.proneThrowT - throwDt);
+        const nextX = c.x + (Number(c.proneThrowVX) || 0) * throwDt;
+        const nextY = c.y + (Number(c.proneThrowVY) || 0) * throwDt;
         const throwVX = Number(c.proneThrowVX) || 0, throwVY = Number(c.proneThrowVY) || 0; // Preserved until the shared collision resolver has measured the lost travel.
         const pitStartX=c.x,pitStartY=c.y; // Last supported throw origin for loot recovery.
         const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
@@ -8555,9 +8556,10 @@
             // the player's own knockback/dodge/lunge and the pounce/guard-
             // charge leaps below) so a hard shove can't punch a creature
             // through a cliff face, water, or the map edge.
-            c.knockbackT = Math.max(0, c.knockbackT - entityDt);
+            const knockbackDt = Math.min(entityDt, c.knockbackT); // Preserve the authored shove distance on the final partial frame.
+            c.knockbackT = Math.max(0, c.knockbackT - knockbackDt);
             const knockbackVX = c.knockbackVX, knockbackVY = c.knockbackVY; // Preserved until collision deficit/profile resolution completes.
-            const nkx = c.x + knockbackVX * entityDt, nky = c.y + knockbackVY * entityDt;
+            const nkx = c.x + knockbackVX * knockbackDt, nky = c.y + knockbackVY * knockbackDt;
             const pitStartX=c.x,pitStartY=c.y; // Last supported knockback origin.
             const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
             c.x = ckSwept.x; c.y = ckSwept.y;
@@ -10186,9 +10188,10 @@
             // Mirrors updateHostiles' knockback branch — per-axis canOccupyAt
             // check so a companion caught by a stray hit can't get shoved
             // through solid terrain either.
-            c.knockbackT = Math.max(0, c.knockbackT - dt);
+            const knockbackDt = Math.min(dt, c.knockbackT); // Companion shoves use the same bounded impulse time.
+            c.knockbackT = Math.max(0, c.knockbackT - knockbackDt);
             const knockbackVX = c.knockbackVX, knockbackVY = c.knockbackVY; // Preserved until collision deficit/profile resolution completes.
-            const nkx = c.x + knockbackVX * dt, nky = c.y + knockbackVY * dt;
+            const nkx = c.x + knockbackVX * knockbackDt, nky = c.y + knockbackVY * knockbackDt;
             const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
             c.x = ckSwept.x; c.y = ckSwept.y;
             if (ckSwept.blockedX || ckSwept.blockedY) {
@@ -11426,12 +11429,13 @@
       // own isActive() there), both during the settled hold and during the
       // recovery roll, so there's nothing else to drive here.
       function advancePlayerKnockback(dt) {
-        player.knockbackT = Math.max(0, player.knockbackT - dt);
+        const knockbackDt = Math.min(dt, player.knockbackT); // Same authored displacement contract for player collision receipts.
+        player.knockbackT = Math.max(0, player.knockbackT - knockbackDt);
         const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
         const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
         const knockbackVX = player.knockbackVX, knockbackVY = player.knockbackVY; // Preserved until the collision resolver measures intended-vs-actual travel.
-        const desiredX = window.FormatUtils.clamp(player.x + knockbackVX * dt, minX, maxX);
-        const desiredY = window.FormatUtils.clamp(player.y + knockbackVY * dt, minY, maxY);
+        const desiredX = window.FormatUtils.clamp(player.x + knockbackVX * knockbackDt, minX, maxX);
+        const desiredY = window.FormatUtils.clamp(player.y + knockbackVY * knockbackDt, minY, maxY);
         const kbSwept = sweepKnockbackMotion(player, desiredX, desiredY, PLAYER_RADIUS * 0.72, knockbackVX, knockbackVY, canPlayerOccupy);
         player.x = kbSwept.x; player.y = kbSwept.y;
         if (kbSwept.blockedX || kbSwept.blockedY) {
@@ -11451,12 +11455,13 @@
       }
 
       function advancePlayerProneThrow(dt) {
-        player.proneThrowT = Math.max(0, player.proneThrowT - dt);
+        const throwDt = Math.min(dt, player.proneThrowT); // Match the prone-throw collision receipt, including its partial last frame.
+        player.proneThrowT = Math.max(0, player.proneThrowT - throwDt);
         const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
         const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
         const throwVX = Number(player.proneThrowVX) || 0, throwVY = Number(player.proneThrowVY) || 0; // Preserved through the shared one-shot wall-impact resolver.
-        const desiredX = window.FormatUtils.clamp(player.x + throwVX * dt, minX, maxX);
-        const desiredY = window.FormatUtils.clamp(player.y + throwVY * dt, minY, maxY);
+        const desiredX = window.FormatUtils.clamp(player.x + throwVX * throwDt, minX, maxX);
+        const desiredY = window.FormatUtils.clamp(player.y + throwVY * throwDt, minY, maxY);
         const swept = sweepKnockbackMotion(player, desiredX, desiredY, PLAYER_RADIUS * 0.72, throwVX, throwVY, canPlayerOccupy);
         player.x = swept.x; player.y = swept.y;
         if (swept.blockedX || swept.blockedY) {
@@ -11646,6 +11651,7 @@
         player._lungeHitConfirmEligibleUntilMs = nowMs + durationS * 1000 + 300; // Small post-duration cushion covers staged strike callbacks that resolve on the lunge's final frame.
         player._lungeHitConfirmedSerial = 0;
         player._cookieFinalSweep = false; // One-frame handoff to Combat.update, never a cancelled attack.
+        player._comboPursuitFinalSweep = false; // Separate grounded cone completion receipt; cannot survive a new lunge.
         player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
         player.lunging = true;
         player.lungeT = durationS;
@@ -21160,6 +21166,7 @@
 
       function updateMovement(dt) {
         player._cookieFinalSweep = false; // A skipped Combat.update cannot leak the previous frame's completion receipt.
+        player._comboPursuitFinalSweep = false;
         if (player.tzatzulCapturedBy) {
           // TzatzulFlightRuntime owns the original player's position and elevation
           // during a successful beak-first capture. Joystick/controller movement
@@ -21386,6 +21393,7 @@
           const lungeDt = activeTool === 'weapon' ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, player._combatLungeStartedAtMs) ?? dt) : dt;
           const travelDt = Math.min(Math.max(0, lungeDt), Math.max(0, player.lungeT)); // The ease-out and Footing charge share the same remaining action time.
           player.lungeT = Math.max(0, player.lungeT - travelDt);
+          if (player.lungeT < 1e-7) player.lungeT = 0; // Match Combat.updateStagedAction's completion tolerance so a same-frame next impact can start its own lunge.
           const t = 1 - player.lungeT / player.lungeDur;
           const eased = 1 - Math.pow(1 - t, 3); // ease-out: fast off the top, settles into the landing
           const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
@@ -21430,6 +21438,7 @@
             const airborne = Number.isFinite(player.lungeFlightWorldY)
               && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || window.BattleTactics?.hasTransferredVault?.(player));
             player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI || player._cookieAirborne; // Final movement and an early-stopped aerial cookie hold height through the staged strike.
+            player._comboPursuitFinalSweep = !airborne && player.lungeHitTest?.comboPursuit === true && player.lungeHitTest.halfConeRad < Math.PI; // Grounded earned cone travel can cross a target on its final frame, just like a cookie.
             player.lungeLandingPending = airborne;
             if (!airborne) {
               player.lungeFlightWorldY = null;
@@ -26657,7 +26666,7 @@
 
       function canContinueQuickFlask() {
         const locks = window.CharacterActionLocks; // A new interaction may take ownership after the flask was readied.
-        return !quickHeldDrinkInterrupted(true) && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
+        return !quickHeldDrinkInterrupted(true) && !areaLoadingGeneration() && !window.TribalGreatCamps?.isSafeRoom?.(currentArea) && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
           && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions');
       }
 
@@ -31929,7 +31938,7 @@
         let mode=null, timer=null, opened=false, heldIntent=false, selectionEpoch=null, area=null; // Pin the physical gesture; a genuine hold cannot turn into a throw.
         const sameSelection=()=>equipmentSelectionEpoch===selectionEpoch&&currentArea===area;
         const arc=()=>window._desktopSelectionArc;
-        const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !sitInteraction && !ridingRopeControl()
+        const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !areaLoadingGeneration() && !sitInteraction && !ridingRopeControl()
           && !window.TribalGreatCamps?.isSafeRoom?.(currentArea)
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools');
@@ -31956,6 +31965,7 @@
         };
         function openFlasks(){
           if(opened)return true; // A wheel tick and the hold threshold must not rebuild the same selector.
+          if(heldIntent)return false; // A rejected hold is terminal; never retry every controller frame.
           heldIntent=true; // Only a real threshold sample or explicit wheel navigation establishes hold intent.
           if(mode!=='ranged'||!sameSelection()||!eligible()||activeTool!==mode||arc()?.currentMode?.())return false;
           arc()?.openEntries?.('ranged-flasks',window.AlchemyFlasks?.rangedFlaskEntries?.()||[],{openerSource:source});
@@ -32561,15 +32571,15 @@
           try { routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift); }
           finally { window.PerfProfiler?.end(edgePerf); }
         }
-        // Do not let a wall-clock timeout convert a released RB tap into a hold during a long frame.
-        const flaskHold=heldRangedCombatInput; // The live input snapshot, not the previous poll, decides whether RB is still held.
-        if(flaskHold?.source.startsWith('controller:')&&down.has(flaskHold.source.slice('controller:'.length)))flaskHold.openIfHeld(performance.now());
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
           const edgePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('controller: release '+button):null;
           try { routeGameplayInput(null, 'release', 'controller:' + button); }
           finally { window.PerfProfiler?.end(edgePerf); }
         }
+        // Do not let a wall-clock timeout convert a released RB tap into a hold during a long frame.
+        const flaskHold=heldRangedCombatInput; // The live input snapshot, not the previous poll, decides whether RB is still held.
+        if(flaskHold?.source.startsWith('controller:')&&down.has(flaskHold.source.slice('controller:'.length)))flaskHold.openIfHeld(performance.now());
         gamepadState.previous = down;
         gamepadState.activeShift = heldShift || null;
         publishControllerStatus(pad, rightStickOwner === 'camera' ? 'gameplay' : rightStickOwner, move, look);

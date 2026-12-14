@@ -34,12 +34,12 @@ const run = new Function('assert', `
   const addEventListener = (name, fn) => { listeners[name] = fn; };
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
   let clock=1000, nextTimer=0, arcMode=null, arcOpens=0, arcCommits=0, arcCloses=0; // Deterministic physical gesture adapters.
-  let sitInteraction=null, safeRoom=false, wheelInvalidations=0, registrationPending=false; // Native room and late inventory-registration fixtures.
+  let sitInteraction=null, safeRoom=false, loadingArea=false, wheelInvalidations=0, registrationPending=false; // Native room and late inventory-registration fixtures.
   const performance = { now: () => clock };
   const pendingTimers=new Map(), toasts=[];
   const setTimeout=fn=>{pendingTimers.set(++nextTimer,fn);return nextTimer;};
   const clearTimeout=id=>pendingTimers.delete(id);
-  const ridingRopeControl=()=>false, desktopTapWindowMs=()=>350;
+  const ridingRopeControl=()=>false, desktopTapWindowMs=()=>350, areaLoadingGeneration=()=>loadingArea;
   const showToast=message=>toasts.push(message);
   class Vec {
     set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
@@ -273,8 +273,9 @@ const run = new Function('assert', `
   const openEntries=window._desktopSelectionArc.openEntries;
   window._desktopSelectionArc.openEntries=()=>{};
   assert.equal(heldRangedCombatInput.openIfHeld(clock),false);
-  failedHold('combatInput','release');
   window._desktopSelectionArc.openEntries=openEntries;
+  assert.equal(heldRangedCombatInput.openIfHeld(clock+16),false,'Rejected hold cannot retry on the next frame');
+  failedHold('combatInput','release');
   assert.equal(F.rangedFlaskDebug().lastInput.reason,'selector-unavailable');
   assert.equal(F.isQuickFlaskActive(),false);
   assert.equal(inventory.flask0,1);
@@ -290,6 +291,20 @@ const run = new Function('assert', `
   assert.equal(forbidden('combatInput','press'),false);
   assert.equal(inventory.flask0,1);
   safeRoom=false;
+  const loadingGesture=combatInputExecutor('controller:Button5');
+  assert.equal(loadingGesture('combatInput','press'),true);
+  loadingArea=true;
+  loadingGesture('combatInput','release');
+  assert.equal(F.rangedFlaskDebug().lastInput.reason,'input-blocked');
+  assert.equal(inventory.flask0,1);
+  assert.equal(F.isQuickFlaskActive(),false);
+  loadingArea=false;
+  assert.equal(F.throwSelectedRangedFlask(),true,'Transition cancellation begins with a real draw');
+  loadingArea=true;
+  F.update(.3);
+  assert.equal(heldMode,'tool','A loading transition cancels the throw and restores equipment');
+  assert.equal(inventory.flask0,1,'Transition cancellation never spends a bottle');
+  loadingArea=false;
   // Use the production router and pointer adapter to exercise exclusive cross-device ownership.
   const R=window.GameplayInputRouter, pointerEvents={};
   const button={addEventListener:(name,fn)=>{pointerEvents[name]=fn;}};
