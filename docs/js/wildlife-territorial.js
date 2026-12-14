@@ -34,7 +34,7 @@
   }
 
   function isTerritorial(creature) {
-    return !!creature && !creature.isCompanion && !creature.veteran && territorialSpecies.has(creature.creatureKey); // Solitary veteran AI owns aggression instead of warning-first den defense.
+    return !!creature && !creature.isCompanion && !creature.veteran && (territorialSpecies.has(creature.creatureKey) || creature.creatureKey==='moot'||creature.creatureKey==='moot-herd-mother'); // Solitary veteran AI owns aggression instead of warning-first den defense.
   }
 
   function ensurePerCreatureDef(creature) {
@@ -168,7 +168,7 @@
     // directly, skipping their own warning phase. isNestAlert marks a
     // sibling woken this way so it doesn't re-broadcast to the same group
     // a second time.
-    if (!isNestAlert) alertNestSiblings(creature, player);
+    if (!isNestAlert) { alertNestSiblings(creature, player); if(creature.herdKey)window.SharedHerdCombat?.onHit(creature,player); }
   }
 
   function alertNestSiblings(creature, player) {
@@ -215,6 +215,7 @@
 
   function updateCreature(creature, dt, player, currentArea) {
     if (!isTerritorial(creature) || creature.health <= 0 || creature.areaId !== currentArea) return;
+    if(window.SharedHerdCombat?.controlled(creature))return; // Group combat and retreat supersede individual warning phases.
     const state = ensureState(creature); // Used to drive this individual's warning-first encounter state.
     const dx = player.x - creature.x, dy = player.y - creature.y; // Used for current player proximity without changing game.js's own nearest-player math.
     const distance = Math.hypot(dx, dy); // Used for warning, proximity escalation, fight leash, and rearm hysteresis.
