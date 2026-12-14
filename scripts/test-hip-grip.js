@@ -43,4 +43,20 @@ const beforeMiss={x:a.x,y:a.y};assert.equal(A.updateManual(a,blocked,.8),false,'
 const def={attacks:['pounce']},added=G.withDefinition('gar-wolf',def);assert(added.attacks.includes('hipGrip'));assert.equal(def.attacks.length,1);
 const resource=fs.readFileSync('docs/js/combat/resource-system.js','utf8'),game=fs.readFileSync('docs/game.js','utf8');
 assert(resource.includes('buildupForLoss(entity,opts,lost)'));assert(game.includes('releaseForKnockback(target,speedPxS'));
-console.log('PASS hip reservation, additive modifiers, own-source exclusion, loss-based buildup, knockback release, area and blocked contact');
+// Resource authority must protect ordinary skirmishes even after incoming damage multipliers.
+const prey={id:'prey',x:100,y:100,health:25,maxHealth:100,stamina:100,maxStamina:100,areaId:'zone'};
+R.initEntity(prey);prey.health=25;
+assert.equal(R.applyDamage(prey,100,{attacker:a,hipGripTick:true,wildlifeSkirmishFloor:12}),13);
+assert.equal(prey.health,12);assert.equal(R.getAffliction(prey,'bleedingHealth'),26,'grip buildup remains two per actual health lost');
+assert.equal(R.bleedOut(prey,26).damage,0,'ordinary grip bleeding cannot kill after release');
+R.addAffliction(prey,'bleedingHealth',8);
+assert.equal(R.bleedOut(prey,8).damage,8,'independent lethal buildup is not protected');
+assert.equal(prey.health,4);
+R.applyDamage(prey,10,{attacker:a,wildlifeSkirmishFloor:12});
+assert.equal(prey.health,4,'a floor never heals a wounded animal');
+const poisoned={health:20,maxHealth:100,stamina:100,maxStamina:100,areaId:'zone'};R.initEntity(poisoned);poisoned.health=20;
+R.applyDamage(poisoned,4,{attacker:b,hipGripTick:true,wildlifeSkirmishFloor:12});
+assert.equal(R.getAffliction(poisoned,'poisonedHealth'),8);
+for(let i=0;i<100;i++)R.tick(poisoned,.25,{healthRecoveryBlocked:true,healthRegenPerSec:0});
+assert.equal(poisoned.health,12,'natural nonlethal poison depletion honors floor');
+console.log('PASS hip reservation, additive modifiers, own-source exclusion, loss-based buildup, knockback release, area, blocked contact and source-scoped nonlethal bleed/poison');

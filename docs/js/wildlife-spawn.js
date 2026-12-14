@@ -211,24 +211,27 @@
     );
   }
 
+  function skirmishHealthFloor(target){return Math.max(0,Number(target?.maxHealth)||0)*WILDLIFE_HP_FLOOR_FRACTION;} // One authored floor for bite, grip and release damage.
+
   function applyWildlifeSkirmishDamage(attacker, target, amount, impact = null) {
     const damage = impact?.damageCreature || deps.damageCreature; // Native special may provide its actor-local Hyped damage owner.
     const knockback = impact?.knockback ?? deps.HOSTILE_BITE_KNOCKBACK_PX_S;
+    const sourceX=impact?.sourceX??attacker.x,sourceY=impact?.sourceY??attacker.y; // Projectile and burrow impacts preserve their actual knockback origin.
     const opts = { ...impact?.options, tag: impact?.options?.tag || attacker.def?.attackTag || 'sharp', attacker }; // Named hit retains its authored type and buildup.
     if (target?.isNpcWalker) return window.WildlifeFoodWeb?.npcWalkerStrike?.(attacker, target) || false; // Named scheduling walkers lack Combat Health; defend/scare without inflicting fabricated damage.
     // Player-owned animal companions are real hostile targets of predator bites, not wildlife sparring prey.
     if (target?.isCompanion && !target.banditCompanion) {
-      damage(target, Math.max(0, amount), attacker.x, attacker.y, knockback, opts);
+      damage(target, Math.max(0, amount), sourceX, sourceY, knockback, opts);
       return;
     }
     if (isLethalWildlifeEncounter(attacker,target)) {
       // Real herd/faction combat uses ordinary death authority, not the skirmish floor.
-      damage(target,Math.max(0,amount),attacker.x,attacker.y,knockback,{...opts,friendlyFire:true,factionCombat:true});
+      damage(target,Math.max(0,amount),sourceX,sourceY,knockback,{...opts,friendlyFire:true,factionCombat:true});
       return;
     }
-    const floor = target.maxHealth * WILDLIFE_HP_FLOOR_FRACTION;
+    const floor = skirmishHealthFloor(target);
     const clamped = Math.max(0, Math.min(amount, target.health - floor));
-    if (clamped > 0) damage(target, clamped, attacker.x, attacker.y, knockback, {...opts, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
+    if (clamped > 0) damage(target, clamped, sourceX, sourceY, knockback, {...opts, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
     if (window.SharedHerdCombat?.controlled(target)) return; // A group decision cannot be overridden by an individual skirmish.
     if (target.health > 0 && target.health / target.maxHealth <= WILDLIFE_FLEE_HP_THRESHOLD) {
       if (target.state === 'herd-panic' || window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) return;
@@ -2454,6 +2457,7 @@
     populateZone,
     applyWildlifeSkirmishDamage,
     isLethalWildlifeEncounter,
+    skirmishHealthFloor,
     denKeyFor,
     denCavernMapId,
     denCavernZoneOf: (mapId) => _denCavernZoneOf.get(mapId),

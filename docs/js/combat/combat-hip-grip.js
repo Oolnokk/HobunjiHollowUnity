@@ -45,9 +45,17 @@
     const worldY=visualOnly?Number(c.avatarRef?.group?.position?.y)||0:(Number(d.worldSurfaceY?.(x,y))||0)+(Number(c.groundLift??c.halfHeight)||.3);
     return {x,y,facing:Math.atan2(h.y-y,h.x-x),hop:0,worldY,snapXZ:true};
   }
+  function ordinaryWildlifeGrip(c,h){
+    return c._animalAttack?.ctx?.wildlifeTarget===true && window.WildlifeSpawn?.isLethalWildlifeEncounter?.(c,h)===false;
+  }
   function onTick(c,h){
     const d=window.Combat.deps,amount=Math.max(.1,(Number(c.def?.attackDamage)||1)*DAMAGE_SCALE);
     const opts={attacker:c,tag:kind(c)==='dabinggi-hound'?'poison':'sharp',hipGripTick:true,attachTick:true,noStagger:true,footingDamageMultiplier:0,friendlyFire:true,factionCombat:true};
+    if(ordinaryWildlifeGrip(c,h)){
+      window.WildlifeSpawn.applyWildlifeSkirmishDamage(c,h,amount,{knockback:0,options:{...opts,friendlyFire:false,factionCombat:false}});
+      if(h.health<=h.maxHealth*.3||h.state==='fleeing-low-health'||h.state==='herd-panic')releaseRider(c,'prey disengaged'); // Ambient hunts still end when the prey flees.
+      return;
+    }
     if(window.DamageAuthority?.hit)window.DamageAuthority.hit(h,amount,c.x,c.y,0,opts);
     else if(h===d.player)d.damagePlayer(amount,c.x,c.y,0,opts);else d.damageCreature(h,amount,c.x,c.y,0,opts);
   }
@@ -62,7 +70,8 @@
     const remainingSpeed=speed*.5,lostTiles=(speed-remainingSpeed)*Math.max(0,Number(duration)||0)/tile;
     const raw=lostTiles*RELEASE_DAMAGE_PER_TILE,each=raw/list.length,bonus=1+VULNERABILITY*(list.length-1),fixedAfflictionBuildup={};
     for(const c of list){const id=afflictionId(c);fixedAfflictionBuildup[id]=(fixedAfflictionBuildup[id]||0)+each*AFFIX_PER_HEALTH*bonus;}
-    const result={speed:remainingSpeed,damage:raw,opts:{tag:'sharp',attacker:list[0],hipGripRelease:true,environmentalImpact:true,noStagger:true,footingDamageMultiplier:0,fixedAfflictionBuildup},lostTiles};
+    const floor=list.every(c=>ordinaryWildlifeGrip(c,h))?window.WildlifeSpawn?.skirmishHealthFloor?.(h):0; // Only an independently lethal grip may authorize lethal conversion.
+    const result={speed:remainingSpeed,damage:raw,opts:{tag:'sharp',attacker:list[0],hipGripRelease:true,environmentalImpact:true,noStagger:true,footingDamageMultiplier:0,fixedAfflictionBuildup,...(floor>0?{wildlifeSkirmishFloor:floor}:{})},lostTiles};
     releaseAll(h,'knockback');last={event:'knockback release',host:h.id||h.creatureKey||'player',count:list.length,lostTiles,damage:raw,affliction:{...fixedAfflictionBuildup}};
     window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');return result;
   }
@@ -72,7 +81,8 @@
     onDetach(c,h,reason){riders.delete(c);window.HipGripPose?.release(c);last={event:'detached',attacker:c.id||kind(c),host:h?.id||h?.creatureKey||'player',reason};window.__farmLog?.('[hip grip] '+JSON.stringify(last),'combat');}});
   function tryWildlife(c,h,distance){
     const api=window.Combat.animalAttacks,def=c?.def;
-    if(!def?.attacks?.includes(ID)||c.herdKey&&c.herdKey===h?.herdKey||api.isBusy(c)||c.attackCooldownT>0||!window.WildlifeSpawn?.isLethalWildlifeEncounter?.(c,h)||!canStart(c,h)||!Number.isFinite(distance))return false;
+    if(!def?.attacks?.includes(ID)||c.herdKey&&c.herdKey===h?.herdKey||api.isBusy(c)||c.attackCooldownT>0||!window.WildlifeSpawn?.applyWildlifeSkirmishDamage||h?.isNpcWalker||h?.isPlayer||!canStart(c,h)||!Number.isFinite(distance))return false;
+    if(window.WildlifeSpawn.isLethalWildlifeEncounter(c,h)===false&&h.health<=h.maxHealth*.3)return false; // Do not repeatedly grip already defeated ambient prey.
     const cost=Math.max(0,Number(def.attackStaminaCost)||0)*(window.AnimalAttackMastery?.stat(c,ID,'staminaCostMul')??1);
     const tax=Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost')??1));
     if(!Number.isFinite(c.stamina)||c.stamina<cost*tax)return false;

@@ -764,6 +764,7 @@
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
   const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
   const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
+  const nonlethalWildlifeDots = new WeakMap(); // Only the bleed/poison amount from an explicitly nonlethal wildlife hit; independent lethal buildup stays lethal.
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
   function harmfulRecoveryModifier(entity, id) {
@@ -842,6 +843,7 @@
   }
 
   function initEntity(entity) {
+    nonlethalWildlifeDots.delete(entity); // A fresh actor life must not inherit another encounter's transient buildup provenance.
     if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
     window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
     proneFootingRemainders.delete(entity); // A new life must not inherit a prior prone refill fraction.
@@ -905,6 +907,7 @@
       const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
       entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
     } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
+    if (entity.afflictions[id]<previousAmount&&(id==='bleedingHealth'||id==='poisonedHealth'))reduceWildlifeDot(entity,id,previousAmount-entity.afflictions[id]);
     if (id === 'bleedingHealth' && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Only presentation start/stop, not every bleed tick.
     if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
@@ -1009,8 +1012,9 @@
   function bleedOut(entity, amount, options = {}) {
     const requested = Math.max(0, Number(amount) || 0); // Requested Bleeding Health conversion shown in Quick Attack diagnostics.
     const available = getAffliction(entity, "bleedingHealth"); // Existing buildup is the only legal source; Bleedout never invents Bleeding.
+    const safe=wildlifeDotRecord(entity,'bleedingHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
     const consumed = removeAffliction(entity, "bleedingHealth", Math.min(requested, available)); // Exact buildup removed before its normal gradual tick can resolve it.
-    const damage = consumed > 0 ? applyHealthAfflictionDamage(entity, consumed, 'bleedingHealth') : 0; // Realizes consumed Bleeding immediately through the same enhanced-Health-aware damage path as normal Bleeding ticks.
+    const damage = consumed > 0 ? applySplitWildlifeDot(entity,'bleedingHealth',consumed,safeBefore,safeFloor,false) : 0; // Realizes consumed Bleeding immediately through the same enhanced-Health-aware damage path as normal Bleeding ticks.
     return { requested: round1(requested), available: round1(available), consumed: round1(consumed), damage: round1(damage), source: options.source || null };
   }
 
@@ -1195,7 +1199,33 @@
     return round1(entity.health - before);
   }
 
-  function applyHealthAfflictionDamage(entity, amount, cause = 'affliction', periodic = false) {
+  function wildlifeHealthFloor(entity, floor, upper) {
+    return Number.isFinite(floor) && floor > 0 ? Math.max(0, Math.min(Number(entity.health)||0, upper, Math.ceil(floor*10-1e-7)/10)) : 0;
+  }
+
+  function wildlifeDotRecord(entity,id) { return nonlethalWildlifeDots.get(entity)?.[id]; }
+  function rememberWildlifeDot(entity,id,amount,floor) {
+    if ((id!=='bleedingHealth'&&id!=='poisonedHealth') || !(amount>0) || !(floor>0)) return;
+    let records=nonlethalWildlifeDots.get(entity); // No allocation on ordinary combat.
+    if(!records){records={};nonlethalWildlifeDots.set(entity,records);}
+    const old=records[id];
+    records[id]={amount:Math.min(getAffliction(entity,id),round1((old?.amount||0)+amount)),floor:Math.max(floor,old?.floor||0)};
+  }
+  function reduceWildlifeDot(entity,id,removed) {
+    const records=nonlethalWildlifeDots.get(entity), entry=records?.[id];
+    if(!entry||!(removed>0))return;
+    entry.amount=Math.max(0,round1(entry.amount-removed)); // Cleanses and ticks consume the nonlethal portion first.
+    if(!entry.amount){delete records[id];if(!records.bleedingHealth&&!records.poisonedHealth)nonlethalWildlifeDots.delete(entity);}
+  }
+  function applySplitWildlifeDot(entity,id,amount,nonlethalBefore,floor,periodic) {
+    const safe=Math.min(amount,Math.max(0,round1(nonlethalBefore-(wildlifeDotRecord(entity,id)?.amount||0))));
+    const lethal=round1(amount-safe); // A separate player/faction wound must never inherit an ambient skirmish floor.
+    let lost=lethal>0?applyHealthAfflictionDamage(entity,lethal,id,periodic):0;
+    if(safe>0)lost+=applyHealthAfflictionDamage(entity,safe,id,false,floor);
+    return round1(lost);
+  }
+
+  function applyHealthAfflictionDamage(entity, amount, cause = 'affliction', periodic = false, nonlethalFloor = 0) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // No bleed/poison can hurt a newborn hidden under its physical carry proxy.
     if (!(amount > 0) || !(entity?.health > 0)) return 0;
@@ -1212,7 +1242,7 @@
     }
     const before = Number(entity.health) || 0; // Used to report actual Health lost when an already-applied DoT buildup ticks.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used only as the current upper cap; DoT damage itself remains fully lethal down to zero.
-    entity.health = round1(clamp(before - remaining, 0, effectiveMax));
+    entity.health = round1(clamp(before - remaining, wildlifeHealthFloor(entity,nonlethalFloor,effectiveMax), effectiveMax));
     // Only the transaction that actually exhausted ordinary Health owns the death visual.
     // A second DoT later in the same tick must not overwrite the first lethal cause.
     if (before > 0 && entity.health <= 0) {
@@ -1674,6 +1704,7 @@
     const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
     const gripVulnerability=AFFLICTIONS[id]?.family==='enhanced'||AFFLICTIONS[id]?.immutable?1:(window.HipGrip?.incomingMultiplier(entity,opts)??1);
     const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability * gripVulnerability, opts?.roundingLedger ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    if(opts?.wildlifeSkirmishFloor>0)rememberWildlifeDot(entity,id,added,opts.wildlifeSkirmishFloor);
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
@@ -1845,7 +1876,8 @@
     finalDamage *= exhaustionIncomingMultiplier(entity) * statModifier(entity, 'incomingHealthDamage'); // Player trade-offs apply to actual direct Health damage (including heavy Bruised consumption), not raw affliction chances.
     const transaction = resolvePlanarHealthTransaction(entity, finalDamage, opts);
     const before = entity.health;
-    entity.health = round1(clamp(entity.health - transaction.ordinaryRemaining, 0, getEffectiveMax(entity, "health")));
+    const healthMax=getEffectiveMax(entity,"health"); // The floor is applied AFTER every incoming multiplier, shield and direct-damage conversion.
+    entity.health = round1(clamp(entity.health - transaction.ordinaryRemaining, wildlifeHealthFloor(entity,opts.wildlifeSkirmishFloor,healthMax), healthMax));
     const lost = round1(before - entity.health);
     recordCombatImpact(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only real Health/reserve loss qualifies.
     window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only actual Health/reserve loss qualifies.
@@ -1958,10 +1990,11 @@
   function resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
     const bleed = getAffliction(entity, "bleedingHealth");
     if (bleed <= 0) return;
+    const safe=wildlifeDotRecord(entity,'bleedingHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
     const amount = recoverAfflictionNaturally(entity, "bleedingHealth", cfg.bleedTickPerSec * dt, rest.rested && !healthRecoveryBlocked ? "neutral" : "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
     if (rest.rested && !healthRecoveryBlocked) applyHealthRecovery(entity, amount);
-    else applyHealthAfflictionDamage(entity, amount, 'bleedingHealth', true);
+    else applySplitWildlifeDot(entity,'bleedingHealth',amount,safeBefore,safeFloor,true);
   }
 
   function resolveBurningTick(entity, dt, cfg) {
@@ -1984,9 +2017,10 @@
   function resolvePoisonTick(entity, dt, cfg) {
     const poison = getAffliction(entity, "poisonedHealth");
     if (poison <= 0) return;
+    const safe=wildlifeDotRecord(entity,'poisonedHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
     const amount = recoverAfflictionNaturally(entity, "poisonedHealth", cfg.poisonTickPerSec * dt, "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
-    applyHealthAfflictionDamage(entity, amount, 'poisonedHealth', true);
+    applySplitWildlifeDot(entity,'poisonedHealth',amount,safeBefore,safeFloor,true);
   }
 
   function resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {

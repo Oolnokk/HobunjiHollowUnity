@@ -15,7 +15,7 @@
     "js/combat/combat-animal-attacks.js?v=20261214wildlifeSpecials12",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261214wildlifeSpecials12",
     "js/combat/combat-attach.js?v=20261214hipGrip9",
-    "js/combat/combat-hip-grip.js?v=20261214wildlifeSpecials12",
+    "js/combat/combat-hip-grip.js?v=20261214wildlifeFinal13",
     "js/combat/combat-hip-grip-pose.js?v=20261214hipGripPose1",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
     "js/combat/combat-loadout.js?v=20261213comboDeepRepair1",
