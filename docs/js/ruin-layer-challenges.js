@@ -449,11 +449,12 @@
         })||null;
       }else for(const [index,[dx,dz]] of fireSconceOffsets(options.sconceCount).entries()){
         const px=cx+dx,pz=caveGateZ+dz; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
+        const cupY=index<2?y+1.20:(options.sampleCaveFloorY?.(px,pz)??y)+.16; // Door-side pair stays wall-mounted; extra cups sit on their own carved floor (half the .32 cylinder height).
         const bracket=body('stone-sconce-'+id+'-'+index,
-          new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,y+1.20,pz);
+          new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,cupY,pz);
         const flame=new THREE.Group(); // Real campfire particles replace the former opaque triangle/cone torch flame.
         flame.name='sconce-flame-'+id+'-'+index;
-        flame.position.set(px,y+1.42,pz);
+        flame.position.set(px,cupY+.22,pz); // Keep the emitter and outgoing torch contact aligned with the actual cup.
         flame.visible=false;
         group.add(flame);
         const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.
