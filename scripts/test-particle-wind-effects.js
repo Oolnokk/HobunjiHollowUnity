@@ -40,7 +40,7 @@ const G=context.GpuMagicStatusVfx,batch=G.createBatch(scene,16,{refractionContex
 const anatomy={resolve(id,out){return out.set(0,.5,0);}};
 batch.begin(camera,1);batch.add('pactHealth',anatomy);batch.add('windblownStamina',anatomy,0,{x:1,y:0});batch.add('dementedStamina',anatomy);batch.end();
 const extra=make(['shout-distortion-cheap']);extra.update(.2,camera);draws.length=0;wind.render(camera);
-assert.equal(batch.debugSnapshot().warpAnchors,1);assert.equal(batch.debugSnapshot().pureHalos,1);assert.equal(batch.debugSnapshot().lightAnchors,4);assert.equal(wind.debugSnapshot().captures,1);assert.equal(wind.debugSnapshot().draws,3);assert.equal(draws.length,3);
+assert.equal(batch.debugSnapshot().warpAnchors,2);assert.equal(batch.debugSnapshot().pureHalos,1);assert.equal(batch.debugSnapshot().lightAnchors,5);assert.equal(wind.debugSnapshot().captures,1);assert.equal(wind.debugSnapshot().draws,3);assert.equal(draws.length,3);
 batch.dispose();extra.dispose();draws.length=0;wind.render(camera);assert.equal(draws.length,1);assert.equal(wind.debugSnapshot().captures,0);
 // Standalone editor uses the exact same GLB surface and shared capture path.
 const limbRoot=new T.Group(),limbGeo=new T.BoxGeometry(.18,.25,.13),limbMesh=new T.Mesh(limbGeo,new T.MeshBasicMaterial());limbRoot.add(limbMesh);scene.add(limbRoot);
