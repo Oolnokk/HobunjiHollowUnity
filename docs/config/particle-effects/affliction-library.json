@@ -45,7 +45,7 @@
       "category": "affliction",
       "recipe": "status-rentHealth",
       "path": "afflictions/rentHealth.json",
-      "metaphor": "Downward ghost-light portrait droplets",
+      "metaphor": "Downward ghost-light body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -74,7 +74,7 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "Ice-blue carved continuous foot shell with rooted ice spikes",
+      "metaphor": "Icy-blue carved foot shell with rooted ice spikes",
       "gameplayCycle": false
     },
     {
@@ -83,7 +83,7 @@
       "category": "affliction",
       "recipe": "status-entrancedHealth",
       "path": "afflictions/entrancedHealth.json",
-      "metaphor": "Eye volume temporarily suspended",
+      "metaphor": "Slow floating Fey motes around the head",
       "gameplayCycle": false
     },
     {
@@ -184,7 +184,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteHealth",
       "path": "afflictions/resoluteHealth.json",
-      "metaphor": "Protective rising ghost-light portrait silhouette",
+      "metaphor": "Protective rising ghost-light body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -220,7 +220,7 @@
       "category": "affliction",
       "recipe": "status-soulweightedHealth",
       "path": "afflictions/soulweightedHealth.json",
-      "metaphor": "Dense dark-oil portrait with downward dripping volumes",
+      "metaphor": "Dense dark-oil body-surrounding motes with downward dripping volumes",
       "gameplayCycle": false
     },
     {
@@ -229,7 +229,7 @@
       "category": "affliction",
       "recipe": "status-veilmarkedHealth",
       "path": "afflictions/veilmarkedHealth.json",
-      "metaphor": "Warping Ohthic portrait silhouette",
+      "metaphor": "Warping Ohthic body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -265,7 +265,7 @@
       "category": "enhanced",
       "recipe": "status-guardianHealth",
       "path": "afflictions/guardianHealth.json",
-      "metaphor": "Rising Ohthic mantle over opaque portrait",
+      "metaphor": "Rising Ohthic mantle body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -283,7 +283,7 @@
       "category": "affliction",
       "recipe": "status-panickedStamina",
       "path": "afflictions/panickedStamina.json",
-      "metaphor": "Eye volume temporarily suspended",
+      "metaphor": "Agitated weapon-colored Fey motes surrounding the head",
       "gameplayCycle": false
     },
     {
@@ -301,7 +301,7 @@
       "category": "debuff",
       "recipe": "status-exposed",
       "path": "afflictions/exposed.json",
-      "metaphor": "Warping Ohthic portrait",
+      "metaphor": "Warping Ohthic body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -310,7 +310,7 @@
       "category": "debuff",
       "recipe": "status-sapped",
       "path": "afflictions/sapped.json",
-      "metaphor": "Dropping Kanthic portrait volumes",
+      "metaphor": "Dropping Kanthic body-surrounding motess",
       "gameplayCycle": false
     },
     {
@@ -328,7 +328,7 @@
       "category": "debuff",
       "recipe": "status-reeling",
       "path": "afflictions/reeling.json",
-      "metaphor": "Backward Tothal portrait trail",
+      "metaphor": "Backward Tothal body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -346,7 +346,7 @@
       "category": "debuff",
       "recipe": "status-sluggish",
       "path": "afflictions/sluggish.json",
-      "metaphor": "Backward Tothal portrait trail",
+      "metaphor": "Backward Tothal body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -364,7 +364,7 @@
       "category": "debuff",
       "recipe": "status-taxed",
       "path": "afflictions/taxed.json",
-      "metaphor": "Hronal portrait droplets",
+      "metaphor": "Hronal body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -373,7 +373,7 @@
       "category": "debuff",
       "recipe": "status-enfeebled",
       "path": "afflictions/enfeebled.json",
-      "metaphor": "Kanthic portrait droplets",
+      "metaphor": "Kanthic body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -382,7 +382,7 @@
       "category": "debuff",
       "recipe": "status-inhibited",
       "path": "afflictions/inhibited.json",
-      "metaphor": "Ohthic portrait droplets",
+      "metaphor": "Ohthic body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -391,7 +391,7 @@
       "category": "debuff",
       "recipe": "status-disoriented",
       "path": "afflictions/disoriented.json",
-      "metaphor": "Chaotic Fey portrait volume",
+      "metaphor": "Chaotic Fey body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -400,7 +400,7 @@
       "category": "debuff",
       "recipe": "status-trembling",
       "path": "afflictions/trembling.json",
-      "metaphor": "Nervous Fey portrait warping",
+      "metaphor": "Nervous Fey body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -409,7 +409,7 @@
       "category": "debuff",
       "recipe": "status-startled",
       "path": "afflictions/startled.json",
-      "metaphor": "Rising Fey portrait plumes",
+      "metaphor": "Rising Fey body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -427,7 +427,7 @@
       "category": "debuff",
       "recipe": "status-sicced",
       "path": "afflictions/sicced.json",
-      "metaphor": "Backward-flowing dark-oil portrait volume",
+      "metaphor": "Backward-flowing dark-oil body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -436,7 +436,7 @@
       "category": "debuff",
       "recipe": "status-falseBearing",
       "path": "afflictions/falseBearing.json",
-      "metaphor": "Eye volume temporarily suspended",
+      "metaphor": "Chaotically swirling Fey motes around the head",
       "gameplayCycle": false
     },
     {
@@ -445,7 +445,7 @@
       "category": "debuff",
       "recipe": "status-dread",
       "path": "afflictions/dread.json",
-      "metaphor": "Eye volume temporarily suspended",
+      "metaphor": "Unsettled Fey motes around the head",
       "gameplayCycle": false
     },
     {
@@ -454,7 +454,7 @@
       "category": "debuff",
       "recipe": "status-lingering",
       "path": "afflictions/lingering.json",
-      "metaphor": "Slow downward Kanthic portrait droplets",
+      "metaphor": "Slow downward Kanthic body-surrounding motes",
       "gameplayCycle": false
     },
     {
@@ -463,7 +463,7 @@
       "category": "debuff",
       "recipe": "status-aggravated",
       "path": "afflictions/aggravated.json",
-      "metaphor": "Hronal rising portrait plumes",
+      "metaphor": "Hronal rising body-surrounding motes",
       "gameplayCycle": false
     },
     {
