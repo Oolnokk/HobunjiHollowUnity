@@ -36,6 +36,9 @@
   const FACING_VECTORS = { north:{ x:0, z:-1 }, east:{ x:1, z:0 }, south:{ x:0, z:1 }, west:{ x:-1, z:0 } }; // Outward (approach) direction per authored facing.
   const DOOR_INSET = .3; // Original cliff-relative anchor, retained for terrain probes and the courtyard approach.
   const CLIFF_DOOR_EXTENSION = 1; // Outdoor housing and seal project one world tile farther out.
+  const TUNNEL_HALF_WIDTH = 1.95; // Authored brow is the widest part of the outdoor housing.
+  const TUNNEL_FRONT_LIP = .94; // Authored brow extends this far outward from the door.
+  const SIDE_SLOT_CLEARANCE = 2.75; // Side pillar/debris centers stay outside the extended housing, including at 1x locale density.
   const PILLAR_HALF = .43;
   const TUNNEL_HEIGHT = 3.57; // ruinEntranceTunnel roof top in its authored units.
   const BLOCKER_CELL_SIZE = 4; // Broad-phase cell size in world tiles for static entrance pieces.
@@ -480,14 +483,28 @@
     const doorPoint = { x:cliffAnchor.x + out.x * CLIFF_DOOR_EXTENSION, z:cliffAnchor.z + out.z * CLIFF_DOOR_EXTENSION };
     const approach = { x:cliffAnchor.x + out.x * 3.2, z:cliffAnchor.z + out.z * 3.2 }; // Preserve the existing courtyard return point and pillar aim.
     const rng = rngFor(site.id);
-    const slots = site.slots.slice();
+    const slots = site.slots.map(slot => {
+      if (!['obj_slot_5', 'obj_slot_6'].includes(slot.id)) return slot;
+      const across = (slot.x - doorPoint.x) * -out.z + (slot.z - doorPoint.z) * out.x; // Signed cross-door offset of the two authored cliff-side slots.
+      const shift = Math.sign(across) * Math.max(0, SIDE_SLOT_CLEARANCE - Math.abs(across)); // Normal 2x layouts already have sufficient lateral room.
+      return { ...slot, x:slot.x - out.z * shift, z:slot.z + out.x * shift };
+    });
     for (let i = slots.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
     const targetCount = Math.max(1, Math.round(config('sites.targetPillars', 3)));
     const debrisKeys = ['ruinPillarBroken', 'ruinPillarStump', 'ruinRubblePile'];
     const debrisChance = config('sites.debrisChance', .75);
     const roles = slots.map((slot, index) => {
       if (index < targetCount) return { ...slot, role:'target', key:'ruinTargetPillar', id:`target_${slot.id}` };
-      if (rng() < debrisChance) return { ...slot, role:'debris', key:debrisKeys[Math.floor(rng() * debrisKeys.length)], rotation:rng() * Math.PI * 2 };
+      if (rng() < debrisChance) {
+        let key = debrisKeys[Math.floor(rng() * debrisKeys.length)];
+        const rotation = rng() * Math.PI * 2; // Consume the original seeded draws even when a large debris piece needs substitution.
+        const across = Math.abs((slot.x - doorPoint.x) * -out.z + (slot.z - doorPoint.z) * out.x); // Local horizontal distance from the seal center.
+        const along = (slot.x - doorPoint.x) * out.x + (slot.z - doorPoint.z) * out.z; // Positive toward the courtyard.
+        const clearance = Math.hypot(Math.max(0, across - TUNNEL_HALF_WIDTH), Math.max(0, along - TUNNEL_FRONT_LIP)); // Conservative distance to the front/side housing envelope.
+        const radius = key === 'ruinPillarBroken' ? 1.8 : key === 'ruinPillarStump' ? 1 : .75; // Conservative rotated authored debris radii.
+        if (clearance < radius) key = 'ruinRubblePile'; // Keep debris in tight slots without a fallen column or loose chip crossing the masonry.
+        return { ...slot, role:'debris', key, rotation };
+      }
       return { ...slot, role:'empty' };
     });
     return { out, cliffAnchor, doorPoint, approach, roles, rotation:Math.atan2(out.x, out.z) };
