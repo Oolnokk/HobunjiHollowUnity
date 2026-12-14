@@ -97,6 +97,7 @@ async function testEntranceCollision() {
   const tunnelAsset = JSON.parse(read('docs/config/furniture-authored/ruinEntranceTunnel.json')); // Shared original used by both cave and wilderness entrances.
   const originalTunnel = JSON.stringify(tunnelAsset); // Detect mutations of the cached cave furniture.
   const tunnelVariants = []; // Capture the exact transformed data received by the furniture builder.
+  const savedStorage = new Map(); // Real ruin persistence path for locked, opened and collapsed fixtures.
   class Group {
     constructor() {
       this.type = 'Group';
@@ -124,10 +125,16 @@ async function testEntranceCollision() {
   }
   class Box3 {
     setFromObject(object) {
-      if (object.userData.ruinSiteKey === 'ruinEntranceDoor') {
+      if (object.part) {
+        const t=object.part.transform, group=object.parent, p=group.position, angle=group.rotation.y; // Exact cardinal transform for the unrotated authored tunnel boxes.
+        const sin=Math.sin(angle), cos=Math.cos(angle), x=p.x+t.x*cos+t.z*sin, z=p.z-t.x*sin+t.z*cos;
+        const hx=(Math.abs(cos)*t.sx+Math.abs(sin)*t.sz)/2, hz=(Math.abs(sin)*t.sx+Math.abs(cos)*t.sz)/2;
+        this.min={x:x-hx,y:p.y,z:z-hz}; this.max={x:x+hx,y:p.y+t.sy*group.scale.y,z:z+hz};
+      } else if (['ruinEntranceDoor','ruinEntranceDoorRubble'].includes(object.userData.ruinSiteKey)) {
         const {x,y,z} = object.position; // Minimal fixture bounds centered at the real placed seal.
         this.min = {x:x-.2,y,z:z-.2}; this.max = {x:x+.2,y:y+2,z:z+.2};
       }
+      else { this.min={x:0,y:0,z:0}; this.max={x:0,y:0,z:0}; } // Non-tunnel fixture props are checked through their explicit pillar boxes.
       return this;
     }
     expandByScalar() { return this; }
@@ -135,13 +142,19 @@ async function testEntranceCollision() {
   Object.assign(world, {
     THREE: { Group, Box3 },
     RuinSiteLocales: RL,
-    AuthoredFurniture: { load: () => Promise.resolve(), peek: key => key === 'ruinEntranceTunnel' ? tunnelAsset : key === 'ruinTargetPillar' || key === 'ruinEntranceDoor', buildGroup: data => {
-      if (data?.key === 'ruinEntranceTunnel') tunnelVariants.push(data);
+    AuthoredFurniture: { load: () => Promise.resolve(), peek: key => key === 'ruinEntranceTunnel' ? tunnelAsset : {key}, buildGroup: data => {
       const group = new Group(); group.add(new StaticRuinPart()); group.add(new StaticRuinPart(true));
+      if (data?.key === 'ruinEntranceTunnel') {
+        tunnelVariants.push(data);
+        group.userData.meshById=new Map(); // Live blocker creation uses the same named authored wall meshes as gameplay.
+        for (const part of data.parts) {
+          const mesh=new StaticRuinPart(); mesh.part=part; group.add(mesh); group.userData.meshById.set(part.id,mesh);
+        }
+      }
       return group; // Each authored target has ordinary masonry and a deliberate camera-facing effect.
     } },
   });
-  const context = vm.createContext({ window: world, THREE: world.THREE }); // Exercise the same entrance placement path with minimal mesh bounds.
+  const context = vm.createContext({ window: world, THREE: world.THREE, localStorage:{getItem:key=>savedStorage.get(key),setItem:(key,value)=>savedStorage.set(key,value)} }); // Exercise the same entrance placement path with minimal mesh bounds.
   for (const file of ['area-footprint-blockers', 'wilderness-placement-rules', 'ruin-sites']) vm.runInContext(read(`docs/js/${file}.js`), context);
   const zone = 'map_cliff_collision'; // Test zone avoids story vault side effects.
   const scene = Object.assign(new Group(), { type: 'Scene' }); // Live scene used to publish and replace the runtime collision index.
@@ -205,6 +218,35 @@ async function testEntranceCollision() {
   sites.registerWorkspace(zone, {});
   sites.buildZoneMeshes(scene, [], zone);
   assert.equal(blockers.blocksBox(zone, 3.9, 4.2), false, 'zone refresh drops the previous collision index');
+
+  // Use real rotated locale coordinates, including the normal 2x generator density and 1x preview/legacy layouts.
+  const fixtures=[]; // Separate courtyards avoid inter-site collision and retain actual stable authored slot IDs.
+  for (const density of [1,2]) for (const facing of RL.FACINGS) {
+    const def=RL.rotateToFacing(template,facing), offset=80+fixtures.length*30;
+    fixtures.push({category:RL.CATEGORY,localeId:`${density}-${facing}`,floorTier:0,objects:def.objects.map(o=>({...o,x:offset+o.col*density,y:80+o.row*density,w:o.w*density,h:o.h*density}))});
+  }
+  const spentId=fixtures[0].localeId; // An already-cleared site must rebuild its rubble at the new line too.
+  savedStorage.set('hobunjiRuinSites.v1',JSON.stringify({default:{cycle:1,entrances:{[spentId]:{open:true,spent:true,struck:['obj_slot_5']}},holes:{},bossSites:{}}}));
+  world.DevRandomRuinConfig={get:(key,fallback)=>key==='sites.targetPillars'?9:fallback}; // Inspect every authored target slot, not merely the three selected by one seed.
+  sites.registerWorkspace(zone,{localeInstances:fixtures});
+  sites.buildZoneMeshes(scene,[],zone);
+  await new Promise(resolve=>setImmediate(resolve));
+  const realRecords=sites.debugSnapshot().rendered[zone].sites;
+  for (let i=0;i<fixtures.length;i++) {
+    const record=realRecords[i], fixture=fixtures[i], [dx,dz]=vectors[i%4];
+    const seal=record.doorPoint;
+    assert.equal(record.pillars.length,9,'all real authored slot IDs remain available');
+    for(const pillar of record.pillars) {
+      const slot=fixture.objects.find(o=>o.id===pillar.id), x=slot.x+slot.w/2,z=slot.y+slot.h/2;
+      const side=Math.abs((pillar.x-seal.x)*-dz+(pillar.z-seal.z)*dx), along=(pillar.x-seal.x)*dx+(pillar.z-seal.z)*dz;
+      assert(side>=1.95+.43 || along>=.94+.43,'target pillar clears extended wall and roof');
+      if(i>=4 || !['obj_slot_5','obj_slot_6'].includes(slot.id)) { close(pillar.x,x,'unaffected slot X retained'); close(pillar.z,z,'unaffected slot Z retained'); }
+    }
+    assert.equal(record.spent,i===0,'saved spent state survives the placement change');
+    const wallX=seal.x-dz*1.55+dx*.65, wallZ=seal.z+dx*1.55+dz*.65; // New wall segment beyond the old front lip.
+    assert.equal(blockers.blocksBox(zone,wallX,wallZ,.05),true,'new wall lip has real authored wall collision');
+    assert.equal(blockers.blocksBox(zone,seal.x,seal.z,.05),true,'locked or collapsed seal blocks at its shifted location');
+  }
 }
 
 testEntranceCollision().then(() => console.log('ruin sites checks passed')).catch(error => {
