@@ -31,5 +31,39 @@
     return target === selected ? null : target;
   }
 
-  root.AutoTargetCycle = { next };
+  // Controller flicks use angular positions in camera space, not a ground-plane sort.
+  // viewPoint(c) returns the live combat center in camera coordinates (camera looks along -Z).
+  function viewAngles(point) {
+    if (!point || ![point.x, point.y, point.z].every(Number.isFinite)) return null;
+    const horizontal = Math.hypot(point.x, point.z); // Camera-local horizontal length, including behind-camera targets.
+    if (Math.hypot(horizontal, point.y) < 1e-8) return null;
+    return { x: Math.atan2(point.x, -point.z), y: -Math.atan2(point.y, horizontal) }; // Stick Y increases downward.
+  }
+
+  function nextDirectional(hostiles, selected, isCandidate, viewPoint, stickX, stickY) {
+    if (!hostiles || !selected || !Number.isFinite(stickX) || !Number.isFinite(stickY)) return null;
+    const magnitude = Math.hypot(stickX, stickY); // Normalize analog strength out of directional ranking.
+    if (magnitude < 1e-8) return null;
+    const sx = stickX / magnitude, sy = stickY / magnitude; // Unit stick direction.
+    const origin = viewAngles(viewPoint(selected)); // Relative to the existing lock even while the camera is still settling.
+    if (!origin) return null;
+    let best = null, bestScore = Infinity; // Single pass; no sorting or per-frame work.
+    for (const c of hostiles) {
+      if (c === selected || !isCandidate(c)) continue;
+      const angles = viewAngles(viewPoint(c)); // Real height and depth, not just the actor's map coordinates.
+      if (!angles) continue;
+      let dx = Math.atan2(Math.sin(angles.x - origin.x), Math.cos(angles.x - origin.x)); // Shortest yaw, including across the rear seam.
+      if (Math.abs(Math.abs(dx) - Math.PI) < 1e-8 && sx !== 0) dx = Math.sign(sx) * Math.PI; // Exactly opposite is reachable from either side.
+      const dy = angles.y - origin.y; // Signed vertical angular change in the stick's convention.
+      const distance = Math.hypot(dx, dy); // Angular travel, not world-space proximity.
+      if (distance < 1e-5) continue;
+      const alignment = (dx * sx + dy * sy) / distance; // Cosine of error from the requested flick.
+      if (alignment < 0.5) continue; // A 60-degree cone prevents perpendicular or opposite-direction jumps.
+      const score = 4 * (1 - alignment) + 0.35 * distance / Math.PI; // Direction strongly outweighs travel; equal bearings prefer the nearer angle.
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    return best; // No wrap to the opposite direction on a directional flick.
+  }
+
+  root.AutoTargetCycle = { next, nextDirectional };
 })(typeof window !== 'undefined' ? window : globalThis);
