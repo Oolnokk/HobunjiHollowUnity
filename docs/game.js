@@ -8743,7 +8743,7 @@
               // forward aim collider (always pointed straight at the target
               // via aimAngle above) rather than the bite's short flat range.
               const pounceCapable = def.attacks?.includes('pounce');
-              const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : def.attackRangePx;
+              const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : Math.max(def.attackRangePx, Number(def.chargeEngageRangePx) || 0); // A running charge may commit before entering its actual hit cone.
               if (distToPlayer <= triggerRangePx && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
                 const alignment = enemyAttackAlignment(c, targetPlayer, entityDt); // Same transient pre-windup alignment used by bandits and the player.
                 if (!alignment.eligible || !alignment.aligned) {
