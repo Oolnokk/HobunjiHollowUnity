@@ -248,6 +248,28 @@ async function testEntranceCollision() {
     assert.equal(blockers.blocksBox(zone,wallX,wallZ,.05),true,'new wall lip has real authored wall collision');
     assert.equal(blockers.blocksBox(zone,seal.x,seal.z,.05),true,'locked or collapsed seal blocks at its shifted location');
   }
+
+  // Repeat with normal target count and guaranteed debris; verify the chosen props actually fit beside the new housing.
+  world.DevRandomRuinConfig={get:(key,fallback)=>key==='sites.debrisChance'?1:fallback};
+  sites.buildZoneMeshes(scene,[],zone);
+  await new Promise(resolve=>setImmediate(resolve));
+  const mixedRecords=sites.debugSnapshot().rendered[zone].sites;
+  const groups=scene.children.find(g=>g.name==='ruinSites').children; // Runtime furniture roots after the previous zone group was replaced.
+  const debris=groups.filter(g=>['ruinPillarBroken','ruinPillarStump','ruinRubblePile'].includes(g.userData.ruinSiteKey));
+  assert.equal(debris.length,fixtures.length*6,'all six non-target slots still contain debris');
+  for(const record of mixedRecords) {
+    assert.equal(record.pillars.length,3,'normal target count survives clearance adjustment');
+    const fixture=fixtures.find(f=>f.localeId===record.id), [dx,dz]=vectors[fixtures.indexOf(fixture)%4];
+    const nearby=debris.filter(g=>Math.hypot(g.position.x-record.doorPoint.x,g.position.z-record.doorPoint.z)<20);
+    assert.equal(nearby.length,6,'each courtyard retains its seeded debris count');
+    for(const group of nearby) {
+      const {x,z}=group.position, seal=record.doorPoint;
+      const across=Math.abs((x-seal.x)*-dz+(z-seal.z)*dx), along=(x-seal.x)*dx+(z-seal.z)*dz;
+      const clearance=Math.hypot(Math.max(0,across-1.95),Math.max(0,along-.94));
+      const key=group.userData.ruinSiteKey, radius=key==='ruinPillarBroken'?1.8:key==='ruinPillarStump'?1:.75;
+      assert(clearance+1e-8>=radius,'seeded debris fits outside the extended housing');
+    }
+  }
 }
 
 testEntranceCollision().then(() => console.log('ruin sites checks passed')).catch(error => {
