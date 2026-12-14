@@ -185,12 +185,15 @@
   function ownedRangedFlasks() {
     const A = window.AlchemySystem; // Resolve live inventory only when opening/configuring/throwing, not on each frame.
     const byRecipe = new Map();
-    for (const entry of A?.potionCategoryState?.()?.flasks?.items || []) {
-      const payload = entry.payload || A.POTION_ITEMS?.[entry.itemKey] || A.parseBrewedItemKey?.(entry.itemKey);
-      const definition = A.RECIPE_DEFS?.[payload?.recipeId];
-      if (definition?.useMode !== 'throw' || !(deps?.inventory?.[entry.itemKey] > 0)) continue;
+    // Do not run the contextual healing/cure recommendation pipeline just to resolve a throwable.
+    // An unrelated obsolete recipe or restorative state must not prevent a valid flask from being drawn.
+    for (const itemKey of Object.keys(deps?.inventory || {})) {
+      if (!(deps.inventory[itemKey] > 0)) continue;
+      const payload = A?.POTION_ITEMS?.[itemKey] || A?.parseBrewedItemKey?.(itemKey);
+      const definition = A?.RECIPE_DEFS?.[payload?.recipeId];
+      if (definition?.useMode !== 'throw') continue;
       const prior = byRecipe.get(payload.recipeId);
-      if (!prior || Number(payload.potencyTier) > Number(prior.payload.potencyTier)) byRecipe.set(payload.recipeId, { itemKey:entry.itemKey, payload, definition });
+      if (!prior || (Number(payload.potencyTier)||0) > (Number(prior.payload.potencyTier)||0)) byRecipe.set(payload.recipeId, { itemKey, payload, definition });
     }
     return byRecipe;
   }
@@ -273,6 +276,10 @@
     parent.appendChild(panel);
   }
   let lastRangedAttempt = null; // Rejected taps never overwrite the current throw's outcome.
+  let lastRangedInput = null; // Distinguishes an undelivered input from a rejected flask or an interrupted throw.
+  function recordRangedInput(source,phase,reason) {
+    lastRangedInput={source,phase,reason,at:Date.now()};
+  }
   function rejectRangedFlask(reason) {
     lastRangedAttempt = {ok:false,reason,at:Date.now()};
     return false;
@@ -290,7 +297,9 @@
     if (!player) return rejectRangedFlask('player-unavailable');
     const record = {recipeId:entry.payload.recipeId,itemKey:entry.itemKey,ok:null,phase:'drawing',at:Date.now()}; // Mobile diagnostic follows the actual release, not the initial input.
     if (!selectQuickFlask(entry.itemKey, result => {
+      const wasWindup=lastRangedThrow?.phase==='windup'&&lastRangedThrow.at===record.at; // Synchronous draw failures already have input feedback.
       lastRangedThrow = {...record,ok:result.ok,phase:result.ok?'released':'cancelled',reason:result.reason,restored:result.restored};
+      if(wasWindup&&!result.ok && result.reason!=='character-changed')deps?.onRangedFlaskCancelled?.(result.reason);
     })) return rejectRangedFlask('equipment-handoff-rejected');
     lastRangedThrow = record;
     // Draw the real inventory bottle and reuse the authored held-item throw pose.
@@ -949,12 +958,12 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster uses a direct downward release, the original feet position, and the shared six-charge pool. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt} }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster uses a direct downward release, the original feet position, and the shared six-charge pool. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both
