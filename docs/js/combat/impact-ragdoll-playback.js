@@ -122,11 +122,12 @@
   // composer must not tilt/lower the leg group along with the body again (that
   // left the feet hanging in the air). Procedural recovery rolls keep the legs
   // attached to the rolling body.
-  function publishBodyPose(quaternion, yOffset = 0, absoluteLegs = false) {
+  function publishBodyPose(quaternion, yOffset = 0, absoluteLegs = false, freeSpinYaw) {
     window.PlayerBodyTransformComposer?.setChannel(BODY_CHANNEL, {
       priority: BODY_PRIORITY,
       mode: 'override',
       absoluteLegs,
+      freeSpinYaw, // Only wind-prone playback supplies this optional yaw for the recorded leg pose.
       absoluteLegsLiftY: absoluteLegs ? LEGS_LIFT_Y : 0,
       quaternion,
       translation: { x: 0, y: Number(yOffset) || 0, z: 0 },
@@ -529,12 +530,16 @@
       windProneBase.set(q.x, q.y, q.z, q.w);
       windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase);
       if (playerPose) {
-        publishBodyPose(normalizeRecordedQuaternion(windProneRotation), body.localPosition.y - baseBodyY + lift, true);
+        publishBodyPose(normalizeRecordedQuaternion(windProneRotation), body.localPosition.y - baseBodyY + lift, true, phase);
         return;
       }
       state.pivot.quaternion.copy(CREATURE_BASIS_QUATERNION).multiply(windProneRotation).multiply(CREATURE_BASIS_INVERSE);
       state.pivot.position.y = (body.localPosition.y - state.baseBodyY + lift) * state.heightScale;
-    } else if (!playerPose) {
+    } else if (playerPose) {
+      windProneBase.setFromAxisAngle(recoveryAxis, Math.PI / 2); // Safe horizontal fallback while the clip library is loading.
+      publishBodyPose(windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase), lift - .25, false, phase);
+      return;
+    } else {
       windProneBase.setFromAxisAngle(creatureFlatAxis, Math.PI / 2);
       state.pivot.quaternion.copy(windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase));
       state.pivot.position.y = -Math.max(.05, Number(state.entity.halfHeight) || CREATURE_REFERENCE_HEIGHT / 2) * .7 + lift;
@@ -813,21 +818,33 @@
   }
 
   function update(dt) {
+    const player = window.Combat?.deps?.player; // The local body's unique prone animation shares the existing ragdoll channel.
+    if (window.ResourceSystem?.isWindblownProne?.(player)) {
+      if (!playback.active) {
+        playback.active = true; playback.bank = 'breakThrow'; playback.clip = null; playback.direction = 'front';
+      }
+      if (!playback.clip) {
+        const clip = window.ImpactBlendLibrary?.getClip('breakThrow', playback.direction || 'front');
+        if (clip?.frames?.length) {
+          playback.clip = clip; baseBodyY = Number(clip.frames[0]?.ragdoll?.body?.localPosition?.y) || 0;
+          if (playback.bank === 'windblown-prone') applyFrame(clip.frames.at(-1), clip.frames.at(-1), 0);
+        }
+      }
+      windPronePose(playback, dt, true);
+      return;
+    }
     if (!playback.active) return;
     if (playback.bank === 'recovery') {
       updateRecoveryArc(dt);
       return;
     }
-    const player = window.Combat?.deps?.player; // The local body's unique prone animation shares the existing ragdoll channel.
-    if (window.ResourceSystem?.isWindblownProne?.(player)) {
-      windPronePose(playback, dt, true);
-      return;
-    }
     if (playback.bank === 'windblown-prone') {
+      if (!player?.prone || player.health <= 0 || player._downed) { stop(); return; }
       const tail = playback.clip?.frames?.[playback.clip.frames.length - 1];
       playback.bank = 'breakThrow';
       playback.holding = true;
       if (tail) applyFrame(tail, tail, 0);
+      else publishBodyPose(windProneBase.setFromAxisAngle(recoveryAxis, Math.PI / 2), -.25); // Hold a non-spinning horizontal pose until the get-up owner takes over.
       return;
     }
     if (playback.bank === 'tumble') {
@@ -866,7 +883,7 @@
   }
 
   function isActive() {
-    return playback.active;
+    return playback.active || !!window.ResourceSystem?.isWindblownProne?.(window.Combat?.deps?.player);
   }
 
   function isHolding() {
