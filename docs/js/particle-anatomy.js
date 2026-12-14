@@ -36,7 +36,7 @@
       }
     }
     let eyeRevision=-1; // Rebind only after authoring changes; skinned coordinates remain live.
-    function ensureEyes(){const store=global.HobunjiPortraitEyePoints,rev=store?.revision?.()??0;if(eyeRevision===rev)return;eyeRevision=rev;const pair=store?.pixelsFor(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);if(pair){points.set('leftEye',pair.left);points.set('rightEye',pair.right);points.set('eyes',{x:(pair.left.x+pair.right.x)/2,y:(pair.left.y+pair.right.y)/2});}}
+    function ensureEyes(){const store=global.HobunjiPortraitEyePoints,rev=store?.revision?.()??0;if(eyeRevision===rev)return;eyeRevision=rev;const pair=store?.pixelsFor(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);points.delete('leftEye');points.delete('rightEye');if(pair){const {left,right}=pair;if(left)points.set('leftEye',left);if(right)points.set('rightEye',right);if(left&&right)points.set('eyes',{x:(left.x+right.x)/2,y:(left.y+right.y)/2});else if(left||right)points.set('eyes',left||right);}}
     let torsoReady=false; // Lazily resolve only the requested torso landmarks, no per-pixel objects for gameplay.
     function ensureTorso(){
       if(torsoReady)return;torsoReady=true;
