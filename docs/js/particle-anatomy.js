@@ -1,7 +1,7 @@
 // Semantic VFX anchors over the existing solved avatar rig. No independent skeleton.
 (function installAnatomy(global){
   'use strict';
-  const IDS=Object.freeze(['head','eyes','mouth','chest','abdomen','leftShoulder','rightShoulder','leftElbow','rightElbow','leftHand','rightHand','leftHip','rightHip','leftKnee','rightKnee','leftFoot','rightFoot','weaponGrip','weaponTip','body','ground','surface']); // Public semantic IDs; no authored world coordinates.
+  const IDS=Object.freeze(['head','eyes','leftEye','rightEye','mouth','chest','abdomen','leftShoulder','rightShoulder','leftElbow','rightElbow','leftHand','rightHand','leftHip','rightHip','leftKnee','rightKnee','leftFoot','rightFoot','weaponGrip','weaponTip','body','ground','surface']); // Public semantic IDs; no authored world coordinates.
   const torsoCache=new WeakMap(); // Sample stable source-canvas rows once; mouth-only emitters never read pixels.
   const torsoFractions=[['chest',.64],['abdomen',.72],['body',.45]]; // Shared authored anatomical fractions.
   function create(root,options={}){
@@ -35,6 +35,8 @@
 
       }
     }
+    let eyeRevision=-1; // Rebind only after authoring changes; skinned coordinates remain live.
+    function ensureEyes(){const store=global.HobunjiPortraitEyePoints,rev=store?.revision?.()??0;if(eyeRevision===rev)return;eyeRevision=rev;const pair=store?.pixelsFor(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);if(pair){points.set('leftEye',pair.left);points.set('rightEye',pair.right);points.set('eyes',{x:(pair.left.x+pair.right.x)/2,y:(pair.left.y+pair.right.y)/2});}}
     let torsoReady=false; // Lazily resolve only the requested torso landmarks, no per-pixel objects for gameplay.
     function ensureTorso(){
       if(torsoReady)return;torsoReady=true;
@@ -57,7 +59,7 @@
         points.set(id,{x:count?sum/count:center.x,y});
       }
     }
-    function ensurePoint(id){if(id==='chest'||id==='abdomen'||id==='body')ensureTorso();}
+    function ensurePoint(id){if(id==='eyes'||id==='leftEye'||id==='rightEye')ensureEyes();if(id==='chest'||id==='abdomen'||id==='body')ensureTorso();}
     function nodeFor(id){
       if(id==='ground')return findLegRoot()?.parent||root;
       const match=/^(left|right)(Hand|Hip|Knee|Foot)$/.exec(id);
@@ -89,7 +91,7 @@
     function rotationFor(id,out){
       const node=nodeFor(id);
       if(node?.getWorldQuaternion)return node.getWorldQuaternion(out);
-      ensurePoint(id);if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
+      ensurePoint(id);if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','leftEye','rightEye','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
       return null;
     }
     function scaleFor(id,out){const n=nodeFor(id)||avatar;return n?.getWorldScale?.(out)||out.set(1,1,1);}
