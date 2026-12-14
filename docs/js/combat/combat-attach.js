@@ -539,7 +539,8 @@
     if (state.stage === 'approach') {
       const dx = host.x - c.x, dy = host.y - c.y, dist = Math.hypot(dx, dy);
       const contact = cfg.contactPx ?? (cfg.groundApproach?Math.max(d.TILE*.45,Number(c.def?.attackRangePx)||d.TILE*.85):d.TILE * 0.45);
-      const timeout=state.t >= (cfg.approachTimeoutS ?? 0.7);
+      const burstSpeed = d.combatBurstSpeedScale ?? 1; // Shared burst tuning applies to both ground and flying attachment approaches.
+      const timeout=state.t >= (cfg.approachTimeoutS ?? 0.7) / burstSpeed;
       const groundContact=cfg.groundApproach&&dist<=contact&&(!cfg.canLatch||cfg.canLatch(c,host))&&(window.Combat.meleeHit?.(c,host,{rangePx:contact,halfConeRad:Math.PI})??true);
       if(cfg.groundApproach&&!groundContact&&timeout){detach(c,state,'missed-contact');return false;} // No timeout teleport for grounded bites.
       if (cfg.groundApproach?groundContact:(dist <= contact || timeout)) {
@@ -553,7 +554,7 @@
         return true;
       }
       const attackSpeed = c.isCompanion ? Math.max(cfg.approachSpeedPxS ?? 520, d.TILE * (window.Combat?.animalAttacks?.companionLungeTuning?.maxTiles || 2.6) / (window.Combat?.animalAttacks?.companionLungeTuning?.durationS || 0.12)) : (cfg.approachSpeedPxS ?? 520); // Companions close quickly while keeping attach-specific hovering and host alignment.
-      const step = Math.min(dist, attackSpeed * dt, cfg.groundApproach?d.TILE*.25:Infinity); // Grounded approaches cannot tunnel on coarse ticks.
+      const step = Math.min(dist, attackSpeed * burstSpeed * dt, cfg.groundApproach?d.TILE*.25:Infinity); // Grounded approaches cannot tunnel on coarse ticks.
       const nx=c.x+dx/Math.max(.001,dist)*step,ny=c.y+dy/Math.max(.001,dist)*step;
       if(!cfg.groundApproach||!d.canOccupyAt||d.canOccupyAt(nx,ny,d.TILE*.2)){c.x=nx;c.y=ny;} // Only legacy airborne attaches ignore terrain.
       c.facing = Math.atan2(dy, dx);

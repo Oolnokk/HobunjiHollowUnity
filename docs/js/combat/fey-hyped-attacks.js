@@ -321,11 +321,12 @@
       afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, ratio) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
     const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
-    const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
     const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // Combo echo movement must arrive at its actual impact, not the end of its recovery.
+    const authoredEchoPx = Math.max(0, numeric(context.lungePx) * (comboEcho ? (context.modifiers?.lunge || 1) : 1) * ratio); // Apply the primary combo's authored modifiers before adding its new hit receipt.
+    const lunge = authoredEchoPx + echoPursuitPx;
     const travelS = comboEcho ? lead : duration; // Other echo owners retain their existing travel timing.
     const echoLungeAccepted = lunge > 0 && travelS > 0 && typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(lunge, travelS, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx} : {}),
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx, comboPursuitContacts:attack.getEchoPursuitContacts?.()} : {}),
     }) !== false;
 
     nativeStaged.call(combat, {
@@ -335,7 +336,7 @@
         ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}),
         ...(firstAction?.data?.vaultComboCommitment ? {vaultComboCommitment:firstAction.data.vaultComboCommitment} : {}), // Echo belongs to the same paid dive.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
-          yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), source: 'Hyped second strike',
+          yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), lungePx: comboEcho && echoLungeAccepted ? Math.max(0,numeric(attack.actor.lungeDistancePx)) : 0, source: 'Hyped second strike',
         }) },
       onStrike: () => {
         if (!attackValid(attack, combat.deps) || typeof deps.damageCreature !== 'function') return;
@@ -385,6 +386,7 @@
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
       attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;
+      attack.getEchoPursuitContacts = opts.getFeyHypedPursuitContacts; // Physical recipients constrain the echo's own travel prediction.
       attack.onEchoHit = opts.onFeyHypedEchoHit; // Optional combo contact receipt, never exposed through public hit event metadata.
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
       return nativeStaged.call(this, {

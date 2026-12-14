@@ -20,6 +20,7 @@
   const MAX_SNAPSHOT_AGE_MS = 1000; // Shared limit for shell/depth replay: tolerate slow frames, reject poses older than one second.
   const OUTLINE_THICKNESS_MULTIPLIER = 2; // Shared shell uniform is restored after each hand draw.
   const OUTLINE_REFERENCE_DEPTH = 5; // Distant outlines shrink beyond this depth; closer hands keep the feet's baseline thickness.
+  const CAMERA_TILT_RESTORE = Object.freeze({ cameraTilt: true }); // restoreStack marker: the geometry module restores its own tilt.
   let baseMatrixCaptures = 0; // Diagnostic count of visible hand matrices captured by this adapter.
   let lockedOccluderDepthDraws = 0; // Diagnostic count of pre-shell depth replays forced to the captured visible hand matrix.
   let lockedShellDraws = 0; // Diagnostic count of shell draws forced to the captured visible matrix.
@@ -145,14 +146,13 @@
       visibleCapturedAt: -Infinity,
       restoreStack: [], // Per-render temporary matrix restores for shell/material-ID passes.
       thicknessRestoreStack: [], // Per-render shell-thickness restores so the shared uniform cannot leak.
-      indexRestoreStack: [], // Per-render index restores for body-coloured parrot shells trimmed before the portrait-covered wing.
     };
 
-    mesh.onBeforeRender = function handOutlineParityBefore(...args) {
+    function parityBefore(mesh, args) {
       // Let any pre-existing hand/tool stance hook finish first. The snapshot below
       // must observe the same final matrixWorld that Three.js is about to use for
       // this color-writing draw — not a transform reconstructed after the fact.
-      previousBefore?.apply(this, args);
+      previousBefore?.apply(mesh, args);
       const scene = args[1];
       const camera = args[2];
       const material = args[4];
@@ -163,12 +163,14 @@
         // autoUpdate pass; use the final socket and cached body world transform.
         // Never perform this rebuild in outline/depth passes: those reuse the
         // exact visible matrix captured here.
-        syncHandMatrix(this, rigState);
-        state.visibleMatrixWorld.copy(this.matrixWorld);
+        syncHandMatrix(mesh, rigState);
+        // Camera-relative shoulder tilt (js/camera-relative-hand-geometry.js) goes on
+        // before the snapshot, so shell/ID/depth replays and x-ray bounds share it.
+        const tilted = global.HobunjiCameraRelativeHandGeometry?.beforeHandDraw(mesh, rigState?.rig, side, camera, scene) === true;
+        state.visibleMatrixWorld.copy(mesh.matrixWorld);
         state.visibleCapturedAt = now;
-        state.restoreStack.push(null);
+        state.restoreStack.push(tilted ? CAMERA_TILT_RESTORE : null);
         state.thicknessRestoreStack.push(null);
-        state.indexRestoreStack.push(null);
         rigState.baseMatrixCaptures++;
         baseMatrixCaptures++;
         return;
@@ -178,16 +180,7 @@
       if (!passKind) {
         state.restoreStack.push(null);
         state.thicknessRestoreStack.push(null);
-        state.indexRestoreStack.push(null);
         return;
-      }
-
-      const shellIndex = passKind === 'shell' ? this.userData?.hobunjiShellIndex : null; // Restricts only the shell draw; base colour and occluder depth retain the full connected body/wing mesh.
-      if (shellIndex && this.geometry?.index) {
-        state.indexRestoreStack.push(this.geometry.index);
-        this.geometry.setIndex(shellIndex);
-      } else {
-        state.indexRestoreStack.push(null);
       }
 
       const thicknessUniform = passKind === 'shell' ? material?.uniforms?.uThickness : null;
@@ -196,7 +189,7 @@
         state.thicknessRestoreStack.push({ uniform: thicknessUniform, value: previousThickness });
         // The shared shell shader cancels perspective with clip.w. Undo that
         // cancellation for hands using the final visible pose's camera depth.
-        const matrix = now - state.visibleCapturedAt <= MAX_SNAPSHOT_AGE_MS ? state.visibleMatrixWorld : this.matrixWorld; // Uses the same pose as the shell below.
+        const matrix = now - state.visibleCapturedAt <= MAX_SNAPSHOT_AGE_MS ? state.visibleMatrixWorld : mesh.matrixWorld; // Uses the same pose as the shell below.
         const world = matrix.elements; // World-space hand origin used to measure view depth without allocating a vector.
         const view = camera?.matrixWorldInverse?.elements; // Camera view matrix is current before Three invokes mesh hooks.
         const depth = view ? -(view[2] * world[12] + view[6] * world[13] + view[10] * world[14] + view[14]) : OUTLINE_REFERENCE_DEPTH; // Perspective depth, not radial distance, matches projection.
@@ -220,8 +213,8 @@
       // the shell use precisely that pose. Do not call updateMatrixWorld and do not
       // reconstruct from modelViewMatrix after a draw; both alter the intended
       // base->secondary render ordering used by outline-render-performance.js.
-      state.restoreStack.push(this.matrixWorld.clone());
-      this.matrixWorld.copy(state.visibleMatrixWorld);
+      state.restoreStack.push(mesh.matrixWorld.clone());
+      mesh.matrixWorld.copy(state.visibleMatrixWorld);
       if (passKind === 'occluder-depth') {
         rigState.lockedOccluderDepthDraws++;
         lockedOccluderDepthDraws++;
@@ -235,7 +228,8 @@
         rigState.lockedMaterialIdDraws++;
         lockedMaterialIdDraws++;
       }
-    };
+    }
+    mesh.onBeforeRender = function handOutlineParityBefore(...args) { parityBefore(this, args); };
 
     // This adapter has a known, bounded pose change: it may replace the
     // current world matrix with the last visible matrix in its secondary draw.
@@ -261,9 +255,8 @@
       // to clean up its own temporary render state before we restore ours.
       previousAfter?.apply(this, args);
       const restoreMatrix = state.restoreStack.pop();
-      if (restoreMatrix) this.matrixWorld.copy(restoreMatrix);
-      const restoreIndex = state.indexRestoreStack.pop();
-      if (restoreIndex) this.geometry?.setIndex?.(restoreIndex);
+      if (restoreMatrix === CAMERA_TILT_RESTORE) global.HobunjiCameraRelativeHandGeometry?.afterHandDraw(this); // Back to the untilted pose.
+      else if (restoreMatrix) this.matrixWorld.copy(restoreMatrix);
       const thicknessRestore = state.thicknessRestoreStack.pop();
       if (thicknessRestore) {
         thicknessRestore.uniform.value = thicknessRestore.value;

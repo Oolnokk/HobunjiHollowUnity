@@ -92,9 +92,10 @@
       );
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, 'acceleratingFlurry') || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo)));
-      const windupS = WINDUP_S * timeScale / fundedTempo;
-      const strikeS = STRIKE_S * timeScale / fundedTempo;
-      const nextStrikeDelayS = Math.max(NEXT_STRIKE_MIN_S, NEXT_STRIKE_BASE_S - (count + 1) * NEXT_STRIKE_DECAY_PER_STRIKE) * timeScale / fundedTempo; // Shared cadence for the lunge duration cap and next strike.
+      const burstTempo = fundedTempo * (deps.combatBurstSpeedScale ?? 1); // Keep each lunge, impact and accelerated repeat on one clock.
+      const windupS = WINDUP_S * timeScale / burstTempo;
+      const strikeS = STRIKE_S * timeScale / burstTempo;
+      const nextStrikeDelayS = Math.max(NEXT_STRIKE_MIN_S, NEXT_STRIKE_BASE_S - (count + 1) * NEXT_STRIKE_DECAY_PER_STRIKE) * timeScale / burstTempo; // Shared cadence for the lunge duration cap and next strike.
       const attackDurationS = Math.min(windupS + strikeS, nextStrikeDelayS); // Align travel, visual endpoint and impact at the fastest cadence.
       window.FeyIllusions?.setActionDuration?.(deps.player, attackDurationS); // Each Flurry expenditure owns a precise drift interpolation until its corresponding strike.
       const dirSign = count % 2 === 0 ? -1 : 1;

@@ -226,6 +226,7 @@
       const comboStep = comboIndex % steps.length;
       const previousDistance = comboStep === 0 ? -1 : livePursuitDistance(pursuitContacts, area, deps.hostileObjects);
       let nextImpactPursuitPx = previousDistance < 0 ? 0 : openerLungePx + previousDistance; // Recheck live recipients on input; consume even on a miss.
+      let nextImpactPursuitContacts = comboStep === 0 ? null : pursuitContacts; // The same landed victims bound the next committed travel, not unrelated hostiles.
       pursuitContacts = null;
       if (comboStep === 0) openerLungePx = 0;
       let slotPursuitContacts = null; // Allocate only on a successful contact; keep separate victim budgets.
@@ -303,8 +304,9 @@
       slotTempo = timeScale;
       if (impactIndex === 0 && (impacts.length > 1 || hypedAttackTempo > 1)) vaultCommitment = window.BattleTactics?.beginComboVault?.(committedPlayer) || null;
       if (hypedAttackTempo > 1 && !attackOutcome) attackOutcome = window.ResourceSystem?.createAttackOutcome?.(committedPlayer); // Primary and echo share one hit/miss receipt even for a standard attack.
-      const windupS = step.windupS * timeScale;
-      const strikeS = step.strikeS * timeScale;
+      const burstSpeed = deps.combatBurstSpeedScale ?? 1; // Stretch only the lunge-aligned windup and strike, not the authored recovery.
+      const windupS = step.windupS * timeScale / burstSpeed;
+      const strikeS = step.strikeS * timeScale / burstSpeed;
       const returnS = (step.returnS || 0) * timeScale;
       window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS + returnS); // Stamina-spend disorientation eases across this exact authored combo, including its recovery.
 
@@ -336,7 +338,9 @@
       let knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
       const authoredLungePx = baseLungePx * (attackContext.modifiers?.lunge || 1);
       const earnedPursuitPx = nextImpactPursuitPx; // World pixels: do not multiply the earned distance by lunge modifiers again.
+      const earnedPursuitContacts = nextImpactPursuitContacts; // Consumed alongside the numeric displacement credit.
       nextImpactPursuitPx = 0;
+      nextImpactPursuitContacts = null;
       const lungePx = authoredLungePx + earnedPursuitPx;
       if (comboStep === 0) openerLungePx += authoredLungePx;
       let impactContacts = null; // This impact alone funds an interior follow-up or echo.
@@ -376,7 +380,7 @@
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
       const lungeOriginX = deps.player.x, lungeOriginY = deps.player.y; // Report actual distance at the impact without adding a movement tick.
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitBasePx: comboStep > 0 && impactIndex === 0 ? openerLungePx : 0, comboPursuitContacts: earnedPursuitContacts } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       const plannedLungePx = lungeAccepted && Number.isFinite(deps.player.lungeDistancePx) ? deps.player.lungeDistancePx : null; // Camera-adjusted movement budget at acceptance.
 
@@ -415,6 +419,7 @@
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
         deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
         onFeyHypedEchoHit: (target, distancePx = 0) => { if (!slotHits.has(target)) { (echoOnlyHits ||= new Set()).add(target); slotHits.add(target); } recordPursuitContact(target, distancePx); }, // No extra mastery, mark or special effect is awarded here.
+        getFeyHypedPursuitContacts: () => impactContacts, // Echoes predict only from their own primary hit recipients.
         getFeyHypedPursuitPx: () => Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)), // A paid echo can chase its own primary shove, never re-spend the previous slot's credit.
         windupS: impactAtS,
         strikeS: 0,
@@ -522,13 +527,13 @@
             if (!customized || lungeAccepted) window.PlayerLunge?.confirmEnemyHit?.(); // Only actual hits from accepted lunges authorize aerial chaining.
           }
           if (hits > 0 && !slotMasteryGranted) { deps.awardWeaponMasteryXp(); slotMasteryGranted = true; }
-          window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, authoredLungePx, earnedPursuitPx, plannedLungePx, traveledLungePx: lungeAccepted ? Math.hypot(deps.player.x-lungeOriginX,deps.player.y-lungeOriginY) : 0, knockbackDistancePx: impactKnockbackPx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
+          window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, authoredLungePx, earnedPursuitPx, plannedLungePx, lungeDurationS: windupS + strikeS, traveledLungePx: lungeAccepted ? Math.hypot(deps.player.x-lungeOriginX,deps.player.y-lungeOriginY) : 0, knockbackDistancePx: impactKnockbackPx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
           if (finalImpact) { slotResolved = true; if (!attackContext.metadata?.feyHypedId) finishSlotFeedback(); }
         },
         onComplete: () => {
           if (customChain && !validSlot()) { cancelSlot(); return; }
           busyAction = null;
-          if (!finalImpact) { nextImpactPursuitPx = Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)); runImpact(impactIndex + 1); return; }
+          if (!finalImpact) { nextImpactPursuitPx = Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)); nextImpactPursuitContacts = impactContacts; runImpact(impactIndex + 1); return; }
           const slotKnockbackPx = isFinisher ? impactKnockbackPx : livePursuitDistance(slotPursuitContacts, area, deps.hostileObjects);
           pursuitContacts = !isFinisher && slotKnockbackPx >= 0 ? slotPursuitContacts : null;
           const earnedPx = pursuitContacts ? openerLungePx + slotKnockbackPx : 0;
@@ -547,7 +552,7 @@
           ...(attackOutcome ? {attackOutcome} : {}), // Shared ResourceSystem outcome is owned by this slot, not by the individual staged action.
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
-            lungePx: !lungeAccepted ? 0 : lungePx,
+            lungePx: !lungeAccepted ? 0 : (plannedLungePx ?? lungePx),
             source: step.name,
           }),
         },

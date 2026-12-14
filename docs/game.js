@@ -843,6 +843,7 @@
       const PRONE_THROW_CREATURE_MIN_PX_S = 480; // Gives animals/bandits a minimum throw at the existing hostile-bite scale.
 
       function applyKnockback(target, fromX, fromY, speedPxS, popupCredit = false) {
+        const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Actual ground shove speed; authored impulse remains the collision distance budget.
         // Public movement callers may supply source metadata instead of the direct hit's precomputed credit.
         popupCredit = popupCredit === true || window.WorldPopupText?.isLocalCombatSource?.(popupCredit?.attacker) === true;
         const reelingMul = window.ResourceSystem?.timedDebuffModifier?.(target, 'knockbackTaken') ?? 1; // Reeling scales the shared impulse before branch/free-plane collision handling diverges.
@@ -853,7 +854,7 @@
         if (target._knockbackLedgeFall || target._cliffClimb?.phase === 'fall') {
           // Already descending: damage still lands, but another hit must not rewind the fall.
           if (target.prone) window.ImpactRagdollPlayback?.triggerTumble?.(target,
-            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
         const gripRelease=window.HipGrip?.releaseForKnockback(target,speedPxS,target.prone?PRONE_THROW_DUR_S:KNOCKBACK_DUR_S,TILE); // One accepted impulse releases both hips and converts the lost half-distance.
@@ -870,7 +871,7 @@
           if (target.prone) {
             window.PlayerJump?.knockProne?.();
             window.ImpactRagdollPlayback?.triggerTumble?.(target,
-              hitDirectionRelativeToFacing(target.angle, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+              hitDirectionRelativeToFacing(target.angle, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           }
           return;
         }
@@ -891,13 +892,13 @@
           }
           // Prone is immune to additional Footing loss, not to being physically
           // thrown. The dedicated prone throw has the existing swept wall/ledge collisions.
-          target.knockbackVX = Math.cos(hitAngle) * speedPxS;
-          target.knockbackVY = Math.sin(hitAngle) * speedPxS;
+          target.knockbackVX = Math.cos(hitAngle) * speedPxS * speedScale;
+          target.knockbackVY = Math.sin(hitAngle) * speedPxS * speedScale;
           startProneThrow(target, target === player, target === player ? target.angle : target.facing,
             hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), popupCredit);
           target.knockbackT = 0;
           window.ImpactRagdollPlayback?.triggerTumble?.(target,
-            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
         if (target.onBranch) {
@@ -941,9 +942,9 @@
           return;
         }
         const ang = Math.atan2(target.y - fromY, target.x - fromX);
-        target.knockbackT = KNOCKBACK_DUR_S;
-        target.knockbackVX = Math.cos(ang) * speedPxS;
-        target.knockbackVY = Math.sin(ang) * speedPxS;
+        target.knockbackT = KNOCKBACK_DUR_S / speedScale;
+        target.knockbackVX = Math.cos(ang) * speedPxS * speedScale;
+        target.knockbackVY = Math.sin(ang) * speedPxS * speedScale;
         window.KnockbackCollisionImpact?.begin?.(target, speedPxS, KNOCKBACK_DUR_S, popupCredit);
         // Getting hit always interrupts an in-progress combat lunge — without
         // this, resuming the lunge after knockback would interpolate from its
@@ -964,7 +965,9 @@
       function startProneThrow(entity, isPlayer, facingAngle, direction, popupCredit = false) {
         let vx = Number(entity.knockbackVX) || 0;
         let vy = Number(entity.knockbackVY) || 0;
-        const minSpeed = isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S;
+        const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Existing knockback velocities already carry this scale; the throw floor must match.
+        const minSpeed = (isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S) * speedScale;
+        const throwDurationS = PRONE_THROW_DUR_S / speedScale; // Keeps the original minimum and inherited throw distances.
         const existingSpeed = Math.hypot(vx, vy);
         if (existingSpeed > 1e-6) {
           const speed = Math.max(existingSpeed, minSpeed);
@@ -981,11 +984,11 @@
           vx = Math.cos(awayAngle) * minSpeed;
           vy = Math.sin(awayAngle) * minSpeed;
         }
-        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),PRONE_THROW_DUR_S,entity.x-vx,entity.y-vy,popupCredit))return;
-        entity.proneThrowT = PRONE_THROW_DUR_S;
+        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),throwDurationS,entity.x-vx,entity.y-vy,popupCredit))return;
+        entity.proneThrowT = throwDurationS;
         entity.proneThrowVX = vx;
         entity.proneThrowVY = vy;
-        window.KnockbackCollisionImpact?.begin?.(entity, Math.hypot(vx, vy), PRONE_THROW_DUR_S, popupCredit);
+        window.KnockbackCollisionImpact?.begin?.(entity, Math.hypot(vx, vy), throwDurationS, popupCredit);
       }
 
       // Classifies where a hit landed relative to the victim's own facing,
@@ -1209,14 +1212,15 @@
           entity.proneThrowT = 0; entity.proneThrowVX = 0; entity.proneThrowVY = 0;
           window.KnockbackCollisionImpact?.cancel?.(entity); // Airborne gravity owns motion; a stale ground impulse must never resume after landing.
         }
+        const throwPoseDurationMultiplier = entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1; // Only an active ground throw stretches its authored fall pose; gravity-owned falls stay unchanged.
         if (!isPlayer) {
-          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: 1 });
+          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
           return true;
         }
         player.somersaultRecovering = false;
         player.vx = 0; player.vy = 0;
         window.Combat?.cancelAllStaged?.();
-        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 });
+        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
         return true;
       }
 
@@ -1268,7 +1272,7 @@
           player.somersaultRecovering = false; // The old get-up callback must no longer clear prone while Knockdown is active.
           player.vx = 0; player.vy = 0;
           window.Combat?.cancelAllStaged?.();
-          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
+          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
           return true;
         }
         return enterPronePose(entity, isPlayer, direction, !(Number(entity.footing) <= 0)); // A victim already at 0 Footing keeps the stronger genuine prone source.
@@ -6551,10 +6555,58 @@
         return out.set(target.x / TILE, feetY + 0.4, target.y / TILE);
       }
 
+      let manualVitalsTarget = null; // Presentation-only focus; never written into manualAutoTarget or combat aim.
+      let manualVitalsArea = null; // Prevent retained focus from surviving area changes.
+      let manualVitalsScanAt = -Infinity; // Bound manual candidate scans to 15 Hz, not the render rate.
+      const manualVitalsAimPoint = new THREE.Vector3(); // Reused for each candidate in the HUD scan.
+
+      function clearManualVitalsFocus() {
+        manualVitalsTarget = null;
+        manualVitalsArea = null;
+        manualVitalsScanAt = -Infinity;
+      }
+
+      function updateEnemyVitalsAimHud(paused) {
+        const hud = window.PlayerVitals; // The HUD consumes focus, never initiates lock-on.
+        if (!hud?.refreshTargetVitalsHud) return;
+        if (paused || menuOpen || dialogueOpen || sitInteraction || farmEditMode || characterViewMode.enabled
+          || cutscenePreviewActive || sceneTransDir !== 0 || window.AuthoredCutsceneRuntime?.isActive?.()
+          || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
+          || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
+          || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.()) {
+          clearManualVitalsFocus();
+          hud.refreshTargetVitalsHud(null);
+          return;
+        }
+        const locked = autoTargetCacheFrame === gameFrameSerial ? autoTargetCacheValue : null; // Consume only the camera owner's computed lock; the HUD must never acquire or reacquire one.
+        if (locked) {
+          clearManualVitalsFocus();
+          hud.refreshTargetVitalsHud(locked);
+          return;
+        }
+        if (manualVitalsArea !== currentArea) {
+          clearManualVitalsFocus();
+          manualVitalsArea = currentArea;
+        }
+        if (manualVitalsTarget && !autoTargetCandidatePresent(manualVitalsTarget)) {
+          manualVitalsTarget = null; // Death/despawn/hiding immediately invalidate even between scans.
+          manualVitalsScanAt = -Infinity;
+        }
+        const now = performance.now(); // UI scan throttle is independent of simulation time.
+        if (now < manualVitalsScanAt || now - manualVitalsScanAt >= 1000 / 15) {
+          manualVitalsScanAt = now;
+          const ray = currentPlayerAimRay() || currentPlayerInteractionRay(); // The live reticle/cursor, not a combat convergence or lock-on direction.
+          const maxDist = Math.max(TILE * LOCK_ON_ACQUIRE_TILES, autoTargetRange()); // Display nearby enemies, and ranged enemies within their weapon's reach.
+          manualVitalsTarget = window.AutoTargetCycle.manualHudTarget(hostileObjects, manualVitalsTarget, ray,
+            c => autoTargetCandidateValid(c, maxDist), c => resolveAutoTargetAimPoint(c, manualVitalsAimPoint), autoTargetVisible,
+            c => window.RangedWeapons?.actorHitbox?.(c)?.box); // Direct hits on the actual body count, not just near misses around its center.
+        }
+        hud.refreshTargetVitalsHud(manualVitalsTarget);
+      }
+
       function updateMobileAutoTargetCamera(dt) {
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
-        window.PlayerVitals?.refreshTargetVitalsHud?.(target); // Present the existing lock; the HUD never initiates targeting.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
           || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
           || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
@@ -7056,18 +7108,25 @@
         return true;
       }
 
-      function cycleAutoTarget(direction) {
+      function cycleAutoTarget(direction, verticalDirection) {
         const rangedActive = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged; // Both active weapon types use the existing selection.
-        if (!mobileAutoTargetEnabled() || (!meleeWeaponOut() && !rangedActive) || !Number.isFinite(direction) || !direction) return false;
+        if (!mobileAutoTargetEnabled() || (!meleeWeaponOut() && !rangedActive) || !Number.isFinite(direction) || (verticalDirection === undefined ? !direction : !Number.isFinite(verticalDirection) || (!direction && !verticalDirection))) return false;
         const selected = findAutoTarget(); // The current valid selection defines the left/right cycling origin.
         if (!selected) return false;
         const maxDist = desktopLockOnActive ? Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES) : autoTargetRange(); // Desktop and mobile retain their authored ranges.
-        const azimuth = activeCameraAzimuthRad(); // Camera-relative horizontal positions match what the player sees.
-        // Candidate ordering now lives in js/auto-target-cycle.js (window.AutoTargetCycle); hostileObjects is a Set.
-        const next = window.AutoTargetCycle.next(hostileObjects, selected,
-          c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
-            || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)), // Keep a valid retained lock in the cycle.
-          player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction); // Same camera axes as targetStickWorldAngle.
+        const isCandidate = c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
+          || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)); // Preserve range, visibility and retained-lock rules.
+        let next; // The wheel retains its legacy wrapped order; a controller flick has a 2D direction.
+        if (verticalDirection !== undefined) {
+          camera.updateMatrixWorld?.();
+          const view = new THREE.Vector3(); // Reused for all candidates during this one flick, never in the per-frame camera loop.
+          next = window.AutoTargetCycle.nextDirectional(hostileObjects, selected, isCandidate,
+            c => resolveAutoTargetAimPoint(c, view).applyMatrix4(camera.matrixWorldInverse), direction, verticalDirection);
+        } else {
+          const azimuth = activeCameraAzimuthRad(); // Legacy mouse wheel ground-plane order.
+          next = window.AutoTargetCycle.next(hostileObjects, selected, isCandidate,
+            player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction);
+        }
         if (!next) return false;
         manualAutoTarget = next;
         invalidateAutoTargetCache();
@@ -29104,6 +29163,8 @@
             window.CompanionDowned?.update?.(dt); // Downed-companion timers/pose and deferred revive teleports (js/companion-downed.js).
           }
           window.PlayerDowned?.update?.(dt); // Bleed-out timer and Health pin while the player is down (js/player-downed.js).
+          window.RemotePlayerState?.update?.(dt); // Same simulation clock as local downing and held rescue, including pause/hit-stop.
+          window.TribeCamps?.advanceRescues?.(dt); // Planner validates contact; gameLoop owns actual rescue pulse timing.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) window.Rootledoots?.tick?.(dt); // Module returns immediately outside eligible zones and throttles chunk checks.
           window.PlayerCrawl?.update?.(dt); // Lean/lowering channels and blend for the downed crawl (js/player-crawl.js).
           // Runs in every area so any phase of a mount transition is cleared
@@ -29298,7 +29359,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        else { resetAutoTargetCameraTracking(); window.PlayerVitals?.refreshTargetVitalsHud?.(null); } // Paused camera must not keep the last lock pose.
+        else resetAutoTargetCameraTracking(); // Paused camera must not keep the last lock pose.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
@@ -29316,6 +29377,8 @@
           updateShoulderSurfReticleAim();
           window.PerfProfiler?.end(reticlePerf);
         }
+
+        updateEnemyVitalsAimHud(paused); // Sample the current camera after its pose/reticle update, separate from combat targeting.
 
         // Throttled to ~7Hz, not every frame — drives the tree-fade targets
         // (opacity and, while a tree is actually blocking, depthWrite).
@@ -30143,7 +30206,7 @@
         // A direct rescue is independent of combat-sensitive NPC, nest and hive priorities. Root Totems retain their normal priority.
         const companionHoldButton = (worldOnly || !(heldMode === 'tool' && activeTool === 'adventuring'))
           ? window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row) : null;
-        if (companionHoldButton?.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton?.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);
         const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
@@ -30207,7 +30270,7 @@
           if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
-          if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+          if (companionHoldButton && !window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
           // Corpses settle in dens, mine floors and the test ruin too, but
           // this early-return branch never asked for them, so indoor kills
           // (skeletons, liches, bandits, den creatures) were never lootable.
@@ -30332,7 +30395,7 @@
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
-        if (companionHoldButton && !companionHoldButton.holdTargetId?.startsWith('companion-revive:') && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
+        if (companionHoldButton && !window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
 
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
@@ -31782,13 +31845,13 @@
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
         window.NpcCommandWheel?.refreshInputClaims?.();
         const router = window.GameplayInputRouter;
-        const claimed = router.isClaimed(actionId); // Keep the original fast path unless a downed companion can own the displayed Interact row.
-        if (claimed && !window.CompanionDowned?.hasDowned?.()) return true;
+        const claimed = router.isClaimed(actionId); // Keep the fast path unless a downed companion or guest can own the displayed Interact row.
+        if (claimed && !window.CompanionDowned?.hasDowned?.() && !window.RemotePlayerState?.hasDownedInArea?.(currentArea)) return true;
         const buttons = computeActionButtons({ worldOnly: true });
         const candidate = buttons.find(button => button.allowed !== false
           && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
         // The displayed direct revive outranks a nearby NPC/ruin claim. Other explicit claims retain their normal precedence.
-        if (claimed && !(candidate?.action === 'corpse_hold_loot' && candidate.holdTargetId?.startsWith('companion-revive:'))) return true;
+        if (claimed && !(candidate?.action === 'corpse_hold_loot' && window.CorpseHoldLoot?.isDirectReviveTargetId?.(candidate.holdTargetId))) return true;
         return candidate || null;
       }
 
@@ -32381,13 +32444,13 @@
         const statusEl = document.getElementById('controllerInputStatus'); // Used to diagnose browser mappings without a developer console.
         if (statusEl) statusEl.textContent = nextText;
       }
-      let controllerTargetHorizontalLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
+      let controllerTargetStickLatch = 0; // 0 neutral, 1 other owner, 2 target flick: retain camera ownership until release.
       function releaseControllerGameplayInput(reason = 'released') {
         window.GameplayInputRouter.cancelPhysical('controller:');
         gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
         gamepadState.activeShift = null;
-        controllerTargetHorizontalLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
+        controllerTargetStickLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
         controllerCameraX = 0; controllerCameraY = 0;
         controllerLookActive = false;
@@ -32456,7 +32519,7 @@
         }
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
-          controllerTargetHorizontalLatch = 0; // Editor owns this stick, never a combat target.
+          controllerTargetStickLatch = 0; // Editor owns this stick, never a combat target.
           if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
           gamepadState.primeButtonsOnResume=true;
           return;
@@ -32578,24 +32641,29 @@
         for (const button of down) {
           if (button.startsWith('RightStick') && router.ownsPhysicalWorldInput('controller:' + button)) { worldStickOwned = true; break; }
         }
-        if (worldStickOwned && Math.abs(rx) >= 0.25) controllerTargetHorizontalLatch = Math.sign(rx); // No deferred target swap on return to neutral.
-        const horizontalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
-          && Math.abs(rx) >= 0.6 && Math.abs(rx) > Math.abs(ry) * 1.2
-          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.
-        if (horizontalTargetIntent) {
-          const direction = Math.sign(rx); // Right/left follows visible screen ordering, not world compass.
-          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) {
+        const targetStickMagnitudeSq = rx * rx + ry * ry; // Radial threshold also captures diagonal and vertical flicks.
+        const targetStickHeld = targetStickMagnitudeSq >= 0.25 * 0.25; // Hysteresis: release must return both axes to neutral.
+        if (worldStickOwned && targetStickHeld) controllerTargetStickLatch = 1; // No deferred target swap on return to neutral.
+        const directionalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
+          && targetStickMagnitudeSq >= 0.6 * 0.6
+          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request a directional switch.
+        if (directionalTargetIntent) {
+          if (!gamepadState.primeButtonsOnResume && controllerTargetStickLatch === 0) {
             const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
-            try { cycleAutoTarget(direction); } finally { window.PerfProfiler?.end(cyclePerf); }
+            try { cycleAutoTarget(rx, ry); } finally { window.PerfProfiler?.end(cyclePerf); }
           }
-          if (controllerTargetHorizontalLatch === 0) controllerTargetHorizontalLatch = direction; // A direction reversal without neutral never retriggers.
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the newly chosen target.
-        } else if (Math.abs(rx) < 0.25) {
-          controllerTargetHorizontalLatch = 0; // Stick must return to center before a second flick.
-        } else if (controllerTargetHorizontalLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
-          controllerTargetHorizontalLatch = Math.sign(rx); // Menu close cannot turn a still-held stick into a target change.
+          if (!controllerTargetStickLatch) controllerTargetStickLatch = 2; // A genuine target flick owns the gesture until neutral.
+          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the chosen target.
+        } else if (!targetStickHeld) {
+          controllerTargetStickLatch = 0; // Stick must return to center before a second flick.
+        } else if (controllerTargetStickLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
+          controllerTargetStickLatch = 1; // Menu close cannot turn a still-held stick into a target change.
         }
-        if (!heldControllerArch && !worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
+        if (controllerTargetStickLatch === 2 && targetStickHeld && !worldStickOwned && rightStickOwner === 'camera'
+          && !menuOpen && !farmEditMode && !targetSelectorOpen) {
+          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Do not rotate the camera on the falling edge of an owned flick.
+        }
+        if (!heldControllerArch && !worldStickOwned && (directionalTargetIntent || (controllerTargetStickLatch !== 0 && targetStickHeld))) {
           down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
           down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
         }
@@ -33405,6 +33473,9 @@
               return rect ? { id, width: rect.width, height: rect.height, centerX: rect.left + rect.width / 2, centerY: rect.top + rect.height / 2 } : { id, missing: true };
             }),
             selectedTarget: manualAutoTarget?.id ?? manualAutoTarget?.def?.label ?? null,
+            manualVitalsTarget: manualVitalsTarget?.id ?? manualVitalsTarget?.def?.label ?? null,
+            manualVitalsAcquireDeg: window.AutoTargetCycle.HUD_ACQUIRE_RAD * 180 / Math.PI,
+            manualVitalsRetainDeg: window.AutoTargetCycle.HUD_RETAIN_RAD * 180 / Math.PI,
             availableTarget: availableTarget?.id ?? availableTarget?.def?.label ?? null,
             active: mobileAutoCameraActive,
             targetLocked: !!manualAutoTarget,
@@ -33635,6 +33706,7 @@
         player,
         players,
         TILE,
+        combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
         hostileObjects,
         companionObjects,
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
@@ -34136,6 +34208,7 @@
 
       const NON_PLAYER_TOOL_HOLDER = Object.freeze({ kind: 'non-player' }); // No mastery, fresh base metal unless the caller passes the real holder.
       window.BanditCombat?.init({
+        get combatBurstSpeedScale() { return window.Combat?.deps?.combatBurstSpeedScale ?? 1; }, // BanditCombat has its own dependency bundle; read the authoritative combat tuning.
         isPaused: worldPaused, // The commander-led army pauses its abstract planner with the world (not with one co-op player's menu).
         isGameStarted: () => window.__hobunjiGameStarted === true, // Prevent abstract marching while the title/creator owns the world.
         rnd,
@@ -36019,6 +36092,7 @@
       window.CompanionDowned?.init({
         player, companionObjects, TILE, showToast,
         getCurrentArea: () => currentArea,
+        getSurfaceY: activeSurfaceYAtWorld, // Rescue fallback for actors without physical feet height.
         updateCreatureMesh, updateCreatureAnimFrame,
         canOccupyAt,
         getRootTotems: () => (_isZoneArea(currentArea)
@@ -36030,6 +36104,8 @@
         getBaseYaw: () => playerMesh.rotation.y,
         getPlayerMesh: () => playerMesh,
       });
+      window.RemotePlayerState?.useSimulationClock?.(); // Avoid raw browser-frame time on the combat rescue countdown.
+      window.TribeCamps?.useSimulationClock?.(); // NPC rescue pulses use the exact same game simulation delta.
       window.PlayerDowned?.init({
         player, showToast,
         die: reason => respawnPlayer(reason),

@@ -1956,6 +1956,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   let imgMap;
   // Fast synchronous path: all images already resolved in cache — avoid async overhead.
   const _allUrls = onlyOverwear ? [...new Set(overwearLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
+  const overwearExtras = new Set(onlyOverwear && Array.isArray(renderOptions?.overwearExtras) ? renderOptions.overwearExtras : []); // Opt-in coverage additions (currently 'pauldron'); the game's wing stencil passes none.
+  if (overwearExtras.has('pauldron')) for (const { layer } of pauldronLayers) if (layer.url && !_allUrls.includes(layer.url)) _allUrls.push(layer.url);
   const _allResolved = _allUrls.every(url => layerImageOverrides?.has(url) || IMG_CACHE.get(url) instanceof Image);
   if (_allResolved) {
     imgMap = new Map(_allUrls.map(url => [url, layerImageOverrides?.get(url) || IMG_CACHE.get(url)]));
@@ -2189,6 +2191,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   if (onlyOverwear) {
     drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite.
+    if (overwearExtras.has('pauldron')) drawEmoteLayers(pauldronLayers);
     canvas.hobunjiOverwearOnly = true; // Reject stale renderer versions that would return a full portrait as a mask.
     if (_needsScale) ctx.restore();
     return;

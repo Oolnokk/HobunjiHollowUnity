@@ -347,9 +347,10 @@
     if (hook||hookFlight)return false; // Q cannot drop the captive or launch another while one is airborne.
     const key = deps.currentWeaponKey();
     const tile = deps.TILE || 64;
-    if (!deps.startHookLunge?.(tile, HOOK_LUNGE_S)) return false;
+    const hookLungeS = HOOK_LUNGE_S / (window.Combat?.deps?.combatBurstSpeedScale ?? 1); // The capture window follows the slower swept approach.
+    if (!deps.startHookLunge?.(tile, hookLungeS)) return false;
     const aim=Number.isFinite(actor.lungeDirX)&&Number.isFinite(actor.lungeDirY)?{x:actor.lungeDirX,z:actor.lungeDirY}:null; // Capture the actual committed motion bearing.
-    hook = {actor,key,area:deps.getCurrentArea(),aim,target:null,remaining:HOOK_LUNGE_S+.2,lastSafe:null,throwAction:null,releasePending:false};
+    hook = {actor,key,area:deps.getCurrentArea(),aim,target:null,remaining:hookLungeS+.2,lastSafe:null,throwAction:null,releasePending:false};
     lastEvent = {kind:'hook-lunge'};
     return true;
   }

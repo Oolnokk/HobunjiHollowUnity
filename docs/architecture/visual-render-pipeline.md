@@ -105,6 +105,7 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | Frame-time reaction: lowers animal X-ray replays, then the player's X-ray under sustained load; restores with backoff; never overrides depth outlines (Settings → Render optimizations → Adaptive render quality) | `js/render-quality-governor.js` | `RenderQualityGovernor` |
 | Per-frame `dt` cap (default 40 ms; per-device lever `GameFeel.setMaxFrameDtMs`) | `js/game-feel.js` | `GameFeel` |
 | Shadow map refresh cadence | `js/shadow-map-refresh-throttle.js` | |
+| Camera-relative hand geometry: free-hand shoulder tilt (applied per hand draw inside `procedural-hand-outline-parity.js`, before its shell snapshot) and the parrot hand's far wing kept behind the portrait under overwear/pauldrons (vertex rewrite in a chained `scene.onBeforeRender`, after the hand's render-time solve, before upload). Shared by the game and every tool that loads the `held-action-animations.js` hand list; tuned in `tools/camera-geometry-lab` | `js/camera-relative-hand-geometry.js` | `HobunjiCameraRelativeHandGeometry` |
 
 `game.js` still owns: scene/renderer/camera creation, lighting (`updateThreeLighting`),
 the per-frame visual updates that move things (player, tools, reticle, NPC
@@ -215,7 +216,12 @@ audits cached branches on demand; no continuous child scan. Keep this off by
 default until a device comparison shows a gain.
 
 Some presentation modules keep a fallback for isolated tools that omit
-`js/render-hooks.js`. The scenery author calls the terrain baker directly.
+`js/render-hooks.js`. `js/camera-relative-hand-geometry.js` does not use RenderHooks at all: its
+wing rewrite must run after `scene.updateMatrixWorld` and the hand's render-time
+solve but before three.js uploads geometry, which only `scene.onBeforeRender`
+offers in both the game and the tool pages. The chained hook is marked
+`__hobunjiReplaySafeHook` (it only rewrites hand-wing vertices), so
+`held-object-render-order.js` keeps pruning replay branches. The scenery author calls the terrain baker directly.
 
 **Legacy player dance wrapper retired.** The wheel only publishes selection and spin state. The existing `SocialActionDanceRuntime` owns additive legs/hands through the compositor and its draw sentinel; `SocialActionBodyPlaneRuntime` owns the pre-render body channel. Neither the wheel nor controller polling installs a renderer/attach/dispose wrapper.
 

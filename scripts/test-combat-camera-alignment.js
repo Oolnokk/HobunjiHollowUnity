@@ -21,8 +21,8 @@ const alignmentIndex = loader.indexOf('js/combat/combat-camera-alignment-bridge.
 const dualRoleIndex = loader.indexOf('js/combat/ranged-dual-role-anim-style.js?v=');
 assert(focusIndex >= 0 && alignmentIndex > focusIndex && dualRoleIndex > alignmentIndex,
   'camera authority bridge loads after ranged focus and before later ranged adapters');
-assert.match(loader, /HobunjiCombatCameraAlignment\?\.version\) >= 9/,
-  'loader requires camera-alignment bridge v9 parity-preserving sweep optimization');
+const minimumAlignmentVersion = Number(loader.match(/HobunjiCombatCameraAlignment\?\.version\)\s*>=\s*(\d+)/)?.[1]); // Loader must require predictive-pursuit support, and agree with the shipped bridge below.
+assert(minimumAlignmentVersion >= 10, 'loader requires the predictive-pursuit camera bridge or newer');
 assert.match(pixelProbe, /Melee lunge sweep:[\s\S]{0,500}lastLungeSweepWork/, 'latest sweep and stop evidence are copyable in mobile Pixel Probe');
 assert.doesNotMatch(source, /setInterval\s*\(/, 'alignment bridge adds no polling interval');
 assert.doesNotMatch(source, /requestAnimationFrame\s*\(/, 'alignment bridge adds no animation-frame loop');
@@ -257,7 +257,8 @@ const windowStub = {
 const context = { window: windowStub, Date, Math, console };
 vm.runInNewContext(source, context, { filename: 'combat-camera-alignment-bridge.js' });
 
-assert.equal(windowStub.HobunjiCombatCameraAlignment.version, 9);
+assert.equal(windowStub.HobunjiCombatCameraAlignment.version, minimumAlignmentVersion,
+  'loader minimum matches the shipped camera-alignment bridge version');
 assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().updateMode,
   'initialization-only-no-frame-hook');
 

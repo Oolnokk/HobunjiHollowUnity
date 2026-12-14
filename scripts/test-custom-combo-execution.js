@@ -120,7 +120,8 @@ const assert=require('node:assert/strict');
   const near=(actual,expected,msg)=>assert(Math.abs(actual-expected)<1e-8,msg+': '+actual+' vs '+expected);
   x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();
   near(x.w.Combat.comboData.lastPursuit.earnedPx,192+180,'opener grants authored lunge and real displacement');
-  x.setReceipt(60);x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+180,'follow-up consumes one earned bonus');x.resolve();
+  x.setReceipt(60);x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+180,'follow-up consumes one earned bonus');
+  assert(x.lunges.at(-1).g.comboPursuitBasePx===192,'opener allowance stays separate');assert(x.lunges.at(-1).g.comboPursuitContacts.get(x.target)===180,'follow-up preserves individual receipt');x.resolve();
   x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,96+192+60,'finisher replaces rather than stacks prior bonus');x.resolve();
   x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,192,'finisher never funds another chain');
   x=fixture(false);x.w.Combat.loadout.getComboManeuvers=()=>[...x.w.ComboManeuvers.defaults.slice(0,2),'comboGroundbreaker'];
@@ -162,6 +163,14 @@ const assert=require('node:assert/strict');
   fleeing.knockbackVX=-400;assert(!leave(attacker,fleeing,30,.1),'approaching victim retains collider stop');
   fleeing.prone=true;fleeing.proneThrowT=.34;fleeing.proneThrowVX=600;fleeing.proneThrowVY=0;
   near(project(attacker,fleeing,.2),160,'prone throw uses its separate movement owner');
+  // Replay the same real opener with the live scale; its strike and movement
+  // must finish together, with identical distance and collision geometry.
+  function measurePlayerBurst(scale){const f=fixture();f.w.Combat.deps.combatBurstSpeedScale=scale;f.abilities.swingCombo.onTap();return {lunge:f.lunges[0],stage:f.pending[0],visual:f.visuals[0]};}
+  const normalBurst=measurePlayerBurst(1),slowBurst=measurePlayerBurst(.75);
+  near(slowBurst.lunge.d,normalBurst.lunge.d,'player lunge distance preserved');
+  near(slowBurst.lunge.t,normalBurst.lunge.t/.75,'player lunge duration scaled');
+  near(slowBurst.stage.windupS,slowBurst.lunge.t,'player combo damage remains at movement endpoint');
+  near(slowBurst.visual.d*slowBurst.visual.o.strikeFrac,slowBurst.lunge.t,'visual strike remains aligned');
   const variants=new Set(); // Distinct, finite authored forms, rather than duplicate placeholder animations.
   for(const def of x.w.ComboManeuvers.list().filter(d=>!d.isDefault))for(const form of def.forms){
     const pose=x.w.ComboManeuvers.poseFor(def.id,form);

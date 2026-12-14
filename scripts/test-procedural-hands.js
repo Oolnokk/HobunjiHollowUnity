@@ -325,10 +325,6 @@ assert.match(handSource, /ownedMaterials\.every\(material => material\?\.userDat
 assert.match(handSource, /hobunjiPortraitOccludedWingLayer: true,[\s\S]*hobunjiOutlineOccluderDepthReplay: true,[\s\S]*layers\.enable\(OUTLINE_OCCLUDER_DEPTH_LAYER\)/, 'the body-colored parrot hand must join both shell rendering and the portrait-aware pre-shell depth replay');
 assert.match(handSource, /registerDepthMesh\?\.\(child\)/, 'the parrot body primitive must register its material for colorless replay as well as joining layer 4');
 assert.doesNotMatch(handSource, /hobunjiPortraitOccludedWingLayer: true, noOutline: true/, 'the visible body-colored parrot hand must not be excluded from shell rendering with its covered wing continuation');
-assert.match(handSource, /function configureParrotBodyShell[\s\S]*keratinMaxY[\s\S]*trimmedShellIndexBelowY/, 'the continuous parrot body/wing primitive must derive a hand-only shell boundary from its separate keratin digits');
-assert.match(handSource, /const triangleMaxY = Math\.max\(position\.getY\(a\), position\.getY\(b\), position\.getY\(c\)\)[\s\S]*triangleMaxY <= maxY/, 'parrot shell trimming must reject any triangle that crosses into the portrait-covered arm/wing region instead of accepting it by triangle center');
-assert.match(handSource, /hobunjiShellIndexStorage/, 'the alternate shell index must remain owned by the cloned geometry for GPU cleanup');
-assert.match(handSource, /parrotBodyShellTrim: activeVisual/, 'mobile diagnostics must expose the source and retained body-shell triangle counts');
 assert.match(handOutlineSource, /hobunjiPortraitOccludedWingLayer === true\) return false/, 'portrait-occluded wing mesh must stay out of the held-object foreground replay');
 assert.match(handSource, /group\.userData\.handModelKey = modelKey/, 'permanent GLB hand visuals must retain a marker that distinguishes them from same-named fallbacks');
 assert.match(handOutlineSource, /const expectsGlb = !!debug\.glb/, 'outline parity should only wait for a permanent GLB when the hand profile actually configures one');
@@ -434,8 +430,6 @@ assert.doesNotMatch(handOutlineSource, /const leftLoaded = !!rig\.group\?\.getOb
 }
 assert.match(handOutlineSource, /return 'occluder-depth'/, 'the parrot body primitive depth replay must be recognized as a secondary hand render pass');
 assert.match(handOutlineSource, /lockedOccluderDepthDraws/, 'mobile diagnostics must confirm that the pre-shell hand depth replay uses the visible hand transform');
-assert.match(handOutlineSource, /passKind === 'shell'.*hobunjiShellIndex/s, 'only the shell pass may swap to the trimmed body-coloured hand index');
-assert.match(handOutlineSource, /restoreIndex.*setIndex/s, 'the full body/wing geometry index must be restored immediately after each shell draw');
 assert.match(driverSource, /placeHandWorld\?\.\('right'/, 'right hand must follow primary tool grip');
 assert.match(driverSource, /const primarySocket = toolSocketWorld\(record, toolHolder, primaryGrip(?:, visualBasis)?\)/, 'frame driver must retain the raw weapon grip target before Grip Mode and hand-model calibration');
 assert.match(driverSource, /const ownedHolder = record\?\.avatarRoot\?\.userData\?\.proceduralHandToolHolder/, 'hand socket resolution must distinguish actor-owned hostile holders from the player singleton');
