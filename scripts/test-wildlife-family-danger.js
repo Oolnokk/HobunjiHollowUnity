@@ -13,7 +13,16 @@ assert.equal(p.wildlifeDefinition(def,{wildlifeTier:0}),def);
 const strong=p.wildlifeDefinition(def,{wildlifeTier:7});assert(strong.maxHealth>40&&strong.attackDamage>12&&strong.guardChargeDamage>8);
 const mother=p.wildlifeDefinition(def,{wildlifeTier:0,isDenMother:true});assert.equal(mother.maxHealth,90);assert.equal(mother.maxStamina,59);
 const herd=p.wildlifeDefinition(def,{wildlifeTier:7,isHerdMother:true});assert(herd.maxHealth>mother.maxHealth&&herd.maxStamina>mother.maxStamina);
-const veteran=p.wildlifeDefinition(def,{wildlifeTier:7,veteran:{rank:1}});assert.equal(veteran.maxHealth,def.maxHealth);assert.equal(veteran.maxStamina,def.maxStamina);assert(veteran.attacks.includes('guardCharge'));
+const veteran=p.wildlifeDefinition(def,{wildlifeTier:7,veteran:{rank:1}});assert.equal(veteran.maxHealth,herd.maxHealth*3);assert.equal(veteran.maxStamina,def.maxStamina);assert(veteran.attacks.includes('guardCharge'));
+for(let tier=0;tier<=7;tier++){
+  const baseline=p.wildlifeDefinition(def,{wildlifeTier:tier,isDenMother:true}).maxHealth;
+  let previous=0;
+  for(let rank=1;rank<=4;rank++){
+    const boss=p.wildlifeDefinition(def,{wildlifeTier:tier,veteran:{rank}});
+    assert(boss.maxHealth>=baseline*3*1.4**(rank-1));
+    assert(boss.maxHealth>previous);previous=boss.maxHealth;
+  }
+}
 assert.equal(p.wildlifeDefinition(def,{wildlifeTier:7,isCompanion:true}),def);
 const wolf={...def,attacks:['pounce'],attackRangePx:50};
 const wildWolf=p.wildlifeDefinition(wolf,{wildlifeTier:0});
