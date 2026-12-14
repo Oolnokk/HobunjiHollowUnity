@@ -95,6 +95,7 @@ ctx.window.PlayerJump = {
   canOccupyAir: () => true,
   beginFlight(flight, options) {
     airborne = { flight, options };
+    player.x = flight.x * 64; player.y = flight.z * 64; // Mirror the real beginFlight position handoff before measuring committed wind travel.
     player._freeJump = { phase: 'air', feetY: flight.y };
     return player._freeJump;
   },
