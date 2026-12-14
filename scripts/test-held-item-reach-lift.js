@@ -105,6 +105,9 @@ const close = (actual, expected, label) => assert(Math.abs(actual - expected) < 
 {
   const updateStart = source.indexOf('  function updateManagedRigs() {');
   const updateEnd = source.indexOf('  // Discovery/attachment', updateStart);
+  const fingerprintStart = source.indexOf('  function writeMatrix(target, object) {'); // Pre-render solve fingerprint used by updateManagedRigs.
+  const fingerprintEnd = source.indexOf('  function disposeSyncSentinel(record) {', fingerprintStart);
+  assert(fingerprintStart > 0 && fingerprintEnd > fingerprintStart);
   assert(updateStart > end && updateEnd > updateStart, 'production hand-sync owner must remain accessible');
   const f = fixture({ mode: 'large' });
   f.record.avatarRoot = { userData: { proceduralHandRig: f.record.rig } };
@@ -118,10 +121,12 @@ const close = (actual, expected, label) => assert(Math.abs(actual - expected) < 
   };
   const runtime = vm.runInNewContext(
     `(function() { ${source.slice(start, end)}
+      ${source.slice(fingerprintStart, fingerprintEnd)}
       ${source.slice(updateStart, updateEnd)}
       return { updateManagedRigs }; })()`,
     {
       managed: new Set([f.record]),
+      global: {}, // The module's window parameter: no frame scheduler here, so no pre-render fingerprint is kept.
       ensureSyncSentinel() {},
       disposeSyncSentinel() {},
       rigRecentlyRendered: () => !offscreen,

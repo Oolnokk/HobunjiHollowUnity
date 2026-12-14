@@ -1,5 +1,40 @@
 # Performance investigation log
 
+## 14 Dec 2026: recheck after 105 commits on main; hand-rig grip-mode lookups stop building the stance debug snapshot
+
+**Setup.** Headless, side-by-side builds of the #2741 merge point (8a55daa) and main (8703f50). Dev Testing Arena at 0, 6 and 16 enemies (alternating `bandit:grunt` and `omgurku:hunter`), and the town centre (38 walkers, 2 armed). 25 s CPU profiles each. This machine ran slower than on 13 Dec, but equally for both builds.
+
+**No regression on main.**
+
+| scene | 8a55daa | main |
+|---|---|---|
+| arena, 0 enemies | 12.2 fps | 12.4 fps |
+| arena, 6 | 7.8 | 7.8 |
+| arena, 16 | 6.6 | 6.9 |
+| town (two runs) | 5.3 / 5.5 | 5.4 / 5.5 |
+
+- At 16 enemies `renderWorldPasses` is unchanged (21.5 → 21.3 ms/frame). The new `withHeldBabyDepth` (shattercasks.js) wraps the main draw but returns at once when nobody carries a child, so it shows the draw's cost, not its own.
+- Every fix from 13 Dec is still in place: sky dome aim ignore, pose-frame caches for bandits, NPCs and the player, and the NPC stance-yaw skip.
+- `syncRigToTool` moved by ±1.2 ms/frame between runs while `updateHostiles` moved the other way, with no change to any hand-rig file. Fight state, not code.
+
+**Still open (unchanged):** the back-face portrait skip ships off until it has been compared on a real device; per-draw WebGPU CPU is still about half of each enemy's cost; the hand/foot draw merge is measured but not built.
+
+**Biggest per-enemy JS cost now: the hand rigs** (`syncRigToTool`), about 7 ms/frame at 16 enemies, run twice a frame (`updateManagedRigs` in the loop, and again from each rig's render sentinel). Most of it is the shoulder-aim solve; the rest is spread thin. **Fixed: two pieces of per-call overhead in it.**
+- `hand-grip-modes.js` `runtimeDefault()` built the full `WeaponToolStances.debugSnapshot()` (about 30 diagnostic fields, including the shoulder-rest snapshot) for every hand socket of every rig, just to read `itemKey`/`shape`. It now reads the allocation-free `getRuntimeState()` first, like every other hot hand consumer. Both resolve the item the same way (`getActiveTool` → `equipmentSlots`).
+- The "am I on the Attack Animation Editor page" check (`inAttackEditor` in procedural-hand-frame-driver.js, hand-tool-grips.js and dual-wield-weapon-visuals.js, plus `currentModeKey`) ran a regex over `location.pathname` on every call. The path cannot change without a reload, so it is now answered once per page.
+- Result at 16 enemies (ms per frame, before → after): `inAttackEditor` 0.22 → 0.01; `currentModeKey` 0.52 → 0.14; `debugSnapshot` 0.25 → 0.04. About 0.8 ms per frame in total. Test: `scripts/test-hand-grip-mode-runtime-state.js` (fails on the old code; checks the same mode is chosen, the snapshot-only fallback, and that the editor page still reads its own selector).
+
+**Follow-up (same day): the render-time hand sync reuses the pre-render solve when nothing it reads has moved.** Each rig solves its hands in the pre-render phase (`updateManagedRigs`) and again from its render sentinel, so hands follow anything posed after the checkpoint: the player's tool is placed by matrix hooks during the scene update, the Hook tactic poses after the checkpoint, and so on.
+- **Measured with an instrumented copy** that recorded each rig's whole hand-rig local transforms after both solves, plus the world matrix of the rig's parent and of the holder.
+  - Arena, 16 enemies: in 1785 of 1940 render-time repeats (and 1584 of 1908 in a second run), neither matrix had moved, and the repeat's output was identical every time.
+  - Town: the same for 164 free-hand NPC repeats.
+  - Nothing wrote to the hand rig between the two solves.
+  - The player's tool moves between the passes on every frame, so the player keeps both solves.
+- **Fix** (`procedural-hand-frame-driver.js`): after a tool or free-hand (fallback) solve, pre-render records the frame id, the holder, and the parent and holder world matrices. The sentinel keeps that pose when all of them match exactly. Carried items (held-item reach lift), owned poses and calibration always re-solve.
+  - Check of the shipped version: a scratch copy that still solved on every skip found the output bit-identical in all 1828 skipped repeats (arena with 16 enemies, and town).
+  - Tests: `scripts/test-procedural-hand-frame-driver-scheduler.js` covers skip, moved after pre-render, and no pre-render solve this frame; it fails on the old code.
+- **Result at 16 enemies (ms/frame):** render-time sentinel 2.93 → 0.84; all `syncRigToTool` 5.93 → 3.00; shoulder solve 3.44 → 1.54. About 2 ms per frame.
+
 ## 13 Dec 2026: NPC and player weapon placement use the bandit pose-frame cache; the reference sphere is shared
 
 **Setup.** Headless, town centre (`__hobunjiFurnitureDebug.enterTownDebug()`), 38 walkers of which 2 hold a weapon (the watchmen), plus the player with a held tool. Two 25 s CPU profiles each of the previous commit and this one, side by side.

@@ -190,6 +190,42 @@ function buildFixture({ withScheduler }) {
   assert.equal(debug().fallback.mode, 'idle', 'resumed gait sampling does not read the gap as movement');
 }
 
+// --- The render-time repeat is skipped when nothing it reads has moved ----
+// The sentinel re-solves so hands follow anything posed after the pre-render
+// checkpoint. With the same rig frame (and holder) as this frame's pre-render
+// solve the repeat would give the same pose, so it keeps the pre-render one.
+{
+  const { windowObject, avatarApi, registered, parent, frameIdBox, getUseIdlePoseCalls } = buildFixture({ withScheduler: true });
+  parent.matrixWorld = { elements: Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0)) };
+  let worldUpdates = 0;
+  parent.updateWorldMatrix = () => { worldUpdates++; };
+  avatarApi.buildSinglePlaneAvatarModel(windowObject.THREE, {}, { speciesId: 'mao-ao', gender: 'male', profile: {} });
+  registered.get('procedural-hand-attachment').fn();
+  const poseSync = registered.get('procedural-hand-pose-sync').fn;
+  poseSync();
+  const sentinel = parent.children.find(child => typeof child.onBeforeRender === 'function');
+
+  frameIdBox.value = 2;
+  poseSync();
+  let before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before, 'unmoved since this frame\'s pre-render solve: the repeat is skipped');
+  assert(worldUpdates > 0, 'the check reads a refreshed world matrix');
+
+  frameIdBox.value = 3;
+  poseSync();
+  parent.matrixWorld.elements[12] += 0.25; // Moved after the checkpoint (e.g. a late pose writer).
+  before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before + 1, 'a rig frame that moved after pre-render is re-solved');
+
+  frameIdBox.value = 4; // No pre-render solve this frame (e.g. the rig was skipped): never reuse an older one.
+  before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before + 1, 'a solve from an earlier frame is never reused');
+
+}
+
 // Solved-base publication uses the actual direct sockets, not a recursive
 // search through the GLB every time. Nested/legacy editor rigs still work.
 {
