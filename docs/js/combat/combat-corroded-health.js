@@ -13,10 +13,10 @@
   const SLOW_PASSIVE_RECOVERY_PER_SEC = 0.02; // Used to give otherwise non-recovering afflicted resource segments a deliberately tiny passive recovery rate.
   const originalApplyDamage = RS.applyDamage.bind(RS); // Used after the power-hit extension resolves Bruised + Corroded bonus damage.
   const originalTick = RS.tick.bind(RS); // Used before applying the slow fallback recovery for afflictions marked recovers:false.
-  const POWER_HIT_DESC = 'A received heavy attack, condition-qualified quick attack, or combo finisher deals bonus damage up to the attack\'s normal damage, then consumes it.'; // Shared wording keeps Compendium descriptions aligned with the runtime rule.
+  const POWER_HIT_DESC = 'A received heavy attack, condition-qualified quick attack, or combo finisher spends this vulnerability at two bonus damage per point, up to twice normal attack damage as a bonus.'; // Shared wording keeps Compendium descriptions aligned with the runtime rule.
 
   if (RS.AFFLICTIONS.bruisedHealth) {
-    RS.AFFLICTIONS.bruisedHealth.desc = POWER_HIT_DESC + ' Any remaining old Bruising converts into the damaging Health afflictions newly applied by that hit, up to their applied amounts, shared proportionally.';
+    RS.AFFLICTIONS.bruisedHealth.desc = POWER_HIT_DESC + ' Any remaining old Bruising converts into the damaging Health afflictions newly applied by that hit, at two bonus buildup per point, up to twice their applied amounts, shared proportionally.';
   }
 
   RS.AFFLICTIONS.corrodedHealth = {
@@ -28,9 +28,7 @@
     desc: `${POWER_HIT_DESC} Recovers only very slowly on its own.`,
   };
 
-  // Poisoned Health is the non-homeostatic version of Bleeding Health;
-  // Corroded Health follows the same relationship to Bruised Health. Both
-  // vulnerabilities are consumed by a power hit: a heavy attack, the third
+  // Both vulnerabilities are consumed by a power hit: a heavy attack, the third
   // step of a combo, or a quick attack whose own condition bonus is active.
   // Bruised uses the normal affliction-recovery rate; Corroded now uses the
   // shared very-slow fallback applied to every recovers:false affliction.
@@ -39,10 +37,8 @@
     if (!consumesVulnerability || !(amount > 0) || entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return originalApplyDamage(entity, amount, opts);
 
     const normalDamage = amount; // Used as the independent cap for both power-hit vulnerability pools.
-    const bruisedBonus = Math.min(RS.getAffliction(entity, 'bruisedHealth'), normalDamage); // Used to preserve the original Bruised Health heavy rule for every power hit.
-    const corrodedBonus = Math.min(RS.getAffliction(entity, 'corrodedHealth'), normalDamage); // Used as the persistent Corroded Health power-hit vulnerability bonus.
-    if (bruisedBonus > 0) RS.removeAffliction(entity, 'bruisedHealth', bruisedBonus);
-    if (corrodedBonus > 0) RS.removeAffliction(entity, 'corrodedHealth', corrodedBonus);
+    const bruisedBonus = RS.spendVulnerability(entity, 'bruisedHealth', normalDamage); // Both setup pools share the profitable conversion rate.
+    const corrodedBonus = RS.spendVulnerability(entity, 'corrodedHealth', normalDamage);
 
     // The original function's only vulnerability-specific step is Bruised
     // Health consumption on opts.heavy. We already resolved both pools above,
@@ -76,7 +72,7 @@
       // double-pay their natural recovery.
       if (id === 'drunkenFooting' || id === 'drunkenHealth'
         || id === 'congealedHealth' || id === 'scentMarkedHealth' || id === 'rentHealth' || id === 'entrancedHealth'
-        || id === 'bleedingHealth' || id === 'burningHealth' || id === 'poisonedHealth' || id === 'kindlingHealth') continue; // Dedicated DoTs convert buildup into damage; Rent Health is sacred-only.
+        || id === 'bleedingHealth' || id === 'burningHealth' || id === 'kindlingHealth') continue; // Dedicated DoTs convert buildup into damage; Rent Health is sacred-only.
       const scale = RS.getAfflictionNaturalRecoveryScale?.(id) ?? 1;
       if (scale < 1 || (!definition.enhanced && !definition.immutable)) RS.recoverAfflictionNaturally(entity, id, amount * scale);
       else RS.removeAffliction(entity, id, amount); // Keep enhanced reserves and immutable fallback behavior unchanged.

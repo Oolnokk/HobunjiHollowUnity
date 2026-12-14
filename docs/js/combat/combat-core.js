@@ -1410,7 +1410,10 @@
   };
 
   RS.addAffliction = function drunkenAwareAddAffliction(entity, id, amount, options) {
-    if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) return addDrunk(entity, id, amount);
+    if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) {
+      const accepted = addDrunk(entity, id, amount); // Preserve the alcohol adapter's special precision and cap.
+      return round1(accepted + (RS.consumePoisonForBuildup?.(entity, id, accepted, bonus => addDrunk(entity, id, bonus)) || 0));
+    }
     return original.addAffliction(entity, id, amount, options);
   };
 
