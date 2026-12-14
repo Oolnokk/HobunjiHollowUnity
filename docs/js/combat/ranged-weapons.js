@@ -1712,7 +1712,17 @@
     if (length <= AIM_EPSILON) return false;
     direction.multiplyScalar(1 / length);
     const far = end.clone().addScaledVector(direction, Math.hypot(body.width, body.height, body.depth) + radius * 2);
-    const crossing = segmentHitboxInterval(start, far, body.parts ? {box:body.box} : body, radius); // The accepted compound actor may have a head beyond its first component.
+    let crossing;
+    if (body.parts) {
+      // A projectile that first strikes the lower body must not be awarded a
+      // headshot by extending its trajectory through the rider behind it.
+      const lowerHit = segmentHitboxInterval(start,end,body.parts[0],radius);
+      const riderHit = segmentHitboxInterval(start,end,body.parts[1],radius);
+      if (!riderHit || (lowerHit && lowerHit.enter < riderHit.enter)) return false;
+      crossing = segmentHitboxInterval(start,far,body.parts[1],radius);
+    } else {
+      crossing = segmentHitboxInterval(start,far,body,radius);
+    }
     if (!crossing) return false;
     const a = start.clone().lerp(far, crossing.enter), b = start.clone().lerp(far, crossing.exit);
     if (zone.axes) {
