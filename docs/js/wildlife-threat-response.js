@@ -5,7 +5,7 @@
   'use strict';
   if (window.WildlifeThreatResponse) return;
 
-  const HERD_SPECIES = new Set(['moot', 'voorg-ass']); // Only wild northern roaming herds use the close-approach and predator panic rules.
+  const HERD_SPECIES = new Set(['moot', 'voorg-ass', 'puktuk']); // Puktuks reuse predator panic, but do not use the warning/kick or cornered retaliation rules.
   const PREDATOR_SIGHT_TILES = 12; // Wild adults notice an approaching predator before its melee reach.
   const PREDATOR_SCAN_S = 0.22; // Each herd member checks the existing actor roster at about 4.5 Hz, staggered.
   const PANIC_GRACE_MS = 1650; // A fleeing herd keeps running briefly after the predator disappears behind cover.
@@ -27,8 +27,9 @@
   }
   function herdSpecies(entity) { const kind = speciesOf(entity); return HERD_SPECIES.has(kind) ? kind : null; }
   function isPredator(entity) {
-    if (!entity || entity.isBandit || entity.health <= 0 ||
-        entity._denHidden || entity._deathTransitionStarted || entity.wildlifeRole === 'prey' || herdSpecies(entity)) return false;
+    if (!entity || entity.isBandit || entity.health <= 0 || entity._denHidden || entity._deathTransitionStarted) return false;
+    if (entity.veteran) return true; // Solitary veterans of prey species are also predators.
+    if (entity.wildlifeRole === 'prey' || herdSpecies(entity)) return false;
     const def = entity.def || {};
     return entity.wildlifeRole === 'predator' ||
       !!window.WildlifeFoodWeb?.profile?.(entity)?.hunts?.length ||
@@ -136,6 +137,7 @@
       updateNestDefense(c);
       return;
     }
+    if (kind === 'puktuk' && !c._nestDefense) speedUpWildMovement(c, ctx.tile); // Retain existing fast wounded retreat and restore the definition when it ends.
     const state = herdState(c);
     if (kind === 'voorg-ass' && c._voorgRearKickThreat) {
       state.kickTarget = c._voorgRearKickThreat;
@@ -175,6 +177,7 @@
     }
     if (state.corneredUntil && (c.state === 'chase' || c.state === 'patrol-chase')) return;
     if (updateNestDefense(c)) return; // Maternal defense outranks ordinary visitor wariness, but never predator flight.
+    if (kind === 'puktuk') return; // Ordinary Puktuk does not threaten approaching visitors.
     if (c._denHidden || c.prone || c.knockbackT > 0 || c.state === 'fleeing-low-health' ||
         c.state === 'return' || c._fleeCooldownUntil > nowMs()) return;
 
@@ -224,7 +227,7 @@
       if (moving) break;
     }
     const threat = state.threat;
-    if (!moving && dt > 0 && activeThreat(c, threat) &&
+    if (herdSpecies(c) !== 'puktuk' && !moving && dt > 0 && activeThreat(c, threat) &&
         Math.hypot(c.x - threat.x, c.y - threat.y) <= THREAT_RELEASE_TILES * tile) {
       const playerThreat = window.ActorRegistry?.isPlayer?.(threat);
       c.state = playerThreat ? 'chase' : 'patrol-chase';
@@ -292,7 +295,7 @@
     return awakened;
   }
   function fleeAttacker(c, attacker) {
-    if (!herdSpecies(c) || !activeThreat(c, attacker)) return false;
+    if (c?.veteran || !herdSpecies(c) || !activeThreat(c, attacker)) return false;
     const state = herdState(c);
     if (!(state.corneredUntil > nowMs() && state.threat === attacker)) beginPanic(c, state, attacker);
     return true;
