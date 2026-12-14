@@ -1426,10 +1426,13 @@
     const now = performance.now();
     const frame = deps.getFrameSerial?.(); // Game-owned frame identity survives slow frames where a 16 ms wall-clock cache expires mid-batch.
     const avatarNode = avatarNodeForActor(actor); // Direct avatar handles are cheap; live pose changes must invalidate even inside the same frame.
+    const rider = actor.avatarRef?.riderMount?.upper; // Compound upper-body collision follows its independently placed portrait.
+    const riderPlane = rider?.userData?.neckRig?.skinnedPlane;
+    const poseNode = riderPlane || avatarNode; // Includes the rider, saddle, and enclosing avatar transforms in the existing cache check.
     const cached = actorHitboxCache.get(actor);
     const sameFrame = Number.isFinite(frame) ? cached?.frame === frame : cached && now - cached.at < ACTOR_HITBOX_CACHE_MS; // Standalone tools keep the bounded time fallback.
     if (sameFrame && cached.x === actor.x && cached.y === actor.y && cached.node === avatarNode
-      && hitboxPoseMatches(avatarNode, cached.pose)) {
+      && hitboxPoseMatches(poseNode, cached.pose)) {
       actorHitboxReuses++;
       return cached.value;
     }
@@ -1481,18 +1484,46 @@
       new THREE.Vector3(worldPosition.x - halfWidth, worldPosition.y - halfHeight, worldPosition.z - halfDepth),
       new THREE.Vector3(worldPosition.x + halfWidth, worldPosition.y + halfHeight, worldPosition.z + halfDepth),
     );
+    // Preserve the original body bounds and extend them to the actual rider
+    // portrait. No per-projectile skin sampling: head precision is still
+    // resolved only after the actor wins the collision query.
+    let riderBox = null; // A separate component avoids a giant solid box between displaced body and rider.
+    if (riderPlane?.getWorldPosition && riderPlane?.getWorldScale) {
+      const riderWidth = positiveNumber(rider.userData.portraitModelWidth);
+      const riderHeight = positiveNumber(rider.userData.portraitModelHeight);
+      if (riderWidth && riderHeight) {
+        riderPlane.updateWorldMatrix?.(true, false);
+        const at = riderPlane.getWorldPosition(new THREE.Vector3());
+        const scale = riderPlane.getWorldScale(new THREE.Vector3());
+        const rw = riderWidth * Math.max(Math.abs(scale.x), Math.abs(scale.z), AIM_EPSILON) / 2;
+        const rh = riderHeight * Math.max(Math.abs(scale.y), AIM_EPSILON) / 2;
+        const rd = Math.max(HITBOX_MIN_DEPTH_TILES / 2, rw);
+        riderBox = new THREE.Box3(new THREE.Vector3(at.x-rw,at.y-rh,at.z-rd),new THREE.Vector3(at.x+rw,at.y+rh,at.z+rd));
+      }
+    }
+    const parts = riderBox ? [{box:box.clone()},{box:riderBox}] : null; // Used by swept queries; bounding union remains available for diagnostics.
+    if (riderBox) box.union(riderBox);
+    const size = riderBox ? box.getSize(new THREE.Vector3()) : null; // Overall extent bounds the incoming ray for compound headshot classification.
     const value = {
-      actor, box, center: worldPosition.clone(), width, height, depth,
+      actor, box, parts, center: riderBox ? box.getCenter(new THREE.Vector3()) : worldPosition.clone(), width:size?.x ?? width, height:size?.y ?? height, depth:size?.z ?? depth,
       portraitWidth, portraitHeight, verticalOffset,
       bodyScale: { x: bodyScale.x, y: bodyScale.y, z: bodyScale.z },
     };
     actorHitboxCache.set(actor, { at: now, frame, x: actor.x, y: actor.y, node: avatarNode,
-      pose: captureHitboxPose(avatarNode, cached?.pose), value });
+      pose: captureHitboxPose(poseNode, cached?.pose), value });
     return value;
   }
 
   function segmentHitboxInterval(start, end, hitbox, radius = 0) {
     if (!hitbox?.box) return null;
+    if (hitbox.parts) {
+      let nearest = null; // Return only the earliest real component, not empty space between them.
+      for (const part of hitbox.parts) {
+        const interval = segmentHitboxInterval(start,end,part,radius);
+        if (interval && (!nearest || interval.enter < nearest.enter)) nearest = interval;
+      }
+      return nearest;
+    }
     let enter = 0, exit = 1;
     for (const axis of ['x', 'y', 'z']) {
       const delta = end[axis] - start[axis];
@@ -1566,7 +1597,8 @@
     if (!actor || actor.__targetableHitbox) return null;
     const node = avatarNodeForActor(actor);
     const api = window.PNGPlaneAvatar;
-    const root = node && (api?.resolveSkinnedPortraitRoot?.(node) || node);
+    const headRoot = actor.avatarRef?.riderMount?.upper || node; // Resolve the real articulated rider, not the enclosing lower-body wrapper.
+    const root = headRoot && (api?.resolveSkinnedPortraitRoot?.(headRoot) || headRoot);
     const rig = root?.userData?.neckRig;
     if (rig?.available && rig.detectionMethod === 'head-sprite-alpha-centroid' && rig.headCentroidPx) {
       const resolve = api?.resolveSkinnedPixelWorldPosition;
@@ -1680,7 +1712,7 @@
     if (length <= AIM_EPSILON) return false;
     direction.multiplyScalar(1 / length);
     const far = end.clone().addScaledVector(direction, Math.hypot(body.width, body.height, body.depth) + radius * 2);
-    const crossing = segmentHitboxInterval(start, far, body, radius);
+    const crossing = segmentHitboxInterval(start, far, body.parts ? {box:body.box} : body, radius); // The accepted compound actor may have a head beyond its first component.
     if (!crossing) return false;
     const a = start.clone().lerp(far, crossing.enter), b = start.clone().lerp(far, crossing.exit);
     if (zone.axes) {
