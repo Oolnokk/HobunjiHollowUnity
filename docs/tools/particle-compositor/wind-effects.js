@@ -118,13 +118,13 @@ function create(T,renderer,scene){
    try{
      renderer.info.autoReset=false;renderer.info.reset();renderer.autoClear=true;
      renderer.setRenderTarget(rt);renderer.render(scene,camera);
-     for(const mesh of active)if(mesh.visible){mesh.material.uniforms.sceneColor.value=rt.texture;mesh.material.uniforms.sceneDepth.value=rt.depthTexture;}
+     for(const mesh of active)if(mesh.visible){mesh.material.uniforms.sceneColor.value=rt.texture;mesh.material.uniforms.sceneDepth.value=rt.depthTexture;mesh.material.uniforms.resolution.value=resolution;}
      renderer.setRenderTarget(previousTarget);renderer.render(copyScene,copyCamera);
      renderer.autoClear=false;renderer.render(distortionScene,camera);
      last={captures:1,draws:1+count,samples,width:rt.width,height:rt.height};
    }finally{renderer.setRenderTarget(previousTarget);renderer.autoClear=previousClear;renderer.info.autoReset=previousReset;}
  }
- return Object.freeze({layer,render,debugSnapshot:()=>({...last,depthSupported}),dispose(){if(disposed)return;disposed=true;capture?.dispose();copyMaterial?.dispose();geometry.dispose();}});
+ return Object.freeze({layer,render,canRefraction:depthSupported,registerRefractionMesh(mesh){if(!depthSupported)throw Error('Scene depth unavailable');distortionScene.add(mesh);active.add(mesh);return ()=>{active.delete(mesh);mesh.parent?.remove(mesh);};},debugSnapshot:()=>({...last,depthSupported}),dispose(){if(disposed)return;disposed=true;capture?.dispose();copyMaterial?.dispose();geometry.dispose();}});
 }
 global.ParticleWindEffects=Object.freeze({create,refractionFragment,windFragment});
 })(window);

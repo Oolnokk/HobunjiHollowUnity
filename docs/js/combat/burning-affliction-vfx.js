@@ -95,10 +95,11 @@
   function syncEntity(entity, group) {
     if (!entity || !group) return false;
     const burning = resourceAmount(entity);
+    const localized=entity.health>0&&window.StatusVfx?.hasLocalizedFire?.(entity); // Preserve existing corpse/animal fire when anatomical mini flames are unavailable.
     let record = recordByEntity.get(entity) || null;
-    if (!(burning > 0)) {
+    if (!(burning > 0)||localized) {
       pendingGroupByEntity.delete(entity);
-      if (record) disposeRecord(record, 'extinguished');
+      if (record) disposeRecord(record, localized?'localized':'extinguished');
       return false;
     }
     if (record && record.group !== group) {
@@ -133,7 +134,7 @@
     const now = Number(timestamp) || performance.now();
     const step = Math.min(0.05, Math.max(0, (Number(deltaMs) || 16.667) / 1000)); // Caps particle catch-up after stalls while preserving scheduler cadence.
     for (const record of records) {
-      if (!(resourceAmount(record.entity) > 0)) {
+      if (!(resourceAmount(record.entity) > 0)||record.entity.health>0&&window.StatusVfx?.hasLocalizedFire?.(record.entity)) {
         disposeRecord(record, 'extinguished');
         continue;
       }

@@ -74,9 +74,7 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "Tiny ice glints on frost-coated extremities",
-      "instantPath": "afflictions/frostbittenStamina-burst.json",
-      "instantRecipe": "status-frostbittenStamina-burst",
+      "metaphor": "Tiny turbulent blizzards around frozen hands and feet",
       "gameplayCycle": false
     },
     {
@@ -123,7 +121,7 @@
       "category": "affliction",
       "recipe": "status-burningHealth",
       "path": "afflictions/burningHealth.json",
-      "metaphor": "Small upward fire embers",
+      "metaphor": "Canonical tiny localized fire and Hronal pebbles",
       "gameplayCycle": false
     },
     {
@@ -132,7 +130,7 @@
       "category": "affliction",
       "recipe": "status-kindlingHealth",
       "path": "afflictions/kindlingHealth.json",
-      "metaphor": "Rare dull smoldering ember",
+      "metaphor": "Tiny canonical flames and ember-colored pebbles",
       "gameplayCycle": false
     },
     {
@@ -141,7 +139,7 @@
       "category": "enhanced",
       "recipe": "status-furiousStamina",
       "path": "afflictions/furiousStamina.json",
-      "metaphor": "Short hot sparks at hands, ready for charged attacks",
+      "metaphor": "Hot canonical miniature fire and orbiting Hronal lich pebbles at hands",
       "gameplayCycle": false
     },
     {
@@ -168,7 +166,7 @@
       "category": "enhanced",
       "recipe": "status-moralizedStamina",
       "path": "afflictions/moralizedStamina.json",
-      "metaphor": "A steady upward breath of pale wind",
+      "metaphor": "Small pale rotating blizzard around the head",
       "gameplayCycle": false
     },
     {
@@ -195,7 +193,7 @@
       "category": "enhanced",
       "recipe": "status-mirroredHealth",
       "path": "afflictions/mirroredHealth.json",
-      "metaphor": "Rare silver flashes on the skin",
+      "metaphor": "Silver-violet dark inward refraction around hands",
       "gameplayCycle": false
     },
     {
@@ -204,7 +202,7 @@
       "category": "affliction",
       "recipe": "status-windblownStamina",
       "path": "afflictions/windblownStamina.json",
-      "metaphor": "Crosswind curls travel along actual imposed wind",
+      "metaphor": "Directional stylized wind streaks and refraction follow actual imposed movement",
       "gameplayCycle": false
     },
     {
@@ -213,7 +211,7 @@
       "category": "affliction",
       "recipe": "status-leadboundStamina",
       "path": "afflictions/leadboundStamina.json",
-      "metaphor": "Low dark ankle bands, no airborne rocks",
+      "metaphor": "Dense orbiting stone pebbles and tiny forge fire at ankles",
       "gameplayCycle": false
     },
     {
@@ -222,7 +220,7 @@
       "category": "affliction",
       "recipe": "status-soulweightedHealth",
       "path": "afflictions/soulweightedHealth.json",
-      "metaphor": "Slow heavy soul threads hang downward",
+      "metaphor": "Heavy shadow and inward-pulling black-hole refraction at head",
       "gameplayCycle": false
     },
     {
@@ -240,7 +238,7 @@
       "category": "enhanced",
       "recipe": "status-currentStamina",
       "path": "afflictions/currentStamina.json",
-      "metaphor": "Fast blue curls around the feet, ready to dodge",
+      "metaphor": "Fast local blue blizzards around the feet",
       "gameplayCycle": false
     },
     {
@@ -249,7 +247,7 @@
       "category": "enhanced",
       "recipe": "status-temperedFooting",
       "path": "afflictions/temperedFooting.json",
-      "metaphor": "Rare warm forge sparks at planted feet",
+      "metaphor": "Miniature forge fire and tiny geometric rock auras at feet",
       "gameplayCycle": false
     },
     {
@@ -258,7 +256,7 @@
       "category": "enhanced",
       "recipe": "status-pactHealth",
       "path": "afflictions/pactHealth.json",
-      "metaphor": "A small steady Kanthic pact seal",
+      "metaphor": "Violet inward shadow vortex at head",
       "gameplayCycle": false
     },
     {
@@ -429,7 +427,7 @@
       "category": "debuff",
       "recipe": "status-sicced",
       "path": "afflictions/sicced.json",
-      "metaphor": "No VFX authored.",
+      "metaphor": "Dark inward vortex marks the target head",
       "gameplayCycle": false
     },
     {

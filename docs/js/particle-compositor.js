@@ -56,7 +56,7 @@
     if(!raw||raw.version!==1||!Array.isArray(raw.layers))throw new Error('Expected particle compositor JSON version 1 with layers.');
     if(raw.layers.length>LIMITS.layers)throw new Error('Maximum '+LIMITS.layers+' layers.');
     const layers=raw.layers.map(normalizeLayer);
-    const duration=Math.max(.05,...layers.filter(l=>l.enabled).map(l=>l.start+l.duration+l.life*(1+l.lifeRandom)));
+    const duration=Math.max(global.GpuMagicStatusVfx?.replacesLegacy?.(String(raw.id).replace(/^status-/,''))?3:.05,...layers.filter(l=>l.enabled).map(l=>l.start+l.duration+l.life*(1+l.lifeRandom)));
     return {version:1,id:str(raw.id,'effect').replace(/[^a-z0-9_-]/gi,'_')||'effect',name:str(raw.name,'Untitled effect'),seed:int(raw.seed,1,0,4294967295),layers,surfaces:(Array.isArray(raw.surfaces)?raw.surfaces:[]).slice(0,8).map(s=>global.ActorSurfaceEffects?.normalize(s)||s),effectMode:raw.effectMode==='cycle'||(raw.effectMode!=='instant'&&String(raw.id).startsWith('status-'))?'cycle':'instant',duration};
   }
   function sampleCurve(values,t) {

@@ -3,13 +3,14 @@
 'use strict';
 const ID='status-vfx',states=new WeakMap(),actors=new Set(),anatomies=new WeakMap(),recipes=new Map(),pending=new Set(); // Weak ownership allows a streamed actor to return without leaking a retired actor.
 const PUFF=1,BLOOD=2,MAX_CYCLE_SPRITES=112,MAX_CYCLE_INSTANCES=16,MAX_NPC_INSTANCES=14; // Leave at least eight of the compositor's 24 instance slots for bursts.
-const INSTANT_STATUS_IDS=new Set(['woundedHealth','woundedStamina','infectedStamina','shatteredStamina','frostbittenStamina']);
+const INSTANT_STATUS_IDS=new Set(['woundedHealth','woundedStamina','infectedStamina','shatteredStamina']);
 const burstCooldowns=new WeakMap(); // Per-life, per-effect throttle independent of persistent status ownership.
 let registered=false,enabled=false,elapsed=0,lastError='',cycleSprites=0,cycleInstances=0,droppedBursts=0;
 let viewFrustum,viewProjection,viewBounds; // One conservative camera test per affected actor on the existing status tick.
 const magicActors=new Set(); // Subset of existing status owners with active GPU cues; no scan of unaffected actors.
 let magicBatch=null; // Shared scene batch, allocated only while a magical status is active.
 let magicError='',magicRetryAt=0,magicPhase=0,magicSkippedActors=0; // Bounded retry, independent animation phases and mobile overflow diagnostics.
+const windSample={x:0,y:0,amount:0}; // Read-only actual movement-compositor direction, no render-time RNG.
 const visibleMagic=[]; // Refreshed on the existing coarse visibility tick, never scan offscreen owners at 60 Hz.
 let culledActors=0; // Report how many otherwise eligible actors are outside the view.
 function ensure(){
@@ -21,8 +22,8 @@ function stop(state,key){
  const loop=state[key];if(!loop)return;state[key]=null;
  cycleSprites-=loop.spriteCapacity||0;cycleInstances--;if(!loop.disposed)loop.dispose();
 }
-function cleanup(state){stop(state,'puff');stop(state,'blood');state.root=null;}
-function disposeMagicBatch(){if(magicBatch){magicBatch.dispose();magicBatch=null;}}
+function cleanup(state){stop(state,'puff');stop(state,'blood');state.root=null;state.localizedFire=false;}
+function disposeMagicBatch(){if(magicBatch){magicBatch.dispose();magicBatch=null;}for(const state of visibleMagic)state.localizedFire=false;}
 function remove(entity,state){cleanup(state);actors.delete(state);magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}if(entity)states.delete(entity);}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet')return;
@@ -128,13 +129,14 @@ function drawMagic(scene,camera,now){
  try{
    if(magicBatch?.scene!==scene){disposeMagicBatch();magicBatch=global.GpuMagicStatusVfx.createBatch(scene);}
    if(!magicBatch)return;
-   magicBatch.begin(camera,now/1000);magicSkippedActors=0;
+   magicBatch.begin(camera,now/1000);magicSkippedActors=0;for(const state of visibleMagic)state.localizedFire=false;
    for(let i=0;i<visibleMagic.length;i++){
      if(magicBatch.remaining()<=0){magicSkippedActors=visibleMagic.length-i;break;}
      const state=visibleMagic[i],actor=state.ref.deref(),root=state.root;
      if(!state.magic.size||!actor||!(actor.health>0)||!root||!inScene(root,scene))continue;
      const anatomy=anatomyFor(actor,root,now);
-     for(const id of state.magic){if(magicBatch.remaining()<=0)break;magicBatch.add(id,anatomy,state.phase);}
+     state.localizedFire=false;
+     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:null;const fire=magicBatch.add(id,anatomy,state.phase,direction);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
    }
    magicBatch.end();magicError='';
  }catch(e){magicError=String(e.message||e);magicRetryAt=now+2000;disposeMagicBatch();}
@@ -154,5 +156,5 @@ function frame({deltaMs}){
  }
  if(magicActors.size)drawMagic(scene,pipeline?.camera,now);
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gpuMagic:magicBatch?.debugSnapshot()||null,magicSkippedActors,magicError})});
+global.StatusVfx=Object.freeze({changed,initialize,trigger,hasLocalizedFire:entity=>{const state=states.get(entity);return !!(state?.root&&state.localizedFire&&magicBatch&&(state.magic.has('burningHealth')||state.magic.has('kindlingHealth')));},debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gpuMagic:magicBatch?.debugSnapshot()||null,magicSkippedActors,magicError})});
 })(window);
