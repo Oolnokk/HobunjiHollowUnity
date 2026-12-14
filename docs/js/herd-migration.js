@@ -37,7 +37,7 @@
       for(const c of deps.hostileObjects)if(c.herdKey?.startsWith('migrating-herd:')){deps.despawnCreature?.(c);deps.hostileObjects.delete(c);}
       records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);
       for(const def of DEFINITIONS)records.set(key(def),{key:key(def),def,zone:scheduledZone(def),born:false,lastSpawnDay:null,initial:0,members:[]});
-    }else day=Math.max(day,Number(ordinal)||day);
+    }else {const next=Math.max(day,Number(ordinal)||day);if(next===day)return;day=next;}
     for(const g of records.values())g.desired=scheduledZone(g.def);
     configurePools();
   }
@@ -97,19 +97,19 @@
       if(!g.born){g.zone=g.desired;continue;}
       if(shelterOnly||window.HarlyaoNightMarch?.suppressesExterior?.(g.zone)||g.members.some(c=>c._denHidden))continue;
       if(g.parked){g.zone=g.desired;if(g.zone===zone)arrive(g,resolve);continue;}
-      if(g.zone===g.desired){for(const c of g.members)if(c._herdMigrationGoal)cleanTravel(c);g.departure=null;continue;}
-      if(!occupied(g.zone)){if(!g.members.some(c=>busy(c)&&!c._animalSleeping))park(g);continue;}
+      if(g.zone===g.desired){for(const c of g.members)if(c._herdMigrationGoal){cleanTravel(c);if(c.state==='herd-migrating')c.state='idle';}g.departure=null;continue;}
+      if(!occupied(g.zone)){if(!g.members.some(c=>c._denHidden||c._downed||c.prone||c.knockbackT>0||window.BattleTactics?.hookOwnsMovement?.(c)||window.BattleTactics?.trapOwnsMovement?.(c,c.areaId)))park(g);continue;} // An unloaded chase cannot freeze migration indefinitely; no player is observing this handoff.
       if(g.zone!==zone)continue; // A remote area has its own scoped population call.
       if(g.members.some(busy))continue;
       if(!g.departure){const p=gate(zone);g.departure=resolve(p.x,p.y);if(!g.departure)continue;}
-      for(const c of g.members){c._herdMigrationGoal=g.departure;c._animalSleeping=false;c.scaleY=1;}
+      for(const c of g.members){if(!c._herdMigrationGoal)window.WildlifeFoodWeb?.cancelForage?.(c);c._herdMigrationGoal=g.departure;c._animalSleeping=false;c.scaleY=1;}
       if(g.members.every(c=>Math.hypot(c.x-g.departure.x,c.y-g.departure.y)<=deps.TILE*1.5))park(g);
     }
     const here=[...records.values()].filter(g=>g.zone===zone&&!g.parked);
     for(let i=0;i<here.length;i++){
       const g=here[i];if(g.born||g.lastSpawnDay===day)continue;
       const count=spawn(zone,i,g.key,g.def.kind,here.length,true);
-      if(count>0){g.born=true;g.initial=count;g.lastSpawnDay=day;g.members=[...deps.hostileObjects].filter(c=>c.herdKey===g.key&&c.health>0&&!c.veteran);}
+      if(count>0){g.born=true;g.lastSpawnDay=day;g.members=[...deps.hostileObjects].filter(c=>c.herdKey===g.key&&c.health>0&&!c.veteran);g.initial=g.members.length;for(const c of g.members)c._herdInitialSize=g.initial;}
     }
   }
   function census(zone){
