@@ -207,9 +207,10 @@ for(const nodeMaterials of [false,true]){
  batch.begin(camera,1);for(const id of ['entrancedHealth','panickedStamina','falseBearing','dread','dementedStamina']){assert.ok(G.isEnabled(id));batch.add(id,anatomy,0,null,undefined,'#33dd99');}
  batch.add('hypedStamina',anatomy,0,null,0,null,'eyes');batch.end();
  const stats=batch.debugSnapshot();assert.equal(stats.headFields,5);assert.equal(stats.anchors,7);assert.equal(stats.dreadHands,2);assert.equal(stats.limbAnchors,2);assert.equal(stats.surroundingParticles,28);assert.equal(stats.drawCalls,7);
- for(const kind of ['fireflies','rearFlames','ribbon']){assert.equal(stats.mentalMotifs[kind],1);const object=scene.children.find(o=>o.name==='gpu_magic_'+kind+'_batch');assert.ok(object?.visible);assert.ok(object.geometry.index.count>100);const color=object.geometry.attributes.fieldTint,c=new T.Color('#33dd99');assert.ok(Math.abs(color.getY(0)-c.g)<1e-6);
- if(nodeMaterials){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else{assert.match(object.material.vertexShader,/motifParam/);if(kind==='fireflies')assert.match(object.material.vertexShader,/fly\(at/);if(kind==='rearFlames')assert.match(object.material.vertexShader,/-\.25-u\*\.72/);}}
- const paws=scene.children.filter(o=>o.visible&&o.geometry===dreadFixture&&o.name.startsWith('gpu_magic_limb_light'));assert.equal(paws.length,2);assert.ok(paws[0].matrix.elements[12]<0&&paws[1].matrix.elements[12]>0);assert.ok(paws[0].matrix.determinant()*paws[1].matrix.determinant()<0);assert.ok(paws[0].material.uniforms.spiritTint.value.r>.8);
+ for(const kind of ['fireflies','headPlume','ribbon']){assert.equal(stats.mentalMotifs[kind],1);const object=scene.children.find(o=>o.name==='gpu_magic_'+kind+'_batch');assert.ok(object?.visible);assert.ok(object.geometry.index.count>100);const color=object.geometry.attributes.fieldTint,c=new T.Color('#33dd99');assert.ok(Math.abs(color.getY(0)-c.g)<1e-6);
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else{assert.match(object.material.vertexShader,/motifParam/);if(kind==='fireflies')assert.match(object.material.vertexShader,/fly\(at/);if(kind==='headPlume')assert.match(object.material.vertexShader,/fieldStyle\.x\*bend/);}}
+ const plume=scene.children.find(o=>o.name==='gpu_magic_headPlume_batch'),motion=plume.geometry.attributes.fieldStyle,plumeMatrix=new T.Matrix4();plume.getMatrixAt(0,plumeMatrix);assert.ok(Math.abs(plumeMatrix.elements[13]-.7)<1e-6,'Panick is centered on head');assert.equal(motion.getX(0),0);assert.equal(motion.getY(0),0);
+ const paws=scene.children.filter(o=>o.visible&&o.geometry===dreadFixture&&o.name.startsWith('gpu_magic_limb_light'));assert.equal(paws.length,2);assert.ok(paws[0].matrix.elements[12]<0&&paws[1].matrix.elements[12]>0);assert.ok(paws[0].matrix.determinant()*paws[1].matrix.determinant()<0);assert.ok(Math.abs(paws[0].material.uniforms.spiritTint.value.g-new T.Color('#33dd99').g)<1e-6);
  // The aura shell retains its 1.38 inflation, but the hand itself is now
  // 75% of its prior size. Both mirrored hands point along root-forward.
  for(const paw of paws){
@@ -326,6 +327,12 @@ root.visible=false;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,
 root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
 S.changed(player,'hypedStamina',0);S.changed(player,'falseBearing',0);assert.equal(S.tintFor(player,'falseBearing'),null);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
 assert.equal(scene.children.length,1); // No leaked batch; only original actor root remains.
+// Runtime uses current speed, not the last nonzero direction. Idle and reverse reset the trail.
+player.x=0;player.y=0;S.changed(player,'panickedStamina',1);advance(125);
+const plumeStyle=()=>scene.children.find(o=>o.name==='gpu_magic_headPlume_batch').geometry.attributes.fieldStyle;
+assert.equal(plumeStyle().getX(0),0);player.x=.048;advance(16);assert.ok(plumeStyle().getX(0)>.99);advance(16);assert.equal(plumeStyle().getX(0),0);
+player.y=-.024;advance(16);assert.ok(plumeStyle().getY(0)<-.45&&plumeStyle().getY(0)>-.55);assert.equal(plumeStyle().getX(0),0);
+S.changed(player,'panickedStamina',0);assert.equal(scene.children.length,1);
 const hitTargetRoot=new T.Group();hitTargetRoot.position.z=2;scene.add(hitTargetRoot);
 const hitTarget={health:10,root:hitTargetRoot};
 context.ParticleAnatomy={create:r=>({root:r,resolve(id,out){return id==='chest'?r.getWorldPosition(out).add(new T.Vector3(0,.6,0)):null;}})};

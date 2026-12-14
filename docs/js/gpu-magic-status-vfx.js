@@ -589,7 +589,7 @@ const MOTES_PER_FIELD=14;
 // Authored status-specific motion motifs. Separate from family/color so statuses remain recognizable.
 const symbolicFields=Object.freeze({resoluteHealth:5,guardianHealth:6,soulweightedHealth:7,veilmarkedHealth:8,rentHealth:9,lingering:7,aggravated:11,disoriented:8,trembling:12,startled:11,exposed:9,sapped:7,reeling:10,sluggish:13,taxed:7,enfeebled:7,inhibited:6,entrancedHealth:14});
 const fieldShapes=Object.freeze({5:'shards',6:'wards',7:'links',8:'wards',9:'shards',10:'arrows',11:'shards',12:'shards',13:'arrows',14:'links'});
-const mentalMotifs=Object.freeze({dementedStamina:'fireflies',panickedStamina:'rearFlames',falseBearing:'ribbon'});
+const mentalMotifs=Object.freeze({dementedStamina:'fireflies',panickedStamina:'headPlume',falseBearing:'ribbon'});
 function surroundingGeometry(T,kind='motes'){
  // Tiny closed shapes, reused for every field of the same motif. Sparse geometry and no new textures.
  let base;
@@ -649,8 +649,8 @@ function surroundingMaterial(T,node){
 }
 // Tubular artwork is compiled once, then animated by the GPU. Fireflies
 // evaluate the SAME path at earlier times along each tail, not a fake streak
-// aimed at the camera. Flames are rooted on the rear (-Z) side of the rig.
-const motifSpecs=Object.freeze({fireflies:{count:12,segments:12,sides:6},rearFlames:{count:9,segments:12,sides:7},ribbon:{count:1,segments:96,sides:8}});
+// aimed at the camera. Panick's translucent plumes surround the head and bend against world motion.
+const motifSpecs=Object.freeze({fireflies:{count:12,segments:12,sides:6},headPlume:{count:9,segments:12,sides:7},ribbon:{count:1,segments:96,sides:8}});
 function motifGeometry(T,kind){
  const spec=motifSpecs[kind],positions=[],params=[],indices=[];
  for(let i=0;i<spec.count;i++){
@@ -661,7 +661,7 @@ function motifGeometry(T,kind){
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('motifParam',new T.Float32BufferAttribute(params,3));g.setIndex(indices);return g;
 }
 function motifMaterial(T,node,kind){
- const common={transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,toneMapped:false},fire=kind==='fireflies',flame=kind==='rearFlames';
+ const common={transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,toneMapped:false},fire=kind==='fireflies',flame=kind==='headPlume';
  if(node){
    const N=T.TSL,{attribute,uniform,varying,vec3,vec4,sin,cos,fract,mix,smoothstep,normalize,cross,max,pow}=N,m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_'+kind+'_tsl';
    const clock=uniform(0);m.uniforms={uTime:clock};
@@ -673,24 +673,26 @@ function motifMaterial(T,node,kind){
      const at=t.sub(u.mul(.55));path=sample(at);tangent=sample(at.add(.012)).sub(sample(at.sub(.012)));
      radius=mix(.039,.002,smoothstep(.08,1,u)).mul(smoothstep(0,.045,u).mul(.8).add(.2));alpha=pow(u.oneMinus(),1.35).mul(sin(t.mul(3.2).add(i.mul(2))).mul(.22).add(.78));
    }else if(flame){
-     const phase=t.mul(3.3).add(i.mul(2.399963)),x=seed.sub(.5).mul(.75),length=seed.mul(.28).add(.76);
-     path=vec3(x.add(sin(phase.sub(u.mul(8))).mul(u.mul(.16))),u.mul(length).sub(.26).add(sin(phase).mul(.045)),u.mul(-.72).sub(.25).sub(seed.mul(.10)));
-     tangent=vec3(cos(phase.sub(u.mul(8))).mul(u.mul(-1.28)).add(sin(phase.sub(u.mul(8))).mul(.16)),length,-.72);
-     radius=sin(u.mul(Math.PI)).mul(.11).mul(seed.mul(.55).add(.65)).mul(sin(phase.sub(u.mul(5))).mul(.22).add(.78)).add(.003);alpha=smoothstep(0,.13,u).mul(smoothstep(.70,1,u).oneMinus()).mul(.82);
+     // Evenly distributed roots; tips taper inward and curve opposite real movement.
+     const angle=i.mul(6.28318530718/9),phase=t.mul(3.3).add(i.mul(2.399963)),length=seed.mul(.30).add(.98),wave=sin(phase.sub(u.mul(7))),rad=N.float(.34).sub(u.mul(.18)).add(wave.mul(u).mul(.045)),bend=u.mul(u).mul(.83);
+     path=vec3(cos(angle).mul(rad).sub(style.x.mul(bend)),u.mul(length).sub(.38),sin(angle).mul(rad).sub(style.y.mul(bend)));
+     const dr=N.float(-.18).add(wave.mul(.045)).sub(cos(phase.sub(u.mul(7))).mul(u).mul(.315));
+     tangent=vec3(cos(angle).mul(dr).sub(style.x.mul(u).mul(1.66)),length,sin(angle).mul(dr).sub(style.y.mul(u).mul(1.66)));
+     radius=mix(.125,.002,smoothstep(.20,1,u)).mul(seed.mul(.25).add(.85)).mul(sin(phase.sub(u.mul(5))).mul(.16).add(.84));alpha=smoothstep(0,.12,u).mul(smoothstep(.60,1,u).oneMinus()).mul(.16);
    }else{
      const angle=u.mul(Math.PI*5.4).add(t.mul(2.6)),rad=u.mul(.10).add(.47).add(sin(angle.mul(2).add(t)).mul(.045));
      path=vec3(cos(angle).mul(rad),u.sub(.5).mul(.86).add(sin(angle.mul(1.4)).mul(.09)),sin(angle).mul(rad));
      tangent=vec3(sin(angle).negate(),.18,cos(angle));radius=smoothstep(0,.08,u).mul(smoothstep(.92,1,u).oneMinus()).mul(.075).add(.002);alpha=smoothstep(0,.08,u).mul(smoothstep(.92,1,u).oneMinus()).mul(.70);
    }
-   const forward=normalize(tangent.add(vec3(.0001,.0001,.0001))),axis=normalize(cross(forward,vec3(0,1,.04)).add(vec3(.0001,0,0))),up=normalize(cross(axis,forward));
+   const forward=normalize(tangent.add(vec3(.0001,.0001,.0001))),axis=normalize(cross(forward,flame?vec3(1,0,0):vec3(0,1,.04)).add(vec3(.0001,0,0))),up=normalize(cross(axis,forward));
    m.positionNode=path.add(axis.mul(cos(a).mul(radius))).add(up.mul(sin(a).mul(radius).mul(kind==='ribbon'?.27:1)));
    const fade=varying(alpha,'vMotifFade'),glow=varying(cos(a).mul(.24).add(.76),'vMotifGlow'),tip=varying(u,'vMotifTip');
    m.fragmentNode=vec4(tint.mul(glow.mul(1.6).add(.4)).add(vec3(fire?.20:.10).mul(tip.oneMinus())),fade);return m;
  }
  const path=fire?`vec3 fly(float time,float i,float seed){float k=time*(seed*.8+.65)+i*2.399963;return vec3(cos(k+sin(k*2.3)*.45)*(.43+seed*.13),sin(k*1.7+i)*.42,sin(k+sin(k*1.3)*.35)*.47);} `:'';
- const body=fire?`float at=t-u*.55;vec3 p=fly(at,i,seed),tangent=fly(at+.012,i,seed)-fly(at-.012,i,seed);float r=mix(.039,.002,smoothstep(.08,1.,u))*(.2+.8*smoothstep(0.,.045,u));float alpha=pow(1.-u,1.35)*(.78+.22*sin(t*3.2+i*2.));`:flame?`float phase=t*3.3+i*2.399963,x=(seed-.5)*.75,len=.76+seed*.28;vec3 p=vec3(x+sin(phase-u*8.)*u*.16,u*len-.26+sin(phase)*.045,-.25-u*.72-seed*.10),tangent=vec3(cos(phase-u*8.)*u*-1.28+sin(phase-u*8.)*.16,len,-.72);float r=sin(u*3.14159265)*.11*(.65+seed*.55)*(.78+.22*sin(phase-u*5.))+.003,alpha=smoothstep(0.,.13,u)*(1.-smoothstep(.70,1.,u))*.82;`:`float angle=u*16.9646003+t*2.6,rad=.47+u*.10+sin(angle*2.+t)*.045;vec3 p=vec3(cos(angle)*rad,(u-.5)*.86+sin(angle*1.4)*.09,sin(angle)*rad),tangent=vec3(-sin(angle),.18,cos(angle));float alpha=smoothstep(0.,.08,u)*(1.-smoothstep(.92,1.,u)),r=alpha*.075+.002;alpha*=.70;`;
+ const body=fire?`float at=t-u*.55;vec3 p=fly(at,i,seed),tangent=fly(at+.012,i,seed)-fly(at-.012,i,seed);float r=mix(.039,.002,smoothstep(.08,1.,u))*(.2+.8*smoothstep(0.,.045,u));float alpha=pow(1.-u,1.35)*(.78+.22*sin(t*3.2+i*2.));`:flame?`float angle=i*(6.28318530718/9.),phase=t*3.3+i*2.399963,len=.98+seed*.30,wave=sin(phase-u*7.),rad=.34-u*.18+wave*u*.045,bend=u*u*.83,dr=-.18+wave*.045-cos(phase-u*7.)*u*.315;vec3 p=vec3(cos(angle)*rad-fieldStyle.x*bend,u*len-.38,sin(angle)*rad-fieldStyle.y*bend),tangent=vec3(cos(angle)*dr-fieldStyle.x*u*1.66,len,sin(angle)*dr-fieldStyle.y*u*1.66);float r=mix(.125,.002,smoothstep(.20,1.,u))*(.85+seed*.25)*(.84+.16*sin(phase-u*5.)),alpha=smoothstep(0.,.12,u)*(1.-smoothstep(.60,1.,u))*.16;`:`float angle=u*16.9646003+t*2.6,rad=.47+u*.10+sin(angle*2.+t)*.045;vec3 p=vec3(cos(angle)*rad,(u-.5)*.86+sin(angle*1.4)*.09,sin(angle)*rad),tangent=vec3(-sin(angle),.18,cos(angle));float alpha=smoothstep(0.,.08,u)*(1.-smoothstep(.92,1.,u)),r=alpha*.075+.002;alpha*=.70;`;
  return new T.ShaderMaterial({...common,name:'gpu_magic_'+kind+'_glsl',uniforms:{uTime:{value:0}},
- vertexShader:'attribute vec3 motifParam,fieldTint;attribute vec4 fieldStyle;uniform float uTime;varying vec3 vTint;varying float vFade,vGlow,vTip;'+path+'void main(){float u=motifParam.x,a=motifParam.y,i=motifParam.z,seed=fract(i*.61803399),t=uTime*(abs(fieldStyle.z)*.45+.65)+fieldStyle.w;'+body+'vec3 f=normalize(tangent+vec3(.0001)),axis=normalize(cross(f,vec3(0.,1.,.04))+vec3(.0001,0.,0.)),up=normalize(cross(axis,f));p+=axis*cos(a)*r+up*sin(a)*r*'+(kind==='ribbon'?'0.27':'1.0')+';vTint=fieldTint;vFade=alpha;vGlow=.76+.24*cos(a);vTip=u;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.);}',
+ vertexShader:'attribute vec3 motifParam,fieldTint;attribute vec4 fieldStyle;uniform float uTime;varying vec3 vTint;varying float vFade,vGlow,vTip;'+path+'void main(){float u=motifParam.x,a=motifParam.y,i=motifParam.z,seed=fract(i*.61803399),t=uTime*(abs(fieldStyle.z)*.45+.65)+fieldStyle.w;'+body+'vec3 f=normalize(tangent+vec3(.0001)),axis=normalize(cross(f,'+(flame?'vec3(1.,0.,0.)':'vec3(0.,1.,.04)')+')+vec3(.0001,0.,0.)),up=normalize(cross(axis,f));p+=axis*cos(a)*r+up*sin(a)*r*'+(kind==='ribbon'?'0.27':'1.0')+';vTint=fieldTint;vFade=alpha;vGlow=.76+.24*cos(a);vTip=u;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.);}',
  fragmentShader:'varying vec3 vTint;varying float vFade,vGlow,vTip;void main(){gl_FragColor=vec4(vTint*(.4+1.6*vGlow)+vec3('+(fire?'0.20':'0.10')+')*(1.-vTip),vFade);}'});
 }
 // One shared authored feline mesh; no per-actor model loads or material copies.
@@ -772,7 +774,7 @@ function createBatch(scene,limit=capacity,options={}){
  const motifs=new Map(),fieldBatches=new Map(),dreadProxies=[];let dreadProxyMaterial=null;
  const dreadRotation=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2); // Authored +Y top becomes character +Z; former bottom points backward (-Z).
  const fieldHead=new T.Vector3(),fieldFoot=new T.Vector3(),fieldOther=new T.Vector3(),fieldCenter=new T.Vector3(),fieldScale=new T.Vector3(),fieldQuat=new T.Quaternion(),fieldWorld=new T.Matrix4(),fieldColor=new T.Color(),fieldRootScale=new T.Vector3();
- function addField(p,anatomy,phase,variant,headOnly,layout,id,authored){
+ function addField(p,anatomy,phase,variant,headOnly,layout,id,authored,direction){
    if(fieldCount>=cap)return false;
    const root=anatomy.root||anatomy.avatar,avatar=anatomy.avatar||root;
    if(!anatomy.resolve('head',fieldHead))return false;
@@ -795,10 +797,10 @@ function createBatch(scene,limit=capacity,options={}){
      fieldScale.set(width*1.25,span+height*.25,width*1.10);
    }
    const motif=authored?mentalMotifs[id]:null;
-   if(motif==='rearFlames'){if(!anatomy.resolve('body',fieldCenter))fieldCenter.copy(fieldHead).addScaledVector(fieldOther.set(0,-1,0).applyQuaternion(fieldQuat),height*.36);fieldScale.set(width*1.2,height*.92,width*1.10);}
+   if(motif==='headPlume'){fieldQuat.identity();fieldScale.z=fieldScale.x;} // World-up and equal horizontal scales follow actual motion even while turning.
    if(layout){fieldCenter.x+=layout.offset[0];fieldCenter.y+=layout.offset[1];fieldCenter.z+=layout.offset[2];fieldScale.x*=layout.scale[0];fieldScale.y*=layout.scale[1];fieldScale.z*=layout.scale[2];}
    if(motif){let batch=motifs.get(motif);if(!batch){const g=motifGeometry(T,motif),m=motifMaterial(T,node,motif),style=new T.InstancedBufferAttribute(new Float32Array(cap*4),4),color=new T.InstancedBufferAttribute(new Float32Array(cap*3),3);style.setUsage(T.DynamicDrawUsage);color.setUsage(T.DynamicDrawUsage);g.setAttribute('fieldStyle',style);g.setAttribute('fieldTint',color);batch={object:makeAuxMesh(T,scene,g,m,cap,'gpu_magic_'+motif+'_batch'),style,color,count:0};batch.object.renderOrder=4;motifs.set(motif,batch);}
-     if(batch.count>=cap)return false;const index=batch.count++;fieldWorld.compose(fieldCenter,fieldQuat,fieldScale);matrix.multiplyMatrices(inverse,fieldWorld);batch.object.setMatrixAt(index,matrix);fieldColor.setHex(p.tint);batch.color.setXYZ(index,fieldColor.r,fieldColor.g,fieldColor.b);batch.style.setXYZW(index,4,variant,p.speed,phase);headFields++;return true;}
+     if(batch.count>=cap)return false;const index=batch.count++;fieldWorld.compose(fieldCenter,fieldQuat,fieldScale);matrix.multiplyMatrices(inverse,fieldWorld);batch.object.setMatrixAt(index,matrix);fieldColor.setHex(p.tint);batch.color.setXYZ(index,fieldColor.r,fieldColor.g,fieldColor.b);if(motif==='headPlume'){const dx=Number(direction?.x),dy=Number(direction?.y),valid=Number.isFinite(dx)&&Number.isFinite(dy),norm=valid?Math.max(1,Math.hypot(dx,dy)):1;batch.style.setXYZW(index,valid?dx/norm:0,valid?dy/norm:0,p.speed,phase);}else batch.style.setXYZW(index,4,variant,p.speed,phase);headFields++;return true;}
    const fieldMode=authored?(symbolicFields[id]??variant):variant,shape=fieldShapes[fieldMode]||'motes';
    let fields=fieldBatches.get(shape);if(!fields){const g=surroundingGeometry(T,shape),m=surroundingMaterial(T,node);const style=new T.InstancedBufferAttribute(new Float32Array(cap*4),4),color=new T.InstancedBufferAttribute(new Float32Array(cap*3),3);style.setUsage(T.DynamicDrawUsage);color.setUsage(T.DynamicDrawUsage);g.setAttribute('fieldStyle',style);g.setAttribute('fieldTint',color);fields={object:makeAuxMesh(T,scene,g,m,cap,shape==='motes'?'gpu_magic_surrounding_batch':'gpu_magic_surrounding_'+shape+'_batch'),style,color,count:0};fields.object.renderOrder=4;fieldBatches.set(shape,fields);}
    const index=fields.count++;fieldWorld.compose(fieldCenter,fieldQuat,fieldScale);matrix.multiplyMatrices(inverse,fieldWorld);fields.object.setMatrixAt(index,matrix);
@@ -852,7 +854,7 @@ function createBatch(scene,limit=capacity,options={}){
      const anchor=p.anchors[i],portrait=anchor==='portrait',headParticles=anchor==='headParticles';
      if(id==='sicced'&&!target){if(addSicced(anatomy,p,phase,global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor))))admitted++;else dropped++;continue;}
      if(id==='dread'&&!target){if(addDread(anatomy,anchor,p,phase,global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor))))admitted++;else dropped++;continue;}
-     if(portrait||headParticles){if(addField(p,anatomy,phase,variant,headParticles,global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor)),id,!target))admitted++;else dropped++;continue;}
+     if(portrait||headParticles){if(addField(p,anatomy,phase,variant,headParticles,global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor)),id,!target,direction))admitted++;else dropped++;continue;}
      if(!anatomy.resolve(anchor,position)||!Number.isFinite(position.x+position.y+position.z))continue;
      // A tiny camera-facing offset avoids burying a cue inside the hand/portrait,
      // but normal world depth still occludes it behind walls and other actors.
