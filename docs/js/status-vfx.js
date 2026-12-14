@@ -10,7 +10,8 @@ let viewFrustum,viewProjection,viewBounds; // One conservative camera test per a
 const magicActors=new Set(); // Subset of existing status owners with active GPU cues; no scan of unaffected actors.
 let magicBatch=null; // Shared scene batch, allocated only while a magical status is active.
 let magicError='',magicRetryAt=0,magicPhase=0,magicSkippedActors=0; // Bounded retry, independent animation phases and mobile overflow diagnostics.
-const windSample={x:0,y:0,amount:0}; // Read-only actual movement-compositor direction, no render-time RNG.
+const windSample={x:0,y:0,amount:0};
+const motionSample={x:0,y:0}; // Last real movement direction, reused for Hronal trailing shapes. // Read-only actual movement-compositor direction, no render-time RNG.
 const visibleMagic=[]; // Refreshed on the existing coarse visibility tick, never scan offscreen owners at 60 Hz.
 let culledActors=0; // Report how many otherwise eligible actors are outside the view.
 function ensure(){
@@ -136,7 +137,8 @@ function drawMagic(scene,camera,now){
      if(!state.magic.size||!actor||!(actor.health>0)||!root||!inScene(root,scene))continue;
      const anatomy=anatomyFor(actor,root,now);
      state.localizedFire=false;
-     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:null;const fire=magicBatch.add(id,anatomy,state.phase,direction);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
+     const x=Number(actor.x),y=Number(actor.y);if(Number.isFinite(x+y)){const dx=x-state.motionX,dy=y-state.motionY;if(Number.isFinite(dx+dy)&&dx*dx+dy*dy>1e-6){state.flowX=dx;state.flowY=dy;}state.motionX=x;state.motionY=y;}motionSample.x=state.flowX||0;motionSample.y=state.flowY||0;
+     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const fire=magicBatch.add(id,anatomy,state.phase,direction);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
    }
    magicBatch.end();magicError='';
  }catch(e){magicError=String(e.message||e);magicRetryAt=now+2000;disposeMagicBatch();}

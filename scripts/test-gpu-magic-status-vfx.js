@@ -85,6 +85,10 @@ for(const object of [surface,surfaceWarp]){const builder=new T.WGSLNodeBuilder(o
 limbRoot.position.x=.8;limbBatch.begin(camera,2);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.ok(surface.matrix.elements[12]>.7);
 limbBatch.begin(camera,2.5);limbBatch.add('furiousStamina',limbAnatomy);limbBatch.end();
 const shapedRocks=scene.children.find(o=>o.name==='gpu_magic_pebbles_batch'),rockFrame=new T.Matrix4();shapedRocks.getMatrixAt(0,rockFrame);assert.ok(rockFrame.determinant()>0);assert.ok(Math.abs(rockFrame.elements[12]-.8)<.01);assert.ok(rockFrame.elements[0]<.54&&Math.abs(rockFrame.elements[0])>.1);assert.equal(limbBatch.debugSnapshot().pebbles,72);
+limbBatch.begin(camera,2.8);limbBatch.add('frostbittenStamina',limbAnatomy,0,{x:1,y:0},1);limbBatch.add('furiousStamina',limbAnatomy,0,{x:1,y:0},2);limbBatch.add('mirroredHealth',limbAnatomy,0,{x:1,y:0},0);limbBatch.end();
+assert.equal(limbBatch.debugSnapshot().limbAnchors,1);assert.equal(limbBatch.debugSnapshot().limbDraws,1);assert.equal(limbBatch.debugSnapshot().stackedLimbs,1);
+const blend=surface.material.uniforms;assert.equal(blend.plumes.value.y,1);assert.equal(blend.trails.value.z,1);assert.equal(blend.blobs.value.x,1);assert.equal(blend.stack.value.y,1);assert.equal(blend.stack.value.z,1);assert.equal(blend.stack.value.w,1);assert.equal(surfaceWarp.material.uniforms.trails.value.z,1);
+limbBatch.begin(camera,2.9);limbBatch.add('mirroredHealth',limbAnatomy);limbBatch.end();assert.equal(surface.material.uniforms.plumes.value.y,0);assert.equal(surface.material.uniforms.trails.value.z,0);
 limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy);limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
 limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
