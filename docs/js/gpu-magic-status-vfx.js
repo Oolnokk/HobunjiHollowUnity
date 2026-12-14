@@ -3,6 +3,7 @@
 (function(global){
 'use strict';
 const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),EYES=Object.freeze(['leftEye','rightEye']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
+const EYE_SCALE=.3,EYE_DIAMETER=.13*EYE_SCALE; // Small spherical eye volumes, centered on skinned authored eye pixels.
 const profile=(anchors,tint,shape,frequency,speed,size)=>Object.freeze({anchors,tint,shape,frequency,speed,size});
 // Palette and anatomical metaphors originate in the existing editor recipes.
 // Shape 0: wind arcs; 1: seals; 2: sparks; 3: hanging/ascending threads;
@@ -92,6 +93,7 @@ void main(){
  if(style>10.5&&style<11.5){rgb=mix(vMagicTint,vec3(1.0),clamp(.38+ghost*.55,0.0,1.0));alpha*=.65;}
  if(style>11.5)rgb=mix(vMagicTint,vec3(1.0),clamp(.1+dream*.65,0.0,.85));
  if(style>9.5&&style<10.5){vec2 hp=vec2(p.x,p.y*2.35);float h=1.0-smoothstep(.025,.085,abs(length(hp)-.62));for(int i=0;i<4;i++){float o=t+float(i)*1.5707963;vec2 d=p-vec2(cos(o)*.62,sin(o)*.62/2.35);h=max(h,1.0-smoothstep(0.0,.025,length(d)-(.105+.045*cos((atan(d.y,d.x)-o*.8)*5.0))));}alpha=h;rgb=mix(vMagicTint,vec3(1.0),.2);}
+ if((style>7.5&&style<9.5)||style>10.5){float luminousHalo=exp(-5.0*max(0.0,r-.62))* (1.0-smoothstep(.87,1.0,r));rgb=rgb*1.28+vMagicTint*(.26*chord+.68*rim+.24*interior+.23*luminousHalo);alpha=max(clamp((.72+.31*interior+.13*rim)*shell,0.0,.99),luminousHalo*.26);}
  gl_FragColor=vec4(rgb,alpha);
 }`;
 function makeMaterial(T){
@@ -142,7 +144,11 @@ function makeMaterial(T){
    const haloP=N.vec2(p.x,p.y.mul(2.35));let halo=band(length(haloP).sub(.62),.085);
    for(let i=0;i<4;i++){const o=t.add(i*Math.PI/2),d=p.sub(N.vec2(cos(o).mul(.62),sin(o).mul(.62/2.35)));halo=max(halo,smoothstep(0,.025,length(d).sub(cos(atan(d.y,d.x).sub(o.mul(.8)).mul(5)).mul(.045).add(.105))).oneMinus());}
    const isHalo=step(9.5,style.x).mul(step(10.5,style.x).oneMinus()),isGhost=step(10.5,style.x).mul(step(11.5,style.x).oneMinus());
-   m.fragmentNode=vec4(mix(rgb,mix(tint,vec3(1),.2),isHalo),mix(alpha.mul(mix(1,.65,isGhost)),halo,isHalo));
+   const luminous=step(7.5,style.x).mul(step(9.5,style.x).oneMinus()).add(step(10.5,style.x));
+   const luminousHalo=exp(max(0,r.sub(.62)).mul(-5)).mul(smoothstep(.87,1,r).oneMinus());
+   const glowRgb=rgb.mul(1.28).add(tint.mul(chord.mul(.26).add(rim.mul(.68)).add(interior.mul(.24)).add(luminousHalo.mul(.23))));
+   const glowAlpha=max(clamp(interior.mul(.31).add(rim.mul(.13)).add(.72).mul(shell),0,.99),luminousHalo.mul(.26));
+   m.fragmentNode=vec4(mix(mix(rgb,glowRgb,luminous),mix(tint,vec3(1),.2),isHalo),mix(mix(alpha.mul(mix(1,.65,isGhost)),glowAlpha,luminous),halo,isHalo));
    return m;
  }
  return new T.ShaderMaterial({...common,name:'gpu_magic_status_glsl',uniforms:{uTime:{value:0}},vertexShader,fragmentShader});
@@ -316,7 +322,11 @@ function limbMaterial(T,node,isWarp,daughter=false){
      const fire=mix((daughter?dt:u.rockTint).mul(.65),vec3(1,.85,.37),hot.mul(.45).add(.4)),shadow=mix(vec3(.012,.007,.023),(daughter?dt:u.shadowTint).mul(.62),clamp(edge.mul(.65).add(dark.mul(.35)),0,.85));
      const spiritLight=mix((daughter?dt:u.spiritTint),vec3(1),clamp(spiritInk.mul(.55).add(.38),0,1));
      const rgb=light((daughter?dt:u.windTint),wind).mul(w0).add(light((daughter?dt:u.stormTint),storm).mul(w1)).add(fire.mul(w2)).add(shadow.mul(w3)).add(spiritLight.mul(w4)).add(light((daughter?dt:u.feyTint),feyInk).mul(w5)).div(sum);
-     m.fragmentNode=vec4(rgb,clamp(ink.mul(.50).add(edge.mul(.23)).add(.36),0,.94).mul(mix(1,.65,w4.div(sum))));
+     const luminous=w2.add(w3).add(w4).add(w5).div(sum);
+     const glowTint=(daughter?dt:u.rockTint).mul(w2).add((daughter?dt:u.shadowTint).mul(w3)).add((daughter?dt:u.spiritTint).mul(w4)).add((daughter?dt:u.feyTint).mul(w5)).div(sum);
+     const emission=glowTint.mul(edge.mul(.85).add(ink.mul(.42)).add(.18));
+     const oldAlpha=clamp(ink.mul(.50).add(edge.mul(.23)).add(.36),0,.94).mul(mix(1,.65,w4.div(sum)));
+     m.fragmentNode=vec4(rgb.mul(luminous.mul(.28).add(1)).add(emission),mix(oldAlpha,clamp(ink.mul(.34).add(edge.mul(.14)).add(.71),0,.99),luminous));
    }
    m.name=daughter?'gpu_magic_daughter_aura_tsl':isWarp?'gpu_magic_limb_refraction_tsl':'gpu_magic_limb_light_tsl';return m;
  }
@@ -325,7 +335,7 @@ function limbMaterial(T,node,isWarp,daughter=false){
  const vertex="uniform vec3 center,extent,up,localFlow,plumes,trails,blobs,spiritShapes,feyShapes,motion0,motion1,motion2,motion3,motion4;uniform float uTime,phase;varying vec3 vP,vN;float key(float p){return smoothstep(-.85,.85,sin(p));}vec3 deform(vec3 q,vec3 m,float a,float top,float back){if(m.x<-.5)return vec3(0.);float seed=m.y,t=uTime*m.z+seed+phase;a+=seed;float mask=sin(a*2.+seed)*.35+.65,cycle=fract(t*.22),grow=sin(cycle*3.14159265)*(1.-smoothstep(.75,1.,cycle));if(m.x<.5)return up*top*top*mask*(sin(t*4.+a*3.)*.35+.75);if(m.x<1.5)return -localFlow*back*back*mask*(sin(t*3.+a*2.)*.32+.72);if(m.x<2.5)return up*top*top*mask*grow*.8;if(m.x<3.5)return -up*smoothstep(-.15,1.,-dot(q,up))*mask*grow*.75;if(m.x<4.5)return q*(sin(t*3.2+a*3.+q.y*5.)*.19+sin(t*4.7+q.x*7.)*.12);return localFlow*smoothstep(0.,1.,dot(q,localFlow))*m.z*1.5;}void main(){vec3 q=(position-center)/extent;vP=q;vN=normalize(normalMatrix*normal);float t=uTime+phase,top=smoothstep(-.25,1.0,dot(q,up)),back=smoothstep(-.15,1.0,-dot(q,localFlow)),a=atan(q.z,q.x);vec3 p=vec3(top*top*(key(t*9.0+a*3.0)*1.05+.32),top*(abs(sin(a*2.0))*.85+.15)*(key(t*11.0-a*4.0)*1.15+.48),top*smoothstep(-.7,.6,dot(q,localFlow))*(key(t*5.0+a*2.0)*.85+.65));vec3 w=vec3(back*back*(key(t*6.0+q.y*3.0)*.65+1.05),back*(abs(sin(a*2.0))*.90+.10)*(key(t*8.0+a*3.0)*.95+.80),back*smoothstep(-.6,.5,dot(q,up))*(key(t*4.0+q.y*6.0)*.70+.38));vec3 b=vec3(sin(t*4.2+q.x*4.0+q.z*3.0)*.24,sin(t*3.1+q.y*.6)*.34,sin(t*5.1+a*5.0+q.y*4.0)*.38);float plume=dot(p,plumes)/max(1.0,plumes.x+plumes.y+plumes.z),wake=dot(w,trails)/max(1.0,trails.x+trails.y+trails.z),blob=dot(b,blobs)/max(1.0,blobs.x+blobs.y+blobs.z);vec3 sway=vec3(sin(t*7.0+q.y*5.0),0.0,cos(t*8.0+q.x*4.0))*plume*.22;float spirit=dot(vec3(top*(key(t*2.3+a*2.0)*.6+.25),top*(key(t*1.5+q.x*2.0)*.42+.36),key(t*2.1)*.25),spiritShapes)/max(1.0,spiritShapes.x+spiritShapes.y+spiritShapes.z);float dream=dot(vec3(sin(t*1.8+a*2.0)*.27,sin(t*2.2+q.y*3.0+a)*.34,sin(t*1.2+q.y*1.5)*.32),feyShapes)/max(1.0,feyShapes.x+feyShapes.y+feyShapes.z);vec3 pos=center+(q+deform(q,motion0,a,top,back)+deform(q,motion1,a,top,back)+deform(q,motion2,a,top,back)+deform(q,motion3,a,top,back)+deform(q,motion4,a,top,back))*extent;gl_Position=projectionMatrix*modelViewMatrix*vec4(pos,1.0);}";
  let prefix='uniform float uTime,shape,speed,phase;uniform vec3 tint,localFlow,windFlow,up,windTint,stormTint,rockTint,shadowTint,spiritTint,feyTint;uniform vec2 extraStack;uniform vec4 stack;uniform vec2 screenFlow;varying vec3 vP,vN;float band(float x,float w){return 1.0-smoothstep(w*.3,w,abs(x));}void main(){vec3 p=vP,n=normalize(vN);float edge=1.0-smoothstep(0.0,1.0,abs(n.z)),t=uTime*speed+phase,gust=t*3.8,angle=atan(p.z,p.x),lat=p.y*.84+p.x*.22+p.z*.49,along=dot(p,localFlow),windAlong=dot(p,windFlow);';
  const ink='float belt=band(sin(lat*14.0+.85*sin(angle*3.0-gust*.7)+.28*sin(angle*7.0+gust)),.34);float storm=max(belt*smoothstep(-.35,.55,sin(angle*3.0-gust+lat*5.0)),band(sin(lat*21.0-angle*2.0+.7*sin(angle*5.0+gust*1.2)),.20)*smoothstep(0.0,.8,sin(angle*4.0+gust*1.6))*.85);float wind=band(sin(lat*13.0+.65*sin(windAlong*5.0)),.30)*smoothstep(-.3,.6,sin(windAlong*7.0-t*4.0));float hot=band(sin(angle*3.0+lat*7.0-t),.25)*.4,dark=band(sin(angle*4.0-lat*12.0-t*2.0),.3);float w0=stack.x*(wind*.6+.35),w1=stack.y*(smoothstep(-.45,.85,dot(p,up))*.7+.35),w2=stack.z*(smoothstep(-.45,.85,-along)*.75+.35),w3=stack.w*(dark*.50+.40),slow=uTime*1.15+phase,spiritInk=band(sin(lat*6.0+angle*2.0-slow*.7),.43),feyInk=band(sin(lat*10.0+1.35*sin(angle*2.0-slow*.42)),.31)*smoothstep(-.5,.65,sin(angle*2.0-slow+lat*4.0)),w4=extraStack.x*(spiritInk*.5+.4),w5=extraStack.y*(feyInk*.6+.4),sum=max(.001,w0+w1+w2+w3+w4+w5);float ink=(wind*w0+storm*w1+hot*w2+dark*w3+spiritInk*w4+feyInk*w5)/sum;';
- const color='vec3 cold0=mix(windTint,vec3(1.0),clamp(wind*.82+edge*.24,0.0,.94)),cold1=mix(stormTint,vec3(1.0),clamp(storm*.82+edge*.24,0.0,.94)),fire=mix(rockTint*.65,vec3(1.0,.85,.37),.4+hot*.45),shadow=mix(vec3(.012,.007,.023),shadowTint*.62,clamp(edge*.65+dark*.35,0.0,.85));vec3 spirit=mix(spiritTint,vec3(1.0),clamp(.38+spiritInk*.55,0.0,1.0)),dream=mix(feyTint,vec3(1.0),clamp(feyInk*.82+edge*.24,0.0,.94));gl_FragColor=vec4((cold0*w0+cold1*w1+fire*w2+shadow*w3+spirit*w4+dream*w5)/sum,clamp(.36+ink*.50+edge*.23,0.0,.94)*mix(1.0,.65,w4/sum));';
+ const color='vec3 cold0=mix(windTint,vec3(1.0),clamp(wind*.82+edge*.24,0.0,.94)),cold1=mix(stormTint,vec3(1.0),clamp(storm*.82+edge*.24,0.0,.94)),fire=mix(rockTint*.65,vec3(1.0,.85,.37),.4+hot*.45),shadow=mix(vec3(.012,.007,.023),shadowTint*.62,clamp(edge*.65+dark*.35,0.0,.85));vec3 spirit=mix(spiritTint,vec3(1.0),clamp(.38+spiritInk*.55,0.0,1.0)),dream=mix(feyTint,vec3(1.0),clamp(feyInk*.82+edge*.24,0.0,.94));float luminous=(w2+w3+w4+w5)/sum;vec3 glowTint=(rockTint*w2+shadowTint*w3+spiritTint*w4+feyTint*w5)/sum;vec3 rgb=(cold0*w0+cold1*w1+fire*w2+shadow*w3+spirit*w4+dream*w5)/sum;float oldAlpha=clamp(.36+ink*.50+edge*.23,0.0,.94)*mix(1.0,.65,w4/sum);gl_FragColor=vec4(rgb*(1.0+luminous*.28)+glowTint*(edge*.85+ink*.42+.18),mix(oldAlpha,clamp(.71+ink*.34+edge*.14,0.0,.99),luminous));';
  const warp='vec2 screen=gl_FragCoord.xy/resolution;if(gl_FragCoord.z>texture2D(sceneDepth,screen).x+.00015)discard;float wave=sin(angle*5.0+lat*18.0-gust+.7*sin(angle*3.0+t*2.0));vec2 shift=screenFlow*sin(windAlong*8.0-t*3.0)*9.0*stack.x+n.xy*(wave*16.0*stack.y+24.0*stack.w);gl_FragColor=vec4(texture2D(sceneColor,clamp(screen+shift/resolution,vec2(.001),vec2(.999))).rgb,mix(.32,.63,stack.w));';
  // Instance-only vertex path; both materials use the identical planar fragment equations.
  const daughterVertex='attribute vec3 daughterTint,daughterStyle;uniform vec3 extent;varying vec3 vP,vN,vDaughterTint,vDaughterStyle;void main(){vP=position/extent;vN=normalize(normalMatrix*normal);vDaughterTint=daughterTint;vDaughterStyle=daughterStyle;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}';
@@ -459,10 +469,11 @@ function createCasingPool(T,scene,limit,node){
  const crystalMaterials={frostbittenStamina:new T.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.88,depthWrite:true,side:T.DoubleSide}),temperedFooting:new T.MeshBasicMaterial({vertexColors:true,depthWrite:true,side:T.DoubleSide})};
  const backward=new T.Vector3(0,0,-1),relative=new T.Matrix4(),shellCap=96;let frame=0;
  function crystal(kind,source,direction){
-   const key=kind+'::'+source.uuid+'::'+(direction?direction.toArray().map(v=>v.toFixed(2)).join(','):'ice');
+   const baseRadius=global.HobunjiGpuAuraLayout?.crystalRadius?.(kind)??.9; // Radius edits invalidate only the affected cached crystal shell.
+   const key=kind+'::'+source.uuid+'::'+baseRadius+'::'+(direction?direction.toArray().map(v=>v.toFixed(2)).join(','):'ice');
    let entry=generated.get(key);if(entry){entry.frame=frame;return entry.geometry;}
    const generator=global.IceStalagmiteCoverage;
-   const geometry=generator?.buildShell?.(T,source,{seed:'aura-'+kind,count:7,color:kind==='temperedFooting'?0xa58a72:0x9cd7f2,direction});
+   const geometry=generator?.buildShell?.(T,source,{seed:'aura-'+kind,count:7,baseRadius,color:kind==='temperedFooting'?0xa58a72:0x9cd7f2,direction});
    if(!geometry)return null;generated.set(key,{geometry,frame});return geometry;
  }
  function binding(root){
@@ -573,7 +584,7 @@ function createBatch(scene,limit=capacity,options={}){
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
  const eyeRoots=new WeakMap(),tintedProfile={},customProfile={};let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
- function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);}root.position.copy(position);root.quaternion.copy(billboardRotation);root.scale.set(.13,.105,.10);root.updateMatrixWorld(true);return root;}
+ function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);}root.position.copy(position);root.quaternion.identity();root.scale.setScalar(EYE_DIAMETER);root.updateMatrixWorld(true);return root;}
  function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null,target=null,transition=1){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
    let p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});if(variant===5)p=Object.assign(customProfile,p,{shoutAmount:transition});
@@ -584,14 +595,14 @@ function createBatch(scene,limit=capacity,options={}){
      if(!anatomy.resolve(p.anchors[i],position)||!Number.isFinite(position.x+position.y+position.z))continue;
      // A tiny camera-facing offset avoids burying a cue inside the hand/portrait,
      // but normal world depth still occludes it behind walls and other actors.
-     const anchor=p.anchors[i],layout=global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor));
+     const anchor=p.anchors[i],eye=anchor.endsWith('Eye'),layout=global.HobunjiGpuAuraLayout?.get(layoutKey(id,anchor));
      const sx=layout?.scale[0]??1,sy=layout?.scale[1]??1,sz=layout?.scale[2]??1;
      worldOffset.set(layout?.offset[0]??0,layout?.offset[1]??0,layout?.offset[2]??0);sceneOffset.copy(worldOffset).applyMatrix3(sceneLinear);fireScale.set(sx,sy,sz);
-     position.add(worldOffset).addScaledVector(toward,.055);
+     position.add(worldOffset);if(!eye)position.addScaledVector(toward,.055);
      if(p.shape===10)position.y+=.38; // Above the head, not painted on the face.
-     const eye=anchor.endsWith('Eye'),virtualEye=eye?eyeRoot(anatomy,anchor):null;
+     const virtualEye=eye?eyeRoot(anatomy,anchor):null;
      position.applyMatrix4(inverse);
-     const size=eye?.13:p.size;scale.set(size*sx*(p.shape===6?1.55:1),size*sy,size*sz);matrix.compose(position,billboardRotation,scale);
+     const size=eye?EYE_DIAMETER:p.size;scale.set(size*sx*(p.shape===6?1.55:1),size*sy,size*sz);matrix.compose(position,billboardRotation,scale);
      const slotPhase=Math.fround(phase+i*.87);
      // Demented now draws the luminous halo in the main batch, including on fallback renderers.
      if(p.shape===10)pureHalos++;
