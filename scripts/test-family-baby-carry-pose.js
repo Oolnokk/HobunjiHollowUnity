@@ -325,4 +325,33 @@ harness.setBack(null); harness.setHeldRearXray(null);
 assert.equal(mesh.renderOrder, 3, 'dropping restores the original render order');
 assert.equal(material.transparent, false, 'dropping restores the original material state');
 assert.equal(harness.snapshots.size, 0, 'no stale held geometry remains registered');
+// A spouse-held child has its own portrait facing and must not depend on a player hand slot.
+const npcPortrait={matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}};
+const npcMaterial={depthWrite:true,depthTest:true,transparent:true};
+const npcMesh={parent:{},isMesh:true,userData:{hobunjiFamilyBabyPhysicalCarry:true},material:npcMaterial,renderOrder:0};
+const npcLimbMaterial={depthWrite:true,depthTest:true,transparent:false};
+const npcLimb={parent:{},isMesh:true,userData:{familyBabyLimbPart:true},material:npcLimbMaterial,renderOrder:0};
+const npcEntry={child:{carryBy:'spouse',carryPose:'arms'},burden:{group:{visible:true}},
+  npcGripRoot:{userData:{neckRig:{skinnedPlane:npcPortrait}}},npcHeldMeshes:[npcMesh,npcLimb]};
+xray.FamilyBabyBurdens={heldNpcVisuals:()=>[npcEntry]};
+harness.withHeldBabyDepth(camera(5),()=>{
+  assert.equal(npcMaterial.depthWrite,true,'spouse front is physical');
+  assert.equal(npcLimbMaterial.transparent,false,'spouse front limbs remain ordinary opaque geometry');
+});
+harness.withHeldBabyDepth(camera(-5),()=>{
+  assert.equal(npcMaterial.depthWrite,false,'spouse rear portrait can cover child');
+  assert.equal(npcMaterial.depthTest,true,'spouse child still respects opaque world geometry');
+  assert.equal(npcLimbMaterial.depthWrite,false,'spouse rear includes limbs');
+  assert.equal(npcMesh.renderOrder,1.4,'spouse held child precedes rear portrait');
+  assert.equal(npcLimb.renderOrder,1.39,'spouse limb precedes child art');
+});
+assert.equal(npcMesh.renderOrder,0,'NPC order restored');
+assert.equal(npcLimbMaterial.transparent,false,'NPC limb queue restored');
+assert.equal(npcMaterial.depthWrite,true,'NPC depth restored');
+npcEntry.child.carryPose='back';
+harness.withHeldBabyDepth(camera(-5),()=>assert.equal(npcMaterial.depthWrite,true,'NPC stowed children do not get the hand-carry exception'));
+npcEntry.child.carryPose='arms';
+npcEntry.burden.flying=true;
+harness.withHeldBabyDepth(camera(-5),()=>assert.equal(npcMaterial.depthWrite,true,'thrown children do not get the NPC exception'));
+delete xray.FamilyBabyBurdens;
 console.log('PASS baby carry profile, editor transfer, carrier x-ray, back stow and restoration');
