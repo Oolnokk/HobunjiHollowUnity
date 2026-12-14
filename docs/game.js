@@ -10711,7 +10711,7 @@
       }
 
       function currentTothalYear() {
-        return window.CalendarSystem.tothalCycle(calendar.day); // Fixed-day festival-safe cycle; the legacy field name remains for saved worlds.
+        return window.CalendarSystem.tothalCycle(calendar.day, calendar.time01); // Civil midnight seed boundary; gameplay days still roll over at 06:00.
       }
 
       let _lastWorldClockPersistAt = 0; // Last time the world clock reached storage (see _saveWorldCalendarHourly).
@@ -11312,7 +11312,7 @@
         // Same year as last save but nothing built yet this session (a fresh
         // page load) — silently rebuild the same deterministic map instead of
         // announcing a "shift" that, from the player's perspective, never happened.
-        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftDay(calendar.day)); // Opening generation and missed-cycle catch-up are not calendar events.
+        const silent = !forceRegenerate && (alreadyCurrent || !window.CalendarSystem.isTothalShiftNight(calendar.day, calendar.time01)); // Opening generation and missed-cycle catch-up are not calendar events.
         const activeForcedZone = forceRegenerate && typeof WildernessMapGenerator !== 'undefined' && WildernessMapGenerator.zoneMapIds().includes(currentArea)
           ? currentArea : null; // Procedural zone whose already-built THREE.Scene must visibly follow a forced regeneration.
         const shiftPromise = (async () => {
@@ -11320,7 +11320,7 @@
           let generatedYear = year; // Latest completed seed; the clock may have crossed another shift during async generation.
           while (generatedYear !== currentTothalYear()) {
             generatedYear = currentTothalYear();
-            await performTothalShift(generatedYear, { silent: !window.CalendarSystem.isTothalShiftDay(calendar.day) });
+            await performTothalShift(generatedYear, { silent: !window.CalendarSystem.isTothalShiftNight(calendar.day, calendar.time01) });
           }
         })(); // Wait for the latest raw generation, not for a later forced-zone refresh that itself enters a zone.
         _tothalShiftPromise = shiftPromise;
@@ -29760,6 +29760,9 @@
 
       // Once per represented hour reached (info.hour is the new hour 0-23).
       function onClockHour(info) {
+        // The blizzard peak is civil midnight, before the 06:00 gameplay rollover.
+        // The authoritative hour edge also covers Sleep/Wait and developer skips.
+        if (info.hour === 0) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
@@ -29791,7 +29794,7 @@
         window.FarmAnimals.tickHearts();
         window.ProceduralTasks.maybeRefreshRequestPostings();
         lastActionMessage = `Day ${calendar.day} begins: ${calendar.weather}.`;
-        checkTothalShift();
+        checkTothalShift(); // Idempotent morning reconciliation; the scheduled shift already began at midnight.
         // Any den wiped out since it started waiting can now be moved back
         // into — see ensureCurrentZoneDenPacks, which does the actual
         // (lazy, current-zone-only) spawning once this fires.

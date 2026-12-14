@@ -35,6 +35,34 @@ for (const interval of [12, 24, 36, 42, 48, 28, 25, 0]) {
   if (interval === 24) assert.equal(weekdays.size, 7, 'shift dates rotate through every weekday');
 }
 const CS = calendarFor().CalendarSystem;
+assert.equal(CS.tothalCycle(23, 0.75 - 1 / 1440), 1, 'old seed at 23:59');
+assert.equal(CS.tothalCycle(23, 0.75), 2, 'new seed at midnight');
+assert.equal(CS.tothalCycle(23, 0.99), 2, 'new seed before dawn');
+assert.equal(CS.tothalCycle(24, 0), 2, 'dawn does not increment again');
+assert.equal(CS.isTothalShiftNight(23, 0.75 - 1 / 1440), false);
+assert.equal(CS.isTothalShiftNight(23, 0.75), true);
+assert.equal(CS.isTothalShiftNight(24, 0.75), false);
+const midnight = fixture({ day: 23, time01: 0.75 - 1 / 1440 });
+vm.runInContext(festivalSource, midnight.context);
+const observed = []; // Record the real clock edge and the live Tothal seed at that edge.
+midnight.clock.registerClockHandlers({ onHour: info => observed.push([info.hour, midnight.clock.tothalCycle()]) });
+assert.equal(midnight.clock.nextTothalShiftDay(), 24);
+assert.equal(midnight.clock.tothalCycle(), 1);
+midnight.clock.advanceClock({ minutes: 1, source: 'test' });
+assert.equal(midnight.calendar.day, 23);
+assert.equal(midnight.clock.tothalCycle(), 2);
+assert.equal(midnight.clock.nextTothalShiftDay(), 48);
+assert.deepEqual(observed, [[0, 2]]);
+midnight.clock.advanceClock({ hours: 6, source: 'test' });
+assert.equal(midnight.calendar.day, 24);
+assert.equal(midnight.clock.tothalCycle(), 2);
+assert.deepEqual(observed.at(-1), [6, 2]);
+const savedAtMidnight = fixture({ day: 23, time01: 0.75 });
+vm.runInContext(festivalSource, savedAtMidnight.context);
+const migratedAtMidnight = savedAtMidnight.clock.restoreTothalSchedule(null, 7);
+assert.equal(savedAtMidnight.clock.tothalCycle(), 7, 'legacy save migration preserves seed');
+savedAtMidnight.clock.restoreTothalSchedule(migratedAtMidnight, 7);
+assert.equal(savedAtMidnight.clock.tothalCycle(), 7, 'reload at midnight keeps migrated seed');
 const migrated = CS.restoreTothalSchedule(null, 7, 65);
 assert.equal(CS.tothalCycle(65), 7);
 assert.equal(CS.tothalCycle(72), 8);
@@ -64,7 +92,8 @@ async function testDispatcher() {
   const start = game.indexOf('      function checkTothalShift(force = false) {');
   const end = game.indexOf('      window.forceTothalShift =', start);
   assert(start >= 0 && end > start);
-  const calendar = { day: 24 };
+  assert.match(game, /function onClockHour\(info\) \{[\s\S]*?if \(info\.hour === 0\) checkTothalShift\(\);/);
+  const calendar = { day: 23, time01: 0.75 - 1 / 1440 };
   const calls = [], releases = [];
   let savedCycle = 1;
   const world = { CalendarSystem: CS };
@@ -72,12 +101,15 @@ async function testDispatcher() {
     'performTothalShift', 'location', 'WildernessMapGenerator', 'refreshForcedTothalActiveZone', 'debugLog',
     'let _tothalShiftPromise = null, _tothalShiftedThisSession = true, currentArea = "town";\n' +
     game.slice(start, end) + '\nreturn { checkTothalShift, pending: () => _tothalShiftPromise };');
-  const dispatcher = make(world, calendar, () => CS.tothalCycle(calendar.day), () => savedCycle,
+  const dispatcher = make(world, calendar, () => CS.tothalCycle(calendar.day, calendar.time01), () => savedCycle,
     async (year, options) => {
       calls.push({ year, ...options });
       await new Promise(resolve => releases.push(resolve));
       savedCycle = year;
     }, { search: '' }, { zoneMapIds: () => [] }, async () => {}, () => {});
+  await dispatcher.checkTothalShift();
+  assert.equal(calls.length, 0, 'no regeneration before midnight');
+  calendar.time01 = 0.75;
   const first = dispatcher.checkTothalShift();
   const pending = dispatcher.pending();
   assert.equal(calls.length, 1);
@@ -86,6 +118,7 @@ async function testDispatcher() {
   // Crossing an entire cycle while the first generation is still in flight
   // must not replace the promise that wilderness entry is waiting on.
   calendar.day = 49;
+  calendar.time01 = 0;
   assert.equal(dispatcher.checkTothalShift(), pending);
   assert.equal(dispatcher.pending(), pending);
   releases.shift()();
