@@ -2,7 +2,7 @@
 // billboard batch; the CPU supplies live anatomical anchors, never particles.
 (function(global){
 'use strict';
-const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),EYES=Object.freeze(['eyes']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
+const HANDS=Object.freeze(['leftHand','rightHand']),FEET=Object.freeze(['leftFoot','rightFoot']),HEAD=Object.freeze(['head']),EYES=Object.freeze(['leftEye','rightEye']),EXTREMITIES=Object.freeze([...HANDS,...FEET]);
 const profile=(anchors,tint,shape,frequency,speed,size)=>Object.freeze({anchors,tint,shape,frequency,speed,size});
 // Palette and anatomical metaphors originate in the existing editor recipes.
 // Shape 0: wind arcs; 1: seals; 2: sparks; 3: hanging/ascending threads;
