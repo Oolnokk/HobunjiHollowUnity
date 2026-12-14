@@ -27355,7 +27355,7 @@
           // not the player's stale ground-facing frame. BodyYaw remains an
           // authored yaw delta while the tool path itself inherits reticle pitch.
           const reticleAligned = combatSwingAlignToReticle && (activeTool === 'ranged' || activeTool === 'harpoon' || activeTool === 'adventuring'); // A thrown torch follows the same pitched camera-reticle orbit as the hatchet.
-          const meleeOrbit = activeTool === 'weapon' && s_meleeReticleOrbit; // Default-on visual alignment; never alters hit detection or lunge movement.
+          const meleeOrbit = s_meleeReticleOrbit && (activeTool === 'weapon' || (activeTool === 'adventuring' && equipmentSlots.adventuring === 'torch' && combatSwingAnim === 'sweep' && !!combatSwingCone)); // Torch forehand shares the pitched melee orbit; its held throw and the jug retain their separate aim paths.
           const readyTransition = activeTool === 'ranged' ? combatSwingPose?.rangedReadyTransition : null; // Only authored crossbow/scatterbow transitions opt in.
           const recoveryStart = combatSwingSequence === 'load' ? WF : poseHoldFrac; // Windup-only reloads recover immediately after Windup.
           const recovery = readyTransition ? Math.max(0, Math.min(1, (progress - recoveryStart) / Math.max(1e-6, 1 - recoveryStart))) : 0; // Avoid computing a recovery blend for unrelated attacks.

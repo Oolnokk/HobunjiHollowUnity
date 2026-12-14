@@ -117,6 +117,19 @@ const assertDaylightMouth = map => {
 assertDaylightMouth(caveMap);
 assertRoofed(caveMap,'ordinary cave');
 {
+  // Real footprint sculpt: a stone exit reserves a short recess outside playable floor and retains a back wall.
+  const floor=[];for(let row=2;row<8;row++)for(let col=2;col<8;col++)floor.push([col,row]);
+  const map={id:'boundary-stone-exit-regression',cols:12,rows:12,floor,exitCol:4,exitRow:7,
+    exits:[{id:'den_exit',tiles:[[4,7]],puzzleCaveStoneExit:true}],
+    puzzleCaveExitWall:{col:4,row:7,side:'south',dx:0,dz:1}};
+  CavernGenerator.expandCavernMapData(map,[],()=>.5);
+  assert.deepEqual(map.mesh.puzzleExitRecess,[[4,8],[4,9]]);
+  assert(!map.mesh.exteriorMouth,'closed stone recess must not become a daylight aperture');
+  assert(map.floor.some(([c,r])=>c===4&&r===7),'entrance stays on the connected floor');
+  assert(map.outerRimTiles.some(([c,r])=>c===4&&r===8),'visual recess remains outside playable collision');
+  assert.equal(CavernEntranceLight.__test.mouthBounds(new Set(['4,7']),map,()=>0),null);
+}
+{
   // Reproduce a nominal exit strip whose last tile opens into another room.
   // The far side of the visual-only vestibule must be rock, not a second
   // way to see behind the window from an adjacent playable tile.

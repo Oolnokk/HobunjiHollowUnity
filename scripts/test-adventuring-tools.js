@@ -23,6 +23,7 @@ class Box3 {
 let activeTool = 'adventuring', heldMode = 'tool', area = 'farm';
 let fireContacts = 0, tentContacts = 0, ruinContacts = 0, throws = 0, persisted = [];
 let covered = false, raining = false, staggered = false;
+let cameraAim = { x: 1, y: 0, z: 0 }; // Can change during windup to expose accidental impact-time camera resampling.
 const swingSounds = []; // Standard combat swing cue must play once per accepted strike, including misses.
 let throwBeginCount = 0, throwCancelCount = 0, throwReleasePose = null; // Track press/release/cancel against the shared held pose.
 let heldTorchVisible = true; // Test the hatchet's hide-at-strike and restore-at-recovery ownership.
@@ -55,7 +56,9 @@ const world = {
     meleeHit(attacker, target, options) {
       assert.equal(attacker, player);
       const object = target || options.targetBox.object;
-      return object.inCone && (!options.acceptPoint || options.acceptPoint({}, {}));
+      // The production interaction aim bridge overrides angle-only requests; an explicit direction must survive it.
+      assert.ok(options.direction, 'every torch contact supplies its committed 3D direction');
+      return object.inCone && (!object.requiresUpwardAim || options.direction.y > 0.5) && (!options.acceptPoint || options.acceptPoint({}, {}));
     },
   },
   NearbyVolumeCollision: {
@@ -82,7 +85,7 @@ const deps = {
   THREE: { Vector3, Box3 },
   getActiveTool: () => activeTool, getHeldMode: () => heldMode,
   getEquippedTool: () => 'torch', getUnlocked: () => [], getCurrentArea: () => area,
-  getActiveScene: () => scene, getMeleeAimDirection: () => ({ x: 1, y: 0, z: 0 }),
+  getActiveScene: () => scene, getMeleeAimDirection: () => cameraAim,
   refreshActionBar() {}, selectTorch() { activeTool = 'adventuring'; },
   beginThrowVisual(duration, opts) { throwBeginCount++; assert.equal(duration, 1.04); assert.equal(opts.held, true); return true; },
   getThrowPoseProgress: () => 0.65,
@@ -278,6 +281,27 @@ const tip={parent:wallTorch,inCone:true};tip.matrixWorld={object:tip};
 wallTorch.userData.wallTorchFireAnchor=tip;wallTorch.children.push(tip);scene.children.push(wallTorch);
 torch.swingAtAim(cone);
 assert.equal(torch.isLit(),true,'wall torch uses its real tip rather than the bracket');
+// Raised wall fire must use the same committed pitch as the forehand, not a later camera bearing.
+torch.init(deps);
+tip.requiresUpwardAim = true;
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'a level swing cannot retrieve elevated flame outside its volume');
+cameraAim = { x: 1, y: 1, z: 0 }; // Non-unit aim is accepted and normalized by the visual owner.
+const raised = torch.forehandSwingVisual().options;
+assert.ok(Math.abs(raised.conePitch - Math.PI / 4) < 1e-10);
+const raisedCone = {rangePx: raised.coneRangePx, halfConeRad: raised.coneHalfConeRad, angle: raised.coneAngle, pitch: raised.conePitch};
+cameraAim = { x: 1, y: -1, z: 0 }; // Look down after starting the upward swing.
+covered = true;
+torch.swingAtAim(raisedCone);
+assert.equal(torch.isLit(),false,'even a correctly aimed raised swing cannot light through cover');
+covered = false;
+torch.swingAtAim(raisedCone);
+assert.equal(torch.isLit(),true,'raised flame receives the committed upward volume despite later camera movement');
+assert.ok(Math.abs(torch.debug.lastStrike.pitchDeg - 45) < 1e-10);
+assert.equal(torch.debug.lastStrike.collider,'pie-prism');
+cameraAim = { x: 0, y: 0, z: 0 };
+assert.equal(torch.forehandSwingVisual(),null,'invalid camera direction cannot start a swing');
+cameraAim = { x: 1, y: 0, z: 0 };
 torch.init(deps);scene.children.length=0;
 const cluster={name:'candle cluster',parent:scene,inCone:true,userData:{festivalWeatherFire:true,hobunjiAmbientFurnitureVfxKey:'candleCluster',
   authoredFurnitureData:{parts:[{id:'wick',transform:{x:0,y:.3,z:0,sy:.1}}],particleEmitters:[{type:'fire',attachedPartId:'wick'}]}}};

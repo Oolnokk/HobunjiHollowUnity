@@ -224,11 +224,15 @@
     const frameWidth=width+Math.max(.45,Number(options.sideThickness)||.95);
     const frameHeight=Math.max(height+.75,Number(options.roofHeight)||9);
     const depth=Math.max(.16,Number(options.wallDepth)||.31);
+    const nx=Math.abs(Number(options.nx)||0)===1?Math.sign(options.nx):0;
+    const nz=nx?0:(Number(options.nz)<0?-1:1); // Cardinal outward normal; the existing interior gate still defaults to +Z.
+    const extentX=Math.abs(nz)*frameWidth/2+Math.abs(nx)*depth+.9;
+    const extentZ=Math.abs(nx)*frameWidth/2+Math.abs(nz)*depth+.9; // Sample bounds follow the rotated wall, not the original south-only wall.
     const wall={
       tiles:new Map(),height:baseY+frameHeight,
-      bounds:{minX:options.x-frameWidth/2-.9,maxX:options.x+frameWidth/2+.9,
-        minZ:options.z-depth-.9,maxZ:options.z+depth+.9},
-      door:{x:options.x,z:options.z,nx:0,nz:1,baseY,outerHalfWidth:frameWidth/2,
+      bounds:{minX:options.x-extentX,maxX:options.x+extentX,
+        minZ:options.z-extentZ,maxZ:options.z+extentZ},
+      door:{x:options.x,z:options.z,nx,nz,baseY,outerHalfWidth:frameWidth/2,
         outerHeight:frameHeight,outerDepth:depth,openingHalfWidth:width/2,
         openingHeight:height,openingDepth:depth+.4},
     }; // The same sculpting field works for a locked puzzle gate and for a mined wall.
