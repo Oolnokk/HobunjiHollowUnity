@@ -77,7 +77,7 @@ planar.add('moralizedStamina',anatomy);planar.add('pactHealth',anatomy);
 for(let i=0;i<6;i++)planar.add('furiousStamina',anatomy);
 for(let i=0;i<4;i++)planar.add(i%2?'kindlingHealth':'burningHealth',anatomy);
 planar.end();const stats=planar.debugSnapshot();
-assert.equal(stats.warpAnchors,2);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
+assert.equal(stats.warpAnchors,4);assert.equal(stats.pebbleAnchors,12);assert.equal(stats.canonicalFireAnchors,8);assert.equal(fires,8);
 const main=scene.children.find(x=>x.name==='gpu_magic_status_batch'),warp=scene.children.find(x=>x.name==='gpu_magic_warp_batch'),rocks=scene.children.find(x=>x.name==='gpu_magic_pebbles_batch');
 assert.ok(warp&&rocks&&rocks.geometry.getAttribute('pebbleIndex').count>0);
 assert.equal(stats.pebblesPerAura,36);assert.equal(stats.pebbles,432);
@@ -138,7 +138,7 @@ for(const nodeMaterials of [false,true]){
  const cases=[['frostbittenStamina',0,2],['furiousStamina',1,3],['mirroredHealth',2,2],['unshackledStamina',3,3],['hypedStamina',4,2]];
  daughters.begin(camera,clock);
  for(const [id,family,variant] of cases){
-   const phase=(cycle-clock*(family>=3?.55:1)*.22-G.familySeeds[family]*.159)/.159;
+   const phase=cycle/.22-clock*(family>=3?.55:1)-G.familySeeds[family];
    daughters.add(id,daughterAnatomy,phase,null,variant,id==='hypedStamina'?'#33dd99':null,'hands');
  }
  daughters.end();assert.equal(daughters.debugSnapshot().daughterVolumes,5);
@@ -163,28 +163,15 @@ for(const nodeMaterials of [false,true]){
  daughters.dispose();
 }
 scene.remove(daughterRoot);daughterSource.geometry.dispose();daughterSource.material.dispose();assert.equal(scene.children.length,0);
-// Eye volume centers must remain at the authored world anchor, including
-// with a transformed scene or orbiting camera. No generic camera offset.
-const eyeScene=new T.Scene();eyeScene.position.set(1,-.3,.2);eyeScene.rotation.y=.45;eyeScene.scale.setScalar(1.2);
-const eyeCam=new T.PerspectiveCamera(50,1,.1,100),expectedEye=new T.Vector3(.12,.88,.04),eyeWorld=new T.Vector3(),eyeSize=new T.Vector3();
-const oneEye={resolve(id,out){return id==='rightEye'?out.copy(expectedEye):null;}};
+// Suspended eye rendering preserves authored eye coordinates and never
+// consumes a GPU anchor, even when requested through an explicit target.
 for(const nodeMaterials of [false,true]){
- context.HobunjiRenderer={nodeMaterials};const b=G.createBatch(eyeScene,8);
- for(const angle of [0,Math.PI/2,Math.PI]){
-   eyeCam.position.set(Math.sin(angle)*5,1,Math.cos(angle)*5);eyeCam.lookAt(0,0,0);
-   b.begin(eyeCam,1);b.add('entrancedHealth',oneEye);b.end();eyeScene.updateMatrixWorld(true);
-   const eye=eyeScene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));
-   assert.ok(eye);assert.equal(b.debugSnapshot().limbAnchors,1);eye.getWorldPosition(eyeWorld);eye.getWorldScale(eyeSize);
-   assert.ok(eyeWorld.distanceTo(expectedEye)<1e-7,'eye sphere center is camera independent and equals the authored world anchor');
-   for(const axis of ['x','y','z'])assert.ok(Math.abs(eyeSize[axis]-.13*.3*1.38)<1e-7,'eye volume uses the new spherical 30% scale');
-   assert.equal(eye.material.uniforms.warpStrength.value,.3);
- }
- // Explicitly authored layout offsets remain available, but are never implicit.
- const eyeKey=G.layoutKey('entrancedHealth','rightEye');layout.set(eyeKey,{scale:[1,1,1],offset:[.015,-.02,.01]});
- b.begin(eyeCam,2);b.add('entrancedHealth',oneEye);b.end();eyeScene.updateMatrixWorld(true);
- const eye=eyeScene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));eye.getWorldPosition(eyeWorld);
- assert.ok(eyeWorld.distanceTo(expectedEye.clone().add(new T.Vector3(.015,-.02,.01)))<1e-7);layout.reset(eyeKey);
- b.dispose();assert.equal(eyeScene.children.length,0);
+ context.HobunjiRenderer={nodeMaterials};const b=G.createBatch(scene,8);
+ b.begin(camera,1);for(const id of ['entrancedHealth','panickedStamina','falseBearing','dread'])b.add(id,anatomy);
+ b.add('hypedStamina',anatomy,0,null,0,null,'eyes');b.end();
+ assert.equal(b.debugSnapshot().anchors,0);assert.equal(b.debugSnapshot().limbAnchors,0);
+ assert.equal(G.targets.eyes,undefined);assert.ok(!G.animations.includes('Shout'));
+ b.dispose();assert.equal(scene.children.length,0);
 }
 // Static casing geometry and direction are independent of live movement.
 const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
@@ -193,7 +180,7 @@ context.HobunjiRenderer={nodeMaterials:false};
 const casingBatch=G.createBatch(scene,8);
 casingBatch.begin(camera,4);casingBatch.add('temperedFooting',casingAnatomy,0,{x:1,y:0});casingBatch.end();
 assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().pebbleAnchors,0);
-const stone=scene.children.find(o=>o.visible&&o.material?.vertexColors&&o.geometry?.userData?.crystalShell);assert.ok(stone);const stoneMatrix=stone.matrix.clone(),stoneGeometry=stone.geometry;assert.ok(stoneGeometry.userData.crystalShell.spikes>0);assert.equal(stoneGeometry.userData.crystalShell.direction.join(','),'0,0,-1');assert.equal(stoneGeometry.getAttribute('position').count/3,stoneGeometry.userData.crystalShell.sourceTriangles+14*stoneGeometry.userData.crystalShell.spikes);
+const stone=scene.children.find(o=>o.visible&&o.material?.vertexColors&&o.geometry?.userData?.crystalShell);assert.ok(stone);const stoneMatrix=stone.matrix.clone(),stoneGeometry=stone.geometry;assert.ok(stoneGeometry.userData.crystalShell.spikes>0);assert.equal(stoneGeometry.userData.crystalShell.direction.join(','),'0,0,-1');assert.equal(stone.material.map.name,'carved_smooth.png');assert.equal(stoneGeometry.attributes.uv.count,stoneGeometry.attributes.position.count);assert.equal(stoneGeometry.getAttribute('position').count/3,stoneGeometry.userData.crystalShell.sourceTriangles+14*stoneGeometry.userData.crystalShell.spikes);
 casingBatch.begin(camera,5);casingBatch.add('temperedFooting',casingAnatomy,0,{x:-1,y:0});casingBatch.end();assert.ok(stoneMatrix.equals(stone.matrix));assert.equal(stone.geometry,stoneGeometry);
 assert.equal(layout.crystalRadius('temperedFooting'),.9);
 assert.ok(layout.setCrystalRadius('temperedFooting',.35));assert.equal(layout.crystalRadius('frostbittenStamina'),.9);
@@ -230,7 +217,7 @@ for(let y=3;y<31;y++)for(let x=4;x<22;x++)if(!(x>=10&&x<16&&y>=10&&y<16))alpha[(
 const portraitCanvas={width:36,height:36,getContext(){return {getImageData(){alphaReads++;return {data:alpha};}}}};
 portraitAvatar.userData={sourceCanvas:portraitCanvas,portraitModelWidth:1,portraitModelHeight:1,neckRig:{available:true,skinnedPlane:portraitMesh}};
 const shell=context.ParticleAnatomy.createPortraitAuraShell(T,portraitAvatar);
-assert.ok(shell);assert.ok(shell.update());assert.equal(shell.stats().cells,18*28-36);assert.equal(alphaReads,1);
+assert.ok(shell);assert.ok(shell.update());assert.ok(shell.mesh.geometry.userData.portraitAura.smoothedBoundary>0);assert.equal(shell.stats().cells,18*28-36);assert.equal(alphaReads,1);
 const sg=shell.mesh.geometry,positions=sg.attributes.position,base=positions.array.slice(),initialVersion=positions.version;
 assert.ok(shell.update());assert.equal(positions.version,initialVersion);
 const centroid=new T.Vector3();shell.center(centroid);assert.ok(centroid.x<0);
@@ -271,10 +258,9 @@ load('docs/js/status-vfx.js');
 const S=context.StatusVfx;const advance=ms=>{clock+=ms;tick({deltaMs:ms});};
 S.initialize(player);assert.equal(enabled,true);advance(125);
 assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
-S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,4);
-S.changed(player,'hypedStamina',0);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
+S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
 root.visible=false;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,0);
 root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
-S.changed(player,'falseBearing',0);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
+S.changed(player,'hypedStamina',0);S.changed(player,'falseBearing',0);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
 assert.equal(scene.children.length,1); // No leaked batch; only original actor root remains.
 console.log('GPU magic: full enhanced catalogue, real WGSL/GLSL material construction, instance bounds, stable uploads, missing anchors, visibility and status cleanup passed.');
