@@ -2099,7 +2099,11 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
   }
 
   function install() {
-    if (!comparisonRuntimeReady() || !ensureUi()) return false;
+    if (!document.getElementById(TAB_ID) && !ensureUi()) return false;
+    const tab = document.getElementById(TAB_ID); // Mount the panel early so its input/presentation adapters can attach during repository loading.
+    const ready = comparisonRuntimeReady();
+    if (tab.disabled !== !ready) tab.disabled = !ready;
+    if (!ready || !ensureUi()) return false; // Expose the actionable API only after the runtime is ready.
     window.HobunjiFullCharacterScaleComparison = Object.freeze({
       enter,
       exit,
