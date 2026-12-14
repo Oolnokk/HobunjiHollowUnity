@@ -199,7 +199,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 200% of available speed on the ground and 300% in midair at 100 points; 50 points exactly cancels normal movement directly against the wind on the ground; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 133.3% of available speed on the ground and 200% in midair at 100 points; direct full-speed movement against the wind stops at 50 points in midair or 75 on the ground; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -705,7 +705,7 @@
     const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
     const reference = Math.max(0, Number.isFinite(suppliedReference) ? suppliedReference : Math.hypot(baseX, baseY)); // In the same units as the caller's vector (velocity or displacement).
     const airMultiplier = windAirMultiplier(entity, options.airborne); // Only wind changes, never authored steering or vertical physics.
-    const strength = reference * (amount / 50) * airMultiplier; // 50 points cancel full-speed opposing ground movement; Footing cost remains independent.
+    const strength = reference * (amount * airMultiplier / 75); // Opposing full-speed movement cancels at 75 on the ground or 50 in midair; Footing cost is independent.
     const voluntary = options.voluntary === false ? 0 : Math.hypot(baseX, baseY);
     const dot = voluntary > 1e-8 ? (baseX * direction.x + baseY * direction.y) / voluntary : 0;
     const alignment = Math.max(0, Math.min(1, dot));
