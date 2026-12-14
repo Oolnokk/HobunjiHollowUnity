@@ -1430,7 +1430,7 @@
 
   function isOrdinaryGroundWildlife(c) {
     return !!c && !c.isBandit && !c.isCompanion && !c.banditCompanion && !c.def?.isFlyingSpecies &&
-      !!(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased);
+      !!(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased || c.veteran); // Denless veterans still need the same embedded-terrain recovery.
   }
 
   // Recover only confirmed embedded ordinary ground animals, at the existing
