@@ -391,6 +391,11 @@ babyHand.userData.shattercaskKeepsOwnDepth = true;
 babyHand.material.transparent = false;
 babyHand.material.depthTest = true;
 const heldLoad = makeMesh('hand_carried_burden'); // Must retain its original layer while the back is occupied.
+const heldChild = makeMesh('held_family_child'); // The in-arms child must precede its own rear portrait in every sorter.
+const heldChildLimb = makeMesh('held_family_child_limb'); // Rear-view limb enters the same transparent stage.
+heldChild.renderOrder = 1.4; heldChildLimb.renderOrder = 1.39;
+heldChild.userData.hobunjiFamilyBabyPhysicalCarry = true;
+heldChildLimb.userData.familyBabyLimbPart = true;
 const rearReplacement = makeMesh('shattercask_carrier_rear_only_xray'); // Normal skinned owner's visible rear pass while stowed.
 rearReplacement.userData.shattercaskRearOverlay = true;
 stowedLoad.renderOrder = 2.15;
@@ -399,6 +404,7 @@ rearReplacement.renderOrder = 2.05;
 windowStub.Shattercasks = {
   backCarriedInfo: () => ({ kind: stowedLoad.userData.hobunjiFamilyBabyPhysicalCarry ? 'familyBaby' : 'witchBomb' }),
   isStowedSortMesh: mesh => mesh === stowedLoad || mesh === babyHand,
+  isHeldBabySortMesh: mesh => mesh === heldChild || mesh === heldChildLimb,
   stowedDepthParts: () => stowedLoad.userData.hobunjiFamilyBabyPhysicalCarry ? [babyHand] : [],
 };
 for (const skinned of [false, true]) for (const inward of [false, true]) {
@@ -424,7 +430,8 @@ for (const skinned of [false, true]) for (const inward of [false, true]) {
     productionDraw(sorterRenderer, order, () => {
       const hand = drawItem(babyHand); // Checks the opaque-to-transparent handoff in the actual base-draw transaction.
       const load = drawItem(stowedLoad); // The same sorter stage applies to ordinary furniture and babies.
-      const items = [frontItem, load, ...petItems, rearItem, drawItem(ownerHatBack), drawItem(ownerHatFront)];
+      const heldChildItem = drawItem(heldChild), heldLimbItem = drawItem(heldChildLimb); // Both share the carrier's actor slot.
+      const items = [frontItem, load, ...petItems, rearItem, drawItem(ownerHatBack), drawItem(ownerHatFront), heldChildItem, heldLimbItem];
       if (baby) {
         assert.equal(babyHand.material.transparent, true, 'the modeled limb joins the pet sort queue');
         assert.equal(babyHand.material.depthWrite, true, 'the modeled limb retains depth writing');
@@ -434,6 +441,8 @@ for (const skinned of [false, true]) for (const inward of [false, true]) {
       if (order) items.push(drawItem(nearbyNpcPortrait));
       if (!manual) items.push(drawItem(heldLoad));
       items.reverse().sort(sorterRenderer.sort);
+      assert.ok(items.indexOf(heldLimbItem) < items.indexOf(heldChildItem), 'held limb precedes held portrait');
+      assert.ok(items.indexOf(heldChildItem) < items.indexOf(rearItem), 'held child precedes its owner rear even with a shoulder pet and stowed load');
       for (const petItem of petItems) {
         assert.ok(items.indexOf(rearItem) < items.indexOf(petItem), 'the rear portrait stays behind the pet');
         assert.ok(items.indexOf(petItem) < items.indexOf(load), 'the stowed load paints over every pet card');
@@ -454,6 +463,18 @@ assert.throws(() => productionDraw(sorterRenderer, null, () => {
   throw new Error('interrupted stowed baby draw');
 }, true), /interrupted stowed baby draw/);
 assert.equal(babyHand.material.transparent, false, 'an interrupted world draw restores the limb material');
+// Also exercise the held-only path: the replacement rear must retain the owner stage without a back load.
+windowStub.Shattercasks.backCarriedInfo = () => null;
+for (const inward of [false,true]) for (const manual of [false,true]) {
+  pet.__hobunjiShoulderFacingInward = inward;
+  use(pet,true); useManual=manual;
+  productionSort(sorterRenderer,null,()=>{
+    const rear=drawItem(rearReplacement), child=drawItem(heldChild), limb=drawItem(heldChildLimb);
+    const items=[rear,child,limb].sort(sorterRenderer.sort);
+    assert.deepEqual(items.map(item=>item.object),[heldChildLimb,heldChild,rear],
+      'held-only rear replacement retains owner-local ordering in every shoulder orientation');
+  });
+}
 delete windowStub.Shattercasks;
 use(pet, true); // Restore the original rigid owner for detachment assertions.
 testFacing(true);
