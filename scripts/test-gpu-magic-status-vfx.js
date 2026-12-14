@@ -212,6 +212,51 @@ assert.equal(layout.setCrystalRadius('windblownStamina',.3),false);
 casingBatch.begin(camera,6);casingBatch.add('frostbittenStamina',casingAnatomy);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().limbWarpDraws,0);
 casingBatch.begin(camera,7);casingBatch.add('leadboundStamina',casingAnatomy,0,null,undefined,null,null,.5);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(scene.children.find(o=>o.visible&&o.material?.name==='gpu_magic_lead_wrap_glsl').material.uniforms.progress.value,.5);
 casingBatch.dispose();scene.remove(casingRoot);assert.equal(scene.children.length,0);
+// Portrait silhouettes use real Three skinning and the real portrait
+// tracker, not a rectangular billboard or per-opaque-pixel object.
+const oldPortraitApi=context.PNGPlaneAvatar;
+load('docs/js/png-plane-avatar.js');
+const avatarApi=context.PNGPlaneAvatar;avatarApi.setPortraitsFlipped(false);
+const portraitAvatar=new T.Group(),portraitGeo=new T.PlaneGeometry(1,1).toNonIndexed();
+portraitGeo.userData={segmentsX:1,segmentsY:1,portraitGridRows:[0,1],portraitGridU0:0,portraitGridU1:1};
+const pp=portraitGeo.getAttribute('position'),skinIndices=[],skinWeights=[];
+for(let i=0;i<pp.count;i++){skinIndices.push(pp.getY(i)>0?1:0,0,0,0);skinWeights.push(1,0,0,0);}
+portraitGeo.setAttribute('skinIndex',new T.Uint16BufferAttribute(skinIndices,4));portraitGeo.setAttribute('skinWeight',new T.Float32BufferAttribute(skinWeights,4));
+const portraitMat=new T.MeshBasicMaterial(),portraitMesh=new T.SkinnedMesh(portraitGeo,portraitMat),bodyBone=new T.Bone(),headBone=new T.Bone();
+bodyBone.add(headBone);portraitMesh.add(bodyBone);portraitAvatar.add(portraitMesh);scene.add(portraitAvatar);portraitAvatar.updateMatrixWorld(true);portraitMesh.bind(new T.Skeleton([bodyBone,headBone]));
+let alphaReads=0;const alpha=new Uint8ClampedArray(36*36*4);
+// Asymmetric opaque rectangle with a transparent internal hole.
+for(let y=3;y<31;y++)for(let x=4;x<22;x++)if(!(x>=10&&x<16&&y>=10&&y<16))alpha[(y*36+x)*4+3]=255;
+const portraitCanvas={width:36,height:36,getContext(){return {getImageData(){alphaReads++;return {data:alpha};}}}};
+portraitAvatar.userData={sourceCanvas:portraitCanvas,portraitModelWidth:1,portraitModelHeight:1,neckRig:{available:true,skinnedPlane:portraitMesh}};
+const shell=context.ParticleAnatomy.createPortraitAuraShell(T,portraitAvatar);
+assert.ok(shell);assert.ok(shell.update());assert.equal(shell.stats().cells,18*28-36);assert.equal(alphaReads,1);
+const sg=shell.mesh.geometry,positions=sg.attributes.position,base=positions.array.slice(),initialVersion=positions.version;
+assert.ok(shell.update());assert.equal(positions.version,initialVersion);
+const centroid=new T.Vector3();shell.center(centroid);assert.ok(centroid.x<0);
+const edges=new Map(),si=sg.index;for(let i=0;i<si.count;i+=3)for(let j=0;j<3;j++){const a=si.getX(i+j),b=si.getX(i+(j+1)%3),key=[a,b].sort((a,b)=>a-b).join(':');edges.set(key,(edges.get(key)||0)+1);}
+assert.ok([...edges.values()].every(n=>n===2),'shell is watertight, including around transparent holes');
+avatarApi.setPortraitsFlipped(true);assert.ok(shell.update());shell.center(centroid);assert.ok(centroid.x>0);
+avatarApi.setPortraitsFlipped(false);assert.ok(shell.update());assert.ok(base.every((v,i)=>Math.abs(v-positions.array[i])<1e-6));
+headBone.rotation.z=.3;assert.ok(shell.update());assert.ok(base.some((v,i)=>Math.abs(v-positions.array[i])>1e-4));assert.equal(alphaReads,1);
+shell.dispose();
+const portraitAnatomy={avatar:portraitAvatar,resolve(){return null;}};
+for(const nodeMaterials of [false,true]){
+ context.HobunjiRenderer={nodeMaterials};const batch=G.createBatch(scene,12);
+ batch.begin(camera,2);batch.add('frostbittenStamina',portraitAnatomy,0,null,0,null,'portrait');batch.add('hypedStamina',portraitAnatomy,0,null,4,'#ffdd99','portrait');batch.end();
+ const stats=batch.debugSnapshot();assert.equal(stats.portraitVolumes,1);assert.equal(stats.portraitCells,18*28-36);assert.equal(stats.limbAnchors,1);assert.equal(stats.stackedLimbs,1);assert.equal(stats.limbDraws,1);
+ const surface=scene.children.find(o=>o.visible&&o.geometry?.userData?.portraitAura&&o.name.startsWith('gpu_magic_limb_light'));assert.ok(surface);
+ assert.equal(surface.material.uniforms.deformStrength.value,.24);
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(surface,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}
+ else assert.match(surface.material.vertexShader,/deformStrength/);
+ const reads=alphaReads,version=surface.geometry.attributes.position.version;
+ batch.begin(camera,3);batch.add('hypedStamina',portraitAnatomy,0,null,4,null,'portrait');batch.end();
+ assert.equal(alphaReads,reads);assert.equal(surface.geometry.attributes.position.version,version);
+ batch.begin(camera,4);batch.end();assert.equal(batch.debugSnapshot().portraitVolumes,0);assert.equal(surface.visible,false);
+ batch.dispose();assert.equal(scene.children.length,1);
+}
+scene.remove(portraitAvatar);portraitGeo.dispose();portraitMat.dispose();portraitMesh.skeleton.dispose();avatarApi.setPortraitsFlipped(true);context.PNGPlaneAvatar=oldPortraitApi;
+assert.equal(scene.children.length,0);
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
 // recipe tests separately cover blood/puffs and their reserved budgets.
 let tick,enabled=false,clock=0;
