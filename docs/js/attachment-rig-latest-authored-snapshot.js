@@ -9,7 +9,7 @@
   const base = selfUrl || new URL('./js/', location.href);
   const needsAgeAuthoring = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname); // Only the editor needs family age defaults ahead of lineup.
   const urls = [
-    new URL('../config/character-rig-scale-defaults.js?v=20261213nuhonganSize90v1', base).href,
+    new URL('../config/character-rig-scale-defaults.js?v=20261214h20a6f9c', base).href,
     ...(needsAgeAuthoring ? [
       new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
