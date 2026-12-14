@@ -1566,7 +1566,7 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     assert(RS.sampleWindblown(direct,visualWind),'restored stacks are ready before movement');
     assert.equal(windRolls,3);
     context.GameRandom.random = () => 0;
-    close(east.x, 400); close(east.y, 0); close(east.footingCost, 10);
+    close(east.x, 400); close(east.y, 0); close(east.footingCost, 40);
     const west = RS.composeMovement(target, -100, 0, opts);
     close(west.x, 200); close(west.footingCost, 0);
     const north = RS.composeMovement(target, 0, 100, opts);
@@ -1575,7 +1575,7 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     close(idle.x, 300); close(idle.footingCost, 0);
     const airOpts = { ...opts, airborne: true }; // One tuning value governs every native airborne caller.
     const airEast = RS.composeMovement(target, 100, 0, airOpts);
-    close(airEast.x, 550); close(airEast.footingCost, 15);
+    close(airEast.x, 550); close(airEast.footingCost, 60);
     const airWest = RS.composeMovement(target, -100, 0, airOpts);
     close(airWest.x, 350); close(airWest.footingCost, 0);
     const airIdle = RS.composeMovement(target, 0, 0, airOpts);
@@ -1592,7 +1592,7 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     RS.addAffliction(carrier, 'windblownStamina', 100);
     const airPair = RS.composeMountedMovement(target, carrier, 100, 0, airOpts);
     close(airPair.x, 1000);
-    close(airPair.riderMotion.footingCost, 15); close(airPair.carrierMotion.footingCost, 15);
+    close(airPair.riderMotion.footingCost, 60); close(airPair.carrierMotion.footingCost, 60);
     target.footing = 100;
     RS.beginMovementFrame(target);
     assert(!RS.windMovementHandled(target));
@@ -1602,11 +1602,11 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     RS.commitMovement(target, east, 0); // Blocked collision does not spend Footing.
     close(target.footing, 100);
     RS.commitMovement(target, east, .5); // Only actual movement costs Footing.
-    close(target.footing, 95);
+    close(target.footing, 80);
     for (let i = 0; i < 10; i++) {
       RS.commitMovement(target, RS.composeMovement(target, 1, 0, { reference: 1, dt: .01 }), 1);
     }
-    close(target.footing, 94); // Fractional costs are accumulated, not rounded up per frame.
+    close(target.footing, 76); // Fractional costs are accumulated, not rounded up per frame.
     context.GameRandom.random = () => .25; // Northward wind, even at maximum stack.
     RS.addAffliction(target, 'windblownStamina', 1);
     const changed = RS.composeMovement(target, 100, 0, opts);
@@ -1619,13 +1619,13 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     assert.equal(RS.sampleWindblown(carrier, visualWind), false, 'cleansed actor has no visual wind');
     context.FeyIllusions = { movementRotationRad: () => Math.PI / 2 };
     const combined = RS.composeMovement(target, 100, 0, opts);
-    close(combined.x, 0); close(combined.y, 400); close(combined.footingCost, 10);
+    close(combined.x, 0); close(combined.y, 400); close(combined.footingCost, 40);
     const alreadyRotated = RS.composeMovement(target, 0, 100, { ...opts, rotationApplied: true });
     close(alreadyRotated.x, combined.x); close(alreadyRotated.y, combined.y);
     const dodge = RS.composeMovement(target, 0, -100, { ...opts, mode: 'dodge', rotationApplied: true });
     close(dodge.y, 200); close(dodge.footingCost, 0);
     const lunge = RS.composeMovement(target, 0, 100, { ...opts, mode: 'lunge', rotationApplied: true });
-    close(lunge.y, 400); close(lunge.footingCost, 10);
+    close(lunge.y, 400); close(lunge.footingCost, 40);
     RS.addAffliction(target, 'weightlessStamina', 25);
     RS.addAffliction(target, 'leadboundStamina', 50);
     RS.applyTimedDebuff(target, 'heavy', 12, { stacks: 8, power: 2 });
