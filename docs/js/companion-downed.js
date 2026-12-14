@@ -314,6 +314,7 @@
     onCompanionSpawned,
     isDowned,
     hasDowned,
+    liveDownedActors,
     revive,
     reviveAll,
     getHoldButton,

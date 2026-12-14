@@ -289,6 +289,10 @@
       try { return readWorldField(worldId, 'ruinProgress') || null; } catch { return null; }
     },
     saveRuinProgress: (worldId, value) => writeField(worldId, 'ruinProgress', value),
+    loadTribalTentBurns(worldId) {
+      try { return readWorldField(worldId,'tribalTentBurns') || null; } catch { return null; }
+    },
+    saveTribalTentBurns: (worldId,value) => writeField(worldId,'tribalTentBurns',value),
     loadBanditRetirements(worldId) { // Defeated outdoor camps are shared world state, not per-character progress.
       try { return readWorldField(worldId, 'banditRetirements') || null; } catch { return null; }
     },

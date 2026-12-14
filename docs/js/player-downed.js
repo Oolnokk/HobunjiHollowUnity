@@ -89,7 +89,7 @@
     player.invulnUntil = now() + CONFIG.reviveInvulnSeconds * 1000;
     window.Rootledoots?.noteDown?.(null, 0); // A rescued player must not carry old ambush overkill into a later unrelated death.
     lastEvent = { type: 'second-wind', reason, at: Date.now() };
-    deps.showToast?.('💨 Second Wind! You get back up.', true);
+    deps.showToast?.(reason === 'tribal-rescue' ? 'A friendly tribal hunter helped you back up!' : '💨 Second Wind! You get back up.', true);
     refreshHud();
     return true;
   }
