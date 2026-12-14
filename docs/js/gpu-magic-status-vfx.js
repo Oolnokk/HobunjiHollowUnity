@@ -18,7 +18,7 @@ const profiles=Object.freeze({
  resoluteHealth:profile(HEAD,0xe8efff,11,5,0.48,.74),
  mirroredHealth:profile(HANDS,0xb0c7dd,9,4,.65,.55),
  windblownStamina:profile(FEET,0xcdeaff,6,3,2.7,.65),
- leadboundStamina:profile(FEET,0xbda48a,8,3,-.35,.62),
+ leadboundStamina:profile(FEET,0x777e88,8,3,-.35,.62),
  soulweightedHealth:profile(HEAD,0x9274bb,9,3,.8,.75),
  veilmarkedHealth:profile(HEAD,0xe9baff,4,5,1.35,.70),
  currentStamina:profile(FEET,0x7ad9ff,7,5,4.5,.58),
@@ -29,7 +29,7 @@ const profiles=Object.freeze({
  panickedStamina:profile(EYES,0xffae55,12,9,0.68,.72),
  hypedStamina:profile(HANDS,0xffef9b,12,4,0.62,.63),
  entrancedHealth:profile(EYES,0xd2a0ee,12,6,0.55,.57),
- frostbittenStamina:profile(EXTREMITIES,0xc9eaff,7,6,3.6,.46),
+ frostbittenStamina:profile(FEET,0xc9eaff,7,6,3.6,.46),
  burningHealth:profile(FEET,0xffad4e,8,8,2.1,.53), // Sparks, not a replacement flame renderer.
  kindlingHealth:profile(HANDS,0xe5a246,8,3,.38,.46),
  rentHealth:profile(HEAD,0x8c80af,4,3,-.45,.68),
@@ -409,6 +409,38 @@ function createLimbPool(T,scene,node,warpContext,limit){
  return {begin,add,end,dispose,markFire(root,fire){const r=active.get(root);if(r)r.fire=fire;},hasFire(root){return !!active.get(root)?.fire;}};
 }
 
+// Cosmetic casings reuse the furniture editor's faceted ice/stone geometry.
+// Default rig-forward is +Z: stone tips are fixed toward local -Z, not velocity.
+function createCasingPool(T,scene,limit){
+ const slots=[],cap=Math.min(24,limit*2),geo=new T.SphereGeometry(.5,12,8),metal=new T.MeshStandardMaterial({color:0x777e88,metalness:.65,roughness:.55});
+ const center=new T.Vector3(),extent=new T.Vector3(),matrix=new T.Matrix4(),offset=new T.Matrix4(),inv=new T.Matrix4(),local=new T.Matrix4(),rotation=new T.Matrix4(),fit=new T.Matrix4(),q=new T.Quaternion(),scale=new T.Vector3(),box=new T.Box3();
+ const bounds=new WeakMap(),generated=new Map();let used=0; // Fit only once per actual foot root; never scan vertices in a frame.
+ function spike(kind){
+   if(generated.has(kind))return generated.get(kind);
+   const generator=global.IceStalagmiteCoverage;if(!generator?.build)return null;
+   const root=new T.Group(),g=new T.BoxGeometry(1,.35,1),m=new T.MeshBasicMaterial(),part=new T.Mesh(g,m);part.userData.authoredPartId='auraFoot';root.add(part);
+   const stone=kind==='temperedFooting',layer=generator.build(T,root,{kind:stone?'stoneStalagmites':'iceStalagmites',target:'all',count:7,density:1,seed:'aura-'+kind,radius:.19,iceHeightMin:.38,iceHeightMax:.8,iceCluster:2,iceEngulf:.4,iceFootprintPadding:.03,iceFacets:5,iceTipSharpness:.8,iceLean:.24,color:stone?0xa58a72:0x9cd7f2,iceOpacity:.88});
+   g.dispose();m.dispose();const mesh=layer?.children?.[0];if(!mesh)return null;generated.set(kind,mesh);return mesh;
+ }
+ function binding(root){
+   let b=bounds.get(root);if(b)return b;root.updateWorldMatrix(true,true);local.copy(root.matrixWorld).invert();box.makeEmpty();const meshes=[];
+   root.traverse(o=>{if(!o.isMesh||!o.visible||!o.geometry?.attributes?.position)return;if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();if(!o.geometry.boundingBox)return;meshes.push(o);box.union(o.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(local,o.matrixWorld)));});
+   if(box.isEmpty())return null;b={meshes,center:box.getCenter(new T.Vector3()),size:box.getSize(new T.Vector3())};bounds.set(root,b);return b;
+ }
+ function emit(g,m,world,sx,sy,sz,b){if(used>=cap)return;let o=slots[used++];if(!o){o=new T.Mesh(g,m);o.matrixAutoUpdate=false;o.frustumCulled=false;o.raycast=()=>{};o.userData.noOutline=true;scene.add(o);slots.push(o);}o.geometry=g;o.material=m;o.visible=true;offset.makeScale(sx,sy,sz);offset.setPosition(b.x*(1-sx),b.y*(1-sy),b.z*(1-sz));o.matrix.multiplyMatrices(world,offset);o.matrixWorldNeedsUpdate=true;}
+ return {begin(){used=0;inv.copy(scene.matrixWorld).invert();},add(id,root,position,amount){
+   if(used>=cap||!(amount>0))return;const t=Math.max(.001,Math.min(1,amount)),ease=t*t*(3-2*t),b=root&&binding(root);
+   if(id==='leadboundStamina'){
+     if(b){root.updateWorldMatrix(true,true);for(const o of b.meshes){if(!o.visible)continue;matrix.multiplyMatrices(inv,o.matrixWorld);const c=o.geometry.boundingBox.getCenter(center);emit(o.geometry,metal,matrix,1.07,1.08*ease,1.07,c);}return;}
+     matrix.compose(position,q.identity(),scale.set(.36,.27,.42));emit(geo,metal,matrix,1,ease,1,center.set(0,0,0));return;
+   }
+   const mesh=spike(id);if(!mesh)return;
+   if(b){root.updateWorldMatrix(true,false);matrix.multiplyMatrices(inv,root.matrixWorld);center.copy(b.center);extent.copy(b.size);}else{matrix.makeTranslation(position.x,position.y,position.z);center.set(0,0,0);extent.set(.36,.27,.42);}
+   fit.makeScale(Math.max(.08,extent.x),Math.max(.08,extent.y)*ease,Math.max(.08,extent.z));fit.setPosition(center.x,center.y,center.z);
+   rotation.makeRotationX(id==='temperedFooting'?-Math.PI*.46:Math.PI);matrix.multiply(fit).multiply(rotation);
+   emit(mesh.geometry,mesh.material,matrix,1,1,1,center.set(0,0,0));
+ },end(){for(let i=used;i<slots.length;i++){slots[i].visible=false;slots[i].geometry=geo;slots[i].material=metal;}return used;},dispose(){for(const o of slots)scene.remove(o);for(const o of generated.values()){o.geometry.dispose();o.material.dispose();}geo.dispose();metal.dispose();}};
+}
 function createBatch(scene,limit=capacity,options={}){
  const T=global.THREE;if(!scene||!T?.InstancedMesh||!T?.InstancedBufferAttribute)return null;
  const cap=Math.max(1,Math.min(capacity,Math.floor(limit)||capacity));
@@ -429,7 +461,7 @@ function createBatch(scene,limit=capacity,options={}){
  const viewRotation=new T.Quaternion(),billboardRotation=new T.Quaternion(),roll=new T.Quaternion(),axis=new T.Vector3(0,0,1),flow=new T.Vector3(); // Project actual world movement direction into the camera-facing wind artwork.
  const node=!!(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial),warpContext=options.refractionContext;
  let warp=null,pebbles=null,warpCount=0,pebbleCount=0,fireCount=0,fireSource=options.fireTemplate||null,loadingFire=false,previousTime=null,fireDelta=0;
- const limbs=createLimbPool(T,scene,node,warpContext,cap);let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
+ const limbs=createLimbPool(T,scene,node,warpContext,cap),casings=createCasingPool(T,scene,cap);let casingCount=0;let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
  const fireSlots=[],MAX_FIRE_ANCHORS=8; // Canonical mini fire is capped separately; no extra ambient emitters for offscreen actors.
  function aux(kind){
    const isWarp=kind==='warp',g=isWarp?new T.PlaneGeometry(1,1):pebbleGeometry(T),m=isWarp?warpMaterial(T,node):pebbleMaterial(T,node),a=new T.InstancedBufferAttribute(new Float32Array(cap*4),4);
@@ -465,14 +497,14 @@ function createBatch(scene,limit=capacity,options={}){
    count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready){limbs.begin(0);return;}
-   scene.updateWorldMatrix(true,false);inverse.copy(scene.matrixWorld).invert();sceneLinear.setFromMatrix4(inverse);
+   scene.updateWorldMatrix(true,false);casings.begin();inverse.copy(scene.matrixWorld).invert();sceneLinear.setFromMatrix4(inverse);
    camera.getWorldQuaternion(cameraRotation);viewRotation.copy(cameraRotation).invert();toward.set(0,0,1).applyQuaternion(cameraRotation);
    scene.getWorldQuaternion(sceneRotation);cameraRotation.premultiply(sceneRotation.invert());
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
  const eyeRoots=new WeakMap(),tintedProfile={};let eyeGeometry=null,eyeMaterial=null; // Virtual sources only; never inserted into the visible actor scene.
  function eyeRoot(anatomy,id){let pair=eyeRoots.get(anatomy);if(!pair){pair={};eyeRoots.set(anatomy,pair);}let root=pair[id];if(!root){eyeGeometry??=new T.SphereGeometry(.5,16,12);eyeMaterial??=new T.MeshBasicMaterial();root=pair[id]=new T.Mesh(eyeGeometry,eyeMaterial);}root.position.copy(position);root.quaternion.copy(billboardRotation);root.scale.set(.13,.105,.10);root.updateMatrixWorld(true);return root;}
- function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null){
+ function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null,target=null,transition=1){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
    const p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;
    let localizedFire=false,fx=1,fy=0;billboardRotation.copy(cameraRotation);
@@ -495,6 +527,7 @@ function createBatch(scene,limit=capacity,options={}){
      if(p.shape===10)pureHalos++;
      admitted++;
      if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth')||localizedFire;continue;}
+     if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
      const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
      const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset);
      if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,false);}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
@@ -515,12 +548,12 @@ function createBatch(scene,limit=capacity,options={}){
    if(disposed)return;
    mesh.count=count;mesh.visible=ready&&count>0;
    if(count){upload(mesh.instanceMatrix,count*16);uploadBytes=count*64;if(appearanceDirty){upload(colors,count*3);upload(styles,count*4);uploadBytes+=count*28;}}
-   limbStats=limbs.end();finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80;
+   casingCount=casings.end();limbStats=limbs.end();finishAux(warp,warpCount);finishAux(pebbles,pebbleCount);uploadBytes+=warpCount*88+pebbleCount*80;
    for(let i=0;i<fireSlots.length;i++){const slot=fireSlots[i];slot.anchor.visible=i<fireCount;if(i<fireCount&&fireDelta>0)slot.visual.update?.(fireDelta,true);}
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
- function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,layoutKey,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
