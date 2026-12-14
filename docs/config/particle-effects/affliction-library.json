@@ -45,7 +45,7 @@
       "category": "affliction",
       "recipe": "status-rentHealth",
       "path": "afflictions/rentHealth.json",
-      "metaphor": "Rare fragments of rended life",
+      "metaphor": "Downward ghost-light portrait droplets",
       "gameplayCycle": false
     },
     {
@@ -74,7 +74,7 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "A continuous pale luminous storm volume with curved wind ribbons circling within it",
+      "metaphor": "Ice-blue carved continuous foot shell with rooted ice spikes",
       "gameplayCycle": false
     },
     {
@@ -83,7 +83,7 @@
       "category": "affliction",
       "recipe": "status-entrancedHealth",
       "path": "afflictions/entrancedHealth.json",
-      "metaphor": "Slow swirling Fey light at both eyes",
+      "metaphor": "Eye volume temporarily suspended",
       "gameplayCycle": false
     },
     {
@@ -121,7 +121,7 @@
       "category": "affliction",
       "recipe": "status-burningHealth",
       "path": "afflictions/burningHealth.json",
-      "metaphor": "Canonical tiny localized fire and Hronal pebbles",
+      "metaphor": "Canonical fire at the feet only",
       "gameplayCycle": false
     },
     {
@@ -130,7 +130,7 @@
       "category": "affliction",
       "recipe": "status-kindlingHealth",
       "path": "afflictions/kindlingHealth.json",
-      "metaphor": "Tiny canonical flames and ember-colored pebbles",
+      "metaphor": "Short-plumed canonical fire at hands only",
       "gameplayCycle": false
     },
     {
@@ -139,7 +139,7 @@
       "category": "enhanced",
       "recipe": "status-furiousStamina",
       "path": "afflictions/furiousStamina.json",
-      "metaphor": "Hot canonical miniature fire and orbiting Hronal lich pebbles at hands",
+      "metaphor": "Luminous Hronal hand trails",
       "gameplayCycle": false
     },
     {
@@ -148,7 +148,7 @@
       "category": "enhanced",
       "recipe": "status-unshackledStamina",
       "path": "afflictions/unshackledStamina.json",
-      "metaphor": "Ghostly translucent wisps envelop the hands",
+      "metaphor": "Luminous Ohthic hand plumes",
       "gameplayCycle": false
     },
     {
@@ -157,7 +157,7 @@
       "category": "enhanced",
       "recipe": "status-weightlessStamina",
       "path": "afflictions/weightlessStamina.json",
-      "metaphor": "Floating spirit light envelops the feet",
+      "metaphor": "Ohthic feet with upward-backward bubble separation",
       "gameplayCycle": false
     },
     {
@@ -166,7 +166,7 @@
       "category": "enhanced",
       "recipe": "status-moralizedStamina",
       "path": "afflictions/moralizedStamina.json",
-      "metaphor": "A continuous pale luminous storm volume with curved wind ribbons circling within it",
+      "metaphor": "Tothal hand plumes flowing upward and backward",
       "gameplayCycle": false
     },
     {
@@ -175,7 +175,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteFooting",
       "path": "afflictions/resoluteFooting.json",
-      "metaphor": "Pulsing ghost-light around the feet",
+      "metaphor": "Ohthic warping foot volumes",
       "gameplayCycle": false
     },
     {
@@ -184,7 +184,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteHealth",
       "path": "afflictions/resoluteHealth.json",
-      "metaphor": "Continuous protective ghost-light near the head",
+      "metaphor": "Protective rising ghost-light portrait silhouette",
       "gameplayCycle": false
     },
     {
@@ -193,7 +193,7 @@
       "category": "enhanced",
       "recipe": "status-mirroredHealth",
       "path": "afflictions/mirroredHealth.json",
-      "metaphor": "Silver-violet dark inward refraction around hands",
+      "metaphor": "Dark-oil Kanthic hand volumes with falling droplets",
       "gameplayCycle": false
     },
     {
@@ -202,7 +202,7 @@
       "category": "affliction",
       "recipe": "status-windblownStamina",
       "path": "afflictions/windblownStamina.json",
-      "metaphor": "Directional stylized wind streaks and refraction follow actual imposed movement",
+      "metaphor": "Directional stylized wind streaks only",
       "gameplayCycle": false
     },
     {
@@ -211,7 +211,7 @@
       "category": "affliction",
       "recipe": "status-leadboundStamina",
       "path": "afflictions/leadboundStamina.json",
-      "metaphor": "Dense orbiting stone pebbles and tiny forge fire at ankles",
+      "metaphor": "Reversibly wrapping carved lead-gray foot shell",
       "gameplayCycle": false
     },
     {
@@ -220,7 +220,7 @@
       "category": "affliction",
       "recipe": "status-soulweightedHealth",
       "path": "afflictions/soulweightedHealth.json",
-      "metaphor": "Heavy shadow and inward-pulling black-hole refraction at head",
+      "metaphor": "Dense dark-oil portrait with downward dripping volumes",
       "gameplayCycle": false
     },
     {
@@ -229,7 +229,7 @@
       "category": "affliction",
       "recipe": "status-veilmarkedHealth",
       "path": "afflictions/veilmarkedHealth.json",
-      "metaphor": "Rare sharp pale veil glint",
+      "metaphor": "Warping Ohthic portrait silhouette",
       "gameplayCycle": false
     },
     {
@@ -238,7 +238,7 @@
       "category": "enhanced",
       "recipe": "status-currentStamina",
       "path": "afflictions/currentStamina.json",
-      "metaphor": "A continuous pale luminous storm volume with curved wind ribbons circling within it",
+      "metaphor": "Tothal foot trails",
       "gameplayCycle": false
     },
     {
@@ -247,7 +247,7 @@
       "category": "enhanced",
       "recipe": "status-temperedFooting",
       "path": "afflictions/temperedFooting.json",
-      "metaphor": "Miniature forge fire and tiny geometric rock auras at feet",
+      "metaphor": "Carved stone foot shell with fixed rearward spikes",
       "gameplayCycle": false
     },
     {
@@ -256,7 +256,7 @@
       "category": "enhanced",
       "recipe": "status-pactHealth",
       "path": "afflictions/pactHealth.json",
-      "metaphor": "Violet inward shadow vortex at head",
+      "metaphor": "Kanthic hand volumes with rising bubbles",
       "gameplayCycle": false
     },
     {
@@ -265,7 +265,7 @@
       "category": "enhanced",
       "recipe": "status-guardianHealth",
       "path": "afflictions/guardianHealth.json",
-      "metaphor": "Soft ghost mantle around the head",
+      "metaphor": "Rising Ohthic mantle over opaque portrait",
       "gameplayCycle": false
     },
     {
@@ -283,7 +283,7 @@
       "category": "affliction",
       "recipe": "status-panickedStamina",
       "path": "afflictions/panickedStamina.json",
-      "metaphor": "Weapon-colored slow Fey curls in deforming eye volumes",
+      "metaphor": "Eye volume temporarily suspended",
       "gameplayCycle": false
     },
     {
@@ -292,7 +292,7 @@
       "category": "enhanced",
       "recipe": "status-hypedStamina",
       "path": "afflictions/hypedStamina.json",
-      "metaphor": "Weapon-colored looping Fey winds around the hands",
+      "metaphor": "Weapon-colored chaotic Fey hand volumes",
       "gameplayCycle": false
     },
     {
@@ -301,7 +301,7 @@
       "category": "debuff",
       "recipe": "status-exposed",
       "path": "afflictions/exposed.json",
-      "metaphor": "Single vulnerable-target ring on abdomen",
+      "metaphor": "Warping Ohthic portrait",
       "gameplayCycle": false
     },
     {
@@ -310,7 +310,7 @@
       "category": "debuff",
       "recipe": "status-sapped",
       "path": "afflictions/sapped.json",
-      "metaphor": "Rare gray wisps sag downward from body",
+      "metaphor": "Dropping Kanthic portrait volumes",
       "gameplayCycle": false
     },
     {
@@ -319,7 +319,7 @@
       "category": "debuff",
       "recipe": "status-unsteady",
       "path": "afflictions/unsteady.json",
-      "metaphor": "Brief broken foot-level balance marks",
+      "metaphor": "Warping Tothal feet",
       "gameplayCycle": false
     },
     {
@@ -328,7 +328,7 @@
       "category": "debuff",
       "recipe": "status-reeling",
       "path": "afflictions/reeling.json",
-      "metaphor": "Faint sideways shoulder afterimages",
+      "metaphor": "Backward Tothal portrait trail",
       "gameplayCycle": false
     },
     {
@@ -337,7 +337,7 @@
       "category": "debuff",
       "recipe": "status-heavy",
       "path": "afflictions/heavy.json",
-      "metaphor": "Occasional dark downward shoulder marks",
+      "metaphor": "Downward Hronal feet",
       "gameplayCycle": false
     },
     {
@@ -346,7 +346,7 @@
       "category": "debuff",
       "recipe": "status-sluggish",
       "path": "afflictions/sluggish.json",
-      "metaphor": "Slow short clinging threads below wrists",
+      "metaphor": "Backward Tothal portrait trail",
       "gameplayCycle": false
     },
     {
@@ -355,7 +355,7 @@
       "category": "debuff",
       "recipe": "status-brittle",
       "path": "afflictions/brittle.json",
-      "metaphor": "Rare little chalk fracture sparks",
+      "metaphor": "Hronal warped foot volumes",
       "gameplayCycle": false
     },
     {
@@ -364,7 +364,7 @@
       "category": "debuff",
       "recipe": "status-taxed",
       "path": "afflictions/taxed.json",
-      "metaphor": "Occasional muted orange effort pulse",
+      "metaphor": "Hronal portrait droplets",
       "gameplayCycle": false
     },
     {
@@ -373,7 +373,7 @@
       "category": "debuff",
       "recipe": "status-enfeebled",
       "path": "afflictions/enfeebled.json",
-      "metaphor": "No persistent VFX; surface treatment removed.",
+      "metaphor": "Kanthic portrait droplets",
       "gameplayCycle": false
     },
     {
@@ -382,7 +382,7 @@
       "category": "debuff",
       "recipe": "status-inhibited",
       "path": "afflictions/inhibited.json",
-      "metaphor": "No persistent VFX; surface treatment removed.",
+      "metaphor": "Ohthic portrait droplets",
       "gameplayCycle": false
     },
     {
@@ -391,7 +391,7 @@
       "category": "debuff",
       "recipe": "status-disoriented",
       "path": "afflictions/disoriented.json",
-      "metaphor": "Slow pale dizziness loops around the head",
+      "metaphor": "Chaotic Fey portrait volume",
       "gameplayCycle": false
     },
     {
@@ -400,7 +400,7 @@
       "category": "debuff",
       "recipe": "status-trembling",
       "path": "afflictions/trembling.json",
-      "metaphor": "Tiny nervous pulse marks at joints",
+      "metaphor": "Nervous Fey portrait warping",
       "gameplayCycle": false
     },
     {
@@ -409,7 +409,7 @@
       "category": "debuff",
       "recipe": "status-startled",
       "path": "afflictions/startled.json",
-      "metaphor": "Infrequent short pale alarm marks above head",
+      "metaphor": "Rising Fey portrait plumes",
       "gameplayCycle": false
     },
     {
@@ -427,7 +427,7 @@
       "category": "debuff",
       "recipe": "status-sicced",
       "path": "afflictions/sicced.json",
-      "metaphor": "Dark inward vortex marks the target head",
+      "metaphor": "Backward-flowing dark-oil portrait volume",
       "gameplayCycle": false
     },
     {
@@ -436,7 +436,7 @@
       "category": "debuff",
       "recipe": "status-falseBearing",
       "path": "afflictions/falseBearing.json",
-      "metaphor": "Weapon-colored dream-swell volumes at both eyes",
+      "metaphor": "Eye volume temporarily suspended",
       "gameplayCycle": false
     },
     {
@@ -445,7 +445,7 @@
       "category": "debuff",
       "recipe": "status-dread",
       "path": "afflictions/dread.json",
-      "metaphor": "Weapon-colored slow Fey wind envelops the hands",
+      "metaphor": "Eye volume temporarily suspended",
       "gameplayCycle": false
     },
     {
@@ -454,7 +454,7 @@
       "category": "debuff",
       "recipe": "status-lingering",
       "path": "afflictions/lingering.json",
-      "metaphor": "No VFX authored.",
+      "metaphor": "Slow downward Kanthic portrait droplets",
       "gameplayCycle": false
     },
     {
@@ -463,7 +463,7 @@
       "category": "debuff",
       "recipe": "status-aggravated",
       "path": "afflictions/aggravated.json",
-      "metaphor": "No VFX authored.",
+      "metaphor": "Hronal rising portrait plumes",
       "gameplayCycle": false
     },
     {
