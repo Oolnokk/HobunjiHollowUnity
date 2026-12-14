@@ -15,7 +15,7 @@ const window={TechniqueScrolls:{isBattleTacticUnlocked:id=>learned.has(id)},Hobu
 }};
 vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window});
 const B=window.BattleTactics;
-B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,canStartTactic:()=>!pendingAttack,getVaultHeight:()=>2,getGroundY:()=>0,canPlaceTrap:()=>canPlace,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
+B.init({TILE:64,getPlayer:()=>player,getCurrentArea:()=>area,currentWeaponKey:()=>key,getWeaponDefinition:k=>defs[k],getGearInventory:()=>gear,canActivate:()=>ready,canStartTactic:()=>!pendingAttack,getVaultHeight:()=>2,getGroundY:()=>0,getTargetFeetY:target=>target.feetY??0,canPlaceTrap:()=>canPlace,resolveFall:(actor,drop,credit)=>fall.push({actor,drop,credit}),stopTrappedActor:()=>{stopped++;},resolveTrapImpact:(...args)=>impacts.push(args)});
 assert.equal(B.eligibility('vault','pole'),true);
 assert.equal(B.eligibility('vault','torch'),true);
 assert.equal(B.eligibility('vault','mixed'),true);
@@ -36,7 +36,8 @@ assert.equal(B.activateSelected(),false,'vault cannot restart in the same flight
 const flight=player._freeJump;
 flight.vy=-.1;
 assert.equal(B.vaultGravity(player,flight,.1),.08);
-B.noteVaultHeight(player,2);
+B.noteVaultHeight(player,3);flight.feetY=2; // Attack after apex uses current height, not 3.
+assert.equal(B.takeVaultForLunge(player,-.5).y,2);
 const stage={};B.attackStarted(player,stage,-.5);
 assert.equal(B.vaultGravity(player,flight,.1),1);
 const victim={health:100,areaId:area,id:'enemy',x:0,y:0};
@@ -48,7 +49,7 @@ assert.equal(B.vaultLanding(player,0),true);
 player._freeJump=null;B.tick(.01,area);
 assert.equal(fall.length,1,'successful dive does not also punish player');
 assert.equal(B.activateSelected(),true);
-B.noteVaultHeight(player,2);
+B.noteVaultHeight(player,2);player._freeJump.feetY=2;
 const motion=B.takeVaultForLunge(player,-.7);assert.equal(motion.downward,true,'native lunge precedes stage registration');
 const miss={};B.attackStarted(player,miss,0);
 B.vaultLanding(player,0);assert.equal(fall.length,1,'landing awaits committed strike');
@@ -56,8 +57,8 @@ B.attackFinished(player,miss);assert.equal(fall.length,1,'self impact is deferre
 B.tick(.01,area);assert.equal(fall.length,2);assert.equal(fall[1].actor,player);
 // A single committed custom maneuver may have several independently staged impacts.
 assert.equal(B.activateSelected(),true);B.noteVaultHeight(player,2);
-const comboVault=B.beginComboVault(player);assert.ok(comboVault);
-B.takeVaultForLunge(player,-.7);
+const comboVault=B.beginComboVault(player);assert.ok(comboVault);player._freeJump.feetY=2;
+B.takeVaultForLunge(player,-.7,undefined,undefined,comboVault);
 const firstComboStrike={data:{vaultComboCommitment:comboVault}};
 B.attackStarted(player,firstComboStrike,-.7);B.attackFinished(player,firstComboStrike);
 B.vaultLanding(player,0);B.tick(.01,area);
@@ -68,7 +69,7 @@ B.attackFinished(player,laterComboStrike);B.finishComboVault(player,comboVault);
 assert.equal(fall.length,3,'later admitted strike resolves a single vault collision');
 assert.equal(fall.at(-1).actor,victim);
 assert.equal(B.activateSelected(),true);B.noteVaultHeight(player,2);
-const missedComboVault=B.beginComboVault(player);B.takeVaultForLunge(player,-.7);
+const missedComboVault=B.beginComboVault(player);player._freeJump.feetY=2;B.takeVaultForLunge(player,-.7,undefined,undefined,missedComboVault);
 const missedComboStrike={data:{vaultComboCommitment:missedComboVault}};
 B.attackStarted(player,missedComboStrike,-.7);B.attackFinished(player,missedComboStrike);
 B.vaultLanding(player,0);B.tick(.01,area);assert.equal(fall.length,3);
@@ -82,7 +83,7 @@ assert.equal(B.vaultLanding(player,0),false);player._freeJump=null;B.tick(.01,ar
 // Only the paid stage (or its own echo) can transfer a dive; unrelated hits cannot steal it.
 let currentStrike=null;window.Combat={currentStagedStrike:()=>currentStrike};
 assert.equal(B.activateSelected(),true);B.noteVaultHeight(player,2);
-const diveToken=B.beginComboVault(player);B.takeVaultForLunge(player,-.7);
+const diveToken=B.beginComboVault(player);player._freeJump.feetY=2;B.takeVaultForLunge(player,-.7,undefined,undefined,diveToken);
 const diveStage={data:{vaultComboCommitment:diveToken}};B.attackStarted(player,diveStage,-.7);
 B.noteHit(player,victim,{});currentStrike={data:{vaultComboCommitment:{}}};B.noteHit(player,victim,{});
 assert.equal(B.debugSnapshot().vault.hit,null,'no stage and foreign stage cannot claim the dive');
@@ -104,15 +105,64 @@ assert.equal(fall.length,naturalStart+2);assert.equal(fall.at(-1).actor,player);
 assert.equal(B.takeVaultForLunge(player,-.7,1,1),null,'flat ground cannot manufacture an impact');
 assert.equal(B.takeVaultForLunge(player,.2,3,0),null,'upward attacks are not falls');
 const naturalToken=B.beginComboVault(player);
-assert.equal(B.takeVaultForLunge(player,-.7,4,0).natural,true);
+assert.equal(B.takeVaultForLunge(player,-.7,4,0,naturalToken).natural,true);
 const naturalFirst={data:{vaultComboCommitment:naturalToken}};
 B.attackStarted(player,naturalFirst,-.7);B.attackFinished(player,naturalFirst);B.vaultLanding(player,0);B.tick(.01,area);
 assert.equal(fall.length,naturalStart+2,'interior combo miss waits for paid commitment');
 const naturalSecond={data:{vaultComboCommitment:naturalToken}};
 B.noteHit(player,victim,{});B.attackFinished(player,naturalSecond);
-assert.equal(B.takeVaultForLunge(player,-.7,2,0),null,'same combo cannot manufacture a second impact');
+assert.equal(B.takeVaultForLunge(player,-.7,2,0,naturalToken),null,'same combo cannot manufacture a second impact');
 B.finishComboVault(player,naturalToken);B.tick(.01,area);
 assert.equal(fall.length,naturalStart+3);assert.equal(fall.at(-1).actor,victim);assert.equal(fall.at(-1).drop,4);
+// A lower perched victim uses actual feet, and same-level contact cannot create an impact.
+assert.equal(B.takeVaultForLunge(player,-.7,5,0).natural,true);
+const perched={health:100,areaId:area,feetY:3};
+const perchedStage={};B.attackStarted(player,perchedStage,-.7);
+B.noteHit(player,{health:100,areaId:area,feetY:5},{attacker:player});
+assert.equal(B.debugSnapshot().vault.hitDrop,null,'same-height contact does not invent a fall');
+B.noteHit(player,perched,{attacker:player});perched.feetY=0;
+B.attackFinished(player,perchedStage);
+assert.equal(fall.at(-1).actor,perched);assert.equal(fall.at(-1).drop,2,'capture actual target height once');
+assert.equal(B.takeVaultForLunge(player,0,3,0),null,'horizontal follow-up retains paid receipt');
+assert.ok(B.activeLungeReceipt(player));
+const followToken=B.beginComboVault(player);
+assert.equal(B.takeVaultForLunge(player,-.7,3,0,followToken).natural,true,'fresh descent consumes only remaining elevation');
+const followStage={data:{vaultComboCommitment:followToken}};
+B.attackStarted(player,followStage,-.7);B.noteHit(player,victim,{});B.attackFinished(player,followStage);
+B.finishComboVault(player,followToken);B.vaultLanding(player,0);B.tick(.01,area);
+assert.equal(fall.at(-1).drop,3);
+assert.equal(B.takeVaultForLunge(player,-.7,2,0,followToken),null,'completed token is single-use even after landing');
+// Unrelated token cannot steal an independently committed descent.
+const unrelated=B.beginComboVault(player);
+assert.equal(B.takeVaultForLunge(player,-.7,2,0).natural,true);
+const independent={};B.attackStarted(player,independent,-.7);
+B.finishComboVault(player,unrelated);assert.ok(B.activeLungeReceipt(player));
+B.attackFinished(player,independent);B.vaultLanding(player,1);B.tick(.01,area);
+assert.equal(fall.at(-1).actor,player);assert.equal(fall.at(-1).drop,1);
+// Landing cannot be overwritten by a later stage in an already-landed combo.
+const landedToken=B.beginComboVault(player);
+B.takeVaultForLunge(player,-.7,4,0,landedToken);
+const landedStage={data:{vaultComboCommitment:landedToken}};
+B.attackStarted(player,landedStage,-.7);B.attackFinished(player,landedStage);
+assert.equal(B.vaultLanding(player,1),true);assert.equal(B.vaultLanding(player,0),false);
+B.finishComboVault(player,landedToken);B.tick(.01,area);
+assert.equal(fall.at(-1).drop,3);
+// A sideways Vault movement has not consumed the descent; its follow-up may spend the remaining height.
+key='pole';B.assign('vault');assert.ok(B.activateSelected());player._freeJump.feetY=3;
+const sidewaysToken=B.beginComboVault(player);
+assert.equal(B.takeVaultForLunge(player,0,undefined,undefined,sidewaysToken).downward,false);
+const sidewaysStage={data:{vaultComboCommitment:sidewaysToken}};
+B.attackStarted(player,sidewaysStage,0);B.attackFinished(player,sidewaysStage);
+assert.equal(B.takeVaultForLunge(player,-.7,2,0,sidewaysToken).natural,true);
+const downStage={data:{vaultComboCommitment:sidewaysToken}};B.attackStarted(player,downStage,-.7);
+B.noteHit(player,victim,{});B.attackFinished(player,downStage);B.finishComboVault(player,sidewaysToken);
+B.vaultLanding(player,0);B.tick(.01,area);assert.equal(fall.at(-1).drop,2);
+// An unlunged Vault swing is not a separate exclusive damage mechanic.
+key='pole';B.assign('vault');assert.ok(B.activateSelected());player._freeJump.feetY=3;
+const stationary={};B.attackStarted(player,stationary,-.8);
+B.noteHit(player,victim,{});B.attackFinished(player,stationary);
+const beforeStationary=fall.length;assert.equal(B.vaultLanding(player,0),false);player._freeJump=null;B.tick(.01,area);
+assert.equal(fall.length,beforeStationary);
 assert.equal(B.assign('beastTrap'),true);key='ordinary';
 const trapAudio=[],trapAudioTimers=[]; // Capture semantic sound order, exact pitch, position and deferred arming.
 window.AudioSystem={

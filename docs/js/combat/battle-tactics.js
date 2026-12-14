@@ -27,7 +27,6 @@
   let combatButton = null, combatIcon = null, combatFraction = null, combatLevel = null, renderedLevel = -1; // Cached arch nodes; no per-frame DOM lookups or redundant style writes.
   const trapVisualPool = []; // Reuse up to three detached authored groups; avoids repeated mesh/material construction.
   let renderedHudKey = null; // Scalar display identity: unchanged simulation ticks do no DOM work.
-  let naturalCombo = null; // One paid multi-impact commitment can claim at most one descending lunge.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
   function init(injected) { deps = injected; window.AuthoredFurniture?.load?.('beastTrap'); } // Warm the authored furniture cache before the first deployment.
   function shapes(key, definition) {
@@ -137,80 +136,82 @@
     vault=state;lastEvent={kind:'vault-start',height};
     return true;
   }
-  function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&!s.natural&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
+  const DESCENT_EPSILON = .08; // Same minimum real ledge separation as knockback.
+  function noteVaultHeight(actor,y){const s=validVault(actor);if(s&&!s.transferred&&Number.isFinite(y))s.peakY=Math.max(s.peakY,y);}
   function beginComboVault(actor) {
     const s=validVault(actor);
-    if(!s){
-      if(actor!==deps?.getPlayer?.()||actor.health<=0||naturalCombo)return null;
-      naturalCombo={actor,area:deps.getCurrentArea(),token:{},used:false}; // Reserve identity before the combo starts its first movement stage.
-      return naturalCombo.token;
-    }
-    if(s.attack||s.landingY!==null||s.comboCommitment)return null;
-    s.comboCommitment={}; // Shared identity for the paid multi-impact maneuver.
-    return s.comboCommitment;
+    if(actor!==deps?.getPlayer?.()||actor.health<=0)return null;
+    // Each committed combo owns its own token, never an ambient global lock
+    // that a different quick attack could accidentally consume.
+    const token={actor,area:deps.getCurrentArea(),used:false}; // Bound to one paid multi-impact action.
+    if(!s||s.strikeDone&&(s.hit||!s.downward)&&!s.comboCommitment)return token;
+    if(s.attack||s.transferred||s.landingY!==null||s.comboCommitment)return null;
+    s.comboCommitment=token;
+    return token;
   }
   function finishComboVault(actor,commitment) {
-    if(naturalCombo?.actor===actor&&naturalCombo.token===commitment)naturalCombo=null;
     const s=validVault(actor);
-    if(!s||!commitment||s.comboCommitment!==commitment||s.strikeDone)return;
-    if(!s.attack&&!s.transferred){s.comboCommitment=null;return;} // A rejected action never consumes an untouched vault.
-    completeVaultStrike(actor,s);
+    if(!commitment||!s||s.comboCommitment!==commitment)return;
+    if(!s.attack&&!s.transferred){s.comboCommitment=null;return;}
+    if(!s.strikeDone)completeVaultStrike(actor,s);
+    s.comboCommitment=null; // A later independent aerial attack may claim new height, not this fall again.
   }
   function attackStarted(actor,action,pitch) {
     const s=validVault(actor);
     if(!s||s.attack||s.landingY!==null||(s.comboCommitment&&action.data?.vaultComboCommitment!==s.comboCommitment))return;
-    s.attack=action;if(!s.transferred)s.downward=!action.data?.horizontalOnly&&Number(pitch)<-0.12; // Deliberate downward aim; a near-horizontal swing is not a dive.
-    lastEvent={kind:'vault-attack',downward:s.downward};
+    s.attack=action; // Only a committed movement handoff arms a descent. Stationary downward swings merely stop Vault hover.
+    lastEvent={kind:s.natural?'descending-lunge-attack':'vault-attack',downward:s.downward};
   }
   function vaultGravity(actor,flight,dt){
     const s=validVault(actor);
-    if(!s||flight.vault!==s||s.attack||actor.prone)return 1;
-    if(flight.vy>0)return 1; // Native fast launch; low gravity applies at the apex.
+    if(!s||flight.vault!==s||s.attack||s.transferred||actor.prone)return 1;
+    if(flight.vy>0)return 1;
     flight.vaultHoverS=(flight.vaultHoverS||0)+dt;
     return flight.vaultHoverS<0.9?0.08:1;
   }
-  function takeVaultForLunge(actor,pitch,originY,lowerY) {
+  function takeVaultForLunge(actor,pitch,originY,lowerY,commitment) {
+    if(!actor||actor!==deps?.getPlayer?.()||actor.prone||actor.health<=0)return null;
     let s=validVault(actor);
-    if(actor.prone||actor.health<=0)return null;
-    if(s&&actor._freeJump?.vault===s){
+    const token=commitment?.actor===actor&&commitment.area===deps.getCurrentArea()?commitment:null; // Never borrow another attack's token.
+    if(s&&actor._freeJump?.vault===s&&!s.transferred){
+      if(s.comboCommitment&&s.comboCommitment!==token)return null;
       const y=actor._freeJump.feetY;
       if(!Number.isFinite(y))return null;
-      if(!s.attack)s.downward=Number(pitch)<-0.12; // Movement is registered before the staged strike.
-      s.transferred=true;noteVaultHeight(actor,y);
+      s.downward=Number(pitch)<-0.12;
+      s.transferred=true;s.dropStartY=y; // Current physical feet, not the earlier jump apex.
+      if(token){s.comboCommitment=token;token.used=s.downward;} // Horizontal Vault movement does not spend a descending impact.
       window.PlayerJump.reset();
       return {y,downward:s.downward};
     }
-    if(s?.strikeDone&&s.hit&&!s.comboCommitment&&s.transferred){vault=null;s=null;} // Independent aerial follow-up starts at its own actual height.
-    if(s||naturalCombo?.used||!(Number(pitch)<-0.12)||!Number.isFinite(originY)||!Number.isFinite(lowerY)||originY-lowerY<=.08)return null;
-    const combo=naturalCombo?.actor===actor&&naturalCombo.area===deps.getCurrentArea()?naturalCombo:null; // Same identity as the staged combo.
-    if(combo)combo.used=true;
-    s={actor,area:deps.getCurrentArea(),natural:true,launchY:originY,peakY:originY,attack:null,downward:true,hit:null,landingY:null,transferred:true,comboCommitment:combo?.token};
+    const descending=!(token?.used)&&Number(pitch)<-0.12&&Number.isFinite(originY)&&Number.isFinite(lowerY)&&originY-lowerY>DESCENT_EPSILON;
+    if(s?.transferred&&descending&&((s.strikeDone&&s.hit&&!s.comboCommitment)||(!s.downward&&(!s.comboCommitment||s.comboCommitment===token)))){vault=null;s=null;} // Retire a paid receipt only when an independent new descent actually starts.
+    if(s||!descending)return null;
+    if(token)token.used=true;
+    s={actor,area:deps.getCurrentArea(),natural:true,launchY:originY,peakY:originY,dropStartY:originY,attack:null,downward:true,hit:null,landingY:null,transferred:true,comboCommitment:token};
     vault=s;
-    if(actor._freeJump)window.PlayerJump.reset(); // The direct lunge now owns real feet height and landing.
+    if(actor._freeJump)window.PlayerJump.reset();
     lastEvent={kind:'descending-lunge-start',height:originY,lowerY};
     return {y:originY,downward:true,natural:true};
   }
   function noteHit(actor,target,opts,amount,knockback) {
     const s=validVault(actor);
-    if(!s||!s.downward||!s.attack||s.strikeDone||s.hit||!target||opts?.ranged||opts?.environmentalImpact||opts?.environmental||opts?.noStagger)return;
+    if(!s||!s.downward||!s.transferred||!s.attack||s.strikeDone||s.hit||!target||target===actor||opts?.ranged||opts?.environmentalImpact||opts?.environmental||opts?.noStagger||opts?.fromCompanion||opts?.friendlyFire||opts?.hookCollateral)return;
+    if(target.areaId!=null&&target.areaId!==s.area)return;
     if(window.Combat?.currentStagedStrike){
       const action=window.Combat.currentStagedStrike();
-      if(!action||(action!==s.attack&&(!s.comboCommitment||action.data?.vaultComboCommitment!==s.comboCommitment)))return; // Unrelated proc, delayed effect or attack cannot pay for a missed dive.
+      if(!action||(action!==s.attack&&(!s.comboCommitment||action.data?.vaultComboCommitment!==s.comboCommitment)))return;
     }
-    if(s.natural){
-      const feet=deps.getTargetFeetY?.(target)??deps.getGroundY?.(target.x,target.y);
-      const drop=s.launchY-feet; // Snapshot the victim's actual elevation before ordinary attack knockback moves it.
-      if(!Number.isFinite(drop)||drop<=.08)return;
-      s.hitDrop=drop;
-    }
-    s.hit=target; // First accepted victim owns the collision; a cleave cannot multiply one fall.
+    const feet=deps.getTargetFeetY?.(target)??deps.getGroundY?.(target.x,target.y);
+    const drop=s.dropStartY-feet; // Capture at accepted contact, before ordinary knockback can relocate the victim.
+    if(!Number.isFinite(drop)||drop<=DESCENT_EPSILON)return;
+    s.hitDrop=drop;s.hit=target; // First accepted lower victim owns the collision, for Vault and natural descents alike.
   }
   function finishVault(actor,s) {
     if(vault!==s||s.landingY===null||s.downward&&!s.strikeDone)return;
     vault=null;
     if(!s.downward||s.hit)return;
-    const drop=Math.max(0,s.peakY-s.landingY);
-    if(drop>(s.natural ? .08 : 0))pendingFall={actor,drop,area:s.area};
+    const drop=Math.max(0,s.dropStartY-s.landingY);
+    if(drop>DESCENT_EPSILON)pendingFall={actor,drop,area:s.area};
     lastEvent={kind:s.natural?'descending-lunge-miss':'vault-miss',drop};
   }
   function attackFinished(actor,action) {
@@ -218,7 +219,7 @@
     if(!s||s.strikeDone)return;
     if(s.comboCommitment){
       if(action.data?.vaultComboCommitment===s.comboCommitment&&(s.hit||action.cancelled))completeVaultStrike(actor,s);
-      return; // Interior misses do not finish the dive; the combo owner settles the whole commitment.
+      return;
     }
     if(s.attack===action)completeVaultStrike(actor,s);
   }
@@ -226,8 +227,7 @@
     if(s.strikeDone)return;
     s.strikeDone=true;
     if(s.downward&&s.hit) {
-      const target=s.hit;const ground=deps.getGroundY?.(target.x,target.y);
-      const drop=s.natural?s.hitDrop:Math.max(0,s.peakY-(Number.isFinite(ground)?ground:s.launchY));
+      const target=s.hit,drop=s.hitDrop; // Contact snapshot is immutable even if the normal hit moved the victim.
       if(target.health>0&&(target.areaId==null||target.areaId===s.area)&&drop>0)deps.resolveFall?.(target,drop,true);
       lastEvent={kind:s.natural?'descending-lunge-hit':'vault-hit',target:target.id||target.name||null,drop};
     }
@@ -235,14 +235,18 @@
   }
   function vaultLanding(actor,y) {
     const s=validVault(actor);
-    if(!s)return false;
+    if(!s||!Number.isFinite(y)||s.landingY!==null)return false;
     s.landingY=y;
-    if(!s.attack)s.strikeDone=true; // A movement-only handoff cannot leave an unresolved strike forever.
+    if(!s.attack)s.strikeDone=true;
     const dive=s.downward;
     finishVault(actor,s);
-    return dive; // A dive owns its cliff impact; ordinary falls continue through the native solver.
+    return dive;
   }
   function cancelVault(actor){if(vault?.actor===actor)vault=null;}
+  function activeLungeReceipt(actor){
+    const s=validVault(actor);
+    return s?.transferred&&s.landingY===null?s:null; // Physical owner only; a landed combo may still be awaiting its later strike.
+  }
   function disposeTrap(index){
     const trap=traps[index];
     if(!trap)return;
@@ -265,7 +269,7 @@
     const previousOwner=trapOwner;
     trapOwner=owner;trapCharges=TRAP.maxCharges;trapRecharge=0;
     // The player object is reused during character load; gear identity is the real lifetime boundary.
-    if(previousOwner){if(hook)releaseHook('character-changed');if(hookFlight)finishHookFlight('interrupted');if(quickThrow)clearQuickThrow('quick-throw-character-changed');vault=null;pendingFall=null;naturalCombo=null;}
+    if(previousOwner){if(hook)releaseHook('character-changed');if(hookFlight)finishHookFlight('interrupted');if(quickThrow)clearQuickThrow('quick-throw-character-changed');vault=null;pendingFall=null;}
   }
   function trapChargeStatus(){
     return {charges:trapCharges,maxCharges:TRAP.maxCharges,active:traps.length,
@@ -532,9 +536,8 @@
     syncTrapOwner(); // Reset all transient tactics before any action from the previous character can advance.
     tickQuickThrow(quickThrow?.phase==='windup'?attackDt:dt);
     tickHook(dt,area,attackDt,deferFlight);
-    if(naturalCombo&&(naturalCombo.area!==area||naturalCombo.actor.health<=0))naturalCombo=null;
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
-    if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)))))vault=null;
+    if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)&&vault.actor._freeJump?.vault!==vault))))vault=null;
     tickTraps(dt,area);
   }
   function trapEligible(c){
@@ -622,5 +625,5 @@
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptLunge,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>vault?.actor===actor&&vault.transferred===true,isNaturalDive:actor=>vault?.actor===actor&&vault.natural===true,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,hitDrop:vault.hitDrop??null}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>!!activeLungeReceipt(actor),activeLungeReceipt,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,dropStartY:vault.dropStartY??null,landingY:vault.landingY,hitDrop:vault.hitDrop??null}:null})};
 })();
