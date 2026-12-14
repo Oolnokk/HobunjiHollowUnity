@@ -60,8 +60,9 @@
     const step = combo?.swingCombo?.[0]; // Uses the same authored forehand as an unmastered Harlyao longsword.
     const base = combat?.deps?.weaponAbility?.('cut', 'torch');
     const shape = window.WeaponShapeStats?.forShape?.('harlyaoLongsword');
-    const aim = deps.getMeleeAimDirection();
-    if (!step || !base || !shape || !aim || combat.isStaggered(combat.deps.player)) return null;
+    const aim = deps.getMeleeAimDirection(); // Native body-to-camera aim used by ordinary melee, captured once at windup.
+    const aimLength = Math.hypot(aim?.x, aim?.y, aim?.z); // Reject missing/degenerate bearings and normalize the captured pitch.
+    if (!step || !base || !shape || !Number.isFinite(aimLength) || aimLength < 1e-8 || combat.isStaggered(combat.deps.player)) return null;
     const tempo = shape.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1);
     const exhaustion = window.ResourceSystem?.getExhaustionSpeed?.(combat.deps.player) ?? 1;
     const durationS = (step.windupS + step.strikeS) / (tempo * exhaustion);
@@ -77,7 +78,7 @@
         pose: combat.comboStepPose('swingCombo', step),
         coneRangePx: geometry.rangePx, coneHalfConeRad: geometry.halfConeRad,
         coneAngle: Math.atan2(aim.z, aim.x),
-        conePitch: Math.asin(Math.max(-1, Math.min(1, aim.y))),
+        conePitch: Math.atan2(aim.y, Math.hypot(aim.x, aim.z)),
       },
     };
   }
@@ -163,7 +164,11 @@
     // The tool's pending-action strike bypasses Combat's staged-weapon callback; use its same swing cue once, even on a miss.
     api.playWeaponSlashSfx?.(undefined, undefined, player);
     const area = deps.getCurrentArea();
-    const hitOptions = { rangePx: cone.rangePx, halfConeRad: cone.halfConeRad, yaw: cone.angle, pitch: cone.pitch };
+    const yaw = Number.isFinite(cone.angle) ? cone.angle : 0; // The authored forehand captured this bearing at windup.
+    const pitch = Number.isFinite(cone.pitch) ? Math.max(-Math.PI / 2, Math.min(Math.PI / 2, cone.pitch)) : 0; // Same pitch limits as the shared melee volume.
+    const horizontal = Math.cos(pitch); // Reconstruct the committed direction without re-sampling the camera during impact.
+    const direction = { x: Math.cos(yaw) * horizontal, y: Math.sin(pitch), z: Math.sin(yaw) * horizontal }; // Explicit direction prevents the interaction-aim wrapper replacing the visible swing's volume.
+    const hitOptions = { rangePx: cone.rangePx, halfConeRad: cone.halfConeRad, yaw, pitch, direction }; // One shared pitched 3D melee collider for creatures, flame bounds, and ignition targets.
     const scene = deps.getActiveScene();
     const contact = meleeFireContact(combat, player, hitOptions, scene);
     const ruinPuzzles = window.DevRandomRuinHitPuzzles;
@@ -206,7 +211,8 @@
       hits++;
       api.playWeaponHitSfx?.('blunt', target.x, target.y, area, undefined, 'medium', false, target);
     }
-    lastStrike = { area, source, hits, rangeTiles: cone.rangePx / api.TILE, halfConeDeg: cone.halfConeRad * 180 / Math.PI };
+    lastStrike = { area, source, hits, rangeTiles: cone.rangePx / api.TILE, halfConeDeg: cone.halfConeRad * 180 / Math.PI,
+      yawDeg: yaw * 180 / Math.PI, pitchDeg: pitch * 180 / Math.PI, collider: 'pie-prism' }; // Pixel Probe shows the committed 3D contact direction even for a swing that hits only furniture.
     lastEvent = source ? 'lit from ' + source : 'torch strike: ' + hits + ' creature hits';
     return { ok: true, message: '' };
   }
