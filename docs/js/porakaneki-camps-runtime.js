@@ -86,7 +86,10 @@
     burnedTentIds.clear();
     const saved = window.WorldMetaStore.loadTribalTentBurns(world);
     if (saved?.cycle === cycle && Array.isArray(saved.tents)) {
-      for (const key of saved.tents) if (typeof key === 'string') burnedTentIds.add(key);
+      for (const key of saved.tents) if (typeof key === 'string') {
+        // Normalize receipts written before the fallback/ordinary slot identity was unified.
+        burnedTentIds.add(key.replace(/(_small_[^:]+)_minimum(?=:|_)/g,'$1_0'));
+      }
     }
   }
   function flushTentBurns() {
@@ -96,7 +99,12 @@
     if (window.WorldMetaStore?.saveTribalTentBurns?.(burnWorld, {cycle:burnCycle,tents:[...burnedTentIds]},capture)) burnDirty = false;
     else window.__farmLog?.('[tribal-camps] Tent destruction save failed; retrying.', 'warn');
   }
-  function tentBurnKey(camp, prop) { return camp.id + ':' + prop.id; }
+  function tentBurnKey(camp, prop) {
+    // A failed ordinary placement and its protected minimum fallback are the same logical hunting camp.
+    const campId=camp.kind==='small'?camp.id.replace(/_(?:minimum|0)$/,'_0'):camp.id;
+    const propId=prop.id.startsWith(camp.id+'_')?campId+prop.id.slice(camp.id.length):prop.id;
+    return campId+':'+propId;
+  }
   function rescueTargetValid(target) {
     if (!target || target.tzatzulCapturedBy || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return false;
     const local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player;
@@ -118,13 +126,15 @@
     if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea())) { rescueAssignments.clear(); return; }
     const roster = combatDeps?.hostileObjects; // Only actual currently registered humanoids can take a rescue.
     const eligible = entity => entity?.health > 0 && !entity._deathTransitionStarted && !entity.tzatzulCapturedBy &&
-      entity.avatarRef?.group?.visible && entityInPlayerEcologyRange(entity) &&
+      entity.avatarRef?.group?.visible && entity.areaId===currentArea() && local &&
+      Math.hypot(entity.x-local.x,entity.y-local.y)<=ecologyRadiusTiles*combatDeps.TILE &&
       tribeRuntimes.find(runtime => runtime.tribeId === tribeOf(entity))?.canRescue(entity);
+    const inRoster = entity => typeof roster?.has==='function'?roster.has(entity):!!roster?.includes?.(entity);
     const canApproach = (entity,target) => Math.hypot(entity.x-target.x,entity.y-target.y) <= ecologyRadiusTiles * combatDeps.TILE &&
       !(rescueRetries.get(entity)?.target === target && rescueRetries.get(entity).until > nowMs());
     const claimed = new Set(); // Preserve progress and avoid multiple rescuers competing for one victim.
     for (const [entity, assignment] of rescueAssignments) {
-      if (!targets.includes(assignment.target) || !roster?.has(entity) || !eligible(entity) || !canApproach(entity,assignment.target) || claimed.has(assignment.target)) rescueAssignments.delete(entity);
+      if (!targets.includes(assignment.target) || !inRoster(entity) || !eligible(entity) || !canApproach(entity,assignment.target) || claimed.has(assignment.target)) rescueAssignments.delete(entity);
       else claimed.add(assignment.target);
     }
     for (const target of targets) {
@@ -143,7 +153,7 @@
           if (distance < best) { closest=entity; best=distance; }
         }
       }
-      if (closest) rescueAssignments.set(closest,{target,progress:0,stalledS:0,approachS:0,lastX:closest.x,lastY:closest.y,started:false});
+      if (closest) rescueAssignments.set(closest,{target,progress:0,stalledS:0,approachS:0,lastX:closest.x,lastY:closest.y,lastHealth:closest.health,started:false});
     }
   }
   function currentSeasonName() {
@@ -704,8 +714,12 @@
     burnedTentIds.add(tentBurnKey(camp,prop)); // Persist at ignition; reloading cannot resurrect a tent or farm its favor.
     if (burnWorld) { burnDirty = true; nextBurnSave = 0; }
     camp.provokedUntilMs = Math.max(camp.provokedUntilMs || 0, nowMs()+PROVOKE_SECONDS*1000);
+    initializeReputation(); // An arson event may be the player's first interaction with either tribe.
     adjustFavor(-5,'tribal-camp-arson');
-    for (const rival of tribeRuntimes) if (rival.tribeId !== KEY) rival.changeFavor(3,'rival-camp-arson');
+    for (const rival of tribeRuntimes) if (rival.tribeId !== KEY) {
+      rival.initializeReputation();
+      rival.changeFavor(3,'rival-camp-arson');
+    }
     flushTentBurns(); // Persist the destruction receipt and both reputation changes in one world/member write.
     updateSpawnDisabled(camp);
     for (const hunter of camp.hunters) {
@@ -2542,7 +2556,8 @@
       && (isAvenger(hunter) ? !avengerExpeditionAllowed(hunter.camp) : !huntingPartyFor(hunter));
   }
   function canRescue(entity) {
-    if (!cfg || !friendlyGreetingAllowed() || attackOnSight()) return false;
+    // A temporary truce/Rapport alone is not friendship; actual Favor must reach the existing friendly threshold.
+    if (!cfg || favor() < num(cfg.reputation?.greetingFavorThreshold,1) || attackOnSight()) return false;
     const camp = activeCamps(currentZoneState()).find(c => c.id === entity.porakanekiCampId);
     return !!camp && !campProvoked(camp) && entity._porakanekiPlannerControlled === true &&
       !entity._deathTransitionStarted && !entity._tribeSleepingInTent && !entity._avengerRetreating;
@@ -2565,6 +2580,10 @@
         window.BanditCombat?.finishAction?.(entity);
       }
     }
+    entity._chunkCombatTarget = null;
+    entity.targetPlayer = null;
+    const tookDamage=entity.health < assignment.lastHealth; // A new hit cannot count toward an uninterrupted revive hold.
+    assignment.lastHealth=entity.health;
     if (entity.prone || entity.knockbackT > 0 || window.Combat?.isStaggered?.(entity)) {
       assignment.progress=0; assignment.stalledS+=dt; // Incapacitation interrupts the hold.
       if (assignment.stalledS>=RESCUE_STALL_S) {
@@ -2572,8 +2591,6 @@
       }
       return true;
     }
-    entity._chunkCombatTarget = null;
-    entity.targetPlayer = null;
     const goal = {col:target.x/T,row:target.y/T};
     const feet = actor => {
       if (Number.isFinite(actor.physicalFeetY)) return actor.physicalFeetY;
@@ -2605,7 +2622,8 @@
       return true;
     }
     assignment.stalledS=0; assignment.approachS=0; assignment.lastX=entity.x; assignment.lastY=entity.y;
-    assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted hold.
+    if (tookDamage) assignment.progress=0;
+    else assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted hold.
     const hold = playerTarget ? 2 : (window.CompanionDowned?.holdSecondsFor?.(target.stableId,window.CompanionDowned?.CONFIG?.reviveHoldSeconds ?? 4,entity) || 4);
     if (assignment.progress+1e-6 >= hold) {
       const success = playerTarget ? window.PlayerDowned?.secondWind?.('tribal-rescue') : window.CompanionDowned?.revive?.(target.stableId,{reason:'tribal-rescue'});
@@ -2687,7 +2705,14 @@
     // The shared creature hop owns position until its next grounded landing.
     // In particular, bedtime must not stamp or enter tents from a rock top.
     if (hunter.entity?._cliffClimb?.obstacleHop) {
-      const assignment=rescueAssignments.get(hunter.entity); if(assignment)assignment.progress=0;
+      const assignment=rescueAssignments.get(hunter.entity);
+      if(assignment){
+        assignment.progress=0;assignment.stalledS+=dt;
+        if(assignment.stalledS>=RESCUE_STALL_S){
+          rescueRetries.set(hunter.entity,{target:assignment.target,until:nowMs()+4000});
+          rescueAssignments.delete(hunter.entity);
+        }
+      }
       syncCampDuty(hunter); return;
     }
     if (sleeping && !rescueAssignments.has(hunter.entity)) {
@@ -2803,7 +2828,7 @@
         // Immediately seed fresh remote camps and honor bedtime/wake-up transitions,
         // but avoid rebuilding patrols or advancing abstract movement every 0.2 s.
         for (const camp of activeCamps(zoneState)) {
-          if (camp.hunters.length && camp._lastDistantSleeping === sleeping && camp._lastDistantDay === currentDay && camp._lastDistantExpeditionSlot === expeditionSlot) {
+          if ((camp.hunters.length || camp.spawnDisabled) && camp._lastDistantSleeping === sleeping && camp._lastDistantDay === currentDay && camp._lastDistantExpeditionSlot === expeditionSlot) {
             // Avenger tactical choices still need the authored 5 Hz cadence:
             // quarry selection, escape reprieves and outnumbered withdrawals are
             // independent of coarse positional movement or resident LOD.

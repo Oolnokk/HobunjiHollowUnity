@@ -602,7 +602,7 @@
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
-  <script src="js/persistent-ground-fire.js?v=20261213tribalFire1"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
+  <script src="js/persistent-ground-fire.js?v=20261213tribalAudit4"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
   <script src="js/alchemy-flasks.js?v=20261213rangedFlaskInput3"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
@@ -640,7 +640,7 @@
   <script src="js/farm-production.js?v=20261213foodStorageQuality1"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261207barnrot2"></script>
-  <script src="js/world-meta-store.js?v=20261213tribalAudit2"></script>
+  <script src="js/world-meta-store.js?v=20261213tribalAudit4"></script>
   <script src="js/farm-animals.js?v=20261208perfIntegration2"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -1091,7 +1091,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261213heldChildDepth3"></script>
+  <script src="js/shattercasks.js?v=20261213tribalAudit4"></script>
   <script src="js/crate-piles.js?v=20261213cookieAudit3"></script>
   <script src="js/hronal-witch-bombs.js?v=20261213sphereAudit4"></script>
   <script src="js/pingdort-flocks.js?v=20261207quickFinish10"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->

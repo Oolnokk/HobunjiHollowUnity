@@ -860,6 +860,9 @@ function hunterDebug(api, zoneId, campId, index) {
     assert.equal(revivals,0,'full hold required');
     a.staggered=true;api.__test.tryRescue(ha,.2);a.staggered=false;
     assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'stagger interrupts hold');
+    for(let i=0;i<5;i++)api.__test.tryRescue(ha,.2);
+    a.health--;api.__test.tryRescue(ha,.2);
+    assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'damage without stagger interrupts the hold too');
     for(let i=0;i<10;i++)api.__test.tryRescue(ha,.2);
     assert.equal(revivals,1);assert.equal(cancellations,1);
     for(let i=0;i<20;i++)api.__test.tryRescue(hb,.2);
@@ -874,6 +877,10 @@ function hunterDebug(api, zoneId, campId, index) {
     api.__test.refreshRescueAssignments();
     assert.equal(api.__test.rescueAssignmentFor(b).target,player,'alternate hunter claims blocked rescue');
     playerDown=false;api.__test.refreshRescueAssignments();
+    playerDown=true;relation.favor=-1;contextWindow.NpcRapport={get:()=>10};
+    api.__test.refreshRescueAssignments();
+    assert.equal(api.__test.rescueAssignmentFor(b),null,'a temporary truce alone is not friendship');
+    delete contextWindow.NpcRapport;playerDown=false;
   }
   {
     // Persistent destruction and reputation: real ignition entry point, fake render objects.

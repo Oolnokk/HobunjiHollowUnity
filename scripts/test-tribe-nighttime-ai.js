@@ -19,6 +19,7 @@ let retired = 0, abstract = 0, greeted = 0, provoked = 0, activityDecisions = 0;
 let observed = true, fighting = false, hostile = false;
 const tickContext = vm.createContext({
   Math, Promise, window: { __farmLog() {} }, KEY: 'porakaneki',
+  rescueAssignments: new Map(), // The extracted planner needs its real new rescue registry even when nobody is downed.
   combatDeps: { TILE: 64 }, currentArea: () => 'map_western_slope',
   sharesPlayerChunk: () => observed, sleepPointFor: () => ({ col: 5, row: 6 }),
   gameDay: () => 1, peacefulRapport: () => true, favor: () => 2,

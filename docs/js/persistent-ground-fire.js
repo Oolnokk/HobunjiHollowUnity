@@ -121,7 +121,7 @@
     return null;
   }
   function tileCount(){let count=0;for(const zone of zones)count+=zone.cells.size;return count;}
-  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,projectDown=false}={}) {
+  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,projectDown=false,ignitionRadius=null}={}) {
     const px=Number(x),pz=Number(z),floorY=Number(y);
     if(!String(area||'')||![px,pz,floorY].every(Number.isFinite)||String(area)!==String(deps?.getCurrentArea?.()||''))return false;
     area=String(area);source=String(source);
@@ -167,8 +167,10 @@
       zones.push(patch);buildVisual(patch);
     }
     // Resolve actual 3D impact contact even when no ground tile accepts the flame.
+    const contactRadius=Number.isFinite(ignitionRadius)&&ignitionRadius>0?ignitionRadius:
+      Number.isFinite(Number(radius))&&Number(radius)>0?Number(radius):range; // Actual blast reach; the persistent ground visual has its own four-tile budget.
     const worldTargets = (source === 'fireFlask' || source === 'flameShattercask') &&
-      window.AdventuringTools?.igniteArea?.({area,x:px,y:floorY,z:pz,radius:range,allowCamps:!!creditOpts});
+      window.AdventuringTools?.igniteArea?.({area,x:px,y:floorY,z:pz,radius:contactRadius,allowCamps:!!creditOpts});
     if(touched||worldTargets)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3,projectDown,worldTargets:!!worldTargets};
     return touched>0 || !!worldTargets;
   }

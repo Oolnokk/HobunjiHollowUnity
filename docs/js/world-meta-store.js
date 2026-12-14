@@ -20,6 +20,14 @@
   // clicks, day-tick) caller still always gets a fresh read.
   let livestockFrameCache = null;
 
+  // Both camp ledgers depend on the same Tothal/calendar identity as their destruction receipts.
+  function captureCampClock(worldId,world) {
+    const clock=window.CalendarSystem;
+    if(window.__hobunjiPlayerProfile?.worldId!==worldId || clock?.isInitialized?.()===false || clock?.getClockAuthority?.()==='guest')return;
+    const day=clock?.getRawDay?.(),time01=clock?.getRawTime01?.();
+    if(Number.isFinite(day)&&Number.isFinite(time01))world.calendar={...world.calendar,day,time01};
+  }
+
   function readWorld(worldId) {
     const meta = JSON.parse(localStorage.getItem(META_KEY) || 'null');
     return { meta, world: (meta?.worlds || []).find(w => w.id === worldId) || null };
@@ -299,6 +307,7 @@
         if(!world)return false;
         if(typeof captureMember==='function')captureMember(meta); // Capture both Favor changes with the consumed tent.
         world.tribalTentBurns=value;
+        captureCampClock(worldId,world);
         localStorage.setItem(META_KEY,JSON.stringify(meta));
         return true;
       } catch {return false;}
@@ -315,13 +324,7 @@
         world.banditRetirements = value;
         // The deadline and the clock which established it must survive the same write.
         // Do not overwrite another world's clock or take ownership of a guest clock.
-        const clock = window.CalendarSystem;
-        if (window.__hobunjiPlayerProfile?.worldId === worldId && clock?.isInitialized?.() !== false
-            && clock?.getClockAuthority?.() !== 'guest') {
-          const day = clock?.getRawDay?.(), time01 = clock?.getRawTime01?.();
-          if (Number.isFinite(day) && Number.isFinite(time01))
-            world.calendar = { ...world.calendar, day, time01 };
-        }
+        captureCampClock(worldId,world);
         localStorage.setItem(META_KEY, JSON.stringify(meta));
         return true;
       } catch { return false; }
