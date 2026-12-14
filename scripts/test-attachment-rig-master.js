@@ -60,7 +60,7 @@ const authoredPerchScales = { // Fixed canonical per-gender scales from the Mao-
   'engh-sho::male': 0.896974, 'engh-sho::female': 0.950541,
   'mao-ao::male': 1, 'mao-ao::female': 0.972531,
   'kenkari::male': 1.217687, 'kenkari::female': 1.093433,
-  'mashtzarr::male': 1.411597, 'mashtzarr::female': 1.11353,
+  'mashtzarr::male': 1.569091, 'mashtzarr::female': 1.3575,
 };
 const snapshotSource = fs.readFileSync(path.join(root, 'docs/js/attachment-rig-latest-authored-snapshot-core.js'), 'utf8'); // Latest authored portraitScale values override the older master.
 const serializedSnapshot = snapshotSource.match(/const OVERRIDES = (\{.*?\});\s*const ALIASES/s); // Parses only the literal authored JSON, not browser code.

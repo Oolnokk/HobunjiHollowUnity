@@ -23,12 +23,14 @@
   const LONGORAN_FOOT_SCALE_AXES = Object.freeze({ x: 0.7, y: 0.85, z: 1 });
   // Dec 14 rig export (33): authored Mashtzarr proportions (width, height, leg,
   // head, head offset, hands, feet), authored at height 1.16. Each gender keeps its
-  // previous overall height (male 1.255, female 0.99) with these proportions.
+  // previous overall height (male 1.255, female 0.99) with these proportions, but
+  // a width halfway between its previous width and the proportional one.
   const MASHTZARR_PROPORTIONS = Object.freeze({"x":0.6,"y":1.16,"legLength":1.16,"head":0.6423728813559323,"offsetY":-0.095,"hand":1.105,"foot":1.298375});
   const MASHTZARR_PART_SCALE_AXES = Object.freeze({ x: 0.65, y: 0.65, z: 0.65 }); // Rig export (33) hand and foot axes.
   const MASHTZARR_SIZE = Object.freeze({ male: 1.255 / 1.16, female: 0.99 / 1.16 }); // Previous heights over the authored height.
-  const mashtzarrScale = size => Object.freeze({
-    x: MASHTZARR_PROPORTIONS.x * size,
+  const MASHTZARR_PREVIOUS_WIDTH = Object.freeze({ male: 0.955, female: 1.01 }); // Width midway between these and the proportional width.
+  const mashtzarrScale = (size, previousWidth) => Object.freeze({
+    x: (MASHTZARR_PROPORTIONS.x * size + previousWidth) / 2,
     y: MASHTZARR_PROPORTIONS.y * size,
     legLength: MASHTZARR_PROPORTIONS.legLength * size,
     head: MASHTZARR_PROPORTIONS.head * size,
@@ -49,8 +51,8 @@
     'engh-sho::female': Object.freeze({"x":0.745,"y":0.765,"legLength":0.765,"head":0.7895,"offsetY":0}),
     'mao-ao::male': Object.freeze({"x":0.8168,"y":1.089,"legLength":1.089,"head":0.726,"offsetY":0}),
     'mao-ao::female': Object.freeze({"x":0.895,"y":0.94,"legLength":0.94,"head":0.7813,"offsetY":0}),
-    'mashtzarr::male': mashtzarrScale(MASHTZARR_SIZE.male), // Rig export (33) proportions at the previous male height.
-    'mashtzarr::female': mashtzarrScale(MASHTZARR_SIZE.female), // Same proportions at the previous female height.
+    'mashtzarr::male': mashtzarrScale(MASHTZARR_SIZE.male, MASHTZARR_PREVIOUS_WIDTH.male), // Rig export (33) proportions at the previous male height.
+    'mashtzarr::female': mashtzarrScale(MASHTZARR_SIZE.female, MASHTZARR_PREVIOUS_WIDTH.female), // Same proportions at the previous female height.
     'mammakhbuur::male': Object.freeze({"x":0.96,"y":1.69,"legLength":1.69,"head":0.9771,"offsetY":-0.095}),
     'mammakhbuur::female': Object.freeze({"x":1.0153,"y":1.3331,"legLength":1.3331,"head":0.8402,"offsetY":-0.02}),
     'harlyao::male': Object.freeze({"x":0.96,"y":1.014,"legLength":1.014,"head":0.9474,"offsetY":0}),
