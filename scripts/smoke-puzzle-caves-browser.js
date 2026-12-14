@@ -245,6 +245,36 @@ async function main(){
         if(collision.providerIds().length!==countBefore)
           throw Error('Thrown-torch cave leaked movement collision providers');
 
+        // Real projectile bounds must follow lowered cups, not remain at the old floating height.
+        state.phase='ground-torch-fire';
+        fire=window.RuinLayerChallenges.compose({
+          THREE,parent:group,room,id:'browser-ground-torch-fire',kind:'fireSconces',area,y:0,
+          authoredCliffDoor:true,sconceCount:4,sampleCaveFloorY:x=>x<gateX ? .24 : -.11,
+          isActive:()=>state.phase==='ground-torch-fire',onSolved:()=>{},
+          groundFire:{intersects:()=>false},getPlayerY:()=>0,getPlayerPosition:()=>({x:0,z:0}),
+        });
+        fire.tick(.016);
+        for(const sconce of fire.sconces.slice(2)){
+          const height=sconce.bracket.position.y; // Projectile crosses the actual ground cup, not the mounted cup height.
+          const towardCenter=sconce.x<gateX?1:-1;
+          const start=new THREE.Vector3(sconce.x+towardCenter,height,sconce.z);
+          const end=new THREE.Vector3(sconce.x,height,sconce.z);
+          const aboveStart=start.clone(),aboveEnd=end.clone();
+          aboveStart.y=aboveEnd.y=2.5;
+          if(dungeonFire.contactProjectile(thrown,aboveStart,aboveEnd,1,.05)||sconce.lit)
+            throw Error('Projectile high above a grounded cup incorrectly ignited it');
+          if(!dungeonFire.contactProjectile(thrown,start,end,1,.05)||!sconce.lit||!sconce.flame.visible)
+            throw Error('Real low projectile did not ignite grounded cup '+sconce.index);
+        }
+        if(fire.solved||fire.sconces.slice(0,2).some(s=>s.lit))
+          throw Error('Ground cup ignition incorrectly solved the gate or lit mounted cups');
+        fire.dispose();fire=null;
+        for(let index=0;index<4;index++)
+          if(dungeonFire.hasTarget('puzzle-cave-fire-'+area+'-browser-ground-torch-fire-'+index))
+            throw Error('Grounded cup left an orphaned fire target');
+        if(collision.providerIds().length!==countBefore)
+          throw Error('Grounded cup test leaked collision providers');
+
         state.phase='simple';
         const stepper={x:room.x,z:room.z}; // Live player position is moved onto the fallback plate only after checking the closed gate.
         simple=window.RuinLayerChallenges.compose({
