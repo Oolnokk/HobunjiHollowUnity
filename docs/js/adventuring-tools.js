@@ -154,6 +154,39 @@
     return null;
   }
 
+  // Shared target dispatch: the contact predicate owns geometry and cover.
+  function igniteWorldTargets(area, contact, all = false, allowCamps = true) {
+    const dungeon = window.DungeonFire?.contactMelee?.(contact, all, allowCamps ? 'player' : 'environment');
+    const puzzle = window.DevRandomRuinHitPuzzles?.contactTorchMelee?.(contact, all, !all);
+    const bandits = allowCamps && window.BanditCamps?.igniteTorchMelee?.(area, contact, all);
+    const tribes = allowCamps && window.TribeCamps?.igniteTorchMelee?.(area, contact, all);
+    return !!(dungeon || puzzle || bandits || tribes);
+  }
+
+  function igniteArea({area, x, y, z, radius, allowCamps = true} = {}) {
+    const scene = deps?.getActiveScene?.(); // Impact must belong to the currently rendered area.
+    const T = window.THREE;
+    if (!scene || !T?.Box3 || !T?.Vector3 || area !== deps?.getCurrentArea?.() ||
+        ![x,y,z,radius].every(Number.isFinite) || radius <= 0) return false;
+    const origin = new T.Vector3(x,y,z), point = new T.Vector3(), box = new T.Box3(); // Scratch geometry reused across targets.
+    return igniteWorldTargets(area, root => {
+      if (!root) return null;
+      let node = root;
+      while (node && node !== scene) { if (node.visible === false) return null; node = node.parent; }
+      if (node !== scene) return null;
+      root.updateWorldMatrix?.(true,true);
+      box.setFromObject(root);
+      if (box.isEmpty()) return null;
+      box.clampPoint(origin, point);
+      if (point.distanceToSquared(origin) > radius * radius) return null;
+      if (point.distanceToSquared(origin) > 1e-8) {
+        const obstruction = window.NearbyVolumeCollision?.segmentSightHit?.(origin, point, 0, root);
+        if (obstruction && obstruction.t < 0.98) return null;
+      }
+      return point;
+    }, true, allowCamps);
+  }
+
   function swingAtAim(cone) {
     updateBurn(); // Swing ignition and melee contact must observe the same held/belt expiry.
     if (!isHoldingTorch()) return { ok: false, message: 'No torch equipped.' };
@@ -195,9 +228,7 @@
       if (source && light()) window.RuinInteractionAudio?.igniteTorch?.();
     }
     if (lit) {
-      window.DungeonFire?.contactMelee?.(contact);
-      ruinPuzzles?.contactTorchMelee?.(contact);
-      window.BanditCamps?.igniteTorchMelee?.(area, contact);
+      igniteWorldTargets(area, contact);
     }
 
     const step = combat.comboData.swingCombo[0];
@@ -327,6 +358,7 @@
     return {ok:true,message:''};
   }
   window.AdventuringTools=Object.freeze({
+    igniteArea,
     init,register,unlock,entries,isLit,isHoldingTorch,canThrow,stow,light,updateBurn,forehandSwingVisual,swingAtAim,
     beginThrow,releaseThrow,cancelThrow,throwLit,updateThrow,isThrowSequenceActive,isThrowAiming,getThrowAimOrigin,
     get debug() {

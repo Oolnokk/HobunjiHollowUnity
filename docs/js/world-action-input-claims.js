@@ -8,7 +8,7 @@
   let archSignature = '[null,null,null,null,null]'; // Empty five-slot baseline; unrelated first claim must not invalidate HUD.
   const ARCH_INPUT_IDS = Object.freeze(['action1','action2','action3','action4','action5']); // Same five bound semantic inputs as the physical action arch.
   const WORLD_INPUT_IDS = Object.freeze(['enterTravel','interactA','interactB']); // Shared precedence for physical presses and their prompt hints.
-  let combatResolver = () => false; // Injected player combat state; used to prevent beginning or resuming world hold interactions in combat.
+  let combatResolver = () => false; // Injected player combat state; used to restrict non-loot world holds in combat.
   let contextResolver = () => false; // Injected visible action-arch override check; used to arbitrate combat even before a button is pressed.
   const interruptedHolds = new Set(); // World hold action kinds invalidated by combat until their original physical input is released.
   const contextPresses = new Map(); // Physical press ID -> captured Action 1/2 context; keeps attack suppression through prompt changes until button-up.
@@ -74,28 +74,27 @@
     catch (error) { console.warn('[GameplayInputRouter] combat resolver failed', error); return false; }
   }
 
-  const WORLD_HOLD_ACTION_IDS = new Set(['nest_take', 'bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest']); // Known den, tent, corpse, hive and companion-revival holds.
+  const WORLD_HOLD_ACTION_IDS = new Set(['nest_take', 'bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest']); // Loot/collection holds use separate world inputs and are permitted during combat.
   const CHEST_ACTION_IDS = new Set(['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_claim_puzzle_treasure']); // Locked world chests and puzzle rewards.
   function isChestAction(button) {
     const id = typeof button === 'string' ? button : String(button?.action || '');
     return CHEST_ACTION_IDS.has(id) || button?.chestInteraction === true || (id.startsWith('dev_ruin_world_') && window.DevRandomRuinInteractions?.isChestAction?.(id) === true);
   }
-  function isCompanionReviveTarget(id) {
-    return typeof id === 'string' && id.startsWith('companion-revive:') && id.length > 'companion-revive:'.length;
-  }
   function canOfferWorldAction(button) {
     const actionId = typeof button === 'string' ? button : String(button?.action || '');
     const hold = WORLD_HOLD_ACTION_IDS.has(actionId) || (button && typeof button === 'object'
       && button.worldInteraction === true && (button.holdToCommit === true || button.requiresHold === true || Number(button.holdSeconds) > 0));
-    return isChestAction(button) || (actionId === 'corpse_hold_loot' && isCompanionReviveTarget(button?.holdTargetId)) || !hold || !isInCombat(); // Remove a combat-ineligible hold from Action 1/2, restoring normal attacks instead of trapping the player.
+    const recall = button?.combatRestricted === true || (typeof button?.holdTargetId === 'string' && button.holdTargetId.startsWith('companion-totem:')); // Root Totem recall is not corpse loot.
+    if (recall) return !isInCombat();
+    return isChestAction(button) || WORLD_HOLD_ACTION_IDS.has(actionId) || !hold || !isInCombat();
   }
 
   function canContinueHold(kind, held) {
     kind = String(kind || '').trim();
     if (!kind) return false;
     if (!held) { interruptedHolds.delete(kind); return false; }
-    if (kind !== 'companion_revive' && isInCombat()) interruptedHolds.add(kind); // Rescue is legal in combat; looting and totem recall remain restricted.
-    return !interruptedHolds.has(kind); // Combat ending mid-press must not let a previously interrupted loot hold resume.
+    if (kind !== 'companion_revive' && !WORLD_HOLD_ACTION_IDS.has(kind) && isInCombat()) interruptedHolds.add(kind); // Only unrelated restricted holds latch on combat entry.
+    return !interruptedHolds.has(kind); // Combat ending mid-press must not resume a restricted hold.
   }
 
   function resolve(actionId) {

@@ -319,6 +319,29 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(enc.liveBombs.size,0);
   assert(!hostileObjects.has(late));
 
+  // ---- an expired fuse cannot be planted during the frame before the Burden tick runs.
+  reset();
+  enc = RE.create({id:'expired-carrier',mapId:MAP,objective:{plinthId:'plinth'},spawners,
+    schedule:[{t:0,kind:'demolitionist',count:1,spawner:1}]});
+  seat(); await run(2);
+  const expiredCarrier = made[0], expiredBomb = bombs[0]; // Live record awaiting its expiration tick.
+  expiredCarrier.x=5*64;expiredCarrier.y=5*64;
+  expiredBomb.spawnedAtMs=performance.now()-14000;
+  await run(.1);
+  assert.equal(dropped.length,0,'expired bomb must detonate in hand rather than plant first');
+  assert.equal(expiredBomb.enemyCarrier,expiredCarrier);
+  window.Shattercasks.discardBurden(expiredBomb); // Shared bomb runtime resolves detonation.
+  await run(.1);
+  assert.equal(expiredCarrier._chunkCombatTarget.isDemolitionistReturn,true);
+  expiredCarrier.x=9*64;expiredCarrier.y=9*64;
+  deferBomb=[];await run(.2);
+  assert.equal(deferBomb.length,1);
+  const releaseAfterDeath=deferBomb[0];deferBomb=null;
+  expiredCarrier.health=0;await run(.1);
+  releaseAfterDeath();await flush();
+  assert.equal(bombs.length,1,'dead carrier cannot receive a delayed new bomb');
+  assert.equal(enc.enemies.length,0);
+
   // ---- scoping / disposal
   assert.equal(RE.clearScope('another'), 0); assert.equal(RE.clearScope(MAP), 1); assert.equal(RE.encounters.length, 0);
   reset();

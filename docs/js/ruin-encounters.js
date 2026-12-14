@@ -153,7 +153,8 @@
         return;
       }
       e._chunkCombatTarget = enc.proxy;
-      if (demolitionistCanAct(e) && dist(e.x / t, e.y / t, statue.x, statue.z) <= CONFIG.plantRangeTiles) {
+      const fuseExpired = performance.now() - bomb.spawnedAtMs >= bomb.fuseSeconds * 1000; // Encounter updates can run before the shared Burden tick.
+      if (!fuseExpired && demolitionistCanAct(e) && dist(e.x / t, e.y / t, statue.x, statue.z) <= CONFIG.plantRangeTiles) {
         if (window.HronalWitchBombs?.dropEnemyBomb?.(bomb)) {
           // Preserve spawnedAtMs and fuseSeconds: the original live fuse keeps running.
           enemy.bomb = null;

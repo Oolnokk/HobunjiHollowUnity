@@ -203,18 +203,19 @@ assert.equal(router.snapshot().contextPresses.length, 0);
 
 for (const action of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take']) {
   combatActive = true;
-  assert.equal(router.canOfferWorldAction(action), false, action + ' cannot override weapon buttons during combat');
+  assert.equal(router.canOfferWorldAction(action), true, action + ' remains offered on independent world inputs during combat');
   combatActive = false;
   assert.equal(router.canOfferWorldAction(action), true, action + ' may be offered again outside combat');
 }
 combatActive = true;
+assert.equal(router.canOfferWorldAction({ action: 'corpse_hold_loot', combatRestricted: true }), false, 'Root Totem recall stays restricted');
 assert.equal(router.canOfferWorldAction({ action: 'obj_search', worldInteraction: true, holdToCommit: true }), false, 'new authored world holds follow the same rule');
 assert.equal(router.canOfferWorldAction({ action: 'obj_inspect', worldInteraction: true, requiresHold: true }), false, 'world holds with explicit requiresHold are blocked');
 assert.equal(router.canOfferWorldAction({ action: 'cut', holdToCommit: true }), true, 'combat/tool hold abilities are not world-loot holds');
 assert.equal(router.canOfferWorldAction({ action: 'obj_talk', worldInteraction: true }), true, 'ordinary tap contexts are still eligible');
 combatActive = false;
 
-// Chest ownership remains deliberate even in combat; ordinary hold restrictions remain.
+// Chest ownership remains deliberate even in combat; unrelated hold restrictions remain.
 let chestPresses=0;
 router.setClaims('test-chest',[{actionId:'action1',chestInteraction:true,onPress(){chestPresses++;}}]);
 assert.equal(router.isAttackBlocked(),true);
@@ -241,11 +242,18 @@ const combatButtons = [
   { action: 'obj_talk', worldInteraction: true },
   { action: 'cut', style: 'primary' },
 ];
-assert.equal(context.eligibleWorldButtons(combatButtons).map(button => button.action).join(','), 'obj_talk,cut', 'actual action selection removes hold interactions and preserves combat and tap options');
+assert.equal(context.eligibleWorldButtons(combatButtons).map(button => button.action).join(','), 'nest_take,corpse_hold_loot,bandit_tent_interact,obj_talk,cut', 'actual action selection preserves loot and combat options');
 combatActive = false;
 assert.equal(context.eligibleWorldButtons(combatButtons).length, combatButtons.length, 'hold interactions return outside combat');
 
-for (const kind of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take', 'other_hold_interaction']) {
+for (const kind of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take', 'companion_revive']) {
+  combatActive = true;
+  assert.equal(router.canContinueHold(kind, true), true, kind + ' can start in combat');
+  combatActive = false;
+  assert.equal(router.canContinueHold(kind, true), true, kind + ' continues across combat state changes');
+  assert.equal(router.canContinueHold(kind, false), false);
+}
+for (const kind of ['other_hold_interaction']) {
   combatActive = true;
   assert.equal(router.canContinueHold(kind, true), false, kind + ' cannot start in combat');
   combatActive = false;
