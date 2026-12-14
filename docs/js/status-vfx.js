@@ -33,7 +33,7 @@ function changed(entity,id,amount){
  if(!flag&&!magical)return;let state=states.get(entity);
  if(!state){if(!(amount>0))return;state={ref:typeof WeakRef==='function'?new WeakRef(entity):{deref:()=>entity},mask:0,puff:null,blood:null,root:null,missing:0,magic:new Set(),phase:(magicPhase++*.61803398875)%6.28318530718};states.set(entity,state);actors.add(state);}
  if(magical){
-   if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}}}
+   if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);state.tints?.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}}}
  }else if(amount>0)state.mask|=flag;else{state.mask&=~flag;stop(state,flag===PUFF?'puff':'blood');}
  if(!state.mask&&!state.magic.size)remove(entity,state);ensure();
 }
@@ -138,7 +138,7 @@ function drawMagic(scene,camera,now){
      const anatomy=anatomyFor(actor,root,now);
      state.localizedFire=false;
      const x=Number(actor.x),y=Number(actor.y);if(Number.isFinite(x+y)){const dx=x-state.motionX,dy=y-state.motionY;if(Number.isFinite(dx+dy)&&dx*dx+dy*dy>1e-6){state.flowX=dx;state.flowY=dy;}state.motionX=x;state.motionY=y;}motionSample.x=state.flowX||0;motionSample.y=state.flowY||0;
-     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const fire=magicBatch.add(id,anatomy,state.phase,direction);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
+     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const fire=magicBatch.add(id,anatomy,state.phase,direction,undefined,state.tints?.get(id));if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
    }
    magicBatch.end();magicError='';
  }catch(e){magicError=String(e.message||e);magicRetryAt=now+2000;disposeMagicBatch();}
@@ -158,5 +158,5 @@ function frame({deltaMs}){
  }
  if(magicActors.size)drawMagic(scene,pipeline?.camera,now);
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,hasLocalizedFire:entity=>{const state=states.get(entity);return !!(state?.root&&state.localizedFire&&magicBatch&&(state.magic.has('burningHealth')||state.magic.has('kindlingHealth')));},debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gpuMagic:magicBatch?.debugSnapshot()||null,magicSkippedActors,magicError})});
+global.StatusVfx=Object.freeze({changed,initialize,trigger,setTint(entity,id,tint){const state=states.get(entity);if(state?.magic.has(id)&&/^#[0-9a-f]{6}$/i.test(tint)){(state.tints??=new Map()).set(id,tint);}},hasLocalizedFire:entity=>{const state=states.get(entity);return !!(state?.root&&state.localizedFire&&magicBatch&&(state.magic.has('burningHealth')||state.magic.has('kindlingHealth')));},debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gpuMagic:magicBatch?.debugSnapshot()||null,magicSkippedActors,magicError})});
 })(window);

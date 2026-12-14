@@ -1329,6 +1329,7 @@
     particleShapeTexture: shapeTexture, // Borrowed cached texture for the independent compositor.
     METAL_DETECTION: Object.freeze({ sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN }),
     stateFor,
+    colorForWeapon(key,attacker){const fixed=attacker?._banditCaptainArmament?.visual||attacker?.rosterRecord?.enchantedWeapon?.visual;const choice=fixed||(!attacker||attacker===window.Combat?.deps?.player?stateFor(key):null);return choice?.dyeId?dyeHex(choice.dyeId):null;},
     setChoice,
     activeAlignments,
     buildMetalMask,

@@ -88,3 +88,7 @@ Planar limb surfaces share one pooled draw per original GLB primitive regardless
 ### Shared eye anchors
 
 `config/portrait-eye-points.js` stores normalized front-source eye pairs keyed by species and gender, with browser-local authoring drafts and explicit export. Attack Animation Editor > Portrait eye coordinates uses its existing full species/gender picker and source canvas. The `ParticleAnatomy` leftEye/rightEye/eyes anchors resolve through the same live skinned-pixel resolver as head/mouth. Unauthored pairs are explicitly provisional estimates from head bounds; no invented human-approved coordinates are committed.
+
+### Ohthic, Fey and eye volumes
+
+Ohthic uses ghostly, translucent dead-light; Fey uses slow looping wind curls and three separate deformation variants. The shared mesh compositor stacks these alongside the first three families. Accepted Fey applications snapshot the attacking weapon's existing particle dye (latest successful application wins); runtime color is not saved and unavailable source colors fall back to the profile. Demented now uses luminous ring and stars in that color, not refraction. Panicked, False Bearing and Entranced use two small virtual ellipsoid sources attached to the shared skinned eye anchors, deformed by the same vertex code. The authored eye table remains to be filled by hand. Head/fallback impostors remain procedural quads.

@@ -64,14 +64,14 @@ delete context.AuthoredFurniture;
 // same admission cap and is lifted above the anatomical head.
 context.HobunjiRenderer={nodeMaterials:true};
 const halo=G.createBatch(scene,1);halo.begin(camera,1);halo.add('dementedStamina',anatomy);halo.add('guardianHealth',anatomy);halo.end();
-const h=halo.debugSnapshot();assert.equal(h.anchors,1);assert.equal(h.lightAnchors,0);assert.equal(h.pureHalos,1);assert.equal(h.warpAnchors,1);assert.equal(h.dropped,1);
-const haloMesh=scene.children.find(o=>o.name==='gpu_magic_warp_batch'),haloMatrix=new T.Matrix4();haloMesh.getMatrixAt(0,haloMatrix);
+const h=halo.debugSnapshot();assert.equal(h.anchors,1);assert.equal(h.lightAnchors,1);assert.equal(h.pureHalos,1);assert.equal(h.warpAnchors,0);assert.equal(h.dropped,1);
+const haloMesh=scene.children.find(o=>o.name==='gpu_magic_status_batch'),haloMatrix=new T.Matrix4();haloMesh.getMatrixAt(0,haloMatrix);
 assert.ok(haloMatrix.elements[13]>.7,'pure halo sits above the head');
-assert.equal(scene.children.find(o=>o.name==='gpu_magic_status_batch').visible,false);
-const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scene;hb.build();assert.match(hb.fragmentShader,/textureLoad|textureSample/);
+assert.equal(scene.children.find(o=>o.name==='gpu_magic_status_batch').visible,true);
+const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scene;hb.build();assert.match(hb.fragmentShader,/@fragment/);
 halo.dispose();assert.equal(scene.children.length,0);
 context.HobunjiRenderer={nodeMaterials:false};
-const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,0);noWarp.dispose();
+const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,1);noWarp.dispose();
 // Live GLB geometry, not a replacement sphere: preserve pose, mirror, ownership and cleanup.
 const limbRoot=new T.Group(),limbGeo=new T.BoxGeometry(.18,.25,.13),sourceMesh=new T.Mesh(limbGeo,new T.MeshBasicMaterial());limbRoot.add(sourceMesh);scene.add(limbRoot);
 limbRoot.position.set(.3,.4,0);limbRoot.rotation.z=.4;limbRoot.scale.x=-1;
@@ -106,10 +106,10 @@ load('docs/js/status-vfx.js');
 const S=context.StatusVfx;const advance=ms=>{clock+=ms;tick({deltaMs:ms});};
 S.initialize(player);assert.equal(enabled,true);advance(125);
 assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
-S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
-S.changed(player,'hypedStamina',0);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,1);
+S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,4);
+S.changed(player,'hypedStamina',0);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
 root.visible=false;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,0);
-root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,1);
+root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
 S.changed(player,'falseBearing',0);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
 assert.equal(scene.children.length,1); // No leaked batch; only original actor root remains.
 console.log('GPU magic: full enhanced catalogue, real WGSL/GLSL material construction, instance bounds, stable uploads, missing anchors, visibility and status cleanup passed.');
