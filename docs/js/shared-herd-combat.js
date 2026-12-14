@@ -9,12 +9,12 @@
   const groups = new Map(); // Area-local records, rebuilt from the authoritative live roster.
   const clocks = new Map(); // Per-area accumulator for scoped multiplayer ticks.
   let identity = null; // World/cycle boundary invalidates all cached group decisions.
-  function kind(c) { return String(c?.creatureKey || '').replace(/-herd-mother$/, ''); }
+  function kind(c) { return String(c?.creatureKey || '').replace(/-(?:herd|den)-mother$/, ''); }
   function eligible(c) { return !!c?.herdKey && !c.veteran && !c.isCompanion && !c.banditCompanion && SPECIES.has(kind(c)); }
   function live(c,area) { return c?.health > 0 && !c._downed && !c._denHidden && !c._deathTransitionStarted && (!c.areaId || c.areaId === area); }
   function distance2(a,b) { return (a.x-b.x)**2+(a.y-b.y)**2; }
   function reset(key) { if(identity!==key){groups.clear();clocks.clear();identity=key;} }
-  function state(c) { const g=c?._sharedHerd; return g && groups.get(g.key)===g ? g : null; }
+  function state(c) { const g=c?._sharedHerd; return g && g.area===c.areaId && groups.get(g.key)===g ? g : null; }
   function fighting(c) { return state(c)?.mode==='fight'; }
   function controlled(c) { const mode=state(c)?.mode; return mode==='fight'||mode==='retreat'; }
   function opposing(a,b) { return eligible(a)&&eligible(b)&&a.herdKey!==b.herdKey&&a.areaId===b.areaId; }
@@ -61,6 +61,7 @@
     }
   }
   function planGrazing(g,layout,tile,elapsed) {
+    if(g.members.some(c=>c._herdMigrationGoal))return; // The civil-day route owns travel while leaving a zone.
     const patches=(layout?.foliagePatches||[]).filter(p=>p.id!=null&&p.tiles?.length&&p.centroid);
     if(!patches.length)return;
     if(g.patchId==null){
@@ -94,7 +95,7 @@
     for(const g of herdList){
       if(g.previous?.length&&!g.members.some(c=>g.previous.includes(c))){g.mode='idle';g.initial=0;g.target=null;g.opponent=null;g.patchId=null;g.reason=null;} // A legacy midnight replacement reusing a slot is not the previous herd.
       g.previous=null;
-      g.initial=Math.max(g.initial,g.members.length);
+      g.initial=Math.max(g.initial,g.members.length,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
       if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
       if(g.mode==='fight'&&g.members.length<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){
@@ -119,6 +120,7 @@
     // Same footprint AND local contact; a passing herd elsewhere does not magically join the battle.
     for(let i=0;i<herdList.length;i++)for(let j=i+1;j<herdList.length;j++){
       const a=herdList[i],b=herdList[j];if(a.mode!=='idle'||b.mode!=='idle')continue;
+      if(a.members.some(c=>c._herdMigrationGoal)||b.members.some(c=>c._herdMigrationGoal))continue;
       const pa=a.members[0].grazingPatchId,pb=b.members[0].grazingPatchId;
       if(pa==null||pa!==pb)continue;
       const contact=a.members.some(c=>b.members.some(d=>distance2(c,d)<=(tile*3)**2));
