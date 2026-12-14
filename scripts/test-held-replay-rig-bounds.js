@@ -78,6 +78,9 @@ assert.match(foot,/previousBefore\.__hobunjiScreenSpaceInvariantDepthPush === tr
   draw(left,{isPerspectiveCamera:true,matrixWorld:matrix(0,-.5,5)});assert.equal(stamps,3,'shallow tolerance');
   draw(left,{isOrthographicCamera:true,matrixWorld:matrix(0,-999,5)});assert.equal(stamps,4,'orthographic direction ignores position');
   draw(fixture(matrix()));assert.equal(stamps,4,'degenerate shin fails closed');
+  draw(left,{matrixWorld:matrix(0,2,5)});assert.equal(stamps,4,'unknown camera projection fails closed');
+  const orthoBelow=matrix();orthoBelow.elements[8]=0;orthoBelow.elements[9]=-1;orthoBelow.elements[10]=0;
+  draw(left,{isOrthographicCamera:true,matrixWorld:orthoBelow});assert.equal(stamps,4,'orthographic underside skips both submissions');
   draw(fixture(matrix(0,1,0),true));assert.equal(stamps,4,'exact contact bypasses mask');
   for(const mode of ['hidden','unready','disposed','detached','suspended']){
     garment.mesh.visible=mode!=='hidden';garment.ready=mode!=='unready';garment.disposed=mode==='disposed';
@@ -89,6 +92,9 @@ assert.match(foot,/previousBefore\.__hobunjiScreenSpaceInvariantDepthPush === tr
   const shell={userData:{hobunjiGeneratedShellOutline:true}};draw(left,camera,{overrideMaterial:shell},shell);assert.equal(stamps,5);assert.equal(releases,5);
   available=false;draw(left);assert.equal(stamps,6);assert.equal(releases,5,'unavailable stencil uses physical depth without a release');
   assert.equal(garment.footOcclusion.left.mode,'physical-depth');
+  assert.equal(garment.footOcclusion.left.colorMode,'physical-depth');
+  const depthOnly={colorWrite:false};available=true;draw(left,camera,{},depthOnly);
+  assert.equal(garment.footOcclusion.left.mode,'owner-mask');assert.equal(garment.footOcclusion.left.colorMode,'physical-depth','depth pass does not overwrite visible diagnostics');
 }
 const trustMatch=foot.match(/if \((!previousBefore[\s\S]*?)\) \{\s*\/\/ The foot-depth push/);
 assert(trustMatch,'extract real foot parity registration guard');

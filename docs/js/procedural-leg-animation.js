@@ -1372,7 +1372,7 @@
     const PANTS_FOOT_UNDER_COS = -0.15; // Tune the underside threshold here.
     function pantsFootViewDot(foot, camera) {
       const a = foot.matrixWorld?.elements, k = foot.parent?.matrixWorld?.elements, c = camera?.matrixWorld?.elements;
-      if (!a || !k || !c) return null;
+      if (!a || !k || !c || !(camera.isPerspectiveCamera || camera.isOrthographicCamera)) return null;
       const sx = k[12] - a[12], sy = k[13] - a[13], sz = k[14] - a[14]; // Ankle -> knee, in world space.
       const vx = camera.isOrthographicCamera ? c[8] : c[12] - a[12];
       const vy = camera.isOrthographicCamera ? c[9] : c[13] - a[13];
@@ -1388,33 +1388,43 @@
         mesh.userData.hobunjiFootDepthPush = true; // Idempotent installation; no matrix scratch allocation needed.
         const before = mesh.onBeforeRender, after = mesh.onAfterRender;
         let masked = false;
+        const side = foot.name === 'left_foot' ? 'left' : 'right'; // Immutable per-shoe diagnostic key.
+        const viewState = {current:undefined,replay:undefined}; // Outline parity may reuse the visible draw's angle, not a changed shin pose.
         mesh.onBeforeRender = function footDepthPushBefore(renderer, scene, camera, ...rest) {
-          before?.call(this, renderer, scene, camera, ...rest);
+          viewState.current = undefined;
           const pantsRenderer = window.PantsGarmentRenderer;
-          if (masked) { masked = false; pantsRenderer?.finishFootOcclusion?.(); } // Recover an interrupted prior draw.
+          if (masked) { masked = false; pantsRenderer?.finishFootOcclusion?.(); } // Restore flags before an earlier hook changes them.
+          before?.call(this, renderer, scene, camera, ...rest);
           const garment = state.pantsFootOcclusion;
           foot.userData.groundDepthFactor = 1; // Physical foot depth is always retained.
-          if (!garment?.ready || garment.disposed || garment.footOcclusionSuspended || !garment.mesh?.parent
-              || garment.mesh.visible === false || garment.mesh.material?.visible === false
-              || (externalFootTargets && externalFootExtendedReach)) return;
-          const material = rest[1]; // Only normal color, generated shell and screen-outline draws need coverage.
-          const override = scene?.overrideMaterial;
+          if (!garment) return; // Bare rigs never allocate mask diagnostics.
+          const material = rest[1], override = scene?.overrideMaterial;
           if (!material || (override && !(override.userData?.hobunjiGeneratedShellOutline || override.userData?.hobunjiScreenOutlineMask))) return;
-          // Keep the existing water-mask eligibility (no scene override); the owner helper validates stencil compatibility.
-          const cosine = pantsFootViewDot(foot, camera);
+          // Keep water/depth replay eligibility; the owner helper validates stencil compatibility.
           const stats = garment.footOcclusion ||= {maskedDraws:0,releases:0,fallbacks:0,failures:0,lastMode:'none'};
-          const side = foot.name === 'left_foot' ? 'left' : 'right';
-          const report = stats[side] ||= {viewDot:null,mode:'none',angleSkips:0}; // Reuse per-shoe mobile diagnostics.
-          report.viewDot = cosine;
-          if (cosine === null || cosine < PANTS_FOOT_UNDER_COS) {
-            report.mode = cosine === null ? 'invalid-view' : 'underside';
-            report.angleSkips++;
-            stats.lastMode = report.mode;
-            return; // Neither a stencil stamp nor a geometric displacement is performed.
+          const report = stats[side] ||= {viewDot:null,mode:'none',angleSkips:0}; // One record per shoe, not per draw.
+          const pass = override ? (override.userData?.hobunjiScreenOutlineMask ? 'screen-mask' : 'shell') : material.colorWrite === false ? 'depth' : 'color';
+          report.pass = pass;
+          report.viewDot = null;
+          if (!garment.ready || garment.disposed || !garment.mesh?.parent || garment.mesh.visible === false || garment.mesh.material?.visible === false) {
+            report.mode = 'garment-unavailable';
+          } else if (garment.footOcclusionSuspended || (externalFootTargets && externalFootExtendedReach)) {
+            report.mode = 'contact-scope';
+          } else {
+            const cosine = viewState.replay !== undefined ? viewState.replay : pantsFootViewDot(foot, camera);
+            viewState.current = report.viewDot = cosine; // Preserve the angle used for the visible pose when replaying it.
+            if (cosine === null || cosine < PANTS_FOOT_UNDER_COS) {
+              report.mode = cosine === null ? 'invalid-view' : 'underside';
+              report.angleSkips++;
+              stats.lastMode = report.mode;
+            } else {
+              masked = pantsRenderer?.beginFootOcclusion?.(THREE,garment,renderer,scene,camera,this,material) === true;
+              report.mode = masked ? 'owner-mask' : 'physical-depth';
+            }
           }
-          masked = pantsRenderer?.beginFootOcclusion?.(THREE,garment,renderer,scene,camera,this,material) === true;
-          report.mode = masked ? 'owner-mask' : 'physical-depth';
+          if (pass === 'color') { report.colorMode = report.mode; report.colorDot = report.viewDot; } // Later depth draws must not erase the visible result.
         };
+        mesh.onBeforeRender.__hobunjiPantsFootView = viewState; // Shared with the foot parity adapter only.
         // No matrix change: certify only the original built-in no-op chain for scissor batching.
         mesh.onBeforeRender.__hobunjiScreenSpaceInvariantDepthPush =
           !before || before === THREE.Object3D?.prototype?.onBeforeRender;

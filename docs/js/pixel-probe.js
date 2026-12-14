@@ -1046,11 +1046,11 @@
       return false;
     });
     const pantsDepth = playerPants?.getFootDepthBiasDebug?.(); // Owner mask counters, per-foot view decisions and paired-animation scopes.
-    if (window.PantsGarmentRenderer) lines.push(`Pants/feet depth: player=${playerPants ? 'attached' : 'none'} live=${wornPants.length} camera=${camera?.isPerspectiveCamera ? 'perspective' : 'other'} base=${Number(pantsDepth?.base || 0).toFixed(4)}u applied=${Number(pantsDepth?.applied || 0).toFixed(4)}u anatomyRevision=${pantsDepth?.anatomyRevision ?? '-'} scopes=${pantsDepth?.scopes?.join(',') || 'none'} mask=${pantsDepth?.footOcclusion?.lastMode || '-'} draws=${pantsDepth?.footOcclusion?.maskedDraws || 0} releases=${pantsDepth?.footOcclusion?.releases || 0} fallback=${pantsDepth?.footOcclusion?.fallbacks || 0} errors=${pantsDepth?.footOcclusion?.failures || 0}`);
+    if (window.PantsGarmentRenderer) lines.push(`Pants/feet depth: physicalOffset=0 player=${playerPants ? 'attached' : 'none'} live=${wornPants.length} camera=${camera?.isPerspectiveCamera ? 'perspective' : 'other'} base=${Number(pantsDepth?.base || 0).toFixed(4)}u legacyBias=${Number(pantsDepth?.applied || 0).toFixed(4)}u anatomyRevision=${pantsDepth?.anatomyRevision ?? '-'} scopes=${pantsDepth?.scopes?.join(',') || 'none'} mask=${pantsDepth?.footOcclusion?.lastMode || '-'} draws=${pantsDepth?.footOcclusion?.maskedDraws || 0} releases=${pantsDepth?.footOcclusion?.releases || 0} fallback=${pantsDepth?.footOcclusion?.fallbacks || 0} errors=${pantsDepth?.footOcclusion?.failures || 0}`);
     if (window.PantsGarmentRenderer) {
       const footMaskReport = side => { // Probe-only formatting; each foot's actual draw-time decision is retained.
         const foot = pantsDepth?.footOcclusion?.[side];
-        return foot ? `${foot.mode} dot=${Number.isFinite(foot.viewDot) ? foot.viewDot.toFixed(3) : '-'} skips=${foot.angleSkips}` : 'not drawn';
+        return foot ? `color=${foot.colorMode || '-'} dot=${Number.isFinite(foot.colorDot) ? foot.colorDot.toFixed(3) : '-'} latest=${foot.pass || '-'}:${foot.mode} skips=${foot.angleSkips}` : 'not drawn';
       };
       lines.push(`Pants/feet angle: left=[${footMaskReport('left')}] right=[${footMaskReport('right')}]`);
     }

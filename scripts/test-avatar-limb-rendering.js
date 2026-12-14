@@ -46,7 +46,7 @@ const hands = loadParity('hand', { group: group([hand]), getDebug: () => ({}), d
 assert(hand.layers.mask & (1 << 1), 'procedural hand is registered for the shell outline layer'); // Exercises the production attach wrapper.
 const camera = { isPerspectiveCamera: true, matrixWorldInverse: new Matrix4() }; // Looking down negative Z.
 const screenMask = { userData: { hobunjiScreenOutlineMask: true }, polygonOffset: false }; // Production screen-mask marker, not an expanded shell.
-const shell = { isShaderMaterial: true, side: 1, uniforms: { uThickness: { value: 0.006 } } }; // Shared outline material also used by other world meshes.
+const shell = { isShaderMaterial: true, side: 1, uniforms: { uThickness: { value: 0.006 } }, userData:{hobunjiGeneratedShellOutline:true} }; // Shared outline material also used by other world meshes.
 function handThickness(depth) {
   hand.matrixWorld.elements[14] = -depth;
   draw(hand, {}, camera, { colorWrite: true })();
@@ -220,13 +220,21 @@ assert.equal(footMasks,1,'normal view uses owner mask');
 finishLayeredBase();
 assert.equal(footReleases,1,'base draw releases owner mask');
 layeredFoot.matrixWorld.elements[14] = 2;
+layeredFoot.parent.matrixWorld.elements[13] = -1; // Later compositor pose now points the shin away from the eye.
 const finishLayeredShell = draw(layeredFoot, { overrideMaterial: shell }, eyeCamera, shell);
 assert(Math.abs(layeredFoot.matrixWorld.elements[14] - visibleFootZ) < 1e-6, 'shell draws the last visible foot pose');
+assert.equal(footMasks,2,'same-view shell must reuse the visible foot angle despite a changed shin');
 finishLayeredShell();
+assert.equal(footReleases,2,'shell releases its borrowed bit');
 assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 2) < 1e-6, 'shell restores pre-draw matrix');
 const finishLayeredWater = draw(layeredFoot, {}, { ...eyeCamera, layers: { mask: 1 << 26 } }, { colorWrite: false });
 finishLayeredWater();
+assert.equal(footMasks,3,'same-view water mask also reuses the visible angle');
+assert.equal(footReleases,3,'water mask releases its borrowed bit');
 assert(Math.abs(layeredFoot.matrixWorld.elements[14] - 2) < 1e-6, 'water-mask pass also restores the pre-draw matrix');
+const otherEye={...eyeCamera,matrixWorld:new Matrix4()};otherEye.matrixWorld.elements[13]=5;otherEye.matrixWorld.elements[14]=2;
+draw(layeredFoot,{overrideMaterial:shell},otherEye,shell)();
+assert.equal(footMasks,3,'a changed eye must not reuse the old view-angle decision');
 
 async function testPortraitLayers() {
   const draws = []; // Records the compositing order from the actual portrait renderer.
