@@ -262,7 +262,7 @@ for (const kind of ['moot', 'voorg-ass-herd-mother']) {
   herd.attackCooldownT = 0;
   runCombat.runInNewContext({
     window: W, c: herd, def: speciesDefs[kind], distFromHome: 0, TILE: ctx.tile,
-    entityDt: .1, isCreatureSwimming: () => false, moveCreatureToward: () => false,
+    entityDt: .1, isCreatureSwimming: () => false, moveCreatureToward: () => false, travelCreatureToward: () => false,
     moving: false, aimAngle: 0,
   });
   assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'skirmish' : 'rearKick']);
