@@ -129,7 +129,7 @@ const assert=require('node:assert/strict');
   x.abilities.swingCombo.onTap();
   near(x.lunges.at(-1).g.comboPursuitPx,192+240,'Groundbreaker receives the full separate landed follow-up credit');
   near(x.lunges.at(-1).d,96*.15+192+240,'minimal authored Groundbreaker lunge cannot multiply away earned distance');
-  assert.equal(x.lunges.at(-1).g.halfConeRad,Math.PI);
+  assert(x.lunges.at(-1).g.halfConeRad===Math.PI,'Groundbreaker retains circular hit geometry');
   x.resolve();
   x=fixture(false);x.setReceipt(180);x.abilities.swingCombo.onTap();x.resolve();x.advanceTime(1801);
   x.abilities.swingCombo.onTap();near(x.lunges.at(-1).d,192,'expired combo restarts unboosted');
