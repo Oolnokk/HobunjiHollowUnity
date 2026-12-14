@@ -163,8 +163,8 @@ hr{border:0;border-top:1px solid rgba(255,255,255,.11);margin:9px 0}
         <h2>Piece group transform</h2>
         <label class="row"><input id="partMultiSelect" type="checkbox"> Multi-select pieces by tapping them</label>
         <div class="g2"><button id="selectAllPartsBtn">Select All Pieces</button><button id="clearPartSelectionBtn">Clear Piece Selection</button></div>
-        <button id="groundSelectedPartsBtn" type="button">Ground Selected Pieces</button>
-        <p id="groundSelectedPartsStatus" class="muted tight" role="status">Lower the selection together until its lowest geometry touches the tile ground.</p>
+        <div class="g2"><button id="groundSelectedPartsBtn" type="button">Ground Selected Pieces</button><button id="closeVerticalGapsBtn" type="button">Close Vertical Gaps</button></div>
+        <p id="groundSelectedPartsStatus" class="muted tight" role="status">Ground moves the selection as one object. Close Vertical Gaps also removes completely empty horizontal layers; any bridging piece preserves its layer.</p>
         <button id="createWarpFromSelectionBtn">Create Processing Warp from Selection</button>
         <p class="muted tight">Two or more selected pieces transform together around their calculated volume-weighted centroid, as though they were one mesh. Processing Warp stores the selected pieces as one animated object.</p>
       </div>
@@ -2456,15 +2456,14 @@ function applySeatAnchorObjectTransform(anchor,object=seatAnchorTransformProxy){
 function applySeatAnchorFields(){const anchor=selectedSeatAnchor();if(!anchor)return;anchor.position={x:num('seatAnchorX',0),y:num('seatAnchorY',DEFAULT_SEAT_NORMAL_OFFSET),z:num('seatAnchorZ',0)};anchor.rotation={x:num('seatAnchorRX',-5),y:num('seatAnchorRY',0),z:num('seatAnchorRZ',0)};syncSeatAnchorTransformProxy(anchor);syncSeatAnchorMarker(anchor);transform.attach(seatAnchorTransformProxy);updateSeatedAvatarsForAnchor(anchor);refreshSelectionUI();renderSeatingUI();}
 function resetSelectedSeatAnchor(){const anchor=selectedSeatAnchor();if(!anchor)return;anchor.position={x:0,y:DEFAULT_SEAT_NORMAL_OFFSET,z:0};anchor.rotation={x:-5,y:0,z:0};syncSeatAnchorTransformProxy(anchor);syncSeatAnchorMarker(anchor);updateSeatedAvatarsForAnchor(anchor);transform.attach(seatAnchorTransformProxy);refreshSelectionUI();renderSeatingUI();queueUndoHistory('reset seat anchor');}
 // Grounding is an explicit authoring action, not a per-frame geometry scan.
-function selectedGeometryBottom(parts) {
+function selectedGeometryRanges(parts) {
   root.updateMatrixWorld(true);
-  let bottom=Infinity;
+  const ranges=[]; // One occupied vertical interval per selected authored piece.
   const vertex=new THREE.Vector3(); // Scratch vertex shared by all selected geometry.
   for(const part of parts){
     const owner=meshes.get(part.id);
     if(!owner || (part.kind==='glb' && !owner.userData.glbReady))throw Error(part.name+' geometry is not ready');
-    if(part.kind==='transparentBillboardSurface')continue; // Invisible decal carrier is not a physical support.
-    let found=false;
+    let bottom=Infinity,top=-Infinity; // Project actual transformed vertices onto the vertical axis.
     const visit=node=>{
       if(!node.isMesh || node.userData?.furnitureGlbPart || (part.kind==='glb' && node.userData?.rockSourceKey==null))return;
       const position=node.geometry?.getAttribute('position');
@@ -2476,18 +2475,50 @@ function selectedGeometryBottom(parts) {
         if(node.isSkinnedMesh && node.boneTransform)node.boneTransform(v,vertex);
         vertex.applyMatrix4(node.matrixWorld);
         if(!Number.isFinite(vertex.y))throw Error(part.name+' has invalid geometry');
-        bottom=Math.min(bottom,vertex.y);found=true;
+        bottom=Math.min(bottom,vertex.y);top=Math.max(top,vertex.y);
       }
     };
     // Ignore hidden alignment bones and other hidden imported descendants, but include
     // selected authored pieces hidden by a runtime-variant preview.
     if(part.kind==='glb')for(const child of owner.children)child.traverseVisible(visit);
     else visit(owner);
-    if(!found)throw Error(part.name+' has no measurable geometry');
+    if(!Number.isFinite(bottom)||!Number.isFinite(top))throw Error(part.name+' has no measurable geometry');
+    ranges.push({id:part.id,bottom,top,carrier:part.kind==='transparentBillboardSurface'});
   }
-  return bottom;
+  return ranges;
 }
-function groundSelectedParts() {
+// Merge overlapping vertical intervals, then remove only completely empty horizontal layers.
+// X/Z separation is deliberately irrelevant: any selected bridging piece protects the layer.
+function planFurnitureVerticalDrops(ranges,ground,closeLayers=false) {
+  const epsilon=1e-6; // Numerical contact tolerance, not a visible gap threshold.
+  const drops=new Map(); // Part id -> positive downward translation.
+  const physical=ranges.filter(range=>!range.carrier);
+  if(!physical.length)return {drops,gaps:0,maxDrop:0};
+  if(!closeLayers){
+    const gap=Math.max(0,Math.min(...physical.map(range=>range.bottom))-ground);
+    if(gap>epsilon)for(const range of ranges)drops.set(range.id,gap);
+    return {drops,gaps:gap>epsilon?1:0,maxDrop:gap};
+  }
+  const sorted=[...ranges].sort((a,b)=>a.bottom-b.bottom||a.top-b.top); // A selected decal carrier also protects its span.
+  const layers=[]; // Each layer is a transitive connected union of occupied Y intervals.
+  for(const range of sorted){
+    const last=layers[layers.length-1];
+    if(last&&range.bottom<=last.top+epsilon){last.top=Math.max(last.top,range.top);last.ids.push(range.id);}
+    else layers.push({bottom:range.bottom,top:range.top,ids:[range.id]});
+  }
+  let cursor=ground,gaps=0,maxDrop=0; // Top of the previously settled layer, never below ground.
+  for(const layer of layers){
+    const drop=Math.max(0,layer.bottom-cursor);
+    if(drop>epsilon){
+      for(const id of layer.ids)drops.set(id,drop);
+      if(drop>maxDrop+epsilon)gaps++;
+      maxDrop=Math.max(maxDrop,drop);
+    }
+    cursor=Math.max(cursor,layer.top-(drop>epsilon?drop:0));
+  }
+  return {drops,gaps,maxDrop};
+}
+function groundSelectedParts(closeLayers=false) {
   const report=(message,level='info')=>{$('groundSelectedPartsStatus').textContent=message;log(message,level);};
   const parts=selectedParts().filter(part=>part.kind!=='liquidSurface'); // Linked liquid follows its vessel, not an independent translation.
   if(!parts.length){report('Select at least one furniture piece first.','warn');return;}
@@ -2495,19 +2526,19 @@ function groundSelectedParts() {
   try{
     const ground=Number(state.tileBase.y); // Match the authoring ground grid, normally Y = 0.
     if(!Number.isFinite(ground)||parts.some(part=>!Number.isFinite(Number(part.transform.y))))throw Error('Invalid ground or piece height');
-    const bottom=selectedGeometryBottom(parts);
-    if(!Number.isFinite(bottom))throw Error('Selection has no physical geometry');
-    const gap=bottom-ground;
-    if(gap<=1e-6){report(gap< -1e-6?'Selection already intersects ground; unchanged.':'Selection already touches ground; unchanged.');return;}
+    const ranges=selectedGeometryRanges(parts);
+    if(!ranges.some(range=>!range.carrier))throw Error('Selection has no physical geometry');
+    const {drops,gaps,maxDrop}=planFurnitureVerticalDrops(ranges,ground,closeLayers);
+    if(!drops.size){report(closeLayers?'No completely empty vertical layers to close; unchanged.':'Selection already touches or intersects ground; unchanged.');return;}
     commitUndoHistory('before grounding'); // Preserve the exact prior draft as one undo step.
     transform.detach();
-    for(const part of parts)part.transform.y=Number(part.transform.y)-gap;
+    for(const part of parts)if(drops.has(part.id))part.transform.y=Number(part.transform.y)-drops.get(part.id);
     syncAllLinkedLiquidTransforms();
     rebuildAll();
     const object=objectForSelection();if(object)transform.attach(object);
     configureTransformAxesForSelection();
-    commitUndoHistory('ground selected pieces');
-    report('Lowered '+parts.length+' selected piece(s) by '+gap.toFixed(4)+' to ground Y '+ground+'.');
+    commitUndoHistory(closeLayers?'close vertical gaps':'ground selected pieces');
+    report('Lowered '+drops.size+' selected piece(s); closed '+gaps+' empty layer(s), maximum drop '+maxDrop.toFixed(4)+'.');
   }catch(error){report('Grounding unavailable: '+error.message,'warn');}
 }
 function calculatedPartGroupCentroid(parts=selectedPartGroup()) {
@@ -2662,7 +2693,7 @@ function setupEvents(){
   $('rockAllPieces').onclick=()=>convertFurnitureToRocks(true);
   $('restoreRockPieces').onclick=()=>convertFurnitureToRocks(false);
   document.querySelectorAll('[data-left-tab]').forEach(button=>button.onclick=()=>setEditorMode(button.dataset.leftTab));
-  document.querySelectorAll('[data-add]').forEach(button=>button.onclick=()=>addPart(button.dataset.add));document.querySelectorAll('[data-preset]').forEach(button=>button.onclick=()=>({table:presetTable,chair:presetChair,chairCushion:presetChairCushion,bench:presetBench,stool:presetStool,bed:presetBed,barrel:presetBarrel,campfire:presetCampfire,hangingBanner:()=>window.FurniturePatternAuthor?.loadBannerPreset?.(),glowGlyphOrb:presetGlowGlyphOrb,clear:clearFurniture}[button.dataset.preset])?.());document.querySelectorAll('[data-transform-mode]').forEach(button=>button.onclick=()=>{if(['seatAnchor','emitter'].includes(state.selectedType)&&button.dataset.transformMode==='scale'){log('Seat anchors and emitters have fixed scale; use Move or Rotate.','warn');setTransformMode('translate');return;}if(selectedPart()?.kind==='liquidSurface'&&button.dataset.transformMode!=='translate'){log('Liquid level uses only its local vessel-axis Move gizmo.','warn');setTransformMode('translate');return;}setTransformMode(button.dataset.transformMode);configureTransformAxesForSelection();});document.querySelectorAll('[data-camera]').forEach(button=>button.onclick=()=>setCameraView(button.dataset.camera));$('frameAllBtn').onclick=frameFurniture;$('bladedHazard').onchange=()=>{state.bladedHazard=$('bladedHazard').checked;};$('fireHazard').onchange=()=>{state.fireHazard=$('fireHazard').checked;};$('partMultiSelect').onchange=()=>{state.partMultiSelect=$('partMultiSelect').checked;};$('selectAllPartsBtn').onclick=selectAllParts;$('groundSelectedPartsBtn').onclick=groundSelectedParts;$('clearPartSelectionBtn').onclick=clearPartSelection;$('createWarpFromSelectionBtn').onclick=addProcessingWarpFromSelection;$('deleteSelectedPartsBtn').onclick=deleteSelectedParts;$('addLiquidToVesselBtn').onclick=addLiquidToSelectedVessel;['liquidLevel','liquidLevelNumber','liquidColor','liquidOpacity','liquidFillOpacity','liquidSubstanceColor','liquidUseTimelineSubstance'].forEach(id=>{$(id).addEventListener('input',updateLiquidFields);$(id).addEventListener('change',updateLiquidFields);});$('liquidDeleteBtn').onclick=deleteSelectedParts;document.querySelectorAll('[data-add-emitter]').forEach(button=>button.onclick=()=>addEmitter(button.dataset.addEmitter));$('addProcessingWarpBtn').onclick=addProcessingWarpFromSelection;['emitterName','emitterType','emitterEnabled','emitterX','emitterY','emitterZ','emitterRX','emitterRY','emitterRZ','emitterRate','emitterLifetime','emitterSize','emitterSpeed','emitterSpread','emitterRadius','emitterGravity','emitterColorA','emitterColorB'].forEach(id=>{$(id).addEventListener('change',applyEmitterFields);if(['emitterColorA','emitterColorB'].includes(id))$(id).addEventListener('input',applyEmitterFields);});$('emitterAttachPart').addEventListener('change',changeEmitterAttachment);$('deleteEmitterBtn').onclick=deleteSelectedEmitter;['warpName','warpEnabled','warpStyle','warpStrength','warpSpeed','warpSway','warpTwist','warpDepth','warpPhase','warpImpact','warpRock'].forEach(id=>$(id).addEventListener('change',applyWarpFields));['warpDownSpeed','warpUpSpeed'].forEach(id=>{$(id).addEventListener('input',applyWarpFields);$(id).addEventListener('change',applyWarpFields);});$('deleteWarpBtn').onclick=deleteSelectedWarp;$('addStompAttachPointBtn').onclick=addStompAttachPoint;['stompAttachName','stompAttachEnabled','stompCreatureVisible','stompAttachParent','stompAttachWarp','stompCreatureKind','stompAttachX','stompAttachY','stompAttachZ','stompAttachRX','stompAttachRY','stompAttachRZ','stompAttachBounce','stompCreatureOpacity'].forEach(id=>$(id).addEventListener('change',applyStompAttachFields));$('rebuildStompCreatureBtn').onclick=rebuildStompAttachVisuals;$('deleteStompAttachPointBtn').onclick=deleteSelectedStompAttachPoint;$('addProcessTimelineBtn').onclick=addProcessTimeline;$('deleteProcessTimelineBtn').onclick=deleteSelectedProcessTimeline;$('processTimelineName').addEventListener('change',applyProcessTimelineFields);$('processTimelineEnabled').addEventListener('change',applyProcessTimelineFields);$('processTimelineLoop').addEventListener('change',applyProcessTimelineFields);$('processTimelineDuration').addEventListener('change',applyProcessTimelineFields);$('processTimelineSubstance').addEventListener('input',applyProcessTimelineFields);$('processTimelineProgress').addEventListener('input',()=>{const timeline=selectedProcessTimeline();if(!timeline)return;timeline.progress=clamp(num('processTimelineProgress',0),0,1);$('processTimelineProgressNumber').value=timeline.progress;});$('processTimelineProgressNumber').addEventListener('input',()=>{const timeline=selectedProcessTimeline();if(!timeline)return;timeline.progress=clamp(num('processTimelineProgressNumber',0),0,1);$('processTimelineProgress').value=timeline.progress;});$('processTimelinePlayBtn').onclick=()=>{const timeline=selectedProcessTimeline();if(!timeline)return;if(timeline.progress>=1&&!timeline.loop)timeline.progress=0;timeline.playing=!timeline.playing;renderProcessTimelineUI();};$('processTimelineResetBtn').onclick=()=>{const timeline=selectedProcessTimeline();if(!timeline)return;timeline.playing=false;timeline.progress=0;renderProcessTimelineUI();};$('captureTimelineStartBtn').onclick=()=>captureProcessTimelineAt(0);$('captureTimelineKeyBtn').onclick=()=>captureProcessTimelineAt(selectedProcessTimeline()?.progress||0);$('captureTimelineEndBtn').onclick=()=>captureProcessTimelineAt(1);
+  document.querySelectorAll('[data-add]').forEach(button=>button.onclick=()=>addPart(button.dataset.add));document.querySelectorAll('[data-preset]').forEach(button=>button.onclick=()=>({table:presetTable,chair:presetChair,chairCushion:presetChairCushion,bench:presetBench,stool:presetStool,bed:presetBed,barrel:presetBarrel,campfire:presetCampfire,hangingBanner:()=>window.FurniturePatternAuthor?.loadBannerPreset?.(),glowGlyphOrb:presetGlowGlyphOrb,clear:clearFurniture}[button.dataset.preset])?.());document.querySelectorAll('[data-transform-mode]').forEach(button=>button.onclick=()=>{if(['seatAnchor','emitter'].includes(state.selectedType)&&button.dataset.transformMode==='scale'){log('Seat anchors and emitters have fixed scale; use Move or Rotate.','warn');setTransformMode('translate');return;}if(selectedPart()?.kind==='liquidSurface'&&button.dataset.transformMode!=='translate'){log('Liquid level uses only its local vessel-axis Move gizmo.','warn');setTransformMode('translate');return;}setTransformMode(button.dataset.transformMode);configureTransformAxesForSelection();});document.querySelectorAll('[data-camera]').forEach(button=>button.onclick=()=>setCameraView(button.dataset.camera));$('frameAllBtn').onclick=frameFurniture;$('bladedHazard').onchange=()=>{state.bladedHazard=$('bladedHazard').checked;};$('fireHazard').onchange=()=>{state.fireHazard=$('fireHazard').checked;};$('partMultiSelect').onchange=()=>{state.partMultiSelect=$('partMultiSelect').checked;};$('selectAllPartsBtn').onclick=selectAllParts;$('groundSelectedPartsBtn').onclick=()=>groundSelectedParts(false);$('closeVerticalGapsBtn').onclick=()=>groundSelectedParts(true);$('clearPartSelectionBtn').onclick=clearPartSelection;$('createWarpFromSelectionBtn').onclick=addProcessingWarpFromSelection;$('deleteSelectedPartsBtn').onclick=deleteSelectedParts;$('addLiquidToVesselBtn').onclick=addLiquidToSelectedVessel;['liquidLevel','liquidLevelNumber','liquidColor','liquidOpacity','liquidFillOpacity','liquidSubstanceColor','liquidUseTimelineSubstance'].forEach(id=>{$(id).addEventListener('input',updateLiquidFields);$(id).addEventListener('change',updateLiquidFields);});$('liquidDeleteBtn').onclick=deleteSelectedParts;document.querySelectorAll('[data-add-emitter]').forEach(button=>button.onclick=()=>addEmitter(button.dataset.addEmitter));$('addProcessingWarpBtn').onclick=addProcessingWarpFromSelection;['emitterName','emitterType','emitterEnabled','emitterX','emitterY','emitterZ','emitterRX','emitterRY','emitterRZ','emitterRate','emitterLifetime','emitterSize','emitterSpeed','emitterSpread','emitterRadius','emitterGravity','emitterColorA','emitterColorB'].forEach(id=>{$(id).addEventListener('change',applyEmitterFields);if(['emitterColorA','emitterColorB'].includes(id))$(id).addEventListener('input',applyEmitterFields);});$('emitterAttachPart').addEventListener('change',changeEmitterAttachment);$('deleteEmitterBtn').onclick=deleteSelectedEmitter;['warpName','warpEnabled','warpStyle','warpStrength','warpSpeed','warpSway','warpTwist','warpDepth','warpPhase','warpImpact','warpRock'].forEach(id=>$(id).addEventListener('change',applyWarpFields));['warpDownSpeed','warpUpSpeed'].forEach(id=>{$(id).addEventListener('input',applyWarpFields);$(id).addEventListener('change',applyWarpFields);});$('deleteWarpBtn').onclick=deleteSelectedWarp;$('addStompAttachPointBtn').onclick=addStompAttachPoint;['stompAttachName','stompAttachEnabled','stompCreatureVisible','stompAttachParent','stompAttachWarp','stompCreatureKind','stompAttachX','stompAttachY','stompAttachZ','stompAttachRX','stompAttachRY','stompAttachRZ','stompAttachBounce','stompCreatureOpacity'].forEach(id=>$(id).addEventListener('change',applyStompAttachFields));$('rebuildStompCreatureBtn').onclick=rebuildStompAttachVisuals;$('deleteStompAttachPointBtn').onclick=deleteSelectedStompAttachPoint;$('addProcessTimelineBtn').onclick=addProcessTimeline;$('deleteProcessTimelineBtn').onclick=deleteSelectedProcessTimeline;$('processTimelineName').addEventListener('change',applyProcessTimelineFields);$('processTimelineEnabled').addEventListener('change',applyProcessTimelineFields);$('processTimelineLoop').addEventListener('change',applyProcessTimelineFields);$('processTimelineDuration').addEventListener('change',applyProcessTimelineFields);$('processTimelineSubstance').addEventListener('input',applyProcessTimelineFields);$('processTimelineProgress').addEventListener('input',()=>{const timeline=selectedProcessTimeline();if(!timeline)return;timeline.progress=clamp(num('processTimelineProgress',0),0,1);$('processTimelineProgressNumber').value=timeline.progress;});$('processTimelineProgressNumber').addEventListener('input',()=>{const timeline=selectedProcessTimeline();if(!timeline)return;timeline.progress=clamp(num('processTimelineProgressNumber',0),0,1);$('processTimelineProgress').value=timeline.progress;});$('processTimelinePlayBtn').onclick=()=>{const timeline=selectedProcessTimeline();if(!timeline)return;if(timeline.progress>=1&&!timeline.loop)timeline.progress=0;timeline.playing=!timeline.playing;renderProcessTimelineUI();};$('processTimelineResetBtn').onclick=()=>{const timeline=selectedProcessTimeline();if(!timeline)return;timeline.playing=false;timeline.progress=0;renderProcessTimelineUI();};$('captureTimelineStartBtn').onclick=()=>captureProcessTimelineAt(0);$('captureTimelineKeyBtn').onclick=()=>captureProcessTimelineAt(selectedProcessTimeline()?.progress||0);$('captureTimelineEndBtn').onclick=()=>captureProcessTimelineAt(1);
   // Metadata-only edits need no mesh/material rebuild, and must survive undo/export.
   $('partWalkableElevation').addEventListener('change',()=>{const part=selectedPart();if(!part)return;part.walkableElevation=$('partWalkableElevation').checked;if(part.walkableElevation)part.footstepSurface=normalizePartFootstepSurface(part.footstepSurface);refreshSelectionUI();queueUndoHistory('walkable surface');});
   $('partFootstepSurface').addEventListener('change',()=>{const part=selectedPart();if(!part||part.walkableElevation!==true)return;part.footstepSurface=normalizePartFootstepSurface($('partFootstepSurface').value);queueUndoHistory('footstep sound');});
@@ -2716,7 +2747,7 @@ window.HobunjiFurnitureSpanEditorContext={
 if(window.opener)window.opener.postMessage({type:'hobunji-furniture-editor-ready'},location.origin);
 try{const sibling=window.parent!==window?window.parent.document.getElementById('if-statue-pose-bake')?.contentWindow:null;
   sibling?.postMessage({type:'hobunji-furniture-editor-ready'},location.origin);}catch(_){}
-log(`Ready. Latest change: Ground Selected Pieces lowers the selected assembly together to the tile ground, with an on-screen result and undo. Festival structures and serving furniture import with their house PNG materials; viewport framing fits narrow screens. Review fixes preserve arch span during map edits and release removed festival visuals. V58 keeps the adjustedchair2.json chair/stool calibration, preserves full bench width, uses editable per-anchor seat-normal offsets with the adjusted-chair-derived 0.01 default, and shortens seat backrests to about 1.10 times seat depth. Seated thighs remain flush to the averaged seat plane. Each calf now stays perfectly straight while its knee projects over the actual seat face, then drops exactly 90 degrees only after the knee clears the edge.`);
+log(`Ready. Latest change: Ground Selected Pieces lowers the assembly together; Close Vertical Gaps additionally closes empty horizontal layers while preserving any bridging piece. Both support undo and on-screen diagnostics. Festival structures and serving furniture import with their house PNG materials; viewport framing fits narrow screens. Review fixes preserve arch span during map edits and release removed festival visuals. V58 keeps the adjustedchair2.json chair/stool calibration, preserves full bench width, uses editable per-anchor seat-normal offsets with the adjusted-chair-derived 0.01 default, and shortens seat backrests to about 1.10 times seat depth. Seated thighs remain flush to the averaged seat plane. Each calf now stays perfectly straight while its knee projects over the actual seat face, then drops exactly 90 degrees only after the knee clears the edge.`);
 
 
 </script>
