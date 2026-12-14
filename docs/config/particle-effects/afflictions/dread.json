@@ -1,1 +1,7 @@
-{"version":1,"id":"status-dread","name":"Dread","layers":[{"name":"Unauthored","anchor":"body","enabled":false}],"effectMode":"cycle"}
+{
+  "version": 1,
+  "id": "status-dread",
+  "name": "Dread",
+  "layers": [],
+  "effectMode": "cycle"
+}

@@ -1,1 +1,7 @@
-{"version":1,"id":"status-falseBearing","name":"False Bearing","layers":[{"name":"Unauthored","anchor":"body","enabled":false}],"effectMode":"cycle"}
+{
+  "version": 1,
+  "id": "status-falseBearing",
+  "name": "False Bearing",
+  "layers": [],
+  "effectMode": "cycle"
+}

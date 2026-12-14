@@ -83,7 +83,7 @@
       "category": "affliction",
       "recipe": "status-entrancedHealth",
       "path": "afflictions/entrancedHealth.json",
-      "metaphor": "Mesmerizing pulse directly across the eyes",
+      "metaphor": "Slow swirling Fey light at both eyes",
       "gameplayCycle": false
     },
     {
@@ -148,7 +148,7 @@
       "category": "enhanced",
       "recipe": "status-unshackledStamina",
       "path": "afflictions/unshackledStamina.json",
-      "metaphor": "Pale flowing curls lift off wrists",
+      "metaphor": "Ghostly translucent wisps envelop the hands",
       "gameplayCycle": false
     },
     {
@@ -157,7 +157,7 @@
       "category": "enhanced",
       "recipe": "status-weightlessStamina",
       "path": "afflictions/weightlessStamina.json",
-      "metaphor": "Long light wisps lift away from feet",
+      "metaphor": "Floating spirit light envelops the feet",
       "gameplayCycle": false
     },
     {
@@ -175,7 +175,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteFooting",
       "path": "afflictions/resoluteFooting.json",
-      "metaphor": "Stable paired gold stance rings",
+      "metaphor": "Pulsing ghost-light around the feet",
       "gameplayCycle": false
     },
     {
@@ -184,7 +184,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteHealth",
       "path": "afflictions/resoluteHealth.json",
-      "metaphor": "Compact steady gold protective ring",
+      "metaphor": "Continuous protective ghost-light near the head",
       "gameplayCycle": false
     },
     {
@@ -265,7 +265,7 @@
       "category": "enhanced",
       "recipe": "status-guardianHealth",
       "path": "afflictions/guardianHealth.json",
-      "metaphor": "Occasional tiny white protective motes on the body",
+      "metaphor": "Soft ghost mantle around the head",
       "gameplayCycle": false
     },
     {
@@ -274,7 +274,7 @@
       "category": "affliction",
       "recipe": "status-dementedStamina",
       "path": "afflictions/dementedStamina.json",
-      "metaphor": "Colorless knockout halo with four orbiting star-shaped refraction lenses above the head",
+      "metaphor": "Knockout halo and four orbiting stars made from the inflicting weapon's enchantment light",
       "gameplayCycle": false
     },
     {
@@ -283,7 +283,7 @@
       "category": "affliction",
       "recipe": "status-panickedStamina",
       "path": "afflictions/panickedStamina.json",
-      "metaphor": "Sudden orange fear rays by head",
+      "metaphor": "Weapon-colored slow Fey curls in deforming eye volumes",
       "gameplayCycle": false
     },
     {
@@ -292,7 +292,7 @@
       "category": "enhanced",
       "recipe": "status-hypedStamina",
       "path": "afflictions/hypedStamina.json",
-      "metaphor": "First bright attack-ready flash; Rapid second flash",
+      "metaphor": "Weapon-colored looping Fey winds around the hands",
       "gameplayCycle": false
     },
     {
@@ -436,7 +436,7 @@
       "category": "debuff",
       "recipe": "status-falseBearing",
       "path": "afflictions/falseBearing.json",
-      "metaphor": "No VFX authored.",
+      "metaphor": "Weapon-colored dream-swell volumes at both eyes",
       "gameplayCycle": false
     },
     {
@@ -445,7 +445,7 @@
       "category": "debuff",
       "recipe": "status-dread",
       "path": "afflictions/dread.json",
-      "metaphor": "No VFX authored.",
+      "metaphor": "Weapon-colored slow Fey wind envelops the hands",
       "gameplayCycle": false
     },
     {
