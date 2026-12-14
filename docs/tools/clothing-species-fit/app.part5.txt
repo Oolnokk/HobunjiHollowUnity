@@ -419,4 +419,5 @@ async function ensureRigRuntime(){
       'js/portrait-arm-cloud-mask.js',
       'js/portrait-hand-shoulder-scan.js',
       'js/portrait-hand-shoulder-scan-species.js',
+      'js/overwear-hand-occlusion.js',
       'js/procedural-hand-attachments.js',

@@ -28,6 +28,13 @@ const window={document:{createElement:canvas},PNGPlaneAvatar:{
 vm.runInNewContext(source,{window});
 const M=window.HobunjiOverwearHandOcclusion;
 const coat={armCosmetic:{id:'coat',slot:'overwear'}};
+const library=M.validateLibrary({version:1,characters:{'kenkari::male':{width:2,height:2,left:[0,0],right:[3]}}});
+const rec=library.characters['kenkari::male'];
+assert.equal(rec.left.length,1);
+const alpha=side=>{const p=new Uint8Array(16).fill(255);M.intersectAlpha(p,2,2,rec,side);return [p[3],p[7],p[11],p[15]];};
+assert.deepEqual(alpha('left'),[255,0,0,0]);
+assert.deepEqual(alpha('right'),[0,0,0,255]);
+assert.throws(()=>M.validateLibrary({version:1,characters:{'kenkari::male':{width:2,height:2,left:[4],right:[]}}}));
 const rig=M.create(T,root,null);
 const wing={},m=material();rig.attach(wing);rig.attach(wing);
 const draws=[];let stencil=0,failRelease=false;

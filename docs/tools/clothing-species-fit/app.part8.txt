@@ -129,7 +129,7 @@ async function canonicalFittedGarmentPortrait(runtime){
     layerImageOverrideVersion:previewTag};
   await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,options);
   await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{...options,portraitView:'behind'});
-  return{...runtime,profile,frontComposed:front,backComposed:back,canonicalGarmentPreview:true};
+  return{...runtime,profile,frontComposed:front,backComposed:back,canonicalGarmentPreview:true,shoulderMaskRenderOptions:options};
 }
 async function composeRuntimePortrait(){
   const runtime=await runtimePortraitSet();
@@ -257,7 +257,7 @@ function ensureThreePreview(){
 
   const camera=new THREE.PerspectiveCamera(38,1,0.01,100);
   camera.position.set(0,.55,R.three.zoom);
-  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,preserveDrawingBuffer:true});
+  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,preserveDrawingBuffer:true,stencil:true});
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
   renderer.setClearColor(0x05080b,1);
   E.threeHost.innerHTML='';E.threeHost.appendChild(renderer.domElement);
@@ -289,7 +289,7 @@ function ensureThreePreview(){
     R.three.zoom=Math.max(1.1,Math.min(8,R.three.zoom+Math.sign(e.deltaY)*0.2));
     camera.position.z=R.three.zoom;e.preventDefault();
   },{passive:false});
-  (function loop(){requestAnimationFrame(loop);renderer.render(scene,camera)})();
+  (function loop(now){requestAnimationFrame(loop);window.HobunjiShoulderMaskAuthor?.tick(now||performance.now(),R.three);try{renderer.render(scene,camera)}finally{window.HobunjiOverwearHandOcclusion?.finish?.()}})();
   E.threeStatus.textContent='3D scene ready; loading runtime rig…';
   return true;
 }

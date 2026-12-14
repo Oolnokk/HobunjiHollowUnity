@@ -639,7 +639,7 @@
     let overwearOcclusion = null, overwearProfile = options.profile; // Own the current outfit across live hand-model profile edits.
     function syncOverwearOcclusion(modelKey) {
       if (modelKey === 'parrot') {
-        if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile) || null;
+        if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile, {speciesId,gender}) || null;
       } else if (overwearOcclusion) { overwearOcclusion.dispose(); overwearOcclusion = null; }
     }
 
@@ -695,7 +695,7 @@
         visual.name = `${side}_hand_visual`; // Fallback and GLB visuals share the same stable name for outline rescans.
         rec.calibration.add(visual); // The visual is downstream of model calibration; socket orientation remains owned by grip/shoulder systems.
         markOutline(visual); // Reassert layer 1 after every visual replacement, including the left hand.
-        visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh); });
+        visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh,side); });
         if (typeof options.onHandVisualReplaced === 'function') {
           try { options.onHandVisualReplaced(side, visual); } // Handles async fallback-to-GLB swaps without a permanent preview polling loop.
           catch (error) { console.warn('[ProceduralHandAttachments] visual replacement callback failed:', error); }

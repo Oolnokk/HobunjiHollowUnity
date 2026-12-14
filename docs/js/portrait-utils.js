@@ -1641,6 +1641,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const omitHeadSpriteAndCosmetics = renderOptions?.omitHeadSpriteAndCosmetics === true;
   const headCosmeticsOnly = renderOptions?.headCosmeticsOnly === true; // Front-view alpha source for the 'mask' head gate: the head sprite plus every head-slot cosmetic, without arms, torso, clothing or pauldrons.
   const skipHeadSprite = renderOptions?.skipHeadSprite === true; // Headless characters (Imlao): the head sprite is simply not drawn, so everything it would have hidden shows through.
+  const includeShoulderPauldrons = renderOptions?.includeShoulderPauldrons === true; // Only opted-in hand masks include equipped pauldron alpha.
   const onlyOverwear = renderOptions?.onlyOverwear === true; // Actual fitted overwear alpha for owner-local wing occlusion, not a color-difference approximation.
   const onlyTorsoSprite = renderOptions?.onlyTorsoSprite === true; // Unoccluded base torso art, before arms, clothing, skull or hair layers.
   const onlyHeadSprite = renderOptions?.onlyHeadSprite === true; // Used below to render an alpha mask from the fighter's undecorated base head only.
@@ -1954,7 +1955,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const hatOnlyUrls = hatOnly ? [...hatOnlyBackLayers, ...hatUnderLayers, ...hatOverLayers].map(({ layer }) => layer.url).filter(Boolean) : null;
   let imgMap;
   // Fast synchronous path: all images already resolved in cache — avoid async overhead.
-  const _allUrls = onlyOverwear ? [...new Set(overwearLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
+  const _allUrls = onlyOverwear ? [...new Set([...overwearLayers,...(includeShoulderPauldrons?pauldronLayers.filter(entry=>entry.group===pauldron&&!!entry.group):[])].map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
   const _allResolved = _allUrls.every(url => layerImageOverrides?.has(url) || IMG_CACHE.get(url) instanceof Image);
   if (_allResolved) {
     imgMap = new Map(_allUrls.map(url => [url, layerImageOverrides?.get(url) || IMG_CACHE.get(url)]));
@@ -2178,6 +2179,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   if (onlyOverwear) {
     drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite.
+    if(includeShoulderPauldrons)drawEmoteLayers(pauldronLayers.filter(entry=>entry.group===pauldron&&!!entry.group)); // Exclude structural hair or bare anatomy sharing the pauldron slot.
     canvas.hobunjiOverwearOnly = true; // Reject stale renderer versions that would return a full portrait as a mask.
     if (_needsScale) ctx.restore();
     return;

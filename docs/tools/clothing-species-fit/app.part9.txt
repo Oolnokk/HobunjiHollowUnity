@@ -83,6 +83,8 @@ async function updateThreePreview(){
     pendingAvatarModel=model;
     model.userData.proceduralHandParent=rigGroup;
     model.userData.rigAvatarProfile=avatar.profile;
+    model.userData.shoulderMaskPreviewRenderOptions=avatar.shoulderMaskRenderOptions; // Same unsaved fitted material overrides as the visible portrait.
+    window.HobunjiShoulderMaskAuthor?.bindModel(model,E.species.value,E.gender.value,avatar.profile,base());
     rigGroup.add(model);
 
     const modelHeight=Number(model.userData.portraitModelHeight)||baseWidth;

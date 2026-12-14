@@ -17,16 +17,71 @@
     const worn = group => !!group && group.id !== 'none' && (group.layers?.length || group.id);
     return !!(worn(profile?.armCosmetic) || (profile?.torsoCosmetic?.slot !== 'torso' && worn(profile?.torsoCosmetic)));
   }
-  function create(THREE, root, profile){
+  const SIDES=['left','right']; // Anatomical hand names, not screen-relative directions.
+  const libraries=new Map(); // One repository config request, shared by all avatar instances.
+  const scriptSrc=global.document?.currentScript?.src;
+  function docsBase(){
+    if(global.__HobunjiRuntimeDocsBase)return global.__HobunjiRuntimeDocsBase;
+    return scriptSrc?new URL('../',scriptSrc).href:null;
+  }
+  function loadLibrary(base=docsBase()){
+    if(!base||typeof global.fetch!=='function')return Promise.resolve({version:1,characters:{}});
+    const url=new URL('config/hand-shoulder-occlusion-masks.json',base).href;
+    if(!libraries.has(url))libraries.set(url,global.fetch(url).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}).then(validateLibrary).catch(error=>{
+      // Unavailable configs do not accidentally hide new areas; keep legacy coats.
+      return {version:1,characters:{},error:String(error?.message||error)};
+    }));
+    return libraries.get(url);
+  }
+  function validateLibrary(data){
+    if(data?.version!==1||!data.characters||typeof data.characters!=='object'||Array.isArray(data.characters))throw Error('Invalid shoulder mask library');
+    const characters=Object.create(null);
+    for(const [key,record] of Object.entries(data.characters)){
+      if(!/^[a-z0-9-]+::(?:male|female)$/.test(key))throw Error('Invalid species/gender: '+key);
+      const {width,height}=record||{};
+      if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>1024||height>1024)throw Error('Invalid mask dimensions: '+key);
+      const entry={width,height};
+      for(const side of SIDES){
+        if(!Array.isArray(record[side])||record[side].some(n=>!Number.isInteger(n)||n<0||n>=width*height))throw Error('Invalid '+side+' mask pixels: '+key);
+        entry[side]=[...new Set(record[side])].sort((a,b)=>a-b);
+      }
+      characters[key]=entry;
+    }
+    return {version:1,characters};
+  }
+  function intersectAlpha(pixels,width,height,record,side){
+    const keep=new Uint8Array(record.width*record.height); // Canonical front-space pixel membership, baked once per outfit.
+    for(const n of record[side])keep[n]=1;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const mx=Math.min(record.width-1,Math.floor((x+.5)*record.width/width));
+      const my=Math.min(record.height-1,Math.floor((y+.5)*record.height/height));
+      if(!keep[my*record.width+mx])pixels[(y*width+x)*4+3]=0;
+    }
+    return pixels;
+  }
+  function clippedCanvas(source,record,side){
+    if(!record)return source;
+    if(!record[side].length)return null;
+    const canvas=global.document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(source,0,0);
+    const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+    intersectAlpha(image.data,canvas.width,canvas.height,record,side);
+    ctx.putImageData(image,0,0);
+    return canvas;
+  }
+  function hasPauldron(profile){const p=profile?.pauldron;return !!(p&&p.id!=='none'&&(p.id||p.layers?.length));}
+  function create(THREE, root, profile, identity){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
     const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0};
     function releaseFaces(){
       finish();
-      if(faces)for(const face of Object.values(faces)){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
+      if(faces)for(const face of new Set(Object.values(faces).flatMap(pair=>Object.values(pair)))){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
       faces=null;
     }
     function makeFace(canvas,face){
+      if(!canvas)return null;
       // Inspect alpha once at bake time, never on a draw. Missing artwork or
       // a fully transparent resolved outfit must not cost repeated stencil draws.
       const cutoff=global.HobunjiSpritePngSurface?.maskAlphaTest?.() || .35;
@@ -48,33 +103,56 @@
     async function refresh(nextProfile){
       const token=++generation; // Unequip and disposal immediately invalidate a pending bake.
       releaseFaces();
-      if(disposed||!hasOverwear(nextProfile)){stats.status='none';return false;}
+      if(disposed||(!hasOverwear(nextProfile)&&!hasPauldron(nextProfile))){stats.status='none';return false;}
       const avatar=global.PNGPlaneAvatar, preview=global.NpcAvatarPreview, data=root.userData;
       const source=data?.sourceCanvas;
       if(!avatar?.makePortraitTexture||!avatar?.portraitFaceMeshes||!preview?.renderProfileToCanvas||!source?.width||!source?.height){
         stats.status='unavailable';return false;
       }
       stats.status='baking';
+      let record=null; // Selected species/gender record; explicit empty means no occlusion.
       async function bake(view){
         const canvas=global.document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
-        await preview.renderProfileToCanvas(canvas,nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view});
+        await preview.renderProfileToCanvas(canvas,nextProfile,{...data?.shoulderMaskPreviewRenderOptions,forceEyesOpen:true,onlyOverwear:true,includeShoulderPauldrons:!!record,portraitView:view});
         if(canvas.hobunjiOverwearOnly!==true)throw Error('overwear-only compositor unavailable'); // Never accidentally mask the entire body.
         return canvas;
       }
       try{
+        const draft=data?.shoulderMaskPreviewRecord;
+        if(draft)record=draft;
+        else if(identity){
+          const library=await loadLibrary();
+          if(disposed||token!==generation)return false;
+          const key=String(identity.speciesId||'').toLowerCase()+'::'+identity.gender;
+          const alias=key.replace(/^rakakoan::/,'kenkari::');
+          record=library.characters[key]||library.characters[alias]||null;
+        }
+        if(record&&!record.left.length&&!record.right.length){stats.status='empty';return false;}
+        if(!record&&!hasOverwear(nextProfile)){stats.status='unconfigured';return false;}
         const explicitRear=!!data.backCanvas; // A silhouette rear uses the same source orientation as the front.
         const [front,rear]=await Promise.all([bake('front'),explicitRear?bake('behind'):null]);
         if(disposed||token!==generation)return false;
-        faces={front:makeFace(front,'front')};
-        faces.back=makeFace(rear?avatar.makeVariantCanvas(rear,{flipX:true}):front,'back');
-        if(!faces.front&&!faces.back){faces=null;stats.status='empty';return false;}
+        const back=rear?avatar.makeVariantCanvas(rear,{flipX:true}):front; // Normalize explicit rear to the same anatomical/front UV coordinates.
+        faces={};
+        if(record){
+          for(const side of SIDES){
+            const pair=faces[side]={};
+            pair.front=makeFace(clippedCanvas(front,record,side),'front');
+            pair.back=makeFace(clippedCanvas(back,record,side),'back');
+          }
+        }else{
+          // Existing unpainted characters retain the legacy whole-overwear mask.
+          const pair=faces.left={front:makeFace(front,'front'),back:makeFace(back,'back')};
+          faces.right=pair;
+        }
+        if(!Object.values(faces).some(pair=>pair.front||pair.back)){faces=null;stats.status='empty';return false;}
         stats.status='ready';return true;
       }catch(error){
         if(!disposed&&token===generation){releaseFaces();stats.status='failed: '+String(error?.message||error).slice(0,100);}
         return false;
       }
     }
-    function faceDraws(scene){
+    function faceDraws(scene,handSide){
       const draws=[]; // At most two material groups of the exact current owner portrait.
       const data=root.userData;
       for(const mesh of global.PNGPlaneAvatar.portraitFaceMeshes(root)){
@@ -87,7 +165,7 @@
           const side=source.map===data.frontTexture||/avatar_.*front_material/.test(name)?'front':
             source.map===data.backTexture||/avatar_.*back_material/.test(name)?'back':null;
           if(!side)continue; // Never stamp hats, other owners, or unrelated meshes.
-          const face=faces[side];
+          const face=faces[handSide]?.[side];
           if(!face)continue;
           const groups=materials.length>1?mesh.geometry.groups.filter(group=>group.materialIndex===index):[null];
           for(const group of groups)draws.push({mesh,group,face,source});
@@ -95,8 +173,8 @@
       }
       return draws;
     }
-    function begin(renderer,scene,camera,material){
-      if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
+    function begin(renderer,scene,camera,material,handSide){
+      if(!faces?.[handSide]||(!faces[handSide].front&&!faces[handSide].back)||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       finish();
       global.PantsGarmentRenderer?.finishFootOcclusion?.(); // The scratch bit is never shared by overlapping draws.
       if(material.colorWrite===false&&material.depthWrite===false)return; // Nothing to occlude in this submission.
@@ -107,7 +185,7 @@
         stats.fallbacks++;return;
       }
       if(!gpu&&(!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)){stats.fallbacks++;return;}
-      const draws=faceDraws(scene);
+      const draws=faceDraws(scene,handSide);
       if(!draws.length){stats.fallbacks++;return;}
       const saved=Object.fromEntries(keys.map(key=>[key,material[key]]));
       const attempted=[]; // Release every possibly submitted mask, including one whose driver threw.
@@ -147,17 +225,17 @@
       }catch(_){stats.failures++;finish();}
     }
     const installed=new WeakSet(); // Each replacement visual receives exactly one hook.
-    function attach(mesh){
+    function attach(mesh,handSide='left'){
       if(installed.has(mesh))return;installed.add(mesh);
       const before=mesh.onBeforeRender,after=mesh.onAfterRender;
       mesh.onBeforeRender=function(renderer,scene,camera,geometry,material,group){
         before?.call(this,renderer,scene,camera,geometry,material,group);
-        begin(renderer,scene,camera,material);
+        begin(renderer,scene,camera,material,handSide);
       };
       mesh.onAfterRender=function(...args){try{finish();}finally{after?.apply(this,args);}};
     }
     refresh(profile);
     return {attach,refresh,dispose(){disposed=true;generation++;releaseFaces();},debug:()=>({...stats})};
   }
-  global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear});
+  global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear,loadLibrary,validateLibrary,intersectAlpha});
 })(window);
