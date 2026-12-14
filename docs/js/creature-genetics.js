@@ -225,7 +225,7 @@
     nazgraku: ['spectacles'],
     honeyfuzzle: ['tailfeathers', 'spectacles'], // Tail art is always rendered; only the differently colored secondary tail is an expressed allele.
   };
-  const LIVESTOCK_BASE_COAT_COLOR_PATTERNS = { grehlr: new Set(['beard']), drenkirra: new Set(['bodystripes']) }; // Used by breeding, gifting, trait UI and valuation to keep Grehlr beard fur identical to its base coat.
+  const LIVESTOCK_BASE_COAT_COLOR_PATTERNS = { grehlr: new Set(['beard']), drenkirra: new Set(['bodystripes']), moot: new Set(['overcoat']) }; // Primary pigment overlays share body color A in breeding, gifting, trait UI and valuation.
   function _patternUsesBaseCoatColor(kind, id) {
     return !!LIVESTOCK_BASE_COAT_COLOR_PATTERNS[kind]?.has(id);
   }

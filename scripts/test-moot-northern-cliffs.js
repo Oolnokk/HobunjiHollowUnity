@@ -180,7 +180,9 @@ const legacyMoot = { ...parentA, coloredneck: { color: '#c7aa77', copies: 2, ena
 delete legacyMoot.overcoat;
 delete legacyMoot.secondary; // A pre-A/B record does not have a separate secondary locus.
 const migrated = windowStub.CreatureGenetics.normalizeLegacyGenotype('moot', legacyMoot); // Read-time migration keeps old saves and wild bloodlines intact.
-assert.equal(migrated.overcoat.color, '#c7aa77', 'Colored neck now appears as overcoat without losing its color');
+assert.equal(migrated.overcoat.color, migrated.base.color, 'Migrated overcoat uses primary body pigment');
+assert.equal(migrated.secondary.color, '#c7aa77', 'Legacy first-pattern pigment is preserved as body color B');
+assert.equal(migrated.mitts.color, migrated.secondary.color, 'Mitts retain secondary pigment');
 assert.equal(migrated.overcoat.copies, 2, 'Migration preserves inherited allele strength');
 assert(!('coloredneck' in migrated), 'Legacy marking is removed from the active genome');
 assert.equal(legacyMoot.overcoat, undefined, 'Read-time migration must not mutate the saved object');
@@ -189,7 +191,10 @@ const legacyChild = windowStub.CreatureGenetics.crossOffspring(legacyMoot, legac
 assert.equal(legacyChild.overcoat.copies, 2, 'Offspring inherits a migrated overcoat from both parents');
 assert.equal(legacyChild.overcoat.enabled, true, 'Legacy coat remains visibly expressed after breeding');
 const modernWins = windowStub.CreatureGenetics.normalizeLegacyGenotype('moot', { ...legacyMoot, overcoat: parentA.overcoat }); // New allele always takes precedence.
-assert.equal(modernWins.overcoat.color, parentA.overcoat.color);
+assert.equal(modernWins.overcoat.color, modernWins.base.color);
+assert.equal(child.overcoat.color, child.base.color, 'Offspring overcoat shares body color A');
+assert.equal(child.mitts.color, child.secondary.color, 'Offspring mitts share body color B');
+assert.equal(windowStub.CreatureGeneticsRender.SPECIES.moot.primaryColorPatterns[0], 'overcoat', 'Renderer matches Drenkirra primary-pigment rule');
 assert(!('coloredneck' in modernWins));
 const traitNames = windowStub.CreatureGenetics.genotypeTraits('moot', migrated).patterns.map(pattern => pattern.label); // Reuses Farm/Stable trait-chip formatting.
 assert(traitNames.includes('Overcoat'), 'Migrated overcoat appears in the genotype UI');

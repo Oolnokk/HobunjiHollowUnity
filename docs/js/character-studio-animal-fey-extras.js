@@ -77,7 +77,7 @@
 
   function baseColoredPattern(kind, patternId) {
     const rules = window.CreatureGeneticsRender?.SPECIES?.[kind]?.baseColorPatterns; // Prefer live compositor rules; retain the same Grehlr fallback while modules load.
-    return (kind === 'drenkirra' && patternId === 'bodystripes') || (Array.isArray(rules) ? rules.includes(patternId) : kind === 'grehlr' && patternId === 'beard');
+    return (kind === 'drenkirra' && patternId === 'bodystripes') || (kind === 'moot' && patternId === 'overcoat') || (Array.isArray(rules) ? rules.includes(patternId) : kind === 'grehlr' && patternId === 'beard');
   }
   function colorLayersFor(kind) {
     return ['base', 'secondary']; // Base-colored Grehlr beard has only presence, never an independent hex override.

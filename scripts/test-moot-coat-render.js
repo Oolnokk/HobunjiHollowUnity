@@ -3,7 +3,7 @@
 
 // Exercises the real composite path, not only the pattern URL and genotype
 // registry: Moot overcoat redraws neutral teeth/hooves/ink, which must not be
-// recolored when its mint body pigments take the inherited overcoat color.
+// recolored when its mint body pigments take the primary body color A.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -70,15 +70,18 @@ assert.equal(W.MootRegistration.ensureRendererSpecies(), true);
   }; // The first pattern supplies B; obsolete mitt pigment must be ignored.
   const first = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', genotype);
   const rgb = (canvas, x) => Array.from(canvas.pixels.subarray(4 * x, 4 * x + 3));
-  assert(rgb(first, 0)[2] > rgb(first, 0)[0], 'overcoat mint pigment must take its blue allele');
+  assert(rgb(first, 0)[0] > rgb(first, 0)[2], 'overcoat mint pigment must take warm body color A');
   assert.deepEqual(rgb(first, 1), TOOTH, 'ivory tooth in overcoat source must stay ivory');
   assert.deepEqual(rgb(first, 2), HOOF, 'grey hoof in overcoat source must stay grey');
   assert.deepEqual(rgb(first, 3), INK, 'near-black artist outline in overcoat source must stay intact');
   assert.equal(first.pixels[5 * 4 + 3], 0, 'black overcoat pixels outside the animal silhouette must remain transparent');
-  assert(rgb(first, 4)[2] > rgb(first, 4)[0], 'mitt shares the blue B pigment from overcoat, ignoring obsolete warm pigment');
+  assert(rgb(first, 4)[2] > rgb(first, 4)[0], 'legacy mitts use the first stored pattern pigment B, ignoring obsolete mitt pigment');
   const explicit = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', { ...genotype, secondary: { color: '#D4A640' } });
-  assert(rgb(explicit, 0)[0] > rgb(explicit, 0)[2], 'explicit B recolors the overcoat');
-  assert(rgb(explicit, 4)[0] > rgb(explicit, 4)[2], 'explicit B recolors the mitts too');
+  assert.deepEqual(rgb(explicit, 0), rgb(first, 0), 'explicit B never recolors primary overcoat');
+  assert(rgb(explicit, 4)[0] > rgb(explicit, 4)[2], 'explicit B recolors the mitts independently');
+  const alternateBase = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', { ...genotype, base: { color: '#3366B9', copies: 2 }, secondary: { color: '#D4A640' } });
+  assert(rgb(alternateBase, 0)[2] > rgb(alternateBase, 0)[0], 'changing A changes the overcoat');
+  assert.deepEqual(rgb(alternateBase, 4), rgb(explicit, 4), 'changing A does not change mitt pigment B');
   const firstPixels = Array.from(first.pixels); // Used to prove cached repeated compositions return identical pixels.
   const second = await W.CreatureGeneticsRender.composeFrame('moot', 'idle', genotype);
   assert.deepEqual(Array.from(second.pixels), firstPixels, 'repeat rendering is pixel-stable');
@@ -86,5 +89,5 @@ assert.equal(W.MootRegistration.ensureRendererSpecies(), true);
     'assets/creaturesprites/patterns/moot_overcoat_run2.png');
   assert.equal(W.CreatureGeneticsRender.patternUrl('moot', 'mitts', 'run1'),
     'assets/creaturesprites/patterns/moot_mitts_run1.png');
-  console.log('PASS Moot overcoat selective tint, silhouette clipping, and shared secondary pigment');
+  console.log('PASS Moot overcoat selective tint, silhouette clipping, and primary overcoat and secondary mitt pigment');
 })().catch(err => { console.error(err); process.exitCode = 1; });

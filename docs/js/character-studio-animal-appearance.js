@@ -166,7 +166,7 @@
   }
   function patternUsesBaseCoatColor(kind, patternId) {
     const authored = window.CreatureGeneticsRender?.SPECIES?.[kind]?.baseColorPatterns; // Prefer the runtime compositor when Character Studio has loaded it.
-    return (kind === 'drenkirra' && patternId === 'bodystripes') || (Array.isArray(authored) ? authored.includes(patternId) : kind === 'grehlr' && patternId === 'beard'); // Startup fallback keeps the beard locked to its base color.
+    return (kind === 'drenkirra' && patternId === 'bodystripes') || (kind === 'moot' && patternId === 'overcoat') || (Array.isArray(authored) ? authored.includes(patternId) : kind === 'grehlr' && patternId === 'beard'); // Startup fallback keeps the beard locked to its base color.
   }
   function defaultAnimalGenotype(kind) {
     const palette = paletteFor(kind); // Supplies breeding-authored colors for initial editable genotype fields.
