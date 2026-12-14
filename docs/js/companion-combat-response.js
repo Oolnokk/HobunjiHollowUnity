@@ -155,8 +155,10 @@
 
   function isRescuing(companion, rescueHost) {
     if (companion?._followOwnerDownCliff || !rescueHost || !(rescueHost.health > 0)) return false;
+    const attacker = companion?._honeyfuzzleRescueAttacker; // Check the exact claimed rider, not a roster allocation or another swarm.
+    if (attacker) return attacker._attachment?.id === 'swarm' && attacker._attachment.host === rescueHost && window.Combat?.attach?.isAttached(attacker);
     return !!window.Combat?.attach?.attachersOf?.(rescueHost)?.some(attacker =>
-      window.Combat.attach.isAttached(attacker) && attacker.creatureKey === 'honeyfuzzle'); // A rescue never supersedes following an escaping owner.
+      window.Combat.attach.isAttached(attacker) && attacker.creatureKey === 'honeyfuzzle'); // Compatibility for callers without an explicit claim.
   }
 
   function prioritizeOwnerRetreat(companion, target, dt, clearTreasureCue, clearWatchIdle) {

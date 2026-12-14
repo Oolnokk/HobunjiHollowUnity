@@ -10096,10 +10096,13 @@
           }
 
           const rescueHost = c._honeyfuzzleRescueTarget; // Combat.attach assigns the swarmed ally this pet is actively rescuing.
-          const rescueActive = window.CompanionCombatResponse.isRescuing(c, rescueHost); // Combat response owns the rescue-vs-retreat priority.
-          if (!rescueActive && rescueHost) c._honeyfuzzleRescueTarget = null; // Detachment and interrupted rescue cannot leave a stale friendly-fire focus.
-          if (rescueActive && !window.Combat?.animalAttacks?.isBusy(c) && !window.Combat?.telegraph?.isBusy(c)) {
-            target = null; // The dedicated rescue attack is applied by Combat.attach, not the normal hostile-target routine.
+          const rescueClaimActive = window.CompanionCombatResponse.isRescuing(c, rescueHost); // Combat response owns the rescue-vs-retreat priority.
+          const rescueActive = rescueClaimActive || !!window.Combat?.attach?.isRescueRecovering(c); // Includes the brief post-hit strike.
+          if (!rescueClaimActive && rescueHost) c._honeyfuzzleRescueTarget = null; // Detachment and interrupted rescue cannot leave a stale friendly-fire focus.
+          if (rescueActive) {
+            target = null; // Rescue owns the tell as well as movement; ordinary combat must not advance or cancel it.
+            if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'rescuing owner');
+            if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'rescuing owner');
           }
           // Once a named move owns its lunge/strike, preserve the original living target
           // even if the master briefly runs outside ALERT_RANGE_PX. Without this, pets
@@ -10113,7 +10116,7 @@
           } else if (biteTarget && !rescueActive) target = biteTarget;
           const committedTarget = c._animalAttack?.ctx?.target;
           if (committedTarget && !rescueActive && window.CompanionCombatResponse.validFocus(committedTarget, currentArea)) target = committedTarget; // Do not switch the effective focus while a named attack still owns movement.
-          if (!target && window.VoorgAssRearKick?.isHoldingKickPose?.(c)) {
+          if (!target && !rescueActive && window.VoorgAssRearKick?.isHoldingKickPose?.(c)) {
             target = c._animalAttack?.state?.target || c; // A kicked/killed target must not interrupt the Voorg-Ass's one-second stationary impact pose.
           }
           target = window.CompanionCombatResponse.prioritizeOwnerRetreat(
@@ -10129,12 +10132,12 @@
           if (c.treasureCue && !_treasureCueTargetStillBuried(c.treasureCue)) {
             _clearCompanionTreasureCue(c, dt, 'treasure revealed, found, or area left');
           }
-          if (!isBanditCompanion && !c.npcCompanionOwnerId && !target && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
+          if (!isBanditCompanion && !c.npcCompanionOwnerId && !target && !rescueActive && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
             window.RuinSites?.trackNearby?.(c, master, dt);
             const treasureHint = window.WildTreasure?.nearestBuriedPixelPos(currentArea, master.x, master.y);
             if (treasureHint && treasureHint.dist <= TREASURE_HINT_RANGE_PX) _startCompanionTreasureCue(c, treasureHint);
           }
-          const playerIdle = !isBanditCompanion && !c.npcCompanionOwnerId && !target && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle()); // Trader escorts follow their own masters.
+          const playerIdle = !isBanditCompanion && !c.npcCompanionOwnerId && !target && !rescueActive && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle()); // Trader escorts follow their own masters.
           if (c.watchPlayerIdle && (!playerIdle || distToMaster > FOLLOW_FAR_PX)) _clearCompanionWatchIdle(c, !playerIdle ? 'player became active' : 'follow distance required');
           if (!target && !c._followOwnerDownCliff && !c.treasureCue && !c.watchPlayerIdle && playerIdle && distToMaster <= FOLLOW_NEAR_PX) {
             const startChance = 1 - Math.pow(1 - COMPANION_WATCH_IDLE_RATE_PER_SEC, Math.max(0, dt));
@@ -10203,6 +10206,10 @@
             } else if (c.knockbackT <= 0) {
               if (!beginKnockbackLedgeFall(c)) window.KnockbackCollisionImpact?.cancel?.(c);
             }
+          } else if (rescueActive) {
+            // Sole companion rescue locomotion/tell executor, including cliff routes.
+            moving = !!window.Combat?.attach?.tickCompanionRescue(c, dt, travelCreatureToward, isCreatureSwimming(c));
+            aimAngle = moving && (c.vx || c.vy) ? Math.atan2(c.vy, c.vx) : rescueClaimActive && rescueHost ? Math.atan2(rescueHost.y - c.y, rescueHost.x - c.x) : c.facing;
           } else if (c._cliffClimb || c._cliffRouteTravel) {
             // A crossing already in progress owns the animal's physical position.
             // Finish it before any newly acquired combat target can trigger a
@@ -10290,11 +10297,6 @@
                 }
               }
             }
-          } else if (rescueActive) {
-            // Combat.attach owns movement and attack timing for a rescue. Stop ordinary follow/chase from fighting it.
-            c.vx = 0; c.vy = 0;
-            aimAngle = Math.atan2(rescueHost.y - c.y, rescueHost.x - c.x);
-            moving = false;
           } else if (c.treasureCue) {
             const cueMotion = _tickCompanionTreasureCue(c, master, dt);
             moving = cueMotion.moving;
@@ -10333,7 +10335,7 @@
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
@@ -29436,6 +29438,7 @@
         if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
           const worldRenderPerf = window.PerfProfiler?.begin('world render total');
+          window.Combat?.attach?.pinSwarmVisuals(currentArea); // Final portrait/IK transforms; only attached swarms are visited.
           renderWorldPasses(now);
           window.PerfProfiler?.end(worldRenderPerf);
         }

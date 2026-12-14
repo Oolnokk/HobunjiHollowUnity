@@ -35,7 +35,11 @@ function world() {
     advanceClock: ms => { timeMs += ms; } }; // Move only the wall clock; the existing animation test helper owns simulation seconds.
 }
 const same = (list, expected, message) => assert(list.length === expected.length && expected.every((item, i) => list[i] === item), message || 'same members'); // Entities are cyclic and cross a vm context; compare by identity.
-const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt) w.Combat.animalAttacks.update(c, dt); };
+const frame = (w, c, dt) => { // Mirror the real game order: companion executor, then hostile attachment.
+  for (const pet of w.companionObjects) w.Combat.attach.tickCompanionRescue(pet, dt, w.deps.travelRescueCompanion);
+  w.Combat.animalAttacks.update(c, dt);
+};
+const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt) frame(w, c, dt); };
 
 // ---- attach to a hostile host ---------------------------------------------------
 {
@@ -134,6 +138,51 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   w.Combat.animalAttacks.cancel(swarm);
   assert.equal(swarm._banditLungeHopCurrent, 0, 'returns to ordinary floor height when detached');
   assert.equal(swarm._attachVisualSpread, 1, 'returns to ordinary free-flight spread when detached');
+}
+
+// ---- live portrait anchor: local player, remote player, and missing rig --------------
+{
+  const w = world();
+  const swarm = w.make({ x: 401, y: 400, groundLift: 0.3, avatarRef: {
+    group: { position: { x: 0, y: 0, z: 0 }, scale: { y: 1.5 } },
+    frontPlane: { position: { y: 0.12 } },
+  } });
+  let playerRig = { id: 'first-portrait' }; // Represents the currently rendered species/gender assembly.
+  let point = { x: 10.2, y: 3.4, z: 9.8 }; // An asymmetric portrait center above raised ground.
+  w.context.WorldPortraitLife = { getPlayerAvatar: () => ({ group: playerRig }) };
+  w.context.PNGPlaneAvatar = { actorCombatAimPoint: actor => actor.avatarGroup === playerRig ? point : actor.portraitPoint || null };
+  w.deps.worldSurfaceY = () => 2;
+  w.deps.getActorWorldY = () => 2.5;
+  w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
+  run(w, swarm, 0.05);
+  assert(w.Combat.attach.isAttached(swarm));
+  const near = (actual, expected) => assert(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected);
+  near(swarm.x, point.x * TILE); near(swarm.y, point.z * TILE);
+  near(swarm.avatarRef.group.position.x, point.x); near(swarm.avatarRef.group.position.z, point.z);
+  near(swarm.avatarRef.group.position.y + 0.18, point.y);
+  near(swarm._banditLungeHopCurrent + 2 + 0.3 + 0.18, point.y);
+  playerRig = { id: 'rebuilt-portrait' }; // A new species/gender or rebuilt avatar must not use the old rig.
+  point = { x: 10.8, y: 4.6, z: 10.1 };
+  run(w, swarm, 0.05);
+  near(swarm.avatarRef.group.position.y + 0.18, point.y); near(swarm.x, point.x * TILE);
+  const logicalX = swarm.x;
+  point = { x: 10.9, y: 5.2, z: 9.9 }; // Host changed after simulation; ordinary renderer overwrote swarm height.
+  swarm.avatarRef.group.position.y = -100;
+  w.Combat.attach.pinSwarmVisuals('z');
+  near(swarm.avatarRef.group.position.y + 0.18, point.y); near(swarm.avatarRef.group.position.x, point.x);
+  near(swarm.x, logicalX); // Late pin never advances gameplay coordinates.
+  const remote = w.make({ x: 160, y: 200, portraitPoint: { x: 4.3, y: 2.9, z: 5.1 } });
+  w.deps.players.push(remote);
+  const remotePose = w.Combat.attach.poseFor(swarm, 'swarm', remote);
+  near(remotePose.x, 4.3 * TILE); near(remotePose.y, 5.1 * TILE); near(remotePose.worldY + 0.18, 2.9);
+  const animal = w.make({ x: 100, y: 100 });
+  const fallback = w.Combat.attach.poseFor(swarm, 'swarm', animal);
+  near(fallback.x, animal.x); near(fallback.worldY + 0.18, 2.5 + 1.2 * 0.375);
+  point = { x: NaN, y: 2.9, z: 5.1 };
+  run(w, swarm, 0.05);
+  near(swarm.x, w.player.x); near(swarm.avatarRef.group.position.y + 0.18, 2.5 + 1.7 * 0.375);
+  w.Combat.animalAttacks.cancel(swarm);
+  assert.equal(swarm._attachVisualSpread, 1);
 }
 
 // ---- ending early -------------------------------------------------------------------
@@ -278,7 +327,7 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   assert.equal(w.Combat.attach.isAttached(second), true, 'rescue-specific cooldown prevents same-instant multi-hit');
   assert.equal(w.calls.player.length, 1, 'only one quarter-strength owner hit is applied immediately');
   w.advanceClock(500);
-  run(w, second, 0.1);
+  run(w, second, 0.25);
   assert.equal(w.Combat.attach.isAttached(second), false, 'another swarm is freed after brief emergency recovery');
   assert.equal(w.calls.player.length, 2, 'a second actual rescue applies the second quarter-strength hit');
 }
@@ -310,7 +359,7 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   const startAlternate = alternate.x; // Measures whether the second available pet advances when the first is terrain-blocked.
   w.deps.canOccupyAt = x => x >= 457;
   assert(w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player }));
-  run(w, swarm, 0.15);
+  run(w, swarm, 1.25);
   assert(alternate.x < startAlternate, 'second companion approaches when the first rescuer cannot move');
   assert.equal(swarm._attachment?.host, w.player, 'swarm remains attached until a real rescue strike');
   assert(!blocked._honeyfuzzleRescueTarget && alternate._honeyfuzzleRescueTarget === w.player,
@@ -320,6 +369,100 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   run(w, swarm, 0.1);
   assert(!alternate._honeyfuzzleRescueTarget && !blocked._honeyfuzzleRescueTarget,
     'rescuer status clears when no able-bodied ally remains');
+}
+
+// ---- live rescue navigation and actual telegraph are exclusively owned by the companion ----
+{
+  const w = world();
+  let moves = 0, tells = 0;
+  const pet = w.make({ x: 480, y: 400, isCompanion: true, master: w.player, stableRole: 'companion',
+    def: { attackDamage: 20, attackRangePx: 20, chaseSpeed: 80 } });
+  const swarm = w.make({ x: 405, y: 400 });
+  const other = w.make({ x: 405, y: 400 });
+  w.companionObjects.add(pet);
+  w.deps.travelRescueCompanion = (ally, x, y, speed, dt) => { moves++; ally.x -= speed * dt; return true; };
+  vm.runInContext(read('docs/js/combat/combat-enemy-telegraph.js').split('})();')[0] + '})();', w.context);
+  const nativeStart = w.Combat.telegraph.start;
+  w.Combat.telegraph.start = (...args) => { tells++; return nativeStart(...args); };
+  w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
+  w.Combat.animalAttacks.start(other, 'swarm', { target: w.player });
+  w.Combat.animalAttacks.update(swarm, 0.05);
+  w.Combat.animalAttacks.update(swarm, 0.05);
+  assert.equal(moves, 0, 'rider update claims but never advances companion navigation');
+  run(w, swarm, 0.25); run(w, other, 0.1);
+  assert(moves > 0, 'uses existing navigation to approach');
+  assert.equal(pet._honeyfuzzleRescueAttacker, swarm, 'another rider cannot steal the committed rescuer');
+  for (let i = 0; i < 30 && !tells; i++) frame(w, swarm, 0.05);
+  assert.equal(tells, 1, 'one native tell starts on contact');
+  assert.equal(w.calls.creature.filter(hit => hit.target === swarm).length, 0, 'no rescue hit before the tell');
+  const closer = w.make({ x: 401, y: 400, isCompanion: true, master: w.player, stableRole: 'companion' });
+  w.companionObjects.add(closer);
+  w.Combat.animalAttacks.update(swarm, 0.05);
+  assert.equal(pet._honeyfuzzleRescueAttacker, swarm, 'a closer ally cannot steal a valid windup');
+  run(w, swarm, 0.25);
+  assert.equal(w.Combat.attach.isAttached(swarm), false);
+  assert.equal(w.calls.creature.find(hit => hit.target === swarm).amount, 20);
+  assert.equal(w.calls.player.filter(hit => hit.opts.rescueHit)[0].amount, 5);
+  assert(!pet._honeyfuzzleRescueAttacker && !pet._honeyfuzzleRescueTarget, 'release exact claim after hit');
+}
+
+// ---- cliff routing, moving owner, interruption, removal and strike recovery ----
+{
+  const w = world();
+  const pet = w.make({ x: 405, y: 400, isCompanion: true, master: w.player, stableRole: 'companion',
+    def: { attackDamage: 20, attackRangePx: 20, chaseSpeed: 80 } });
+  const swarm = w.make({ x: 405, y: 400 });
+  w.companionObjects.add(pet);
+  vm.runInContext(read('docs/js/combat/combat-enemy-telegraph.js').split('})();')[0] + '})();', w.context);
+  vm.runInContext(read('docs/js/companion-combat-response.js'), w.context);
+  let clear = true, routeTicks = 0;
+  w.context.RangedWeapons = { hasLineOfSight: () => clear };
+  w.deps.travelRescueCompanion = (ally, x, y, speed, dt) => {
+    routeTicks++;
+    if (ally._cliffRouteTravel) { ally._cliffRouteTravel = null; return true; }
+    const delta = Math.min(speed * dt, Math.abs(x - ally.x));
+    ally.x += Math.sign(x - ally.x) * delta; return delta > 0;
+  };
+  pet._cliffRouteTravel = { active: true }; // A current crossing must finish, not be reset or advanced by the swarm.
+  w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
+  w.Combat.animalAttacks.update(swarm, .05);
+  w.Combat.animalAttacks.update(swarm, .05);
+  assert.equal(routeTicks, 0);
+  assert(pet._cliffRouteTravel, 'claim preserves current cliff crossing');
+  frame(w, swarm, .05);
+  assert.equal(routeTicks, 1, 'one navigation tick from the companion loop');
+  assert(!pet._telegraph, 'no strike while still traversing a route');
+  frame(w, swarm, .05);
+  assert.equal(pet.telegraphState, 'windup');
+  w.player.x = 480; // Owner escapes the reach while windup is active.
+  frame(w, swarm, .05);
+  assert(!pet._telegraph, 'moving out of reach cancels the pending tell');
+  assert.equal(w.calls.player.filter(hit => hit.opts.rescueHit).length, 0);
+  w.player.x = pet.x;
+  clear = false; w.advanceClock(150);
+  frame(w, swarm, .05);
+  assert(!pet._telegraph, 'blocked terrain prevents strike');
+  clear = true; w.advanceClock(150);
+  frame(w, swarm, .05);
+  assert.equal(pet.telegraphState, 'windup');
+  pet.prone = true;
+  frame(w, swarm, .05);
+  assert(!pet._honeyfuzzleRescueState && !pet._telegraph, 'interruption drops both claim and tell');
+  pet.prone = false;
+  run(w, swarm, .2);
+  assert(pet._honeyfuzzleRescueState, 'valid rescuer can reacquire');
+  pet._honeyfuzzleRescueTarget = null; // Same field cleared by off-screen recovery/relocation.
+  w.Combat.animalAttacks.update(swarm, .05);
+  assert(!pet._telegraph, 'relocation cancels the prior tell');
+  w.companionObjects.delete(pet);
+  w.Combat.animalAttacks.update(swarm, .05);
+  assert(!pet._honeyfuzzleRescueState && !pet._honeyfuzzleRescueAttacker, 'removed companion releases claim');
+  w.companionObjects.add(pet);
+  run(w, swarm, .45);
+  assert(!w.Combat.attach.isAttached(swarm), 'reacquired rescuer completes rescue');
+  assert.equal(w.calls.player.filter(hit => hit.opts.rescueHit).length, 1, 'one actual owner hit despite interrupted tells');
+  run(w, swarm, .2);
+  assert(!pet._honeyfuzzleRescueRecovery && !pet._telegraph, 'strike recovery completes and releases telegraph');
 }
 
 // ---- reusable: a second, different attach attack ------------------------------------------
