@@ -998,7 +998,8 @@
 
   function withVisualSort(renderer, portraitOrder, draw) {
     const manual = xrayRule('layers.manualOrder') === 'on' && !!window.XrayHierarchy?.layerRank;
-    const heldBabyItem = item => window.Shattercasks?.isHeldBabySortMesh?.(item?.object) === true; // Live hand-carried child only.
+    const heldBabyItem = item => window.Shattercasks?.isHeldBabySortMesh?.(item?.object) === true; // Player's hand slot only, for shoulder-pet pairing.
+    const heldChildItem = item => heldBabyItem(item) || window.FamilyBabyBurdens?.isNpcHeldChildMesh?.(item?.object) === true; // Both carriers use the same local child category.
     if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef) return draw();
     if (!renderer.setTransparentSort) return draw();
     // The usual actor-only draw has neither manual categories nor shoulder
@@ -1059,7 +1060,7 @@
       window.XrayHierarchy.layerRank('actor.front'), window.XrayHierarchy.layerRank('actor.rear')) : 0; // Reserve one manual-rank slot for the owner/pet composite.
     const rank = item => {
       if (!rankCache.has(item)) {
-        const value = heldBabyItem(item) ? petManualRankAnchor - 0.02
+        const value = heldChildItem(item) ? petManualRankAnchor - 0.02
           : pairFace(item) ? petManualRankAnchor + drawOrder(item) * 0.001
           : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01
           : window.XrayHierarchy.layerRank(visualLayerFor(item));
@@ -1116,12 +1117,12 @@
       if (!actorSortKeyCache.has(item)) {
         const actor = actorRank(item);
         const face = pairFace(item);
-        const category = heldBabyItem(item) ? petManualRankAnchor - 0.02 : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01 : window.XrayHierarchy.layerRank(visualLayerFor(item));
+        const category = heldChildItem(item) ? petManualRankAnchor - 0.02 : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01 : window.XrayHierarchy.layerRank(visualLayerFor(item));
         actorSortKeyCache.set(item, actor && Number.isFinite(actor.depth)
           ? {
               primary: petManualRankAnchor, depth: -actor.depth,
               owner: Number(actor.owner?.id) || 0,
-              stage: heldBabyItem(item) ? -1 + (Number(item.renderOrder)||0)*.01 : face ? drawOrder(item) : category,
+              stage: heldChildItem(item) ? -1 + (Number(item.renderOrder)||0)*.01 : face ? drawOrder(item) : category,
             }
           : { primary: category, depth: 0, owner: 0, stage: drawOrder(item) });
       }
@@ -1243,6 +1244,11 @@
     const carrierRank = actors.get(player);
     for (const mesh of window.Shattercasks?.carrierSortMeshes?.() || [])
       if (mesh?.parent && mesh.visible !== false && !ranks.has(mesh)) extras.set(mesh, carrierRank);
+    for (const mesh of window.FamilyBabyBurdens?.heldNpcSortMeshes?.() || []) {
+      if (!mesh?.parent || mesh.visible === false || ranks.has(mesh)) continue;
+      const rank = actors.get(ownerOf(mesh)); // NPC child stays with its own carrier, never the player's shoulder-pet slot.
+      if (rank) extras.set(mesh, rank);
+    }
     return { ranks, extras, nearest, count, carrierRank }; // Exact player rank even if a replacement portrait has not entered the registry.
   }
 
