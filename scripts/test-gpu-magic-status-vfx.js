@@ -206,6 +206,23 @@ for(const nodeMaterials of [false,true]){
  for(const kind of ['fireflies','rearFlames','ribbon']){assert.equal(stats.mentalMotifs[kind],1);const object=scene.children.find(o=>o.name==='gpu_magic_'+kind+'_batch');assert.ok(object?.visible);assert.ok(object.geometry.index.count>100);const color=object.geometry.attributes.fieldTint,c=new T.Color('#33dd99');assert.ok(Math.abs(color.getY(0)-c.g)<1e-6);
  if(nodeMaterials){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else{assert.match(object.material.vertexShader,/motifParam/);if(kind==='fireflies')assert.match(object.material.vertexShader,/fly\(at/);if(kind==='rearFlames')assert.match(object.material.vertexShader,/-\.25-u\*\.72/);}}
  const paws=scene.children.filter(o=>o.visible&&o.geometry===dreadFixture&&o.name.startsWith('gpu_magic_limb_light'));assert.equal(paws.length,2);assert.ok(paws[0].matrix.elements[12]<0&&paws[1].matrix.elements[12]>0);assert.ok(paws[0].matrix.determinant()*paws[1].matrix.determinant()<0);assert.ok(paws[0].material.uniforms.spiritTint.value.r>.8);
+ // The aura shell retains its 1.38 inflation, but the hand itself is now
+ // 75% of its prior size. Both mirrored hands point along root-forward.
+ for(const paw of paws){
+   const length=new T.Vector3().setFromMatrixColumn(paw.matrix,1).length();
+   assert.ok(Math.abs(length-.26*.75*1.38)<1e-6,'Dread hand shrunk uniformly');
+   const formerBottom=new T.Vector3(0,-1,0).transformDirection(paw.matrix);
+   assert.ok(formerBottom.distanceTo(new T.Vector3(0,0,-1))<1e-6,'Former bottom faces rearward');
+ }
+ const rotatedRoot=new T.Group();rotatedRoot.rotation.y=Math.PI*.37;rotatedRoot.scale.setScalar(1.4);rotatedRoot.updateMatrixWorld(true);
+ batch.begin(camera,1.5);batch.add('dread',{...anatomy,root:rotatedRoot});batch.end();
+ const rear=new T.Vector3(0,0,-1).transformDirection(rotatedRoot.matrixWorld);
+ for(const paw of paws){
+   assert.ok(paw.visible);
+   assert.ok(new T.Vector3(0,-1,0).transformDirection(paw.matrix).distanceTo(rear)<1e-6,'Dread follows rotated character, not camera');
+   assert.ok(Math.abs(new T.Vector3().setFromMatrixColumn(paw.matrix,1).length()-.26*.75*1.4*1.38)<1e-6,'Dread retains species scale');
+ }
+
  const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_links_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);assert.ok(Math.abs(matrix.elements[13]-.7)<1e-6);assert.equal(field.geometry.attributes.fieldStyle.getY(0),14);
  batch.begin(camera,2);batch.add('resoluteHealth',anatomy);batch.add('soulweightedHealth',anatomy);batch.add('sicced',anatomy);batch.end();assert.equal(scene.children.find(o=>o.name==='gpu_magic_surrounding_shards_batch').geometry.attributes.fieldStyle.getY(0),5);assert.equal(field.geometry.attributes.fieldStyle.getY(0),7);assert.equal(scene.children.find(o=>o.name==='gpu_magic_surrounding_arrows_batch').geometry.attributes.fieldStyle.getY(0),10);assert.equal(stats.mentalMotifs.fireflies,1);
  if(nodeMaterials){const builder=new T.WGSLNodeBuilder(field,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else assert.match(field.material.vertexShader,/moteIndex/);
