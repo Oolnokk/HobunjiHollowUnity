@@ -6561,7 +6561,7 @@
           hud.refreshTargetVitalsHud(null);
           return;
         }
-        const locked = findAutoTarget(); // Cached actual lock has precedence over manual HUD focus.
+        const locked = autoTargetCacheFrame === gameFrameSerial ? autoTargetCacheValue : null; // Consume only the camera owner's computed lock; the HUD must never acquire or reacquire one.
         if (locked) {
           clearManualVitalsFocus();
           hud.refreshTargetVitalsHud(locked);
@@ -6581,7 +6581,8 @@
           const ray = currentPlayerAimRay() || currentPlayerInteractionRay(); // The live reticle/cursor, not a combat convergence or lock-on direction.
           const maxDist = Math.max(TILE * LOCK_ON_ACQUIRE_TILES, autoTargetRange()); // Display nearby enemies, and ranged enemies within their weapon's reach.
           manualVitalsTarget = window.AutoTargetCycle.manualHudTarget(hostileObjects, manualVitalsTarget, ray,
-            c => autoTargetCandidateValid(c, maxDist), c => resolveAutoTargetAimPoint(c, manualVitalsAimPoint), autoTargetVisible);
+            c => autoTargetCandidateValid(c, maxDist), c => resolveAutoTargetAimPoint(c, manualVitalsAimPoint), autoTargetVisible,
+            c => window.RangedWeapons?.actorHitbox?.(c)?.box); // Direct hits on the actual body count, not just near misses around its center.
         }
         hud.refreshTargetVitalsHud(manualVitalsTarget);
       }
@@ -32406,7 +32407,7 @@
         const statusEl = document.getElementById('controllerInputStatus'); // Used to diagnose browser mappings without a developer console.
         if (statusEl) statusEl.textContent = nextText;
       }
-      let controllerTargetStickLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
+      let controllerTargetStickLatch = 0; // 0 neutral, 1 other owner, 2 target flick: retain camera ownership until release.
       function releaseControllerGameplayInput(reason = 'released') {
         window.GameplayInputRouter.cancelPhysical('controller:');
         gamepadState.primeButtonsOnResume = true;
@@ -32614,12 +32615,16 @@
             const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
             try { cycleAutoTarget(rx, ry); } finally { window.PerfProfiler?.end(cyclePerf); }
           }
-          controllerTargetStickLatch = 1; // Changing angle without neutral never retriggers.
+          if (!controllerTargetStickLatch) controllerTargetStickLatch = 2; // A genuine target flick owns the gesture until neutral.
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the chosen target.
         } else if (!targetStickHeld) {
           controllerTargetStickLatch = 0; // Stick must return to center before a second flick.
         } else if (controllerTargetStickLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
           controllerTargetStickLatch = 1; // Menu close cannot turn a still-held stick into a target change.
+        }
+        if (controllerTargetStickLatch === 2 && targetStickHeld && !worldStickOwned && rightStickOwner === 'camera'
+          && !menuOpen && !farmEditMode && !targetSelectorOpen) {
+          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Do not rotate the camera on the falling edge of an owned flick.
         }
         if (!heldControllerArch && !worldStickOwned && (directionalTargetIntent || (controllerTargetStickLatch !== 0 && targetStickHeld))) {
           down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
