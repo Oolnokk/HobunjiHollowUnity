@@ -79,11 +79,11 @@ assert.deepStrictEqual(library.characters['tletingan::male'], beforeNonMao, 'non
 assert.deepStrictEqual(library.characters['mao-ao::male'].anchors.shoulderPerch, beforeMalePerch, 'Mao-ao shoulder perch is not part of this authoring pass');
 assert.deepStrictEqual(library.characters['mao-ao::male'].posteriorRule, beforeMalePosterior, 'Mao-ao posterior data is not part of this authoring pass');
 for (const [field, value] of Object.entries(beforeMaleScaleFields)) assert.strictEqual(library.characters['mao-ao::male'].anatomy[field], value, `${field} must not be imported from the bulk rig export`);
-assert.deepStrictEqual(plainPosition(library.characters['mao-ao::male'].anchors.leftHandShoulder.position), { x: 0.1525554542608865, y: 0.6292184955362587, z: 0 });
-assert.deepStrictEqual(plainPosition(library.characters['mao-ao::male'].anchors.rightHandShoulder.position), { x: -0.22929652083051758, y: 0.6455541403639915, z: 0 });
+assert.deepStrictEqual(plainPosition(library.characters['mao-ao::male'].anchors.leftHandShoulder.position), { x: 0.1944, y: 0.6408, z: 0 });
+assert.deepStrictEqual(plainPosition(library.characters['mao-ao::male'].anchors.rightHandShoulder.position), { x: -0.1008, y: 0.6408, z: 0 });
 assert.strictEqual(library.characters['mao-ao::male'].anatomy.armLengthHeightPercentOffset, 0);
-assert.deepStrictEqual(plainPosition(library.characters['mao-ao::female'].anchors.leftHandShoulder.position), { x: 0.1771042396564939, y: 0.6511546407522855, z: 0 });
-assert.deepStrictEqual(plainPosition(library.characters['mao-ao::female'].anchors.rightHandShoulder.position), { x: -0.23898599170593354, y: 0.646996571654354, z: 0 });
+assert.deepStrictEqual(plainPosition(library.characters['mao-ao::female'].anchors.leftHandShoulder.position), { x: 0.1584, y: 0.6408, z: 0 });
+assert.deepStrictEqual(plainPosition(library.characters['mao-ao::female'].anchors.rightHandShoulder.position), { x: -0.108, y: 0.6408, z: 0 });
 assert.strictEqual(library.characters['mao-ao::female'].anatomy.armLengthHeightPercentOffset, 5);
 
 // 3) Width/height/head-Y edits preserve headScale; raw-PNG Head still converts

@@ -690,7 +690,7 @@
     "function": "scheduleSelectedLayout",
     "reason": "Guarded one-shot callback batches selected-character layout changes; checks active/building and never reschedules itself.",
     "migrationStage": "not-planned",
-    "line": 933
+    "line": 1030
   },
   {
     "file": "docs/js/character-scale-comparison.js",
@@ -699,7 +699,7 @@
     "function": "queueAgeRender",
     "reason": "Guarded one-shot callback coalesces multiple age inputs; flushAgeRender clears the pending handle and does not recurse.",
     "migrationStage": "not-planned",
-    "line": 964
+    "line": 1061
   },
   {
     "file": "docs/vendor/three/three.webgpu.global.min.js",

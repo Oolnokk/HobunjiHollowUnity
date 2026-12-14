@@ -63,6 +63,49 @@
     }
   }
 
+  // Arm (hand-shoulder) anchors re-authored by hand on 2026-12-14: each pick is a
+  // 200px portrait pixel on the torso edge at shoulder height (image-left is the
+  // avatar's left), converted with x = (100 - px) * 0.9 * portraitScale / 200 and
+  // y = (200 * (placement + 0.5) - py) * 0.9 * portraitScale / 200. Several old
+  // right-side anchors sat outside the body, which floated the arms.
+  const ARM_ANCHORS = Object.freeze({
+    'engh-sho::female': Object.freeze({ left: [0.1881, 0.6669, 0], right: [-0.14535, 0.6669, 0], pixels: '56,136 / 134,136' }),
+    'engh-sho::male': Object.freeze({ left: [0.2394, 0.7011, 0], right: [-0.14535, 0.7011, 0], pixels: '44,156 / 134,156' }),
+    'omgurku::male': Object.freeze({ left: [0.2736, 0.77805, 0], right: [-0.14535, 0.77805, 0], pixels: '36,138 / 134,138' }),
+    'kenkari::female': Object.freeze({ left: [0.12825, 0.216, 0], right: [-0.14175, 0.216, 0], pixels: '62,138 / 142,138' }),
+    'kenkari::male': Object.freeze({ left: [0.16875, 0.27, 0], right: [-0.158625, 0.27, 0], pixels: '50,122 / 147,122' }),
+    'tletingan::female': Object.freeze({ left: [0.19125, 0.34425, 0], right: [-0.1377, 0.34425, 0], pixels: '50,134 / 136,134' }),
+    'nuhongan::female': Object.freeze({ left: [0.19125, 0.34425, 0], right: [-0.1377, 0.34425, 0], pixels: '50,134 / 136,134' }),
+    'longoran::female': Object.freeze({ left: [0.19125, 0.34425, 0], right: [-0.1377, 0.34425, 0], pixels: '50,134 / 136,134' }),
+    'tletingan::male': Object.freeze({ left: [0.2142, 0.37485, 0], right: [-0.156825, 0.3825, 0], pixels: '44,140 / 141,138' }),
+    'nuhongan::male': Object.freeze({ left: [0.2142, 0.37485, 0], right: [-0.156825, 0.3825, 0], pixels: '44,140 / 141,138' }),
+    'longoran::male': Object.freeze({ left: [0.2142, 0.37485, 0], right: [-0.156825, 0.3825, 0], pixels: '44,140 / 141,138' }),
+    'mao-ao::female': Object.freeze({ left: [0.1584, 0.6408, 0], right: [-0.108, 0.6408, 0], pixels: '56,132 / 130,132' }),
+    'mao-ao::male': Object.freeze({ left: [0.1944, 0.6408, 0], right: [-0.1008, 0.6408, 0], pixels: '46,142 / 128,142' }),
+    'mashtzarr::female': Object.freeze({ left: [0.27612, 0.57348, 0], right: [-0.2655, 0.57348, 0], pixels: '48,138 / 150,138' }),
+    'mammakhbuur::female': Object.freeze({ left: [0.27612, 0.57348, 0], right: [-0.2655, 0.57348, 0], pixels: '48,138 / 150,138' }),
+    'mashtzarr::male': Object.freeze({ left: [0.35046, 0.56286, 0], right: [-0.30798, 0.57348, 0], pixels: '34,144 / 158,142' }),
+    'mammakhbuur::male': Object.freeze({ left: [0.35046, 0.56286, 0], right: [-0.30798, 0.57348, 0], pixels: '34,144 / 158,142' }),
+    'porakaneki::male': Object.freeze({ left: [0.189, 0.26325, 0], right: [-0.162, 0.26325, 0], pixels: '44,124 / 148,124' }),
+    'rakakoan::male': Object.freeze({ left: [0.16875, 0.27, 0], right: [-0.158625, 0.27, 0], pixels: '50,122 / 147,122' }),
+    'rakakoan::female': Object.freeze({ left: [0.12825, 0.216, 0], right: [-0.14175, 0.216, 0], pixels: '62,138 / 142,138' }),
+    'ghoul::male': Object.freeze({ left: [0.1944, 0.6408, 0], right: [-0.1008, 0.6408, 0], pixels: '46,142 / 128,142' }),
+    'ghoul::female': Object.freeze({ left: [0.1584, 0.6408, 0], right: [-0.108, 0.6408, 0], pixels: '56,132 / 130,132' }),
+  });
+  function applyArmAnchors(library) {
+    for (const [key, anchors] of Object.entries(ARM_ANCHORS)) {
+      const target = library.characters[key];
+      if (!target || appliedTargets.has(target) || sharesDonor(library, key, target)) continue;
+      target.anchors ||= {};
+      for (const [name, position] of [['leftHandShoulder', anchors.left], ['rightHandShoulder', anchors.right]]) {
+        target.anchors[name] ||= { rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } };
+        target.anchors[name].position = { x: position[0], y: position[1], z: position[2] };
+        delete target.anchors[name].portraitBinding; // Bound to the old position; rebuilt on demand.
+      }
+      target.handShoulderRule = { ...(target.handShoulderRule || {}), source: 'hand-authored-portrait-pixels-2026-12-14' };
+    }
+  }
+
   function applyToLibrary(library) {
     if (!library?.characters) return false;
     for (const [key, authored] of Object.entries(OVERRIDES)) {
@@ -95,6 +138,7 @@
       target.anatomy.footScale = original.anatomy.footScale;
     }
     applyPosteriorFloors(library);
+    applyArmAnchors(library);
     return true;
   }
 
@@ -200,7 +244,7 @@
   // forcing a hand-rig resync each tick was a steady startup cost, so it only
   // happens when a profile entry this snapshot overrides is new or replaced.
   const appliedTargets = new WeakSet();
-  const snapshotKeys = () => [...new Set([...Object.keys(OVERRIDES), ...Object.keys(ALIASES), ...Object.keys(POSTERIOR_FLOORS), ...Object.keys(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})])]; // Newly installed auxiliary rigs are processed once.
+  const snapshotKeys = () => [...new Set([...Object.keys(OVERRIDES), ...Object.keys(ALIASES), ...Object.keys(POSTERIOR_FLOORS), ...Object.keys(ARM_ANCHORS), ...Object.keys(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})])]; // Newly installed auxiliary rigs are processed once.
   function libraryNeedsApply(library) {
     const characters = library?.characters;
     if (!characters) return false;

@@ -8,16 +8,16 @@
 (() => {
   'use strict';
 
-  const VERSION = 'mao-ao-shoulders-2026-09-05-v2'; // Exposed below for diagnostics and stale-cache checks.
+  const VERSION = 'mao-ao-shoulders-2026-12-14-v3'; // v3: shoulders re-authored by hand from portrait pixels (see ARM_ANCHORS in attachment-rig-latest-authored-snapshot-core.js). // Exposed below for diagnostics and stale-cache checks.
   const AUTHORED = Object.freeze({
     'mao-ao::male': Object.freeze({
-      leftHandShoulder: Object.freeze({ x: 0.1525554542608865, y: 0.6292184955362587, z: 0 }),
-      rightHandShoulder: Object.freeze({ x: -0.22929652083051758, y: 0.6455541403639915, z: 0 }),
+      leftHandShoulder: Object.freeze({ x: 0.1944, y: 0.6408, z: 0 }),
+      rightHandShoulder: Object.freeze({ x: -0.1008, y: 0.6408, z: 0 }),
       armLengthHeightPercentOffset: 0,
     }),
     'mao-ao::female': Object.freeze({
-      leftHandShoulder: Object.freeze({ x: 0.1771042396564939, y: 0.6511546407522855, z: 0 }),
-      rightHandShoulder: Object.freeze({ x: -0.23898599170593354, y: 0.646996571654354, z: 0 }),
+      leftHandShoulder: Object.freeze({ x: 0.1584, y: 0.6408, z: 0 }),
+      rightHandShoulder: Object.freeze({ x: -0.108, y: 0.6408, z: 0 }),
       armLengthHeightPercentOffset: 5,
     }),
   });
