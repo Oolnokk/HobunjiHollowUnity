@@ -105,6 +105,11 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   }
   for(let i=0;i<6;i++)assert.equal(attr.getZ(i),Math.fround(.04),'digits (below the keratin top) keep their modelled shape');
   assert(behind>=20);
+  // Overwear mode with nothing worn: nothing flattens (the source shape is kept).
+  geo.configure({wing:{mode:'overwear'}});scene.onBeforeRender(null,scene,camera,null);scene.onBeforeRender(null,scene,camera,null);
+  for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'no overwear: the wing keeps its modelled shape');
+  geo.configure({wing:{mode:'band'}});scene.onBeforeRender(null,scene,camera,null);
+  assert(attr.getZ(39)!==Math.fround(.04),'band mode still flattens the whole far end');
   geo.configure({enabled:false});scene.onBeforeRender(null,scene,camera,null);
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'disabling restores the source vertices');
   owner.dispose();geo.resetSettings();

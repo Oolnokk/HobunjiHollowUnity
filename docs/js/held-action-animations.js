@@ -428,7 +428,7 @@
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261212overwearHandAudit2', docsBase).href,
-    new URL('js/camera-relative-hand-geometry.js?v=20261214camGeo1', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
+    new URL('js/camera-relative-hand-geometry.js?v=20261214camGeo2', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261214camGeo1', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261214camGeo1', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213coatScaleReady2', docsBase).href,

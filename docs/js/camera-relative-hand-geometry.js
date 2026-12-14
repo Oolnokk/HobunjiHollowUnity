@@ -378,6 +378,12 @@
       cameraInPlane(camera,S.planeInverse,S.camLocal);
       const facing=S.v0.copy(S.camLocal).normalize().z; // Same sign/size as the world dot(camera-origin, normal).
       const grids=w.mode==='overwear'?overwearGrids(owner):null,grid=grids&&(facing>=0?grids.front:grids.back);
+      if(w.mode==='overwear'&&!grid){
+        // No overwear worn (or its mask not baked yet): nothing flattens; the wing keeps its modelled shape.
+        for(const state of owner.wings)restoreWing(state);
+        stats.lastMoved=0;stats.lastCovered=0;stats.lastFacing=facing;stats.lastNearest=null;stats.lastMode='no overwear: unchanged';stats.overwearStatus=o.status;
+        continue;
+      }
       const modelW=Number(owner.root.userData?.portraitModelWidth)||1,modelH=Number(owner.root.userData?.portraitModelHeight)||1;
       let moved=0,covered=0,nearest=-Infinity;
       for(const state of owner.wings){
@@ -420,7 +426,7 @@
         state.moved=moved-moved0;state.covered=covered-covered0;state.nearest=stateNearest;nearest=Math.max(nearest,stateNearest); // Reported again while unchanged.
       }
       stats.lastMoved=moved;stats.lastCovered=covered;stats.lastFacing=facing;stats.lastNearest=Number.isFinite(nearest)?nearest:null;
-      stats.lastMode=grid?'overwear':'whole far end';stats.overwearStatus=o.status;
+      stats.lastMode=grid?'overwear':'whole far end (band mode)';stats.overwearStatus=o.status;
     }
   }
 
