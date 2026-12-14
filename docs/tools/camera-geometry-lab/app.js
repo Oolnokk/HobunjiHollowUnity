@@ -1,0 +1,141 @@
+// Camera Geometry Lab page: builds one game character rig (portrait plane, neck rig, procedural feet and hands, species
+// rig scale) with the game's own runtime modules, and hands it to camera-geometry-lab.js. Separate from the clothing fitter.
+(async function(){
+  'use strict';
+  const STORE='hobunji_camera_geometry_lab_v1'; // Page choices only; experiment values are exported as JSON by the lab panel.
+  const docs=new URL('../../',location.href); // Every runtime module and asset resolves from the same docs root as the game.
+  const $=id=>document.getElementById(id);
+  const E={species:$('species'),gender:$('gender'),overwear:$('overwear'),pauldron:$('pauldron'),torso:$('torso'),status:$('status'),host:$('threeHost')};
+  const status=text=>{if(E.status.textContent!==text)E.status.textContent=text;};
+  const saved=(()=>{try{return JSON.parse(localStorage.getItem(STORE)||'{}')||{};}catch{return {};}})();
+  const NONE={id:'none',label:'None',tintSlot:null,layers:[]};
+
+  const THREE=window.THREE;
+  if(!THREE||!window.NpcAvatarPreview||!window.PNGPlaneAvatar||!window.ProceduralHandAttachments){status('Runtime modules failed to load. Reload the page.');return;}
+
+  // --- Scene. The orbit state object is the contract camera-geometry-lab.js reads: group, camera, rotX/rotY, drag,
+  // avatarModel and rigRoot. ---
+  const three={rotX:0,rotY:0,zoom:3,drag:null,group:null,camera:null,avatarModel:null,rigRoot:null,feet:null};
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0x05080b);
+  scene.add(new THREE.HemisphereLight(0xffffff,0x24303b,1.2));
+  const sun=new THREE.DirectionalLight(0xffffff,1.1);sun.position.set(2.5,4,3);scene.add(sun);
+  const camera=new THREE.PerspectiveCamera(38,1,.01,100);camera.position.set(0,.55,three.zoom);
+  const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+  renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));E.host.appendChild(renderer.domElement);
+  const group=new THREE.Group();group.name='CameraGeometryLabViewRoot';scene.add(group);
+  scene.add(new THREE.GridHelper(4,16,0x4b6175,0x263440));
+  three.group=group;three.camera=camera;
+  function resize(){const w=Math.max(1,E.host.clientWidth),h=Math.max(1,E.host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+  new ResizeObserver(resize).observe(E.host);resize();
+  const canvas=renderer.domElement;
+  canvas.addEventListener('pointerdown',e=>{three.drag={x:e.clientX,y:e.clientY,rotX:three.rotX,rotY:three.rotY};canvas.setPointerCapture(e.pointerId);e.preventDefault();});
+  canvas.addEventListener('pointermove',e=>{
+    if(!three.drag)return;
+    three.rotY=three.drag.rotY+(e.clientX-three.drag.x)*.008;
+    three.rotX=Math.max(-1,Math.min(1,three.drag.rotX+(e.clientY-three.drag.y)*.008));e.preventDefault();
+  });
+  const endDrag=e=>{three.drag=null;if(e?.pointerId!=null&&canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);};
+  canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
+  canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
+  const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab')}); // The lab owns group rotation (with the game's facing deadzone).
+  (function loop(now){requestAnimationFrame(loop);lab.render(now,()=>renderer.render(scene,camera));})(performance.now());
+
+  // --- Runtime data: the game's cosmetics catalog and species list. ---
+  status('Loading portrait configuration…');
+  let cosmetics,speciesIndex;
+  try{
+    [cosmetics,speciesIndex]=await Promise.all([
+      window.NpcAvatarPreview.ensurePortraitCosmetics({assetBase:new URL('assets/',docs).href,configBase:new URL('config/',docs).href}),
+      fetch(new URL('config/species/index.json',docs)).then(r=>{if(!r.ok)throw Error('species index HTTP '+r.status);return r.json();}),
+    ]);
+  }catch(error){status('Could not load game data: '+(error?.message||error));return;}
+  window.applyHobunjiAttachmentRigProfileCorrections?.();
+  const optionCache=cosmetics.optionCache;
+  const pauldrons=[...new Set(optionCache.values())].filter(o=>o?.slot==='pauldron');
+  const garmentName=o=>o.id==='none'?'None':(o.label||o.id)+(o.label&&o.label!==o.id?' ('+o.id+')':''); // Species variants share labels; the id tells them apart.
+  function fill(select,options,wanted,name=garmentName){
+    select.innerHTML='';
+    for(const o of options){const opt=document.createElement('option');opt.value=o.id;opt.textContent=name(o);select.append(opt);}
+    if([...select.options].some(o=>o.value===wanted))select.value=wanted;
+  }
+  fill(E.species,(speciesIndex.entries||[]).map(e=>({id:e.speciesId,label:e.label})),saved.species||'kenkari',o=>o.label||o.id);
+  if(saved.gender)E.gender.value=saved.gender;
+  fill(E.overwear,cosmetics.armPortraitOptions||[NONE],saved.overwear??'rough_cloth_poncho');
+  fill(E.pauldron,[NONE,...pauldrons],saved.pauldron||'none');
+  fill(E.torso,cosmetics.torsoPortraitOptions||[NONE],saved.torso||'none');
+
+  // --- Character build: the same steps the game's portrait characters take, with one chosen outfit. ---
+  function seededRandom(text){let h=2166136261;for(const c of text)h=Math.imul(h^c.charCodeAt(0),16777619);return()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);return((h^=h>>>16)>>>0)/4294967296;};}
+  async function buildProfile(speciesId,gender){
+    const npc={name:'Camera geometry lab',appearance:{speciesId,gender,randomSeed:`camera-geometry-lab:${speciesId}:${gender}`},equippedCosmetics:[],appliedDyes:{}};
+    const profile=window.NpcAvatarPreview.buildProfileFromNpcExport(npc);
+    if(!profile)throw Error(`No portrait profile for ${speciesId} ${gender}`);
+    for(const prop of ['hat','hood','mask'])if(profile[prop])profile[prop]=NONE; // Headwear is not part of this lab.
+    profile.armCosmetic=optionCache.get(E.overwear.value)||NONE;
+    profile.pauldron=optionCache.get(E.pauldron.value)||NONE;
+    profile.torsoCosmetic=optionCache.get(E.torso.value)||NONE;
+    window.ensurePortraitClothingPaletteColors?.(profile,seededRandom(npc.appearance.randomSeed)); // Fills tint colours a newly chosen garment needs.
+    return {npc,profile};
+  }
+  function dispose(){
+    try{three.feet?.dispose?.();}catch{}
+    if(three.avatarModel)try{window.PNGPlaneAvatar.disposeAvatarModel?.(three.avatarModel);}catch{}
+    three.rigRoot?.traverse?.(o=>{o.geometry?.dispose?.();for(const m of [].concat(o.material||[])){m?.map?.dispose?.();m?.dispose?.();}});
+    three.rigRoot?.parent?.remove(three.rigRoot);
+    three.rigRoot=three.avatarModel=three.feet=null;
+  }
+  let framed=null;
+  function frame(refit){
+    if(!three.rigRoot)return;
+    if(refit||!framed){
+      const box=new THREE.Box3().setFromObject(three.avatarModel||three.rigRoot);if(box.isEmpty())return;box.expandByPoint(new THREE.Vector3(box.min.x,0,box.min.z)); // Portrait down to the floor; the whole rig includes invisible helpers below ground.
+      const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+      const fov=THREE.MathUtils.degToRad(camera.fov),hFov=2*Math.atan(Math.tan(fov/2)*Math.max(.1,camera.aspect));
+      three.zoom=Math.max(1.25,(size.y/2+.18)/Math.tan(fov/2),(size.x/2+.18)/Math.tan(hFov/2))+size.z/2;
+      framed={x:center.x,y:center.y,z:center.z};
+    }
+    camera.position.set(framed.x,framed.y,framed.z+three.zoom);camera.lookAt(framed.x,framed.y,framed.z);camera.updateMatrixWorld(true);
+  }
+  let generation=0;
+  async function rebuild(){
+    const id=++generation,speciesId=E.species.value,gender=E.gender.value;
+    localStorage.setItem(STORE,JSON.stringify({species:speciesId,gender,overwear:E.overwear.value,pauldron:E.pauldron.value,torso:E.torso.value}));
+    status(`Rendering ${speciesId} ${gender} portrait…`);
+    try{
+      const {npc,profile}=await buildProfile(speciesId,gender);
+      const size=Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize)||200;
+      const make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
+      const front=make(),back=make(),head=make();
+      await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true});
+      await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{seatId:'camera-geometry-lab',portraitView:'behind',forceEyesOpen:true});
+      await window.NpcAvatarPreview.renderProfileToCanvas(head,profile,{seatId:'camera-geometry-lab',onlyHeadSprite:true,forceEyesOpen:true});
+      if(id!==generation)return;
+      dispose();
+      const rig=new THREE.Group();rig.name=`CameraGeometryLabRig_${speciesId}_${gender}`;
+      const avatarCfg=window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{};
+      const baseWidth=Number(avatarCfg.worldModelWidth)>0?Number(avatarCfg.worldModelWidth):.9;
+      const model=window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE,front,{
+        backCanvas:back,headCanvas:head,neckRig:true,profile,appearance:npc.appearance,npcRecord:npc,
+        modelWidth:baseWidth,modelHeight:baseWidth,name:'CameraGeometryLabPortrait',userData:{source:'camera-geometry-lab',nonInteractive:true},
+      });
+      model.userData.proceduralHandParent=rig;model.userData.rigAvatarProfile=profile;rig.add(model);
+      const modelHeight=Number(model.userData.portraitModelHeight)||baseWidth,modelWidth=Number(model.userData.portraitModelWidth)||baseWidth;
+      model.position.y=modelHeight/2;
+      const feet=window.ProceduralLegAnimation?.attach?.(THREE,rig,{speciesId,gender,bodyColors:profile.bodyColors||npc.appearance.bodyColors,modelWidth,modelHeight,
+        handAttachY:model.userData.handAttachY,name:'CameraGeometryLabFeet',profile,portraitSize:front.width})||null;
+      feet?.update?.(0,0,false,null);
+      group.add(rig);three.rigRoot=rig;three.avatarModel=model;three.feet=feet;
+      const scale=window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)||null;
+      window.HobunjiCharacterRigScale?.applyToParent?.(rig,speciesId,gender,scale,0);
+      window.ProceduralHandFrameDriver?.syncNow?.();
+      rig.updateMatrixWorld(true);frame(true);
+      status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig?'':' (hands loading…)'}.`);
+      if(!model.userData.proceduralHandRig){
+        const started=performance.now();
+        (function waitHands(){if(id!==generation)return;if(model.userData.proceduralHandRig){status(`${speciesId} ${gender} ready.`);return;}if(performance.now()-started<20000)setTimeout(waitHands,250);else status(`${speciesId} ${gender}: hands did not load.`);})();
+      }
+    }catch(error){if(id===generation)status('Build failed: '+(error?.message||error));console.error(error);}
+  }
+  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso])select.addEventListener('change',rebuild);
+  rebuild();
+})();

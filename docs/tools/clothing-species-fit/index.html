@@ -6,7 +6,6 @@
 <script defer src="../../js/tap-reliability.js?v=20261010a"></script>
 <title>Hobunji Clothing / Headwear Species Fit</title>
 <link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="camera-geometry-lab.css">
 </head>
 <body>
 <div class="app">
@@ -278,7 +277,6 @@
         <div class="row"><button id="retry3D">Retry runtime</button><button id="reset3D">Reset 3D view</button></div>
       </div>
       <div id="threeHost" class="threeHost"></div>
-      <section id="cameraGeometryLab" class="camera-geometry-lab" hidden></section>
       <div class="small" style="margin-top:7px">With “Match 3D portrait in 2D” enabled, both views derive their front portrait from the same game-rendered texture; 2D resamples and inverse-projects that image into the editable 6×6 coordinate frame. The 3D view additionally renders the neck rig, procedural hands/feet and species scaling, and supports front/back rotation. Disable matching to inspect raw PNGs; saved fit grids and exported sprite files are always raw. Cloud mask art is only used for the arm cut. Runtime JS comes from the same selected repository revision as the editor.</div>
     </main>
   </div>
@@ -296,7 +294,6 @@ setTimeout(()=>{
   }
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
-<script src="camera-geometry-lab.js"></script>
 <script src="loader.js" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>
 </html>

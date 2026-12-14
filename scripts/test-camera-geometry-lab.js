@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const sandbox={window:{}};
-vm.runInNewContext(fs.readFileSync('docs/tools/clothing-species-fit/camera-geometry-lab.js','utf8'),sandbox);
+vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
 const {weights,blend,shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight}=sandbox.window.HobunjiCameraGeometryLab;
 const close=(a,b)=>assert(Math.abs(a-b)<1e-6,a+' != '+b);
 const f={4:[1,2,3,0,0,0,1],5:[3,4,5,0,0,0,2],7:[5,0,0,0,0,0,1]};
@@ -49,7 +49,7 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   close(perp.perpClamp(state,80*deg,perps).effectiveTarget/deg,50);
   close(perp.perpClamp(state,120*deg,perps).effectiveTarget/deg,130);
 }
-const labSource=fs.readFileSync('docs/tools/clothing-species-fit/camera-geometry-lab.js','utf8');
+const labSource=fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8');
 assert(!/\.useIdlePose\s*\(/.test(labSource),'camera experiment must never reset the existing rig pose');
 assert(/socket\.quaternion\.premultiply\(tilt\)/.test(labSource),'relative rotation must preserve the wrist pivot');
 assert(!/socket\.position\s*\.(?:set|add|sub|copy)\s*\(/.test(labSource),'camera experiment must never translate wrists');

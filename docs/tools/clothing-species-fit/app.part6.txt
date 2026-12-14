@@ -1,10 +1,7 @@
       'js/procedural-hand-outline-parity.js',
-      // The geometry lab needs the same current authored limb/shoulder data as
-      // the game. Load the snapshot core directly, avoiding its page bootstrap.
-      ...(geometryLabMode ? ['config/character-rig-scale-defaults.js','js/attachment-rig-latest-authored-snapshot-core.js','js/character-rig-maoao-authored-20260905.js','js/perp-rotation.js'] : []), // perp-rotation: the game's rendered facing deadzone.
       'js/procedural-hand-scale-free-world.js',
       'js/procedural-hand-shoulder-aim.js',
-      ...(!geometryLabMode ? ['config/character-rig-scale-defaults.js'] : []),
+      'config/character-rig-scale-defaults.js',
       'js/character-rig-scale.js',
       'js/character-rig-scale-avatar-runtime.js',
       'js/procedural-hand-frame-driver.js',

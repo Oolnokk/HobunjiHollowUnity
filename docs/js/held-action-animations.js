@@ -428,7 +428,7 @@
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261212overwearHandAudit2', docsBase).href,
-    new URL('js/procedural-hand-attachments.js?v=20261212overwearHandAudit2', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20261214h3668363', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261213coatScaleReady2', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,

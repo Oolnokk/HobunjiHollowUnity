@@ -49,16 +49,8 @@
   function farWingWeight(y,start,end){ // 0 at the exposed hand end, 1 across the far (portrait-covered) wing.
     return end>start?smooth(clamp((y-start)/(end-start),0,1)):(y>=start?1:0);
   }
-  function mount({THREE,three,host,standalone}){
+  function mount({THREE,three,host}){
     if(!host)return null;
-    host.hidden=!standalone;
-    if(!standalone){
-      const open=document.createElement('button');open.type='button';open.textContent='Open Camera Geometry Lab';
-      open.onclick=()=>global.open(location.pathname+'?geometryLab=1','_blank','noopener');
-      host.before(open);return null;
-    }
-    document.body.classList.add('camera-lab-mode');
-    document.querySelector('h1').textContent='Camera Geometry Lab';
     host.innerHTML='<h2>Camera-relative blend space</h2>'+
       '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply experiment</label><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+

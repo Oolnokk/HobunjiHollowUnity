@@ -1,8 +1,7 @@
 (() => {
 'use strict';
 
-const geometryLabMode=new URLSearchParams(location.search).get('geometryLab')==='1'; // The standalone lab has independent fitter settings.
-const STORE=geometryLabMode?'hobunji_camera_geometry_lab_fit_v1':'hobunji_clothing_species_fit_6x6_v2'; // New storage key so earlier 3×3 experiments cannot corrupt this simpler model.
+const STORE='hobunji_clothing_species_fit_6x6_v2'; // New storage key so earlier 3×3 experiments cannot corrupt this simpler model.
 const BODY_SLOTS=new Set(['torso','overwear','pauldron']); // Categories in the existing body-fitting workflow.
 const HEAD_SLOTS=new Set(['hat','hood','mask']); // Categories in the independent headwear-fitting workflow (masks share the head-attached layer format).
 const GRID_SIZE=6; // Fixed source/target cage resolution requested for this version.
@@ -60,7 +59,6 @@ const R={
 }; // Runtime-only repository, imported overlay, and 3D preview state.
 
 let A=loadState(); // Persistent target species+gender grids.
-if(geometryLabMode&&!localStorage.getItem(STORE)){A=fresh();A.settings.species='kenkari';A.settings.sourceSpecies='kenkari';A.settings.mode='preview';A.settings.garment='rough_cloth_poncho';}
 let mode=A.settings?.mode||'fit'; // Current UI mode.
 let dragIndex=null; // Active target-grid point during pointer drag.
 let dragSnapshotTaken=false; // Ensures one undo entry per drag.

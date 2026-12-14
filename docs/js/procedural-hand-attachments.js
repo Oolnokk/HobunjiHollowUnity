@@ -285,12 +285,23 @@
     return shellIndex;
   }
 
+  function indexedMaxY(geometry) {
+    // GLTFLoader splits the parrot primitive per material but every split shares one vertex buffer, so the bounding box
+    // of the keratin mesh spans the whole wing. Only the vertices its own index draws mark where the digits end.
+    const position = geometry?.getAttribute?.('position');
+    if (!position?.count) return -Infinity;
+    const index = geometry.getIndex?.();
+    let maxY = -Infinity;
+    if (index?.array?.length) for (let i = 0; i < index.array.length; i++) maxY = Math.max(maxY, position.getY(index.array[i]));
+    else for (let i = 0; i < position.count; i++) maxY = Math.max(maxY, position.getY(i));
+    return maxY;
+  }
+
   function configureParrotBodyShell(THREE, root) {
     let keratinMaxY = -Infinity; // Derives the hand/wing boundary from the highest modeled keratin digit instead of a hard-coded export coordinate.
     root?.traverse?.(child => {
       if (!child?.isMesh || !meshHandRoles(child).includes('keratin')) return;
-      child.geometry?.computeBoundingBox?.();
-      keratinMaxY = Math.max(keratinMaxY, Number(child.geometry?.boundingBox?.max?.y));
+      keratinMaxY = Math.max(keratinMaxY, indexedMaxY(child.geometry));
     });
     if (!Number.isFinite(keratinMaxY)) return null;
 
