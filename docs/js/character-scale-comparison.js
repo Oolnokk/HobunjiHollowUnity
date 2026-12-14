@@ -1940,7 +1940,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
   async function buildLineup(buildId) {
     const reps = await representatives();
     if (buildId !== generation) return; // Abort immediately if a tab switch occurred while fetching the NPC roster.
-    const ordered = reps.map(withRandomOutfit).sort(compareLineupEntries); // Randomize clothing replaces only the preview outfit. // Kenkari → Slagothim → Engh-sho/Mao'ao → Oliphanti → others; each male/female pair is adjacent.
+    const ordered = reps.sort(compareLineupEntries); // Kenkari → Slagothim → Engh-sho/Mao'ao → Oliphanti → others; each male/female pair is adjacent. // Kenkari → Slagothim → Engh-sho/Mao'ao → Oliphanti → others; each male/female pair is adjacent.
     const missing = ordered.filter(item => !item.npc);
     if (missing.length) status(`Missing preview NPC: ${missing.map(item => item.key).join(', ')}`);
     entries = [];
@@ -1967,7 +1967,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       if (!rep.npc) continue;
       status(`Loading ${entries.length + 1}/${expected}: ${prettySpecies(rep.species)} ${rep.gender} (ready previews remain editable)…`);
       let entry;
-      try { entry = await buildPreviewEntry(rep, buildId); }
+      try { entry = await buildPreviewEntry(withRandomOutfit(rep), buildId); } // Randomize clothing replaces only the preview outfit.
       catch (error) {
         if (buildId !== generation) return;
         console.warn('[full-character-scale] skipped unrenderable species preview', rep.key, error);
