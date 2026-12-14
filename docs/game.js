@@ -7043,18 +7043,25 @@
         return true;
       }
 
-      function cycleAutoTarget(direction) {
+      function cycleAutoTarget(direction, verticalDirection) {
         const rangedActive = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged; // Both active weapon types use the existing selection.
-        if (!mobileAutoTargetEnabled() || (!meleeWeaponOut() && !rangedActive) || !Number.isFinite(direction) || !direction) return false;
+        if (!mobileAutoTargetEnabled() || (!meleeWeaponOut() && !rangedActive) || !Number.isFinite(direction) || (verticalDirection === undefined ? !direction : !Number.isFinite(verticalDirection) || (!direction && !verticalDirection))) return false;
         const selected = findAutoTarget(); // The current valid selection defines the left/right cycling origin.
         if (!selected) return false;
         const maxDist = desktopLockOnActive ? Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES) : autoTargetRange(); // Desktop and mobile retain their authored ranges.
-        const azimuth = activeCameraAzimuthRad(); // Camera-relative horizontal positions match what the player sees.
-        // Candidate ordering now lives in js/auto-target-cycle.js (window.AutoTargetCycle); hostileObjects is a Set.
-        const next = window.AutoTargetCycle.next(hostileObjects, selected,
-          c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
-            || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)), // Keep a valid retained lock in the cycle.
-          player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction); // Same camera axes as targetStickWorldAngle.
+        const isCandidate = c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
+          || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)); // Preserve range, visibility and retained-lock rules.
+        let next; // The wheel retains its legacy wrapped order; a controller flick has a 2D direction.
+        if (verticalDirection !== undefined) {
+          camera.updateMatrixWorld?.();
+          const view = new THREE.Vector3(); // Reused for all candidates during this one flick, never in the per-frame camera loop.
+          next = window.AutoTargetCycle.nextDirectional(hostileObjects, selected, isCandidate,
+            c => resolveAutoTargetAimPoint(c, view).applyMatrix4(camera.matrixWorldInverse), direction, verticalDirection);
+        } else {
+          const azimuth = activeCameraAzimuthRad(); // Legacy mouse wheel ground-plane order.
+          next = window.AutoTargetCycle.next(hostileObjects, selected, isCandidate,
+            player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction);
+        }
         if (!next) return false;
         manualAutoTarget = next;
         invalidateAutoTargetCache();
@@ -32350,13 +32357,13 @@
         const statusEl = document.getElementById('controllerInputStatus'); // Used to diagnose browser mappings without a developer console.
         if (statusEl) statusEl.textContent = nextText;
       }
-      let controllerTargetHorizontalLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
+      let controllerTargetStickLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
       function releaseControllerGameplayInput(reason = 'released') {
         window.GameplayInputRouter.cancelPhysical('controller:');
         gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
         gamepadState.activeShift = null;
-        controllerTargetHorizontalLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
+        controllerTargetStickLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
         controllerCameraX = 0; controllerCameraY = 0;
         controllerLookActive = false;
@@ -32425,7 +32432,7 @@
         }
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
-          controllerTargetHorizontalLatch = 0; // Editor owns this stick, never a combat target.
+          controllerTargetStickLatch = 0; // Editor owns this stick, never a combat target.
           if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
           gamepadState.primeButtonsOnResume=true;
           return;
@@ -32547,24 +32554,25 @@
         for (const button of down) {
           if (button.startsWith('RightStick') && router.ownsPhysicalWorldInput('controller:' + button)) { worldStickOwned = true; break; }
         }
-        if (worldStickOwned && Math.abs(rx) >= 0.25) controllerTargetHorizontalLatch = Math.sign(rx); // No deferred target swap on return to neutral.
-        const horizontalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
-          && Math.abs(rx) >= 0.6 && Math.abs(rx) > Math.abs(ry) * 1.2
-          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.
-        if (horizontalTargetIntent) {
-          const direction = Math.sign(rx); // Right/left follows visible screen ordering, not world compass.
-          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) {
+        const targetStickMagnitudeSq = rx * rx + ry * ry; // Radial threshold also captures diagonal and vertical flicks.
+        const targetStickHeld = targetStickMagnitudeSq >= 0.25 * 0.25; // Hysteresis: release must return both axes to neutral.
+        if (worldStickOwned && targetStickHeld) controllerTargetStickLatch = 1; // No deferred target swap on return to neutral.
+        const directionalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
+          && targetStickMagnitudeSq >= 0.6 * 0.6
+          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request a directional switch.
+        if (directionalTargetIntent) {
+          if (!gamepadState.primeButtonsOnResume && controllerTargetStickLatch === 0) {
             const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
-            try { cycleAutoTarget(direction); } finally { window.PerfProfiler?.end(cyclePerf); }
+            try { cycleAutoTarget(rx, ry); } finally { window.PerfProfiler?.end(cyclePerf); }
           }
-          if (controllerTargetHorizontalLatch === 0) controllerTargetHorizontalLatch = direction; // A direction reversal without neutral never retriggers.
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the newly chosen target.
-        } else if (Math.abs(rx) < 0.25) {
-          controllerTargetHorizontalLatch = 0; // Stick must return to center before a second flick.
-        } else if (controllerTargetHorizontalLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
-          controllerTargetHorizontalLatch = Math.sign(rx); // Menu close cannot turn a still-held stick into a target change.
+          controllerTargetStickLatch = 1; // Changing angle without neutral never retriggers.
+          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the chosen target.
+        } else if (!targetStickHeld) {
+          controllerTargetStickLatch = 0; // Stick must return to center before a second flick.
+        } else if (controllerTargetStickLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
+          controllerTargetStickLatch = 1; // Menu close cannot turn a still-held stick into a target change.
         }
-        if (!heldControllerArch && !worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
+        if (!heldControllerArch && !worldStickOwned && (directionalTargetIntent || (controllerTargetStickLatch !== 0 && targetStickHeld))) {
           down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
           down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
         }
