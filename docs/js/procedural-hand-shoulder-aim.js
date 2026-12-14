@@ -2,8 +2,8 @@
 //
 // Shoulder targets come from attachment-rig profiles when present. Legacy manually
 // authored 200x200 points and portrait-hand-shoulder-scan.js remain fallbacks.
-// The hand socket/origin IS the wrist. The authored hand GLBs point fingers local -Y,
-// so the wrist/proximal side is local +Y. That axis targets the pose-authored elbow.
+// The socket is the grip origin; the actual wrist is the calibrated GLB cap.
+// The proximal +Y anatomical axis targets the pose-authored elbow from that cap.
 // For a grip, read the rendered anatomical basis without changing the model alignment.
 // The correction may rotate only around two HAND-LOCAL hinges:
 // local X (grip axis) and local -Z (directed palm-normal axis). There is deliberately no local-Y
@@ -40,6 +40,37 @@
 
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
   function clampUnit(value) { return Math.max(-1, Math.min(1, Number(value) || 0)); }
+
+  // Authored elbow coordinates are a preference, not permission to stretch
+  // an arm. A point whose distances to the shoulder and wrist add to L lies
+  // on a prolate spheroid with those endpoints as foci. Keep any reachable
+  // authored point exactly; otherwise project its midpoint-relative ray onto
+  // the envelope. If even the wrist is too far away, the straight segment is
+  // the least impossible geometry and the diagnostics still report the error.
+  function limitAuthoredElbow(point, shoulder, wrist, reach) {
+    const dx=wrist.x-shoulder.x,dy=wrist.y-shoulder.y,dz=wrist.z-shoulder.z;
+    const span=Math.hypot(dx,dy,dz);
+    const raw=Math.hypot(point.x-shoulder.x,point.y-shoulder.y,point.z-shoulder.z)
+      +Math.hypot(point.x-wrist.x,point.y-wrist.y,point.z-wrist.z);
+    if(!(reach>0)||!Number.isFinite(raw)||raw<=reach+1e-9)return false;
+    const cx=shoulder.x+dx*.5,cy=shoulder.y+dy*.5,cz=shoulder.z+dz*.5;
+    const px=point.x-cx,py=point.y-cy,pz=point.z-cz;
+    if(span<1e-12){
+      const factor=reach/(2*Math.hypot(px,py,pz));
+      point.set(cx+px*factor,cy+py*factor,cz+pz*factor);return true;
+    }
+    const nx=dx/span,ny=dy/span,nz=dz/span;
+    const along=px*nx+py*ny+pz*nz;
+    if(span>=reach-1e-9){
+      const t=Math.max(-span*.5,Math.min(span*.5,along));
+      point.set(cx+nx*t,cy+ny*t,cz+nz*t);return true;
+    }
+    const major=reach*.5,minor=Math.sqrt(Math.max(0,reach*reach-span*span))*.5;
+    const perpendicular=Math.hypot(px-nx*along,py-ny*along,pz-nz*along);
+    const factor=1/Math.hypot(along/major,perpendicular/minor);
+    point.set(cx+px*factor,cy+py*factor,cz+pz*factor);
+    return true;
+  }
 
   // Pure hand-local decomposition used by runtime and regression tests.
   // Starting from proximal +Y: rotate around +X to match Z, then around the
@@ -83,6 +114,11 @@
 
     const shoulderAvatar = {};
     const shoulderSource = { left: 'pending', right: 'pending' };
+    const shoulderSurfaceSource = { left: 'legacy', right: 'legacy' }; // Debug distinguishes an actual skinned pixel from a fallback.
+    const shoulderPixels = { left: {x:0,y:0}, right: {x:0,y:0} }; // Per-side continuous source coordinates for the cached skin sampler.
+    const shoulderSamplers = { left: null, right: null }; // One compiled triangle per shoulder, never shared between actors or sides.
+    const profileShoulderScratch = new THREE.Vector3(); // Reused for resolving the floor-relative authored profile.
+    const legacyFloorScratch = new THREE.Vector3(); // Undeformed shoulder held while the skinned sample reuses shoulderParent.
     const localWristProximalAxis = new THREE.Vector3(0, 1, 0); // Real GLB convention: fingers are local -Y, so +Y points from wrist back up the forearm.
     const localGripAxis = new THREE.Vector3(1, 0, 0); // Across the grasp; first allowed proximal-target hinge.
     const localPalmNormalAxis = new THREE.Vector3(0, 0, -1); // Authored source palms face away from camera, so the directed palm normal is local -Z.
@@ -102,6 +138,19 @@
     const wristLeewayInverse = new THREE.Quaternion(); // Removes permitted palm deviation from the full target rotation.
     const authoredQuaternion = new THREE.Quaternion();
     const outputQuaternion = new THREE.Quaternion();
+    const actualWrist = new THREE.Vector3(); // Final model cap in socket-parent space, shared by the elbow and guide.
+    const predictedWrist = new THREE.Vector3(); // Prospective grip solve before the weapon is translated.
+    const predictedPosition = new THREE.Vector3();
+    const predictedRotation = new THREE.Quaternion();
+    const predictedBasis = new THREE.Quaternion();
+    const predictedOutput = new THREE.Quaternion();
+    const predictedElbow = new THREE.Vector3();
+    const wristOffsetScratch = new THREE.Vector3();
+    const neutralWrist = new THREE.Vector3();
+    const referenceWristOffset=new THREE.Vector3(); // Model-specific correction to the old posterior-relative palm target.
+    const neutralWristAnchored = {left:false,right:false}; // Default free hands use the rig's wrist target, explicit contact poses keep their authored grip.
+    const parentRotationScratch = new THREE.Quaternion();
+    const parentChainScratch = []; // Reused scale-free conversion, matches the actual hand placement.
     const guideSpan = new THREE.Vector3(); // Reused by the optional paper-arm preview.
     const guideBend = new THREE.Vector3(); // Reused elbow bend direction for the optional paper-arm preview.
     const guideMidpoint = new THREE.Vector3(); // Reused midpoint between shoulder and wrist for the paper-arm preview.
@@ -123,11 +172,14 @@
       source: null,
       shoulder: new THREE.Vector3(),
       wrist: new THREE.Vector3(),
+      grip: new THREE.Vector3(),
       elbow: new THREE.Vector3(),
       diagnosticArmLength: null,
       upperArmLength: null,
       forearmLength: null,
       authoredPolylineLength: null,
+      resolvedPolylineLength: null,
+      elbowReachClamped: false,
       shoulderWristDistance: null,
       elbowSource: 'unknown',
       authoredElbowOffset: null,
@@ -160,11 +212,14 @@
         source: snap.source,
         shoulder: { x: snap.shoulder.x, y: snap.shoulder.y, z: snap.shoulder.z },
         wrist: { x: snap.wrist.x, y: snap.wrist.y, z: snap.wrist.z },
+        grip: { x:snap.grip.x, y:snap.grip.y, z:snap.grip.z }, // Distinguishes the actual proximal cap from the weapon socket.
         elbow: { x: snap.elbow.x, y: snap.elbow.y, z: snap.elbow.z },
         diagnosticArmLength: snap.diagnosticArmLength,
         upperArmLength: snap.upperArmLength,
         forearmLength: snap.forearmLength,
         authoredPolylineLength: snap.authoredPolylineLength,
+        resolvedPolylineLength: snap.resolvedPolylineLength,
+        elbowReachClamped: snap.elbowReachClamped,
         shoulderWristDistance: snap.shoulderWristDistance,
         elbowSource: snap.elbowSource,
         authoredElbowOffset: snap.authoredElbowOffset,
@@ -189,7 +244,7 @@
       if (!socket) return null;
       anatomicalOutput.copy(socket.quaternion).multiply(snap.wristBasis);
       aimedWristAxis.copy(localWristProximalAxis).applyQuaternion(anatomicalOutput).normalize();
-      targetDirection.copy(snap.elbow).sub(socket.position);
+      targetDirection.copy(snap.elbow).sub(rig.copyWristLocal?.(side,actualWrist)||socket.position);
       if (targetDirection.lengthSq() < 1e-10) return null;
       return THREE.MathUtils.radToDeg(Math.acos(clampUnit(aimedWristAxis.dot(targetDirection.normalize()))));
     }
@@ -224,17 +279,24 @@
 
     function attachmentRigProfile() {
       const characters = global.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {}; // Supplies the same species/gender shoulder anchors edited by Animation Author's rig gizmo.
-      return characters[`${rig.speciesId}::${rig.gender}`] || null;
+      const transformed = global.hobunjiTransformSpeciesId?.(rig.speciesId) || rig.speciesId;
+      return characters[`${rig.speciesId}::${rig.gender}`] || characters[`${transformed}::${rig.gender}`] || null;
     }
 
     function profileShoulderInParent(side) {
       const fixed=avatarRoot.userData?.instanceHandShoulders?.[side]; // Instance anchors are already transformed by the portrait-binding owner; do not shift again.
-      if(fixed){shoulderSource[side]='instance-portrait-anchor';return new THREE.Vector3(fixed.x,fixed.y,fixed.z);}
+      if(fixed){shoulderSource[side]='instance-portrait-anchor';return profileShoulderScratch.set(fixed.x,fixed.y,fixed.z);}
       const anchorName = side === 'left' ? 'leftHandShoulder' : 'rightHandShoulder';
-      const position = attachmentRigProfile()?.anchors?.[anchorName]?.position; // Reads live so dragging the author gizmo updates the rendered idle hand immediately.
-      if (![position?.x, position?.y, position?.z].every(value => Number.isFinite(Number(value)))) return null;
+      const profile = attachmentRigProfile(); // Reads live so dragging the author gizmo updates the rendered idle hand immediately.
+      const raw = profile?.anchors?.[anchorName]?.position;
+      if (![raw?.x, raw?.y, raw?.z].every(value => Number.isFinite(Number(value)))) return null;
+      // Reach queries and diagnostic guides also call this outside placeHandWorld.
+      // Use the same portrait-binding owner there rather than unscaled adult coordinates.
+      const space = global.HobunjiCharacterPortraitAnchorSpace;
+      const metrics = space?.metricsForAvatarRoot?.(avatarRoot, profile);
+      const position = metrics ? space.resolveAnchor(profile, anchorName, metrics) || raw : raw;
       shoulderSource[side] = 'attachment-rig-profile';
-      return new THREE.Vector3(Number(position.x), Number(position.y), Number(position.z));
+      return profileShoulderScratch.set(Number(position.x), Number(position.y), Number(position.z));
     }
 
     function installManualPoints() {
@@ -270,6 +332,62 @@
       scanState = Object.keys(shoulderAvatar).length ? 'ready' : 'no-shoulders';
     }
 
+    // One mapping from an undeformed hand-parent point to the portrait's
+    // continuous source pixel, shared by the live arm shoulders and the Heavy
+    // Neutral shoulder rest. The skinned plane's own local frame already
+    // carries any mirroring, child widening or bounded-mesh placement; the
+    // shared UV-aware samplers then take source-image coordinates.
+    const pixelScratch = new THREE.Vector3(), pixelDepthScratch = new THREE.Vector3();
+    function bindSourcePixel(plane, width, height, pxW, pxH, flipped, localPoint, out) {
+      if (!plane || !(width > 0) || !(height > 0) || !(pxW > 0) || !(pxH > 0)) return false;
+      parent.updateWorldMatrix?.(true, false);
+      parent.localToWorld(pixelScratch.copy(localPoint));
+      plane.updateWorldMatrix?.(true, false);
+      plane.worldToLocal(pixelScratch);
+      const x = (pixelScratch.x / width + .5) * pxW, y = (.5 - pixelScratch.y / height) * pxH;
+      if (!(x >= 0 && x <= pxW && y >= 0 && y <= pxH)) return false;
+      out.x = flipped ? pxW - x : x; out.y = y; out.depth = pixelScratch.z;
+      return true;
+    }
+    // A fixed material offset from the skinned surface along the plane normal.
+    function addPixelDepth(plane, depth, world) {
+      if (!depth) return world;
+      plane.localToWorld(pixelDepthScratch.set(0, 0, depth));
+      world.add(pixelDepthScratch.sub(plane.localToWorld(pixelScratch.set(0, 0, 0))));
+      return world;
+    }
+
+    // Live arm shoulder: the same source pixel on the deformed, skinned
+    // portrait surface. null keeps the rigid/spine-curve fallback.
+    function sampleShoulderSurface(side, point) {
+      shoulderSurfaceSource[side] = 'legacy';
+      const api = global.PNGPlaneAvatar;
+      const portrait = api?.resolveSkinnedPortraitRoot?.(avatarRoot) || avatarRoot;
+      const data = portrait?.userData, plane = data?.neckRig?.available ? data.neckRig.skinnedPlane : null;
+      const canvas = data?.sourceCanvas || sourceCanvas;
+      if (!plane || !canvas || !api?.resolveSkinnedPixelWorldPosition) return null;
+      const pixel = shoulderPixels[side];
+      if (!bindSourcePixel(plane, Number(data.portraitModelWidth) || modelWidth, Number(data.portraitModelHeight) || modelHeight,
+        Number(canvas.naturalWidth || canvas.width), Number(canvas.naturalHeight || canvas.height),
+        api.getPortraitsFlipped?.() === true, point, pixel)) return null;
+      // Reuse the shoulder-pet runtime's compiled barycentric sampler in the
+      // hot path; it touches only the contributing bones. Legacy editors with
+      // no sampler loaded use the exact same canonical CPU skinning resolver.
+      const factory = global.ShoulderPetAttachmentRuntime?.createPerchSampler;
+      if (!shoulderSamplers[side] && factory) shoulderSamplers[side] = factory(THREE);
+      const world = shoulderSamplers[side]
+        ? shoulderSamplers[side](portrait, pixel, shoulderWorld)
+        : api.resolveSkinnedPixelWorldPosition(portrait, pixel, shoulderWorld);
+      if (!world || !Number.isFinite(world.x) || !Number.isFinite(world.y) || !Number.isFinite(world.z)) return null;
+      addPixelDepth(plane, pixel.depth, shoulderWorld);
+      shoulderSurfaceSource[side] = 'live-skinned-pixel';
+      // The avatar's visual facing, scale, neck/head weighting and spine pose
+      // are already baked into this world point. Never apply spineLowered again.
+      return parent.worldToLocal(shoulderParent.copy(shoulderWorld));
+    }
+
+    // Authored / scanned shoulder before any spine or skin deformation. The
+    // weapon-rest binding below selects its source pixel from this point.
     function rawShoulderInParent(side) {
       const profileShoulder = profileShoulderInParent(side); // Authored, before spine/head deformation.
       if (profileShoulder) return shoulderParent.copy(profileShoulder);
@@ -284,15 +402,18 @@
       return shoulderParent;
     }
 
+    // Live arm shoulder: the same source pixel on the deformed, skinned
+    // portrait surface; rigid/legacy/depth-authored points use the spine curve.
     function shoulderInParent(side) {
-      const point = rawShoulderInParent(side);
-      return point ? spineLowered(point) : null;
+      const raw = rawShoulderInParent(side); // shoulderParent scratch: read before sampling overwrites it.
+      if (!raw) return null;
+      legacyFloorScratch.copy(raw);
+      return sampleShoulderSurface(side, legacyFloorScratch) || spineLowered(shoulderParent.copy(legacyFloorScratch));
     }
 
     // Weapon rest follows the same source-pixel skinning contract as a shoulder pet.
     // Do not feed a spine-deformed hand target back into source-pixel selection.
     const restLeft = new THREE.Vector3(), restLocal = new THREE.Vector3();
-    const restSurface = new THREE.Vector3(), restFlat = new THREE.Vector3();
     let restSampler=null; // Reuse the shoulder-pet's cached exact triangle sampler when available.
     const readRestShoulder=(side,out)=>{
       if(!avatarRoot.userData?.instanceHandShoulders?.[side]){
@@ -322,16 +443,9 @@
         pixel.width=width;pixel.height=height;pixel.pxW=pxW;pixel.pxH=pxH;
         pixel.x=pixel.y=null;pixel.depth=0;pixel.lastLocal=null;
         pixel.bindCount=(pixel.bindCount||0)+1;
-        if(plane&&width>0&&height>0&&pxW>0&&pxH>0){
-          parent.localToWorld(restSurface.copy(restLocal));
-          plane.worldToLocal(restSurface);
-          const x=(restSurface.x/width+.5)*pxW,y=(.5-restSurface.y/height)*pxH;
-          if(x>=0&&x<=pxW&&y>=0&&y<=pxH){
-            // The raw hand anchors are physical coordinates. Convert once
-            // to source-image coordinates for the shared UV-aware sampler.
-            pixel.x=flipped?pxW-x:x;pixel.y=y;pixel.depth=restSurface.z;
-          }
-        }
+        // The raw hand anchors are physical coordinates. Convert once to
+        // source-image coordinates for the shared UV-aware sampler.
+        if(!bindSourcePixel(plane,width,height,pxW,pxH,flipped,restLocal,pixel)){pixel.x=pixel.y=null;pixel.depth=0;}
       }
       parent.localToWorld(neutralWorld.copy(pixel.raw)); // Undeformed reference for initial haft projection.
       if(plane&&pixel.x!==null){
@@ -340,11 +454,7 @@
           api?.resolveSkinnedPixelWorldPosition?.(portrait,pixel,liveWorld);
         if(sampled&&Number.isFinite(liveWorld.x)&&Number.isFinite(liveWorld.y)&&Number.isFinite(liveWorld.z)){
           // Depth is a fixed material offset from the skinned surface.
-          if(pixel.depth){
-            plane.localToWorld(restSurface.set(0,0,pixel.depth));
-            plane.localToWorld(restFlat.set(0,0,0));
-            liveWorld.add(restSurface.sub(restFlat));
-          }
+          addPixelDepth(plane,pixel.depth,liveWorld);
           pixel.lastLocal ||= new THREE.Vector3(); // Last valid point in the moving body's frame.
           parent.worldToLocal(pixel.lastLocal.copy(liveWorld));
           pixel.source='skinned-shoulder-pixel';
@@ -413,14 +523,46 @@
       return Number.isFinite(authored) ? -modelHeight * authored / 100 : 0;
     }
 
+    const cachedArmLengthForSide=rig.armLengthForSide?.bind(rig); // Legacy profiles without explicit shoulder anchors retain their original fallback.
+    const referenceReachCache={left:{frame:null,length:0},right:{frame:null,length:0}}; // Reuse anatomical measurements across the game's same-frame reach/aim/render calls; editors always resolve live.
+    rig.armLengthForSide=side=>{
+      const frame=global.RuntimeFrameScheduler?.frameId?.();
+      const cached=referenceReachCache[side];
+      if(cached&&Number.isFinite(frame)&&cached.frame===frame)return cached.length;
+      // Measure the reference anatomical wrist, not a posed or bent arm.
+      // Live authoring, instance overrides and portrait placement must use
+      // the same resolved shoulder/posterior frame as the free-hand rig.
+      const shoulder=profileShoulderInParent(side);
+      if(shoulder){
+        const y=shoulder.y,z=shoulder.z;
+        const palmY=posteriorYInParent()+armLengthOffsetY();
+        // Old Rig Coordinates stored the free hand's GLB origin at this
+        // height. Preserve that authored visual rest pose, but measure to
+        // the actual proximal cap in its neutral orientation.
+        referenceWristOffset.set(0,0,0);
+        rig.copyNeutralWristOffsetLocal?.(side,referenceWristOffset);
+        const length=Math.hypot(referenceWristOffset.x,y-palmY-referenceWristOffset.y,z-referenceWristOffset.z);
+        if(Number.isFinite(length)&&length>1e-6){if(cached&&Number.isFinite(frame)){cached.frame=frame;cached.length=length;}return length;}
+      }
+      return cachedArmLengthForSide?.(side)||armGuideLength(side);
+    };
+
     function alignFreeHandToFallbackAnchor(side, fallbackPose = null) {
       const socket = socketFor(side); // Free-hand socket whose idle position follows shoulder X and posterior Y.
       const shoulder = shoulderInParent(side); // Resolved rig/manual/scanned shoulder point in the socket parent's local space.
       if (!socket || !shoulder) return false;
       socket.position.x = shoulder.x + (Number(fallbackPose?.position?.x) || 0); // Walk/idle poses author x = 0; gameplay poses (crawl) may reach sideways.
       socket.position.y = posteriorYInParent() + armLengthOffsetY() + (Number(fallbackPose?.position?.y) || 0);
-      if (fallbackPose?.targetLocal) socket.position.lerp(fallbackPose.targetLocal, Math.max(0, Math.min(1, Number(fallbackPose.targetWeight) || 0))); // Optional anatomical contact for free-hand gestures; target is already in socket-parent space.
-      if(!fallbackPose?.overridden) global.HeldGroundPose?.constrainFreeHand?.(parent,socket,shoulder,rig.armLengthForSide?.(side),modelHeight);
+      socket.position.z = Number(fallbackPose?.position?.z)||0; // Refresh from the authored rest target, never from a previously corrected palm.
+      const contactWeight = fallbackPose?.targetLocal ? Math.max(0, Math.min(1, Number(fallbackPose.targetWeight) || 0)) : 0;
+      if (contactWeight > 0) socket.position.lerp(fallbackPose.targetLocal, contactWeight); // Optional anatomical contact for free-hand gestures; target is already in socket-parent space.
+      neutralWristAnchored[side]=!fallbackPose?.overridden&&contactWeight<=0; // Explicit gameplay/gesture contact poses are grip-space and must not be moved.
+      if(!fallbackPose?.overridden){
+        global.HeldGroundPose?.constrainFreeHand?.(parent,socket,shoulder,rig.armLengthForSide?.(side),modelHeight);
+        // Keep the old authored neutral GLB placement. aimSide converts
+        // its physical wrist to an anchor before any hinge rotation, then
+        // derives the palm from it; no artificial extension of the arm.
+      }
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);
       return true;
@@ -467,9 +609,10 @@
       return Number.isFinite(authored) && authored > 0 ? authored : modelHeight * 0.42;
     }
 
-    function resolveElbowInParent(side, shoulder, target = guideElbow) {
+    function resolveElbowInParent(side, shoulder, target = guideElbow, wrist = null, armReach = null) {
       const socket = socketFor(side);
       if (!socket || !shoulder) return null;
+      wrist ||= rig.copyWristLocal?.(side,actualWrist)||socket.position;
       const authoredOffset = poseRuntime?.currentElbow?.(side, avatarRoot) || null; // Match the current player's authored elbow without changing other hand rigs. // Direct pose data: shoulder-relative elbow offset in the same local space as shoulder/wrist.
       if (authoredOffset) {
         target.set(
@@ -482,10 +625,12 @@
         // shoulder targeting; midpoint creation belongs exclusively to the editor.
         target.copy(shoulder);
       }
+      const shoulderWristDistance = shoulder.distanceTo(wrist);
+      const diagnosticArmLength = armReach || rig.armLengthForSide?.(side) || armGuideLength(side);
+      const authoredPolylineLength = target.distanceTo(shoulder) + target.distanceTo(wrist);
+      const elbowReachClamped = !!authoredOffset && limitAuthoredElbow(target,shoulder,wrist,diagnosticArmLength);
       const upperArmLength = target.distanceTo(shoulder);
-      const forearmLength = target.distanceTo(socket.position);
-      const shoulderWristDistance = shoulder.distanceTo(socket.position);
-      const diagnosticArmLength = armGuideLength(side);
+      const forearmLength = target.distanceTo(wrist);
       return {
         elbow: target,
         source: authoredOffset ? 'pose-authored' : 'legacy-shoulder-target',
@@ -494,7 +639,9 @@
         upperArmLength,
         forearmLength,
         shoulderWristDistance,
-        authoredPolylineLength: upperArmLength + forearmLength,
+        authoredPolylineLength,
+        resolvedPolylineLength: upperArmLength + forearmLength,
+        elbowReachClamped,
       };
     }
 
@@ -537,7 +684,7 @@
       axis.renderOrder = 10001;
       const shoulder = makeBall(`${side}_paper_shoulder`, 0x22c55e);
       const elbow = makeBall(`${side}_paper_elbow`, 0xf97316, 1.3);
-      const wrist = makeBall(`${side}_paper_hand_socket`, 0x22d3ee);
+      const wrist = makeBall(`${side}_paper_wrist`, 0x22d3ee);
       root.visible = false;
       parent.add(root);
       paperArmBySide[side] = { root, upper, lower, shoulder, elbow, wrist, axis, axisMaterial, material };
@@ -573,15 +720,16 @@
       }
       const guide = makePaperArmGuide(side);
       const elbow = elbowSolve.elbow;
+      const wrist=rig.copyWristLocal?.(side,actualWrist)||socket.position;
       placePaperStrip(guide.upper, shoulder, elbow);
-      placePaperStrip(guide.lower, elbow, socket.position);
+      placePaperStrip(guide.lower, elbow, wrist);
       guideWristBasis.identity();
       if (!freeSide[side]) rig.copyGripWristBasis?.(side, guideWristBasis);
-      guideWristAxis.copy(localWristProximalAxis).applyQuaternion(guideWristBasis).applyQuaternion(socket.quaternion).normalize().multiplyScalar(modelHeight * 0.20).add(socket.position);
-      placePaperStrip(guide.axis, socket.position, guideWristAxis); // White is the target ray; magenta is the hand's measured proximal direction.
+      guideWristAxis.copy(localWristProximalAxis).applyQuaternion(guideWristBasis).applyQuaternion(socket.quaternion).normalize().multiplyScalar(modelHeight * 0.20).add(wrist);
+      placePaperStrip(guide.axis, wrist, guideWristAxis); // White is the target ray; magenta is the hand's measured proximal direction.
       guide.elbow.position.copy(elbow);
       guide.shoulder.position.copy(shoulder);
-      guide.wrist.position.copy(socket.position);
+      guide.wrist.position.copy(wrist);
       const elbowAuthored = elbowSolve.source === 'pose-authored';
       guide.elbow.visible = elbowAuthored; // With no authored elbow the arm aims straight at the shoulder: drawing an elbow there would just sit on top of the shoulder sphere.
       if (!elbowAuthored) guide.upper.visible = false;
@@ -590,6 +738,8 @@
       guide.root.userData.upperArmLength = elbowSolve.upperArmLength;
       guide.root.userData.forearmLength = elbowSolve.forearmLength;
       guide.root.userData.authoredPolylineLength = elbowSolve.authoredPolylineLength;
+      guide.root.userData.resolvedPolylineLength = elbowSolve.resolvedPolylineLength;
+      guide.root.userData.elbowReachClamped = elbowSolve.elbowReachClamped;
       guide.root.userData.shoulderWristDistance = elbowSolve.shoulderWristDistance;
       guide.root.userData.elbowSource = elbowSolve.source;
       guide.root.userData.authoredElbowOffset = elbowSolve.authoredOffset ? { ...elbowSolve.authoredOffset } : null;
@@ -597,6 +747,86 @@
       guide.root.visible = true;
       guide.root.updateMatrixWorld?.(true);
     }
+
+    // One common two-hinge solution for the prospective reach calculation and
+    // the live hand. The grip remains the animation-owned pivot.
+    function solveWristOrientation(side, shoulder, wrist, base, basis, held, weights, elbowSolve, out) {
+      const elbow=elbowSolve?.elbow||shoulder;
+      targetDirection.copy(elbow).sub(wrist);
+      if(targetDirection.lengthSq()<1e-10){
+        out.copy(base);solvedAim.gripAngle=solvedAim.palmNormalAngle=solvedAim.appliedGripAngle=solvedAim.appliedPalmNormalAngle=0;return false;
+      }
+      targetDirection.normalize();
+
+      inverseWristBasis.copy(basis).invert();
+      inverseAuthoredQuaternion.copy(base).invert();
+      localTargetDirection.copy(targetDirection).applyQuaternion(inverseAuthoredQuaternion).applyQuaternion(inverseWristBasis).normalize();
+      const solvedHinges = solveLocalHingeAngles(localTargetDirection);
+      const gripAngle = solvedHinges.grip; // Local +X hinge moves the +Y proximal axis out of the palm plane.
+      const palmNormalAngle = solvedHinges.palmNormal; // Local -Z hinge turns the +Y proximal axis within the palm plane.
+      // A gripped hand has the same wrist limits for a shoulder or elbow target.
+      // Only ungripped legacy idle retains its palm-only fallback.
+      const gripWeight = held || elbowSolve?.source === 'pose-authored' ? weights.grip : 0;
+      wristHingeLeeway(gripAngle, palmNormalAngle, side, wristLeeway);
+      const appliedGripAngle = (gripAngle - wristLeeway.grip) * gripWeight;
+      const appliedPalmNormalAngle = (palmNormalAngle - wristLeeway.palmNormal) * weights.palmNormal;
+
+      // Within both limits, preserve the authored orientation exactly. Otherwise
+      // compose target * inverse(allowed) in hinge order, rather than subtracting
+      // two noncommuting angles. Zero grip correction keeps the palm-only path.
+      if (appliedGripAngle === 0) {
+        localCorrectionQuaternion.setFromAxisAngle(localPalmNormalAxis, appliedPalmNormalAngle);
+      } else {
+        gripCorrectionQuaternion.setFromAxisAngle(localGripAxis, appliedGripAngle);
+        palmNormalCorrectionQuaternion.setFromAxisAngle(localPalmNormalAxis, wristLeeway.palmNormal * weights.palmNormal + appliedPalmNormalAngle);
+        wristLeewayInverse.setFromAxisAngle(localPalmNormalAxis, -wristLeeway.palmNormal * weights.palmNormal);
+        localCorrectionQuaternion.copy(palmNormalCorrectionQuaternion).multiply(gripCorrectionQuaternion).multiply(wristLeewayInverse).normalize();
+      }
+      localCorrectionQuaternion.premultiply(basis).multiply(inverseWristBasis); // Return the anatomical correction to the generic grip socket.
+
+      out.copy(base).multiply(localCorrectionQuaternion).normalize();
+      solvedAim.gripAngle=gripAngle;solvedAim.palmNormalAngle=palmNormalAngle;
+      solvedAim.appliedGripAngle=appliedGripAngle;solvedAim.appliedPalmNormalAngle=appliedPalmNormalAngle;
+      return true;
+    }
+    const solvedAim={gripAngle:0,palmNormalAngle:0,appliedGripAngle:0,appliedPalmNormalAngle:0}; // Reused diagnostics for both solve paths.
+    function predictWristForGrip(side,position,rotation,calibration,shoulder,weights,out,orientation,elbowTarget) {
+      predictedBasis.identity();
+      rig.copyPredictedWristBasis?.(side,predictedBasis,calibration);
+      // Predict from the raw grip once, then refine with the solved rotation.
+      // This uses the same bounded two passes as the live hand.
+      const hasOffset=rig.copyWristOffsetLocal?.(side,out,rotation,calibration);
+      if(hasOffset)out.add(position);else out.copy(position);
+      orientation.copy(rotation);
+      const armReach=rig.armLengthForSide(side); // Fixed throughout this prediction.
+      for(let pass=0;pass<2;pass++){
+        const elbowSolve=resolveElbowInParent(side,shoulder,elbowTarget,out,armReach);
+        if(!solveWristOrientation(side,shoulder,out,rotation,predictedBasis,true,weights,elbowSolve,orientation))break;
+        if(pass===0&&Math.abs(orientation.dot(rotation))>1-1e-12)break; // No hinge correction means the existing predicted cap is already exact.
+        if(!rig.copyWristOffsetLocal?.(side,out,orientation,calibration)){out.copy(position);break;}
+        out.add(position);
+      }
+      return out;
+    }
+    rig.predictWristLocal = (side, worldPosition, worldQuaternion, calibration, influence, out, shoulderPoint = null) => {
+      const shoulder=shoulderPoint||shoulderInParent(side);
+      if(!shoulder||!out||!worldPosition||!worldQuaternion)return null;
+      parent.updateWorldMatrix?.(true,false);
+      parent.worldToLocal(predictedPosition.copy(worldPosition));
+      parentChainScratch.length=0;
+      for(let n=parent;n?.isObject3D;n=n.parent)parentChainScratch.push(n);
+      parentRotationScratch.identity();
+      for(let i=parentChainScratch.length-1;i>=0;i--)parentRotationScratch.multiply(parentChainScratch[i].quaternion);
+      predictedRotation.copy(parentRotationScratch.invert()).multiply(worldQuaternion).normalize();
+      const w=clamp01(influence??1);
+      if(side==='left'&&leftIdleValid&&w<.9999){
+        predictedPosition.lerp(leftIdlePosition,1-w);
+        predictedRotation.slerp(leftIdleQuaternion,1-w);
+      }
+      const rawWeights=poseRuntime?.currentWeights?.(side,avatarRoot,true)||{grip:1,palmNormal:1};
+      const weights={grip:clamp01(rawWeights.grip),palmNormal:clamp01(rawWeights.palmNormal)};
+      return predictWristForGrip(side,predictedPosition,predictedRotation,calibration,shoulder,weights,out,predictedOutput,predictedElbow);
+    };
 
     function aimSide(side) {
       if (disposed) return false;
@@ -613,55 +843,34 @@
         debugBySide[side] = { weights, applied: false, reason: 'authored-base-missing' };
         return false;
       }
-      const elbowSolve = resolveElbowInParent(side, shoulder, guideElbow);
-      const elbow = elbowSolve?.elbow || shoulder;
-      targetDirection.copy(elbow).sub(socket.position); // Forearm direction: the wrist-facing hand axis points back toward the elbow.
-      if (targetDirection.lengthSq() < 1e-10) {
-        socket.quaternion.copy(authoredQuaternion);
-        const compositor = window.ActorRigCompositor; // Shoulder fallback produces an absolute hand base, not a fresh additive twist.
-        if (!compositor?.absoluteOwner?.(socket, 'quaternion')) {
-          compositor?.setSolvedBase?.(socket, 'quaternion', socket.quaternion);
-        }
-        socket.updateMatrix?.();
-        socket.updateMatrixWorld?.(true);
-        updatePaperArmGuide(side, shoulder, elbowSolve);
-        aimDebugSnapshotBySide[side].valid = false;
-        debugBySide[side] = { weights, applied: false, reason: 'hand-at-elbow' };
-        return false;
-      }
-      targetDirection.normalize();
-
-      // The socket remains the grip pivot. Measure the actual anatomical basis,
-      // not the uncalibrated socket: the right GLB has an extra half-turn which
-      // otherwise makes the left/right flexion and lateral limits disagree.
+      const armReach=rig.armLengthForSide(side); // Avoid repeatedly resolving the same reference during the bounded wrist solve.
       wristBasis.identity();
       if (!freeSide[side]) rig.copyGripWristBasis?.(side, wristBasis);
-      inverseWristBasis.copy(wristBasis).invert();
-      inverseAuthoredQuaternion.copy(authoredQuaternion).invert();
-      localTargetDirection.copy(targetDirection).applyQuaternion(inverseAuthoredQuaternion).applyQuaternion(inverseWristBasis).normalize();
-      const solvedHinges = solveLocalHingeAngles(localTargetDirection);
-      const gripAngle = solvedHinges.grip; // Local +X hinge moves the +Y proximal axis out of the palm plane.
-      const palmNormalAngle = solvedHinges.palmNormal; // Local -Z hinge turns the +Y proximal axis within the palm plane.
-      // A gripped hand has the same wrist limits for a shoulder or elbow target.
-      // Only ungripped legacy idle retains its palm-only fallback.
-      const gripWeight = !freeSide[side] || elbowSolve?.source === 'pose-authored' ? weights.grip : 0;
-      wristHingeLeeway(gripAngle, palmNormalAngle, side, wristLeeway);
-      const appliedGripAngle = (gripAngle - wristLeeway.grip) * gripWeight;
-      const appliedPalmNormalAngle = (palmNormalAngle - wristLeeway.palmNormal) * weights.palmNormal;
-
-      // Within both limits, preserve the authored orientation exactly. Otherwise
-      // compose target * inverse(allowed) in hinge order, rather than subtracting
-      // two noncommuting angles. Zero grip correction keeps the palm-only path.
-      if (appliedGripAngle === 0) {
-        localCorrectionQuaternion.setFromAxisAngle(localPalmNormalAxis, appliedPalmNormalAngle);
-      } else {
-        gripCorrectionQuaternion.setFromAxisAngle(localGripAxis, appliedGripAngle);
-        palmNormalCorrectionQuaternion.setFromAxisAngle(localPalmNormalAxis, wristLeeway.palmNormal * weights.palmNormal + appliedPalmNormalAngle);
-        wristLeewayInverse.setFromAxisAngle(localPalmNormalAxis, -wristLeeway.palmNormal * weights.palmNormal);
-        localCorrectionQuaternion.copy(palmNormalCorrectionQuaternion).multiply(gripCorrectionQuaternion).multiply(wristLeewayInverse).normalize();
+      // Predict the actual cap rather than the raw socket. Held grips retain
+      // their authored translation; ordinary idle poses pivot around the wrist.
+      if(freeSide[side]&&neutralWristAnchored[side]){
+        neutralWrist.copy(rig.copyWristLocal?.(side,actualWrist)||socket.position);
+        const restElbow=resolveElbowInParent(side,shoulder,guideElbow,neutralWrist,armReach);
+        solveWristOrientation(side,shoulder,neutralWrist,authoredQuaternion,wristBasis,false,weights,restElbow,outputQuaternion);
+        if(rig.copyWristOffsetLocal?.(side,wristOffsetScratch,outputQuaternion,null))socket.position.copy(neutralWrist).sub(wristOffsetScratch);
+        actualWrist.copy(neutralWrist);
+      }else{
+        const calibration=undefined; // Read the already-installed visual child, not another model lookup.
+        if(rig.copyWristOffsetLocal?.(side,actualWrist,authoredQuaternion,calibration))actualWrist.add(socket.position);
+        else actualWrist.copy(socket.position);
+        outputQuaternion.copy(authoredQuaternion);
+        for(let pass=0;pass<2;pass++){
+          const nextElbow=resolveElbowInParent(side,shoulder,guideElbow,actualWrist,armReach);
+          if(!solveWristOrientation(side,shoulder,actualWrist,authoredQuaternion,wristBasis,!freeSide[side],weights,nextElbow,outputQuaternion))break;
+          if(pass===0&&Math.abs(outputQuaternion.dot(authoredQuaternion))>1-1e-12)break;
+          if(!rig.copyWristOffsetLocal?.(side,actualWrist,outputQuaternion,calibration)){actualWrist.copy(socket.position);break;}
+          actualWrist.add(socket.position);
+        }
       }
-      localCorrectionQuaternion.premultiply(wristBasis).multiply(inverseWristBasis); // Return the anatomical correction to the generic grip socket.
-      outputQuaternion.copy(authoredQuaternion).multiply(localCorrectionQuaternion).normalize(); // Right multiply keeps both hinge axes hand-local.
+      const elbowSolve=resolveElbowInParent(side,shoulder,guideElbow,actualWrist,armReach);
+      const elbow=elbowSolve?.elbow||shoulder;
+      targetDirection.copy(elbow).sub(actualWrist).normalize();
+      const {gripAngle,palmNormalAngle,appliedGripAngle,appliedPalmNormalAngle}=solvedAim;
       socket.quaternion.copy(outputQuaternion);
       const compositor = window.ActorRigCompositor; // Preserve additive effects above a clean, scale-free elbow/shoulder IK solve.
       if (!compositor?.absoluteOwner?.(socket, 'quaternion')) {
@@ -680,12 +889,15 @@
       snap.weights.palmNormal = weights.palmNormal;
       snap.source = shoulderSource[side];
       snap.shoulder.set(shoulder.x, shoulder.y, shoulder.z);
-      snap.wrist.set(socket.position.x, socket.position.y, socket.position.z);
+      snap.wrist.copy(actualWrist);
+      snap.grip.copy(socket.position);
       snap.elbow.set(elbow.x, elbow.y, elbow.z);
       snap.diagnosticArmLength = elbowSolve?.diagnosticArmLength ?? armGuideLength(side);
       snap.upperArmLength = elbowSolve?.upperArmLength ?? null;
       snap.forearmLength = elbowSolve?.forearmLength ?? null;
       snap.authoredPolylineLength = elbowSolve?.authoredPolylineLength ?? null;
+      snap.resolvedPolylineLength = elbowSolve?.resolvedPolylineLength ?? null;
+      snap.elbowReachClamped = elbowSolve?.elbowReachClamped ?? false;
       snap.shoulderWristDistance = elbowSolve?.shoulderWristDistance ?? null;
       snap.elbowSource = elbowSolve?.source || 'unknown';
       snap.authoredElbowOffset = elbowSolve?.authoredOffset || null;
@@ -717,6 +929,7 @@
     const leftIdlePosition = new THREE.Vector3();
     const leftIdleQuaternion = new THREE.Quaternion();
     let leftIdleValid = false;
+    rig.copyLeftIdlePosition = out => leftIdleValid ? out.copy(leftIdlePosition) : null; // Exact endpoint used by the partially blended secondary-grip fit.
     function captureLeftIdleBase() {
       const socket = socketFor('left');
       if (!socket) return;
@@ -793,7 +1006,7 @@
         freeSide[side] = true;
         alignFreeHandToFallbackAnchor(side, fallbackPose);
         captureAuthoredBase(side);
-        if (side === 'left') captureLeftIdleBase();
+        if (side === 'left') captureLeftIdleBase(); // Capture raw matching position/quaternion before either is solved.
         aimSide(side);
         return result;
       };
@@ -855,7 +1068,7 @@
             visible: paperArmGuideVisible,
             authoritative: false,
             elbowPoseAuthoritative: true,
-            jointLimitsApplied: false,
+            jointLimitsApplied: true,
             sides: Object.fromEntries(['left', 'right'].map(side => [
               side,
               paperArmBySide[side]?.root?.userData ? { ...paperArmBySide[side].root.userData } : null,
@@ -864,7 +1077,12 @@
           scanState,
           scanError,
           shoulderSource: { ...shoulderSource },
-          idlePositionRule: 'shoulder-x + posterior-y + fallback-y-offset',
+          shoulderSurfaceSource: { ...shoulderSurfaceSource },
+          shoulderSourcePixels: Object.fromEntries(['left', 'right'].map(side => [side,
+            shoulderSurfaceSource[side] === 'live-skinned-pixel' ? { ...shoulderPixels[side] } : null])),
+          idlePositionRule: 'preserved authored neutral grip; measure its actual GLB wrist and pivot free-hand aim about that point',
+          armEndpoint: 'calibrated-glb-wrist-cap',
+          referenceArmLength: {left:rig.armLengthForSide('left'),right:rig.armLengthForSide('right')},
           resolvedPosteriorY: posteriorYInParent(),
           sides: { left: aimDebugForSide('left'), right: aimDebugForSide('right') },
         },
@@ -888,6 +1106,7 @@
     wristProximalAxis: '+Y',
     allowedHinges: Object.freeze({ grip: '+X', palmNormal: '-Z' }),
     solveLocalHingeAngles,
+    limitAuthoredElbow, // Shared anatomical path limit; original keyframes remain unmodified.
     wristHingeLeeway,
     idleWeights: Object.freeze({ grip: 1, palmNormal: 1 }),
     activeWeights: Object.freeze({ grip: 0, palmNormal: 1 }),

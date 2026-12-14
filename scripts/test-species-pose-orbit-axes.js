@@ -163,4 +163,57 @@ const depthTestPoint = { x: depthSphere.rawCenter.x + 0.13, y: depthSphere.rawCe
 const depthInverse = api.untransformPosePoint(api.transformPosePoint({ ...depthTestPoint }, depthOptions), depthOptions);
 for (const axis of ['x', 'y', 'z']) near(depthInverse[axis], depthTestPoint[axis], `nonuniform arm rig inverse on ${axis}`);
 
+// Offhand pose offsets use the linear part of the actual holder mapping, not
+// the raw authored channels or a second anatomy calculation. Verify by finite
+// differences in the same authored frame for fallback and measured orbits.
+for (const opts of [
+  { ...options({ x: .4, y: .7, z: 1.3 }), speciesId: 'no-shoulder-profile', yawRad: 1.1 },
+  { ...depthOptions, yawRad: -1.2 },
+]) {
+  const holder = {};
+  const point = { x: .17, y: .53, z: -.21 };
+  const target = { ...point };
+  const mapped = api.transformPosePoint({ ...point }, { ...opts, displacementTarget: holder });
+  const axes = api.poseDisplacementAxesFor(holder);
+  assert.ok(axes, 'publish the actual linear part on the owning holder');
+  const c = Math.cos(opts.yawRad), s = Math.sin(opts.yawRad);
+  const delta = { x: .21, y: -.13, z: .29 };
+  target.x += delta.x * c + delta.z * s;
+  target.y += delta.y;
+  target.z += -delta.x * s + delta.z * c;
+  api.transformPosePoint(target, opts);
+  near(target.x - mapped.x, axes.x * delta.x * c + axes.z * delta.z * s, 'lateral/forward mapped displacement X');
+  near(target.y - mapped.y, axes.y * delta.y, 'height mapped displacement Y');
+  near(target.z - mapped.z, -axes.x * delta.x * s + axes.z * delta.z * c, 'lateral/forward mapped displacement Z');
+  api.transformPosePoint({ ...point }, { ...opts, displacementTarget: holder, displacementInputScale: { x: 2, y: 3, z: 4 } });
+  assert.equal(api.poseDisplacementAxesFor(holder), axes, 'reuse holder metadata instead of allocating per pose');
+  const untracked = { ...point };
+  api.transformPosePoint(untracked, { ...opts, displacementTarget: false });
+  assert.equal(api.poseDisplacementAxesFor(untracked), null, 'transient non-offhand vectors do not allocate tracking data');
+  const tracked = api.poseDisplacementAxesFor(target);
+  near(axes.x, tracked.x * 2, 'NPC authored parent X scale included');
+  near(axes.y, tracked.y * 3, 'NPC authored parent Y scale included');
+  near(axes.z, tracked.z * 4, 'NPC authored parent Z scale included');
+}
+
 console.log('species pose orbit axes ok');
+
+// Actual grip reach, not holder-origin reach.
+
+{
+ const vec=(x,y,z=0)=>({x,y,z,set(a,b,c){Object.assign(this,{x:a,y:b,z:c});return this;}});
+ const out=vec(0,0),fit=api.fitGripTranslation;
+ const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+ assert.equal(fit(out,vec(.4,0),.5),true);near(out.x,0,'reachable pose untouched');
+ assert.equal(fit(out,vec(3,0),1),true);near(out.x,2,'single grip');
+ const a=vec(2,1),b=vec(2,-1);
+ assert.equal(fit(out,a,1.5,b,1.5),true);
+ near(out.x,2-Math.sqrt(1.25),'closest point both spheres');near(out.y,0,'symmetry');
+ near(distance(out,a),1.5,'right');near(distance(out,b),1.5,'left');
+ assert.equal(fit(out,vec(4,0),1,vec(0,0),1),false);near(out.x,2,'impossible span minimax');
+ for(let i=0;i<200;i++){
+  const c=vec(Math.sin(i)*2,Math.cos(i)*2,Math.sin(3*i)),p=vec(c.x+.3,c.y-.2,c.z+.1);
+  assert.equal(fit(out,c,.8,p,.6),true);
+  assert(distance(out,c)<=.8+1e-8&&distance(out,p)<=.6+1e-8);
+ }
+}

@@ -219,6 +219,14 @@
     const gender = avatar?.userData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male';
     const modelHeight = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const scaler = window.HobunjiSpeciesPoseScale;
+    const offhandInputScale = scaler?.recordPoseDisplacementAxes && holder.userData?.npcWatchmanWeapon ? (state.offhandInputScale ||= { x: 1, y: 1, z: 1 }) : null; // Watchmen reconstruct an authored free-hand pose after this world-space mapping.
+    if (offhandInputScale) {
+      const e = sourceParent.matrixWorld?.elements; // Optional on lightweight scene adapters; their local-to-world mapping is unscaled.
+      offhandInputScale.x = e ? Math.hypot(e[0], e[1], e[2]) : 1;
+      offhandInputScale.y = e ? Math.hypot(e[4], e[5], e[6]) : 1;
+      offhandInputScale.z = e ? Math.hypot(e[8], e[9], e[10]) : 1;
+      scaler?.recordPoseDisplacementAxes?.(holder.position, offhandInputScale.x, offhandInputScale.y, offhandInputScale.z); // Identity-orbit path still carries the actual parent scale.
+    }
     // sourceParent already contains any CharacterRigScale parent scale. Passing
     // rigScaleY=1 below avoids applying that body scale twice; the world-space
     // authored delta already carries the target rigScaleY once through the hierarchy.
@@ -249,6 +257,8 @@
             cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
             speciesId, gender, modelHeight, rigScaleY: 1,
             armLength, poseOrbitScale, yawRad: poseYawRad,
+            displacementTarget: offhandInputScale ? holder.position : false, // Watchman offhand reconstruction reads this exact mapping back.
+            displacementInputScale: offhandInputScale,
             orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(bag.unitX.set(1, 0, 0)).sub(floorWorld).length(), sourceParent.localToWorld(bag.unitY.set(0, 1, 0)).y - floorWorld.y) || null : null, // sourceParent already carries the body scale, so measure its world X and Y units.
           }, poseFrame);
         } else {

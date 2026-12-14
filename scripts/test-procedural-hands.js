@@ -802,12 +802,12 @@ assert.match(shoulderAimSource, /localWristProximalAxis = new THREE\.Vector3\(0,
 assert.match(shoulderAimSource, /localGripAxis = new THREE\.Vector3\(1, 0, 0\)/, 'the across-grip local X axis must be the first allowed shoulder hinge');
 assert.match(shoulderAimSource, /localPalmNormalAxis = new THREE\.Vector3\(0, 0, -1\)/, 'the directed palm-normal hinge must follow the authored away-from-camera local -Z normal');
 assert.match(shoulderAimSource, /palmNormal:\s*Math\.atan2\(x, y\)/, 'the -Z palm-normal hinge must use the matching positive-X angle equation rather than the old +Z sign');
-assert.match(shoulderAimSource, /targetDirection\.copy\(elbow\)\.sub\(socket\.position\)/, 'hand targeting must solve from the wrist socket\/origin back toward the resolved elbow');
+assert.match(shoulderAimSource, /targetDirection\.copy\(elbow\)\.sub\(wrist\)/, 'hand targeting must solve from the calibrated GLB wrist toward the resolved elbow');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');
-assert.match(shoulderAimSource, /outputQuaternion\.copy\(authoredQuaternion\)\.multiply\(localCorrectionQuaternion\)/, 'local hinge correction must right-multiply the authored hand frame');
+assert.match(shoulderAimSource, /out\.copy\(base\)\.multiply\(localCorrectionQuaternion\)/, 'shared hinge correction must right-multiply the authored hand frame');
 assert.match(shoulderAimSource, /!freeSide\[side\].*copyGripWristBasis\?\.\(side, wristBasis\)/, 'both gripped hands must measure the rendered anatomical basis');
-assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(wristBasis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
-assert.match(shoulderAimSource, /const gripWeight = !freeSide\[side\] \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
+assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(basis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
+assert.match(shoulderAimSource, /const gripWeight = held \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');
 assert.match(shoulderAimSource, /componentSpace: 'hand-local'/, 'shoulder diagnostics must expose the hand-local hinge space');
 assert.doesNotMatch(shoulderAimSource, /weights\.yaw|localYawAxis|rotationVector/, 'the retired third shoulder hinge and parent-space rotation-vector gating must stay removed');
@@ -830,10 +830,10 @@ assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngl
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /legacy-shoulder-target/, 'older animations without elbows must retain the old shoulder target instead of calculating a runtime midpoint');
 assert.doesNotMatch(shoulderAimSource, /copy\(shoulder\)\.add\(socket\.position\)\.multiplyScalar\(0\.5\)/, 'runtime must never synthesize the authoring midpoint');
-assert.match(shoulderAimSource, /upperArmLength/, 'arm length must remain diagnostic rather than constraining the elbow');
-assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics must expose the actual authored forearm length');
-assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics must retain the rigger-derived species arm length for comparison only');
-assert.doesNotMatch(shoulderAimSource, /Math\.sqrt\(Math\.max\(0, segmentLength|bendRadius|overreach/, 'elbow pose must not be projected onto an IK solution or reach limit');
+assert.match(shoulderAimSource, /upperArmLength/, 'diagnostics retain the resolved upper arm length');
+assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics expose the resolved forearm length');
+assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics retain per-side rigger-derived reach');
+assert.match(shoulderAimSource, /limitAuthoredElbow\(target,shoulder,wrist,diagnosticArmLength\)/, 'only an overlong authored elbow path to the actual wrist is limited at runtime');
 assert.doesNotMatch(shoulderAimSource, /authored \* \(modelHeight \/ 0\.9\)/, 'concrete arm reach must not be scaled by model height a second time');
 
 assert.match(shoulderControlsSource, /const PHASES = \['neutral', 'windup', 'strike'\]/, 'Attack Editor must expose all three pose phases');
@@ -862,7 +862,7 @@ assert.match(shoulderControlsSource, /authorMidpointElbow/, 'editor hand control
 // sits on that same ray), so the helper must bend off that line or the button is a
 // silent no-op. See docs/js/attack-editor-hand-shoulder-controls.js's authorMidpointElbow.
 assert.match(shoulderControlsSource, /bendAmount/, 'midpoint helper must bend the elbow off the straight shoulder/wrist line so the button is not a silent no-op');
-assert.match(shoulderControlsSource, /Runtime never recalculates, clamps, or\s*\n\s*\/\/ otherwise owns this point/, 'hand controls must document that runtime does not recalculate midpoint elbows');
+assert.match(shoulderControlsSource, /Runtime never rewrites this keyframe/, 'the reach solve must not mutate authored midpoint elbow data');
 assert.match(shoulderControlsSource, /poseRuntime\.weightsAt/, 'Attack Editor preview must use the same smooth pose interpolation');
 assert.match(shoulderControlsSource, /handHideArmSpritesPreview/, 'Attack Editor must retain preview-only arm hiding');
 assert.match(shoulderControlsSource, /handShowPaperArmGuide/, 'Attack Editor must expose the optional paper upper-arm\/elbow\/forearm guide');
@@ -915,6 +915,91 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
       assert(Math.abs(aimed[axis] - n[axis]) < 1e-9, `two-hinge solve missed target ${axis}: ${aimed[axis]} vs ${n[axis]}`);
     }
   }
+}
+
+// Exercise the live shoulder query through the actual hand attachment wrapper.
+// The skinned plane's own local frame (here rotated half a turn and offset
+// from the hand parent) decides the source pixel; the samplers apply the
+// portrait UV flip back, so an undeformed surface returns the authored point.
+{
+  class V {
+    constructor(x=0,y=0,z=0) { this.set(x,y,z); }
+    set(x,y,z) { Object.assign(this,{x,y,z}); return this; }
+    copy(point) { return this.set(point.x,point.y,point.z); }
+    add(point) { return this.set(this.x+point.x,this.y+point.y,this.z+point.z); }
+    sub(point) { return this.set(this.x-point.x,this.y-point.y,this.z-point.z); }
+  }
+  const THREE = { Vector3: V, Quaternion: class {}, Euler: class {} };
+  const W=1.6, H=2, PW=200, PH=300;
+  const parent = { updateWorldMatrix() {},
+    localToWorld(p) { return p.set(p.x*2+1,p.y*2,p.z*2); }, worldToLocal(p) { return p.set((p.x-1)/2,p.y/2,p.z/2); } };
+  const plane = { updateWorldMatrix() {},
+    worldToLocal(p) { return p.set(1-p.x,p.y-.5,-p.z); }, localToWorld(p) { return p.set(1-p.x,p.y+.5,-p.z); } };
+  const root = { userData: { portraitModelWidth:W, portraitModelHeight:H, sourceCanvas:{width:PW,height:PH},
+    neckRig:{available:true,skinnedPlane:plane}, hobunjiSpine:{curve:true} } };
+  const rig = { parent, avatarRoot:root, speciesId:'fixture', gender:'male', group:{getObjectByName(){return null;}} };
+  const profile = { anchors:{ leftHandShoulder:{position:{x:.2,y:.7,z:0}}, rightHandShoulder:{position:{x:-.2,y:.7,z:0}} } };
+  let calls=0, factories=0, direct=0, mirror=true, pose=0, profileReads=0; // Production defaults to flipped portrait textures.
+  const surface=(pixel,out)=>{ // Shared UV-aware convention of both production samplers.
+    const x=mirror?PW-pixel.x:pixel.x;
+    plane.localToWorld(out.set(-W/2+x/PW*W,H/2-pixel.y/PH*H,0));
+    out.z+=pose; return out;
+  };
+  const host = {
+    ProceduralHandAttachments:{attach(){return rig;}},
+    HOBUNJI_ATTACHMENT_RIG_PROFILES:{characters:{'fixture::male':profile}},
+    HobunjiCharacterPortraitAnchorSpace:{metricsForAvatarRoot(){return {};},resolveAnchor(p,name){profileReads++;return p.anchors[name].position;}},
+    PNGPlaneAvatar:{getPortraitsFlipped:()=>mirror,resolveSkinnedPortraitRoot:r=>r,resolveSkinnedPixelWorldPosition(_root,pixel,out){direct++;return surface(pixel,out);}},
+    ShoulderPetAttachmentRuntime:{createPerchSampler(){factories++;return (owner,pixel,out)=>{
+      assert.equal(owner,root);
+      calls++;
+      return surface(pixel,out);
+    };}},
+    HobunjiCharacterSpine:{deformAt(){throw new Error('a sampled shoulder must not be spine-deformed twice');}},
+  };
+  vm.runInNewContext(shoulderAimSource,{window:host,console,Math,Number,Object});
+  host.ProceduralHandAttachments.attach(THREE,parent,{avatarRoot:root});
+  const out=new V();
+  const near=(a,b)=>assert(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+  const expect=(side,x,y,z)=>{rig.shoulderPositionLocal(side,out);near(out.x,x);near(out.y,y);near(out.z,z);};
+  const readCount=profileReads;
+  expect('left',.2,.7,0);expect('right',-.2,.7,0); // Authored side identities survive the flipped texture.
+  assert.equal(profileReads,readCount+2,'reach queries resolve the same instance portrait binding as hand placement');
+  pose=4;mirror=false;
+  expect('left',.2,.7,2);expect('right',-.2,.7,2); // Live skin motion, in hand-parent units, for either texture convention.
+  assert.equal(calls,4);
+  assert.equal(factories,2,'one cached skin sampler per independently authored shoulder');
+  assert.equal(direct,0,'prefer the existing compiled shoulder-pet sampler');
+  // Depth-authored shoulders keep their fixed material offset from the skinned surface.
+  pose=0;mirror=true;
+  profile.anchors.leftHandShoulder.position.z=.05;
+  expect('left',.2,.7,.05);
+  // Rigid portraits keep the authored/spine fallback.
+  root.userData.hobunjiSpine=null;
+  root.userData.neckRig.available=false;
+  expect('right',-.2,.7,0);
+  assert.equal(calls,5);
+}
+
+// Reach limits apply to the actual two-segment arm path, not just its wrist.
+{
+  const host={ProceduralHandAttachments:{attach(){return null;}}};
+  vm.runInNewContext(shoulderAimSource,{window:host,console,Math,Number,Object});
+  const limit=host.ProceduralHandShoulderAim.limitAuthoredElbow;
+  const point=(x,y,z)=>({x,y,z,set(a,b,c){Object.assign(this,{x:a,y:b,z:c});return this;}});
+  const shoulder=point(0,0,0),wrist=point(.6,0,0);
+  const path=p=>Math.hypot(p.x,p.y,p.z)+Math.hypot(p.x-.6,p.y,p.z);
+  const valid=point(.3,.1,0);
+  assert.equal(limit(valid,shoulder,wrist,1),false);assert.equal(valid.y,.1);
+  const excessive=point(.3,2,.1);
+  assert.equal(limit(excessive,shoulder,wrist,1),true);
+  assert(Math.abs(path(excessive)-1)<1e-9);
+  const straight=point(.8,1,0);
+  assert.equal(limit(straight,shoulder,wrist,.6),true);
+  assert(Math.abs(path(straight)-.6)<1e-9);
+  const impossible=point(.2,2,0);
+  assert.equal(limit(impossible,shoulder,wrist,.4),true);
+  assert(Math.abs(path(impossible)-.6)<1e-9,'impossible wrist span is not hidden as a valid fit');
 }
 
 // Hand shoulder targets are ordinary attachment-rig coordinates and therefore use

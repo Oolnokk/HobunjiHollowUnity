@@ -77,7 +77,7 @@
   followGroup.id = 'handShoulderFollowGroup';
   followGroup.innerHTML = `
     <div class="poseGroupHead"><span class="dot" style="background:#fb7185"></span>Hand elbow-targeting by animation pose</div>
-    <div class="help" style="margin-bottom:7px"><b>This rotates the HAND, never the weapon.</b> The wrist-facing side follows the pose-authored elbow or shoulder only beyond its anatomical leeway. Elbow coordinates are edited in the active Neutral/Windup/Strike pose panel; there is no arm-length projection or runtime midpoint calculation. The white paper arm shows the target direction; the magenta line shows the measured proximal hand axis. The checkboxes choose which hand-local hinges may rotate.</div>
+    <div class="help" style="margin-bottom:7px"><b>This rotates the HAND, never the weapon.</b> The wrist-facing side follows the pose-authored elbow or shoulder only beyond its anatomical leeway. Elbow coordinates are edited in the active Neutral/Windup/Strike pose panel; reachable authored points are preserved; longer paths are limited to that arm's measured reach without modifying the keyframe. The white paper arm shows the target direction; the magenta line shows the measured proximal hand axis. The checkboxes choose which hand-local hinges may rotate.</div>
     ${PHASES.map(phase => `
       <div class="field" data-hand-shoulder-phase="${phase}">
         <label>${phase[0].toUpperCase() + phase.slice(1)} hand follow</label>
@@ -245,8 +245,8 @@
     // same ray from the wrist) -- so the plain midpoint would be a silent no-op button.
     // Nudge it off-line, toward the ground (a relaxed elbow droops with gravity), by a
     // fraction of the shoulder/wrist span so the button always produces a visibly bent,
-    // further-adjustable starting point. Runtime never recalculates, clamps, or
-    // otherwise owns this point.
+    // further-adjustable starting point. Runtime never rewrites this keyframe;
+    // the live elbow target is limited only when its arm path exceeds reach.
     const span = {
       x: Number(wrist.x) - Number(shoulder.x),
       y: Number(wrist.y) - Number(shoulder.y),

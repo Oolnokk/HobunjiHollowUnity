@@ -1115,6 +1115,15 @@
     if(current.invisible)return;
     debug.reason='dual-clearance';debug.posteriorLift=Math.max(results.right?.posteriorLift??0,results.left?.posteriorLift??0);debug.gripLift=Math.max(results.right?.gripLift??0,results.left?.gripLift??0);debug.finalMinY=Math.min(results.right?.finalMinY??Infinity,results.left?.finalMinY??Infinity);
   }
+  // An asymmetric offhand can extend below the already-cleared mirrored
+  // main weapon. Limit only its extra downward translation; keep the pose
+  // and existing contact correction otherwise untouched.
+  function limitReflectedOffsetY(plane, worldMatrix, deltaY) {
+    const d=dualPrepared;
+    if(!(deltaY<0)||!enabled()||d?.plane!==plane||!d.contact?.hull||!Number.isFinite(d.target))return deltaY;
+    const min=projectedContactY(d.contact.hull,worldMatrix);
+    return Number.isFinite(min)?Math.max(deltaY,Math.min(0,d.target-min)):deltaY;
+  }
   function constrainFreeHand(parent,socket,shoulder,reach,height) {
     if(!enabled()||parent!==global.PlayerBodyTransformComposer?.getPlayerMesh?.()||!(reach>0)||!socket?.parent)return false;
     const y=groundY(),s=work();if(!Number.isFinite(y)||!s)return false;
@@ -1131,5 +1140,5 @@
     if(s.point.distanceTo(shoulder)>reach+0.002)return false;
     socket.position.copy(s.candidate);debug.freeHandLifts++;return true;
   }
-  global.HeldGroundPose=Object.freeze({authoredFrameFor:holder=>authoredFrame?.holder===holder&&enabled()?authoredFrame:null,configurePreview,setPreviewEnabled,previewAppliesTo,suspendedReferenceY,hasDrawingHaftChildren,skip,enabled,groundY,setTrace,traceDrawn,constrainWeapon,constrainCarry,needsCarryFallback,constrainDualCopies,releaseDualCopy,rotateAroundGrip,constrainFreeHand,adjustGrip,gripBasisFor,hasCurrentGripPose,resolveGripLocal,adjustHaftPoint,ropeClearance,fittedRopeScale,referenceDrop,lightRopeScale,ropeFitCandidate,needsFit,originalGeometryFor,prepareGeometryUpdate,fixedValue,clear,contractedZ,contactVertices,tracePixels,autoContact,bakeContact,projectedContactY,minimumY,chooseAngle,snapshot:()=>({...debug,carry:{...carryDebug}})});
+  global.HeldGroundPose=Object.freeze({authoredFrameFor:holder=>authoredFrame?.holder===holder&&enabled()?authoredFrame:null,configurePreview,setPreviewEnabled,previewAppliesTo,suspendedReferenceY,hasDrawingHaftChildren,skip,enabled,groundY,setTrace,traceDrawn,constrainWeapon,constrainCarry,needsCarryFallback,constrainDualCopies,limitReflectedOffsetY,releaseDualCopy,rotateAroundGrip,constrainFreeHand,adjustGrip,gripBasisFor,hasCurrentGripPose,resolveGripLocal,adjustHaftPoint,ropeClearance,fittedRopeScale,referenceDrop,lightRopeScale,ropeFitCandidate,needsFit,originalGeometryFor,prepareGeometryUpdate,fixedValue,clear,contractedZ,contactVertices,tracePixels,autoContact,bakeContact,projectedContactY,minimumY,chooseAngle,snapshot:()=>({...debug,carry:{...carryDebug}})});
 })(typeof window!=='undefined'?window:globalThis);

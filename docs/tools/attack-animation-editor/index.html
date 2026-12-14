@@ -354,7 +354,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
-<script src="../../js/species-pose-scaling.js?v=20261213hrefrad1"></script>
+<script src="../../js/species-pose-scaling.js?v=20261214h74f05f0"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -368,9 +368,9 @@ canvas{display:block;width:100%;height:100%}
      in-game character dump use the exact same code/format. -->
 <script src="../../js/transform-dump-utils.js?v=20261017h3ce7f8d"></script>
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
-<script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
+<script src="../../js/held-ground-pose.js?v=20261214ha7c0024"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261214camGeo3"></script>
+<script src="../../js/held-action-animations.js?v=20261214h4523524"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -924,7 +924,8 @@ function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: flail heads use locomotion, or the last strike-return tip velocity when stationary; scrubbing replays from a clean head state.',
+    (()=>{const fit=window.ProceduralHandFrameDriver?.getDebug?.()?.find?.(e=>e.weaponReach)?.weaponReach;const pair=window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.()?.armReach;return 'Actual wrist reach: '+JSON.stringify(pair||fit||'waiting for hands');})(),
+    'Latest: the weapon orbit is translated only when an actual calibrated wrist is beyond its arm reach; floor conflicts are reported in the hand diagnostics.',
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
     'Rotation preview: ' + $('rotationPreviewStatus').textContent,
@@ -2414,7 +2415,7 @@ function applyWeaponGroundPreview(){
     groundPreviewPoint.set(toolBase.position.x+(Number(light.x)||0),rawY+(Number(light.y)||0),toolBase.position.z+(Number(light.z)||0));
     window.HobunjiSpeciesPoseScale?.transformPosePoint?.(groundPreviewPoint,{
       cx:0,cy:currentPoseCentroidY,cz:0,floorY:0,baseY:rawY,speciesId:currentSpeciesId,gender:currentGender,
-      modelHeight:currentAvatarModelHeight,armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
+      modelHeight:currentAvatarModelHeight,armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,displacementTarget:false, // Light fit probe: never overwrite the live holder's displacement map.
     });
     groundPreviewReferenceHolder.position.copy(groundPreviewPoint).sub(toolBase.position);
     groundPreviewReferenceHolder.quaternion.setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(light.pitch||0),THREE.MathUtils.degToRad(light.yaw||0),THREE.MathUtils.degToRad(light.roll||0),'YXZ'));
@@ -2508,6 +2509,7 @@ function applyPoseToRig(pose) {
     toolHolder.getWorldPosition(poseWorldDebugScratch);
     lastScaledWorldPose.x = poseWorldDebugScratch.x; lastScaledWorldPose.y = poseWorldDebugScratch.y; lastScaledWorldPose.z = poseWorldDebugScratch.z;
     lastScaledRigPose.x = toolBase.position.x + toolHolder.position.x; lastScaledRigPose.y = toolBase.position.y + toolHolder.position.y; lastScaledRigPose.z = toolBase.position.z + toolHolder.position.z;
+    window.HobunjiSpeciesPoseScale?.recordPoseDisplacementAxes?.(toolHolder.position, 1, 1, 1); // Mouth-relative poses bypass the normal anatomical orbit.
     window.HeldGroundPose?.skip?.('head-relative-preview');
     return;
   }
@@ -2516,6 +2518,7 @@ function applyPoseToRig(pose) {
     speciesId: currentSpeciesId, gender: currentGender,
     modelHeight: currentAvatarModelHeight,
     armLength: currentArmLength, poseOrbitScale: currentPoseOrbitScale,
+    displacementTarget: toolHolder.position, // The invisible offhand reconstructs its pose with this exact preview orbit.
   }); // Map around the shoulder midpoint with the measured arm-and-shoulder sphere (legacy height mapping only for missing anchors).
   lastScaledRigPose.x = poseOrbitScratch.x; lastScaledRigPose.y = poseOrbitScratch.y; lastScaledRigPose.z = poseOrbitScratch.z;
   toolHolder.position.set(poseOrbitScratch.x - toolBase.position.x, poseOrbitScratch.y - toolBase.position.y, poseOrbitScratch.z - toolBase.position.z);
@@ -2557,6 +2560,8 @@ function applyPoseToRig(pose) {
       rig.worldToLocal(shoulderPivotDot.position);rig.worldToLocal(shoulderReferenceDot.position);
       shoulderPivotDot.visible=shoulderReferenceDot.visible=true;
     }
+  } else if(gizmoMode==='off'&&!handCalibrationPresentationActive&&TOOL_SPRITE_DEFS[currentToolKey]?.usesWeaponStanceBasis) {
+    window.ProceduralHandFrameDriver?.fitWeaponReach?.(toolHolder,currentToolKey,true); // Same live wrist-reach fit as the player's stance bake; raw gizmo stays editable.
   }
 }
 

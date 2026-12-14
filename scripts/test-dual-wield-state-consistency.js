@@ -163,7 +163,9 @@ const syncStart = visualSource.indexOf('  function syncNow(');
 const syncEnd = visualSource.indexOf('\n  }', syncStart) + '\n  }'.length;
 const gestureStart = visualSource.indexOf('  function applyQuickThrowGesture('); // Include the real idle-fast-path helper, not a stub.
 const gestureEnd = visualSource.indexOf('\n  }', gestureStart) + '\n  }'.length;
-const syncAndGesture = visualSource.slice(gestureStart, gestureEnd) + '\n(' + visualSource.slice(syncStart, syncEnd).trim() + ')'; // Stop at syncNow itself; adjacent wrist helpers are not part of this function.
+const reachStart = visualSource.indexOf('  function applyCachedReach('); // Real cached wrist-reach replay: a no-op until a hand solve has prepared reach scratch.
+const reachEnd = visualSource.indexOf('\n  }', reachStart) + '\n  }'.length;
+const syncAndGesture = visualSource.slice(gestureStart, gestureEnd) + '\n' + visualSource.slice(reachStart, reachEnd) + '\n(' + visualSource.slice(syncStart, syncEnd).trim() + ')'; // Stop at syncNow itself; adjacent wrist helpers are not part of this function.
 for (const editor of [true, false]) {
   const operations = [];
   class Vector { clone() { return new Vector(); } copy() { return this; } set() { return this; } multiplyScalar() { return this; } }

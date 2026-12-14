@@ -34,8 +34,8 @@ const pose = { // Independent percentages exercise both ranges, including legacy
 deps.triggerWeaponSwingVisual(1, { pose, windupFrac: 0.25, strikeFrac: 0.6, holdFrac: 0.8 });
 snapshot = { activeSlot: 'slot1', combatNeutralInjected: true, combatProgress: 0.25 };
 const baseline = grips.authoredPrimaryGripForTool('pickshovel', 'melee'); // Single-hand grip must stay immutable.
-const pickMainStart = -0.2378; // Measured pick-shovel wood-center translation keeps the old 0.12-wide main range.
-const pickOffStart = 0.0822; // Matching translated offhand range stays on the opposite side of the new fixed grip.
+const pickMainStart = 0.0822; // Previously left-hand range.
+const pickOffStart = -0.2378; // Previously right-hand range.
 const sampledMain = pickMainStart + 0.12 * 0.75; // Expected main-hand point at the Windup percentage.
 const sampledOff = pickOffStart + 0.12 * 0.25; // Expected offhand point at its separate percentage.
 assert(Math.abs(grips.primaryGripForTool('pickshovel', 'melee').position.z - sampledMain) < 1e-9);
@@ -72,8 +72,8 @@ assert.equal(grips.animationGripAt(0.25, {}, pose, 'load').influence, 0);
 
 const measuredLongHaft = { // Rounded from the opaque/color component measurements used to place the fixed 1H grip.
   bshuakauitl: { meleeZ: -0.0006, rangedZ: -0.0006, main: [0.0394, 0.1594], off: [-0.1606, -0.0406] },
-  fishingspear: { meleeZ: 0, rangedZ: 0.1522, main: [-0.3522, -0.2322], off: [-0.0722, 0.0478] },
-  pickshovel: { meleeZ: -0.0178, rangedZ: -0.0178, main: [-0.2378, -0.1178], off: [0.0822, 0.2022] },
+  fishingspear: { meleeZ: 0, rangedZ: 0.1522, main: [-0.0722, 0.0478], off: [-0.3522, -0.2322] },
+  pickshovel: { meleeZ: -0.0178, rangedZ: -0.0178, main: [0.0822, 0.2022], off: [-0.2378, -0.1178] },
 };
 for (const [key, expected] of Object.entries(measuredLongHaft)) {
   const entry = grips.data.tools[key]; // Light pairs keep the measured fixed 1H grip as their combined center.
@@ -91,11 +91,35 @@ assert.equal(grips.data.tools.fishingspear.rangedPrimaryGrip.position.z, 0.1522,
 
 for (const key of ['plainssword', 'hoe', 'hatchet']) {
   const entry = grips.data.tools[key]; // These sprites' working ends face positive tool-local Z.
-  const mainCenter = (entry.primaryGripSpan.startZ + entry.primaryGripSpan.endZ) / 2; // Rear range must retain the original grip center.
-  const offCenter = (entry.secondaryGripSpan.startZ + entry.secondaryGripSpan.endZ) / 2; // Front range is closer to the working end.
-  assert(Math.abs(mainCenter - entry.primaryGrip.position.z) < 1e-9);
-  assert(mainCenter < offCenter);
+  const mainCenter = (entry.primaryGripSpan.startZ + entry.primaryGripSpan.endZ) / 2; // Front range now belongs to the right hand.
+  const offCenter = (entry.secondaryGripSpan.startZ + entry.secondaryGripSpan.endZ) / 2; // Rear range retains the fixed grip center.
+  assert(Math.abs(offCenter - entry.primaryGrip.position.z) < 1e-9);
+  assert(mainCenter > offCenter);
 }
+const pairs = { // Corrected right/left windows, including both untouched staff exceptions.
+  hatchet:[[.1,.2],[-.0606,.0394]],hoe:[[.2,.4],[-.06,.06]],
+  grappleflail:[[0,.12],[-.24,-.12]],hachututorchflail:[[0,.12],[-.24,-.12]],
+  warhammer:[[.02,.14],[-.24,-.12]],workhammer:[[.02,.14],[-.24,-.12]],
+  pickshovel:[[.0822,.2022],[-.2378,-.1178]],plainssword:[[-.245,-.225],[-.2822,-.2522]],
+  fishingspear:[[-.0722,.0478],[-.3522,-.2322]],
+  bshuakauitl:[[.0394,.1594],[-.1606,-.0406]],hachututorchstaff:[[.0394,.1594],[-.1606,-.0406]],
+};
+for(const [key,[right,left]] of Object.entries(pairs)){
+  const entry=grips.defaultData.tools[key];
+  assert.deepEqual([entry.primaryGripSpan.startZ,entry.primaryGripSpan.endZ],right,key);
+  assert.deepEqual([entry.secondaryGripSpan.startZ,entry.secondaryGripSpan.endZ],left,key);
+}
+const savedSides=grips.clone(); // A pre-correction custom save.
+delete savedSides.twoHandSidePreset;
+savedSides.tools.hatchet.primaryGripSpan={enabled:true,startZ:-.11,endZ:-.03};
+savedSides.tools.hatchet.secondaryGripSpan={enabled:true,startZ:.13,endZ:.23};
+grips.replace(savedSides);
+assert.equal(grips.data.tools.hatchet.primaryGripSpan.startZ,.13);
+assert.equal(grips.data.tools.hatchet.secondaryGripSpan.startZ,-.11);
+grips.replace(grips.clone());
+assert.equal(grips.data.tools.hatchet.primaryGripSpan.startZ,.13);
+assert.equal(grips.data.tools.hatchet.secondaryGripSpan.startZ,-.11);
+grips.replace(grips.defaultData);
 const oldDraft = grips.clone(); // Simulates a saved pre-paired-range / pre-measured-center configuration.
 delete oldDraft.twoHandSpanPreset;
 delete oldDraft.longHaftGripPreset;

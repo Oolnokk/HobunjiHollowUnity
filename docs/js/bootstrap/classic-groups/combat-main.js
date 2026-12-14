@@ -16,7 +16,7 @@
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261207quickFinish8",
     "js/combat/combat-attach.js?v=20261214burst75audit2",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
-    "js/combat/combat-loadout.js?v=20261213comboDeepRepair1",
+    "js/combat/combat-loadout.js?v=20261214h1e6149f",
     "js/combat/combat-progression.js?v=20261213rangedMasteryAudit1",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261123companionAudit3",

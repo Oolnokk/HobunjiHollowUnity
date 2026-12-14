@@ -30,6 +30,8 @@
   // that needs the pose actually rendered this frame (e.g. the procedural
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
+  let reachBakeScratch = null; // Pre-fit holder pose, reused by every bake.
+  let lastBakedIdlePose = null; // Exact authored pose behind the most recent temporary holder bake; borrowed by the invisible offhand.
 
   const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261212shoulderRest9';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
@@ -582,6 +584,8 @@
         // which stance actually owns this frame. Restore the live pose before baking.
         if(clearanceContext.allowFit&&window.PlayerJump?.heldPoseGrounded?.()===true&&mesh&&clearance.needsFit(clearanceContext,mesh)){
           const livePosition=this.position.clone(),liveQuaternion=this.quaternion.clone();
+          const liveAxes=window.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(this.position);
+          const savedAxes=liveAxes&&{...liveAxes}; // The Light reference is a temporary fitting probe, not the active stance's displacement map.
           try{
             if(savedPosition&&savedQuaternion){this.position.copy(savedPosition);this.quaternion.copy(savedQuaternion);}
             const fitPose=weaponIdleClass(itemKey,def)||activeSlot==='weapon'?idleStances.lightWeapon:targetPose; // Dual-role tools keep one physical fit; dedicated tools use their own Neutral.
@@ -594,6 +598,7 @@
             clearanceContext.lightReferenceFlailScale=SAP.validFlailLength?.(idleStances.lightWeapon.flailLengthScale)??1;
           }finally{
             this.position.copy(livePosition);this.quaternion.copy(liveQuaternion);this.updateMatrix();
+            if(savedAxes)window.HobunjiSpeciesPoseScale?.recordPoseDisplacementAxes?.(this.position,savedAxes.x,savedAxes.y,savedAxes.z);
           }
         }
       }
@@ -638,13 +643,24 @@
           }
         } else clearance?.clear?.(); // Unequip, unsupported assemblies or A/B disable restore the original geometry.
         // Only Heavy Neutral may use the one-sided head/haft pitch limit.
-        if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
+        const shoulderRested = stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested;
+        if (shoulderRested) {
           const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
           const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
           SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey,null,shoulderNeutralFrame);
+        } else if(activeSlot==='weapon'&&mesh&&window.ProceduralHandFrameDriver?.fitWeaponReach){
+          // Fit the actual wrist(s), not the holder's origin. The correction
+          // is transient just like the idle/ground stance: no authored pose drift.
+          // A shoulder-rested haft keeps its authored shoulder contact instead.
+          const reach=reachBakeScratch||(reachBakeScratch={position:this.position.clone(),quaternion:this.quaternion.clone()});
+          reach.position.copy(this.position);reach.quaternion.copy(this.quaternion);
+          if(window.ProceduralHandFrameDriver.fitWeaponReach(this,itemKey)&&!savedPosition){
+            savedPosition=reach.position.clone();savedQuaternion=reach.quaternion.clone(); // Allocates only on frames the fit actually moved the holder.
+          }
         }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
+        lastBakedIdlePose = stanceApplied ? targetPose : null; // Never mistake a recently finished swing or the Light fit-reference for the live idle pose.
       } finally {
         if (savedPlaneRotationZ != null && toolPlane) {
           toolPlane.rotation.z = savedPlaneRotationZ;
@@ -831,7 +847,8 @@
     getRuntimeState,
     debugSnapshot,
     lastHolderMatrixWorld: () => lastBakedHolderMatrixWorld ? lastBakedHolderMatrixWorld.clone() : null,
-    invalidateHolderMatrixWorld: () => { lastBakedHolderMatrixWorld = null; }, // Map/cinematic handoffs discard world-space sockets from the outgoing scene.
+    lastBakedIdlePose: () => lastBakedIdlePose, // Read-only until the next holder bake; no extra pose allocation.
+    invalidateHolderMatrixWorld: () => { lastBakedHolderMatrixWorld = null; lastBakedIdlePose = null; }, // Map/cinematic handoffs discard world-space sockets from the outgoing scene.
     poses: idleStances,
   };
 })();
