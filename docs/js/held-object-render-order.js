@@ -467,7 +467,7 @@
   }
 
   // Central x-ray rules (js/xray-hierarchy.js). Defaults here only apply if that module is absent.
-  const XRAY_RULE_FALLBACK = { 'actors.order': 'all', 'pants.sortWithActor': 'on', 'weapon.frontPlaneMask': 'off', 'hand.frontPlaneMask': 'off', 'portrait.waterTint': 'bounds', 'layers.manualOrder': 'off', 'background.gearDepth': 'ignore', 'airborne.rebuildDepth': 'on', 'weapon.followHandLayer': 'on', 'ground.heldPose': 'rotation', 'baby.carrierForeground': 'on' };
+  const XRAY_RULE_FALLBACK = { 'actors.order': 'all', 'pants.sortWithActor': 'on', 'weapon.frontPlaneMask': 'off', 'hand.frontPlaneMask': 'off', 'portrait.waterTint': 'bounds', 'layers.manualOrder': 'off', 'background.gearDepth': 'ignore', 'airborne.rebuildDepth': 'on', 'weapon.followHandLayer': 'on', 'ground.heldPose': 'rotation' };
   function xrayRule(key) { return window.XrayHierarchy?.get?.(key) ?? XRAY_RULE_FALLBACK[key]; }
 
   const SHOULDER_PET_RENDER_ORDERS = Object.freeze({
@@ -998,10 +998,7 @@
 
   function withVisualSort(renderer, portraitOrder, draw) {
     const manual = xrayRule('layers.manualOrder') === 'on' && !!window.XrayHierarchy?.layerRank;
-    const babyForegroundItem = item =>
-      item?.object?.userData?.hobunjiFamilyBabyPhysicalCarry === true
-      && Number(item.renderOrder) >= 30
-      && window.XrayHierarchy?.get?.('baby.carrierForeground') !== 'off'; // Shared with both rank paths; stowed/dropped babies and opt-outs retain normal depth.
+    const heldBabyItem = item => window.Shattercasks?.isHeldBabySortMesh?.(item?.object) === true; // Live hand-carried child only.
     if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef) return draw();
     if (!renderer.setTransparentSort) return draw();
     // The usual actor-only draw has neither manual categories nor shoulder
@@ -1025,6 +1022,8 @@
     const pairFace = item => {
       if (!pairCache.has(item)) {
         let face = shoulderPetDrawFace(item); // Normal owner/pet classification.
+        if (activePetPortrait && !face && heldBabyItem(item)) face = 'held-baby';
+        if (activePetPortrait && !face && item.object?.userData?.shattercaskRearOverlay) face = 'owner-back';
         if (stowedCarry && !face) {
           if (window.Shattercasks.isStowedSortMesh?.(item.object)) face = 'stowed-burden';
           else if (item.object?.userData?.shattercaskRearOverlay) face = 'owner-back'; // The carrier's replacement skinned rear card.
@@ -1038,7 +1037,8 @@
         const face = pairFace(item);
         // A stowed load uses the carrier's rear/burden/front sandwich even when the pet turns inward.
         let stage = null; // Local order of the carry, pet, or owner face inside the carrier's actor slot.
-        if (face === 'stowed-burden') {
+        if (face === 'held-baby') stage = Number(item.renderOrder) || 1.4; // Before both carrier faces.
+        else if (face === 'stowed-burden') {
           stage = item.object.userData?.shattercaskKeepsOwnDepth
             ? SHOULDER_PET_RENDER_ORDERS.stowedDepthPart : SHOULDER_PET_RENDER_ORDERS.stowedBurden;
         } else if (face) stage = shoulderPetFaceSortRank(face, !stowedCarry && inward);
@@ -1059,7 +1059,7 @@
       window.XrayHierarchy.layerRank('actor.front'), window.XrayHierarchy.layerRank('actor.rear')) : 0; // Reserve one manual-rank slot for the owner/pet composite.
     const rank = item => {
       if (!rankCache.has(item)) {
-        const value = babyForegroundItem(item) ? 10000
+        const value = heldBabyItem(item) ? petManualRankAnchor - 0.02
           : pairFace(item) ? petManualRankAnchor + drawOrder(item) * 0.001
           : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01
           : window.XrayHierarchy.layerRank(visualLayerFor(item));
@@ -1116,12 +1116,12 @@
       if (!actorSortKeyCache.has(item)) {
         const actor = actorRank(item);
         const face = pairFace(item);
-        const category = babyForegroundItem(item) ? 10000 : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01 : window.XrayHierarchy.layerRank(visualLayerFor(item));
+        const category = heldBabyItem(item) ? petManualRankAnchor - 0.02 : item.object?.userData?.hobunjiPantsPortraitPriority === true ? petManualRankAnchor - 0.01 : window.XrayHierarchy.layerRank(visualLayerFor(item));
         actorSortKeyCache.set(item, actor && Number.isFinite(actor.depth)
           ? {
               primary: petManualRankAnchor, depth: -actor.depth,
               owner: Number(actor.owner?.id) || 0,
-              stage: face ? drawOrder(item) : category,
+              stage: heldBabyItem(item) ? -1 + (Number(item.renderOrder)||0)*.01 : face ? drawOrder(item) : category,
             }
           : { primary: category, depth: 0, owner: 0, stage: drawOrder(item) });
       }
@@ -1236,7 +1236,7 @@
       const rank = actors.get(ownerOf(mesh));
       if (rank) extras.set(mesh, rank);
     }
-    // A carried Burden (held baby at 30, stowed Burden at 2.15 between the 2.05 rear and 2.25 front
+    // A carried Burden (held baby at 1.4, stowed Burden at 2.15 between the 2.05 rear and 2.25 front
     // portrait passes) belongs to the player's actor slot. Unranked, it compared its raw renderOrder
     // against the ranked portrait's PORTRAIT_SORT_ORDER (2) and drew after the carrier's front face,
     // so a back-stowed baby showed through the parent's chest whenever another actor was nearby.
@@ -1263,8 +1263,10 @@
       || a.id - b.id;
   }
 
-  function withPortraitDrawOrder(renderer, order, draw, protectNearPortrait = false) {
-    if ((!order && xrayRule('layers.manualOrder') !== 'on' && !previouslyPresentedPet?.avatarRef) || !renderer.setTransparentSort) return draw();
+  function withPortraitDrawOrder(renderer, order, draw, protectNearPortrait = false, camera = null) {
+    const drawWorld = protectNearPortrait && camera && window.Shattercasks?.withHeldBabyDepth
+      ? () => window.Shattercasks.withHeldBabyDepth(camera, draw) : draw; // Base color only, never outline or depth replays.
+    if ((!order && xrayRule('layers.manualOrder') !== 'on' && !previouslyPresentedPet?.avatarRef) || !renderer.setTransparentSort) return drawWorld();
     const changed = new Set(); // Depth-write states of pants-free distant portraits, restored even on an interrupted draw.
     if (protectNearPortrait && order) {
       const pantsRanks = new Set(order.extras?.values() || []); // A wearer needs its real portrait depth to stop the pants drawn immediately afterward.
@@ -1292,7 +1294,7 @@
           });
         }
       }
-      return withVisualSort(renderer, order, draw);
+      return withVisualSort(renderer, order, drawWorld);
     } finally {
       for (const material of changed) material.depthWrite = true;
       if (stowedDepthMaterials) for (const material of stowedDepthMaterials) material.transparent = false;
@@ -1350,7 +1352,7 @@
 
   function isLegacyHeldPlane(object) {
     if (!object?.isMesh || object.isInstancedMesh || object.isSkinnedMesh) return false;
-    if (object.userData?.hobunjiFamilyBabyPhysicalCarry && xrayRule('baby.carrierForeground') === 'on') return false; // A held infant is physical PNG art, never a weapon-plane replay.
+    if (object.userData?.hobunjiFamilyBabyPhysicalCarry) return false; // Child art never enters the weapon replay.
     if (object.userData?.hobunjiProceduralFoot === true || object.userData?.hobunjiPantsGarment === true) return false; // Lower-body parts belong to the water registry, not the legacy weapon-order heuristic.
     if (object.userData?.hobunjiHeldObjectPlane === true) return true;
     return Math.abs(Number(object.renderOrder) - LEGACY_HELD_RENDER_ORDER) < 1e-6;
@@ -4443,7 +4445,7 @@
     const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
-    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true);
+    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true, camera);
     if (covers.length) {
       replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null;
       const others = [...new Set([...held, ...collectVisible(waterOccludedRegistry, scene)])]; // Dry path never reads the lower-body registry.
@@ -4553,7 +4555,7 @@
       ? collectVisible(waterPortraitRegistry, scene) : [];
     const order = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = order?.count || 0;
-    return withPortraitDrawOrder(this, order, () => originalRender.call(this, scene, camera), true);
+    return withPortraitDrawOrder(this, order, () => originalRender.call(this, scene, camera), true, camera);
   }
 
   function wrappedRender(scene, camera) {
@@ -4603,7 +4605,10 @@
       // the ordinary shell pass already draws them correctly and there is nothing to replay.
       return originalRender.call(this, scene, camera);
     }
-    if (!enabled || !baseWorldPass) return originalRender.call(this, scene, camera);
+    if (!baseWorldPass) return originalRender.call(this, scene, camera);
+    if (!enabled) return window.Shattercasks?.withHeldBabyDepth
+      ? window.Shattercasks.withHeldBabyDepth(camera, () => originalRender.call(this, scene, camera))
+      : originalRender.call(this, scene, camera);
     const originalCameraMask = Number(camera.layers.mask) >>> 0;
     lastBaseStencilBits = currentFramebufferStencilBits(this);
     resetBaseReplayDiagnostics();
@@ -4621,7 +4626,7 @@
       selectWaterOnlyFeet(scene, tintCovers, replayOthers, feet, held); // Physical water applies even to disabled actor categories.
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
-    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true);
+    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true, camera);
     lastWaterPortraits = 0;
     lastDryGearWaterSkips = 0;
     if (!held.length && !feet.length && !canTintPortraits) return renderBase();
