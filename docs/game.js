@@ -6542,10 +6542,58 @@
         return out.set(target.x / TILE, feetY + 0.4, target.y / TILE);
       }
 
+      let manualVitalsTarget = null; // Presentation-only focus; never written into manualAutoTarget or combat aim.
+      let manualVitalsArea = null; // Prevent retained focus from surviving area changes.
+      let manualVitalsScanAt = -Infinity; // Bound manual candidate scans to 15 Hz, not the render rate.
+      const manualVitalsAimPoint = new THREE.Vector3(); // Reused for each candidate in the HUD scan.
+
+      function clearManualVitalsFocus() {
+        manualVitalsTarget = null;
+        manualVitalsArea = null;
+        manualVitalsScanAt = -Infinity;
+      }
+
+      function updateEnemyVitalsAimHud(paused) {
+        const hud = window.PlayerVitals; // The HUD consumes focus, never initiates lock-on.
+        if (!hud?.refreshTargetVitalsHud) return;
+        if (paused || menuOpen || dialogueOpen || sitInteraction || farmEditMode || characterViewMode.enabled
+          || cutscenePreviewActive || sceneTransDir !== 0 || window.AuthoredCutsceneRuntime?.isActive?.()
+          || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
+          || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
+          || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.()) {
+          clearManualVitalsFocus();
+          hud.refreshTargetVitalsHud(null);
+          return;
+        }
+        const locked = autoTargetCacheFrame === gameFrameSerial ? autoTargetCacheValue : null; // Consume only the camera owner's computed lock; the HUD must never acquire or reacquire one.
+        if (locked) {
+          clearManualVitalsFocus();
+          hud.refreshTargetVitalsHud(locked);
+          return;
+        }
+        if (manualVitalsArea !== currentArea) {
+          clearManualVitalsFocus();
+          manualVitalsArea = currentArea;
+        }
+        if (manualVitalsTarget && !autoTargetCandidatePresent(manualVitalsTarget)) {
+          manualVitalsTarget = null; // Death/despawn/hiding immediately invalidate even between scans.
+          manualVitalsScanAt = -Infinity;
+        }
+        const now = performance.now(); // UI scan throttle is independent of simulation time.
+        if (now < manualVitalsScanAt || now - manualVitalsScanAt >= 1000 / 15) {
+          manualVitalsScanAt = now;
+          const ray = currentPlayerAimRay() || currentPlayerInteractionRay(); // The live reticle/cursor, not a combat convergence or lock-on direction.
+          const maxDist = Math.max(TILE * LOCK_ON_ACQUIRE_TILES, autoTargetRange()); // Display nearby enemies, and ranged enemies within their weapon's reach.
+          manualVitalsTarget = window.AutoTargetCycle.manualHudTarget(hostileObjects, manualVitalsTarget, ray,
+            c => autoTargetCandidateValid(c, maxDist), c => resolveAutoTargetAimPoint(c, manualVitalsAimPoint), autoTargetVisible,
+            c => window.RangedWeapons?.actorHitbox?.(c)?.box); // Direct hits on the actual body count, not just near misses around its center.
+        }
+        hud.refreshTargetVitalsHud(manualVitalsTarget);
+      }
+
       function updateMobileAutoTargetCamera(dt) {
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
-        window.PlayerVitals?.refreshTargetVitalsHud?.(target); // Present the existing lock; the HUD never initiates targeting.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
           || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
           || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
@@ -7047,18 +7095,25 @@
         return true;
       }
 
-      function cycleAutoTarget(direction) {
+      function cycleAutoTarget(direction, verticalDirection) {
         const rangedActive = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged; // Both active weapon types use the existing selection.
-        if (!mobileAutoTargetEnabled() || (!meleeWeaponOut() && !rangedActive) || !Number.isFinite(direction) || !direction) return false;
+        if (!mobileAutoTargetEnabled() || (!meleeWeaponOut() && !rangedActive) || !Number.isFinite(direction) || (verticalDirection === undefined ? !direction : !Number.isFinite(verticalDirection) || (!direction && !verticalDirection))) return false;
         const selected = findAutoTarget(); // The current valid selection defines the left/right cycling origin.
         if (!selected) return false;
         const maxDist = desktopLockOnActive ? Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES) : autoTargetRange(); // Desktop and mobile retain their authored ranges.
-        const azimuth = activeCameraAzimuthRad(); // Camera-relative horizontal positions match what the player sees.
-        // Candidate ordering now lives in js/auto-target-cycle.js (window.AutoTargetCycle); hostileObjects is a Set.
-        const next = window.AutoTargetCycle.next(hostileObjects, selected,
-          c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
-            || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)), // Keep a valid retained lock in the cycle.
-          player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction); // Same camera axes as targetStickWorldAngle.
+        const isCandidate = c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
+          || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)); // Preserve range, visibility and retained-lock rules.
+        let next; // The wheel retains its legacy wrapped order; a controller flick has a 2D direction.
+        if (verticalDirection !== undefined) {
+          camera.updateMatrixWorld?.();
+          const view = new THREE.Vector3(); // Reused for all candidates during this one flick, never in the per-frame camera loop.
+          next = window.AutoTargetCycle.nextDirectional(hostileObjects, selected, isCandidate,
+            c => resolveAutoTargetAimPoint(c, view).applyMatrix4(camera.matrixWorldInverse), direction, verticalDirection);
+        } else {
+          const azimuth = activeCameraAzimuthRad(); // Legacy mouse wheel ground-plane order.
+          next = window.AutoTargetCycle.next(hostileObjects, selected, isCandidate,
+            player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction);
+        }
         if (!next) return false;
         manualAutoTarget = next;
         invalidateAutoTargetCache();
@@ -29274,7 +29329,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        else { resetAutoTargetCameraTracking(); window.PlayerVitals?.refreshTargetVitalsHud?.(null); } // Paused camera must not keep the last lock pose.
+        else resetAutoTargetCameraTracking(); // Paused camera must not keep the last lock pose.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
@@ -29292,6 +29347,8 @@
           updateShoulderSurfReticleAim();
           window.PerfProfiler?.end(reticlePerf);
         }
+
+        updateEnemyVitalsAimHud(paused); // Sample the current camera after its pose/reticle update, separate from combat targeting.
 
         // Throttled to ~7Hz, not every frame — drives the tree-fade targets
         // (opacity and, while a tree is actually blocking, depthWrite).
@@ -32356,13 +32413,13 @@
         const statusEl = document.getElementById('controllerInputStatus'); // Used to diagnose browser mappings without a developer console.
         if (statusEl) statusEl.textContent = nextText;
       }
-      let controllerTargetHorizontalLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
+      let controllerTargetStickLatch = 0; // 0 neutral, 1 other owner, 2 target flick: retain camera ownership until release.
       function releaseControllerGameplayInput(reason = 'released') {
         window.GameplayInputRouter.cancelPhysical('controller:');
         gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
         gamepadState.activeShift = null;
-        controllerTargetHorizontalLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
+        controllerTargetStickLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
         controllerCameraX = 0; controllerCameraY = 0;
         controllerLookActive = false;
@@ -32431,7 +32488,7 @@
         }
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
-          controllerTargetHorizontalLatch = 0; // Editor owns this stick, never a combat target.
+          controllerTargetStickLatch = 0; // Editor owns this stick, never a combat target.
           if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
           gamepadState.primeButtonsOnResume=true;
           return;
@@ -32553,24 +32610,29 @@
         for (const button of down) {
           if (button.startsWith('RightStick') && router.ownsPhysicalWorldInput('controller:' + button)) { worldStickOwned = true; break; }
         }
-        if (worldStickOwned && Math.abs(rx) >= 0.25) controllerTargetHorizontalLatch = Math.sign(rx); // No deferred target swap on return to neutral.
-        const horizontalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
-          && Math.abs(rx) >= 0.6 && Math.abs(rx) > Math.abs(ry) * 1.2
-          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.
-        if (horizontalTargetIntent) {
-          const direction = Math.sign(rx); // Right/left follows visible screen ordering, not world compass.
-          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) {
+        const targetStickMagnitudeSq = rx * rx + ry * ry; // Radial threshold also captures diagonal and vertical flicks.
+        const targetStickHeld = targetStickMagnitudeSq >= 0.25 * 0.25; // Hysteresis: release must return both axes to neutral.
+        if (worldStickOwned && targetStickHeld) controllerTargetStickLatch = 1; // No deferred target swap on return to neutral.
+        const directionalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
+          && targetStickMagnitudeSq >= 0.6 * 0.6
+          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request a directional switch.
+        if (directionalTargetIntent) {
+          if (!gamepadState.primeButtonsOnResume && controllerTargetStickLatch === 0) {
             const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
-            try { cycleAutoTarget(direction); } finally { window.PerfProfiler?.end(cyclePerf); }
+            try { cycleAutoTarget(rx, ry); } finally { window.PerfProfiler?.end(cyclePerf); }
           }
-          if (controllerTargetHorizontalLatch === 0) controllerTargetHorizontalLatch = direction; // A direction reversal without neutral never retriggers.
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the newly chosen target.
-        } else if (Math.abs(rx) < 0.25) {
-          controllerTargetHorizontalLatch = 0; // Stick must return to center before a second flick.
-        } else if (controllerTargetHorizontalLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
-          controllerTargetHorizontalLatch = Math.sign(rx); // Menu close cannot turn a still-held stick into a target change.
+          if (!controllerTargetStickLatch) controllerTargetStickLatch = 2; // A genuine target flick owns the gesture until neutral.
+          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the chosen target.
+        } else if (!targetStickHeld) {
+          controllerTargetStickLatch = 0; // Stick must return to center before a second flick.
+        } else if (controllerTargetStickLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
+          controllerTargetStickLatch = 1; // Menu close cannot turn a still-held stick into a target change.
         }
-        if (!heldControllerArch && !worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
+        if (controllerTargetStickLatch === 2 && targetStickHeld && !worldStickOwned && rightStickOwner === 'camera'
+          && !menuOpen && !farmEditMode && !targetSelectorOpen) {
+          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Do not rotate the camera on the falling edge of an owned flick.
+        }
+        if (!heldControllerArch && !worldStickOwned && (directionalTargetIntent || (controllerTargetStickLatch !== 0 && targetStickHeld))) {
           down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
           down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
         }
@@ -33380,6 +33442,9 @@
               return rect ? { id, width: rect.width, height: rect.height, centerX: rect.left + rect.width / 2, centerY: rect.top + rect.height / 2 } : { id, missing: true };
             }),
             selectedTarget: manualAutoTarget?.id ?? manualAutoTarget?.def?.label ?? null,
+            manualVitalsTarget: manualVitalsTarget?.id ?? manualVitalsTarget?.def?.label ?? null,
+            manualVitalsAcquireDeg: window.AutoTargetCycle.HUD_ACQUIRE_RAD * 180 / Math.PI,
+            manualVitalsRetainDeg: window.AutoTargetCycle.HUD_RETAIN_RAD * 180 / Math.PI,
             availableTarget: availableTarget?.id ?? availableTarget?.def?.label ?? null,
             active: mobileAutoCameraActive,
             targetLocked: !!manualAutoTarget,

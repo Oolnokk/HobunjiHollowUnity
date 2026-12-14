@@ -31,5 +31,95 @@
     return target === selected ? null : target;
   }
 
-  root.AutoTargetCycle = { next };
+  // Controller flicks use angular positions in camera space, not a ground-plane sort.
+  // viewPoint(c) returns the live combat center in camera coordinates (camera looks along -Z).
+  function viewAngles(point) {
+    if (!point || ![point.x, point.y, point.z].every(Number.isFinite)) return null;
+    const horizontal = Math.hypot(point.x, point.z); // Camera-local horizontal length, including behind-camera targets.
+    if (Math.hypot(horizontal, point.y) < 1e-8) return null;
+    return { x: Math.atan2(point.x, -point.z), y: -Math.atan2(point.y, horizontal) }; // Stick Y increases downward.
+  }
+
+  function nextDirectional(hostiles, selected, isCandidate, viewPoint, stickX, stickY) {
+    if (!hostiles || !selected || !Number.isFinite(stickX) || !Number.isFinite(stickY)) return null;
+    const magnitude = Math.hypot(stickX, stickY); // Normalize analog strength out of directional ranking.
+    if (magnitude < 1e-8) return null;
+    const sx = stickX / magnitude, sy = stickY / magnitude; // Unit stick direction.
+    const origin = viewAngles(viewPoint(selected)); // Relative to the existing lock even while the camera is still settling.
+    if (!origin) return null;
+    let best = null, bestScore = Infinity; // Single pass; no sorting or per-frame work.
+    for (const c of hostiles) {
+      if (c === selected || !isCandidate(c)) continue;
+      const angles = viewAngles(viewPoint(c)); // Real height and depth, not just the actor's map coordinates.
+      if (!angles) continue;
+      let dx = Math.atan2(Math.sin(angles.x - origin.x), Math.cos(angles.x - origin.x)); // Shortest yaw, including across the rear seam.
+      if (Math.abs(Math.abs(dx) - Math.PI) < 1e-8 && sx !== 0) dx = Math.sign(sx) * Math.PI; // Exactly opposite is reachable from either side.
+      const dy = angles.y - origin.y; // Signed vertical angular change in the stick's convention.
+      const distance = Math.hypot(dx, dy); // Angular travel, not world-space proximity.
+      if (distance < 1e-5) continue;
+      const alignment = (dx * sx + dy * sy) / distance; // Cosine of error from the requested flick.
+      if (alignment < 0.5) continue; // A 60-degree cone prevents perpendicular or opposite-direction jumps.
+      const score = 4 * (1 - alignment) + 0.35 * distance / Math.PI; // Direction strongly outweighs travel; equal bearings prefer the nearer angle.
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    return best; // No wrap to the opposite direction on a directional flick.
+  }
+
+  // Manual vitals focus is presentation only: a narrow acquisition cone and a wider retention cone.
+  const HUD_ACQUIRE_RAD = 3 * Math.PI / 180; // New targets must be deliberately aimed at.
+  const HUD_RETAIN_RAD = 10 * Math.PI / 180; // Keep the displayed enemy while aim drifts around it.
+  const HUD_SWITCH_MARGIN_RAD = 0.75 * Math.PI / 180; // Prevent tiny differences in overlapping acquisition cones from flickering.
+
+  // Slab intersection with the actual combat body: aiming at its edge must also acquire.
+  // Returns the ray entry distance (or Infinity), without allocating vectors or casting against the scene.
+  function bodyRayEntry(origin, direction, box) {
+    if (!box?.min || !box?.max) return Infinity;
+    let near = 0, far = Infinity; // Forward ray only, including a camera inside the body.
+    for (const axis of ['x', 'y', 'z']) {
+      const start = origin[axis], delta = direction[axis], lo = box.min[axis], hi = box.max[axis];
+      if (![start, delta, lo, hi].every(Number.isFinite) || lo > hi) return Infinity;
+      if (Math.abs(delta) < 1e-10) {
+        if (start < lo || start > hi) return Infinity;
+        continue;
+      }
+      const a = (lo - start) / delta, b = (hi - start) / delta;
+      near = Math.max(near, Math.min(a, b));
+      far = Math.min(far, Math.max(a, b));
+      if (near > far) return Infinity;
+    }
+    return near;
+  }
+
+  function manualHudTarget(hostiles, selected, ray, isCandidate, aimPoint, isVisible, bodyBox) {
+    if (!hostiles || !ray?.origin || !ray?.direction) return null;
+    const { origin, direction } = ray;
+    const magnitude = Math.hypot(direction.x, direction.y, direction.z); // Accept normalized or unnormalized aim rays.
+    if (!(magnitude > 0) || !Number.isFinite(magnitude)) return null;
+    function sample(c) {
+      const point = aimPoint(c); // Existing body-center resolver uses world-space tile units.
+      if (!point) return null;
+      const x = point.x - origin.x, y = point.y - origin.y, z = point.z - origin.z;
+      const distance = Math.hypot(x, y, z); // Depth is a tie-break only.
+      if (!(distance > 0) || !Number.isFinite(distance)) return null;
+      const dot = (x * direction.x + y * direction.y + z * direction.z) / (distance * magnitude);
+      const entry = bodyBox ? bodyRayEntry(origin, direction, bodyBox(c)) : Infinity; // Direct body aim is valid even well away from its center.
+      if (!(dot > 0) && !Number.isFinite(entry)) return null; // Never select behind the aim ray.
+      return { angle: Number.isFinite(entry) ? 0 : Math.acos(Math.max(-1, Math.min(1, dot))), distance: Number.isFinite(entry) ? entry * magnitude : distance }; // Direct body hits use entry depth.
+    }
+    const previous = selected && isCandidate(selected) ? sample(selected) : null; // Existing selection must remain live and in range.
+    const retained = previous && previous.angle <= HUD_RETAIN_RAD && isVisible(selected);
+    let best = null, bestAngle = Infinity, bestDistance = Infinity; // Direct body hits rank by entry depth; near misses rank by angle.
+    for (const c of hostiles) {
+      if (c === selected || !isCandidate(c)) continue;
+      const hit = sample(c);
+      if (!hit || hit.angle > HUD_ACQUIRE_RAD || hit.angle > bestAngle ||
+          (hit.angle === bestAngle && hit.distance >= bestDistance)) continue;
+      if (retained && !(hit.angle === 0 && previous.angle > 0) && hit.angle + HUD_SWITCH_MARGIN_RAD >= previous.angle) continue; // A direct body hit can displace a near miss; overlapping direct hits stay stable.
+      if (!isVisible(c)) continue;
+      best = c; bestAngle = hit.angle; bestDistance = hit.distance;
+    }
+    return best || (retained ? selected : null);
+  }
+
+  root.AutoTargetCycle = { next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
 })(typeof window !== 'undefined' ? window : globalThis);

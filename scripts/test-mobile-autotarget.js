@@ -190,11 +190,11 @@ let stickArchOpen=false; // Simulates menu ownership across open/close transitio
 let stickTargetAvailable=true; // Simulates an unavailable combat lock.
 const stickScope={
   rightStickOwner:'camera',rx:0.85,ry:0.1,menuOpen:false,farmEditMode:false,heldControllerArch:false,
-  controllerTargetHorizontalLatch:0,controllerCameraX:0.85,controllerCameraY:0.1,
+  controllerTargetStickLatch:0,controllerCameraX:0.85,controllerCameraY:0.1,
   gamepadState:{primeButtonsOnResume:false},down:new Set(['RightStickRight','RightStickUp']),
   window:{_desktopSelectionArc:{isOpen:()=>stickArchOpen},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
   mobileAutoTargetEnabled:()=>true,findAutoTarget:()=>stickTargetAvailable?{health:10}:null,
-  cycleAutoTarget:dir=>stickTransitions.push(dir),
+  cycleAutoTarget:(x,y)=>stickTransitions.push([x,y]),
 }; // Supplies only the production block's required context.
 vm.createContext(stickScope);
 vm.runInContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),stickScope);
@@ -204,46 +204,56 @@ function pollTargetStick(owner='camera') {
   vm.runInContext('(()=>{\n'+game.slice(stickStart,stickEnd)+'\n})()',stickScope);
 }
 pollTargetStick();
-assert.deepEqual(stickTransitions,[1],'first right flick cycles once');
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'first right flick cycles once');
 assert.equal(stickScope.down.size,0,'flick does not fire remapped right-stick buttons');
 assert.equal(stickScope.controllerCameraX,0,'flick does not independently turn the camera');
 pollTargetStick();
-assert.deepEqual(stickTransitions,[1],'held stick cannot repeatedly cycle');
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'held stick cannot repeatedly cycle');
 stickScope.rx=-0.85; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
-assert.deepEqual(stickTransitions,[1],'reversing direction without neutral is still the same gesture');
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'reversing direction without neutral is still the same gesture');
 stickArchOpen=true; pollTargetStick('selection');
 stickArchOpen=false; pollTargetStick();
-assert.deepEqual(stickTransitions,[1],'closing selection menu cannot trigger a held target flick');
-stickScope.rx=0; pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'closing selection menu cannot trigger a held target flick');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
 stickScope.rx=-0.85; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
-assert.deepEqual(stickTransitions,[1,-1],'neutral then left flick switches target');
-stickScope.rx=-0.3; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'neutral then left flick switches target');
+stickScope.rx=-0.3; stickScope.controllerCameraX=-0.3; stickScope.controllerCameraY=0.1; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+assert.equal(stickScope.controllerCameraX,0,'target-owned return-to-neutral does not rotate camera');
+assert.equal(stickScope.controllerCameraY,0,'target-owned return-to-neutral suppresses both axes');
 assert.equal(stickScope.down.size,0,'releasing the stick cannot trigger a remapped input while it crosses the threshold');
-stickScope.rx=0; pollTargetStick();
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
 stickTargetAvailable=false; stickScope.rx=0.85; stickScope.down=new Set(['RightStickRight']); stickScope.controllerCameraX=0.85;
 pollTargetStick();
 assert(stickScope.down.has('RightStickRight'),'no target leaves original stick binding available');
 assert.equal(stickScope.controllerCameraX,0.85,'no target leaves camera controls intact');
 
 // A remapped world input must outrank target selection until neutral.
-stickScope.rx=0; pollTargetStick();
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
 stickTargetAvailable=true;
 stickScope.rx=.85; stickScope.down=new Set(['RightStickRight']);
 assert.equal(stickScope.router.routePhysical('interactA','press',{source:'controller:RightStickRight'},()=>true),true);
 pollTargetStick();
-assert.deepEqual(stickTransitions,[1,-1],'owned world press cannot cycle targets');
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'owned world press cannot cycle targets');
 assert.equal(stickScope.down.has('RightStickRight'),true,'world press retains its physical release');
 stickScope.router.routePhysical(null,'release',{source:'controller:RightStickRight'});
 pollTargetStick();
-assert.deepEqual(stickTransitions,[1,-1],'release cannot trigger a deferred target change');
-stickScope.rx=0; pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'release cannot trigger a deferred target change');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
 // Contextual arches retain raw physical stick-button state for matching release;
 // the final gameplay dispatch separately suppresses new virtual stick presses.
 stickScope.heldControllerArch=true; stickArchOpen=true; stickScope.rx=.85;
 stickScope.down=new Set(['RightStickRight']); pollTargetStick('ammo selection');
 assert(stickScope.down.has('RightStickRight'),'stick-direction opener remains physically held while an arch is open');
-assert.deepEqual(stickTransitions,[1,-1],'arch navigation does not cycle targets');
-stickScope.heldControllerArch=false; stickArchOpen=false; stickScope.rx=0; pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'arch navigation does not cycle targets');
+stickScope.heldControllerArch=false; stickArchOpen=false; stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+// A vertical flick retains the same neutral latch and sends both analog axes.
+stickScope.ry=-0.85; stickScope.down=new Set(['RightStickUp']); pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0],[0,-0.85]],'vertical flick passes the full direction');
+stickScope.rx=0.7; stickScope.ry=-0.7; pollTargetStick();
+assert.equal(stickTransitions.length,3,'diagonal reversal without neutral remains latched');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+stickScope.rx=0.6; stickScope.ry=0.6; pollTargetStick();
+assert.deepEqual(stickTransitions[3],[0.6,0.6],'diagonal flick keeps both components');
 // The actual wheel handler must only cycle when no held selector/menu owns scrolling.
 const wheelStart=game.indexOf('      function handleGameWheel('); // Game wheel priority/target selection function.
 const wheelEnd=game.indexOf("      window.addEventListener('wheel'",wheelStart); // End before DOM listeners.
