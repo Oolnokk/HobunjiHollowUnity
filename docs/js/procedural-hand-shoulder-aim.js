@@ -143,6 +143,12 @@
       outputQuaternion: new THREE.Quaternion(),
     });
     const aimDebugSnapshotBySide = { left: makeAimDebugSnapshot(), right: makeAimDebugSnapshot() };
+    // Read the last actual, portrait-bound shoulder solve. Preview tools must not
+    // reset the pose to get a target, nor re-resolve a profile outside its wrapper.
+    rig.copySolvedShoulderForPreview = (side, out) => {
+      const snap = aimDebugSnapshotBySide[side];
+      return snap?.valid && out ? out.copy(snap.shoulder) : null;
+    };
 
     function aimDebugForSide(side) {
       const snap = aimDebugSnapshotBySide[side];
@@ -595,10 +601,6 @@
       if (disposed) return false;
       const socket = socketFor(side);
       const shoulder = shoulderInParent(side);
-      // The standalone Camera Geometry Lab can experiment with the actual solver's
-      // proximal target without moving the wrist or editing the authored anchors.
-      const previewShoulder = avatarRoot.userData?.cameraGeometryPreviewShoulder;
-      if (shoulder && typeof previewShoulder === 'function') previewShoulder(side, shoulder, parent, avatarRoot);
       const weights = weightsFor(side);
       if (!socket || !shoulder) {
         aimDebugSnapshotBySide[side].valid = false;

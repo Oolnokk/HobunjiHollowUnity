@@ -32,6 +32,11 @@
     const destination=planeZ-Math.sign(facing)*clearance;
     return z+(destination-z)*amount;
   }
+  function boundedShoulderDepth(z,planeZ,facing,clearance,grazing,maxShift){
+    // The first trial snapped any existing anchor depth to the opposite side.
+    // Limit total travel, not just clearance, to prevent a large lever arm.
+    return z+clamp(shoulderDepth(z,planeZ,facing,clearance,grazing)-z,-maxShift,maxShift);
+  }
   function mount({THREE,three,host,standalone}){
     if(!host)return null;
     host.hidden=!standalone;
@@ -48,8 +53,8 @@
       '<div class="lab-grid"><label>Orbit speed (°/s)<input id="labSpeed" type="range" min="-90" max="90" value="25"><output id="labSpeedOut"></output></label><label>Elevation (°)<input id="labElevation" type="range" min="-60" max="60" value="0"><output id="labElevationOut"></output></label>'+
       '<label>Yaw deadzone (°)<input id="labYawDead" type="range" min="0" max="40" value="8"><output id="labYawDeadOut"></output></label><label>Elevation deadzone (°)<input id="labPitchDead" type="range" min="0" max="26" value="5"><output id="labPitchDeadOut"></output></label></div>'+
       '<h2>Shoulder target experiment</h2><div class="lab-row"><label><input type="checkbox" id="labShoulder" checked> Behind portrait</label><label>Side <select id="labSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label></div>'+
-      '<div class="lab-grid"><label>Clearance (rig units)<input id="labClearance" type="range" min="0" max=".25" step=".005" value=".035"><output id="labClearanceOut"></output></label><label>Grazing transition (°)<input id="labGrazing" type="range" min="1" max="45" value="15"><output id="labGrazingOut"></output></label></div>'+
-      '<div class="small">Uses the existing shoulder/elbow solver; it does not force wing pixels to be hidden or bypass wrist limits. At edge-on, the correction blends back to the authored target.</div>'+
+      '<div class="lab-grid"><label>Clearance (rig units)<input id="labClearance" type="range" min="0" max=".06" step=".001" value=".012"><output id="labClearanceOut"></output></label><label>Grazing transition (°)<input id="labGrazing" type="range" min="1" max="45" value="15"><output id="labGrazingOut"></output></label><label>Maximum target travel (rig units)<input id="labMaxShift" type="range" min="0" max=".10" step=".001" value=".035"><output id="labMaxShiftOut"></output></label><label>Maximum hand tilt (°)<input id="labMaxTilt" type="range" min="0" max="30" step="1" value="10"><output id="labMaxTiltOut"></output></label></div>'+
+      '<div class="small">Tilts the already-posed hand around its existing wrist toward the corrected shoulder direction. Does not reset hand height, grip, pose, or scale. Target travel and tilt are capped; the shoulder may remain visible when a cap is reached. At edge-on, it blends back to the authored target.</div>'+
       '<h2>Geometry keyframes</h2><label>Rig object<select id="labTarget"><option value="">Waiting for rig…</option></select></label>'+
       '<div class="lab-row"><label>Yaw key<select id="labYaw"><option value="0">Front 0°</option><option value="1">Side +90°</option><option value="2">Back 180°</option><option value="3">Side −90°</option></select></label><label>Elevation key<select id="labPitch"><option value="0">Below −60°</option><option value="1" selected>Level 0°</option><option value="2">Above +60°</option></select></label><button id="labJump" type="button">View key</button></div>'+
       '<div class="lab-grid" id="labFields"></div><div class="lab-row"><button id="labResetKey" type="button">Reset key</button><button id="labResetTarget" type="button">Reset target</button><button id="labExport" type="button">Export JSON</button><button id="labImport" type="button">Import JSON</button><input id="labFile" type="file" accept=".json,application/json" hidden></div>'+
@@ -71,7 +76,7 @@
     for(const id of ['labTarget','labYaw','labPitch'])el(id).onchange=readKey;
     el('labResetKey').onclick=()=>{const set=frames.get(selected());if(set)delete set[key()];readKey();};
     el('labResetTarget').onclick=()=>{frames.delete(selected());readKey();};
-    for(const id of ['labSpeed','labElevation','labYawDead','labPitchDead','labClearance','labGrazing']){
+    for(const id of ['labSpeed','labElevation','labYawDead','labPitchDead','labClearance','labGrazing','labMaxShift','labMaxTilt']){
       const update=()=>el(id+'Out').textContent=el(id).value;
       el(id).addEventListener('input',update);update();
     }
@@ -79,7 +84,7 @@
     el('labJump').onclick=()=>{el('labOrbit').checked=false;el('labSweep').checked=false;
       three.rotY=-YAWS[numeric('labYaw')]*Math.PI/180;three.rotX=PITCHES[numeric('labPitch')]*Math.PI/180;
       el('labElevation').value=PITCHES[numeric('labPitch')];el('labElevationOut').textContent=el('labElevation').value;};
-    function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),shoulder:el('labShoulder').checked,side:el('labSide').value};}
+    function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value};}
     el('labExport').onclick=()=>{
       const data={version:1,settings:settings(),targets:Object.fromEntries(frames)};
       const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
@@ -99,7 +104,7 @@
           }next.set(path,parsed);
         }
         const s=data.settings||{};
-        for(const [id,prop] of [['labYawDead','yawDead'],['labPitchDead','pitchDead'],['labClearance','clearance'],['labGrazing','grazing']]){
+        for(const [id,prop] of [['labYawDead','yawDead'],['labPitchDead','pitchDead'],['labClearance','clearance'],['labGrazing','grazing'],['labMaxShift','maxShift'],['labMaxTilt','maxTilt']]){
           if(Number.isFinite(s[prop])){const input=el(id);input.value=clamp(s[prop],+input.min,+input.max);el(id+'Out').textContent=input.value;}
         }
         if(typeof s.shoulder==='boolean')el('labShoulder').checked=s.shoulder;
@@ -111,6 +116,39 @@
     let last=0,lastScan=-Infinity,lastStatus=-Infinity,root=null,rig=null,signature='';
     const cameraLocal=new THREE.Vector3(),cameraWorld=new THREE.Vector3(),cameraDirection=new THREE.Vector3();
     const scratch=new THREE.Vector3(),rotation=new THREE.Quaternion(),euler=new THREE.Euler(); // Shared scratch vectors and rotation for transient geometry transforms.
+    const oldTarget=new THREE.Vector3(),newTarget=new THREE.Vector3(),oldDirection=new THREE.Vector3(),newDirection=new THREE.Vector3(); // Shoulder ray endpoints and directions in socket-parent space.
+    const tilt=new THREE.Quaternion(),identity=new THREE.Quaternion(); // Relative rotation, never an absolute hand orientation.
+    function shoulderExperiment(side,plane,s,restore,diagnostics){
+      if(s.side!=='both'&&s.side!==side)return false;
+      const socket=rig?.group?.getObjectByName(side+'_hand_socket');
+      if(!socket?.parent||!rig.parent||!rig.copySolvedShoulderForPreview?.(side,oldTarget))return false;
+      // Read the shoulder from the last canonical solve, then convert the point
+      // from the actual rig parent to portrait space. Only portrait-local Z moves.
+      rig.parent.localToWorld(oldTarget);
+      scratch.copy(oldTarget);plane.worldToLocal(scratch);
+      const originalZ=scratch.z;
+      scratch.z=boundedShoulderDepth(originalZ,0,cameraDirection.z,s.clearance,s.grazing,s.maxShift);
+      const dz=scratch.z-originalZ;
+      newTarget.copy(scratch);plane.localToWorld(newTarget);
+      socket.parent.worldToLocal(oldTarget);socket.parent.worldToLocal(newTarget);
+      oldDirection.copy(oldTarget).sub(socket.position);
+      newDirection.copy(newTarget).sub(socket.position);
+      if(oldDirection.lengthSq()<1e-10||newDirection.lengthSq()<1e-10)return false;
+      oldDirection.normalize();newDirection.normalize();
+      tilt.setFromUnitVectors(oldDirection,newDirection);
+      const angle=2*Math.acos(clamp(Math.abs(tilt.w),0,1));
+      const maxTilt=s.maxTilt*Math.PI/180;
+      if(angle>maxTilt&&angle>1e-8)tilt.slerp(identity,1-maxTilt/angle).normalize();
+      const actualAngle=2*Math.acos(clamp(Math.abs(tilt.w),0,1));
+      // Keep the existing pose and calibration. Only the relative rotation is
+      // applied before draw, and restored afterwards. Never call useIdlePose.
+      if(actualAngle>1e-8){
+        restore.push([socket,socket.position.clone(),socket.quaternion.clone(),socket.scale.clone()]);
+        socket.quaternion.premultiply(tilt);socket.updateMatrix();
+      }
+      diagnostics.push(side+': target ΔZ '+dz.toFixed(3)+' · tilt '+(actualAngle*180/Math.PI).toFixed(1)+'° · wrist Y '+socket.position.y.toFixed(3)+' (unchanged)');
+      return true;
+    }
     function scan(now){
       if(root!==three.rigRoot||rig!==three.avatarModel?.userData?.proceduralHandRig){root=three.rigRoot;rig=three.avatarModel?.userData?.proceduralHandRig;lastScan=-Infinity;}
       if(now-lastScan<750)return;lastScan=now;
@@ -149,17 +187,11 @@
       const yaw=wrap(Math.atan2(cameraDirection.x,cameraDirection.z)*180/Math.PI);
       const pitch=Math.asin(clamp(cameraDirection.y,-1,1))*180/Math.PI;
       const s=settings(),enabled=el('labEnabled').checked,restore=[];
-      const prior=avatar.userData.cameraGeometryPreviewShoulder;
-      let corrected=false,correctedCount=0,geometryCount=0;
+      const diagnostics=[]; // Per-frame values are only shown at the existing throttled status update.
+      let correctedCount=0,geometryCount=0;
       try{
-        if(enabled&&s.shoulder&&rig?.useIdlePose){
-          avatar.userData.cameraGeometryPreviewShoulder=(side,point,parent)=>{
-            if(s.side!=='both'&&s.side!==side)return;
-            scratch.copy(point);parent.localToWorld(scratch);plane.worldToLocal(scratch);
-            scratch.z=shoulderDepth(scratch.z,0,cameraDirection.z,s.clearance,s.grazing);
-            plane.localToWorld(scratch);parent.worldToLocal(scratch);point.copy(scratch);correctedCount++;
-          };
-          corrected=true;rig.useIdlePose();
+        if(enabled&&s.shoulder&&rig){
+          for(const side of ['left','right'])if(shoulderExperiment(side,plane,s,restore,diagnostics))correctedCount++;
         }
         if(enabled)for(const [path,set] of frames){
           const node=objects.get(path);if(!node||!node.parent||!Object.keys(set).length)continue;
@@ -173,15 +205,16 @@
         draw();
       }finally{
         for(let i=restore.length-1;i>=0;i--){const [node,p,q,scale]=restore[i];node.position.copy(p);node.quaternion.copy(q);node.scale.copy(scale);node.updateMatrix();}
-        if(corrected){if(prior===undefined)delete avatar.userData.cameraGeometryPreviewShoulder;else avatar.userData.cameraGeometryPreviewShoulder=prior;rig.useIdlePose();}
+        // Restore the exact animated transforms, not a newly generated idle pose.
+        for(const [node] of restore)node.updateMatrixWorld(true);
       }
       if(now-lastStatus>200){
         lastStatus=now;
         const active=weights(yaw,pitch,s.yawDead,s.pitchDead).filter(([,w])=>w>.001).map(([k,w])=>YAWS[k%4]+'°/'+PITCHES[Math.floor(k/4)]+'° '+Math.round(w*100)+'%').join(' · ');
-        el('labStatus').textContent='Camera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Experiment active':'BASELINE (all experiments off)')+' · '+geometryCount+' transformed object(s)\nShoulder solver: '+(correctedCount?correctedCount+' target(s) adjusted':s.shoulder&&enabled?'waiting for shoulder rig / hook':'off')+'\n'+objects.size+' selectable rig objects';
+        el('labStatus').textContent='Camera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Experiment active':'BASELINE (all experiments off)')+' · '+geometryCount+' transformed object(s)\nShoulder solver: '+(correctedCount?correctedCount+' target(s) adjusted':s.shoulder&&enabled?'waiting for shoulder rig / hook':'off')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
       }
     }
     return {render};
   }
-  global.HobunjiCameraGeometryLab={mount,weights,blend,shoulderDepth};
+  global.HobunjiCameraGeometryLab={mount,weights,blend,shoulderDepth,boundedShoulderDepth};
 })(typeof window==='undefined'?globalThis:window);
