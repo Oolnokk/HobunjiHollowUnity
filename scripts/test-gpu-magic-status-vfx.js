@@ -89,16 +89,16 @@ for(const object of [main,warp,rocks]){const builder=new T.WGSLNodeBuilder(objec
 planar.begin(camera,2);planar.add('windblownStamina',anatomy,0,{x:-1,y:0});planar.end();main.getMatrixAt(0,b);assert.ok(a.elements[0]*b.elements[0]<0,'reversing imposed wind reverses streak direction');assert.equal(planar.debugSnapshot().canonicalFireAnchors,0);assert.equal(retired,8);
 planar.dispose();assert.equal(scene.children.length,0);
 delete context.AuthoredFurniture;
-// Pure refraction contributes no tinted instances, but counts against the
-// same admission cap and is lifted above the anatomical head.
+// Demented's firefly swarm uses a single admitted field and enchantment tint.
 context.HobunjiRenderer={nodeMaterials:true};
-const halo=G.createBatch(scene,1);halo.begin(camera,1);halo.add('dementedStamina',anatomy);halo.add('guardianHealth',anatomy);halo.end();
-const h=halo.debugSnapshot();assert.equal(h.anchors,1);assert.equal(h.lightAnchors,1);assert.equal(h.pureHalos,1);assert.equal(h.warpAnchors,0);assert.equal(h.dropped,1);
-const haloMesh=scene.children.find(o=>o.name==='gpu_magic_status_batch'),haloMatrix=new T.Matrix4();haloMesh.getMatrixAt(0,haloMatrix);
-assert.ok(haloMatrix.elements[13]>.7,'pure halo sits above the head');
-assert.equal(scene.children.find(o=>o.name==='gpu_magic_status_batch').visible,true);
+const halo=G.createBatch(scene,1);halo.begin(camera,1);halo.add('dementedStamina',anatomy,0,null,undefined,'#32b4e5');halo.add('guardianHealth',anatomy);halo.end();
+const h=halo.debugSnapshot();assert.equal(h.anchors,1);assert.equal(h.lightAnchors,1);assert.equal(h.pureHalos,0);assert.equal(h.mentalMotifs.fireflies,1);assert.equal(h.warpAnchors,0);assert.equal(h.dropped,1);
+const haloMesh=scene.children.find(o=>o.name==='gpu_magic_fireflies_batch'),haloMatrix=new T.Matrix4();haloMesh.getMatrixAt(0,haloMatrix);
+assert.ok(Math.abs(haloMatrix.elements[13]-.7)<1e-6,'fireflies surround the head');
+const expectedFireflyTint=new T.Color('#32b4e5'),fireflyTint=haloMesh.geometry.attributes.fieldTint;
+assert.ok(Math.abs(fireflyTint.getX(0)-expectedFireflyTint.r)<1e-6);assert.ok(Math.abs(fireflyTint.getY(0)-expectedFireflyTint.g)<1e-6);assert.ok(Math.abs(fireflyTint.getZ(0)-expectedFireflyTint.b)<1e-6);
 const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scene;hb.build();assert.match(hb.fragmentShader,/@fragment/);
-const haloKey=G.layoutKey('dementedStamina','head');context.HobunjiGpuAuraLayout.set(haloKey,{scale:[2,1,1],offset:[.1,.2,0]});halo.begin(camera,2);halo.add('dementedStamina',anatomy);halo.end();haloMesh.getMatrixAt(0,haloMatrix);assert.ok(Math.abs(haloMatrix.elements[12]-.1)<.01);assert.ok(haloMatrix.elements[13]>.9);assert.ok(haloMatrix.elements[0]>2);context.HobunjiGpuAuraLayout.reset(haloKey);
+const haloKey=G.layoutKey('dementedStamina','headParticles');context.HobunjiGpuAuraLayout.set(haloKey,{scale:[2,1,1],offset:[.1,.2,0]});halo.begin(camera,2);halo.add('dementedStamina',anatomy);halo.end();haloMesh.getMatrixAt(0,haloMatrix);assert.ok(Math.abs(haloMatrix.elements[12]-.1)<.01);assert.ok(Math.abs(haloMatrix.elements[13]-.9)<1e-6);assert.ok(haloMatrix.elements[0]>2);context.HobunjiGpuAuraLayout.reset(haloKey);
 halo.dispose();assert.equal(scene.children.length,0);
 context.HobunjiRenderer={nodeMaterials:false};
 const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,1);noWarp.dispose();
@@ -195,17 +195,23 @@ for(const nodeMaterials of [false,true]){
  daughters.dispose();
 }
 scene.remove(daughterRoot);daughterSource.geometry.dispose();daughterSource.material.dispose();assert.equal(scene.children.length,0);
-// Mental effects float around the head, not on the authored eye points.
+// Each mental status owns a different motif, with the existing hand asset
+// injected as a synthetic geometry in the headless fixture (no network loader).
+const dreadFixture=new T.BoxGeometry(.6,1,.35);dreadFixture.translate(0,.5,0);
 for(const nodeMaterials of [false,true]){
- context.HobunjiRenderer={nodeMaterials};const batch=G.createBatch(scene,8);
- batch.begin(camera,1);for(const id of ['entrancedHealth','panickedStamina','falseBearing','dread']){assert.ok(G.isEnabled(id));batch.add(id,anatomy);}
+ context.HobunjiRenderer={nodeMaterials};const batch=G.createBatch(scene,12,{dreadGeometry:dreadFixture});
+ batch.begin(camera,1);for(const id of ['entrancedHealth','panickedStamina','falseBearing','dread','dementedStamina']){assert.ok(G.isEnabled(id));batch.add(id,anatomy,0,null,undefined,'#33dd99');}
  batch.add('hypedStamina',anatomy,0,null,0,null,'eyes');batch.end();
- const stats=batch.debugSnapshot();assert.equal(stats.headFields,5);assert.equal(stats.anchors,5);assert.equal(stats.limbAnchors,0);assert.equal(stats.surroundingParticles,70);assert.equal(stats.drawCalls,1);
- assert.equal(G.targets.eyes,undefined);assert.ok(!G.animations.includes('Shout'));
- const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);assert.ok(Math.abs(matrix.elements[13]-.7)<1e-6);
+ const stats=batch.debugSnapshot();assert.equal(stats.headFields,5);assert.equal(stats.anchors,7);assert.equal(stats.dreadHands,2);assert.equal(stats.limbAnchors,2);assert.equal(stats.surroundingParticles,28);assert.equal(stats.drawCalls,6);
+ for(const kind of ['fireflies','rearFlames','ribbon']){assert.equal(stats.mentalMotifs[kind],1);const object=scene.children.find(o=>o.name==='gpu_magic_'+kind+'_batch');assert.ok(object?.visible);assert.ok(object.geometry.index.count>100);const color=object.geometry.attributes.fieldTint,c=new T.Color('#33dd99');assert.ok(Math.abs(color.getY(0)-c.g)<1e-6);
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(object,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else{assert.match(object.material.vertexShader,/motifParam/);if(kind==='fireflies')assert.match(object.material.vertexShader,/fly\(at/);if(kind==='rearFlames')assert.match(object.material.vertexShader,/-\.25-u\*\.72/);}}
+ const paws=scene.children.filter(o=>o.visible&&o.geometry===dreadFixture&&o.name.startsWith('gpu_magic_limb_light'));assert.equal(paws.length,2);assert.ok(paws[0].matrix.elements[12]<0&&paws[1].matrix.elements[12]>0);assert.ok(paws[0].matrix.determinant()*paws[1].matrix.determinant()<0);assert.ok(paws[0].material.uniforms.spiritTint.value.r>.8);
+ const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);assert.ok(Math.abs(matrix.elements[13]-.7)<1e-6);assert.equal(field.geometry.attributes.fieldStyle.getY(0),14);
+ batch.begin(camera,2);batch.add('resoluteHealth',anatomy);batch.add('soulweightedHealth',anatomy);batch.add('sicced',anatomy);batch.end();assert.equal(field.geometry.attributes.fieldStyle.getY(0),5);assert.equal(field.geometry.attributes.fieldStyle.getY(1),7);assert.equal(field.geometry.attributes.fieldStyle.getY(2),10);assert.equal(stats.mentalMotifs.fireflies,1);
  if(nodeMaterials){const builder=new T.WGSLNodeBuilder(field,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else assert.match(field.material.vertexShader,/moteIndex/);
- batch.dispose();assert.equal(scene.children.length,0);
+ assert.equal(batch.debugSnapshot().mentalMotifs.fireflies,0);assert.equal(paws[0].visible,false);batch.dispose();assert.equal(scene.children.length,0);
 }
+dreadFixture.dispose();
 // Static casing geometry and direction are independent of live movement.
 const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
 const casingAnatomy={...anatomy,surfaceNode:()=>casingRoot};
