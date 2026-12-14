@@ -231,7 +231,7 @@ const variantFor=Object.freeze({windblownStamina:1,currentStamina:1,frostbittenS
 function limbMaterial(T,node,isWarp){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.FrontSide};
  const make=(value)=>({value});
- const values={uTime:0,shape:7,speed:1,phase:0,tint:new T.Color(),center:new T.Vector3(),extent:new T.Vector3(1,1,1),localFlow:new T.Vector3(1,0,0),screenFlow:new T.Vector2(1,0),up:new T.Vector3(0,1,0),stack:new T.Vector4(),plumes:new T.Vector3(),trails:new T.Vector3(),blobs:new T.Vector3(),windTint:new T.Color(),stormTint:new T.Color(),rockTint:new T.Color(),shadowTint:new T.Color()};
+ const values={uTime:0,shape:7,speed:1,phase:0,tint:new T.Color(),center:new T.Vector3(),extent:new T.Vector3(1,1,1),localFlow:new T.Vector3(1,0,0),windFlow:new T.Vector3(1,0,0),screenFlow:new T.Vector2(1,0),up:new T.Vector3(0,1,0),stack:new T.Vector4(),plumes:new T.Vector3(),trails:new T.Vector3(),blobs:new T.Vector3(),windTint:new T.Color(),stormTint:new T.Color(),rockTint:new T.Color(),shadowTint:new T.Color()};
  if(node){
    const N=T.TSL,{uniform,positionLocal,normalView,varying,vec2,vec3,vec4,atan,sin,cos,abs,max,clamp,smoothstep,mix,step,screenUV,screenSize,viewportSharedTexture,normalize}=N;
    const u=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,uniform(v)])),m=new T.NodeMaterial();Object.assign(m,common);m.uniforms=u;
@@ -241,17 +241,17 @@ function limbMaterial(T,node,isWarp){
    // curve, and independent channels add instead of replacing one another.
    const top=smoothstep(-.25,1,q.dot(u.up)),back=smoothstep(-.15,1,q.dot(u.localFlow).negate()),ang=atan(q.z,q.x);
    const key=(phase)=>smoothstep(-.85,.85,sin(phase));
-   const plumeA=top.mul(key(time.mul(9).add(ang.mul(3))).mul(.85).add(.30));
-   const plumeB=top.mul(key(time.mul(11).sub(ang.mul(4))).mul(.92).add(.22));
-   const plumeC=top.mul(key(time.mul(5).add(ang.mul(2))).mul(.70).add(.42));
+   const plumeA=top.mul(top).mul(key(time.mul(9).add(ang.mul(3))).mul(1.05).add(.32));
+   const plumeB=top.mul(abs(sin(ang.mul(2))).mul(.85).add(.15)).mul(key(time.mul(11).sub(ang.mul(4))).mul(1.15).add(.48));
+   const plumeC=top.mul(smoothstep(-.7,.6,q.dot(u.localFlow))).mul(key(time.mul(5).add(ang.mul(2))).mul(.85).add(.65));
    const plume=vec3(plumeA,plumeB,plumeC).dot(u.plumes).div(max(1,u.plumes.x.add(u.plumes.y).add(u.plumes.z)));
-   const wakeA=back.mul(key(time.mul(6).add(q.y.mul(3))).mul(.65).add(.62));
-   const wakeB=back.mul(key(time.mul(8).add(ang.mul(3))).mul(.95).add(.40));
-   const wakeC=back.mul(key(time.mul(4).add(q.y.mul(6))).mul(.50).add(.52));
+   const wakeA=back.mul(back).mul(key(time.mul(6).add(q.y.mul(3))).mul(.65).add(1.05));
+   const wakeB=back.mul(abs(sin(ang.mul(2))).mul(.90).add(.10)).mul(key(time.mul(8).add(ang.mul(3))).mul(.95).add(.80));
+   const wakeC=back.mul(smoothstep(-.6,.5,q.dot(u.up))).mul(key(time.mul(4).add(q.y.mul(6))).mul(.70).add(.38));
    const wake=vec3(wakeA,wakeB,wakeC).dot(u.trails).div(max(1,u.trails.x.add(u.trails.y).add(u.trails.z)));
    const blobA=sin(time.mul(4.2).add(q.x.mul(4)).add(q.z.mul(3))).mul(.24);
-   const blobB=sin(time.mul(3.1).add(q.y.mul(2))).mul(.29);
-   const blobC=sin(time.mul(5.1).add(ang.mul(5)).add(q.y.mul(4))).mul(.25);
+   const blobB=sin(time.mul(3.1).add(q.y.mul(.6))).mul(.34);
+   const blobC=sin(time.mul(5.1).add(ang.mul(5)).add(q.y.mul(4))).mul(.38);
    const blob=vec3(blobA,blobB,blobC).dot(u.blobs).div(max(1,u.blobs.x.add(u.blobs.y).add(u.blobs.z)));
    const sway=vec3(sin(time.mul(7).add(q.y.mul(5))),0,cos(time.mul(8).add(q.x.mul(4)))).mul(plume.mul(.22));
    const delta=u.up.mul(plume).sub(u.localFlow.mul(wake)).add(q.mul(blob)).add(sway);
@@ -260,7 +260,7 @@ function limbMaterial(T,node,isWarp){
    const band=(x,w)=>smoothstep(w*.3,w,abs(x)).oneMinus();
    const belt=band(sin(lat.mul(14).add(sin(angle.mul(3).sub(gust.mul(.7))).mul(.85)).add(sin(angle.mul(7).add(gust)).mul(.28))),.34);
    const storm=max(belt.mul(smoothstep(-.35,.55,sin(angle.mul(3).sub(gust).add(lat.mul(5))))),band(sin(lat.mul(21).sub(angle.mul(2)).add(sin(angle.mul(5).add(gust.mul(1.2))).mul(.7))),.20).mul(smoothstep(0,.8,sin(angle.mul(4).add(gust.mul(1.6))))).mul(.85));
-   const along=p.dot(u.localFlow),wind=band(sin(lat.mul(13).add(sin(along.mul(5)).mul(.65))),.30).mul(smoothstep(-.3,.6,sin(along.mul(7).sub(t.mul(4)))));
+   const along=p.dot(u.localFlow),windAlong=p.dot(u.windFlow),wind=band(sin(lat.mul(13).add(sin(windAlong.mul(5)).mul(.65))),.30).mul(smoothstep(-.3,.6,sin(windAlong.mul(7).sub(t.mul(4)))));
    const hot=band(sin(angle.mul(3).add(lat.mul(7)).sub(t)),.25).mul(.4),dark=band(sin(angle.mul(4).sub(lat.mul(12)).sub(t.mul(2))),.3);
    // Spatially separate the active families instead of averaging their
    // colors into gray. Plumes stay cold, rear wakes stay hot, lobes dark.
@@ -270,7 +270,7 @@ function limbMaterial(T,node,isWarp){
    const ink=wind.mul(w0).add(storm.mul(w1)).add(hot.mul(w2)).add(dark.mul(w3)).div(sum);
    if(isWarp){
      const wave=sin(angle.mul(5).add(lat.mul(18)).sub(gust).add(sin(angle.mul(3).add(t.mul(2))).mul(.7)));
-     const shift=u.screenFlow.mul(sin(along.mul(8).sub(t.mul(3))).mul(9).mul(u.stack.x)).add(n.xy.mul(wave.mul(16).mul(u.stack.y).add(u.stack.w.mul(24))));
+     const shift=u.screenFlow.mul(sin(windAlong.mul(8).sub(t.mul(3))).mul(9).mul(u.stack.x)).add(n.xy.mul(wave.mul(16).mul(u.stack.y).add(u.stack.w.mul(24))));
      const sample=viewportSharedTexture(clamp(screenUV.add(shift.mul(vec2(1,-1)).div(screenSize)),.001,.999)).rgb;
      m.fragmentNode=vec4(sample,mix(.32,.63,u.stack.w));
    }else{
@@ -283,17 +283,17 @@ function limbMaterial(T,node,isWarp){
  }
  const uniforms=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,make(v)]));
  if(isWarp)Object.assign(uniforms,{sceneColor:make(null),sceneDepth:make(null),resolution:make(new T.Vector2(1,1))});
- const vertex="uniform vec3 center,extent,up,localFlow,plumes,trails,blobs;uniform float uTime,phase;varying vec3 vP,vN;float key(float p){return smoothstep(-.85,.85,sin(p));}void main(){vec3 q=(position-center)/extent;vP=q;vN=normalize(normalMatrix*normal);float t=uTime+phase,top=smoothstep(-.25,1.0,dot(q,up)),back=smoothstep(-.15,1.0,-dot(q,localFlow)),a=atan(q.z,q.x);vec3 p=vec3(top*(key(t*9.0+a*3.0)*.85+.30),top*(key(t*11.0-a*4.0)*.92+.22),top*(key(t*5.0+a*2.0)*.70+.42));vec3 w=vec3(back*(key(t*6.0+q.y*3.0)*.65+.62),back*(key(t*8.0+a*3.0)*.95+.40),back*(key(t*4.0+q.y*6.0)*.50+.52));vec3 b=vec3(sin(t*4.2+q.x*4.0+q.z*3.0)*.24,sin(t*3.1+q.y*2.0)*.29,sin(t*5.1+a*5.0+q.y*4.0)*.25);float plume=dot(p,plumes)/max(1.0,plumes.x+plumes.y+plumes.z),wake=dot(w,trails)/max(1.0,trails.x+trails.y+trails.z),blob=dot(b,blobs)/max(1.0,blobs.x+blobs.y+blobs.z);vec3 sway=vec3(sin(t*7.0+q.y*5.0),0.0,cos(t*8.0+q.x*4.0))*plume*.22;vec3 pos=center+(q+up*plume-localFlow*wake+q*blob+sway)*extent;gl_Position=projectionMatrix*modelViewMatrix*vec4(pos,1.0);}";
- const prefix='uniform float uTime,shape,speed,phase;uniform vec3 tint,localFlow,up,windTint,stormTint,rockTint,shadowTint;uniform vec4 stack;uniform vec2 screenFlow;varying vec3 vP,vN;float band(float x,float w){return 1.0-smoothstep(w*.3,w,abs(x));}void main(){vec3 p=vP,n=normalize(vN);float edge=1.0-smoothstep(0.0,1.0,abs(n.z)),t=uTime*speed+phase,gust=t*3.8,angle=atan(p.z,p.x),lat=p.y*.84+p.x*.22+p.z*.49,along=dot(p,localFlow);';
- const ink='float belt=band(sin(lat*14.0+.85*sin(angle*3.0-gust*.7)+.28*sin(angle*7.0+gust)),.34);float storm=max(belt*smoothstep(-.35,.55,sin(angle*3.0-gust+lat*5.0)),band(sin(lat*21.0-angle*2.0+.7*sin(angle*5.0+gust*1.2)),.20)*smoothstep(0.0,.8,sin(angle*4.0+gust*1.6))*.85);float wind=band(sin(lat*13.0+.65*sin(along*5.0)),.30)*smoothstep(-.3,.6,sin(along*7.0-t*4.0));float hot=band(sin(angle*3.0+lat*7.0-t),.25)*.4,dark=band(sin(angle*4.0-lat*12.0-t*2.0),.3);float w0=stack.x*(wind*.6+.35),w1=stack.y*(smoothstep(-.45,.85,dot(p,up))*.7+.35),w2=stack.z*(smoothstep(-.45,.85,-along)*.75+.35),w3=stack.w*(dark*.50+.40),sum=max(.001,w0+w1+w2+w3);float ink=(wind*w0+storm*w1+hot*w2+dark*w3)/sum;';
+ const vertex="uniform vec3 center,extent,up,localFlow,plumes,trails,blobs;uniform float uTime,phase;varying vec3 vP,vN;float key(float p){return smoothstep(-.85,.85,sin(p));}void main(){vec3 q=(position-center)/extent;vP=q;vN=normalize(normalMatrix*normal);float t=uTime+phase,top=smoothstep(-.25,1.0,dot(q,up)),back=smoothstep(-.15,1.0,-dot(q,localFlow)),a=atan(q.z,q.x);vec3 p=vec3(top*top*(key(t*9.0+a*3.0)*1.05+.32),top*(abs(sin(a*2.0))*.85+.15)*(key(t*11.0-a*4.0)*1.15+.48),top*smoothstep(-.7,.6,dot(q,localFlow))*(key(t*5.0+a*2.0)*.85+.65));vec3 w=vec3(back*back*(key(t*6.0+q.y*3.0)*.65+1.05),back*(abs(sin(a*2.0))*.90+.10)*(key(t*8.0+a*3.0)*.95+.80),back*smoothstep(-.6,.5,dot(q,up))*(key(t*4.0+q.y*6.0)*.70+.38));vec3 b=vec3(sin(t*4.2+q.x*4.0+q.z*3.0)*.24,sin(t*3.1+q.y*.6)*.34,sin(t*5.1+a*5.0+q.y*4.0)*.38);float plume=dot(p,plumes)/max(1.0,plumes.x+plumes.y+plumes.z),wake=dot(w,trails)/max(1.0,trails.x+trails.y+trails.z),blob=dot(b,blobs)/max(1.0,blobs.x+blobs.y+blobs.z);vec3 sway=vec3(sin(t*7.0+q.y*5.0),0.0,cos(t*8.0+q.x*4.0))*plume*.22;vec3 pos=center+(q+up*plume-localFlow*wake+q*blob+sway)*extent;gl_Position=projectionMatrix*modelViewMatrix*vec4(pos,1.0);}";
+ const prefix='uniform float uTime,shape,speed,phase;uniform vec3 tint,localFlow,windFlow,up,windTint,stormTint,rockTint,shadowTint;uniform vec4 stack;uniform vec2 screenFlow;varying vec3 vP,vN;float band(float x,float w){return 1.0-smoothstep(w*.3,w,abs(x));}void main(){vec3 p=vP,n=normalize(vN);float edge=1.0-smoothstep(0.0,1.0,abs(n.z)),t=uTime*speed+phase,gust=t*3.8,angle=atan(p.z,p.x),lat=p.y*.84+p.x*.22+p.z*.49,along=dot(p,localFlow),windAlong=dot(p,windFlow);';
+ const ink='float belt=band(sin(lat*14.0+.85*sin(angle*3.0-gust*.7)+.28*sin(angle*7.0+gust)),.34);float storm=max(belt*smoothstep(-.35,.55,sin(angle*3.0-gust+lat*5.0)),band(sin(lat*21.0-angle*2.0+.7*sin(angle*5.0+gust*1.2)),.20)*smoothstep(0.0,.8,sin(angle*4.0+gust*1.6))*.85);float wind=band(sin(lat*13.0+.65*sin(windAlong*5.0)),.30)*smoothstep(-.3,.6,sin(windAlong*7.0-t*4.0));float hot=band(sin(angle*3.0+lat*7.0-t),.25)*.4,dark=band(sin(angle*4.0-lat*12.0-t*2.0),.3);float w0=stack.x*(wind*.6+.35),w1=stack.y*(smoothstep(-.45,.85,dot(p,up))*.7+.35),w2=stack.z*(smoothstep(-.45,.85,-along)*.75+.35),w3=stack.w*(dark*.50+.40),sum=max(.001,w0+w1+w2+w3);float ink=(wind*w0+storm*w1+hot*w2+dark*w3)/sum;';
  const color='vec3 cold0=mix(windTint,vec3(1.0),clamp(wind*.82+edge*.24,0.0,.94)),cold1=mix(stormTint,vec3(1.0),clamp(storm*.82+edge*.24,0.0,.94)),fire=mix(rockTint*.65,vec3(1.0,.85,.37),.4+hot*.45),shadow=mix(vec3(.012,.007,.023),shadowTint*.62,clamp(edge*.65+dark*.35,0.0,.85));gl_FragColor=vec4((cold0*w0+cold1*w1+fire*w2+shadow*w3)/sum,clamp(.36+ink*.50+edge*.23,0.0,.94));';
- const warp='vec2 screen=gl_FragCoord.xy/resolution;if(gl_FragCoord.z>texture2D(sceneDepth,screen).x+.00015)discard;float wave=sin(angle*5.0+lat*18.0-gust+.7*sin(angle*3.0+t*2.0));vec2 shift=screenFlow*sin(along*8.0-t*3.0)*9.0*stack.x+n.xy*(wave*16.0*stack.y+24.0*stack.w);gl_FragColor=vec4(texture2D(sceneColor,clamp(screen+shift/resolution,vec2(.001),vec2(.999))).rgb,mix(.32,.63,stack.w));';
+ const warp='vec2 screen=gl_FragCoord.xy/resolution;if(gl_FragCoord.z>texture2D(sceneDepth,screen).x+.00015)discard;float wave=sin(angle*5.0+lat*18.0-gust+.7*sin(angle*3.0+t*2.0));vec2 shift=screenFlow*sin(windAlong*8.0-t*3.0)*9.0*stack.x+n.xy*(wave*16.0*stack.y+24.0*stack.w);gl_FragColor=vec4(texture2D(sceneColor,clamp(screen+shift/resolution,vec2(.001),vec2(.999))).rgb,mix(.32,.63,stack.w));';
  return new T.ShaderMaterial({...common,depthTest:!isWarp,name:isWarp?'gpu_magic_limb_refraction_glsl':'gpu_magic_limb_light_glsl',uniforms,vertexShader:vertex,fragmentShader:(isWarp?'uniform sampler2D sceneColor,sceneDepth;uniform vec2 resolution;':'')+prefix+(isWarp?warp:ink+color)+'\n#include <encodings_fragment>\n}'});
 }
 // Bounded pools of surface draws; originals keep their geometry/material and
 // transforms. Each admitted anchor can use multiple visible GLB primitives.
 function createLimbPool(T,scene,node,warpContext,limit){
- const cap=Math.min(24,limit*3),slots=[],bindings=new WeakMap(),bounds=new WeakMap(),active=new Map(); // One record per live limb, shared by all planar statuses.
+ const cap=Math.min(24,limit*3),slots=[],bindings=new WeakMap(),bounds=new WeakMap(),active=new Map(),records=[]; // Reusable records, one per admitted limb. One record per live limb, shared by all planar statuses.
  const center=new T.Vector3(),extent=new T.Vector3(),localFlow=new T.Vector3(),worldFlow=new T.Vector3(),screenFlow=new T.Vector2(),expanded=new T.Matrix4(),offset=new T.Matrix4(),inverseWorld=new T.Matrix4();
  let used=0,anchors=0,warpDraws=0,clock=0,stacked=0;
  function parts(root){
@@ -305,7 +305,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
  function geometryBounds(g){let b=bounds.get(g);if(b)return b;g.computeBoundingBox?.();if(!g.boundingBox||g.boundingBox.isEmpty())return null;g.boundingBox.getCenter(center);g.boundingBox.getSize(extent).multiplyScalar(.5);extent.set(Math.max(.0001,extent.x),Math.max(.0001,extent.y),Math.max(.0001,extent.z));b={center:center.clone(),extent:extent.clone()};bounds.set(g,b);return b;}
  function makeMesh(geometry,material){const o=new T.Mesh(geometry,material);o.name=material.name;o.matrixAutoUpdate=false;o.frustumCulled=false;o.visible=false;o.raycast=()=>{};o.renderOrder=material.name.includes('refraction')?900:3;o.userData.noOutline=true;o.userData.hobunjiNoOutline=true;o.userData.particleCompositor=true;scene.add(o);return o;}
  function slotAt(i,g){let s=slots[i];if(!s){s={light:makeMesh(g,limbMaterial(T,node,false)),warp:null,detach:null};slots.push(s);}return s;}
- function uniforms(m,p,phase,b){const u=m.uniforms;u.uTime.value=clock;u.shape.value=p.shape;u.speed.value=p.speed;u.phase.value=phase;u.tint.value.setHex(p.tint);u.center.value.copy(b.center);u.extent.value.copy(b.extent);u.localFlow.value.copy(localFlow);u.screenFlow.value.copy(screenFlow);}
+ function uniforms(m,p,phase,b){const u=m.uniforms;u.uTime.value=clock;u.shape.value=p.shape;u.speed.value=p.speed;u.phase.value=phase;u.tint.value.setHex(p.tint);u.center.value.copy(b.center);u.extent.value.copy(b.extent);u.localFlow.value.copy(localFlow);u.windFlow.value.copy(localFlow);u.screenFlow.value.copy(screenFlow);}
  function place(object,g){object.geometry=g;object.matrix.copy(expanded);object.matrixWorldNeedsUpdate=true;object.visible=true;}
  function resetChannels(m,o){
    const u=m.uniforms;u.stack.value.set(0,0,0,0);u.plumes.value.set(0,0,0);u.trails.value.set(0,0,0);u.blobs.value.set(0,0,0);
@@ -318,8 +318,8 @@ function createLimbPool(T,scene,node,warpContext,limit){
    const channel=k<=1?u.plumes:k===2?u.trails:u.blobs;channel.value.setComponent(variant,1);
    if(direction&&((k===2)||k===0)){
      worldFlow.set(Number(direction.x)||0,0,Number(direction.y)||0);
-     if(worldFlow.lengthSq()>1e-8)u.localFlow.value.copy(worldFlow).transformDirection(inverseWorld.copy(o.matrixWorld).invert());
-     u.screenFlow.value.set(fx,fy);
+     if(worldFlow.lengthSq()>1e-8)(k===0?u.windFlow:u.localFlow).value.copy(worldFlow).transformDirection(inverseWorld.copy(o.matrixWorld).invert());
+     if(k===0)u.screenFlow.value.set(fx,fy);
    }
  }
  function merge(record,p,variant,direction,fx,fy){
@@ -346,7 +346,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    const list=parts(root);let demand=0;for(const o of list)if(visible(o,root)&&geometryBounds(o.geometry))demand++;
    if(!demand||demand>cap-used)return false;
    root.updateWorldMatrix(true,true);worldFlow.set(direction?.x||0,0,direction?.y||0);if(worldFlow.lengthSq()<1e-8)worldFlow.set(1,0,0);screenFlow.set(fx,fy);
-   const record={start:used,end:used,rock:p.shape===8,frame:new T.Matrix4(),mask:0};
+   const record=records[anchors]||(records[anchors]={frame:new T.Matrix4()});record.start=record.end=used;record.rock=p.shape===8;record.mask=0;record.fire=false;
    let largest=0; // Use the main visible limb primitive, not the wrist socket, to fit the rock cloud.
    for(const o of list){
      if(!visible(o,root))continue;const b=geometryBounds(o.geometry);if(!b)continue;
@@ -382,7 +382,7 @@ function createLimbPool(T,scene,node,warpContext,limit){
    for(let i=used;i<slots.length;i++){const s=slots[i];s.light.geometry=null;s.source=null;s.bounds=null;if(s.warp)s.warp.geometry=null;}
    return {anchors,draws:used,warpDraws,stacked};}
  function dispose(){for(const s of slots){s.detach?.();s.light.parent?.remove(s.light);s.light.material.dispose();if(s.warp){s.warp.parent?.remove(s.warp);s.warp.material.dispose();}}slots.length=0;}
- return {begin,add,end,dispose};
+ return {begin,add,end,dispose,markFire(root,fire){const r=active.get(root);if(r)r.fire=fire;},hasFire(root){return !!active.get(root)?.fire;}};
 }
 
 function createBatch(scene,limit=capacity,options={}){
@@ -464,8 +464,9 @@ function createBatch(scene,limit=capacity,options={}){
        continue; // No tinted quad, not even on unsupported renderers.
      }
      admitted++;
-     const limb=p.shape>=6&&p.shape<=9&&/(Hand|Foot)$/.test(p.anchors[i])&&limbs.add(anatomy.surfaceNode?.(p.anchors[i]),p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant);
-     if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);localizedFire=addFire()||localizedFire;}continue;}
+     const limbRoot=p.shape>=6&&p.shape<=9&&/(Hand|Foot)$/.test(p.anchors[i])?anatomy.surfaceNode?.(p.anchors[i]):null;
+     const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant);
+     if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,addFire());}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
      mesh.setMatrixAt(count,matrix);
      if(slotProfiles[count]!==p||slotPhases[count]!==slotPhase){
        slotProfiles[count]=p;slotPhases[count]=slotPhase;appearanceDirty=true;
