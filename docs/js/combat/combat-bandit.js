@@ -460,17 +460,22 @@
     characterBuildStatus.stage = 'portrait-model';
     const rootLegLayout=roster.rootledoot?rootledootLegLayout(frontCanvas.rootledootOpaqueHeightFraction,window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['kenkari::male']):null; // Shared live/Workshop anatomy, computed only at build time.
     const compoundNeck = !roster.rootledoot && (roster.appearance?.speciesId === 'omgurku' || !!window.HobunjiOmgurkuSpecies?.mounts?.[roster.mountSpecies]); // Compound riders keep the normal single-plane articulated upper-body rig.
-    const portrait = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(
-      THREE, frontCanvas,
-      {
+    const portraitOptions = {
         backCanvas, profile, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0,
         ...(compoundNeck ? { neckRig:true, headCanvas, headGate:window.PNGPlaneAvatar.npcHeadGateFor?.(roster.appearance?.speciesId,roster.headGate), cosmeticIds:roster.equippedCosmetics } : {}),
         ...(rootLegLayout?{portraitPlacementRatioOverride:rootLegLayout.placementRatio,posteriorAtOpaqueCenter:true}:{}),
         alphaTest: avatarCfg.worldAlphaTest ?? 0.01, name: 'bandit_portrait', meshBudget: 'npc', // Enemies use the capped mesh budget.
         hatOverflow: false, // The front/back meshes are re-parented onto separate pivots below; HatOverflowPlane.attachToPlanes is called on those instead.
         mountSpecies: roster.mountSpecies || null, mountGenotype: roster.mountGenotype || null, // Ridden mount card (omgurku-species-runtime.js MOUNTS); returns a compound avatar.
-      },
-    );
+    }; // Shared options also allow the rigid fallback if the hybrid builder cannot finish.
+    let portrait = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, frontCanvas, portraitOptions);
+    if (compoundNeck && !portrait.userData?.proceduralBodyRoot && portrait.userData?.neckRig?.available) {
+      // Hybrid construction can return the unmounted upper portrait on error.
+      // The ordinary hostile path below expects two rigid cards, not one skinned mesh.
+      window.PNGPlaneAvatar.disposeAvatarModel?.(portrait);
+      const buildRigid = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel.__omgurkuHybridOriginal || window.PNGPlaneAvatar.buildSinglePlaneAvatarModel;
+      portrait = buildRigid.call(window.PNGPlaneAvatar, THREE, frontCanvas, {...portraitOptions, neckRig:false, mountSpecies:null});
+    }
     if (portrait.userData?.proceduralBodyRoot) { // Compound avatars (Omgurku rider + quadruped, mounted riders) keep their own hierarchy instead of being split into two rigid planes.
       return buildCompoundBanditAvatar(portrait, {
         roster, profile, resolvedRosterDyes, frontCanvas, backCanvas, neutralFrontCanvas, combatFrownCanvas, MODEL_W,
