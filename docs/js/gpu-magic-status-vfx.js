@@ -452,33 +452,46 @@ function leadWrapMaterial(T,node){
 }
 function createCasingPool(T,scene,limit,node){
  const slots=[],cap=Math.min(24,limit*2),geo=new T.SphereGeometry(.5,12,8),metal=new T.MeshStandardMaterial({color:0x777e88,metalness:.65,roughness:.55});
- const center=new T.Vector3(),extent=new T.Vector3(),matrix=new T.Matrix4(),offset=new T.Matrix4(),inv=new T.Matrix4(),local=new T.Matrix4(),rotation=new T.Matrix4(),fit=new T.Matrix4(),q=new T.Quaternion(),scale=new T.Vector3(),box=new T.Box3();
+ const center=new T.Vector3(),matrix=new T.Matrix4(),offset=new T.Matrix4(),inv=new T.Matrix4(),local=new T.Matrix4(),q=new T.Quaternion(),scale=new T.Vector3(),box=new T.Box3();
  const bounds=new WeakMap(),generated=new Map();let used=0; // Fit only once per actual foot root; never scan vertices in a frame.
- function spike(kind){
-   if(generated.has(kind))return generated.get(kind);
-   const generator=global.IceStalagmiteCoverage;if(!generator?.build)return null;
-   const root=new T.Group(),g=new T.BoxGeometry(1,.35,1),m=new T.MeshBasicMaterial(),part=new T.Mesh(g,m);part.userData.authoredPartId='auraFoot';root.add(part);
-   const stone=kind==='temperedFooting',layer=generator.build(T,root,{kind:stone?'stoneStalagmites':'iceStalagmites',target:'all',count:7,density:1,seed:'aura-'+kind,radius:.19,iceHeightMin:.38,iceHeightMax:.8,iceCluster:2,iceEngulf:.4,iceFootprintPadding:.03,iceFacets:5,iceTipSharpness:.8,iceLean:.24,color:stone?0xa58a72:0x9cd7f2,iceOpacity:.88});
-   g.dispose();m.dispose();const mesh=layer?.children?.[0];if(!mesh)return null;generated.set(kind,mesh);return mesh;
+ // The authored source geometry is extruded once, then reused by every
+ // foot sharing that geometry and fixed local backward direction.
+ const crystalMaterials={frostbittenStamina:new T.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.88,depthWrite:true,side:T.DoubleSide}),temperedFooting:new T.MeshBasicMaterial({vertexColors:true,depthWrite:true,side:T.DoubleSide})};
+ const backward=new T.Vector3(0,0,-1),relative=new T.Matrix4(),shellCap=96;let frame=0;
+ function crystal(kind,source,direction){
+   const key=kind+'::'+source.uuid+'::'+(direction?direction.toArray().map(v=>v.toFixed(2)).join(','):'ice');
+   let entry=generated.get(key);if(entry){entry.frame=frame;return entry.geometry;}
+   const generator=global.IceStalagmiteCoverage;
+   const geometry=generator?.buildShell?.(T,source,{seed:'aura-'+kind,count:7,color:kind==='temperedFooting'?0xa58a72:0x9cd7f2,direction});
+   if(!geometry)return null;generated.set(key,{geometry,frame});return geometry;
  }
  function binding(root){
    let b=bounds.get(root);if(b)return b;root.updateWorldMatrix(true,true);local.copy(root.matrixWorld).invert();box.makeEmpty();const meshes=[];
-   root.traverse(o=>{if(!o.isMesh||!o.visible||!o.geometry?.attributes?.position)return;if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();if(!o.geometry.boundingBox)return;meshes.push(o);box.union(o.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(local,o.matrixWorld)));});
+   root.traverse(o=>{if(!o.isMesh||!o.visible||!o.geometry?.attributes?.position)return;if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();if(!o.geometry.boundingBox)return;meshes.push({mesh:o,back:backward.clone().transformDirection(relative.copy(o.matrixWorld).invert().multiply(root.matrixWorld))});box.union(o.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(local,o.matrixWorld)));});
    if(box.isEmpty())return null;b={meshes,center:box.getCenter(new T.Vector3()),size:box.getSize(new T.Vector3())};bounds.set(root,b);return b;
  }
  function emit(g,m,world,sx,sy,sz,b,wrap=null){if(used>=cap)return;let o=slots[used++];if(!o){o=new T.Mesh(g,m);o.matrixAutoUpdate=false;o.frustumCulled=false;o.raycast=()=>{};o.userData.noOutline=true;scene.add(o);slots.push(o);}if(wrap!==null){const lead=o.userData.leadMaterial??=leadWrapMaterial(T,node);const u=lead.uniforms;u.progress.value=wrap;u.center.value.copy(b);if(!g.boundingBox)g.computeBoundingBox();g.boundingBox.getSize(u.extent.value).multiplyScalar(.5);u.extent.value.set(Math.max(.0001,u.extent.value.x),Math.max(.0001,u.extent.value.y),Math.max(.0001,u.extent.value.z));m=lead;}o.geometry=g;o.material=m;o.visible=true;offset.makeScale(sx,sy,sz);offset.setPosition(b.x*(1-sx),b.y*(1-sy),b.z*(1-sz));o.matrix.multiplyMatrices(world,offset);o.matrixWorldNeedsUpdate=true;}
- return {begin(){used=0;inv.copy(scene.matrixWorld).invert();},add(id,root,position,amount){
+ return {begin(){used=0;frame++;inv.copy(scene.matrixWorld).invert();},add(id,root,position,amount){
    if(used>=cap||!(amount>0))return;const t=Math.max(.001,Math.min(1,amount)),ease=t*t*(3-2*t),b=root&&binding(root);
    if(id==='leadboundStamina'){
-     if(b){root.updateWorldMatrix(true,true);for(const o of b.meshes){if(!o.visible)continue;matrix.multiplyMatrices(inv,o.matrixWorld);const c=o.geometry.boundingBox.getCenter(center);emit(o.geometry,metal,matrix,1.07,1.08,1.07,c,ease);}return;}
+     if(b){root.updateWorldMatrix(true,true);for(const {mesh:o} of b.meshes){if(!o.visible)continue;matrix.multiplyMatrices(inv,o.matrixWorld);const c=o.geometry.boundingBox.getCenter(center);emit(o.geometry,metal,matrix,1.07,1.08,1.07,c,ease);}return;}
      matrix.compose(position,q.identity(),scale.set(.36,.27,.42));emit(geo,metal,matrix,1,1,1,center.set(0,0,0),ease);return;
    }
-   const mesh=spike(id);if(!mesh)return;
-   if(b){root.updateWorldMatrix(true,false);matrix.multiplyMatrices(inv,root.matrixWorld);center.copy(b.center);extent.copy(b.size);}else{matrix.makeTranslation(position.x,position.y,position.z);center.set(0,0,0);extent.set(.36,.27,.42);}
-   fit.makeScale(Math.max(.08,extent.x),Math.max(.08,extent.y)*ease,Math.max(.08,extent.z));fit.setPosition(center.x,center.y,center.z);
-   rotation.makeRotationX(id==='temperedFooting'?-Math.PI*.46:Math.PI);matrix.multiply(fit).multiply(rotation);
-   emit(mesh.geometry,mesh.material,matrix,1,1,1,center.set(0,0,0));
- },end(){for(let i=used;i<slots.length;i++){slots[i].visible=false;slots[i].geometry=geo;slots[i].material=metal;}return used;},dispose(){for(const o of slots){scene.remove(o);o.userData.leadMaterial?.dispose();}for(const o of generated.values()){o.geometry.dispose();o.material.dispose();}geo.dispose();metal.dispose();}};
+   const material=crystalMaterials[id],stone=id==='temperedFooting';
+   if(b){
+     root.updateWorldMatrix(true,true);
+     for(const {mesh:o,back} of b.meshes){if(!o.visible)continue;
+       const shell=crystal(id,o.geometry,stone?back:null);if(!shell)continue;
+       matrix.multiplyMatrices(inv,o.matrixWorld);
+       emit(shell,material,matrix,1.07,1.08,1.07,o.geometry.boundingBox.getCenter(center));
+     }
+     return;
+   }
+   // Unrigged previews still have a shell, never detached spike primitives.
+   const shell=crystal(id,geo,stone?backward:null);if(!shell)return;
+   matrix.compose(position,q.identity(),scale.set(.36,.27,.42));
+   emit(shell,material,matrix,1.07,1.08,1.07,center.set(0,0,0));
+ },end(){for(let i=used;i<slots.length;i++){slots[i].visible=false;slots[i].geometry=geo;slots[i].material=metal;}if(generated.size>shellCap){for(const [key,e] of generated){if(generated.size<=shellCap)break;if(e.frame!==frame){e.geometry.dispose();generated.delete(key);}}}return used;},dispose(){for(const o of slots){scene.remove(o);o.userData.leadMaterial?.dispose();}for(const e of generated.values())e.geometry.dispose();for(const m of Object.values(crystalMaterials))m.dispose();geo.dispose();metal.dispose();}};
 }
 // A daughter remains a genuine small 3D volume after the parent neck separates.
 // Two lazy instanced meshes; no independent particle simulation or per-frame allocation.
