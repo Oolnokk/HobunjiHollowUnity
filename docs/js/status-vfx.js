@@ -15,7 +15,7 @@ const motionSample={x:0,y:0}; // Last real movement direction, reused for Hronal
 const visibleMagic=[]; // Refreshed on the existing coarse visibility tick, never scan offscreen owners at 60 Hz.
 let culledActors=0; // Report how many otherwise eligible actors are outside the view.
 function ensure(){
- const next=actors.size>0;
+ const next=actors.size>0||gustImpacts.length>0;
  if(next&&!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',enabled:false});registered=true;}
  if(registered&&next!==enabled){enabled=next;elapsed=0;global.RuntimeFrameScheduler.setEnabled(ID,next);}
 }
@@ -25,7 +25,7 @@ function stop(state,key){
 }
 function cleanup(state){stop(state,'puff');stop(state,'blood');state.root=null;state.localizedFire=false;}
 function disposeMagicBatch(){if(magicBatch){magicBatch.dispose();magicBatch=null;}for(const state of visibleMagic)state.localizedFire=false;}
-function remove(entity,state){cleanup(state);actors.delete(state);magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}if(entity)states.delete(entity);}
+function remove(entity,state){cleanup(state);actors.delete(state);magicActors.delete(state);if(!magicActors.size&&!gustImpacts.length){disposeMagicBatch();visibleMagic.length=0;}if(entity)states.delete(entity);}
 const LEAD_WRAP_MS=360; // Reversible cosmetic transition; gameplay status expires immediately.
 function leadProgress(state,now){const a=state.leadWrap;if(!a)return 1;const t=Math.max(0,Math.min(1,(now-a.at)/LEAD_WRAP_MS));return a.from+(a.to-a.from)*t;}
 function changed(entity,id,amount){
@@ -39,7 +39,7 @@ function changed(entity,id,amount){
      const now=global.performance?.now?.()??Date.now(),to=amount>0?1:0;
      if(state.leadWrap?.to!==to){state.leadWrap={at:now,from:state.leadWrap?leadProgress(state,now):0,to};}
      if(to||state.magic.has(id)){state.magic.add(id);magicActors.add(state);}
-   }else if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);state.tints?.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size){disposeMagicBatch();visibleMagic.length=0;}}}
+   }else if(amount>0){state.magic.add(id);magicActors.add(state);}else{state.magic.delete(id);state.tints?.delete(id);if(!state.magic.size){magicActors.delete(state);if(!magicActors.size&&!gustImpacts.length){disposeMagicBatch();visibleMagic.length=0;}}}
  }else if(amount>0)state.mask|=flag;else{state.mask&=~flag;stop(state,flag===PUFF?'puff':'blood');}
  if(!state.mask&&!state.magic.size)remove(entity,state);ensure();
 }
@@ -50,18 +50,24 @@ function initialize(entity){
  for(const id of global.GpuMagicStatusVfx?.ids||[]){const amount=entity.afflictions?.[id]||entity._timedCombatDebuffs?.[id]?.stacks||0;if(amount>0)changed(entity,id,amount);}
  ensure();
 }
+const gustImpacts=[]; // World-space hit snapshots, never retained actor references. Maximum twelve live pulses.
 const GUST_SHOUT_MS=320; // Presentation-only impact window, retriggered on actual hit callbacks.
 function setLivingGustHeld(entity,held){
  if(!entity)return;let state=states.get(entity);if(!held&&!state?.gustHeld)return;
  if(held&&!state?.magic.has('livingGust')){changed(entity,'livingGust',1);state=states.get(entity);}
  if(state)state.gustHeld=!!held;
 }
-function livingGustHit(entity,target){
- if(!entity||!(entity.health>0))return;
- changed(entity,'livingGust',1);const state=states.get(entity);if(!state)return;
- state.gustUntil=(global.performance?.now?.()??Date.now())+GUST_SHOUT_MS;
- const x=Number(target?.x)-Number(entity.x),y=Number(target?.y)-Number(entity.y);
- if(Number.isFinite(x+y)&&x*x+y*y>1e-8){state.gustDirection??={x:0,y:0};state.gustDirection.x=x;state.gustDirection.y=y;}
+function livingGustHit(entity,target,attackAngle){
+ const T=global.THREE,scene=global.WorldRenderPipeline?.getActiveScene?.();
+ if(!T||!scene||!entity||!target||global.Combat?.shouldPresentCombatVfx?.(entity,scene)===false)return;
+ const attackerRoot=rootFor(entity),targetRoot=rootFor(target);if(!attackerRoot?.getWorldPosition||!targetRoot?.getWorldPosition||!inScene(attackerRoot,scene)||!inScene(targetRoot,scene))return;
+ const now=global.performance?.now?.()??Date.now(),start=new T.Vector3(),end=new T.Vector3(),aim=new T.Vector3();
+ function position(actor,root,out){const anatomy=anatomyFor(actor,root,now);if(!anatomy.resolve?.('chest',out)){root.getWorldPosition(out);out.y+=.55;}return out;}
+ position(entity,attackerRoot,start);position(target,targetRoot,end);
+ if(!Number.isFinite(start.x+start.y+start.z+end.x+end.y+end.z))return;
+ const angle=Number.isFinite(attackAngle)?attackAngle:Number(entity.angle);
+ if(Number.isFinite(angle))aim.set(Math.cos(angle),0,Math.sin(angle));else aim.subVectors(end,start).normalize();
+ if(gustImpacts.length>=12)gustImpacts.shift();gustImpacts.push({scene,start,end,aim,at:now});ensure();
 }
 function belongsTo(node,root){for(let p=node;p;p=p.parent)if(p===root)return true;return false;}
 function anatomyFor(entity,root,now){
@@ -121,7 +127,7 @@ function start(entity,state,root,scene,key,id,anchor,now){
 function update(entity,state,scene,now,delta,cull){
  if(!entity||entity.health<=0){remove(entity,state);return;}
  if(state.leadWrap?.to===0&&now-state.leadWrap.at>=LEAD_WRAP_MS){state.magic.delete('leadboundStamina');state.leadWrap=null;if(!state.magic.size)magicActors.delete(state);}
- if(state.magic.has('livingGust')&&!state.gustHeld&&now>=(state.gustUntil??0)){state.magic.delete('livingGust');if(!state.magic.size)magicActors.delete(state);}
+ if(state.magic.has('livingGust')&&!state.gustHeld){state.magic.delete('livingGust');if(!state.magic.size)magicActors.delete(state);}
  if(entity.exhaustion?.active===false&&state.mask&PUFF){state.mask&=~PUFF;stop(state,'puff');}
  if(!state.mask&&!state.magic.size){remove(entity,state);return;}
  if(!scene||global.Combat?.shouldPresentCombatVfx?.(entity,scene)===false){if(state.root)cleanup(state);return;}
@@ -146,12 +152,13 @@ function update(entity,state,scene,now,delta,cull){
 }
 function safeUpdate(entity,state,scene,now,delta,cull){try{update(entity,state,scene,now,delta,cull);}catch(e){lastError=String(e.message||e);cleanup(state);}}
 function drawMagic(scene,camera,now){
- if(!magicActors.size||!scene||!camera){disposeMagicBatch();return;}
+ if((!magicActors.size&&!gustImpacts.length)||!scene||!camera){disposeMagicBatch();return;}
  if(now<magicRetryAt)return;
  try{
    if(magicBatch?.scene!==scene){disposeMagicBatch();magicBatch=global.GpuMagicStatusVfx.createBatch(scene);}
    if(!magicBatch)return;
-   magicBatch.begin(camera,now/1000);magicSkippedActors=0;for(const state of visibleMagic)state.localizedFire=false;
+   magicBatch.begin(camera,now/1000);magicSkippedActors=0;
+   for(const hit of gustImpacts)magicBatch.addImpact(hit.start,hit.end,hit.aim,(now-hit.at)/GUST_SHOUT_MS);for(const state of visibleMagic)state.localizedFire=false;
    for(let i=0;i<visibleMagic.length;i++){
      if(magicBatch.remaining()<=0){magicSkippedActors=visibleMagic.length-i;break;}
      const state=visibleMagic[i],actor=state.ref.deref(),root=state.root;
@@ -159,15 +166,16 @@ function drawMagic(scene,camera,now){
      const anatomy=anatomyFor(actor,root,now);
      state.localizedFire=false;
      const x=Number(actor.x),y=Number(actor.y);if(Number.isFinite(x+y)){const dx=x-state.motionX,dy=y-state.motionY;if(Number.isFinite(dx+dy)&&dx*dx+dy*dy>1e-6){state.flowX=dx;state.flowY=dy;}state.motionX=x;state.motionY=y;}motionSample.x=state.flowX||0;motionSample.y=state.flowY||0;
-     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const shout=id==='livingGust'&&now<(state.gustUntil??0),gustFraction=shout?Math.max(0,Math.min(1,(state.gustUntil-now)/GUST_SHOUT_MS)):0;const fire=magicBatch.add(id,anatomy,state.phase,shout?(state.gustDirection||direction):direction,shout?5:undefined,state.tints?.get(id),null,id==='leadboundStamina'?leadProgress(state,now):shout?Math.sin(Math.PI*gustFraction):1);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
+     for(const id of state.magic){if(magicBatch.remaining()<=0)break;const direction=id==='windblownStamina'&&global.ResourceSystem?.sampleWindblown?.(actor,windSample)?windSample:motionSample;const fire=magicBatch.add(id,anatomy,state.phase,direction,undefined,state.tints?.get(id),null,id==='leadboundStamina'?leadProgress(state,now):1);if(fire&&(id==='burningHealth'||id==='kindlingHealth'))state.localizedFire=true;}
    }
    magicBatch.end();magicError='';
  }catch(e){magicError=String(e.message||e);magicRetryAt=now+2000;disposeMagicBatch();}
 }
 function frame({deltaMs}){
  elapsed+=Math.max(0,deltaMs||0);const needsStatusTick=elapsed>=125;
- if(!needsStatusTick&&!magicActors.size)return;
+ if(!needsStatusTick&&!magicActors.size&&!gustImpacts.length)return;
  const pipeline=global.WorldRenderPipeline,scene=pipeline?.getActiveScene?.(),now=global.performance?.now?.()??Date.now();
+ for(let i=gustImpacts.length-1;i>=0;i--)if(gustImpacts[i].scene!==scene||now-gustImpacts[i].at>=GUST_SHOUT_MS)gustImpacts.splice(i,1);
  const player=global.Combat?.deps?.player,playerState=player&&states.get(player); // Player gets first access to available pools.
  if(needsStatusTick){const delta=elapsed;elapsed=0;
    visibleMagic.length=0;
@@ -177,7 +185,7 @@ function frame({deltaMs}){
    for(const state of actors){if(state===playerState)continue;safeUpdate(state.ref.deref(),state,scene,now,delta,cull);if(state.root&&state.magic.size)visibleMagic.push(state);}
    ensure();
  }
- if(magicActors.size)drawMagic(scene,pipeline?.camera,now);
+ if(magicActors.size||gustImpacts.length)drawMagic(scene,pipeline?.camera,now);else if(magicBatch)disposeMagicBatch();ensure();
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,setLivingGustHeld,livingGustHit,setTint(entity,id,tint){const state=states.get(entity);if(!state?.magic.has(id))return;if(/^#[0-9a-f]{6}$/i.test(tint)){(state.tints??=new Map()).set(id,tint);}else state.tints?.delete(id);},hasLocalizedFire:entity=>{const state=states.get(entity);return !!(state?.root&&state.localizedFire&&magicBatch&&(state.magic.has('burningHealth')||state.magic.has('kindlingHealth')));},debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gpuMagic:magicBatch?.debugSnapshot()||null,magicSkippedActors,magicError})});
+global.StatusVfx=Object.freeze({changed,initialize,trigger,setLivingGustHeld,livingGustHit,setTint(entity,id,tint){const state=states.get(entity);if(!state?.magic.has(id))return;if(/^#[0-9a-f]{6}$/i.test(tint)){(state.tints??=new Map()).set(id,tint);}else state.tints?.delete(id);},hasLocalizedFire:entity=>{const state=states.get(entity);return !!(state?.root&&state.localizedFire&&magicBatch&&(state.magic.has('burningHealth')||state.magic.has('kindlingHealth')));},debugSnapshot:()=>({actors:actors.size,recipes:recipes.size,pending:pending.size,cycleInstances,cycleSprites,culledActors,droppedBursts,lastError,magicActors:magicActors.size,gustImpacts:gustImpacts.length,gpuMagic:magicBatch?.debugSnapshot()||null,magicSkippedActors,magicError})});
 })(window);
