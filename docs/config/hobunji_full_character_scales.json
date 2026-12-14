@@ -157,15 +157,15 @@
   },
   "mashtzarr": {
     "male": {
-      "height": 1.16,
+      "height": 1.255,
       "beltlineHeightPercent": 28.188,
-      "x": 0.6,
-      "y": 1.16,
-      "portraitHeight": 1.16,
-      "legLength": 1.16,
-      "handScale": 1.2556818181818183,
+      "x": 0.6491379310344827,
+      "y": 1.255,
+      "portraitHeight": 1.255,
+      "legLength": 1.255,
+      "handScale": 1.2556818181818181,
       "footScale": 1.4754261363636365,
-      "head": 0.6423728813559323,
+      "head": 0.6949810052600819,
       "offsetY": -0.095
     },
     "female": {
