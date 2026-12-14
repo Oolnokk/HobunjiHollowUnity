@@ -435,6 +435,102 @@
     });
   }
 
+  // Randomize clothing: preview-only outfits for the lineup. The authored NPC
+  // database and every scale value are untouched; rebuilding the lineup reads
+  // the saved rig profiles, so unsaved-but-applied scale edits carry over.
+  const RANDOM_CLOTHING_SLOTS = ['hat', 'hood', 'mask', 'pauldron', 'torso', 'overwear', 'pants'];
+  const RANDOM_TINT_SLOT = { torso: 'TORSO', overwear: 'CLOTH', hat: 'HAT', hood: 'HOOD', mask: 'MASK', pants: 'PANTS' }; // Same dye keys the bandit roller and NPC database use.
+  const RANDOM_DYE_VARIANTS = ['muted', 'dark_muted', 'dusty', 'smoky'];
+  const RANDOM_DYE_HUES = ['red', 'red_orange', 'orange', 'yellow_orange', 'yellow', 'yellow_green', 'green', 'green_blue', 'blue', 'blue_indigo', 'indigo', 'indigo_violet', 'violet'];
+  const randomOutfits = new Map(); // lineup key -> { equippedCosmetics, appliedDyes }
+  const speciesDefPromises = new Map();
+  const pickRandom = list => list.length ? list[Math.floor(Math.random() * list.length)] : null;
+
+  function loadSpeciesDef(speciesId) {
+    if (speciesDefPromises.has(speciesId)) return speciesDefPromises.get(speciesId);
+    const promise = (async () => {
+      try {
+        const species = await json(new URL(`config/species/${speciesId}.json`, docsBase).href);
+        const parentId = String(species?.parentSpecies || '').trim(); // Derived species inherit their donor's wardrobe lists.
+        if (!parentId || parentId === speciesId) return species;
+        const parent = await loadSpeciesDef(parentId);
+        return parent ? { ...parent, ...species, male: species.male || parent.male, female: species.female || parent.female } : species;
+      } catch (_) { return null; }
+    })();
+    speciesDefPromises.set(speciesId, promise);
+    return promise;
+  }
+
+  function randomDyeFor(id) {
+    const group = window.ClothingDyeGroups?.groupFor?.(id) || 'cloth'; // Leather, metal and fibre keep their natural palettes.
+    const palette = group !== 'cloth' ? (window.ClothingDyeGroups?.palette?.(group) || []) : [];
+    if (palette.length) return pickRandom(palette)?.id || null;
+    return `dye:CLOTH:${pickRandom(RANDOM_DYE_VARIANTS)}_${pickRandom(RANDOM_DYE_HUES)}`;
+  }
+
+  async function rollRandomOutfit(species, gender) {
+    const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
+    const def = await loadSpeciesDef(species);
+    const genderData = def?.[gender] || def?.male || null;
+    const allowed = genderData?.allowedCosmetics?.length ? new Set(genderData.allowedCosmetics) : null; // Species whitelist when the species defines one.
+    const equippedCosmetics = [], appliedDyes = {};
+    for (const slot of RANDOM_CLOTHING_SLOTS) {
+      const restriction = genderData?.exclusiveSlotCosmetics?.[slot];
+      const pool = catalog.filter(item => item.category === slot && !item.smithOnly && !item.craftOnly
+        && (!allowed || allowed.has(item.id))
+        && (!Array.isArray(restriction) || !restriction.length || restriction.includes(item.id))
+        && (slot !== 'pants' || window.PantsGarmentRenderer?.canWearPants?.(species, gender, item.id) !== false));
+      if (!pool.length) continue;
+      if (slot !== 'torso' && slot !== 'pants' && Math.random() < 0.45) continue; // Accessories are optional; torso and pants are usually worn.
+      const item = pickRandom(pool);
+      equippedCosmetics.push(item.id);
+      const tint = RANDOM_TINT_SLOT[slot];
+      if (!tint) continue;
+      appliedDyes[tint] = randomDyeFor(item.id);
+      if (item.usesB) appliedDyes[`${tint}_B`] = randomDyeFor(item.id);
+    }
+    return { equippedCosmetics, appliedDyes };
+  }
+
+  function withRandomOutfit(rep) {
+    const outfit = rep?.npc && randomOutfits.get(rep.key);
+    if (!outfit) return rep;
+    const npc = clone(rep.npc); // Never mutate the fetched database record.
+    npc.equippedCosmetics = outfit.equippedCosmetics.slice();
+    npc.appliedDyes = { ...outfit.appliedDyes };
+    npc.clothingPatterns = null;
+    return { ...rep, npc };
+  }
+
+  async function randomizeClothing() {
+    if (!active || building) return;
+    const button = document.getElementById('maaFullScaleRandomClothing');
+    if (button) button.disabled = true;
+    try {
+      status('Rolling random outfits…');
+      for (const target of profileDescriptors()) randomOutfits.set(target.key, await rollRandomOutfit(target.species, target.gender));
+      const keep = selected?.key || null;
+      disposePreview();
+      building = true;
+      active = false;
+      const buildId = ++generation;
+      await buildLineup(buildId);
+      if (buildId !== generation) return;
+      building = false;
+      active = true;
+      const again = keep && entries.find(entry => entry.key === keep);
+      if (again) select(again);
+      chrome();
+      status('Random outfits are preview-only; the NPC database and scale values are unchanged.');
+    } catch (error) {
+      building = false;
+      console.warn('[full-character-scale] randomize clothing', error);
+      status(`Could not randomize clothing: ${error.message}`);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function ensureStyle() {
     if (document.getElementById('maaFullScaleStyle')) return;
     const style = document.createElement('style');
@@ -561,7 +657,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         </div>
         <label class="maaToggleLine" style="margin:8px 0"><input id="maaFullScaleShowSpine" type="checkbox" checked> Show live spine and neck attachment</label>
         <div class="maaSmall maaMuted" style="margin-bottom:8px">Spine: green pelvis → orange vertebrae → violet shoulder/neck base; cyan marks the scaled head attachment. The selected avatar is highlighted, and hunch edits update the bones without changing the portrait art.</div>
-        <div class="scaleActions"><button id="maaFullScaleExport" type="button" class="good">Export scale JSON</button><button id="maaFullScaleFrame" type="button" class="secondary">Frame lineup</button><button id="maaFullScaleFocus" type="button" class="secondary" disabled>Focus selected</button><button id="maaFullScaleMatchMainAdults" type="button" class="secondary" title="Apply all 26 uploaded adult Width, Height/Beltline, Head, offsets and hand/foot values without altering age stages or NPC posture">Apply uploaded character scales</button><button id="maaFullScaleReset" type="button" class="secondary">Reset all to repo defaults</button></div>
+        <div class="scaleActions"><button id="maaFullScaleExport" type="button" class="good">Export scale JSON</button><button id="maaFullScaleFrame" type="button" class="secondary">Frame lineup</button><button id="maaFullScaleRandomClothing" type="button" class="secondary" title="Dress every character in a random outfit (preview only)">Randomize clothing</button><button id="maaFullScaleFocus" type="button" class="secondary" disabled>Focus selected</button><button id="maaFullScaleMatchMainAdults" type="button" class="secondary" title="Apply all 26 uploaded adult Width, Height/Beltline, Head, offsets and hand/foot values without altering age stages or NPC posture">Apply uploaded character scales</button><button id="maaFullScaleReset" type="button" class="secondary">Reset all to repo defaults</button></div>
         <div id="maaFullScaleStatus" class="scaleStatus">Height controls total floor-to-head stature. Beltline height (%) is the hip/posterior junction measured upward from the feet, as a percent of that total. The legs and portrait are derived together, preserving planted feet and existing saved proportions.</div>`;
       workspace.appendChild(panel);
       panel.querySelector('#maaFullScaleMatchMainAdults').addEventListener('click', applyUploadedAdultScales); // Re-import the user-approved 26-profile baseline without erasing NPC age or Longoran spine posture.
@@ -638,6 +734,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       panel.querySelector('#maaLongoranExport').addEventListener('click', exportLongoranTuning);
       panel.querySelector('#maaFullScaleExport').addEventListener('click', exportJson);
       panel.querySelector('#maaFullScaleFrame').addEventListener('click', () => { manualViewInteraction = true; frame(); });
+      panel.querySelector('#maaFullScaleRandomClothing').addEventListener('click', randomizeClothing);
       panel.querySelector('#maaFullScaleFocus').addEventListener('click', focusSelected);
     }
 
@@ -1843,7 +1940,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
   async function buildLineup(buildId) {
     const reps = await representatives();
     if (buildId !== generation) return; // Abort immediately if a tab switch occurred while fetching the NPC roster.
-    const ordered = reps.sort(compareLineupEntries); // Kenkari → Slagothim → Engh-sho/Mao'ao → Oliphanti → others; each male/female pair is adjacent.
+    const ordered = reps.map(withRandomOutfit).sort(compareLineupEntries); // Randomize clothing replaces only the preview outfit. // Kenkari → Slagothim → Engh-sho/Mao'ao → Oliphanti → others; each male/female pair is adjacent.
     const missing = ordered.filter(item => !item.npc);
     if (missing.length) status(`Missing preview NPC: ${missing.map(item => item.key).join(', ')}`);
     entries = [];
