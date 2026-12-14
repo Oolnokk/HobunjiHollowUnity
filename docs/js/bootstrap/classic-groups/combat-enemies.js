@@ -16,7 +16,7 @@
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261207quickFinish9",
     "js/combat/combat-minion.js?v=20261213comboEnchant1",
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
-    "js/combat/combat-enemy-dodge.js?v=20261210movementComposer3",
+    "js/combat/combat-enemy-dodge.js?v=20261214wildlifePhase1",
     "js/combat/combat-maskbound-headtaker.js?v=20261202rigCombatGrowth1",
     "js/combat/combat-lich.js?v=20261210afflictionMasteries3",
     "js/combat/combat-special-liches.js?v=20261210ruinImpactHeight1"
