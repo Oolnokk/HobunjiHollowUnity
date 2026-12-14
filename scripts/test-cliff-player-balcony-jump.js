@@ -114,4 +114,22 @@ assert(airborne.flight.x > 6.5, 'the flight begins just outside the physical she
 assert(airborne.flight.vx > 0, 'outward walk-off retains a small directional drift');
 assert.equal(airborne.options.source, 'cliff balcony fall');
 
+// Idle wind must really push off the shelf, but never through a blocker.
+const windMotion = {x: .4, y: 0, wind: true, windX: 1, windY: 0, windStrength: .4};
+let committed = 0;
+ctx.window.ResourceSystem = {hasWindblown: () => true, composeMovement: () => windMotion, commitMovement(_actor,_motion,fraction){committed=fraction;}};
+const resetWindShelf = () => { airborne=null; player._freeJump=null; player.climbing=false; player.onCliffBalcony=shelf.id; player.x=6.25*64; player.y=shelf.z*64; input={x:0,y:0}; };
+resetWindShelf();
+ctx.window.PlayerJump.canOccupyAir = x => x < 6.4 || x > 6.6;
+assert(ctx.window.ClimbSystem.updateBalcony(1/60));
+assert.equal(airborne,null,'intervening blocker rejects even a long wind stride');
+assert.equal(committed,0);
+resetWindShelf();
+ctx.window.PlayerJump.canOccupyAir = () => true;
+assert(ctx.window.ClimbSystem.updateBalcony(1/60));
+assert(airborne,'idle wind leaves the shelf without a deliberate hold');
+assert.equal(airborne.options.deliberate,false);
+assert.equal(airborne.options.windFall,windMotion);
+assert.equal(player.onCliffBalcony,null);
+assert(committed>0);
 console.log('PASS real ClimbSystem jump: takeoff, overhang clearance, landing and walking off ledge');

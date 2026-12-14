@@ -7293,7 +7293,7 @@
       // the knockback preflight and landing owner; never create a collision
       // damage transaction for wind hitting an ordinary wall.
       function tryWindblownLedgeFall(entity, motion, desiredX, desiredY, radiusPx, canOccupy) {
-        if (!motion?.wind || entity.prone || entity.knockbackT > 0 || entity._knockbackLedgeAir || entity._knockbackLedgeFall ||
+        if (!motion?.wind || !(motion.windStrength > 0) || entity.prone || entity.knockbackT > 0 || entity._knockbackLedgeAir || entity._knockbackLedgeFall ||
             entity._cliffClimb || entity.onBranch || entity.isRuinSkeeri) return false;
         const dx = desiredX - entity.x, dy = desiredY - entity.y; // Remaining, rejected displacement, not voluntary input alone.
         if (dx * motion.windX + dy * motion.windY <= 1e-6) return false;
@@ -7308,8 +7308,9 @@
           return false;
         }
         entity._knockbackLedgeAir.source = 'windblown';
+        if (!beginKnockbackLedgeFall(entity)) { entity.x = oldX; entity.y = oldY; return false; } // Failed handoff must preserve the accepted native step.
         entity.vx = 0; entity.vy = 0;
-        return beginKnockbackLedgeFall(entity);
+        return true;
       }
 
       function driftIdleCreature(c, dt, startX, startY) {

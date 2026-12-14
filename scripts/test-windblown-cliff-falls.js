@@ -20,10 +20,11 @@ const makeFall = new Function('sweptMove', 'tryStartKnockbackLedgeTransit', 'beg
 const tryFall = makeFall(sweepContext.window.SweptMove.sweptMove,
   (actor) => { started++; if (!preflight) return false; actor._knockbackLedgeAir = {}; return true; },
   (actor) => { fallen++; actor._knockbackLedgeFall = {source: actor._knockbackLedgeAir.source}; actor._knockbackLedgeAir = null; return true; });
-const wind = { wind: true, windX: 1, windY: 0 };
+const wind = { wind: true, windX: 1, windY: 0, windStrength: 10 };
 const actor = { x: 0, y: 0 };
 const clear = () => true, wall = x => x < 5;
 assert.equal(tryFall(actor, {wind:false}, 10, 0, 1, wall), false);
+assert.equal(tryFall(actor, {...wind, windStrength:0}, 10, 0, 1, wall), false);
 assert.equal(tryFall(actor, wind, 10, 0, 1, clear), false);
 assert.equal(tryFall(actor, { ...wind, windX: -1 }, 10, 0, 1, wall), false);
 assert.equal(started, 0);

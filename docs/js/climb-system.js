@@ -1052,6 +1052,14 @@
     if (length <= 0.01) return false;
     const nx = raw.x / length, nz = raw.y / length; // Normalized movement aimed across the shelf lip.
     const takeoffY = balconyTopAt(shelf, player.x / deps.TILE, player.y / deps.TILE); // Sample the final standing point inside the lip.
+    if (windFall) { // Wind may request a much longer stride than a manual step: sweep from the real feet to the departure point.
+      const sx = player.x / deps.TILE, sz = player.y / deps.TILE;
+      const count = Math.max(1, Math.ceil(Math.hypot(outside.x - sx, outside.z - sz) / .08));
+      for (let i = 1; i <= count; i++) {
+        const t = i / count;
+        if (window.PlayerJump.canOccupyAir?.(sx + (outside.x - sx) * t, sz + (outside.z - sz) * t, takeoffY) === false) return false;
+      }
+    }
     let launchX = outside.x, launchZ = outside.z; // Actual physical edge is slightly beyond the walkability inset.
     for (let probe = 0; probe < 8; probe++) {
       if (window.PlayerJump?.canOccupyAir?.(launchX, launchZ, takeoffY) === false) return false;
@@ -1122,11 +1130,12 @@
       if(supported&&!blocked) {
         player.x = x * deps.TILE; player.y = z * deps.TILE;
         if (motion?.wind) rs.commitMovement?.(player, motion, 1);
-      } else if(!blocked && motion?.wind && dx * motion.windX + dz * motion.windY > 1e-6) {
+      } else if(!blocked && motion?.wind && motion.windStrength > 0 && dx * motion.windX + dz * motion.windY > 1e-6) {
         // Involuntary downwind movement skips the deliberate hold at the lip.
         // Never use a scripted fallback if physical collision prevents release.
         const fell = fallOffBalconyInAir({ x: dx, y: dz }, { x, z }, motion);
         rs.commitMovement?.(player, motion, fell ? Math.min(1, Math.hypot(player.x / deps.TILE - fromX, player.y / deps.TILE - fromZ) / distance) : 0);
+        if (fell) return true; // Do not run any old shelf logic after physical flight owns the actor.
       } else if(!blocked) {
         // A locked gate stops movement. At a genuine ledge edge the player
         // stops at the lip and must hold outward briefly to step off, so

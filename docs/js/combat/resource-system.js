@@ -664,7 +664,7 @@
     const alignment = Math.max(0, Math.min(1, dot));
     const duration = Math.max(0, Number(options.dt) || 0);
     return { x: baseX + direction.x * strength, y: baseY + direction.y * strength,
-      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y };
+      footingCost: amount * .1 * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y, windStrength: strength }; // Actual additive displacement in caller units; zero budget must not authorize a fall.
   }
 
   // A mounted pair shares one physical trajectory, not two successive moves.
