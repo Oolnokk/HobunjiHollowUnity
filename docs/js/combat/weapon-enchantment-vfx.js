@@ -1011,6 +1011,7 @@
       clearAllEmitters(); // Also clears overlay padding on the old blade rather than leaving drifting sprites on another item.
       lastEvent = heldWeaponKey ? `held melee weapon: ${heldWeaponKey}` : 'melee weapon not held; aura cleared';
     }
+    window.StatusVfx?.setLivingGustHeld?.(window.Combat?.deps?.player,!!heldWeaponKey&&!!heldWeaponVisual&&!!window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey));
     if (!heldWeaponKey) return;
     const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : performance.now(); // Used as scheduler/RAF-compatible wall time.
     const previous = activeSnapshot?.updatedAt ?? now; // Used to derive a bounded visual-only delta time.
