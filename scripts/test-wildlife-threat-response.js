@@ -133,6 +133,16 @@ injuredPuktuk.state = 'return';
 R.update(injuredPuktuk, 0.3, [injuredPuktuk], [player], ctx);
 assert.equal(injuredPuktuk.def, preFlightDef, 'injured prey does not keep sprint stats when back at home');
 
+// Puktuk flees an approaching predator and cannot revert to the ordinary cornered counterattack.
+const scaredPuktuk = animal('puktuk', 0, 0);
+R.update(scaredPuktuk, .3, [wolf], [], ctx);
+assert.equal(scaredPuktuk.state, 'herd-panic');
+assert.equal(R.tickPanic(scaredPuktuk, .1, { ...ctx, canOccupyAt: () => false }).moving, false);
+assert.equal(scaredPuktuk.state, 'herd-panic');
+assert.equal(scaredPuktuk.targetCreature, null);
+assert(R.tickPanic(scaredPuktuk, .1, ctx).moving);
+assert(scaredPuktuk.x < 0);
+
 // A Voorg-Ass really runs AWAY from the visitor after its native kick, even if its old herd home is toward that visitor.
 const kickingVoorg = animal('voorg-ass', 45, 0, { homeX: 90 });
 R.update(kickingVoorg, 0.3, [kickingVoorg], [player], ctx);
