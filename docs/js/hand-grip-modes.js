@@ -58,12 +58,15 @@
   }
 
   function runtimeDefault() {
-    const snapshot = global.WeaponToolStances?.debugSnapshot?.() || null;
+    // The allocation-free runtime view first, like the other hot hand consumers: this runs for every hand socket
+    // of every rig, twice a frame, and the debug snapshot builds ~30 diagnostic fields to read two of them.
+    const snapshot = global.WeaponToolStances?.getRuntimeState?.() || global.WeaponToolStances?.debugSnapshot?.() || null;
     return defaultForTool(snapshot?.itemKey || snapshot?.shape || '');
   }
 
+  let attackEditorPage = null; // The page path cannot change without a reload; this ran several times per hand rig per frame.
   function currentModeKey() {
-    if (/\/tools\/attack-animation-editor\//.test(location.pathname)) {
+    if (attackEditorPage ??= /\/tools\/attack-animation-editor\//.test(location.pathname)) {
       return modes[editorMode] ? editorMode : editorDefault();
     }
     if (modes[runtimeOverride]) return runtimeOverride;

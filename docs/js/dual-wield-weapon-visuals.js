@@ -42,8 +42,9 @@
     return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
   }
 
+  let attackEditorPage = null; // The page path cannot change without a reload; this ran several times per hand rig per frame.
   function inAttackEditor() {
-    return /\/tools\/attack-animation-editor\//.test(global.location?.pathname || '');
+    return attackEditorPage ??= /\/tools\/attack-animation-editor\//.test(global.location?.pathname || '');
   }
 
   function currentContext() {

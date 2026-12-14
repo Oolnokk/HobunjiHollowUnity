@@ -132,8 +132,9 @@
     return null;
   }
 
+  let attackEditorPage = null; // The page path cannot change without a reload; this ran several times per hand rig per frame.
   function inAttackEditor() {
-    return /\/tools\/attack-animation-editor\//.test(location.pathname);
+    return attackEditorPage ??= /\/tools\/attack-animation-editor\//.test(location.pathname);
   }
 
   function inHandCalibrationMode() {
