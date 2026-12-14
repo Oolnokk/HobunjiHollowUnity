@@ -90,4 +90,47 @@ assert.equal(manualHudTarget([background,foreground],null,rayAt(),all,point,all,
 assert.equal(manualHudTarget([background,foreground],background,rayAt(),all,point,all,c=>bodies.get(c)),background,'overlapping bodies do not steal retained focus');
 assert.equal(manualHudTarget([first,big],first,rayAt(),all,point,all,c=>c===big?box:null),big,'direct body hit wins over retained near miss');
 assert.equal(manualHudTarget([big],null,{origin:{x:0,y:0,z:0},direction:{x:0,y:0,z:3}},all,point,all,()=>box),null,'body behind ray cannot acquire');
+// Execute the actual game.js HUD owner with the real selection helper. No combat targeting
+// query exists in this fixture: any accidental acquisition call fails immediately.
+const hudUpdates = []; // Captures presentation only, without touching actor resources.
+let now = 100, scans = 0, currentRay = rayAt(); // Deterministic timing and manual camera ray.
+const scope = {
+  THREE:{Vector3:class {}}, window:{AutoTargetCycle:win.AutoTargetCycle,PlayerVitals:{refreshTargetVitalsHud:c=>hudUpdates.push(c)}},
+  menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},
+  cutscenePreviewActive:false,sceneTransDir:0,currentArea:'farm',gameFrameSerial:1,autoTargetCacheFrame:1,autoTargetCacheValue:null,
+  TILE:10,LOCK_ON_ACQUIRE_TILES:10,autoTargetRange:()=>40,hostileObjects:crowd,
+  autoTargetCandidatePresent:c=>crowd.has(c),autoTargetCandidateValid:c=>crowd.has(c),
+  resolveAutoTargetAimPoint:c=>c,autoTargetVisible:all,performance:{now:()=>now},
+  currentPlayerAimRay:()=>{scans++;return currentRay;},currentPlayerInteractionRay:()=>null,
+}; // Supplies the real game owner only the dependencies it is allowed to use.
+vm.createContext(scope);
+const hudStart = game.indexOf('      let manualVitalsTarget = null;'), hudEnd = game.indexOf('      function updateMobileAutoTargetCamera(', hudStart);
+assert.ok(hudStart >= 0 && hudEnd > hudStart, 'manual HUD owner is extractable');
+vm.runInContext(game.slice(hudStart,hudEnd),scope);
+const latest = () => hudUpdates[hudUpdates.length-1];
+scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),first,'live manual aim acquires without lock-on');
+now+=10;currentRay=rayAt(7);scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),first,'HUD scan is throttled between frames');
+assert.equal(scans,1,'no repeated candidate scan on hot path');
+now+=70;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'next scan follows intentional aim');
+scope.autoTargetCacheValue=first;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),first,'actual cached lock takes precedence');
+scope.autoTargetCacheFrame=-1;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'invalidated lock cannot reacquire from HUD');
+scope.menuOpen=true;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),null,'menu clears HUD focus');
+scope.menuOpen=false;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'resume samples fresh aim');
+crowd.delete(second);scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),null,'despawn invalidates focus immediately between scans');
+crowd.add(second);now+=70;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'live actor is eligible again');
+scope.currentArea='cave';currentRay=rayAt(-2);scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),null,'area change cannot carry retention across maps');
+scope.updateEnemyVitalsAimHud(true);
+assert.equal(latest(),null,'pause clears focus');
+assert.ok(game.indexOf('updateEnemyVitalsAimHud(paused);') > game.indexOf('updateCameraPosition(); // Paired choreography'), 'HUD owner runs after final camera pose');
+
 console.log('Auto-target cycle and manual vitals focus tests passed');
