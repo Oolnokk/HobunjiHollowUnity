@@ -31910,41 +31910,72 @@
       }
       let heldRangedCombatInput = null; // Original physical Q/RB hold owns the flask arch through release.
       function combatInputExecutor(source) {
-        let mode=null, timer=null, opened=false, holdAttempted=false; // Pin equipment mode and distinguish a failed hold from a tap.
+        let mode=null, timer=null, opened=false; // Only a successful selector open consumes the tap.
         const arc=()=>window._desktopSelectionArc;
         const eligible=()=>heldMode==='tool' && (activeTool==='weapon'||activeTool==='ranged') && !quickHeldDrinkInterrupted() && !sitInteraction && !ridingRopeControl()
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'actions')
           && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID,'tools');
+        const report=(phase,reason)=>window.AlchemyFlasks?.recordRangedInput?.(source,phase,reason);
+        const explain=(reason)=>{
+          if(menuOpen||dialogueOpen||paused||document.hidden)return;
+          const message={
+            'no-charge':'Flask charges are recharging.',
+            'empty-selected-slot':'Assign a flask in Gear, then hold the flask button to select its slot.',
+            'selected-flask-out-of-stock':'The selected flask is out of stock.',
+            'flask-already-active':'A flask throw is already in progress.',
+            'action-blocked':'Cannot throw a flask during this action.',
+            'equipment-handoff-rejected':'Cannot draw the selected flask.',
+            'draw-failed':'Could not prepare the flask throw.',
+            'release-failed':'Could not start the flask throw.',
+            'player-unavailable':'Flask throw is unavailable.',
+            'input-blocked':'Cannot use a flask right now.',
+            'equipment-changed':'Flask input cancelled: equipment changed.',
+            'selector-open':'Close the selection arch before throwing a flask.',
+            'flask-module-unavailable':'Flask controls are unavailable.'
+          }[reason];
+          if(message)showToast(message,false,false);
+        };
         function openFlasks(){
-          holdAttempted=true;
+          if(opened)return true; // A wheel tick and the hold threshold must not rebuild the same selector.
           if(mode!=='ranged'||!eligible()||activeTool!==mode||arc()?.currentMode?.())return false;
           arc()?.openEntries?.('ranged-flasks',window.AlchemyFlasks?.rangedFlaskEntries?.()||[],{openerSource:source});
           opened=arc()?.currentMode?.()==='entries:ranged-flasks';
-          if(opened)heldRangedCombatInput={source,openFlasks};
+          if(opened){if(timer!==null){clearTimeout(timer);timer=null;}report('hold','selector-opened');}
           return opened;
         }
         return (_id,phase)=>{
           if(phase==='press'){
-            if(!eligible()||arc()?.currentMode?.())return false;
+            if(!eligible()||arc()?.currentMode?.()){
+              if(activeTool==='ranged'&&heldMode==='tool'){const reason=arc()?.currentMode?.()?'selector-open':'input-blocked';report('press-rejected',reason);explain(reason);}
+              return false;
+            }
             mode=activeTool;
             if(mode==='ranged'){
-              heldRangedCombatInput={source,openFlasks};
-              timer=setTimeout(openFlasks,desktopTapWindowMs());
+              const deadline=performance.now()+desktopTapWindowMs(); // Controller hold needs an actual still-down gameplay sample.
+              heldRangedCombatInput={source,openFlasks,openIfHeld:now=>now>=deadline&&openFlasks()};
+              if(!source.startsWith('controller:'))timer=setTimeout(openFlasks,desktopTapWindowMs());
+              report('press','armed');
             }
             return true;
           }
-          if(timer!==null)clearTimeout(timer);
+          if(timer!==null){clearTimeout(timer);timer=null;}
           if(heldRangedCombatInput?.source===source)heldRangedCombatInput=null;
           const sameMode=eligible()&&activeTool===mode;
           if(opened){
             if(arc()?.currentMode?.()==='entries:ranged-flasks'){
-              if(phase==='release'&&sameMode)arc()?.releaseSelection?.();
-              else arc()?.close?.();
+              if(phase==='release'&&sameMode){arc()?.releaseSelection?.();report('release','selector-committed');}
+              else {arc()?.close?.();report(phase,'selector-cancelled');}
             }
-          }else if(phase==='release'&&!holdAttempted&&sameMode&&!arc()?.currentMode?.()){
+          }else if(phase==='release'&&sameMode&&!arc()?.currentMode?.()){
             if(mode==='ranged'){
-              if(window.AlchemyFlasks?.throwSelectedRangedFlask?.())interruptBandagingForAction('ranged-flask');
+              const F=window.AlchemyFlasks;
+              if(F?.throwSelectedRangedFlask?.()){report('release','throw-started');interruptBandagingForAction('ranged-flask');}
+              else {const reason=F?.rangedFlaskDebug?.()?.lastAttempt?.reason||'flask-module-unavailable';report('release-rejected',reason);explain(reason);}
             }else window.BattleTactics?.activateSelected?.();
+          }else if(mode==='ranged'){
+            const reason=phase!=='release'?'cancelled':activeTool!==mode||heldMode!=='tool'?'equipment-changed':arc()?.currentMode?.()?'selector-open':'input-blocked';
+            report(phase==='release'?'release-rejected':phase,reason);
+            if(phase==='release')explain(reason);
           }
           mode=null;
           return true;
@@ -32510,6 +32541,9 @@
           try { routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift); }
           finally { window.PerfProfiler?.end(edgePerf); }
         }
+        // Do not let a wall-clock timeout convert a released RB tap into a hold during a long frame.
+        const flaskHold=heldRangedCombatInput; // The live input snapshot, not the previous poll, decides whether RB is still held.
+        if(flaskHold?.source.startsWith('controller:')&&down.has(flaskHold.source.slice('controller:'.length)))flaskHold.openIfHeld(performance.now());
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
           const edgePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('controller: release '+button):null;
@@ -34488,6 +34522,7 @@
         canContinueFlaskThrow:()=>heldMode==='item'&&canContinueQuickFlask(),
         getGearInventory:()=>gearInventory,
         saveGearInventory,
+        onRangedFlaskCancelled:reason=>{if(!menuOpen&&!dialogueOpen&&!paused&&!document.hidden)showToast('Flask throw interrupted ('+reason+').',false,false);},
         // A deliberate flask tap supersedes ranged windup/reload/recovery via the native handoff.
         canThrowRangedFlask:()=>heldMode==='tool'&&activeTool==='ranged'&&canContinueQuickFlask()
           &&!window.Combat?.hasPlayerStagedAction?.(),
