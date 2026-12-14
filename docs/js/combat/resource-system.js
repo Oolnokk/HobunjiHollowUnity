@@ -642,10 +642,26 @@
     if (!out || !isWindblownProne(entity)) return false;
     const state = windProneStates.get(entity); // Last gust survives a cleanse during the knockdown.
     const direction = windDirections.get(entity) || state.direction;
+    const current = windblownAmount(entity); // Remember the last live gust, including a reapplication after a cleanse.
+    if (current > 0) { state.direction = direction; state.amount = current; }
     out.x = direction.x;
     out.y = direction.y;
-    out.amount = windblownAmount(entity) || state.amount;
+    out.amount = current || state.amount;
     return true;
+  }
+
+  function recordWindblownProneTravel(entity, startX, startY, traveled, blocked, tile, area) {
+    const state = windProneStates.get(entity); // The same lifetime as the wind-caused prone break.
+    if (!state || !(tile > 0)) return false;
+    if (state.area !== area || state.endX !== startX || state.endY !== startY) {
+      state.travel = 0; state.blocked = false; // Teleports, ledge landings and area transitions cannot bank a previous run-up.
+    }
+    state.area = area; state.endX = entity.x; state.endY = entity.y;
+    state.travel = (state.travel || 0) + Math.max(0, Number(traveled) || 0);
+    const impact = !!blocked && !state.blocked && state.travel >= tile - 1e-6;
+    state.blocked = !!blocked;
+    if (blocked) state.travel = 0; // Every contact resets run-up, including harmless grazes.
+    return impact;
   }
 
   const WINDBLOWN_FOOTING_COST = .4; // Four times the previous aligned movement cost; resistance and actual travel still apply.
@@ -725,7 +741,7 @@
         windFootingRemainders.delete(entity); // A prior fall never lends a fractional charge to the next recovery.
         const direction = windDirections.get(entity); // Capture the actual gust before the prone owner interrupts movement.
         (onDepleted || window.Combat?.deps?.movementFootingDepleted)?.(entity, motion.windX, motion.windY);
-        if (entity.prone && direction) windProneStates.set(entity, { direction, amount: windblownAmount(entity) });
+        if (entity.prone && direction) windProneStates.set(entity, { direction, amount: windblownAmount(entity), travel: 0, blocked: false });
       }
     }
   }
@@ -2226,12 +2242,13 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown, hasOtherWindblown, isWindblownProne, sampleWindblownProne,
+    sampleWindblown, hasOtherWindblown, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
     clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),
       windblownProne: isWindblownProne(entity),
+      windProneTravelPx: windProneStates.get(entity)?.travel || 0, // Actual accepted distance toward the next collision.
       stormWindPhaseS: stormWindExposure.get(entity)?.phase ?? null, // Mobile movement diagnostics expose the current gust/lull.
       windAirMultiplier: windAirMultiplier(entity), // Mobile diagnostics show the active flight modifier.
       windYawDeg: hasWindblown(entity) && windDirections.has(entity) ? windDirections.get(entity).angle * 180 / Math.PI : null, // Debug sampling must not consume gameplay RNG.
