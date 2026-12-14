@@ -23,8 +23,9 @@
 // and world-portrait-life.js keeps the 2D path for that portrait.
 //
 // Known approximations, all well under a pixel at the default amplitude:
-// - The whole composite moves, not only the breathing layers, so a head or
-//   held item drawn over the warped region rides along with it.
+// - The whole composite moves, not only the breathing layers. Head pixels are
+//   held still through their head/neck skin weights; anything else drawn over
+//   the torso (hair falling over it, a beard) rides along.
 // - Back faces take the front face's offset at the same position, so both
 //   faces of the plane stay together.
 // - Frozen portraits (render-optimization option, off by default) draw a baked
@@ -142,7 +143,10 @@
   // Writes the per-vertex model-space offset attribute (unit amount). The
   // vertex -> canvas-pixel map comes from the geometry's own uv/position
   // pairs, so it holds for cropped and LOD-rebuilt grids alike.
-  function buildField(THREE, geometry, decomp, rect, canvasWidth, canvasHeight) {
+  // headBones: skeleton indices whose skin weight marks head pixels (neck,
+  // head offset, head scale); the 2D warp never moved head layers, so the
+  // offset fades out by that weight.
+  function buildField(THREE, geometry, decomp, rect, canvasWidth, canvasHeight, headBones = null) {
     const pos = geometry?.attributes?.position, uv = geometry?.attributes?.uv, normal = geometry?.attributes?.normal;
     if (!pos || !uv || !decomp || !rect || !(canvasWidth > 0) || !(canvasHeight > 0)) return false;
     const reverse = geometry.userData?.portraitReverseU === true;
@@ -163,12 +167,16 @@
     const ay = (pyOf(maxY.i) - pyOf(minY.i)) / (maxY.y - minY.y), by = pyOf(minY.i) - ay * minY.y;
     if (!Number.isFinite(ax) || !Number.isFinite(ay) || Math.abs(ax) < 1e-9 || Math.abs(ay) < 1e-9) return false;
     const data = new Float32Array(pos.count * 2), d = [0, 0];
+    const skinIndex = headBones?.size ? geometry.attributes.skinIndex : null, skinWeight = skinIndex ? geometry.attributes.skinWeight : null;
     for (let i = 0; i < pos.count; i++) {
       const nx = (ax * pos.getX(i) + bx - rect.x) / rect.w, ny = (ay * pos.getY(i) + by - rect.y) / rect.h;
       if (nx < -1e-4 || nx > 1 + 1e-4 || ny < -1e-4 || ny > 1 + 1e-4) continue; // Float slack keeps the rect's own edge vertices.
       sampleField(decomp, Math.min(1, Math.max(0, nx)), Math.min(1, Math.max(0, ny)), d);
-      data[i * 2] = d[0] * rect.w / ax; // Canvas px back to model units (ay is negative: y grows upward).
-      data[i * 2 + 1] = d[1] * rect.h / ay;
+      let body = 1;
+      if (skinWeight) for (let k = 0; k < 4; k++) if (headBones.has(skinIndex.array[i * 4 + k])) body -= skinWeight.array[i * 4 + k];
+      body = Math.max(0, Math.min(1, body));
+      data[i * 2] = d[0] * rect.w / ax * body; // Canvas px back to model units (ay is negative: y grows upward).
+      data[i * 2 + 1] = d[1] * rect.h / ay * body;
     }
     const attribute = new THREE.BufferAttribute(data, 2);
     geometry.setAttribute(ATTRIBUTE, attribute);
@@ -221,7 +229,9 @@
     const key = `${rect.x},${rect.y},${rect.w},${rect.h},${canvasWidth},${canvasHeight}`;
     const state = geometry.userData || (geometry.userData = {});
     if (state.hobunjiBreathKey !== key || state.hobunjiBreathDecomp !== decomp || !geometry.attributes[ATTRIBUTE]) {
-      if (!buildField(THREE, geometry, decomp, rect, canvasWidth, canvasHeight)) return false;
+      const headBones = new Set();
+      (mesh.skeleton?.bones || []).forEach((bone, index) => { if (/_(neck|head_offset|head_scale)_bone$/.test(bone?.name || '')) headBones.add(index); });
+      if (!buildField(THREE, geometry, decomp, rect, canvasWidth, canvasHeight, headBones)) return false;
       state.hobunjiBreathKey = key;
       state.hobunjiBreathDecomp = decomp;
     }

@@ -1,5 +1,35 @@
 # Performance investigation log
 
+## 14 Dec 2026: portrait breathing moves to the GPU; world portraits recompose only when the face changes
+
+**Problem.** `world-portrait-life.js` recomposed the player's portrait (and one nearby NPC at a time) every 0.16 s so it could breathe and blink: about 96 `drawImage` calls into a 200x200 canvas, then a copy into the texture canvas and an upload. Chrome defers the raster to that copy, so each refresh showed up as a 3-6 ms hitch. The breathing it existed for is a 4x6 grid warp that only widens the lower torso by about 2% (`config/animations/breathing-default.json`).
+
+**Change.**
+- `js/portrait-gpu-breathing.js` turns the warp into a per-vertex offset on the already-skinned portrait plane: `offset = amount(t) * field(vertex)`.
+  - The field is built once per geometry from the layer rects the composite drew (`portrait-utils.js` records them with `recordBreathingRects`).
+  - The offset fades out by each vertex's neck/head skin weight, because the 2D warp never moved head layers.
+  - `amount(t)` is one scalar per avatar per frame.
+  - The GLSL patch adds the offset at `begin_vertex`; its TSL twin adds it to `positionLocal` before the node material's skinning step.
+- `world-portrait-life.js` keeps up to 6 (player) or 4 (NPC) finished composites per avatar, keyed by expression and eyes open/closed. It recomposes only for a face it has not cached; a blink after the first one is a copy and upload. The blink is asked once through `PortraitBlink.shouldRender` and passed in as `blinkOverride`, so the shared per-head timing advances exactly as before.
+- Emote overlays warp head layers too, so while one plays the portrait uses the old 2D path, as does a breathing animation that is not one field times a scalar. `portrait.worldLife.gpuBreathing: false` restores the 2D path everywhere.
+
+**Result** (headless, `?renderer=webgl`, main and branch side by side, 25 s profiles):
+
+| | main | branch |
+|---|---|---|
+| farm: portrait composites (player + NPC) | 27 + 14 | 0 + 2 |
+| farm: `renderProfile` + `refreshSinglePlaneAvatarModel`, ms/frame | 0.97 + 1.44 | 0.03 + 0.07 |
+| town: portrait composites | 43 + 0 | 0 + 0 |
+| town: same, ms/frame | 0.24 + 1.49 | 0.00 + 0.00 |
+
+The cost is time-based (about 6 Hz), so on a device it was a recurring hitch rather than a steady per-frame share. Isolated renders of the player plane on WebGL and on WebGPURenderer's WebGL2 backend with the amount pinned at 0, 1 and 8 show the lower torso widening while the head stays put. `scripts/test-portrait-gpu-breathing.js` checks that `amount * field` reproduces the 2D grid points (error < 1e-6), the field placement, the head fade, and the caching.
+
+**Limits.**
+- The whole composite moves, so hair or a beard drawn over the torso rides along with it (sub-pixel at 1x).
+- Back faces take the front face's offset at the same position.
+- Frozen portraits (an optimization setting, off by default) draw a baked copy and do not breathe.
+- Cutscene `breathing` stages still render 2D into the walker's canvas.
+
 ## 14 Dec 2026: recheck after 105 commits on main; hand-rig grip-mode lookups stop building the stance debug snapshot
 
 **Setup.** Headless, side-by-side builds of the #2741 merge point (8a55daa) and main (8703f50). Dev Testing Arena at 0, 6 and 16 enemies (alternating `bandit:grunt` and `omgurku:hunter`), and the town centre (38 walkers, 2 armed). 25 s CPU profiles each. This machine ran slower than on 13 Dec, but equally for both builds.

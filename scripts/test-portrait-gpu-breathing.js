@@ -86,6 +86,16 @@ assert.equal(field.array[at(10, 100) * 2], 0, 'pixels outside the breathing laye
 const top = at(70, 40);
 assert(Math.abs(field.array[top * 2]) < 1e-5, 'the head end of the grid barely moves in the default animation');
 
+// Head-weighted vertices (neck/head bones) stay still, as head layers did in 2D.
+const headGeometry = planeGeometry(modelWidth, modelHeight, 40, 40);
+const n = headGeometry.attributes.position.count;
+const skinIndex = new Uint16Array(n * 4), skinWeight = new Float32Array(n * 4);
+for (let i = 0; i < n; i++) { skinIndex.set([0, 7, 9, 1], i * 4); skinWeight.set([0.25, 0.5, 0.25, 0], i * 4); }
+headGeometry.attributes.skinIndex = new BufferAttribute(skinIndex, 4);
+headGeometry.attributes.skinWeight = new BufferAttribute(skinWeight, 4);
+assert(gpu.buildField(THREE, headGeometry, decomp, rect, canvasSize, canvasSize, new Set([7, 9])));
+assert(Math.abs(headGeometry.attributes[gpu.ATTRIBUTE].array[idx * 2] - field.array[idx * 2] * 0.25) < 1e-6, 'offset scales by the non-head skin weight');
+
 // ── 4. world-portrait-life with the GPU path ───────────────────────────
 function makeCanvas() {
   const canvas = { width: 48, height: 48, face: null };
