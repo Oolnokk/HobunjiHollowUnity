@@ -429,7 +429,7 @@
     const data = A.peek(key);
     if (!data) return null;
     // Extend only outdoor masonry; cave interiors share the same authored asset.
-    const outdoorData = key === 'ruinEntranceTunnel' ? {
+    const outdoorData = key === 'ruinEntranceTunnel' && Array.isArray(data.parts) ? {
       ...data,
       parts: data.parts.map(part => ['wall_left', 'wall_right', 'roof', 'floor'].includes(part.id) ? {
         ...part, transform:{ ...part.transform, z:part.transform.z - CLIFF_DOOR_EXTENSION / 2, sz:part.transform.sz + CLIFF_DOOR_EXTENSION },
