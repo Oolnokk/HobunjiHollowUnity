@@ -129,6 +129,30 @@ assert.equal(surfaceWarp.matrix.elements[12],surface.matrix.elements[12]);shaped
 layout.reset(key);
 limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy,0,null,0,null,'hands');limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
 limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
+// The actual root-space direction survives arbitrary limb rotation and
+// nonuniform model/layout scaling. A world hit uses its own aim-aligned proxy.
+const axesRoot=new T.Group(),axesLimb=new T.Group(),axesGeo=new T.BoxGeometry(.2,.4,.1),axesMesh=new T.Mesh(axesGeo,new T.MeshBasicMaterial());
+axesRoot.rotation.y=Math.PI/2;axesLimb.rotation.z=.7;axesLimb.scale.set(1.4,.6,1.1);axesRoot.add(axesLimb);axesLimb.add(axesMesh);scene.add(axesRoot);
+for(const nodeMaterials of [false,true]){
+ context.HobunjiRenderer={nodeMaterials};
+ const testBatch=G.createBatch(scene,12),rig={...anatomy,root:axesRoot,surfaceNode:id=>id==='leftHand'?axesLimb:null};
+ testBatch.begin(camera,1);testBatch.add('furiousStamina',rig,0,{x:-1,y:0},1);testBatch.end();
+ const mesh=scene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));
+ assert.ok(mesh);const u=mesh.material.uniforms;
+ const forward=new T.Vector3(0,0,1).transformDirection(axesRoot.matrixWorld),up=new T.Vector3(0,1,0).transformDirection(axesRoot.matrixWorld);
+ for(const [dir,expected] of [['trailDir',forward.clone().negate()],['riseDir',up.clone().sub(forward).normalize()],['downDir',up.clone().negate()]]){
+   const actual=u[dir].value.clone().multiply(u.extent.value).transformDirection(mesh.matrix);
+   assert.ok(actual.distanceTo(expected)<1e-6,dir+' root direction');
+ }
+ assert.equal(u.motion1.value.x,1);
+ testBatch.begin(camera,2);assert.ok(testBatch.addImpact(new T.Vector3(0,.6,0),new T.Vector3(0,.6,2),new T.Vector3(1,0,0),.4));testBatch.end();
+ assert.equal(testBatch.debugSnapshot().impactShouts,1);assert.equal(testBatch.debugSnapshot().limbAnchors,1);
+ const hit=scene.children.find(o=>o.visible&&o.name.startsWith('gpu_magic_limb_light'));
+ assert.equal(hit.material.uniforms.motion0.value.x,5);assert.ok(new T.Vector3(0,0,1).transformDirection(hit.matrix).distanceTo(new T.Vector3(1,0,0))<1e-6);
+ assert.ok(hit.matrix.elements[14]>0&&hit.matrix.elements[14]<2);
+ testBatch.begin(camera,3);testBatch.end();assert.equal(testBatch.debugSnapshot().impactShouts,0);assert.equal(hit.visible,false);testBatch.dispose();
+}
+scene.remove(axesRoot);axesGeo.dispose();axesMesh.material.dispose();assert.equal(scene.children.length,0);
 // Detached bubbles/drops inherit the parent surface material per instance.
 const daughterRoot=new T.Group(),daughterSource=new T.Mesh(new T.BoxGeometry(.18,.25,.32),new T.MeshBasicMaterial());daughterRoot.add(daughterSource);scene.add(daughterRoot);
 const daughterAnatomy={resolve(id,out){return id==='leftHand'?out.set(-.3,0,0):null;},surfaceNode:id=>id==='leftHand'?daughterRoot:null};
@@ -159,6 +183,14 @@ for(const nodeMaterials of [false,true]){
    if(nodeMaterials){const builder=new T.WGSLNodeBuilder(o,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/vDaughterTint/);assert.match(builder.fragmentShader,/vDaughterStyle/);}
    else{assert.match(o.material.vertexShader,/instanceMatrix/);assert.match(o.material.fragmentShader,/vDaughterTint/);assert.match(o.material.fragmentShader,/spiritInk/);}
  }
+ // Keep the launch position in world space even when the parent teleports.
+ const bubble=scene.children.find(x=>x.name==='gpu_magic_bubble_volumes'),beforeLaunch=new T.Matrix4(),afterLaunch=new T.Matrix4();bubble.getMatrixAt(0,beforeLaunch);
+ daughterRoot.position.x+=10;
+ daughters.begin(camera,clock+.01);
+ for(const [id,family,variant] of cases){const phase=cycle/.22-clock*(family>=3?.55:1)-G.familySeeds[family];daughters.add(id,daughterAnatomy,phase,null,variant,id==='hypedStamina'?'#33dd99':null,'hands');}
+ daughters.end();bubble.getMatrixAt(0,afterLaunch);
+ assert.ok(Math.abs(afterLaunch.elements[12]-beforeLaunch.elements[12])<.001);assert.ok(afterLaunch.elements[13]>beforeLaunch.elements[13]);assert.ok(afterLaunch.elements[14]<beforeLaunch.elements[14]);
+ daughterRoot.position.x-=10;
  daughters.begin(camera,4);daughters.end();assert.equal(daughters.debugSnapshot().daughterVolumes,0);
  daughters.dispose();
 }
@@ -263,4 +295,15 @@ root.visible=false;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,
 root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
 S.changed(player,'hypedStamina',0);S.changed(player,'falseBearing',0);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
 assert.equal(scene.children.length,1); // No leaked batch; only original actor root remains.
+const hitTargetRoot=new T.Group();hitTargetRoot.position.z=2;scene.add(hitTargetRoot);
+const hitTarget={health:10,root:hitTargetRoot};
+context.ParticleAnatomy={create:r=>({root:r,resolve(id,out){return id==='chest'?r.getWorldPosition(out).add(new T.Vector3(0,.6,0)):null;}})};
+S.livingGustHit(player,hitTarget,0);assert.equal(enabled,true);advance(50);
+assert.equal(S.debugSnapshot().gustImpacts,1);assert.equal(S.debugSnapshot().gpuMagic.impactShouts,1);
+assert.equal(S.debugSnapshot().magicActors,0); // The hit never adds a body status.
+root.position.x=9;advance(50);
+const hit=scene.children.find(o=>o.visible&&o.name==='gpu_magic_limb_light_glsl');assert.ok(hit&&Math.abs(hit.matrix.elements[12])<.01);
+advance(400);assert.equal(S.debugSnapshot().gustImpacts,0);assert.equal(S.debugSnapshot().gpuMagic,null);assert.equal(enabled,false);
+scene.remove(hitTargetRoot);assert.equal(scene.children.length,1);
+
 console.log('GPU magic: full enhanced catalogue, real WGSL/GLSL material construction, instance bounds, stable uploads, missing anchors, visibility and status cleanup passed.');
