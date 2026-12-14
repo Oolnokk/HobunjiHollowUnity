@@ -34,7 +34,7 @@ assert.equal(eyePosition.x,400);
 eyes.clear('rakakoan','female');
 assert.ok(eyeAnatomy.resolve('rightEye',eyePosition));
 assert.equal(eyePosition.x,.49548972128682617*1000);
-assert.equal(G.profiles.entrancedHealth.anchors.join(','),'leftEye,rightEye');
+assert.equal(G.profiles.entrancedHealth.anchors.join(','),'headParticles');
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(50,1,.1,100);camera.position.z=5;
 const ortho=new T.OrthographicCamera(-2,2,2,-2,.1,100);ortho.position.z=5;
 const anatomy={resolve(id,out){return out.set(id.startsWith('left')?-.3:id.startsWith('right')?.3:0,id.endsWith('Foot')?-.5:id==='head'||id==='eyes'?.7:0,0);}};
@@ -195,15 +195,16 @@ for(const nodeMaterials of [false,true]){
  daughters.dispose();
 }
 scene.remove(daughterRoot);daughterSource.geometry.dispose();daughterSource.material.dispose();assert.equal(scene.children.length,0);
-// Suspended eye rendering preserves authored eye coordinates and never
-// consumes a GPU anchor, even when requested through an explicit target.
+// Mental effects float around the head, not on the authored eye points.
 for(const nodeMaterials of [false,true]){
- context.HobunjiRenderer={nodeMaterials};const b=G.createBatch(scene,8);
- b.begin(camera,1);for(const id of ['entrancedHealth','panickedStamina','falseBearing','dread'])b.add(id,anatomy);
- b.add('hypedStamina',anatomy,0,null,0,null,'eyes');b.end();
- assert.equal(b.debugSnapshot().anchors,0);assert.equal(b.debugSnapshot().limbAnchors,0);
+ context.HobunjiRenderer={nodeMaterials};const batch=G.createBatch(scene,8);
+ batch.begin(camera,1);for(const id of ['entrancedHealth','panickedStamina','falseBearing','dread']){assert.ok(G.isEnabled(id));batch.add(id,anatomy);}
+ batch.add('hypedStamina',anatomy,0,null,0,null,'eyes');batch.end();
+ const stats=batch.debugSnapshot();assert.equal(stats.headFields,5);assert.equal(stats.anchors,5);assert.equal(stats.limbAnchors,0);assert.equal(stats.surroundingParticles,70);assert.equal(stats.drawCalls,1);
  assert.equal(G.targets.eyes,undefined);assert.ok(!G.animations.includes('Shout'));
- b.dispose();assert.equal(scene.children.length,0);
+ const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);assert.ok(Math.abs(matrix.elements[13]-.7)<1e-6);
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(field,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else assert.match(field.material.vertexShader,/moteIndex/);
+ batch.dispose();assert.equal(scene.children.length,0);
 }
 // Static casing geometry and direction are independent of live movement.
 const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
@@ -259,19 +260,15 @@ avatarApi.setPortraitsFlipped(true);assert.ok(shell.update());shell.center(centr
 avatarApi.setPortraitsFlipped(false);assert.ok(shell.update());assert.ok(base.every((v,i)=>Math.abs(v-positions.array[i])<1e-6));
 headBone.rotation.z=.3;assert.ok(shell.update());assert.ok(base.some((v,i)=>Math.abs(v-positions.array[i])>1e-4));assert.equal(alphaReads,1);
 shell.dispose();
-const portraitAnatomy={avatar:portraitAvatar,resolve(){return null;}};
+const portraitAnatomy={avatar:portraitAvatar,root:portraitAvatar,resolve(id,out){if(id==='head')return out.set(0,.75,0);if(id.endsWith('Foot'))return out.set(0,-.65,0);return null;}};
 for(const nodeMaterials of [false,true]){
- context.HobunjiRenderer={nodeMaterials};const batch=G.createBatch(scene,12);
+ context.HobunjiRenderer={nodeMaterials};const batch=G.createBatch(scene,12),reads=alphaReads;
  batch.begin(camera,2);batch.add('frostbittenStamina',portraitAnatomy,0,null,0,null,'portrait');batch.add('hypedStamina',portraitAnatomy,0,null,4,'#ffdd99','portrait');batch.end();
- const stats=batch.debugSnapshot();assert.equal(stats.portraitVolumes,1);assert.equal(stats.portraitCells,18*28-36);assert.equal(stats.limbAnchors,1);assert.equal(stats.stackedLimbs,1);assert.equal(stats.limbDraws,1);
- const surface=scene.children.find(o=>o.visible&&o.geometry?.userData?.portraitAura&&o.name.startsWith('gpu_magic_limb_light'));assert.ok(surface);
- assert.equal(surface.material.uniforms.deformStrength.value,.24);
- if(nodeMaterials){const builder=new T.WGSLNodeBuilder(surface,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}
- else assert.match(surface.material.vertexShader,/deformStrength/);
- const reads=alphaReads,version=surface.geometry.attributes.position.version;
- batch.begin(camera,3);batch.add('hypedStamina',portraitAnatomy,0,null,4,null,'portrait');batch.end();
- assert.equal(alphaReads,reads);assert.equal(surface.geometry.attributes.position.version,version);
- batch.begin(camera,4);batch.end();assert.equal(batch.debugSnapshot().portraitVolumes,0);assert.equal(surface.visible,false);
+ const stats=batch.debugSnapshot();assert.equal(stats.bodyFields,2);assert.equal(stats.surroundingParticles,28);assert.equal(stats.limbAnchors,0);assert.equal(stats.drawCalls,1);assert.equal(alphaReads,reads);
+ const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);
+ assert.ok(matrix.elements[5]>1.4);assert.ok(matrix.elements[13]<.2);assert.equal(field.geometry.attributes.moteIndex.count,14*24);
+ batch.begin(camera,3);batch.add('hypedStamina',portraitAnatomy,0,null,4,null,'portrait');batch.end();assert.equal(field.count,1);assert.equal(alphaReads,reads);
+ batch.begin(camera,4);batch.end();assert.equal(batch.debugSnapshot().bodyFields,0);assert.equal(field.visible,false);
  batch.dispose();assert.equal(scene.children.length,1);
 }
 scene.remove(portraitAvatar);portraitGeo.dispose();portraitMat.dispose();portraitMesh.skeleton.dispose();avatarApi.setPortraitsFlipped(true);context.PNGPlaneAvatar=oldPortraitApi;
@@ -290,9 +287,9 @@ load('docs/js/status-vfx.js');
 const S=context.StatusVfx;const advance=ms=>{clock+=ms;tick({deltaMs:ms});};
 S.initialize(player);assert.equal(enabled,true);advance(125);
 assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
-S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
+S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
 root.visible=false;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,0);
-root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
+root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
 S.changed(player,'hypedStamina',0);S.changed(player,'falseBearing',0);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
 assert.equal(scene.children.length,1); // No leaked batch; only original actor root remains.
 const hitTargetRoot=new T.Group();hitTargetRoot.position.z=2;scene.add(hitTargetRoot);
