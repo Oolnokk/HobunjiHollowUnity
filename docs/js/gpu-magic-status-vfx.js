@@ -30,14 +30,14 @@ const profiles=Object.freeze({
  hypedStamina:profile(HANDS,0xffef9b,12,4,0.62,.63),
  entrancedHealth:profile(EYES,0xd2a0ee,12,6,0.55,.57),
  frostbittenStamina:profile(EXTREMITIES,0xc9eaff,7,6,3.6,.46),
- burningHealth:profile(HANDS,0xffad4e,8,8,2.1,.53), // Sparks, not a replacement flame renderer.
+ burningHealth:profile(FEET,0xffad4e,8,8,2.1,.53), // Sparks, not a replacement flame renderer.
  kindlingHealth:profile(HANDS,0xe5a246,8,3,.38,.46),
  rentHealth:profile(HEAD,0x8c80af,4,3,-.45,.68),
  sicced:profile(HEAD,0x9b77df,9,3,1.2,.62),
  falseBearing:profile(EYES,0xd2a3ed,12,2,0.7,.73),
- dread:profile(HANDS,0x9d7ab9,12,3,0.56,.53),
+ dread:profile(EYES,0x9d7ab9,12,3,0.56,.53),
  lingering:profile(FEET,0x91a4ba,3,4,.5,.55),
- aggravated:profile(HANDS,0xe77e83,2,5,1.75,.54)
+ aggravated:profile(HEAD,0xe77e83,2,5,1.75,.54)
 });
 const replacesLegacy=id=>profiles[id]?.shape>=6; // Planar volumes and the colorless Fey halo replace old preview particles.
 const ids=Object.freeze(Object.keys(profiles)),capacity=128; // One scene-wide draw, with player admission first.
@@ -83,7 +83,7 @@ void main(){
  float ink=style<.5?arcs:style<1.5?seals:style<2.5?sparks:style<3.5?threads:style<4.5?crystals:style<5.5?echoes:style<6.5?wind:style<7.5?blizzard:style<8.5?forge:style<10.5?shadow:style<11.5?ghost:dream;
  float legacyAlpha=ink*pulse*(1.0-smoothstep(.72,1.0,r));
  float interior=ink*shell;
- float alpha=clamp(style<5.5?legacyAlpha:volume+interior*.42,0.0,.94);
+ float alpha=clamp(style<5.5?legacyAlpha:volume+interior*.42,0.0,.94);if(style>5.5&&style<6.5)alpha=wind*(1.0-smoothstep(.75,1.0,abs(p.x)));
  vec3 rgb=mix(vMagicTint,vec3(1.0),min(1.0,ink)*.22);
  if(style>5.5)rgb=mix(vMagicTint,vec3(1.0),clamp(.18*chord+.48*interior+rim,0.0,.86));
  if(style>7.5&&style<8.5)rgb=mix(vMagicTint*.65,vec3(1.0,.85,.37),clamp(chord*.62+interior*.30,0.0,1.0));
@@ -131,7 +131,7 @@ function makeMaterial(T){
    let ink=arcs;
    for(const [i,shape] of [seals,sparks,threads,crystals,echoes,wind,blizzard,forge,shadow,shadow,ghost,dream].entries())ink=mix(ink,shape,step(i+.5,style.x));
    const interior=ink.mul(shell),legacyAlpha=ink.mul(pulse).mul(smoothstep(.72,1,r).oneMinus());
-   const alpha=clamp(mix(legacyAlpha,volume.add(interior.mul(.42)),step(5.5,style.x)),0,.94);
+   const alpha=mix(clamp(mix(legacyAlpha,volume.add(interior.mul(.42)),step(5.5,style.x)),0,.94),wind.mul(smoothstep(.75,1,abs(p.x)).oneMinus()),step(5.5,style.x).mul(step(6.5,style.x).oneMinus()));
    const lit=mix(tint,vec3(1),min(1,ink).mul(.22));
    const glow=mix(tint,vec3(1),clamp(chord.mul(.18).add(interior.mul(.48)).add(rim),0,.86));
    const hot=mix(tint.mul(.65),vec3(1,.85,.37),clamp(chord.mul(.62).add(interior.mul(.30)),0,1));
@@ -448,7 +448,7 @@ function createBatch(scene,limit=capacity,options={}){
    if(!loadingFire&&owner?.load){loadingFire=true;Promise.resolve(owner.load('campfire')).then(d=>{if(!disposed)fireSource=d?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;}).catch(()=>{});}
    return null;
  }
- function addFire(){
+ function addFire(short=false){
    if(fireCount>=MAX_FIRE_ANCHORS||!global.AuthoredFurniture?.createEmitterVisual)return false;
    const source=getFire();if(!source)return false;
    let slot=fireSlots[fireCount];if(!slot){
@@ -457,7 +457,7 @@ function createBatch(scene,limit=capacity,options={}){
      e.size=Math.max(.018,(source.size||.19)*.24);e.radius=(source.radius||.13)*.48;e.speed=(source.speed||.7)*.30;e.spread=(source.spread||.3)*.36;e.gravity=(source.gravity||0)*.36;e.rate=Math.max(3,Math.round((source.rate||38)*.19));
      try{const visual=global.AuthoredFurniture.createEmitterVisual(anchor,e,8);if(!visual)throw Error('Canonical fire visual unavailable');if(visual.points)visual.points.renderOrder=3;slot={anchor,visual};fireSlots.push(slot);slot.visual.update?.(.05,true);}catch(e){scene.remove(anchor);return false;}
    }
-   slot.anchor.position.copy(position);slot.anchor.scale.copy(fireScale);slot.anchor.visible=true;fireCount++;return true;
+   slot.anchor.position.copy(position);slot.anchor.scale.copy(fireScale);if(short)slot.anchor.scale.y*=.48;slot.anchor.visible=true;fireCount++;return true;
  }
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
@@ -494,17 +494,18 @@ function createBatch(scene,limit=capacity,options={}){
      // Demented now draws the luminous halo in the main batch, including on fallback renderers.
      if(p.shape===10)pureHalos++;
      admitted++;
-     const limbRoot=virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
+     if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth')||localizedFire;continue;}
+     const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
      const limb=limbRoot&&limbs.add(limbRoot,p,slotPhase,direction,fx,fy,inverse,pebbleFrame,variant,layout,eye?null:sceneOffset);
-     if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,addFire());}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
+     if(limb){if(limb===2){pebbles??=aux('pebbles');matrix.copy(pebbleFrame);addAux(pebbles,pebbleCount++,p,slotPhase,1,0);limbs.markFire(limbRoot,false);}if(p.shape===8)localizedFire=limbs.hasFire(limbRoot)||localizedFire;continue;}
      mesh.setMatrixAt(count,matrix);
      if(slotProfiles[count]!==base||slotPhases[count]!==slotPhase||slotTints[count]!==p.tint){
        slotProfiles[count]=base;slotPhases[count]=slotPhase;slotTints[count]=p.tint;appearanceDirty=true;
        tint.setHex(p.tint);colors.setXYZ(count,tint.r,tint.g,tint.b);
        styles.setXYZW(count,p.shape,p.frequency,p.speed,slotPhase);
      }
-     if(p.shape===6||p.shape===7||p.shape===9){if(node||warpContext?.canRefraction){warp??=aux('warp');addAux(warp,warpCount++,p,slotPhase,fx,fy);}}
-     if(p.shape===8){pebbles??=aux('pebbles');addAux(pebbles,pebbleCount++,p,slotPhase,1,0);localizedFire=addFire()||localizedFire;}
+     if(p.shape===7||p.shape===9){if(node||warpContext?.canRefraction){warp??=aux('warp');addAux(warp,warpCount++,p,slotPhase,fx,fy);}}
+     if(p.shape===8){pebbles??=aux('pebbles');addAux(pebbles,pebbleCount++,p,slotPhase,1,0);localizedFire=false;}
      count++;
    }
    return localizedFire;
