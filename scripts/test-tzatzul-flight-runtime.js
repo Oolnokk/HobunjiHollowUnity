@@ -35,7 +35,7 @@ const w={PerchSupport:supports,__farmLog(){},
       box:{min:{x:x-width/2,y:floor,z:z-width/2},max:{x:x+width/2,y:floor+height,z:z+width/2}} };
   } },
   TzatzulRegistration:{identityFor:(a,i)=>({id:a+':'+i,tintHex:'#bb7777'})},
-  TzatzulLiveVisuals:{release(){}},
+  TzatzulLiveVisuals:{release(){throw new Error('Flight AI must not release the visual owner');}},
   TzatzulCliffSites:{ensure:(area)=>area===zone?[
     {id:'tzatzul:roost:a', support:{id:'tzatzul:roost:a',dimension:0,x:128,y:128,worldY:6}},
     {id:'tzatzul:roost:b', support:{id:'tzatzul:roost:b',dimension:0,x:2240,y:128,worldY:7}},
@@ -558,3 +558,11 @@ for (let frame = 0; frame < 30; frame++) w.TzatzulFlightRuntime.update(.1);
 assert.equal(veteran._tzFlight.phase, 'search', 'a blocked sleep site triggers a scout leg');
 assert.equal(veteran._tzFlight.sleepLandingBlocked, true);
 assert.equal(w.TzatzulFlightRuntime.debugSnapshot().swoops, huntsBeforeDusk, 'a blocked sleep site does not restart the hunt');
+
+// A dead indoor or outdoor bird must not remain pinned by its last committed flight.
+const deadInFlight={health:0,_tzFlight:{phase:'swoop',segment:{},target:player},tzatzulDivePitchRad:1};
+assert(w.TzatzulFlightRuntime.settleDeadFlight(deadInFlight));
+assert.equal(deadInFlight._tzFlight.phase,'perched');
+assert.equal(deadInFlight._tzFlight.segment,null);
+assert.equal(deadInFlight._tzFlight.target,null);
+assert.equal(deadInFlight.tzatzulDivePitchRad,0);

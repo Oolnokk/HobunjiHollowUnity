@@ -36,3 +36,66 @@ assert.match(rigSource, /flyingAnimalEyeOverlay/, 'eye overlays are independent 
 assert.match(rigSource, /eyePerched = .*perched\.geometry/, 'perched eyes inherit the authored shoulder spline');
 assert.match(rigSource, /blinkShut \? eyeShutTexture : eyeOpenTexture/, 'blink swaps the overlay without replacing the bird body');
 console.log('Tzatzul author export, registry, unique identities, inherited hatchling color and peck registration PASS.');
+
+(async () => {
+  // Exercise the real palette controller, including the asynchronous source cache and char ownership.
+  class Color {
+    constructor(value=0xffffff) {
+      const hex=typeof value==='string'?parseInt(value.slice(1),16):value;
+      this.r=(hex>>16&255)/255;this.g=(hex>>8&255)/255;this.b=(hex&255)/255;
+    }
+    clone(){return new Color().copy(this);}
+    copy(c){this.r=c.r;this.g=c.g;this.b=c.b;return this;}
+    multiply(c){this.r*=c.r;this.g*=c.g;this.b*=c.b;return this;}
+    multiplyScalar(n){this.r*=n;this.g*=n;this.b*=n;return this;}
+    equals(c){return this.r===c.r&&this.g===c.g&&this.b===c.b;}
+  }
+  class Image { set src(_url){this.onload();} }
+  let allocations=0; // Each visual generation owns independent body, wing and eye materials.
+  let decodes=0; // Warm remount may allocate a new rig but must not re-fetch the authored source.
+  const paletteWindow={THREE:{Color},Combat:{animalAttacks:{register(){}}},FlyingAnimalRig:{
+    normalize:settings=>settings,
+    create(){
+      allocations++;
+      const body={color:new Color()},wing={color:new Color()},eye={color:new Color()};
+      const nodes=[{isMesh:true,material:body},{isMesh:true,material:body},{isMesh:true,material:wing},
+        {isMesh:true,material:eye,userData:{flyingAnimalEyeOverlay:true}}]; // Grip deliberately borrows the body material.
+      return {root:{traverse:visit=>nodes.forEach(visit)},body,wing,eye,
+        setPerchSpline(value){this.perchSpline=value;}};
+    }
+  }};
+  const paletteContext={window:paletteWindow,Image,fetch:async()=>{decodes++;return {ok:true,json:async()=>({talonCarry:{}})};}};
+  vm.runInNewContext(source,paletteContext);
+  vm.runInNewContext(fs.readFileSync('docs/js/creature-death.js','utf8'),paletteContext);
+  const registration=paletteWindow.TzatzulRegistration,death=paletteWindow.CreatureDeath;
+  const identity={tintHex:'#97ac69'}; // Stable maternal coat for both visual generations.
+  assert.equal(registration.createReadyRig(identity),null,'cold source is not synchronously available');
+  const rig=await registration.createRig(identity);
+  const coat=new Color(identity.tintHex),white=new Color(),hit=coat.clone().multiply(new Color(0xff5050));
+  assert(rig.body.color.equals(coat)&&rig.wing.color.equals(coat)&&rig.eye.color.equals(white));
+  for(const material of [rig.body,rig.wing,rig.eye])material.color.copy(new Color(0xff5050)); // Native late hit flash overwrites material values.
+  assert.equal(rig.applyCombatTint(true,null),true);
+  assert(rig.body.color.equals(hit)&&rig.wing.color.equals(hit)&&rig.eye.color.equals(white),'flash preserves individual coat and independent eye layer');
+  assert.equal(rig.applyCombatTint(true,null),false,'unchanged palette does not rewrite GPU material state');
+  rig.applyCombatTint(false,'windup');
+  assert(rig.body.color.equals(coat.clone().multiply(new Color(0xffc23d))));
+  rig.restoreTint();
+  assert(rig.body.color.equals(coat)&&rig.wing.color.equals(coat)&&rig.eye.color.equals(white));
+  const remount=registration.createReadyRig(identity,{undeformedPerch:true}); // A streamed-back corpse can mount before drawing.
+  assert(remount&&remount!==rig&&remount.body!==rig.body);
+  assert.equal(remount.perchSpline,null);
+  assert.equal(decodes,1);
+  assert.equal(allocations,2);
+  const corpse={_deathScorch:[],deathT:.32}; // Existing fire death transaction, already settled.
+  death.applyFlyingRigScorch(corpse,rig.root);
+  assert.equal(corpse._deathScorch.length,3,'shared body/grip material scorches only once');
+  assert(Math.abs(rig.body.color.r-coat.r*.06)<1e-12,'char uses original coat and existing death brightness');
+  death.applyFlyingRigScorch(corpse,rig.root);
+  assert.equal(corpse._deathScorch.length,3,'repeated mount notification is idempotent');
+  death.releaseFlyingRigScorch(corpse,rig.root);
+  assert.equal(corpse._deathScorch.length,0,'retired rig cannot retain GPU material references on a persistent corpse');
+  death.applyFlyingRigScorch(corpse,remount.root);
+  assert.equal(corpse._deathScorch.length,3);
+  assert(Math.abs(remount.body.color.r-coat.r*.06)<1e-12,'streamed-in corpse has the same charred identity');
+  console.log('Tzatzul real combat palette, cached remount and scorch ownership PASS.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

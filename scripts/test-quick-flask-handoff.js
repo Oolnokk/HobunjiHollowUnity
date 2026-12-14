@@ -14,8 +14,8 @@ const gate = game.match(/canThrowRangedFlask:(\(\)=>[\s\S]*?),\n\s*getHeldWorldP
 const input = game.slice(game.indexOf('let heldRangedCombatInput = null;'),game.indexOf('      function physicalGameplayExecutor(')); // Exercise the real press/release owner, not only the flask API.
 const selectedItem = game.slice(game.indexOf('function getActiveInventoryItem('),game.indexOf('      function cycleActiveInventoryItem(')); // Production selection, including inventory reordering.
 const run = new Function('assert', `
-  const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 };
-  const ITEM_DEFS={flask0:{label:'Venom Flask'},flask3:{label:'Venom Flask III'},flask2:{label:'Venom Flask II'}}; // Real item-definition authority for fallback. // Strongest stack is exhausted on the first throw.
+  const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
+  const ITEM_DEFS={flask0:{label:'Venom Flask'},flask3:{label:'Venom Flask III'},flask2:{label:'Venom Flask II'}}; // Real item-definition authority for fallback.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
   let heldMode = 'tool', activeTool = 'ranged', activeItemIndex = 0, currentArea = 'farm';
   let _quickHeldDrink = null, _heldDrinkPhase = null, _heldThrowAimT = 0, _heldThrowAnimProgress = 0;
