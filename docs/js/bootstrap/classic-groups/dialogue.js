@@ -4,7 +4,7 @@
   const scriptUrls = [
     "js/cinematic-camera-runtime.js?v=20261129lichWallPan1",
     "js/camera-tile-collision.js?v=20261207analytical1",
-    "js/camera-occlusion-chunks.js?v=20261101h7a6e930",
+    "js/camera-occlusion-chunks.js?v=20261214h8a35e50",
     "js/dialogue-camera-framing.js?v=20261002hba1474a",
     "js/dialogue-templates.js?v=20260929mastery1",
     "js/dialogue-rich-text.js?v=20260929colors1",

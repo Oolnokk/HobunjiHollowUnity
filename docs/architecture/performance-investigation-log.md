@@ -1,5 +1,36 @@
 # Performance investigation log
 
+## 14 Dec 2026: Town camera boom ray and idle heavy-telegraph sync
+
+Profiled in town (WebGPU default, 38 NPC walkers, player idle, 26 s windows) after the portrait-breathing merge.
+
+**1. Camera occlusion ray: ~0.85 ms per ray → ~0.36 ms, identical hits.**
+- The occlusion obstacles in town hold 1,391 nodes, including 21 instanced brick walls with 5,797 instances.
+- The bundled `InstancedMesh.raycast` (r128 shape) has no bounds test. For every instance it builds the world matrix and runs `Mesh.raycast`.
+- Change, part 1: `js/camera-occlusion-chunks.js` now wraps `InstancedMesh.prototype.raycast` with a per-instance filter.
+  - It caches each instance's world bounding sphere, the same sphere `Mesh.raycast` tests first.
+  - The cache is keyed on the instance matrix version, count, geometry sphere and the mesh's world matrix.
+  - It runs three's per-instance path only for instances the ray can touch: the infinite ray for picking rays, the `[0, far]` segment for boom rays.
+  - Result: 0.85 → 0.72 ms per ray.
+- After the filter, the cost was the house shells (`Highland_Longshingle_shell_merged`, 760–1,976 triangles). They sat just under the bounded-ray chunk accelerator's 2,000-triangle floor.
+- Change, part 2: the floor is now 600 triangles, and mid-size meshes split into about 16 chunks of at least 96 triangles each. Large meshes still use 400-triangle chunks.
+  - Result: 0.72 → 0.36 ms per ray.
+- Whole-game profile: `occlusionSafeCameraPosition` fell from 178 to 128 ms per 26 s.
+- Parity checks:
+  - 16 in-situ rays in town give the same distances and hit counts with the changes on and off.
+  - `scripts/test-instanced-ray-filter.js` checks both vendored bundles with bounded and picking rays, after instance edits, count changes and parent moves.
+  - `test-camera-occlusion-bounded-rays.js` still passes against three r128.
+
+**2. Idle heavy-telegraph sync: ~0.3 ms/frame → ~0.**
+- `combat-enemy-telegraph.js` `syncActor` resolved every actor's weapon holder before checking whether anything was active.
+- The player's holder comes from `findPlayerToolHolder`, which scans the scene, so this cost 45–54 ms per 26 s in town with no combat.
+- Change: an actor that is idle now and was already hidden returns before the lookup. The frame on which a shield or heavy attack ends still runs the full sync, so its visuals are hidden as before.
+- Result: 1–2 ms per 26 s. `scripts/test-heavy-telegraph-idle-holder.js` covers this.
+
+**Checked and left alone.**
+- `cloud-forest-fog.js`'s `namedInScene('mine_player_torch')` misses in town and re-searches once a second through its existing TTL: ~0.1 ms/frame averaged.
+- The skydome guard in `rain-planes.js` already caches its hit.
+
 ## 14 Dec 2026: NPC portraits breathe only right in front of the player; GPU breathing added (off by default)
 
 **Problem.** `world-portrait-life.js` recomposed the player's portrait (and one nearby NPC at a time) every 0.16 s so it could breathe and blink: about 96 `drawImage` calls into a 200x200 canvas, then a copy into the texture canvas and an upload. Chrome defers the raster to that copy, so each refresh showed up as a 3-6 ms hitch. The breathing it existed for is a 4x6 grid warp that only widens the lower torso by about 2% (`config/animations/breathing-default.json`).
