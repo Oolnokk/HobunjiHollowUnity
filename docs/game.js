@@ -21376,6 +21376,7 @@
           const lungeDt = activeTool === 'weapon' ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, player._combatLungeStartedAtMs) ?? dt) : dt;
           const travelDt = Math.min(Math.max(0, lungeDt), Math.max(0, player.lungeT)); // The ease-out and Footing charge share the same remaining action time.
           player.lungeT = Math.max(0, player.lungeT - travelDt);
+          if (player.lungeT < 1e-7) player.lungeT = 0; // Match Combat.updateStagedAction's completion tolerance so a same-frame next impact can start its own lunge.
           const t = 1 - player.lungeT / player.lungeDur;
           const eased = 1 - Math.pow(1 - t, 3); // ease-out: fast off the top, settles into the landing
           const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;

@@ -459,14 +459,26 @@ delete target.knockbackT;
 delete target.knockbackVX;
 delete target.knockbackVY;
 
+// The real native clock must release movement at the same epsilon as the staged attack clock.
+const timerStart=gameSource.indexOf('const travelDt = Math.min(Math.max(0, lungeDt)');
+const timerEnd=gameSource.indexOf('const t = 1 - player.lungeT / player.lungeDur;',timerStart);
+assert(timerStart>=0 && timerEnd>timerStart,'native lunge timer extraction boundaries');
+const tickLungeTimer=vm.runInNewContext('(player,lungeDt)=>{'+gameSource.slice(timerStart,timerEnd)+'return player.lungeT;}');
+const timerActor={lungeT:.1+.2};
+tickLungeTimer(timerActor,.1);assert.equal(tickLungeTimer(timerActor,.2),0,'floating point residue cannot deny next staged impact movement');
+timerActor.lungeT=.25;assert.equal(tickLungeTimer(timerActor,0),.25,'paused frame keeps real remaining travel');
+assert(Math.abs(tickLungeTimer(timerActor,.249)-.001)<1e-9,'meaningful remaining travel is not rounded away');
+
 // Grounded downward camera aim must not scale away a paid horizontal pursuit bonus.
 const savedGroundProfile = windowStub.Combat.meleeLungeProfile;
 const savedGroundRoster = deps.hostileObjects;
-windowStub.Combat.meleeLungeProfile = function(...args) {
-  const result = savedGroundProfile.apply(this, args);
-  if (args[1] < 0) result.distancePx = args[0] * (1 - Math.abs(args[1]) / (Math.PI / 2)); // Real core's grounded downward distance curve.
-  return result;
-};
+const profileStart=coreSource.indexOf('  function meleeLungeProfile(');
+const profileEnd=coreSource.indexOf('  // Shared held-windup curve.',profileStart);
+assert(profileStart>=0 && profileEnd>profileStart,'real lunge profile extraction boundaries');
+windowStub.Combat.meleeLungeProfile=vm.runInNewContext(coreSource.slice(profileStart,profileEnd)+'\nmeleeLungeProfile',{
+  THREE:{MathUtils:{clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),lerp:(a,b,t)=>a+(b-a)*t}},
+  deps:{TILE:64},MAX_MELEE_AIM_PITCH_RAD:Math.PI/2,MELEE_LEAP_START_PITCH_RAD:12*Math.PI/180,
+});
 deps.hostileObjects = [];
 player.x = 0; player.y = 0; player.lunging = false;
 player.lungeLandingPending = false; player.lungeFlightWorldY = null;
@@ -475,6 +487,19 @@ deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI, comboPursuit
 assert(Math.abs(player.lungeDistancePx - 352) < 1e-6, 'only authored 64px is halved; all 320px earned travel survives');
 assert(Math.abs(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx - 160) < 1e-6);
 player.lunging = false;
+player.lungeLandingPending=true;player.lungeFlightWorldY=2;
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0,'existing aerial chain must not receive ground-only correction');
+player.lunging=false;player.lungeLandingPending=false;player.lungeFlightWorldY=null;
+player._freeJump={phase:'air'};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0,'native free jump is not grounded');
+player.lunging=false;delete player._freeJump;
+windowStub.ResourceSystem={movementMultiplier:()=>.5};
+deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx-176)<1e-6,'mobility scales both components exactly once');
+delete windowStub.ResourceSystem;
+player.lunging=false;
 deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI});
 assert(Math.abs(player.lungeDistancePx - 192) < 1e-6, 'unearned downward travel retains the old profile');
 player.lunging = false; perspectivePointY = 10.55;

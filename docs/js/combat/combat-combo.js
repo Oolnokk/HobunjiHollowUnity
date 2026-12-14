@@ -375,7 +375,10 @@
       // early the moment a hostile is inside this step's own hit cone
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
+      const lungeOriginX = deps.player.x, lungeOriginY = deps.player.y; // Report actual distance at the impact without adding a movement tick.
       const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+
+      const plannedLungePx = lungeAccepted && Number.isFinite(deps.player.lungeDistancePx) ? deps.player.lungeDistancePx : null; // Camera-adjusted movement budget at acceptance.
 
       // The pose reaches its authored Strike endpoint only after BOTH the
       // windup and strike interpolation intervals. Firing gameplay impact at
@@ -519,7 +522,7 @@
             if (!customized || lungeAccepted) window.PlayerLunge?.confirmEnemyHit?.(); // Only actual hits from accepted lunges authorize aerial chaining.
           }
           if (hits > 0 && !slotMasteryGranted) { deps.awardWeaponMasteryXp(); slotMasteryGranted = true; }
-          window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, authoredLungePx, earnedPursuitPx, knockbackDistancePx: impactKnockbackPx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
+          window.Combat.comboData.lastManeuver = {maneuverId: maneuver?.id, comboStep: comboStep+1, impact: impactIndex+1, impactCount: impacts.length, hits: slotHits.size, requestedLungePx: lungePx, authoredLungePx, earnedPursuitPx, plannedLungePx, traveledLungePx: lungeAccepted ? Math.hypot(deps.player.x-lungeOriginX,deps.player.y-lungeOriginY) : 0, knockbackDistancePx: impactKnockbackPx, lungeAccepted, circular, dirSign, at: performance.now()}; // Mobile diagnostics.
           if (finalImpact) { slotResolved = true; if (!attackContext.metadata?.feyHypedId) finishSlotFeedback(); }
         },
         onComplete: () => {

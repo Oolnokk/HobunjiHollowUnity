@@ -322,9 +322,11 @@
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
     const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
     const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
-    if (lunge > 0) deps.beginCombatLunge?.(lunge, duration, 0, {
+    const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // Combo echo movement must arrive at its actual impact, not the end of its recovery.
+    const travelS = comboEcho ? lead : duration; // Other echo owners retain their existing travel timing.
+    const echoLungeAccepted = lunge > 0 && travelS > 0 && typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(lunge, travelS, 0, {
       rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx} : {}),
-    });
+    }) !== false;
 
     nativeStaged.call(combat, {
       playerAttackTiming: true,
@@ -348,7 +350,8 @@
           if (!probe(target)) continue;
           if (replayTarget(attack, target, deps, ratio)) hits++; // Counts only a second impact admitted by the real damage authority.
         }
-        lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, abilityId: context.abilityId };
+        if (comboEcho && echoLungeAccepted && hits > 0) window.PlayerLunge?.confirmEnemyHit?.(); // A real echo hit renews the aerial window for the next paid combo impact.
+        lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, travelS, echoLungeAccepted, echoPursuitPx, abilityId: context.abilityId };
       },
       onComplete: () => {
         replayingActors.delete(attack.actor);

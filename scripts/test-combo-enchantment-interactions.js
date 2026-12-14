@@ -79,8 +79,16 @@ function run(read, assert) {
   const echoBurn=z.R.getAffliction(victimNpc,'burningHealth');assert.ok(echoBurn>npcBurn&&echoBurn<npcBurn*2,'NPC echo only applies fractional Base buildup');
   rejectNpc=true;npcDamage(npc,victimNpc,20,0,0,100,npcOptions);assert.equal(z.R.getAffliction(victimNpc,'burningHealth'),echoBurn,'rejected NPC contacts cannot proc Base effects');
   z=fixture();const target=z.actor();z.hostiles.push(target);
-  z.R.addEnhancedResource(z.player,'hypedStamina',40);z.abilities.swingCombo.onTap();z.tick(false);
-  assert.equal(z.pending.length,1,'paid primary schedules exactly one echo');z.tick(true);
+  const echoLunges=[];let echoHitConfirms=0;
+  z.w.Combat.deps.beginCombatLunge=(...args)=>{echoLunges.push(args);return true;};
+  z.w.PlayerLunge={confirmEnemyHit(){echoHitConfirms++;}};
+  z.R.addEnhancedResource(z.player,'hypedStamina',40);z.abilities.swingCombo.onTap();
+  z.pending[0].totalS=z.pending[0].windupS+.2; // Model a real visual recovery after the impact.
+  z.tick(false);
+  assert.equal(z.pending.length,1,'paid primary schedules exactly one echo');
+  assert.equal(echoLunges.at(-1)[1],z.pending[0].windupS,'combo echo movement finishes at impact, not after recovery');
+  assert.ok(echoLunges.at(-1)[1]<z.pending[0].totalS,'echo fixture has a nonzero recovery');
+  z.tick(true);assert.equal(echoHitConfirms,1,'real echo hit can fund the next aerial lunge');
   assert.equal(z.hits.length,1);assert.equal(z.hits[0].o.feyHypedReplay,true);assert.ok(!z.R.hasRecentAttackMiss(z.player),'echo contact belongs to original paid outcome');
   assert.ok(z.toasts.at(-1).includes('hit'),'echo-only success appears in final feedback');
   z.R.removeAffliction(z.player,'hypedStamina',1000);z.abilities.swingCombo.onTap();z.tick(true);z.abilities.swingCombo.onTap();z.tick(true);
