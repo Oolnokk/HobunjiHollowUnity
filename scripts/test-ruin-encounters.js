@@ -20,16 +20,16 @@ const baseEntity = (o, extra) => ({ id: 'e' + (++entityId), x: o.x, y: o.y, heal
 let bombFuseSeen = null;
 window.MinionCombat = {
   async makeEntity(o) { const e = baseEntity(o, { kind: 'skeleton', def: o.defOverride }); made.push(e); return e; },
-  async makeDemolitionist(o) { bombFuseSeen = o.witchBombFuseSeconds; const e = baseEntity(o, { kind: 'demolitionist', ruinEncounter: o.ruinEncounter }); made.push(e); bombs.push({ id: 'b' + e.id, enemyCarrier: e, exploded: false, fuseSeconds: o.witchBombFuseSeconds, spawnedAtMs: 0 }); return e; },
+  async makeDemolitionist(o) { bombFuseSeen = o.witchBombFuseSeconds; const e = baseEntity(o, { kind: 'demolitionist', ruinEncounter: o.ruinEncounter }); made.push(e); return e; },
 };
 const bombs = [];
 let dropped = [];
 window.Shattercasks = {
   activeBurdenRecords: () => bombs.filter(b => !b.gone),
-  discardBurden(b) { discarded.push(b); if (b === payload) { payload = null; node.userData.burdenPlatePayload = null; } },
+  discardBurden(b) { discarded.push(b); b.gone = true; b.exploded = true; b.enemyCarrier = null; if (b === payload) { payload = null; node.userData.burdenPlatePayload = null; } },
 };
 const discarded = [];
-window.HronalWitchBombs = { dropEnemyBomb(b) { if (!b.enemyCarrier) return false; b.enemyCarrier = null; dropped.push(b); return true; } };
+window.HronalWitchBombs = { ENEMY_FUSE_SECONDS:14, async spawnCarriedByEnemy(e,o) { const b = { id:'b'+bombs.length, enemyCarrier:e, exploded:false, fuseSeconds:o.fuseSeconds, spawnedAtMs:performance.now() }; bombs.push(b); return b; }, dropEnemyBomb(b) { if (!b.enemyCarrier) return false; b.enemyCarrier = null; dropped.push(b); return true; } };
 // the plinth node + a seated statue (world position in tile units)
 let payload = null;
 const anchor = {};
@@ -43,7 +43,7 @@ const types = () => [...events];
 const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9; t += step) { RE.tick(step); await flush(); } };
 
 (async () => {
-  const sched = [{ t: 0.5, kind: 'skeleton', count: 2, spawner: 0 }, { t: 1, kind: 'demolitionist', count: 1, spawner: 1, plantFuseSeconds: 3 }];
+  const sched = [{ t: 0.5, kind: 'skeleton', count: 2, spawner: 0 }, { t: 1, kind: 'demolitionist', count: 1, spawner: 1 }];
   const spawners = [{ x: 1, z: 1 }, { x: 9, z: 9 }];
 
   // ---- waits until a statue sits on the plinth
@@ -69,7 +69,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(sk.ruinWaveAwareness,true,'wave skeletons acquire visible targets from any bearing');
   assert.equal(sk.facing,Math.PI/4,'emerging skeleton initially faces the defense objective');
   assert.equal(made.filter(e => e.kind === 'demolitionist').length, 1);
-  assert.equal(bombFuseSeen, RE.CONFIG.carrierFuseSeconds, 'the carried bomb will not go off en route');
+  assert.equal(bombFuseSeen, 14, 'carrier uses the shared enemy fuse');
   const demo = made.find(e => e.kind === 'demolitionist');
   assert.equal(demo.ruinEncounter, true);
 
@@ -89,19 +89,40 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   await run(0.1);
   assert.equal(dropped.length,0,'a downed demolitionist cannot plant');
   demo.prone = false;
-  const before = performance.now();
+  const first = bombs.find(b => b.enemyCarrier === demo); // Capture the real spawn timestamp before planting.
+  const born = first.spawnedAtMs;
   await run(0.1);
   assert.equal(dropped.length, 1, 'planted the bomb');
-  assert.equal(dropped[0].fuseSeconds, 3, 'the fuse is the schedule entry’s plantFuseSeconds, started at planting');
-  assert(dropped[0].spawnedAtMs >= before, 'the fuse clock restarts at planting');
-  assert.equal(demo._chunkCombatTarget, null, 'released from the proxy after planting');
+  assert.equal(dropped[0], first);
+  assert.equal(first.fuseSeconds, 14);
+  assert.equal(first.spawnedAtMs, born, 'planting never restarts the live fuse');
+  assert.equal(demo._chunkCombatTarget.isDemolitionistReturn, true);
+  assert.equal(demo._chunkCombatTarget.x, 9 * 64);
+  assert.equal(demo._chunkCombatTarget.y, 9 * 64);
   assert(types().includes('encounter:plant'));
   assert.equal(enc.stats.planted,1,'mobile diagnostics count actual bomb plants');
-  await run(0.5);
-  assert(enc.enemies.some(e => e.entity === demo), 'it lingers a moment after planting');
-  await run(1.2);
-  assert(!enc.enemies.some(e => e.entity === demo), 'then it leaves the field');
-  assert(!hostileObjects.has(demo)); assert.equal(demo.avatarRef.disposed, true);
+  await run(2);
+  assert(enc.enemies.some(e => e.entity === demo), 'same actor persists on return');
+  assert(hostileObjects.has(demo));
+  assert.equal(bombs.length, 1, 'cannot rearm away from original rubble');
+  demo.x = 9 * 64; demo.y = 9 * 64;
+  demo.prone = true;
+  await run(.2);
+  assert.equal(bombs.length, 1, 'cannot rearm while downed');
+  demo.prone = false;
+  await run(.2);
+  const second = bombs.find(b => b.enemyCarrier === demo); // Same actor receives a new live Burden.
+  assert(second && second !== first);
+  assert.equal(second.fuseSeconds, 14);
+  assert(second.spawnedAtMs >= born);
+  assert.equal(demo._chunkCombatTarget, enc.proxy);
+  assert.equal(enc.stats.rearmed, 1);
+  demo.x = 5 * 64 + 1.5 * 64; demo.y = 5 * 64;
+  await run(.2);
+  assert.equal(dropped.length, 2);
+  assert.equal(dropped[1], second);
+  assert.equal(enc.stats.planted, 2);
+  assert.equal(demo._chunkCombatTarget.isDemolitionistReturn, true);
 
   // ---- a blast reaching the statue destroys it; the press reverses (plinth's own watch) and the run fails then re-arms
   events.length = 0;

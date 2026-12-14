@@ -15,6 +15,7 @@
   const THREE = window.THREE;
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
   const DEFAULT_FUSE_SECONDS = 10;
+  const ENEMY_FUSE_SECONDS = 14; // Shared live fuse for Skeeri and plinth demolitionists.
   const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
   const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
@@ -585,7 +586,7 @@
   }
   createGroupFactory();
   window.HronalWitchBombs=Object.freeze({
-    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
+    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,ENEMY_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
     registerBreakable,dropEnemyBomb,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
   });
