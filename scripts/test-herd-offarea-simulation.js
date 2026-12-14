@@ -43,6 +43,18 @@ S.step(N,roster,nav,T,1,'fight',1,()=>deaths++);
 assert.equal(deaths,6,'exactly six losses before the eight-member herd retreats');
 assert.equal(a.filter(c=>c.health>0).length,2,'remaining strikes in the coarse round cannot wipe the fleeing herd');
 assert(w.SharedHerdCombat.snapshot().some(g=>g.key.endsWith('|a')&&g.mode==='retreat'),'native shared retreat engages immediately');
+// Six living but immobile herd members must not turn two available combatants into a 2/8 retreat.
+const held=Array.from({length:8},(_,j)=>makeActor('held','held'+j,35+j*.05,35));
+const rival=Array.from({length:8},(_,j)=>makeActor('rival','rival'+j,36+j*.05,35));
+for(const c of [...held,...rival]){c.grazingPatchId='a';c.def.attackDamage=1;c._herdInitialSize=8;}
+for(const c of held.slice(2))c._cliffClimb={phase:'fall'};
+const heldPosition=held[2].x;held[1].health=1; // Nearest participating adult is the casualty.
+S.step(N,[...held,...rival],nav,T,1,'held-fight',1,()=>{});
+S.step(N,[...held,...rival],nav,T,1,'held-fight',2,()=>{});
+const heldGroup=w.SharedHerdCombat.snapshot().find(g=>g.key.endsWith('|held'));
+assert(heldGroup&&heldGroup.mode==='fight','living immobilized adults do not trigger a false retreat');
+assert.equal(heldGroup.living,7,'only the actual casualty reduces the group census');
+assert.equal(held[2].x,heldPosition,'immobilized adults are never moved by the coarse simulation');
 const zones=Object.fromEntries([N,W,C,E].map(z=>[z,{entryCol:1,entryRow:1}]));
 const actors=new Set(),layouts=new Map([N,W,C,E].map(z=>[z,layout])),scenes=new Map();
 let area='farm',count=0,spawnCalls=0,disposed=0;

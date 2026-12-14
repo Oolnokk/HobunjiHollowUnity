@@ -124,7 +124,9 @@
     if(!ready.length)return;
     stats.steps++;
     for(const c of ready)enterOffline(c);
-    const shared=window.SharedHerdCombat;shared.tick(dt,ready,[],[],area,tile,nav.layout,identity,true);
+    const shared=window.SharedHerdCombat,livingCounts=new Map(); // A trapped, mounted or cliff-traversing adult is not a casualty.
+    for(const c of actors)if(shared.eligible(c)&&c.health>0&&!c._deathTransitionStarted)livingCounts.set(c.herdKey,(livingCounts.get(c.herdKey)||0)+1);
+    shared.tick(dt,ready,[],[],area,tile,nav.layout,identity,true,livingCounts);
     const budget={searches:SEARCHES_PER_STEP,time}; // Rotating iteration distributes the bounded path budget across all adults.
     const start=cursor++%ready.length;
     for(let j=0;j<ready.length;j++){

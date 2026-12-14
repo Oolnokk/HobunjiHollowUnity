@@ -6131,7 +6131,7 @@
         if(!environmentalImpact&&!dmgOpts?.ranged&&(creditOpts.attacker===player||creditOpts.killCreditLegacyAttack===true))window.BattleTactics?.noteHit?.(player,c,dmgOpts,preMitigationDamage,knockbackPxS);
         if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
-        if(!environmentalImpact&&!dmgOpts?.noStagger&&appliedHealth>0)window.SharedHerdCombat?.onHit(c,dmgOpts?.attacker||(sourceNearPlayer?player:null)); // Alert even when the hit kills the mother.
+        if(!environmentalImpact&&!dmgOpts?.environmental&&appliedHealth>0&&(!dmgOpts?.noStagger||dmgOpts?.attacker))window.SharedHerdCombat?.onHit(c,dmgOpts?.attacker||(sourceNearPlayer?player:null)); // An accepted hit from an actual attacker alerts the herd even if the hit cannot stagger or kills the mother.
         c.hitFlashT = 0.25;
         if (c.combatTutorialTarget && !environmentalImpact) window.CombatTutorial?.hit?.(c, dmgOpts);
         if(c._festivalDuel)window.FestivalDuels?.recordHit?.(dmgOpts?.attacker,c,amount,dmgOpts);

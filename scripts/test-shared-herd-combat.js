@@ -39,4 +39,17 @@ const game=fs.readFileSync(path.join(root,'docs/game.js'),'utf8');
 assert.match(spawn,/SharedHerdCombat\?\.opposing\(attacker,target\)/,'lethal skirmish integration is present');
 assert.match(game,/SharedHerdCombat\?\.tick\(dt,currentHostilesFrame/,'group tick runs on authoritative hostile roster');
 assert.match(game,/SharedHerdCombat\?\.onHit\(c,/,'accepted creature damage alerts group');
+// Execute the actual accepted-damage integration statement with a real herd and a non-staggering bite.
+const m=[actor('F',0,'puktuk'),actor('F',1,'puktuk')];m[0].isHerdMother=true;
+step(.25,[],m,'bite-world');
+const attacker={health:100,areaId:area,x:100,y:100};
+const damageAlert=game.split('\n').find(line=>line.includes('window.SharedHerdCombat?.onHit(c,'));
+assert(damageAlert,'actual game damage-alert statement exists');
+const alertContext={window:w,c:m[0],dmgOpts:{noStagger:true,hipGripTick:true,attacker},environmentalImpact:false,appliedHealth:1,sourceNearPlayer:false,player};
+vm.runInNewContext(damageAlert,alertContext);
+assert(api.fighting(m[1]),'a real non-staggering bite on the mother rallies the herd');
+const neutral=[actor('G',0,'puktuk'),actor('G',1,'puktuk')];neutral[0].isHerdMother=true;
+step(.25,[],neutral,'ambient-world');
+vm.runInNewContext(damageAlert,{...alertContext,c:neutral[0],dmgOpts:{noStagger:true},sourceNearPlayer:true});
+assert(!api.fighting(neutral[1]),'anonymous non-staggering effects cannot falsely blame the nearby player');
 console.log('PASS shared herd conflict, retreat, maternal defense, grazing route, slot replacement and integration seams');

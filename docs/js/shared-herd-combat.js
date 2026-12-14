@@ -48,7 +48,7 @@
     g.destination=best?{x:(best.centroid.x+.5)*tile,y:(best.centroid.y+.5)*tile}:null;
     if(best)assignPatch(g,best,tile);
     for(const c of g.members){clearCombat(c);c._animalSleeping=false;c.scaleY=1;c.state='return';}
-    window.__farmLog?.('[herd] '+g.herdKey+' retreated with '+g.members.length+'/'+g.initial,'wildlife');
+    window.__farmLog?.('[herd] '+g.herdKey+' retreated with '+g.livingCount+'/'+g.initial,'wildlife');
   }
   function assignPatch(g,patch,tile) {
     g.patchId=patch.id;g.dwell=GRAZE_S;
@@ -79,7 +79,7 @@
     g.mode='idle';g.target=null;g.opponent=null;g.reason=null;
     for(const c of g.members){clearCombat(c);if(c.state==='chase'||c.state==='patrol-chase'||c.state==='herd-panic')c.state='return';}
   }
-  function tick(dt,actors,players,companions,area,tile,layout,worldKey,unobserved=false) {
+  function tick(dt,actors,players,companions,area,tile,layout,worldKey,unobserved=false,livingCounts=null) {
     reset(worldKey);
     const elapsed=(clocks.get(area)||0)+Math.max(0,dt||0);
     if(elapsed<STEP_S)return;
@@ -95,10 +95,11 @@
     for(const g of herdList){
       if(g.previous?.length&&!g.members.some(c=>g.previous.includes(c))){g.mode='idle';g.initial=0;g.target=null;g.opponent=null;g.patchId=null;g.reason=null;} // A legacy midnight replacement reusing a slot is not the previous herd.
       g.previous=null;
-      g.initial=Math.max(g.initial,g.members.length,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
+      g.livingCount=Math.max(g.members.length,livingCounts?.get(g.herdKey)||0); // Unobserved immobile adults still count as survivors, but do not move or attack.
+      g.initial=Math.max(g.initial,g.livingCount,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
       if(unobserved&&g.mode==='fight'&&!g.opponent)end(g); // A departed player/NPC cannot remain the target of abstract off-area combat.
       if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
-      if(g.mode==='fight'&&g.members.length<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
+      if(g.mode==='fight'&&g.livingCount<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){
         const other=active.get(area+'|'+g.opponent);
         if(!other||other.mode==='retreat'){end(g);continue;}
@@ -136,8 +137,10 @@
   }
   function onUnobservedDeath(victim,tile,layout){
     const g=state(victim);if(!g||g.mode!=='fight')return;
+    const previousCount=g.members.length; // Only newly killed participating adults reduce the full survivor count.
     g.members=g.members.filter(c=>live(c,g.area)); // Reconcile the roster immediately within a coarse combat round.
-    if(g.members.length>Math.max(1,Math.floor(g.initial*RETREAT_FRACTION)))return;
+    g.livingCount=Math.max(g.members.length,g.livingCount-(previousCount-g.members.length));
+    if(g.livingCount>Math.max(1,Math.floor(g.initial*RETREAT_FRACTION)))return;
     const opponent=g.opponent&&groups.get(g.area+'|'+g.opponent); // Cancel remaining enemy strikes against this retreating herd.
     if(g.members.length)retreat(g,tile,layout);else end(g);
     if(opponent?.mode==='fight'&&opponent.opponent===g.herdKey)end(opponent);
@@ -155,5 +158,5 @@
     c.state=playerSide?'chase':'patrol-chase';c.targetPlayer=playerSide?target:null;c.targetCreature=playerSide?null:target;
     return true;
   }
-  window.SharedHerdCombat=Object.freeze({tick,apply,onHit,onUnobservedDeath,controlled,fighting,opposing,eligible,snapshot:()=>[...groups.values()].map(g=>({key:g.key,mode:g.mode,initial:g.initial,living:g.members.length,reason:g.reason,opponent:g.opponent,patchId:g.patchId,dwell:g.dwell}))});
+  window.SharedHerdCombat=Object.freeze({tick,apply,onHit,onUnobservedDeath,controlled,fighting,opposing,eligible,snapshot:()=>[...groups.values()].map(g=>({key:g.key,mode:g.mode,initial:g.initial,living:g.livingCount??g.members.length,reason:g.reason,opponent:g.opponent,patchId:g.patchId,dwell:g.dwell}))});
 })();
