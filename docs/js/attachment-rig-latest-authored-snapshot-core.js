@@ -45,13 +45,18 @@
     'mammakhbuur::male': Object.freeze({ heightPercentFromFloor: 26.541856567556053, heightPercentOffset: 1.0418565675560543 }),
     'porakaneki::male': Object.freeze({ heightPercentFromFloor: 15.75646301266633, heightPercentOffset: 11.756463012666327 }),
   });
+  // The rig master starts transform aliases (Mammakhbuur) as the donor's own object;
+  // writing alias data before the species runtime clones it would overwrite the donor.
+  function sharesDonor(library, key, target) {
+    const [species, gender] = key.split('::');
+    const donorKey = `${window.hobunjiTransformSpeciesId?.(species) || species}::${gender}`;
+    return donorKey !== key && library.characters[donorKey] === target;
+  }
   function applyPosteriorFloors(library) {
     for (const [key, floor] of Object.entries(POSTERIOR_FLOORS)) {
       const target = library.characters[key];
       if (!target || appliedTargets.has(target)) continue;
-      const [species, gender] = key.split('::');
-      const donorKey = `${window.hobunjiTransformSpeciesId?.(species) || species}::${gender}`;
-      if (donorKey !== key && library.characters[donorKey] === target) continue; // Still the donor's shared object; its species runtime clones it later.
+      if (sharesDonor(library, key, target)) continue; // Still the donor's shared object; its species runtime clones it later.
       target.posteriorRule = { ...(target.posteriorRule || {}), ...floor, posteriorSource: 'rig-export-33-2026-12-14' };
       delete target.posteriorRule.portraitBinding; // Derived from the old floor; rebuilt from the new rule on demand.
       if (target.anchors?.posterior) delete target.anchors.posterior.portraitBinding;
@@ -77,7 +82,7 @@
     // Include later-installed species and skeletons, not just the ten historical snapshot entries.
     for (const [key, authored] of Object.entries(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})) {
       const target = library.characters[key];
-      if (!target || appliedTargets.has(target)) continue;
+      if (!target || appliedTargets.has(target) || sharesDonor(library, key, target)) continue;
       target.anatomy ||= {};
       target.anatomy.handScale = authored.handScale;
       target.anatomy.footScale = authored.footScale;

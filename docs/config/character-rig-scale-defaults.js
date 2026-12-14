@@ -14,7 +14,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 41; // Dec 14: Mashtzarr male scale from rig export (33); females take male proportions, smaller. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
+  const VERSION = 41; // Dec 14: Mashtzarr male scale from rig export (33); females take male proportions, smaller; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
@@ -26,6 +26,7 @@
   // overall size; 0.99 / 1.16 keeps the female at her previous authored height.
   const MASHTZARR_MALE_SCALE = Object.freeze({"x":0.6,"y":1.16,"legLength":1.16,"head":0.6423728813559323,"offsetY":-0.095});
   const MASHTZARR_FEMALE_SIZE = 0.99 / 1.16;
+  const MASHTZARR_PART_SCALE_AXES = Object.freeze({ x: 0.65, y: 0.65, z: 0.65 }); // Rig export (33) hand and foot axes.
   const MASHTZARR_FEMALE_SCALE = Object.freeze({
     x: MASHTZARR_MALE_SCALE.x * MASHTZARR_FEMALE_SIZE,
     y: MASHTZARR_MALE_SCALE.y * MASHTZARR_FEMALE_SIZE,
@@ -109,7 +110,7 @@
     'mao-ao::male': Object.freeze([1.153009, 1.375749375]),
     'mao-ao::female': Object.freeze([1.00925, 1.293152025]),
     'mashtzarr::male': Object.freeze([1.105, 1.298375]),
-    'mashtzarr::female': Object.freeze([0.95, 1]),
+    'mashtzarr::female': Object.freeze([1.105 * MASHTZARR_FEMALE_SIZE, 1.298375 * MASHTZARR_FEMALE_SIZE]), // Male hands/feet at the female's overall size.
     'mammakhbuur::male': Object.freeze([1.325, 1.556875]),
     'mammakhbuur::female': Object.freeze([1.11549, 1.1742]),
     'boney-shinjimi-skeleton::male': Object.freeze([1.2, 1.05]),
@@ -150,6 +151,7 @@
   const explicitPartAxes = Object.freeze({
     longoran: Object.freeze({ hand: uniformAxes(LONGORAN_HAND_SCALE_AXES), foot: uniformAxes(LONGORAN_FOOT_SCALE_AXES) }),
     nuhongan: Object.freeze({ hand: uniformAxes(NUHONGAN_HAND_SCALE_AXES), foot: uniformAxes(NUHONGAN_PART_SCALE_AXES) }),
+    mashtzarr: Object.freeze({ hand: MASHTZARR_PART_SCALE_AXES, foot: MASHTZARR_PART_SCALE_AXES }), // Rig export (33): both genders.
   }); // Preserve intentional Longoran/Nuhongan styling independent of body proportions.
   const partAxesFor = (species, gender, part) => explicitPartAxes[normalizeSpecies(species)]?.[part] || neutralPartAxes;
 
