@@ -2745,8 +2745,8 @@
     const beatMs = clock.quarterBeatMs;
     const elapsedAtInput = elapsedNow + inputAt - clockNow;
     const nearestBeatElapsed = Math.round(elapsedAtInput / beatMs) * beatMs;
-    const beatAnchorAt = inputAt + (nearestBeatElapsed - elapsedAtInput);
-    return {beatAnchorAt,errorMs:inputAt - beatAnchorAt,beatMs};
+    const beatAnchorAt = inputAt + (Math.floor(elapsedAtInput / beatMs) * beatMs - elapsedAtInput); // Playback fills the containing beat, even when the nearest scoring beat is in the future.
+    return {beatAnchorAt,errorMs:elapsedAtInput - nearestBeatElapsed,beatMs};
   }
 
 
@@ -2816,10 +2816,11 @@
     const initialBeatStopAt = Number.isFinite(fret.beatStopAt) ? fret.beatStopAt : (Number.isFinite(fret.beatAnchorAt) ? fret.beatAnchorAt + automaticTapTiming(fret.pressedAt || releasedAt).beatMs : nextSharedBeatAt(releasedAt));
     const stopAt = Math.max(initialBeatStopAt,nextSharedBeatAt(releasedAt)); // A tap always gets its original beat fill; a longer hold finishes the beat in which it was released.
     state.autoReleaseTail = {fret,sourceId,releasedAt,stopAt};
-    if (!state.pluckTimer || state.pluckNextPulseAt >= stopAt - 2) {
+    if (!state.pluckTimer) {
       const nextSubdivisionAt = nextAutomaticSubdivisionAt(releasedAt); // A temporarily missing timer must not turn the whole remaining beat into silence.
-      const nextTarget = Math.min(nextSubdivisionAt,stopAt);
-      armAutomaticPulseAt(nextTarget);
+      armAutomaticPulseAt(Math.min(nextSubdivisionAt,stopAt));
+    } else if (state.pluckNextPulseAt >= stopAt - 2) {
+      armAutomaticPulseAt(stopAt); // Preserve the queued subdivisions; never replay an attack already submitted to Web Audio.
     }
     refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()} beat fill:</strong> ${midiName(noteMidi(fret.noteIndex,fret.modeOffset))} will play every remaining subdivision before the next shared beat.`;
     log('Auto-pick beat fill armed',`${midiName(noteMidi(fret.noteIndex,fret.modeOffset))} · ${Math.round(stopAt - releasedAt)} ms remaining`);
@@ -4117,7 +4118,8 @@
 
   function automaticPulseTimerDelay(targetAt) {
     const silentTailEnd = state.autoReleaseTail && targetAt >= state.autoReleaseTail.stopAt - 2; // A cleanup cannot run early, or a last-moment legato press would restart the roll.
-    const lookahead = canUseCompatibilitySampler() || silentTailEnd ? 0 : PULSE_LOOKAHEAD_MS;
+    const beatBoundary = Math.abs(nextSharedBeatAt(targetAt - 3) - targetAt) < 2; // A held roll may cross this beat only if it is still held at the boundary, not at the lookahead deadline.
+    const lookahead = canUseCompatibilitySampler() || silentTailEnd || beatBoundary ? 0 : PULSE_LOOKAHEAD_MS;
     return Math.max(0,targetAt - nowMs() - lookahead); // HTMLAudio starts on the subdivision; Web Audio plucks start precisely on their scheduled time.
   }
 
@@ -4462,7 +4464,7 @@
       state.triggerGestures.forEach(gesture => { gesture.usedAsHold = true; });
       const modeOffsetSnapshot = currentModeOffset();
       const pressedAt = nowMs();
-      const tapTiming = automaticTapTiming(pressedAt); // Captures the nearest intended beat without moving the audible attack away from the player's actual tap.
+      const tapTiming = automaticTapTiming(pressedAt); // Captures the containing playback beat and nearest-beat scoring error without delaying the tap.
       const fret = {noteIndex,modeOffset:modeOffsetSnapshot,pressedAt,beatAnchorAt:tapTiming.beatAnchorAt,beatMs:tapTiming.beatMs,beatStopAt:tapTiming.beatAnchorAt + tapTiming.beatMs,tapErrorMs:tapTiming.errorMs,autoPulseCount:0};
       state.noteSources[noteIndex].add(sourceId);
       state.frettedSources.delete(sourceId);
