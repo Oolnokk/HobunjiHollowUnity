@@ -122,6 +122,7 @@ async function testEntranceCollision() {
       };
     }
     traverse(fn) { fn(this); }
+    updateMatrixWorld() {} // Wall mesh bounds use the same update hook as furniture roots.
   }
   class Box3 {
     setFromObject(object) {
