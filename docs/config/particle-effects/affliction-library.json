@@ -202,7 +202,7 @@
       "category": "affliction",
       "recipe": "status-windblownStamina",
       "path": "afflictions/windblownStamina.json",
-      "metaphor": "Original directional wind-demo streaks flowing across the body with the imposed wind",
+      "metaphor": "Fast directional wind-demo streaks and real directional refraction flowing across the body",
       "gameplayCycle": false
     },
     {

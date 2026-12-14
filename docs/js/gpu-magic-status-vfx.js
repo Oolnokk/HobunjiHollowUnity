@@ -19,7 +19,7 @@ const profiles=Object.freeze({
  resoluteFooting:profile(FEET,0xd8e7ff,11,6,0.48,.62),
  resoluteHealth:profile(PORTRAIT,0xe8efff,11,5,0.48,.74),
  mirroredHealth:profile(HANDS,0xb0c7dd,9,4,.65,.55),
- windblownStamina:profile(Object.freeze(['body']),0xe7f5ff,6,6,.65,1.5),
+ windblownStamina:profile(Object.freeze(['body']),0xe7f5ff,6,6,1.7,1.5),
  leadboundStamina:profile(FEET,0x777e88,8,3,-.35,.62),
  soulweightedHealth:profile(PORTRAIT,0x9274bb,9,3,.8,.75),
  veilmarkedHealth:profile(PORTRAIT,0xa1d8d5,11,5,1.35,.70),
@@ -182,7 +182,7 @@ function makeMaterial(T){
      const style=varying(attribute('magicStyle','vec4'),'vWindStyle'),tint=varying(attribute('magicTint','vec3'),'vWindTint'),p=uv(),time=clock.add(style.w.mul(.1));
      let ink=N.float(0);
      for(let j=0;j<6;j++){
-       const seed=fract(sin(N.float((j+1)*127.1)).mul(43758.5453)),x=fract(seed.add(time.mul(.65).mul(seed.mul(.6).add(.7))));
+       const seed=fract(sin(N.float((j+1)*127.1)).mul(43758.5453)),x=fract(seed.add(time.mul(style.z).mul(seed.mul(.6).add(.7))));
        const dx=p.x.sub(x).div(.35),y=seed.sub(.5).mul(.065).add((j+.5)/6);
        const bend=sin(dx.mul(Math.PI).add(seed.mul(2))).mul(.09).add(dx.mul(dx).mul(.1)).mul(1.2);
        const taper=sin(clamp(dx.add(.5),0,1).mul(Math.PI));
@@ -196,7 +196,7 @@ function makeMaterial(T){
      fragmentShader:`uniform float uTime;varying vec2 vMagicUv;varying vec3 vMagicTint;varying vec4 vMagicStyle;
      float hash(float n){return fract(sin(n*127.1)*43758.5453);}
      void main(){float ink=0.0,clock=uTime+vMagicStyle.w*.1;vec2 p=vMagicUv;
-       for(int i=0;i<6;i++){float j=float(i),seed=hash(j+1.0),x=fract(seed+clock*.65*(.7+.6*seed));
+       for(int i=0;i<6;i++){float j=float(i),seed=hash(j+1.0),x=fract(seed+clock*vMagicStyle.z*(.7+.6*seed));
          float dx=(p.x-x)/.35,y=(j+.5)/6.0+(seed-.5)*.065;
          float bend=1.2*(sin(dx*3.14159265+seed*2.0)*.09+dx*dx*.1),taper=sin(clamp(dx+.5,0.0,1.0)*3.14159265);
          float stroke=(1.0-smoothstep(.013*.42,.013,abs(p.y-y-bend)/max(.15,taper)))*taper;ink=max(ink,stroke);}
@@ -905,7 +905,7 @@ function createBatch(scene,limit=capacity,options={}){
      // Demented now draws the luminous halo in the main batch, including on fallback renderers.
      if(p.shape===10)pureHalos++;
      admitted++;
-     if(id==='windblownStamina'){wind??=aux('directional_wind');addAux(wind,windCount++,p,slotPhase,fx,fy);continue;}
+     if(id==='windblownStamina'){wind??=aux('directional_wind');addAux(wind,windCount++,p,slotPhase,fx,fy);if(node||warpContext?.canRefraction){warp??=aux('warp');addAux(warp,warpCount++,p,slotPhase,fx,fy);}continue;}
      if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth',color!==null?colorOverride:null)||localizedFire;continue;}
      if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
      const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
