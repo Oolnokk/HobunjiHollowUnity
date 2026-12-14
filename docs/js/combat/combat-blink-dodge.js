@@ -88,6 +88,8 @@
     entriesReused: 0,
     textureRefreshes: 0,
     poolEvictions: 0,
+    gpuPoseSamples: 0, // Frozen bone palettes submitted to native GPU skinning.
+    textureReuseSkips: 0, // Unchanged texture revisions that needed no canvas refresh.
   };
 
   function now() { return performance.now() / 1000; }
@@ -271,6 +273,87 @@
     return geometry;
   }
 
+  // A native WebGPU ghost keeps a quarter-density bind grid and a private
+  // frozen bone palette. Only O(bones) matrices change per sample; Three's
+  // skinning shader applies them to vertices, instead of JS baking O(vertices).
+  // Keep the established CPU snapshotter for other backends/unknown geometry.
+  function supportsGpuAfterimagePose(source) {
+    const THREE = window.THREE;
+    const renderer = window.__hobunjiGameRenderer;
+    const skeleton = source.skeleton;
+    return window.HobunjiRenderer?.backendOf?.(renderer) === 'webgpu'
+      && !!(THREE?.SkinnedMesh && THREE.Skeleton && THREE.Bone && THREE.Matrix4)
+      && !!source.isSkinnedMesh && !!source.bindMatrix && !!source.bindMatrixInverse
+      && !!skeleton?.bones?.length && skeleton.boneInverses?.length === skeleton.bones.length
+      && skeleton.bones.every(bone => !!bone?.matrixWorld)
+      && !!source.geometry?.getAttribute?.('skinIndex') && !!source.geometry?.getAttribute?.('skinWeight')
+      && !source.morphTargetInfluences?.some(weight => weight !== 0)
+      && !!decimationPlanFor(source.geometry);
+  }
+
+  function gpuGeometryStamp(geometry) {
+    // Attribute identity and upload revision protect the frozen bind grid from
+    // in-place edits as well as replaced attributes; only compared at sampling.
+    return Object.entries(geometry.attributes).map(([name, attribute]) =>
+      [name, attribute, attribute.version ?? attribute.data?.version]);
+  }
+
+  function gpuGeometryMatches(entry, geometry) {
+    const stamp = entry.gpuGeometryStamp;
+    const attributes = geometry.attributes;
+    return stamp.length === Object.keys(attributes).length && stamp.every(([name, attribute, version]) =>
+      attributes[name] === attribute && (attribute.version ?? attribute.data?.version) === version);
+  }
+
+  function buildGpuAfterimageGeometry(source) {
+    const THREE = window.THREE;
+    const plan = decimationPlanFor(source.geometry);
+    const geometry = buildDecimatedGhostGeometry(THREE, source.geometry, plan);
+    // The pose shader needs the authored bind positions and four skin weights/
+    // indices for each corner. Copy these once per pooled topology.
+    for (const name of ['position', 'skinIndex', 'skinWeight']) {
+      const attribute = source.geometry.getAttribute(name);
+      const array = name === 'skinIndex'
+        ? new Uint16Array(plan.count * attribute.itemSize)
+        : new Float32Array(plan.count * attribute.itemSize);
+      const getters = ['getX', 'getY', 'getZ', 'getW'];
+      for (let i = 0; i < plan.count; i += 1) {
+        for (let component = 0; component < attribute.itemSize; component += 1) {
+          array[i * attribute.itemSize + component] = attribute[getters[component]](plan.src[i]);
+        }
+      }
+      geometry.setAttribute(name, new THREE.BufferAttribute(array, attribute.itemSize));
+    }
+    return geometry;
+  }
+
+  function makeGpuAfterimageMesh(geometry, material, source) {
+    const THREE = window.THREE;
+    const mesh = new THREE.SkinnedMesh(geometry, material);
+    // Detached, identity-bound skeleton: each bone's world matrix is already
+    // the full local skin transform. No cloned hierarchy or animation mixer.
+    const bones = source.skeleton.bones.map(() => new THREE.Bone());
+    mesh.bindMode = THREE.DetachedBindMode || 'detached';
+    mesh.bind(new THREE.Skeleton(bones), new THREE.Matrix4());
+    return mesh;
+  }
+
+  function captureGpuAfterimagePose(entry, source) {
+    const targetBones = entry.mesh.skeleton.bones;
+    const sourceBones = source.skeleton.bones;
+    for (let i = 0; i < targetBones.length; i += 1) {
+      // Same equation as SkinnedMesh.applyBoneTransform: bindInverse *
+      // boneWorld * inverseBindPose * bind. The frozen mesh then applies its
+      // separately captured scene transform, including any Blink offset.
+      targetBones[i].matrixWorld.copy(source.bindMatrixInverse)
+        .multiply(sourceBones[i].matrixWorld)
+        .multiply(source.skeleton.boneInverses[i])
+        .multiply(source.bindMatrix);
+    }
+    entry.mesh.skeleton.update();
+    afterimageRuntimeDebug.gpuPoseSamples += 1;
+  }
+
   // vertex already holds the bind-pose position: r151+ applyBoneTransform skins it in place; r128 boneTransform re-reads the same vertex.
   function skinVertex(source, index, vertex) {
     if (source.applyBoneTransform) source.applyBoneTransform(index, vertex); else source.boneTransform(index, vertex);
@@ -345,7 +428,7 @@
     return texture;
   }
 
-  function cloneAfterimageMaterial(sourceMaterial, opacityScale = 1) {
+  function cloneAfterimageMaterial(sourceMaterial, opacityScale = 1, gpuPose = false) {
     if (!sourceMaterial?.clone) return null;
     const material = sourceMaterial.clone();
     const frozenTextures = [];
@@ -378,7 +461,7 @@
       const softCutoff = Number(window.HobunjiSpritePngSurface?.alphaTest?.()) || 0.001; // Reuses the canonical alpha threshold for translucent sprite-only rendering.
       material.alphaTest = Math.min(material.alphaTest, softCutoff);
     }
-    if ('skinning' in material) material.skinning = false;
+    if ('skinning' in material) material.skinning = gpuPose;
     material.needsUpdate = true;
     return { material, frozenTextures };
   }
@@ -388,6 +471,7 @@
     for (const entry of record.entries || []) {
       entry.mesh?.parent?.remove?.(entry.mesh);
       entry.geometry?.dispose?.();
+      if (entry.gpuPose) entry.mesh.skeleton?.dispose?.(); // Each GPU ghost owns its independent palette.
       for (const material of entry.materials || []) material?.dispose?.();
       for (const texture of entry.frozenTextures || []) texture?.dispose?.();
     }
@@ -425,10 +509,11 @@
     afterimageRuntimeDebug.pooled = afterimageEntryPool.length;
   }
 
-  function takePooledAfterimageEntry(source, sourceMaterials) {
+  function takePooledAfterimageEntry(source, sourceMaterials, gpuPose) {
     for (let i = afterimageEntryPool.length - 1; i >= 0; i -= 1) {
       const entry = afterimageEntryPool[i];
-      if (entry.sourceGeometry !== source.geometry || entry.sourceSkinned !== !!source.isSkinnedMesh) continue;
+      if (entry.sourceGeometry !== source.geometry || entry.sourceSkinned !== !!source.isSkinnedMesh || !!entry.gpuPose !== gpuPose) continue;
+      if (gpuPose && (entry.mesh.skeleton.bones.length !== source.skeleton.bones.length || !gpuGeometryMatches(entry, source.geometry))) continue;
       if (entry.sourceMaterials.length !== sourceMaterials.length) continue;
       if (!sourceMaterials.every((material, m) => (
         material === entry.sourceMaterials[m]
@@ -439,6 +524,16 @@
       return entry;
     }
     return null;
+  }
+
+  function rememberGpuTextureVersions(entry, sourceMaterials) {
+    // Capture revisions after cloning: Three may increment a shared Source
+    // version while creating a texture clone.
+    entry.textureVersions = new Map();
+    for (const material of sourceMaterials) for (const slot of AFTERIMAGE_TEXTURE_SLOTS) {
+      const texture = material[slot];
+      if (texture) entry.textureVersions.set(texture, [texture.image, texture.version, texture.source?.version]);
+    }
   }
 
   function refreshPooledAfterimageTextures(entry, sourceMaterials) {
@@ -464,6 +559,13 @@
           const frozen = entry.materials[m][slot];
           if (refreshed.has(frozen)) continue;
           refreshed.add(frozen);
+          const revision = entry.textureVersions?.get(sourceTexture);
+          if (entry.gpuPose && revision && Number.isFinite(sourceTexture.version)
+            && revision[0] === sourceTexture.image && revision[1] === sourceTexture.version
+            && revision[2] === sourceTexture.source?.version) {
+            afterimageRuntimeDebug.textureReuseSkips += 1;
+            continue; // The independent frozen pixels already match the live uploaded revision.
+          }
           const canvas = frozen.image;
           const context = canvas.getContext('2d');
           if (!context) return false;
@@ -474,6 +576,7 @@
         }
       }
     } catch (_) { return false; }
+    if (entry.gpuPose) rememberGpuTextureVersions(entry, sourceMaterials);
     return true;
   }
 
@@ -507,15 +610,16 @@
     for (const source of sources) {
       source.updateWorldMatrix?.(true, !!source.isSkinnedMesh); // Refresh parent transforms and, for skinned rigs, the child bones before freezing the pose.
       const sourceMaterials = afterimageMaterialsOf(source);
-      let entry = takePooledAfterimageEntry(source, sourceMaterials); // Reuse an exact matching topology; never share live materials or textures.
-      if (entry && (!refreshPooledAfterimageTextures(entry, sourceMaterials) || !bakePortraitGeometry(source, entry.geometry))) {
+      const gpuPose = supportsGpuAfterimagePose(source);
+      let entry = takePooledAfterimageEntry(source, sourceMaterials, gpuPose); // Match the backend and topology as well as frozen texture ownership.
+      if (entry && (!refreshPooledAfterimageTextures(entry, sourceMaterials) || (!gpuPose && !bakePortraitGeometry(source, entry.geometry)))) {
         disposeAfterimage({ entries: [entry] });
         entry = null;
       }
       if (!entry) {
-        const geometry = bakePortraitGeometry(source);
+        const geometry = gpuPose ? buildGpuAfterimageGeometry(source) : bakePortraitGeometry(source);
         if (!geometry) continue;
-        const clones = sourceMaterials.map(material => cloneAfterimageMaterial(material, opacityScale)); // New entries freeze independent canvases; later samples draw into those same canvases.
+        const clones = sourceMaterials.map(material => cloneAfterimageMaterial(material, opacityScale, gpuPose)); // New entries freeze independent canvases; later samples draw into those same canvases.
         if (!clones.length || clones.some(clone => !clone?.material)) {
           geometry.dispose?.();
           for (const clone of clones) {
@@ -527,7 +631,7 @@
         const materials = clones.map(clone => clone.material);
         const frozenTextures = clones.flatMap(clone => clone.frozenTextures || []);
         const assignedMaterial = Array.isArray(source.material) ? materials : materials[0];
-        const mesh = new THREE.Mesh(geometry, assignedMaterial);
+        const mesh = gpuPose ? makeGpuAfterimageMesh(geometry, assignedMaterial, source) : new THREE.Mesh(geometry, assignedMaterial);
         mesh.name = 'combat_portrait_afterimage';
         mesh.userData.blinkAfterimage = true;
         mesh.userData.noOutline = true;
@@ -542,12 +646,16 @@
           sourceTextures: sourceMaterials.map(material => AFTERIMAGE_TEXTURE_SLOTS.map(slot => material[slot])),
           sourceGeometry: source.geometry,
           sourceSkinned: !!source.isSkinnedMesh,
+          gpuPose,
+          gpuGeometryStamp: gpuPose ? gpuGeometryStamp(source.geometry) : null,
           sourceName: source.name || source.type || null,
         };
+        if (gpuPose) rememberGpuTextureVersions(entry, sourceMaterials);
         afterimageRuntimeDebug.entriesCreated += 1;
       } else {
         afterimageRuntimeDebug.entriesReused += 1;
       }
+      if (gpuPose) captureGpuAfterimagePose(entry, source);
       for (let m = 0; m < entry.materials.length; m += 1) {
         const material = entry.materials[m];
         const original = sourceMaterials[m];
@@ -1077,6 +1185,7 @@
             ...afterimageRuntimeDebug,
             enabled: afterimagesEnabled,
             supported: !!window.THREE,
+            backend: window.HobunjiRenderer?.backendOf?.(window.__hobunjiGameRenderer) || 'legacy',
             motion: {
               dodging: dodgeAfterimageWasActive,
               lunging: lungeAfterimageWasActive,
