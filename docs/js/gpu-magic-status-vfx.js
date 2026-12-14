@@ -740,7 +740,8 @@ function createBatch(scene,limit=capacity,options={}){
    scene.getWorldQuaternion(sceneRotation);cameraRotation.premultiply(sceneRotation.invert());
    mat.uniforms.uTime.value=Number.isFinite(time)?time%4096:0;limbs.begin(mat.uniforms.uTime.value);
  }
- let fieldCount=0,bodyFields=0,headFields=0,dreadHands=0,siccedTargets=0;const siccedProxies=[];let siccedGeometry=null,siccedMaterial=null; // Shared target geometry; regular Kanthic surface pool owns its rendering.const motifs=new Map(),fieldBatches=new Map(),dreadProxies=[];let dreadProxyMaterial=null;
+ let fieldCount=0,bodyFields=0,headFields=0,dreadHands=0,siccedTargets=0;const siccedProxies=[];let siccedGeometry=null,siccedMaterial=null; // Shared target geometry; regular Kanthic surface pool owns its rendering.
+ const motifs=new Map(),fieldBatches=new Map(),dreadProxies=[];let dreadProxyMaterial=null;
  const dreadRotation=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2); // Authored +Y top becomes character +Z; former bottom points backward (-Z).
  const fieldHead=new T.Vector3(),fieldFoot=new T.Vector3(),fieldOther=new T.Vector3(),fieldCenter=new T.Vector3(),fieldScale=new T.Vector3(),fieldQuat=new T.Quaternion(),fieldWorld=new T.Matrix4(),fieldColor=new T.Color(),fieldRootScale=new T.Vector3();
  function addField(p,anatomy,phase,variant,headOnly,layout,id,authored){
