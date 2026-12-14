@@ -104,8 +104,7 @@
       const dot = (x * direction.x + y * direction.y + z * direction.z) / (distance * magnitude);
       const entry = bodyBox ? bodyRayEntry(origin, direction, bodyBox(c)) : Infinity; // Direct body aim is valid even well away from its center.
       if (!(dot > 0) && !Number.isFinite(entry)) return null; // Never select behind the aim ray.
-      const centerAngle = Math.acos(Math.max(-1, Math.min(1, dot))); // Center remains a secondary tie-break for overlapping aim zones.
-      return { angle: Number.isFinite(entry) ? 0 : centerAngle, centerAngle, distance: Number.isFinite(entry) ? entry * magnitude : distance };
+      return { angle: Number.isFinite(entry) ? 0 : Math.acos(Math.max(-1, Math.min(1, dot))), distance: Number.isFinite(entry) ? entry * magnitude : distance }; // Direct body hits use entry depth.
     }
     const previous = selected && isCandidate(selected) ? sample(selected) : null; // Existing selection must remain live and in range.
     const retained = previous && previous.angle <= HUD_RETAIN_RAD && isVisible(selected);
