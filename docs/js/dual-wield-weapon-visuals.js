@@ -530,9 +530,8 @@
     }
   }
 
-  // Predict the calibrated wrist from the same hand solver used for drawing.
   // The raw palm socket moves only with its weapon copy, never independently.
-  function constrainSocketReach(record,side,socket,solve,calibration=null,influence=1) {
+  function constrainSocketReach(record,side,socket,solve,_calibration=null,influence=1) {
     const current=solve?.dualWieldState;
     if(!current||!(current.mirrorOffhand||(current.invisible&&side==='left'))||solve.dualWieldRecord!==record||
        !socket?.position||!record?.rig?.armLengthForSide||!record.rig.shoulderPositionLocal)return socket;
@@ -545,21 +544,23 @@
       ? Math.max(0,Math.min(1,gripWeight)):1;
     if(weight<=1e-4){entry.ready=false;entry.weight=weight;return socket;}
     entry.weight=weight;
-    // Rotating around the palm can move the wrist after a translation. Only
-    // retry a corrected pose, with a strict bound on extra work.
-    for(let pass=0;pass<4;pass++){
+    // Reach is the Animation Author's arm length, measured to this same hand
+    // point. A partly blended offhand is checked where it is actually drawn.
+    for(let pass=0;pass<2;pass++){
       const shoulder=rig.shoulderPositionLocal(side,s.shoulder);
       if(!shoulder)break;
-      const predicted=rig.predictWristLocal?.(side,socket.position,socket.quaternion,calibration,influence,s.predictedLocal,shoulder);
-      const wristWorld=predicted?parent.localToWorld(s.predictedWorld.copy(predicted)):s.predictedWorld.copy(socket.position);
-      const local=s.cachePoint.copy(wristWorld).applyMatrix4(s.inverse.copy(weapon.matrixWorld).invert());
+      parent.updateWorldMatrix?.(true,false);
+      const handLocal=s.predictedLocal.copy(socket.position).applyMatrix4(s.inverse.copy(parent.matrixWorld).invert());
+      if(weight<.9999)handLocal.multiplyScalar(weight).addScaledVector(s.idle,1-weight);
+      const wristWorld=s.predictedWorld.copy(handLocal).applyMatrix4(parent.matrixWorld);
+      const local=s.cachePoint.copy(socket.position).applyMatrix4(s.inverse.copy(weapon.matrixWorld).invert());
       const reach=Number(rig.armLengthForSide(side));
-      const distance=predicted?predicted.distanceTo(shoulder):s.predictedLocal.copy(wristWorld).applyMatrix4(s.inverse.copy(parent.matrixWorld).invert()).distanceTo(shoulder);
+      const distance=handLocal.distanceTo(shoulder);
       if(pass===0&&entry.ready&&weight>=.9999&&entry.gripLocal.distanceToSquared(local)<1e-14&&distance<=reach+.0001){
         entry.after=distance;return socket;
       }
       entry.gripLocal.copy(local);entry.ready=true;
-      if(pass===3){entry.after=distance;break;} // Report the measured endpoint after the last allowed correction.
+      if(pass===1){entry.after=distance;break;} // A rigid translation is exact: the second pass only reports the result.
       if(pass>0&&distance<=reach+.0001){entry.after=distance;break;}
       applyCopyReach(current,side,wristWorld,s,weight);
       socket.position.add(s.change); // Keep the palm and visible weapon locked together.

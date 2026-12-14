@@ -472,12 +472,11 @@
   // split or resized. This is a correction to the existing sampled orbit,
   // not another animation clock or independent per-frame movement system.
   function fitWeaponGripReach(record,holder,primaryGrip,secondaryGrip,visual,liveBake) {
-    const calibration=modelCalibrationForRecord(record); // Same selected GLB as the actual placement.
     let moved=false, x=0,y=0,z=0, rightBefore=0,leftBefore=null, floorConflict=false,feasible=true;
-    // Moving a palm changes its final anatomical hinge direction. Re-evaluate
-    // only corrected poses; ordinary reachable samples pay for one query.
-    for(let pass=0;pass<4;pass++){
-      const changed=fitWeaponGripReachOnce(record,holder,primaryGrip,secondaryGrip,visual,liveBake,calibration,pass<3);
+    // A rigid translation of the hand points is exact: the second pass only
+    // reports the corrected distances (and runs only when the first moved it).
+    for(let pass=0;pass<2;pass++){
+      const changed=fitWeaponGripReachOnce(record,holder,primaryGrip,secondaryGrip,visual,liveBake,pass<1);
       const d=record.weaponReachScratch?.debug;
       if(!d)break;
       if(pass===0){rightBefore=d.rightBefore;leftBefore=d.leftBefore;}
@@ -495,7 +494,7 @@
     return moved;
   }
 
-  function fitWeaponGripReachOnce(record, holder, primaryGrip, secondaryGrip, visual, liveBake, calibration, allowCorrection) {
+  function fitWeaponGripReachOnce(record, holder, primaryGrip, secondaryGrip, visual, liveBake, allowCorrection) {
     const fit = global.HobunjiSpeciesPoseScale?.fitGripTranslation;
     const rig = record.rig, parent = rig?.parent;
     if (!fit || !parent?.matrixWorld || !holder?.parent || !rig.shoulderPositionLocal ||
@@ -505,7 +504,7 @@
       world:new V(), origin:new V(), localOrigin:new V(), localTarget:new V(),
       normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(), wrist:new V(),
       debug:{ feasible:true, floorConflict:false, rightBefore:0, rightAfter:0, leftBefore:null, leftAfter:null,
-        rightLimit:0,leftLimit:null,residual:0,endpoint:'calibrated-glb-wrist-cap',offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
+        rightLimit:0,leftLimit:null,residual:0,endpoint:'animation-author-hand-point',offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
     const d = s.debug;
     d.feasible=true;d.floorConflict=false;d.leftBefore=d.leftAfter=d.leftLimit=null;d.offsetWorld.fill(0);
     parent.updateWorldMatrix?.(true,false);
@@ -514,8 +513,8 @@
     const right = handSocketAfterGripMode(record,toolSocketWorld(record,holder,primaryGrip,basis,liveBake));
     const ra = Number(rig.armLengthForSide('right'));
     if (!(ra>0) || !rig.shoulderPositionLocal('right',s.shoulder)) return false;
-    const rightWrist=rig.predictWristLocal?.('right',right.position,right.quaternion,calibration,1,s.wrist,s.shoulder)||parent.worldToLocal(right.position);
-    s.a.copy(s.shoulder).sub(rightWrist);
+    // Same hand point the Animation Author's arm length is measured to.
+    s.a.copy(s.shoulder).sub(parent.worldToLocal(s.wrist.copy(right.position)));
     d.rightLimit=ra;d.rightBefore=d.rightAfter=s.a.length();
     let rb=0, second=null, leftWeight=1; // A blended hand translates by its grip weight.
     if(secondaryGrip?.position && !ensureFallbackState(record).overridden?.left){
@@ -528,11 +527,8 @@
         leftWeight=blended?influence:1;
         d.leftLimit=rb;
         if(leftWeight>1e-4){
-          let local=rig.predictWristLocal?.('left',left.position,left.quaternion,calibration,influence,s.wrist,s.shoulder);
-          if(!local){
-            local=parent.worldToLocal(left.position);
-            if(blended)local.multiplyScalar(leftWeight).addScaledVector(s.idle,1-leftWeight);
-          }
+          const local=parent.worldToLocal(s.wrist.copy(left.position));
+          if(blended)local.multiplyScalar(leftWeight).addScaledVector(s.idle,1-leftWeight);
           s.b.copy(s.shoulder).sub(local);d.leftBefore=d.leftAfter=s.b.length();
           // The actual blended wrist moves by the grip's translation weight.
           s.b.multiplyScalar(1/leftWeight);rb/=leftWeight;second=s.b;
@@ -801,9 +797,7 @@
     holder.updateWorldMatrix(true, false);
     parent.updateWorldMatrix?.(true, false);
     hierarchyWorldQuaternion(record, holder, scratch.holderQuat);
-    const gripMode=gripModeTransformForRecord(record);
-    const mode=gripMode?.position||{};
-    const calibration=modelCalibrationForRecord(record); // Carry lift uses the same anatomical wrist as weapon reach.
+    const mode = gripModeTransformForRecord(record)?.position || {};
     let lift = 0;
     let allowableLift = Infinity;
     let validHands = 0;
@@ -831,10 +825,7 @@
       scratch.reachGripOffset.set(Number(mode.x) || 0, Number(mode.y) || 0, Number(mode.z) || 0)
         .applyQuaternion(scratch.reachQuaternion);
       scratch.reachGrip.add(scratch.reachGripOffset);
-      scratch.reachQuaternion.multiply(quaternionFromDeg(record,gripMode?.rotationDeg||{}));
-      if(!rig.predictWristLocal?.(side,scratch.reachGrip,scratch.reachQuaternion,calibration,1,scratch.reachGripOffset,shoulder))
-        parent.worldToLocal(scratch.reachGrip);
-      else scratch.reachGrip.copy(scratch.reachGripOffset);
+      parent.worldToLocal(scratch.reachGrip);
       const dx = scratch.reachGrip.x - shoulder.x;
       const dz = scratch.reachGrip.z - shoulder.z;
       const lateralSquared = dx * dx + dz * dz;

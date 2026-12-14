@@ -61,7 +61,8 @@ async function main(){
     const outer=new THREE.Group(),parent=new THREE.Group(),avatar=new THREE.Group();
     outer.scale.set(1.3,.8,1.1);outer.rotation.y=.6;outer.add(parent);
     parent.rotation.set(.16,-.4,.1);parent.position.set(.3,-.2,.4);parent.add(avatar);
-    avatar.userData={portraitModelHeight:1,portraitModelWidth:1,portraitScaleMultiplier:1,portraitVerticalPlacementRatio:.5,handAttachY:.15};
+    avatar.userData={portraitModelHeight:1,portraitModelWidth:1,portraitScaleMultiplier:1,portraitVerticalPlacementRatio:.5,handAttachY:.15,
+      armLengthBySide:{left:.61,right:.66}}; // The Animation Author's shoulder/posterior/offset reach, as the portrait builder stores it.
     host.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[key+'::male']={
       anatomy:{portraitScale:1,portraitVerticalPlacementRatio:.5,armLengthHeightPercentOffset:0},
       resolvedPosteriorPosition:{y:.15},posteriorRule:{heightPercentFromFloor:15},
@@ -75,19 +76,15 @@ async function main(){
       const socket=rig.group.getObjectByName(side+'_hand_socket');
       const visual=rig.group.getObjectByName(side+'_hand_visual');
       const shoulder=rig.shoulderPositionLocal(side,new THREE.Vector3());
-      const restOffset=rig.copyNeutralWristOffsetLocal(side,new THREE.Vector3());
-      const reference=new THREE.Vector3(shoulder.x,.15,0).add(restOffset);
-      assert(Math.abs(rig.armLengthForSide(side)-reference.distanceTo(shoulder))<1e-8,key+' neutral reach is measured to the cap');
+      assert(shoulder,key+' shoulder resolves');
+      assert.equal(rig.armLengthForSide(side),avatar.userData.armLengthBySide[side],key+' reach is the Animation Author value, never re-derived from the hand model');
       for(const weight of side==='left'?[1,.45]:[1]){
         rig.useIdlePose();outer.updateMatrixWorld(true);
         const pos=parent.localToWorld(new THREE.Vector3(side==='right'?-.22:.18,.47,.24));
         const rot=outer.quaternion.clone().multiply(parent.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(.4,.8,-.3)));
-        const predicted=rig.predictWristLocal(side,pos,rot,calibration,weight,new THREE.Vector3());
-        assert(predicted,key+' prospective wrist exists');
         rig.placeHandWorld(side,pos,rot,calibration,weight);
         outer.updateMatrixWorld(true);
         const actual=rig.copyWristLocal(side,new THREE.Vector3());
-        near(predicted,actual,key+' predicted vs rendered '+side+' weight '+weight);
         const meshPoint=visual.children[0].localToWorld(raw.clone());
         near(actual,parent.worldToLocal(meshPoint),key+' wrist is real calibrated mesh cap');
         if(weight===1)near(socket.position,parent.worldToLocal(pos.clone()),key+' grip translation remains exactly authored');
@@ -95,6 +92,6 @@ async function main(){
     }
     rig.dispose();
   }
-  console.log('All four hand assets: actual cap vertex, neutral arm length, mirror and scale transforms, and prospective/live wrist parity passed.');
+  console.log('All four hand assets: actual cap vertex, Animation Author arm length, mirror and scale transforms passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
