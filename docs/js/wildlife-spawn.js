@@ -229,7 +229,7 @@
       target.state = 'fleeing-low-health';
       target.targetCreature = null;
     } else {
-      window.WildlifeFoodWeb?.onSkirmishHit?.(attacker, target); // A Puktuk fights its Nelk hunter back unless genuinely wounded enough to flee.
+      window.WildlifeFoodWeb?.onSkirmishHit?.(attacker, target); // Passive Puktuk flees its Nelk hunter instead of starting a counterattack.
     }
   }
 
