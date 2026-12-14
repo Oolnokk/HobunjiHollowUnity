@@ -471,9 +471,11 @@
     const translation = new THREE.Vector3();
     const applied = [];
     let absoluteYaw = null;
+    let freeSpinYaw = null; // An authored prone spin keeps continuous yaw rather than billboard/gaze correction.
 
     for (const [name, channel] of ordered) {
       if (Number.isFinite(channel.absoluteYaw)) absoluteYaw = channel.absoluteYaw;
+      if (Number.isFinite(channel.freeSpinYaw)) freeSpinYaw = channel.freeSpinYaw;
       const q = channelQuaternion(channel);
       const t = channel.translation || channel.position || null;
       if (channel.mode === 'override') rotation.copy(q);
@@ -486,7 +488,7 @@
       }
       applied.push(name);
     }
-    return { rotation, translation, applied, absoluteYaw };
+    return { rotation, translation, applied, absoluteYaw, freeSpinYaw };
   }
 
   let absoluteYawScratch = null; // Allocated on first use: { euler, axis, quaternion }.
@@ -574,6 +576,7 @@
       translationMode: contribution.translationMode === 'override' ? 'override' : 'additive',
       enabled: contribution.enabled !== false,
       absoluteYaw: Number.isFinite(contribution.absoluteYaw) ? contribution.absoluteYaw : undefined, // Final world yaw (rotation.y convention) of the body; the composer derives the delta from the live base yaw each render.
+      freeSpinYaw: Number.isFinite(contribution.freeSpinYaw) ? contribution.freeSpinYaw : undefined, // Shared yaw-only rotation for already-authored absolute leg poses.
       absoluteLegs: contribution.absoluteLegs === true, // Recorded/authored leg poses are avatar-local: the leg group ignores this channel's rotation and keeps only its translation (see resolveAbsoluteLegsTranslation).
       absoluteLegsLiftY: finite(contribution.absoluteLegsLiftY), // Raises the legs relative to the body so authored foot centres do not sink the soles into the floor.
       includePlayer: contribution.includePlayer !== false,
@@ -867,6 +870,7 @@
         playerMesh.updateWorldMatrix?.(true, false);
         const baseWorldQuaternion = hierarchyWorldQuaternion(playerMesh);
         renderDebug.baseWorldEulerDeg = quaternionEulerDegrees(baseWorldQuaternion);
+        renderDebug.freeBodySpin = Number.isFinite(bodyDelta.freeSpinYaw); // Explicit animation yaw is not a locomotion-facing request.
         renderDebug.authoredAbsoluteYaw = Number.isFinite(bodyDelta.absoluteYaw); // A complete authored crawl/bed yaw intentionally replaces the gameplay heading.
         applyAbsoluteYaw(bodyDelta, baseWorldQuaternion);
         const pivotWorld = playerMesh.localToWorld(new THREE.Vector3(0, playerPosteriorY, 0));
@@ -878,6 +882,12 @@
             quaternion: hierarchyWorldQuaternion(playerLegRoot),
             translation: legsTranslation.applyQuaternion(baseWorldQuaternion),
           };
+          if (Number.isFinite(bodyDelta.freeSpinYaw)) {
+            // The recorded tail already includes its pitch/roll; only the added spin rotates the legs around the same posterior.
+            const spin = new THREE.Quaternion().setFromAxisAngle(renderFacingUp, bodyDelta.freeSpinYaw);
+            absoluteLegsBase.position.sub(pivotWorld).applyQuaternion(spin).add(pivotWorld);
+            absoluteLegsBase.quaternion.premultiply(spin);
+          }
         }
         for (const entry of currentOwnedRootEntries()) {
           const delta = entry.kind === 'player' ? bodyDelta : externalDelta;
@@ -895,7 +905,7 @@
     // The conversation target can also have a render-only lean. Apply it
     // before the live face providers and the subsequent NPC gaze correction.
     composeOtherWindblownTilts(scene, undo, renderDebug);
-    if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    if (playerMesh && !carryOwner) { if (!renderDebug.freeBodySpin) applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); if (!renderDebug.freeBodySpin) { applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); } for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
     lastRenderDebug = renderDebug;
     if (pantsDuringRender?.update) {
       try { pantsDuringRender.update(true); renderDebug.pantsPoseResynced = true; }
