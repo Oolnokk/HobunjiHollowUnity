@@ -207,6 +207,10 @@
       });
       return;
     }
+    if(window.SharedHerdCombat?.opposing(attacker,target)||window.SharedHerdCombat?.fighting(attacker)&&window.SharedHerdCombat?.eligible(attacker)) {
+      deps.damageCreature(target,Math.max(0,amount),attacker.x,attacker.y,deps.HOSTILE_BITE_KNOCKBACK_PX_S,{tag:attacker.def?.attackTag||'sharp',attacker,friendlyFire:true,factionCombat:true}); // Real herd combat uses ordinary death authority, not the wildlife sparring floor.
+      return;
+    }
     const factionTarget = target?.isBandit === true || target?.isTribeHunter === true || target?.isPorakanekiHunter === true || target?.banditCompanion === true;
     if (factionTarget) {
       // Predator-vs-humanoid encounters are real observed combat, not the
@@ -224,6 +228,7 @@
     const floor = target.maxHealth * WILDLIFE_HP_FLOOR_FRACTION;
     const clamped = Math.max(0, Math.min(amount, target.health - floor));
     if (clamped > 0) deps.damageCreature(target, clamped, attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, { tag: attacker.def?.attackTag || 'sharp', attacker, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
+    if (window.SharedHerdCombat?.controlled(target)) return; // A group decision cannot be overridden by an individual skirmish.
     if (target.health > 0 && target.health / target.maxHealth <= WILDLIFE_FLEE_HP_THRESHOLD) {
       if (target.state === 'herd-panic' || window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) return;
       target.state = 'fleeing-low-health';
@@ -1327,6 +1332,7 @@
         x: (Number(centroid.x) + 0.5) * deps.TILE,
         y: (Number(centroid.y) + 0.5) * deps.TILE,
         tiles: patch.tiles,
+        patchId: patch.id, // Stable grazing footprint identity for shared herd encounters.
       };
     }
     const zdef = deps.EXTERIOR_ZONES?.[zoneId] || {};
@@ -1509,6 +1515,7 @@
         streamVisuals: true, // Logical herd adults are promoted by distance instead of allocating every rig at zone entry.
         wildlifeRole: 'prey', // Used by chunk-local faction ecology; roaming herds are valid Porakaneki hunting targets.
         herdKey,
+        ...(tile && anchor.patchId != null ? { grazingTile:{x:tile.x,y:tile.y}, grazingPatchId:anchor.patchId } : {}), // Real station pathing, not just a random wander radius.
         wildlifeTier, // Shared by ordinary members and the Herd-Mother.
         herdHomeX: anchor.x,
         herdHomeY: anchor.y,
