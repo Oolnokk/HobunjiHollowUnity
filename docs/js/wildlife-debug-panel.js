@@ -96,9 +96,13 @@
 
   function renderRoamingHerdCensus() {
     const zoneId = deps.getCurrentArea?.();
-    if (!zoneId || !deps._isZoneArea?.(zoneId)) return '';
-    const census = window.WildlifeSpawn.roamingHerdCensus?.(zoneId);
-    if (!census?.configuredHerds && !window.HerdMigration) return '';
+    if (!zoneId) return '';
+    const isZone=deps._isZoneArea?.(zoneId);
+    if(!isZone&&!window.HerdMigration)return '';
+    const census = isZone?window.WildlifeSpawn.roamingHerdCensus?.(zoneId):{configuredHerds:0,species:[],herds:[]};
+    if (!census || (!census.configuredHerds && !window.HerdMigration)) return '';
+    const off=window.HerdOffAreaSimulation?.snapshot?.(); // Report distant world populations in mobile debug.
+    const globalRows=(window.HerdMigration?.snapshot?.()||[]).map(h=>'<div>'+deps.esc(h.key)+' · '+deps.esc(h.zone)+' → '+deps.esc(h.desired)+' · '+h.living+' alive'+(h.parked?' · transit':h.saved?' · pending restore':'')+'</div>').join('');
     const shared=new Map((window.SharedHerdCombat?.snapshot?.()||[]).map(g=>[g.key,g])); // Shared combat and travel status in the existing mobile herd census.
     const rows = census.herds.map(herd =>
       `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}${herd.migration?' · '+deps.esc(herd.migration):''}${shared.has(zoneId+'|'+herd.herdKey)?' · '+deps.esc(shared.get(zoneId+'|'+herd.herdKey).mode)+' · patch '+deps.esc(String(shared.get(zoneId+'|'+herd.herdKey).patchId??'none'))+' · '+shared.get(zoneId+'|'+herd.herdKey).living+'/'+shared.get(zoneId+'|'+herd.herdKey).initial:''}</div>`
@@ -107,7 +111,8 @@
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Roaming Herd Census — ${deps.esc(zoneId)}</div>
       <div>Configured: <b>${census.configuredHerds}</b> herd(s) · species: ${census.species.map(deps.esc).join(', ') || 'none'}</div>
       ${window.HerdMigration?'<label><input type="checkbox" class="herd-mire-toggle" '+(window.HerdMigration.getMire()?'checked':'')+'> Include Eastern Mire in Uumkao’ii migration</label>':''}
-      ${rows || '<div style="opacity:.72">No living herd members spawned yet.</div>'}
+      ${rows || '<div style="opacity:.72">No local herd members.</div>'}
+      ${off?'<div style="margin-top:6px"><b>Unobserved world herds</b> · '+off.steps+' steps · '+off.searches+' paths · '+off.blocked+' blocked · '+off.strikes+' strikes · '+off.deaths+' losses</div>'+globalRows:''}
     </div>`;
   }
 

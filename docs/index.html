@@ -214,7 +214,7 @@
   <script src="js/interior-scene-builder.js?v=20261210hbb68a81"></script>
   <script src="js/interior-ceilings.js?v=20261015h5328b1c"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
-  <script src="js/tile-pathfinding.js?v=20261210h8c95e2c"></script>
+  <script src="js/tile-pathfinding.js?v=20261214herdRoute7"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
   <script src="js/ground-obstacle-avoidance.js?v=20261207clearanceAudit5"></script>
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
@@ -878,10 +878,10 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/shared-herd-combat.js?v=20261214herdOffArea6"></script>
-  <script src="js/herd-offarea-simulation.js?v=20261214herdOffArea6"></script>
-  <script src="js/herd-migration.js?v=20261214herdOffArea6"></script>
-  <script src="js/wildlife-spawn.js?v=20261214herdOffArea6"></script>
+  <script src="js/shared-herd-combat.js?v=20261214herdRoute7"></script>
+  <script src="js/herd-offarea-simulation.js?v=20261214herdRoute7"></script>
+  <script src="js/herd-migration.js?v=20261214herdRoute7"></script>
+  <script src="js/wildlife-spawn.js?v=20261214herdRoute7"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -981,7 +981,7 @@
   <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
-  <script src="js/wildlife-debug-panel.js?v=20261214herdMigration3"></script>
+  <script src="js/wildlife-debug-panel.js?v=20261214herdRoute7"></script>
   <script src="js/wildlife-behavior-map.js?v=20261010hb5092df"></script>
   <!-- Shipping tab (player bag <-> shipping-box transfer UI, window.
        ShippingPanel) — pure DOM/state, no other window.* system reads;
@@ -3303,7 +3303,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261214herdOffArea6"></script>
+  <script src="game.js?v=20261214herdRoute7"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

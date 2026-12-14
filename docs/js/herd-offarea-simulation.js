@@ -9,16 +9,33 @@
     if(!layout||!Number.isInteger(layout.cols)||!Number.isInteger(layout.rows)||layout.cols<1||layout.rows<1||layout.cols*layout.rows>4e6||!Array.isArray(layout.tiles))return null;
     const old=terrainCache.get(layout);if(old)return old;
     const cols=layout.cols,rows=layout.rows,cells=new Uint16Array(cols*rows);cells.fill(1); // Unspecified layout tiles use the native default grass.
-    const water=new Uint8Array(cells.length); // Used for coarse swimming lockout and travel pace.
+    const water=new Uint8Array(cells.length),ramps=new Uint8Array(cells.length),height=new Float32Array(cells.length); // Compact terrain data, no scene tile grid.
+    const rampCells=[]; // Only actual ramps need the native flush-side curtain rule.
     for(const t of layout.tiles){
       if(!Number.isInteger(t.c)||!Number.isInteger(t.r)||t.c<0||t.r<0||t.c>=cols||t.r>=rows)continue;
       const idx=t.r*cols+t.c;
-      cells[idx]=t.incline||t.mapBoundary||t.type===types.ROCK||t.type===types.SHRUB||t.type===types.RAMP?0:1+Math.max(0,Math.min(65534,Math.floor(Number(t.elevTier)||0)));
-      water[idx]=t.type===types.RIVER||t.type===types.STREAM?1:0;
+      cells[idx]=t.incline||t.mapBoundary||t.type===types.ROCK||t.type===types.SHRUB?0:1+Math.max(0,Math.min(65534,Math.floor(Number(t.elevTier)||0)));
+      water[idx]=t.type===types.RIVER||t.type===types.STREAM||t.type===(types.WATERFALL||'waterfall')?1:0;
+      const ramp=t.type===types.RAMP;ramps[idx]=ramp?1:0;
+      height[idx]=ramp?Number(t.rampElevation)||0:Number(t.elevTier)||0; // Native elevation tiers use 2.5 world units.
+      if(ramp&&cells[idx])rampCells.push([t.c,t.r]);
     }
     const index=(x,y)=>Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<cols&&y<rows?y*cols+x:-1;
+    for(const [x,y] of rampCells){
+      const at=index(x,y);
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const other=index(x+dx,y+dy);if(other<0||ramps[other]||!cells[other])continue;
+        if(Math.abs(height[at]-height[other])*2.5>=.5)cells[other]=0; // Native RAMP_FLUSH_EPS: side skirts are not traversable.
+      }
+    }
     const level=(x,y)=>cells[index(x,y)]||0;
-    const result={cols,rows,level,waterAt:(x,y)=>water[index(x,y)]===1}; // Conservative same-elevation routes; full ramp/cliff and dynamic collision return on materialization.
+    const walkable=(x,y)=>level(x,y)>0&&!water[index(x,y)];
+    const canStep=(x,y,tx,ty)=>{
+      if(!walkable(x,y)||!walkable(tx,ty))return false;
+      const a=index(x,y),b=index(tx,ty),delta=Math.abs(height[a]-height[b]);
+      return ramps[a]||ramps[b]?delta<=1:delta*2.5<=.55; // Allow real ramps, never walk straight over plateau walls.
+    };
+    const result={cols,rows,level,walkable,canStep,waterAt:(x,y)=>water[index(x,y)]===1};
     const foliagePatches=(layout.foliagePatches||[]).map(p=>({...p,tiles:(p.tiles||[]).filter(t=>level(t.x,t.y)>0&&!result.waterAt(t.x,t.y))})).filter(p=>p.id!=null&&p.centroid&&p.tiles.length);
     result.layout={foliagePatches};terrainCache.set(layout,result);return result;
   }
@@ -51,9 +68,9 @@
   function move(c,tx,ty,nav,tile,dt,budget,speed){
     const fromC=Math.floor(c.x/tile),fromR=Math.floor(c.y/tile),level=nav.level(fromC,fromR);
     if(!level||!(speed>0)||!Number.isFinite(tx)||!Number.isFinite(ty))return false;
-    const dest=resolve(nav,tile,tx,ty,level);if(!dest)return false;
+    const dest=resolve(nav,tile,tx,ty);if(!dest)return false; // Other elevation tiers are reachable through actual ramps.
     const col=Math.floor(dest.x/tile),row=Math.floor(dest.y/tile);
-    const walkable=(x,y)=>nav.level(x,y)===level&&!nav.waterAt(x,y);
+    const walkable=nav.walkable;
     if(Math.hypot(c.x-dest.x,c.y-dest.y)<=tile*.3)return true;
     const now=budget.time;
     let route=routes.get(c);
@@ -62,7 +79,8 @@
       if(route?.retryAt>now||budget.searches<=0)return false;
       if(!window.TilePathfinding?.findPath)return false;
       budget.searches--;stats.searches++;
-      const path=window.TilePathfinding.findPath(fromC,fromR,col,row,walkable,{maxNodes:MAX_NODES,bounds:window.TilePathfinding.boxAround(fromC,fromR,col,row,12),cacheWalkability:true});
+      const path=window.TilePathfinding.findPath(fromC,fromR,col,row,walkable,{maxNodes:MAX_NODES,bounds:window.TilePathfinding.boxAround(fromC,fromR,col,row,12),cacheWalkability:true,canStep:nav.canStep});
+      if(path?.length)path.unshift({col:fromC,row:fromR}); // Center the starting tile before a diagonal to avoid clipping a corner.
       route={nav,col,row,path:path||null,index:0,retryAt:now+(path?0:RETRY_S)};routes.set(c,route);
       if(!path){stats.blocked++;return false;}
     }else if(!route.path){
@@ -81,6 +99,18 @@
     }
     return Math.hypot(c.x-dest.x,c.y-dest.y)<=tile*.3;
   }
+  function contactClear(nav,tile,c,target){
+    const dx=target.x-c.x,dy=target.y-c.y,count=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(tile*.25))); // A short strike segment must not hit through rock or cliff edges.
+    let col=Math.floor(c.x/tile),row=Math.floor(c.y/tile);
+    if(!nav.walkable(col,row))return false;
+    for(let i=1;i<=count;i++){
+      const x=Math.floor((c.x+dx*i/count)/tile),y=Math.floor((c.y+dy*i/count)/tile);
+      if(!nav.walkable(x,y)||!nav.canStep(col,row,x,y))return false;
+      if(x!==col&&y!==row&&(!nav.canStep(col,row,x,row)||!nav.canStep(col,row,col,y)||!nav.canStep(x,row,x,y)||!nav.canStep(col,y,x,y)))return false;
+      col=x;row=y;
+    }
+    return true;
+  }
   function step(area,actors,nav,tile,dt,identity,time,removeDead){
     if(!nav||!window.SharedHerdCombat||!Array.isArray(actors)||!actors.length)return;
     const ready=actors.filter(c=>c.health>0&&!c._deathTransitionStarted&&!frozen(c)); // Never move a trapped, sheltered, mounted, or committed cliff-traversal actor.
@@ -97,13 +127,11 @@
       const controlled=shared.apply(c,[]),target=c.targetCreature;
       if(shared.fighting(c)&&target&&target.health>0&&shared.opposing(c,target)){
         const dist=Math.hypot(c.x-target.x,c.y-target.y),reach=Math.max(tile*.35,Number(def.attackRangePx)||tile*.85);
-        const cCol=Math.floor(c.x/tile),cRow=Math.floor(c.y/tile),tCol=Math.floor(target.x/tile),tRow=Math.floor(target.y/tile);
-        const sameGround=nav.level(cCol,cRow)>0&&nav.level(cCol,cRow)===nav.level(tCol,tRow)&&!nav.waterAt(cCol,cRow)&&!nav.waterAt(tCol,tRow);
-        if(dist<=reach&&sameGround){
+        if(dist<=reach&&contactClear(nav,tile,c,target)){
           if(c.attackCooldownT<=0){
             // Unobserved faction combat uses the native species' basic damage/cadence, without VFX, kill credit, loot, or simulated named animation hits.
             target.health=Math.max(0,target.health-Math.max(1,Number(def.attackDamage)||8));c.attackCooldownT=Math.max(.25,Number(def.attackCooldownS)||1);
-            stats.strikes++;if(target.health<=0){stats.deaths++;removeDead(target);}
+            stats.strikes++;if(target.health<=0){stats.deaths++;shared.onUnobservedDeath?.(target,tile,nav.layout);removeDead(target);} // Resolve retreat before the rest of this coarse round can strike.
           }
         }else move(c,target.x,target.y,nav,tile,dt,budget,Number(def.chaseSpeed)||speed);
         continue;
@@ -113,5 +141,5 @@
       c.state=controlled?'return':c._herdMigrationGoal?'herd-migrating':arrived?'at-station-grazing':'return';
     }
   }
-  window.HerdOffAreaSimulation=Object.freeze({terrain,resolve,step,leave,reset,frozen,snapshot:()=>({...stats})});
+  window.HerdOffAreaSimulation=Object.freeze({terrain,resolve,contactClear,step,leave,reset,frozen,snapshot:()=>({...stats})});
 })();

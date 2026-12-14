@@ -87,6 +87,7 @@
   //   allowDiagonal (default true)
   //   maxNodes (default 4000) — search budget; bounds worst-case cost for
   //     an unreachable/far target instead of scanning the whole map.
+  //   canStep(fromCol,fromRow,toCol,toRow) — optional edge-specific terrain constraint.
   //   cacheWalkability — reuse tile checks within this search when the
   //     caller's collision predicate is stable for its duration.
   //   bounds ({minCol,maxCol,minRow,maxRow}, optional) — restricts the
@@ -97,6 +98,7 @@
     const allowDiagonal = opts.allowDiagonal !== false;
     const maxNodes = opts.maxNodes || 4000;
     const bounds = opts.bounds || null;
+    const canStep = typeof opts.canStep === 'function' ? opts.canStep : null; // Optional slope/edge rule for generated-layout navigation.
     const dirs = allowDiagonal ? ALL_DIRS : CARDINAL_DIRS;
     const inBounds = (c, r) => !bounds || (c >= bounds.minCol && c <= bounds.maxCol && r >= bounds.minRow && r <= bounds.maxRow);
 
@@ -148,11 +150,12 @@
         if (!inBounds(nc, nr)) continue;
         const nk = keyFor(nc, nr);
         if (closed.has(nk)) continue;
-        if (!walkable(nc, nr, nk)) continue;
+        if (!walkable(nc, nr, nk) || (canStep && !canStep(cur.c, cur.r, nc, nr))) continue;
         // Prevent cutting a diagonal through a blocked orthogonal corner.
         if (d.dc !== 0 && d.dr !== 0) {
           if (!walkable(nc, cur.r, walkability && keyFor(nc, cur.r)) ||
               !walkable(cur.c, nr, walkability && keyFor(cur.c, nr))) continue;
+          if (canStep && (!canStep(cur.c,cur.r,nc,cur.r)||!canStep(cur.c,cur.r,cur.c,nr)||!canStep(nc,cur.r,nc,nr)||!canStep(cur.c,nr,nc,nr))) continue; // Diagonal transitions require legal edges as well as legal tiles.
         }
         const tentativeG = (gScore.get(cur.key) ?? Infinity) + d.cost;
         if (tentativeG < (gScore.get(nk) ?? Infinity)) {

@@ -13,6 +13,7 @@
   ]);
   const PARK_PREFIX='herd-transit:'; // Parked actors retain data/health/genes but have no active simulation area or rig.
   let deps=null,identity=null,day=1,mire=false;
+  const offLastStep=new Map(); // Last simulated time by zone, discarded while occupied or sheltered.
   let offAccum=0,offTime=0,offCursor=0; // One bounded unoccupied zone pass per simulation second, independent of rendering.
   const records=new Map(); // Only six herd identities, no per-frame or per-chunk global scans.
   function route(def){return mire&&def.kind==='uumkaoii-wild'?[C,N,E,N]:def.route;}
@@ -30,7 +31,7 @@
       z.roamingHerdCount=DEFINITIONS.filter(d=>scheduledZone(d)===zone).length;
     }
   }
-  function init(d){deps=d;identity=null;records.clear();day=1;offAccum=0;offTime=0;offCursor=0;window.HerdOffAreaSimulation?.reset();try{mire=localStorage.getItem('hobunjiHerdMire')==='true';}catch(_){mire=false;}configurePools();}
+  function init(d){deps=d;identity=null;records.clear();day=1;offAccum=0;offTime=0;offCursor=0;offLastStep.clear();window.HerdOffAreaSimulation?.reset();try{mire=localStorage.getItem('hobunjiHerdMire')==='true';}catch(_){mire=false;}configurePools();}
 
   // Only logical data enters the world save: never a rig, scene, attack target, or circular runtime state.
   const MEMBER_NUMBERS=['x','y','homeX','homeY','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','health','stamina','wildlifeTier','carriedBabyCount','facing']; // Allowlisted fields for each herd animal.
@@ -93,7 +94,7 @@
     if(identity!==worldKey){
       // Regenerated worlds must not inherit parked logical animals from a previous Tothal cycle.
       for(const c of deps.hostileObjects)if(c.herdKey?.startsWith('migrating-herd:')){deps.despawnCreature?.(c);deps.hostileObjects.delete(c);}
-      records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);offCursor=0;window.HerdOffAreaSimulation?.reset();
+      records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);offCursor=0;offLastStep.clear();window.HerdOffAreaSimulation?.reset();
       for(const def of DEFINITIONS)records.set(key(def),{key:key(def),def,zone:scheduledZone(def),born:false,lastSpawnDay:null,initial:0,members:[],savedMembers:null});
       restoreLedger(worldKey);
     }else {const next=Math.max(day,Number(ordinal)||day);if(next===day)return;day=next;}
@@ -208,12 +209,15 @@
   function tickUnloaded(dt,worldKey,ordinal,spawn,restore){
     if(!deps?.herdOffAreaEnabled||!window.HerdOffAreaSimulation||!(dt>0))return;
     offAccum+=Math.min(dt,1);offTime+=Math.min(dt,1);if(offAccum<1)return;offAccum-=1;
+    if(typeof worldKey==='function'){const clock=worldKey();worldKey=clock.key;ordinal=clock.day;} // Inspect the clock only at the coarse cadence.
     sync(worldKey,ordinal);
     const sim=window.HerdOffAreaSimulation;
     const zones=[N,W,C,E].filter(z=>!occupied(z)&&deps.zoneLayouts.has(z)&&
       !window.HarlyaoNightMarch?.suppressesExterior?.(z)&&!window.TothalBlizzard?.isShelteringFor?.(z));
+    for(const z of offLastStep.keys())if(!zones.includes(z))offLastStep.delete(z);
     if(!zones.length)return;
     const zone=zones[offCursor++%zones.length],layout=deps.zoneLayouts.get(zone),nav=sim.terrain(layout,deps.TileType||{});
+    const elapsed=Math.min(4,Math.max(0,offTime-(offLastStep.get(zone)??offTime-1)));offLastStep.set(zone,offTime); // No fictitious elapsed time on first visit or after occupancy.
     if(!nav)return;
     const resolve=(x,y)=>sim.resolve(nav,deps.TILE,x,y),byKey=collectLive();
     const here=[...records.values()].filter(g=>g.zone===zone);
@@ -235,7 +239,8 @@
       if(g.departure)for(const c of g.members)c._herdMigrationGoal=g.departure;
     }
     const actors=here.filter(g=>g.zone===zone&&g.born&&!g.parked&&!g.savedMembers?.length).flatMap(g=>g.members); // No legacy dens, veterans, bandits, players, or other zones.
-    sim.step(zone,actors,nav,deps.TILE,Math.min(4,zones.length),identity,offTime,c=>{
+    for(const c of actors)if(!c._herdOffAreaActive&&!sim.frozen(c))deps.releaseCreatureVisuals?.(c); // Retire the rig once, even in a cached scene.
+    sim.step(zone,actors,nav,deps.TILE,elapsed,identity,offTime,c=>{
       deps.hostileObjects.delete(c);deps.despawnCreature?.(c); // Unobserved deaths consume the actual roster, never award loot/XP.
       window.__farmLog?.('[herd migration] unobserved loss '+c.id+' in '+zone,'wildlife');
     });

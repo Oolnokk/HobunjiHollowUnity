@@ -2292,9 +2292,10 @@
   }
 
   let lastMarchSeedArea = null, lastMarchSeedLayout = null; // Cold-load population seeding runs once per loaded march region, not per frame.
+  function herdWorldClock(){return {key:currentDenTurnoverIdentity().key,day:caveCivilDay()};} // The scheduler reads this only when advancing.
   function updateUnloadedHerds(dt){
-    if(!deps?.herdOffAreaEnabled||!deps.herdWorldReady?.()||deps.getCutscenePreviewActive?.()||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
-    window.HerdMigration?.tickUnloaded(dt,currentDenTurnoverIdentity().key,caveCivilDay(),spawnRoamingHerd,restoreRoamingHerdMember);
+    if(!deps?.herdOffAreaEnabled||!deps.herdWorldReady?.()||deps.getCutscenePreviewActive?.()||window.DevInspectTools?.enemiesFrozen?.()===true||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
+    window.HerdMigration?.tickUnloaded(dt,herdWorldClock,null,spawnRoamingHerd,restoreRoamingHerdMember);
   }
   function updateHostileSpawning(dt, arrivalOnly = false) {
     // Ambient wildlife spawning has no business intruding on an

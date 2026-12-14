@@ -134,6 +134,14 @@
       else if(other.mode==='idle')begin(other,g.members[0],'herd defense');
     }
   }
+  function onUnobservedDeath(victim,tile,layout){
+    const g=state(victim);if(!g||g.mode!=='fight')return;
+    g.members=g.members.filter(c=>live(c,g.area)); // Reconcile the roster immediately within a coarse combat round.
+    if(g.members.length>Math.max(1,Math.floor(g.initial*RETREAT_FRACTION)))return;
+    const opponent=g.opponent&&groups.get(g.area+'|'+g.opponent); // Cancel remaining enemy strikes against this retreating herd.
+    if(g.members.length)retreat(g,tile,layout);else end(g);
+    if(opponent?.mode==='fight'&&opponent.opponent===g.herdKey)end(opponent);
+  }
   function apply(c,players) {
     const g=state(c);if(!g||g.mode==='idle')return false;
     window.HobunjiTerritorialWildlife?.yieldToHerd?.(c); // Remove any warning-only zero-speed and infinite-cost overrides before shared combat.
@@ -147,5 +155,5 @@
     c.state=playerSide?'chase':'patrol-chase';c.targetPlayer=playerSide?target:null;c.targetCreature=playerSide?null:target;
     return true;
   }
-  window.SharedHerdCombat=Object.freeze({tick,apply,onHit,controlled,fighting,opposing,eligible,snapshot:()=>[...groups.values()].map(g=>({key:g.key,mode:g.mode,initial:g.initial,living:g.members.length,reason:g.reason,opponent:g.opponent,patchId:g.patchId,dwell:g.dwell}))});
+  window.SharedHerdCombat=Object.freeze({tick,apply,onHit,onUnobservedDeath,controlled,fighting,opposing,eligible,snapshot:()=>[...groups.values()].map(g=>({key:g.key,mode:g.mode,initial:g.initial,living:g.members.length,reason:g.reason,opponent:g.opponent,patchId:g.patchId,dwell:g.dwell}))});
 })();
