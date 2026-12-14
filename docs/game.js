@@ -8520,7 +8520,7 @@
           // telegraphed bite/modular attack rather than landing it from way
           // out of range.
           if (c.state !== 'chase' && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
-          if (c.state !== 'chase' && !(c.state === 'patrol-chase' && c._voorgRearKickThreat) && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
+          if (c.state !== 'chase' && !(c.state === 'patrol-chase' && (c._voorgRearKickThreat || c._animalAttack?.ctx?.wildlifeTarget)) && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
           if (c.state !== 'chase') {
             clearCreatureStage(c);
             if (c.isBandit) {
@@ -8609,10 +8609,7 @@
               if (moving) aimAngle = creatureTravelAim(c);
             }
           } else if (c.state === 'patrol-chase') {
-            // A simplified creature-vs-creature chase (no telegraph/pounce
-            // theatrics — those are built around damaging the player
-            // specifically) — beelines onto the prey and lands plain bite
-            // damage through applyWildlifeSkirmishDamage on cooldown.
+            // Ordinary wildlife skirmishes use simple strikes; supported faction specials own native movement.
             const prey = c.targetCreature;
             const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || (!window.SharedHerdCombat?.fighting(c) && (prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey)));
             if (preyGone) {
@@ -8620,6 +8617,7 @@
               if (c._voorgRearKickThreat) c._voorgRearKickSpent = true; // Don't wander or hunt after an interrupted defense.
               c._voorgRearKickThreat = null;
               c.targetCreature = null;
+              if(c._animalAttack?.ctx?.wildlifeTarget)window.Combat?.animalAttacks?.cancel(c); // Clear the committed strike if its victim vanishes.
             } else {
               const pdx = prey.x - c.x, pdy = prey.y - c.y;
               const pdist = Math.hypot(pdx, pdy);
@@ -8629,10 +8627,12 @@
                 c._voorgRearKickThreat = null;
                 c.targetCreature = null;
               } else {
-                const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Only a struck Voorg-Ass uses named combat against another creature.
-                if (defensiveKick && window.Combat?.animalAttacks?.isBusy(c)) {
+                const defensiveKick = window.VoorgAssRearKick?.isVoorgAss?.(c) && c._voorgRearKickThreat === prey; // Preserve existing Voorg-Ass defense.
+                if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
-                  aimAngle = c.facing; // A kicking animal must keep its head pointed away from its target.
+                  aimAngle = c.facing; // Named attacks own facing and movement.
+                } else if (def.acceleratingCharge && !defensiveKick && !isCreatureSwimming(c) && window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)) {
+                  aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
                   moving = travelCreatureToward(c, prey.x, prey.y, def.chaseSpeed || def.moveSpeed, entityDt);

@@ -201,6 +201,8 @@
   function update(c, dt) {
     const aa = c?._animalAttack;
     if (!aa) return false;
+    const wildlifeTarget = aa.ctx?.wildlifeTarget && aa.ctx.target; // Cancel if a committed animal opponent disappears.
+    if (aa.ctx?.wildlifeTarget && (!wildlifeTarget || !targetPresent(c,wildlifeTarget) || wildlifeTarget._downed || wildlifeTarget._denHidden || wildlifeTarget._deathTransitionStarted)) { cancel(c); return false; }
     if ((Number.isFinite(Number(c.health)) && Number(c.health) <= 0) || (aa.hyped?.area && c.areaId !== aa.hyped.area)) { cancel(c); return false; } // Health-less editor/test actors remain active; only explicit death or map departure cancels.
     // Hyped and Furious each mean 2x speed; these are exclusive commitments,
     // never a 4x compound tempo or a free third attack.
@@ -248,6 +250,28 @@
   }
 
   function isBusy(c) { return !!c?._animalAttack; }
+
+  // Use the same running charge in committed herd fights; ordinary food-web sparring remains nonlethal.
+  function tryWildlifeCharge(c, target, distance) {
+    const def = c?.def; // Shared adult/mother definition.
+    if (!def?.acceleratingCharge || !def.attacks?.includes('guardCharge') || isBusy(c) ||
+        !(c.health > 0) || c.attackCooldownT > 0 || !window.SharedHerdCombat?.fighting(c) ||
+        !target || target === c || !(target.health > 0) || target.areaId !== c.areaId ||
+        target._downed || target._denHidden || target._deathTransitionStarted ||
+        (c.herdKey && c.herdKey === target.herdKey) || c.onBranch || c._cliffClimb || c.climbing ||
+        !Number.isFinite(distance) || distance < 0 || distance > Math.max(Number(def.attackRangePx)||0,Number(def.chargeEngageRangePx)||0)) return false;
+    const cost = Math.max(0,Number(def.attackStaminaCost)||0) * (window.AnimalAttackMastery?.stat(c,'guardCharge','staminaCostMul') ?? 1); // Native mastery-adjusted base payment.
+    const tax = Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1)); // Reject unaffordable taxed attacks.
+    if (!Number.isFinite(c.stamina) || c.stamina < cost * tax) return false;
+    const ctx = fundSpecialBase(c,'guardCharge',{target,wildlifeTarget:true},cost,'wildlife charge'); // Preserve native Hyped funding.
+    if (!window.Combat.animalAttacks.start(c,'guardCharge',ctx)) {
+      window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');
+      return false;
+    }
+    c.attackCooldownT = def.attackCooldownS || 1;
+    window.__farmLog?.('[herd charge] '+(c.id||c.creatureKey)+' -> '+(target.id||target.creatureKey),'wildlife');
+    return true;
+  }
 
   function isStriking(c) {
     const aa = c?._animalAttack;
@@ -414,7 +438,7 @@
   }
 
   window.Combat.animalAttacks = {
-    register, start, fundSpecialBase, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
+    register, start, fundSpecialBase, tryWildlifeCharge, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
     mostExpensiveCompanionSpecial, startFuriousSpecial,
     hypedDebug: c => ({ active: !!c?._animalAttack?.hyped, last: c?._lastHypedCreatureAttack || null }), // Pixel Probe and mobile creature diagnostics without a new widget.
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),
@@ -460,7 +484,8 @@
   // wander into the cone by accident. Hostiles can accidentally clip a
   // companion; companions can accidentally clip any hostile (not just the
   // one they were chasing).
-  function gatherTargets(c, deps) {
+  function gatherTargets(c, deps, ctx) {
+    if (ctx?.wildlifeTarget) return [{ isPlayer: false, ref: ctx.target }]; // Faction attacks never clip the player's party or herd mates.
     const out = [];
     if (c.isCompanion && !c.banditCompanion) {
       for (const h of deps.hostileObjects) {
@@ -670,7 +695,8 @@
     }
     if (state.acceleratingCharge) state.distancePx = MOOT_CHARGE_TILES * deps.TILE;
     state.halfConeRad = c.def.attackHalfConeRad;
-    state.targets = gatherTargets(c, deps);
+    state.wildlifeTarget = ctx.wildlifeTarget === true; // Selects lethal faction damage attribution.
+    state.targets = gatherTargets(c, deps, ctx);
     // The same sub-stepped cone lunge as Pounce, on the blended guard bearing rather than straight at the target.
     beginConeLunge(c, state, ctx, deps, {
       targets: state.targets.map(target => target.ref),
@@ -702,7 +728,7 @@
     const progress = state.acceleratingCharge ? Math.min(1, state.lungeTraveledPx / Math.max(1, MOOT_CHARGE_TILES * deps.TILE)) : 0; // Scale from completed travel, not the original target distance.
     const knockback = GUARD_CHARGE_KNOCKBACK_PX_S * (1 + 1.5 * progress); // Up to 2.5x native impact on a full run.
     const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0) * (1 + 2 * progress); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
-    const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c }; // Shared damage attribution for both player and creature charge contacts.
+    const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c, ...(state.wildlifeTarget ? { friendlyFire: true, factionCombat: true } : {}) }; // Shared damage attribution for both player and creature charge contacts.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
     if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
     else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, chargeDamage, c.x, c.y, knockback, chargeOptions); // Scales charge afflictions for player companions.
