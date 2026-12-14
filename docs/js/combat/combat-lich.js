@@ -863,7 +863,7 @@
     for (const actor of actorsForHronalEruption(erupt.owner)) {
       const dist = Math.hypot((Number(actor.x) || 0) - erupt.x, (Number(actor.y) || 0) - erupt.y);
       if (dist > erupt.radiusPx) continue;
-      const added = window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth); // Lava is the attack: warning stones themselves cause no damage or affliction.
+      const added = window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth, {visualTint:window.WeaponEnchantmentVFX?.colorForStatusSource?.(null,erupt.owner)}); // Lava is the attack: warning stones themselves cause no damage or affliction.
       window.ResourceSystem?.recordCombatImpact?.(actor, { attacker: erupt.owner, damageSource: 'eruptingEarth' }, added);
       if (erupt.attackOutcome) erupt.attackOutcome.contact = true; // Accepted AOE overlap counts even when the affliction is already capped.
       lastEvent = `earth-erupt-hit:${actor.id || actor.name || 'player'}`;
@@ -1128,7 +1128,7 @@
 
   function applyEntranced(target, source, amount) {
     if (!target || !source || !(amount > 0)) return 0;
-    const added = window.ResourceSystem?.addAffliction?.(target, 'entrancedHealth', amount) || 0; // Canonical ring buildup amount.
+    const added = window.ResourceSystem?.addAffliction?.(target, 'entrancedHealth', amount, {visualTint:window.WeaponEnchantmentVFX?.colorForStatusSource?.(null,source)}) || 0; // Canonical ring buildup amount.
     const command = source._lichCommand === 'flee' ? 'flee' : 'approach';
     let state = target._entrancedCommandState;
     const controllerChanged = !state || state.source !== source;

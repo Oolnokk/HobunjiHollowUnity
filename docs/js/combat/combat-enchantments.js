@@ -559,9 +559,10 @@
     return Number(baseValue) * (def.scalable?.[property] ? (power ?? getEnchantmentPowerMultiplier(key)) : 1);
   }
 
-  function applyEnhanced(entity, id, amount, reason, roundingLedger = null) {
-    const added = window.ResourceSystem?.addEnhancedResource?.(entity, id, amount, { reason, roundingLedger })
-      ?? window.ResourceSystem?.addAffliction?.(entity, id, amount, roundingLedger ? { roundingLedger } : undefined)
+  function statusSourceTint(event){return window.WeaponEnchantmentVFX?.colorForStatusSource?.(event?.weaponKey,event?.attacker)||null;}
+  function applyEnhanced(entity, id, amount, reason, roundingLedger = null, visualTint = null) {
+    const added = window.ResourceSystem?.addEnhancedResource?.(entity, id, amount, { reason, roundingLedger, visualTint })
+      ?? window.ResourceSystem?.addAffliction?.(entity, id, amount, roundingLedger||visualTint ? { roundingLedger, visualTint } : undefined)
       ?? 0;
     return added;
   }
@@ -635,7 +636,7 @@
     if (event.attacker?._banditCaptainArmament || !validSiccedTarget(target)) return false; // Hostile captain loot cannot redirect the player's companion.
     if (!(power > 0)) return false;
     const status = window.ResourceSystem?.applyTimedDebuff?.(target, 'sicced', TUNING.SICCED_DURATION_S, {
-      stacks: Math.max(1, Math.round(TUNING.SICCED_STACK_GRANT * power)), source: 'Sicced Flourish',
+      stacks: Math.max(1, Math.round(TUNING.SICCED_STACK_GRANT * power)), source: 'Sicced Flourish', visualTint: statusSourceTint(event),
     }); // Shared status owns both offensive stacks and target-lock lifetime.
     if (!status) return false;
     siccedTargets.add(target);
@@ -650,13 +651,13 @@
 
   function applyFury(event, def, power) {
     const amount = scaled(def, event.weaponKey, TUNING.FURIOUS_STAMINA_AMOUNT, 'amount', power);
-    for (const ally of resolveAllies(event.attacker)) applyEnhanced(ally, 'furiousStamina', amount, 'Fury Flourish');
+    for (const ally of resolveAllies(event.attacker)) applyEnhanced(ally, 'furiousStamina', amount, 'Fury Flourish', null, statusSourceTint(event));
     logEvent(`Fury granted ${Math.round(amount * 10) / 10} Furious Stamina`);
   }
 
   function applyMoralized(event, def, power) {
     const amount = scaled(def, event.weaponKey, TUNING.MORALIZED_STAMINA_AMOUNT, 'amount', power);
-    for (const ally of resolveAllies(event.attacker)) applyEnhanced(ally, 'moralizedStamina', amount, 'Moralized Flourish');
+    for (const ally of resolveAllies(event.attacker)) applyEnhanced(ally, 'moralizedStamina', amount, 'Moralized Flourish', null, statusSourceTint(event));
     logEvent(`Moralized granted ${Math.round(amount * 10) / 10} Moralized Stamina`);
   }
 
@@ -664,8 +665,8 @@
     const footing = scaled(def, event.weaponKey, TUNING.RESOLUTE_FOOTING_AMOUNT, 'amount', power);
     const health = scaled(def, event.weaponKey, TUNING.RESOLUTE_HEALTH_AMOUNT, 'amount', power);
     for (const ally of resolveAllies(event.attacker)) {
-      applyEnhanced(ally, 'resoluteFooting', footing, 'Resolve Flourish');
-      applyEnhanced(ally, 'resoluteHealth', health, 'Resolve Flourish');
+      applyEnhanced(ally, 'resoluteFooting', footing, 'Resolve Flourish', null, statusSourceTint(event));
+      applyEnhanced(ally, 'resoluteHealth', health, 'Resolve Flourish', null, statusSourceTint(event));
     }
     logEvent(`Resolve granted ${Math.round(footing * 10) / 10} Resolute Footing + ${Math.round(health * 10) / 10} Resolute Health`);
   }
@@ -683,8 +684,9 @@
   function applyAttributedAffliction(target, id, amount, attacker, event = null) {
     const resource = window.ResourceSystem; // Shared actual buildup and presentation path, retaining compatibility with isolated previews.
     const roundingLedger = event?.metadata?.comboEffectLedger;
-    if (resource?.addAttackAffliction) return resource.addAttackAffliction(target, id, amount, { attacker, roundingLedger });
-    return resource?.addAffliction?.(target, id, amount, roundingLedger ? { roundingLedger } : undefined) || 0;
+    const visualTint = statusSourceTint(event); // Resolve the actual committed weapon, not a later equipment selection.
+    if (resource?.addAttackAffliction) return resource.addAttackAffliction(target, id, amount, { attacker, roundingLedger, visualTint });
+    return resource?.addAffliction?.(target, id, amount, roundingLedger||visualTint ? { roundingLedger, visualTint } : undefined) || 0;
   }
 
   function applyRealmHitAffliction(event, def, power) {
@@ -703,8 +705,8 @@
     if (!effect) return false;
     const roundingLedger = def.type === 'Base' ? event.metadata?.comboEffectLedger : null; // Only fractional Base grants carry this receipt; Flourishes remain full strength.
     const added = effect.id === 'weightlessStamina'
-      ? (window.ResourceSystem?.addAffliction?.(event.attacker, effect.id, effect.amount * power, roundingLedger ? { roundingLedger } : undefined) || 0) // Bottom-anchored reserve is ordinary Stamina, not an upfront enhanced payment pool.
-      : applyEnhanced(event.attacker, effect.id, effect.amount * power, def.displayName, roundingLedger);
+      ? (window.ResourceSystem?.addAffliction?.(event.attacker, effect.id, effect.amount * power, { roundingLedger, visualTint: statusSourceTint(event) }) || 0) // Bottom-anchored reserve is ordinary Stamina, not an upfront enhanced payment pool.
+      : applyEnhanced(event.attacker, effect.id, effect.amount * power, def.displayName, roundingLedger, statusSourceTint(event));
     if (!(added > 0)) return false;
     logEvent(`${def.displayName}: +${added} ${window.ResourceSystem.AFFLICTIONS[effect.id].name}`);
     return true;
@@ -818,7 +820,7 @@
     const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
     const baseIds=state?.base||emptyState.base;
     if (!baseIds.length && (coffin || !state?.flourishes?.[event.slotId])) return; // Unenchanted impacts avoid all downstream power and grant work.
-    if(baseIds.includes('livingGust')&&!event.metadata?.feyHypedReplay)window.StatusVfx?.livingGustHit?.(event.attacker,target,event.metadata?.attackAngle); // Actual confirmed hit, never attack startup.
+    if(baseIds.includes('livingGust')&&!event.metadata?.feyHypedReplay)window.StatusVfx?.livingGustHit?.(event.attacker,target,event.metadata?.attackAngle,statusSourceTint(event)); // Actual confirmed hit, never attack startup.
     const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
     const impactPower = comboEffectScale(event) * (event.metadata?.feyHypedReplay ? Math.max(0, Number(event.metadata.feyHypedRatio) || 0) : 1); // Split fixed buildup, reserve grants and sensory probabilities, not damage-derived recovery.
     const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower*impactPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
@@ -839,16 +841,16 @@
     }
     if (baseIds.includes('mirrored') && event.actualDamage > 0) {
       const amount = scaled(DEFINITIONS.mirrored, key, event.actualDamage * TUNING.MIRRORED_HEALTH_RATIO, 'amount', power*rankMultiplier(ranks?.mirrored,'mirrored'));
-      applyEnhanced(event.attacker, 'mirroredHealth', amount, 'Mirrored');
+      applyEnhanced(event.attacker, 'mirroredHealth', amount, 'Mirrored', null, statusSourceTint(event));
     }
     if (baseIds.includes('spiritHeal')) applySpiritHeal(event, power*rankMultiplier(ranks?.spiritHeal,'spiritHeal'));
     if (baseIds.includes('livingFlame')) {
       const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
       const selfKindling = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION, 'kindlingAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
       applyAttributedAffliction(target, 'burningHealth', targetBurn, event.attacker, event);
-      window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling, event.metadata?.comboEffectLedger || event.metadata?.feyHypedReplay ? {
-        roundingLedger: event.metadata?.comboEffectLedger, kindlingChanceScale: impactPower, ignitionReceipt: event.metadata?.comboIgnitionReceipt,
-      } : undefined);
+      window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling, {
+        roundingLedger: event.metadata?.comboEffectLedger, kindlingChanceScale: event.metadata?.comboEffectLedger || event.metadata?.feyHypedReplay ? impactPower : 1, ignitionReceipt: event.metadata?.comboIgnitionReceipt, visualTint: statusSourceTint(event),
+      });
     }
 
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
@@ -975,7 +977,7 @@
           attacker: context.attacker,
         });
       }
-      if(strength>0)window.StatusVfx?.livingGustHit?.(context.attacker,target,context.metadata?.attackAngle);
+      if(strength>0)window.StatusVfx?.livingGustHit?.(context.attacker,target,context.metadata?.attackAngle,statusSourceTint(context));
       affected++;
     }
     return affected;
@@ -993,7 +995,7 @@
     for (const target of deps.hostileObjects || []) {
       if (!target || target.health <= 0 || target.areaId !== deps.getCurrentArea?.()) continue;
       if (Math.hypot(target.x - wielder.x, target.y - wielder.y) > radius) continue;
-      applyAttributedAffliction(target, 'burningHealth', amount, wielder);
+      applyAttributedAffliction(target, 'burningHealth', amount, wielder, {weaponKey:key,attacker:wielder});
     }
     logEvent(`Living Flame roll transferred ${Math.round(amount * 10) / 10} Burning`);
   }

@@ -42,6 +42,9 @@ const registry=JSON.parse(fs.readFileSync('docs/config/particle-effects/afflicti
 for(const e of registry.filter(e=>e.category==='enhanced'))assert.ok(G.has(e.id),e.id+' needs a GPU cue');
 for(const id of G.ids){assert.ok(registry.some(e=>e.id===id),id+' must correspond to real status');assert.ok(G.profiles[id].anchors.length>0);}
 assert.ok(!G.has('bleedingHealth')&&!G.has('woundedStamina')&&!G.has('blackStamina'));
+for(const id of ['exposed','sapped','unsteady','reeling','heavy','sluggish','brittle','taxed','enfeebled','inhibited','lingering','aggravated']){assert.equal(G.isEnabled(id),false);assert.ok(!G.ids.includes(id));}
+for(const id of ['leadboundStamina','frostbittenStamina','temperedFooting'])assert.equal(G.canTint(id),false);
+for(const id of ['burningHealth','kindlingHealth','furiousStamina','sicced','dementedStamina'])assert.equal(G.canTint(id),true);
 for(const nodeMaterials of [false,true]){
  context.HobunjiRenderer={nodeMaterials};
  const batch=G.createBatch(scene,2);const mesh=scene.children[0];
@@ -68,6 +71,7 @@ for(const nodeMaterials of [false,true]){
 }
 // Exercise the three new planar batches, exact direction and canonical mini-fire cap.
 const source={type:'fire',size:.19,rate:38,lifetime:.72,radius:.13,speed:.7,spread:.3,gravity:-.05,colorA:'#ffd45a',colorB:'#ff3d12'};
+const tintedFire={...source};G.applyFireTint(tintedFire,source,'#33aaee');assert.equal(tintedFire.colorB,'#33aaee');assert.notEqual(tintedFire.colorA,source.colorA);G.applyFireTint(tintedFire,source,null);assert.equal(tintedFire.colorA,source.colorA);assert.equal(tintedFire.colorB,source.colorB);
 let fires=0,retired=0;
 context.AuthoredFurniture={peek:()=>({particleEmitters:[source]}),createEmitterVisual(anchor,emitter,max){assert.equal(max,8);assert.equal(emitter.colorA,source.colorA);assert.ok(emitter.size<source.size&&emitter.rate<source.rate);fires++;return {update(){},dispose(){retired++;}};}};
 context.HobunjiRenderer={nodeMaterials:true};
@@ -317,10 +321,10 @@ load('docs/js/status-vfx.js');
 const S=context.StatusVfx;const advance=ms=>{clock+=ms;tick({deltaMs:ms});};
 S.initialize(player);assert.equal(enabled,true);advance(125);
 assert.equal(S.debugSnapshot().gpuMagic.anchors,2);
-S.changed(player,'falseBearing',1);advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
+S.changed(player,'exposed',1);assert.equal(S.tintFor(player,'exposed'),null);S.changed(player,'falseBearing',1);S.setTint(player,'falseBearing','#33dd99');assert.equal(S.tintFor(player,'falseBearing'),'#33dd99');S.setTint(player,'falseBearing',null);assert.equal(S.tintFor(player,'falseBearing'),'#33dd99');advance(16);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
 root.visible=false;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,0);
 root.visible=true;advance(125);assert.equal(S.debugSnapshot().gpuMagic.anchors,3);
-S.changed(player,'hypedStamina',0);S.changed(player,'falseBearing',0);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
+S.changed(player,'hypedStamina',0);S.changed(player,'falseBearing',0);assert.equal(S.tintFor(player,'falseBearing'),null);assert.equal(enabled,false);assert.equal(S.debugSnapshot().gpuMagic,null);
 assert.equal(scene.children.length,1); // No leaked batch; only original actor root remains.
 const hitTargetRoot=new T.Group();hitTargetRoot.position.z=2;scene.add(hitTargetRoot);
 const hitTarget={health:10,root:hitTargetRoot};

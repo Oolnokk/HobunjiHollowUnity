@@ -1011,7 +1011,7 @@
       clearAllEmitters(); // Also clears overlay padding on the old blade rather than leaving drifting sprites on another item.
       lastEvent = heldWeaponKey ? `held melee weapon: ${heldWeaponKey}` : 'melee weapon not held; aura cleared';
     }
-    window.StatusVfx?.setLivingGustHeld?.(window.Combat?.deps?.player,!!heldWeaponKey&&!!heldWeaponVisual&&!!window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey));
+    window.StatusVfx?.setLivingGustHeld?.(window.Combat?.deps?.player,!!heldWeaponKey&&!!heldWeaponVisual&&!!window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey),heldWeaponKey&&window.EnchantmentSystem?.hasBase?.('livingGust',heldWeaponKey)?colorForStatusSource(heldWeaponKey,window.Combat?.deps?.player):null);
     if (!heldWeaponKey) return;
     const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : performance.now(); // Used as scheduler/RAF-compatible wall time.
     const previous = activeSnapshot?.updatedAt ?? now; // Used to derive a bounded visual-only delta time.
@@ -1320,6 +1320,19 @@
     };
   }
 
+  function colorForWeapon(key,attacker){
+    const fixed=attacker?._banditCaptainArmament?.visual||attacker?.rosterRecord?.enchantedWeapon?.visual; // Actor-local enchantment visual for hostile weapons.
+    const choice=fixed||(!attacker||attacker===window.Combat?.deps?.player?stateFor(key):null);
+    return choice?.dyeId?dyeHex(choice.dyeId):null;
+  }
+  function colorForStatusSource(key,actor){
+    if(actor?.mineWyrmWitchType)return null; // Ghoul witches share their authored spell palette, not their individual wardrobe.
+    if(actor?.isHarlyaoLich||actor?.lichType){
+      const dye=actor.lichDyeId||actor.rosterRecord?.lichDyeId||actor.rosterRecord?.appliedDyes?.CLOTH;
+      return dyeEntry(dye)?.hex||null; // Missing robe data falls back to the status's own color.
+    }
+    return key?colorForWeapon(key,actor):null; // Never infer magic from the currently equipped weapon on an unattributed environmental hit.
+  }
   function bootstrap() {
     installUpdateLoop();
   }
@@ -1330,7 +1343,8 @@
     particleShapeTexture: shapeTexture, // Borrowed cached texture for the independent compositor.
     METAL_DETECTION: Object.freeze({ sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN }),
     stateFor,
-    colorForWeapon(key,attacker){const fixed=attacker?._banditCaptainArmament?.visual||attacker?.rosterRecord?.enchantedWeapon?.visual;const choice=fixed||(!attacker||attacker===window.Combat?.deps?.player?stateFor(key):null);return choice?.dyeId?dyeHex(choice.dyeId):null;},
+    colorForWeapon,
+    colorForStatusSource,
     setChoice,
     activeAlignments,
     buildMetalMask,

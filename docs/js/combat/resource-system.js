@@ -459,7 +459,8 @@
       source: options.source || previous?.source || null,
     };
     store[id] = entry;
-    if (!previous && window.GpuMagicStatusVfx?.has(id)) window.StatusVfx?.changed?.(entity,id,stacks); // Refreshes keep the existing presentation owner.
+    if (!previous && window.GpuMagicStatusVfx?.isEnabled?.(id)) window.StatusVfx?.changed?.(entity,id,stacks); // Refreshes keep the existing presentation owner.
+    if (options.visualTint) window.StatusVfx?.setTint?.(entity,id,options.visualTint); // A successful magical refresh also updates its source color.
     window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
@@ -949,9 +950,11 @@
     const kindling = getAffliction(entity, "kindlingHealth"); // Existing Kindling amount moved one-for-one into the canonical Burning affliction.
     if (!(kindling > 0)) return 0;
     const beforeBurning = getAffliction(entity, "burningHealth");
+    const kindlingTint = window.StatusVfx?.tintFor?.(entity,'kindlingHealth'); // Preserve the source through spontaneous ignition.
     setAffliction(entity, "kindlingHealth", 0);
     setAffliction(entity, "burningHealth", beforeBurning + kindling);
     const converted = round1(getAffliction(entity, "burningHealth") - beforeBurning);
+    if (converted > 0 && kindlingTint && !window.StatusVfx?.tintFor?.(entity,'burningHealth')) window.StatusVfx?.setTint?.(entity,'burningHealth',kindlingTint);
     if (converted > 0) window.EnchantmentSystem?.logEvent?.(`Kindling converted to Burning (${converted}, ${reason})`);
     return converted;
   }
@@ -983,6 +986,7 @@
     const before = getAffliction(entity, id);
     setAffliction(entity, id, before + amount, false, id === "windblownStamina" && refreshWind);
     const added = round1(getAffliction(entity, id) - before);
+    if (added > 0 && options?.visualTint) window.StatusVfx?.setTint?.(entity,id,options.visualTint); // Capture source only for a real grant, before any fire conversion.
 
     if (id === "burningHealth" && added > 0 && getAffliction(entity, "kindlingHealth") > 0) {
       convertKindlingToBurning(entity, "ordinary Burning applied");
@@ -1674,7 +1678,7 @@
     const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
     const buildup = opts?.bruisedDotBuildup; // Per-hit collector supplied only when old Bruising remains after direct consumption.
     const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
-    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability, opts?.roundingLedger ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability, opts?.roundingLedger || opts?.visualTint ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {

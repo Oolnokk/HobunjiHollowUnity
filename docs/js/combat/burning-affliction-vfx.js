@@ -27,6 +27,7 @@
     const short=entity.state!=='corpse'&&entity.state!=='dying'&&!(Number(window.ResourceSystem?.getAffliction?.(entity,'burningHealth'))>0)&&Number(window.ResourceSystem?.getAffliction?.(entity,'kindlingHealth'))>0;
     emitter.speed=(Number(fireTemplate.speed)||.7)*(short?.58:1);
     emitter.lifetime=(Number(fireTemplate.lifetime)||.72)*(short?.8:1);
+    window.GpuMagicStatusVfx?.applyFireTint?.(emitter,fireTemplate,window.StatusVfx?.tintFor?.(entity,short?'kindlingHealth':'burningHealth')); // Same palette for fallback animal/corpse fire.
     return short;
   }
   function entityLabel(entity) {

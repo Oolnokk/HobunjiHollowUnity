@@ -55,7 +55,11 @@ const profiles=Object.freeze({
  inhibited:profile(PORTRAIT,0xa5c5c8,11,4,.6,.55)
 });
 const replacesLegacy=id=>profiles[id]?.shape>=6; // Planar volumes and the colorless Fey halo replace old preview particles.
-const ids=Object.freeze(Object.keys(profiles).filter(id=>id!=='livingGust')),capacity=128; // One scene-wide draw, with player admission first.
+const nonMagicalTimed=new Set(['exposed','sapped','unsteady','reeling','heavy','sluggish','brittle','taxed','enfeebled','inhibited','lingering','aggravated']); // Retain editor recipes, but never admit mundane combat mastery statuses to gameplay VFX.
+const fixedColors=new Set(['leadboundStamina','frostbittenStamina','temperedFooting']); // Authored solid casing materials are not magical light.
+const isEnabled=id=>Object.hasOwn(profiles,id)&&!nonMagicalTimed.has(id);
+const canTint=id=>isEnabled(id)&&!fixedColors.has(id);
+const ids=Object.freeze(Object.keys(profiles).filter(id=>id!=='livingGust'&&isEnabled(id))),capacity=128; // One scene-wide draw, with player admission first.
 const vertexShader='attribute vec3 magicTint; attribute vec4 magicStyle; varying vec2 vMagicUv; varying vec3 vMagicTint; varying vec4 vMagicStyle; void main(){vMagicUv=uv;vMagicTint=magicTint;vMagicStyle=magicStyle;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}';
 const fragmentShader=`uniform float uTime;
 varying vec2 vMagicUv; varying vec3 vMagicTint; varying vec4 vMagicStyle;
@@ -741,16 +745,16 @@ function createBatch(scene,limit=capacity,options={}){
    if(!loadingFire&&owner?.load){loadingFire=true;Promise.resolve(owner.load('campfire')).then(d=>{if(!disposed)fireSource=d?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;}).catch(()=>{});}
    return null;
  }
- function addFire(short=false){
+ function addFire(short=false,colorOverride=null){
    if(fireCount>=MAX_FIRE_ANCHORS||!global.AuthoredFurniture?.createEmitterVisual)return false;
    const source=getFire();if(!source)return false;
    let slot=fireSlots[fireCount];if(!slot){
      const anchor=new T.Group();anchor.name='gpu_magic_canonical_mini_fire';anchor.userData.noOutline=true;scene.add(anchor);
      const e=JSON.parse(JSON.stringify(source));delete e.attachedPartId;delete e.emissionOrigins;e.position={x:0,y:0,z:0};
      e.size=Math.max(.018,(source.size||.19)*.24);e.radius=(source.radius||.13)*.48;e.speed=(source.speed||.7)*.30;e.spread=(source.spread||.3)*.36;e.gravity=(source.gravity||0)*.36;e.rate=Math.max(3,Math.round((source.rate||38)*.19));
-     try{const visual=global.AuthoredFurniture.createEmitterVisual(anchor,e,8);if(!visual)throw Error('Canonical fire visual unavailable');if(visual.points)visual.points.renderOrder=3;slot={anchor,visual};fireSlots.push(slot);slot.visual.update?.(.05,true);}catch(e){scene.remove(anchor);return false;}
+     try{const visual=global.AuthoredFurniture.createEmitterVisual(anchor,e,8);if(!visual)throw Error('Canonical fire visual unavailable');if(visual.points)visual.points.renderOrder=3;slot={anchor,visual,emitter:e};fireSlots.push(slot);slot.visual.update?.(.05,true);}catch(e){scene.remove(anchor);return false;}
    }
-   slot.anchor.position.copy(position);slot.anchor.scale.copy(fireScale);if(short)slot.anchor.scale.y*=.48;slot.anchor.visible=true;fireCount++;return true;
+   applyFireTint(slot.emitter,source,colorOverride);slot.anchor.position.copy(position);slot.anchor.scale.copy(fireScale);if(short)slot.anchor.scale.y*=.48;slot.anchor.visible=true;fireCount++;return true;
  }
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap),slotTints=new Uint32Array(cap); // Palette/style buffers change only when slot ownership changes.
  let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
@@ -840,7 +844,7 @@ function createBatch(scene,limit=capacity,options={}){
  function add(id,anatomy,phase=0,direction=null,variant=variantFor[id]||0,colorOverride=null,target=null,transition=1){
    const base=profiles[id],color=typeof colorOverride==='string'&&/^#[0-9a-f]{6}$/i.test(colorOverride)?parseInt(colorOverride.slice(1),16):null;
    if(target==='eyes')target='head'; // Older editor presets now select floating head motes.
-   variant=Math.min(4,animationIndex(variant));let p=base&&color!==null&&(base.shape===10||base.shape===12)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});
+   variant=Math.min(4,animationIndex(variant));let p=base&&color!==null&&canTint(id)?Object.assign(tintedProfile,base,{tint:color}):base;if(!ready||!p||!anatomy?.resolve)return false;if(!special(id)&&targets[target])p=Object.assign(customProfile,p,{anchors:targets[target]});
    let localizedFire=false,fx=1,fy=0;billboardRotation.copy(cameraRotation);
    if(p.shape===6&&direction){flow.set(Number(direction.x)||0,0,Number(direction.y)||0).applyQuaternion(viewRotation);const angle=Math.atan2(flow.y,flow.x);if(flow.x*flow.x+flow.y*flow.y>1e-8){fx=Math.cos(angle);fy=Math.sin(angle);billboardRotation.multiply(roll.setFromAxisAngle(axis,angle));}}
    for(let i=0;i<p.anchors.length;i++){
@@ -864,7 +868,7 @@ function createBatch(scene,limit=capacity,options={}){
      // Demented now draws the luminous halo in the main batch, including on fallback renderers.
      if(p.shape===10)pureHalos++;
      admitted++;
-     if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth')||localizedFire;continue;}
+     if(id==='burningHealth'||id==='kindlingHealth'){localizedFire=addFire(id==='kindlingHealth',color!==null?colorOverride:null)||localizedFire;continue;}
      if((id==='leadboundStamina'||id==='frostbittenStamina'||id==='temperedFooting')&&!target){casings.add(id,anatomy.surfaceNode?.(anchor),position,transition);continue;}
      const limbRoot=p.shape===6?null:virtualEye||(sharedVolume(p,anchor)?anatomy.surfaceNode?.(anchor):null);
      const characterRoot=anatomy.root||anatomy.avatar||null;
@@ -886,14 +890,14 @@ function createBatch(scene,limit=capacity,options={}){
  }
  // Snapshot-based world-space gust. The proxy exists only in the batch, never
  // on the attacker's body; its +Z axis is the confirmed attack aim.
- function addImpact(start,end,aim,progress){
+ function addImpact(start,end,aim,progress,colorOverride=null){
    if(!ready||impactCount>=12||admitted>=cap||!start||!end||!(progress>=0&&progress<1))return false;
    impactDirection.set(aim?.x||0,aim?.y||0,aim?.z||0);if(impactDirection.lengthSq()<1e-8)impactDirection.subVectors(end,start);if(impactDirection.lengthSq()<1e-8)return false;impactDirection.normalize();
    const distance=Math.max(.15,start.distanceTo(end)),envelope=Math.sin(Math.PI*Math.min(.999,Math.max(.04,progress)));
    let proxy=impactSlots[impactCount];if(!proxy){impactGeometry??=new T.SphereGeometry(.5,20,12);impactMaterial??=new T.MeshBasicMaterial();proxy=new T.Mesh(impactGeometry,impactMaterial);impactSlots.push(proxy);}
    impactCenter.copy(start).lerp(end,.40+.20*progress);proxy.position.copy(impactCenter);proxy.quaternion.setFromUnitVectors(impactAxis,impactDirection);
    proxy.scale.set(Math.min(.42,.20+distance*.14)*envelope,Math.min(.42,.20+distance*.14)*envelope,Math.max(.12,distance*.68)*envelope);proxy.updateMatrixWorld(true);
-   Object.assign(impactProfile,profiles.livingGust,{shoutAmount:envelope});
+   Object.assign(impactProfile,profiles.livingGust,{shoutAmount:envelope});if(/^#[0-9a-f]{6}$/i.test(colorOverride))impactProfile.tint=parseInt(colorOverride.slice(1),16);
    const accepted=limbs.add(proxy,impactProfile,progress*2,{x:impactDirection.x,y:impactDirection.z},1,0,inverse,pebbleFrame,5,null,null,proxy);
    if(!accepted)return false;impactCount++;admitted++;return true;
  }
@@ -909,5 +913,12 @@ function createBatch(scene,limit=capacity,options={}){
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();for(const fields of fieldBatches.values())destroyAux(fields);fieldBatches.clear();for(const batch of motifs.values())destroyAux(batch);motifs.clear();dreadProxyMaterial?.dispose();dreadProxies.length=0;siccedGeometry?.dispose();siccedMaterial?.dispose();siccedProxies.length=0;eyeGeometry?.dispose();eyeMaterial?.dispose();impactGeometry?.dispose();impactMaterial?.dispose();impactSlots.length=0;for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
  return Object.freeze({scene,begin,add,addImpact,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors+bodyFields+headFields,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,bodyFields,headFields,dreadHands,siccedTargets,symbolicFields:Object.fromEntries([...fieldBatches].map(([k,b])=>[k,b.count])),mentalMotifs:Object.fromEntries([...motifs].map(([k,b])=>[k,b.count])),surroundingParticles:fieldCount*MOTES_PER_FIELD,impactShouts:impactCount,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:[...motifs.values()].filter(b=>b.count>0).length+[...fieldBatches.values()].filter(b=>b.count>0).length+casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
-global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,isEnabled:id=>!!profiles[id],has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
+// Shared canonical fire palette; only update an emitter when its source tint changes.
+function applyFireTint(emitter,source,tint){
+ const color=typeof tint==='string'&&/^#[0-9a-f]{6}$/i.test(tint)?tint:null;
+ if(emitter.statusTint===color)return;
+ emitter.statusTint=color;emitter.colorB=color||source.colorB;
+ emitter.colorA=color&&global.THREE?.Color?'#'+new global.THREE.Color(color).lerp(new global.THREE.Color(0xffffff),.35).getHexString():color||source.colorA;
+}
+global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,isEnabled,canTint,applyFireTint,has:id=>Object.hasOwn(profiles,id),createBatch});
 })(window);
