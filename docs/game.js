@@ -8821,6 +8821,13 @@
             }
             moving = wanderTick(c, entityDt, c.homeX, c.homeY, TILE * 5);
             aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
+          } else if (c._herdMigrationGoal && c.state!=='herd-panic' && !window.SharedHerdCombat?.controlled(c)) {
+            const goal=c._herdMigrationGoal; // Migration uses the same terrain-aware pathfinder as ordinary return travel.
+            c.state='herd-migrating';
+            c._animalSleeping=false;c.scaleY=1;
+            if(Math.hypot(c.x-goal.x,c.y-goal.y)>TILE*.6) moving=travelCreatureToward(c,goal.x,goal.y,def.moveSpeed,entityDt);
+            else { c.vx=0;c.vy=0; }
+            aimAngle=moving?creatureTravelAim(c):idleCreatureAimAngle(c.groupRot);
           } else if (c.state === 'return') {
             moving = travelCreatureToward(c, c.homeX, c.homeY, def.moveSpeed, entityDt);
             if (moving) aimAngle = creatureTravelAim(c);
@@ -35883,6 +35890,8 @@
       });
 
       window.WildlifeSpawn?.init({
+        herdMigrationEnabled:true, // Stable global herd population; isolated registration fixtures may omit the opt-in.
+        releaseCreatureVisuals, // Migration preserves actor identity while retiring the source area's rig.
         canSpawnHerdAt: canOccupyCreatureGround,
         beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.
         companionObjects, // Tzatzuls hunt companions through the same target collection as wildlife.
