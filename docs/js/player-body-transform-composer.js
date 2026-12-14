@@ -697,6 +697,7 @@
     }
   }
 
+  const freeSpinLegsQuaternion = new THREE.Quaternion(); // Reused for the authored yaw of the absolute leg pose.
   const absoluteLegsParentQuaternion = new THREE.Quaternion(); // Reused by restoreAbsoluteLegs.
   function restoreAbsoluteLegs(base, undo, renderDebug) {
     if (!playerLegRoot?.parent) return;
@@ -884,7 +885,7 @@
           };
           if (Number.isFinite(bodyDelta.freeSpinYaw)) {
             // The recorded tail already includes its pitch/roll; only the added spin rotates the legs around the same posterior.
-            const spin = new THREE.Quaternion().setFromAxisAngle(renderFacingUp, bodyDelta.freeSpinYaw);
+            const spin = freeSpinLegsQuaternion.setFromAxisAngle(renderFacingUp, bodyDelta.freeSpinYaw);
             absoluteLegsBase.position.sub(pivotWorld).applyQuaternion(spin).add(pivotWorld);
             absoluteLegsBase.quaternion.premultiply(spin);
           }
