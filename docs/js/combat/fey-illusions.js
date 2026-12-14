@@ -133,7 +133,7 @@
       applied = finite(amount) > 0;
     }
     if (!applied) return false;
-    const tint=window.WeaponEnchantmentVFX?.colorForWeapon?.(options.weaponKey,options.attacker);if(tint)window.StatusVfx?.setTint?.(recipient,effect.debuff||effect.grant||effect.affliction,tint);
+    const tint=window.WeaponEnchantmentVFX?.colorForWeapon?.(options.weaponKey,options.attacker);window.StatusVfx?.setTint?.(recipient,effect.debuff||effect.grant||effect.affliction,tint);
     lastEffect = { id, label: effect.label, weaponKey: options.weaponKey || null, description: effect.text };
     window.EnchantmentSystem?.logEvent?.('Fey sensory effect: ' + effect.label);
     window.EffectBuffBar?.refresh?.();
