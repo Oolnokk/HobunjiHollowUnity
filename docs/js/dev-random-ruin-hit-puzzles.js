@@ -529,10 +529,17 @@
     return touchesIgnitionSource(object => segmentBoxInterval(start, finish, boxFor(object), radius));
   }
 
-  function contactTorchMelee(matches) {
+  function contactTorchMelee(matches, all = false, requireReach = true) {
     if (!root || currentArea() !== MAP_ID) return false;
-    const target = ignitionTargets.find(target => !target.lit && worldDistanceTo(target.object) <= CONTROL_RANGE && matches(target.object));
-    return target ? igniteIgnitionTarget(target) : false;
+    let ignited = false; // Blast reach is measured from the impact, not the player.
+    for (const target of ignitionTargets) {
+      if (target.lit || (requireReach && worldDistanceTo(target.object) > CONTROL_RANGE) || !matches(target.object)) continue;
+      if (igniteIgnitionTarget(target)) {
+        ignited = true;
+        if (!all) break;
+      }
+    }
+    return ignited;
   }
 
   function contactAdventuringTorchSegment(start, end, maxT = 1, radius = .12, requireReach = false) {

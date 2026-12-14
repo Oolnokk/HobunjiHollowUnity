@@ -568,9 +568,9 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'target changed before first tick cannot harvest either stump');
   release(); press(); timer.interrupt(); timer.update(5);
   assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'hit before first tick cancels the captured press');
-  release(); press(); timer.update(2); combat = true; timer.update(1); combat = false; timer.update(5);
-  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'combat interruption never resumes same press');
-  release(); press(); timer.update(4.9); timer.update(0.2);
+  release(); press(); timer.update(2); combat = true; timer.update(1); combat = false; timer.update(1.9);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'combat transitions do not skip the hold duration');
+  combat = true; timer.update(0.2);
   assert.equal(state.inventory.honeyfuzzleQueen, 1, 'valid routed press completes after five seconds');
   assert.equal(grid[4][5].type, TileType.GRASS);
   timer.update(10); assert.equal(state.inventory.honeyfuzzleQueen, 1, 'one harvest per press');

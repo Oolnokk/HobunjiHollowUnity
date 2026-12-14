@@ -2061,6 +2061,7 @@
         // Player projectiles return from this branch. Torch contacts must run here,
         // before cover/actor early returns, and only up to the first physical hit.
         window.BanditCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
+        window.TribeCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.DevRandomRuinHitPuzzles?.contactAdventuringTorchSegment?.(start,end,fireLimit,projectileRadius);
       }
       if (coverHit && (!nearest || coverHit.t <= nearest.interval.enter) && (!shatterHit || coverHit.t <= shatterHit.t)) {

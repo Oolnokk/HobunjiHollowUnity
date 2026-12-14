@@ -39,11 +39,13 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
 5. Melee tap, hold and queued callbacks, ranged firing and thrown windup share
    `isAttackBlocked()`. An interrupted attack stays canceled when its
    contextual target disappears.
-6. `canOfferWorldAction(button)` filters out combat-ineligible holds before
-   selecting the binding. Tap interactions, including eligible chest actions,
-   can still be offered in combat.
-7. `canContinueHold(kind, held)` latches an interruption until release if combat
-   starts during a nest, tent, corpse, hive or companion revival hold.
+6. `canOfferWorldAction(button)` allows loot and collection holds (corpse, nest,
+   hive and legacy tent), direct companion revival and chest interactions in combat.
+   Unrelated holds, including Root Totem recall, retain their combat restrictions.
+7. `canContinueHold(kind, held)` latches combat interruptions only for restricted
+   holds. Corpse, nest, hive and revival timers capture the exact target on the
+   physical Interact press; actual damage, invalid aim, action locks or release
+   interrupt the attempt. A weapon hold or stale arch row cannot acquire loot.
    `beginContextPress` and `endContextPress` preserve the original owner across
    changes to the target, action arch and bindings.
 

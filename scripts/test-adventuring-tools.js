@@ -9,7 +9,9 @@ const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
 class Vector3 {
+  constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
   copy(other) { return Object.assign(this, other); }
+  distanceToSquared(other){return (this.x-other.x)**2+(this.y-other.y)**2+(this.z-other.z)**2;}
 }
 class Box3 {
   setFromObject(object) { this.object = object; return this; }
@@ -18,6 +20,7 @@ class Box3 {
   max = { set: (...v) => { this.maximum = v; } };
   applyMatrix4(matrix) { this.object = matrix.object; return this; }
   isEmpty() { return false; }
+  clampPoint(origin,out){const b=this.object.bounds;return out.copy({x:Math.max(b[0],Math.min(b[3],origin.x)),y:Math.max(b[1],Math.min(b[4],origin.y)),z:Math.max(b[2],Math.min(b[5],origin.z))});}
 }
 
 let activeTool = 'adventuring', heldMode = 'tool', area = 'farm';
@@ -422,6 +425,29 @@ const nativeHit = read('docs/js/dev-random-ruin-hit-puzzles.js');
 assert.match(nativeHit, /source\.userData\.fireHazard = true/);
 assert.match(nativeHit, /isIgnitionSourceAlongSegment/);
 assert.match(nativeHit, /contactAdventuringTorchSegment/);
+
+world.THREE={Vector3,Box3};
+area='ruin';
+{
+  const near={parent:scene,bounds:[.5,0,0,1,1,1]},high={parent:scene,bounds:[0,4,0,1,5,1]},hidden={parent:{parent:scene,visible:false},bounds:[0,0,0,1,1,1]};
+  const targets=[near,high,hidden]; // Distinct heights and visibility exercise actual area contact.
+  let ignited=[];
+  world.DungeonFire={contactMelee(matches,all,team){
+    assert.equal(all,true);assert.equal(team,'environment');
+    for(const target of targets)if(matches(target))ignited.push(target);
+    return ignited.length>0;
+  }};
+  world.DevRandomRuinHitPuzzles={contactTorchMelee:()=>false};
+  world.BanditCamps={igniteTorchMelee(){throw Error('uncredited flame cannot claim bandit arson');}};
+  world.TribeCamps={igniteTorchMelee(){throw Error('uncredited flame cannot claim tribal arson');}};
+  covered=false;
+  assert.equal(torch.igniteArea({area:'ruin',x:0,y:.5,z:.5,radius:1,allowCamps:false}),true);
+  assert.deepEqual(ignited,[near]);
+  ignited=[];covered=true;
+  assert.equal(torch.igniteArea({area:'ruin',x:0,y:.5,z:.5,radius:1,allowCamps:false}),false,'cover blocks flame');
+  covered=false;
+  assert.equal(torch.igniteArea({area:'farm',x:0,y:.5,z:.5,radius:1,allowCamps:false}),false,'wrong-area impacts cannot ignite');
+}
 assert.match(nativeHit, /temporaryTorchPickupsDisabled:true/);
 assert.match(nativeHit, /debugPickupTorch:\(\)=>false/);
 assert.doesNotMatch(nativeHit, /function (?:spawnSourceTorch|pickupDroppedTorch|forceTorchWeaponMode|beginTorchSwing|updateTorchTimers)\(/, 'obsolete temporary torch subsystem must be physically removed');

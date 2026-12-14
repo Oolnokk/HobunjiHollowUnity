@@ -2174,13 +2174,17 @@
     return true;
   }
 
-  function igniteTorchMelee(zoneId, matches) {
+  function igniteTorchMelee(zoneId, matches, all = false) {
     if (!deps?.isZoneArea(zoneId) || zoneId !== deps.getCurrentArea()) return false;
     const meshes = _banditCampMeshes.get(zoneId);
-    const tent = _banditZoneTents(zoneId).find(prop => !prop.destroyed && !prop.burning && matches(meshes?.get(prop.id)?.mesh));
-    if (!tent) return false;
-    burnBanditTent(zoneId, tent);
-    return true;
+    let ignited = false; // Area flames may catch several tents at once.
+    for (const tent of _banditZoneTents(zoneId)) {
+      if (tent.destroyed || tent.burning || !matches(meshes?.get(tent.id)?.mesh)) continue;
+      burnBanditTent(zoneId, tent);
+      ignited = true;
+      if (!all) break;
+    }
+    return ignited;
   }
 
   function igniteTorchSegment(zoneId,start,end,maxT=1,radius=0) {
@@ -2355,7 +2359,7 @@
         if (c.ruinNoLoot===true)return []; // Preserve the authored ruin no-loot contract and its existing regression guard.
         if (!canSearch())return []; // Closed, rising, spent, and stale catacomb bodies cannot be searched.
         if (trophyKey && c.corpseLooted === true)return []; // A claimed trophy must not leave a Collect prompt on a preserved corpse.
-        if (holdSeconds > 0) return [{ icon: c.lootIcon || '🦴', label: 'Hold to Search', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: c.avatarRef?.group || null }];
+        if (holdSeconds > 0) return [{ icon: c.lootIcon || '🦴', label: 'Hold to Search', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: 'corpse_' + c.id, promptRoot: c.avatarRef?.group || null }];
         return [{ icon: trophyKey === 'omgurkuHorn' ? '📯' : trophyKey === 'porakanekiQuill' ? '🪶' : '🪙',
           label: trophyKey ? 'Collect ' + (trophyKey === 'omgurkuHorn' ? 'Omgurku Horn' : 'Porakaneki Quill') : 'Loot ' + (c.name || c.def.label),
           action: 'obj_loot_corpse', style: 'primary', allowed: true }];
@@ -2421,6 +2425,7 @@
 
   window.BanditCamps = {
     init, captureRetirements, memberSaveCommitted,
+    campMemberCapture: () => deps?.captureMemberWorldData || null, // Shared camp destruction/reward transaction serializer.
     allowsTentExitStep, advanceTentExit, // Shared native creature movement, not a separate teleport or AI scheduler.
     _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint, updatePreparedCamp, clearPreparedCamp },
     tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,
