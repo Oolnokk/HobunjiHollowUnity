@@ -235,7 +235,7 @@
        window.InputBindings.loadInputBindings() during its own setup. -->
   <script src="js/input-bindings.js?v=20261213combatTactics1"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
-  <script src="js/world-action-input-claims.js?v=20261213rangedFlaskInput5"></script>
+  <script src="js/world-action-input-claims.js?v=20261213combatLoot1"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
   <script src="js/interaction-targeting.js?v=20261204worldInputAudit1"></script>
   <script src="js/activity-events.js?v=20261213materialAudit5"></script>
@@ -263,9 +263,9 @@
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
-  <script src="js/den-nest-system.js?v=20261210skeeriNestAudit1"></script>
-  <script src="js/corpse-hold-loot.js?v=20261213combatRevive2"></script>
-  <script src="js/companion-downed.js?v=20261213combatRevive3"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
+  <script src="js/den-nest-system.js?v=20261213combatLoot1"></script>
+  <script src="js/corpse-hold-loot.js?v=20261213combatLoot1"></script>
+  <script src="js/companion-downed.js?v=20261213combatLoot1"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261212secondWind1"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
   <script src="js/player-crawl.js?v=20261124babyFollowRebase1"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD

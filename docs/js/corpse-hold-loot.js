@@ -60,9 +60,9 @@
     const hive = router?.getWorldContextPress?.(HIVE_ACTION) || null;
     const corpse = router?.getWorldContextPress?.(HOLD_ACTION) || null;
     const revive = corpse && typeof corpse.holdTargetId === 'string' && corpse.holdTargetId.startsWith('companion-revive:') ? corpse : null; // Only a real Interact A/B press can claim combat revival.
-    const press = hive || revive;
+    const press = hive || corpse; // A captured ordinary corpse hold also survives changes to the visible attack arch.
     const kind = hive ? HIVE_ACTION : revive ? REVIVE_KIND : action === HIVE_ACTION ? HIVE_ACTION : HOLD_ACTION;
-    const held = kind === HIVE_ACTION || kind === REVIVE_KIND ? !!press : !!deps.getActionHeldDown();
+    const held = !!press || (kind === HOLD_ACTION && action === HOLD_ACTION && !!deps.getActionHeldDown());
     if (activeKind !== kind || routedPress !== press) {
       if (activeKind) router?.canContinueHold?.(activeKind, false);
       reset(); interrupted = false; activeKind = kind; routedPress = press;
@@ -71,11 +71,16 @@
     if (!held) { interrupted = false; blockedRoutedPress = null; }
     if (held && (!holdAllowed || (press && blockedRoutedPress === press))) interrupted = true;
     const target = holdAllowed && !interrupted
-      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : kind === REVIVE_KIND ? deps.getAimedHoldRevive?.(press.holdTargetId) : action === HOLD_ACTION ? deps.getAimedHoldCorpse() : null) : null;
+      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : kind === REVIVE_KIND ? deps.getAimedHoldRevive?.(press.holdTargetId) : (corpse || action === HOLD_ACTION) ? deps.getAimedHoldCorpse() : null) : null;
+    // Root Totem recall shares this timer but is not looting. Combat cancels recall until release, even if the aim changes.
+    if (held && kind === HOLD_ACTION && (target?.type === 'companion_totem_revive' || holdId?.startsWith('companion-totem:')) && router?.isInCombat?.()) {
+      interrupted = true; reset(); return;
+    }
     // The press captures its target before the first update. Invalid aim at any point, including the very first tick, cancels until release.
     if ((kind === HIVE_ACTION || kind === REVIVE_KIND) && held && (!press.holdTargetId || target?.id !== press.holdTargetId)) {
       interrupted = true; reset(); return;
     }
+    if (corpse && kind === HOLD_ACTION && holdId !== null && target?.id !== holdId) { interrupted = true; reset(); return; } // Never transfer a captured search to a different body or recall.
     if (!target || (kind === HOLD_ACTION && target.type === 'companion_revive')) { // A generic attack/loot hold may not acquire a newly displayed pet.
       if (holdId !== null || hudVisible) reset(); return;
     }
@@ -96,7 +101,7 @@
   function interrupt() {
     const router = window.GameplayInputRouter;
     const corpse = router?.getWorldContextPress?.(HOLD_ACTION);
-    const press = router?.getWorldContextPress?.(HIVE_ACTION) || (typeof corpse?.holdTargetId === 'string' && corpse.holdTargetId.startsWith('companion-revive:') ? corpse : null);
+    const press = router?.getWorldContextPress?.(HIVE_ACTION) || corpse; // A hit before the first tick also cancels ordinary corpse searches.
     if (press) blockedRoutedPress = press;
     if (holdId !== null || press) interrupted = true;
     reset();
