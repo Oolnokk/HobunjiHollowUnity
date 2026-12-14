@@ -19768,7 +19768,7 @@
           if(stacks[activeItemIndex]?.key===pin.key)return stacks[activeItemIndex];
           const index=stacks.findIndex(entry=>entry.key===pin.key);
           if(index>=0){activeItemIndex=index;return stacks[index];}
-          return null; // The lost bottle must cancel, never substitute a different item.
+          return inventory[pin.key]>0 ? pin.item : null; // Explicit flask loadout is authoritative even when the ordinary wheel omits this bottle.
         }
         if (stacks.length === 0) { activeItemIndex = 0; return null; }
         if (activeItemIndex >= stacks.length) activeItemIndex = 0;
@@ -26671,19 +26671,34 @@
       }
 
       let quickFlaskPreviousItemKey = null; // Restores the remembered item across the temporary flask draw.
+      let lastQuickFlaskHandoff = null; // Pixel Probe captures exact draw rejection and stale-pose recovery.
       // A flask keeps the normal item-mode aim/throw controls, but remembers the exact drawn combat slot.
       function equipQuickFlask(itemKey) {
-        if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')
-            || _quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
-            || quickHeldDrinkInterrupted() || !(inventory[itemKey] > 0)) return null;
-        let index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
+        const reject=reason=>{lastQuickFlaskHandoff={itemKey,reason,stock:inventory[itemKey]||0,at:Date.now()};return null;};
+        if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')) return reject('not-in-combat-tool-mode');
+        if (_quickHeldDrink) return reject('quick-drink-in-progress'); // A real quick drink retains its action ownership.
+        if (quickHeldDrinkInterrupted()) return reject('incompatible-action');
+        if (!(inventory[itemKey] > 0)) return reject('stock-lost');
+        const A=window.AlchemySystem; // The loadout and draw share the same recipe identity.
+        const payload=A?.POTION_ITEMS?.[itemKey]||A?.parseBrewedItemKey?.(itemKey);
+        if(A?.RECIPE_DEFS?.[payload?.recipeId]?.useMode!=='throw')return reject('not-a-flask');
+        let stacks=getInventoryStackItems(), index=stacks.findIndex(entry=>entry.key===itemKey);
         if(index<0){
-          const payload=window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Recover a valid restored stack whose runtime definition is missing.
-          if(!payload||window.AlchemySystem?.ensureRecipeItemDef?.(payload.recipeId,payload.potencyTier)!==itemKey)return null;
-          window.InventoryWheelList?.invalidate?.(); // Payload-only registration may leave the cached item definitions unchanged.
-          index=getInventoryStackItems().findIndex(entry=>entry.key===itemKey);
-          if(index<0)return null;
+          // Repair registration once, but never make the ordinary wheel a prerequisite for an explicit loadout.
+          if(A.ensureRecipeItemDef?.(payload.recipeId,payload.potencyTier)===itemKey){
+            window.InventoryWheelList?.invalidate?.();
+            stacks=getInventoryStackItems();index=stacks.findIndex(entry=>entry.key===itemKey);
+          }
         }
+        const def=ITEM_DEFS[itemKey]; // The actual item definition supplies the held bottle art.
+        const item=stacks[index]||(def?{key:itemKey,icon:def.icon,label:String(def.label||itemKey).toUpperCase(),max:99}:null);
+        if(!item)return reject('missing-item-definition');
+        // Tool mode has already replaced the ordinary held-item owner. Retire orphaned input/pose state without committing it.
+        const stale={drink:_heldDrinkPhase,throwPose:!!_heldThrowAimT,heldInput:!!window.HeldItemActionInput?.isActive?.()};
+        if(stale.heldInput)window.HeldItemActionInput?.abort?.();
+        if(_heldDrinkPhase)abortHeldDrinkAnimation();
+        if(_heldThrowAimT){_heldThrowAimT=0;_heldThrowAnimProgress=0;_heldThrowReleased=false;_heldThrowTapAnimation=null;}
+        lastQuickFlaskHandoff={itemKey,reason:'equipped',stock:inventory[itemKey],wheelFallback:index<0,stale,at:Date.now()};
         const priorSlot = activeTool; // Restored directly after launch, never by toggling the weapon button.
         quickFlaskPreviousItemKey = getActiveInventoryItem()?.key || null;
         interruptBandagingForAction('alchemy_flask_primary');
@@ -26691,8 +26706,8 @@
         window.Spyglass?.stow?.('quick flask selected');
         releaseManualClothingForEquipmentSwitch();
         equipmentSelectionEpoch++;
-        quickFlaskPinnedItem={key:itemKey,epoch:equipmentSelectionEpoch};
-        activeItemIndex = index;
+        quickFlaskPinnedItem={key:itemKey,item,epoch:equipmentSelectionEpoch};
+        if(index>=0)activeItemIndex = index;
         heldMode = 'item';
         toolHolder.visible = false;
         window.HudUpdate.refreshItemScroll();
@@ -31951,7 +31966,7 @@
             'selected-flask-out-of-stock':'The selected flask is out of stock.',
             'flask-already-active':'A flask throw is already in progress.',
             'action-blocked':'Cannot throw a flask during this action.',
-            'equipment-handoff-rejected':'Cannot draw the selected flask.',
+            'equipment-handoff-rejected':'Cannot draw the selected flask ('+(lastQuickFlaskHandoff?.reason||'selection rejected')+').',
             'draw-failed':'Could not prepare the flask throw.',
             'release-failed':'Could not start the flask throw.',
             'player-unavailable':'Flask throw is unavailable.',
@@ -34610,7 +34625,7 @@
           return [device,{binding:code,resolved:code?getActionForButton(device,code):null,defaultButton:getActionForButton(device,fallback)}];
         }));
         return ['Ranged flask: '+JSON.stringify({routes,heldMode,activeTool,currentArea,selectionEpoch:equipmentSelectionEpoch,
-          pendingInput:heldRangedCombatInput?.source||null,charge:F?.chargeStatus?.(),debug:F?.rangedFlaskDebug?.(),
+          pendingInput:heldRangedCombatInput?.source||null,charge:F?.chargeStatus?.(),debug:F?.rangedFlaskDebug?.(),handoff:lastQuickFlaskHandoff,
           staged:!!window.Combat?.hasPlayerStagedAction?.(),locks:window.CharacterActionLocks?.getDebug?.(),
           controllerOwner:window.ControllerInput?.owner||null,controllerStatus:window.HOBUNJI_CONTROLLER_STATUS||null,
           lastPhysical:routing?.lastPhysical,physicalPresses:routing?.physicalPresses,exclusiveOwners:routing?.exclusiveActionOwners,

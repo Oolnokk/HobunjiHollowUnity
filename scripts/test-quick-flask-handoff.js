@@ -14,7 +14,8 @@ const gate = game.match(/canThrowRangedFlask:(\(\)=>[\s\S]*?),\n\s*getHeldWorldP
 const input = game.slice(game.indexOf('let heldRangedCombatInput = null;'),game.indexOf('      function physicalGameplayExecutor(')); // Exercise the real press/release owner, not only the flask API.
 const selectedItem = game.slice(game.indexOf('function getActiveInventoryItem('),game.indexOf('      function cycleActiveInventoryItem(')); // Production selection, including inventory reordering.
 const run = new Function('assert', `
-  const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
+  const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 };
+  const ITEM_DEFS={flask0:{label:'Venom Flask'},flask3:{label:'Venom Flask III'},flask2:{label:'Venom Flask II'}}; // Real item-definition authority for fallback. // Strongest stack is exhausted on the first throw.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
   let heldMode = 'tool', activeTool = 'ranged', activeItemIndex = 0, currentArea = 'farm';
   let _quickHeldDrink = null, _heldDrinkPhase = null, _heldThrowAimT = 0, _heldThrowAnimProgress = 0;
@@ -34,7 +35,7 @@ const run = new Function('assert', `
   const addEventListener = (name, fn) => { listeners[name] = fn; };
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
   let clock=1000, nextTimer=0, arcMode=null, arcOpens=0, arcCommits=0, arcCloses=0; // Deterministic physical gesture adapters.
-  let sitInteraction=null, safeRoom=false, loadingArea=false, wheelInvalidations=0, registrationPending=false; // Native room and late inventory-registration fixtures.
+  let sitInteraction=null, safeRoom=false, loadingArea=false, wheelInvalidations=0, registrationPending=false, omittedKey=null, staleHeldInput=false, heldAborts=0; // Native room and late inventory-registration fixtures.
   const performance = { now: () => clock };
   const pendingTimers=new Map(), toasts=[];
   const setTimeout=fn=>{pendingTimers.set(++nextTimer,fn);return nextTimer;};
@@ -58,6 +59,7 @@ const run = new Function('assert', `
     _desktopSelectionArc:{currentMode:()=>arcMode,openEntries:()=>{arcMode='entries:ranged-flasks';arcOpens++;},releaseSelection:()=>{arcCommits++;arcMode=null;},close:()=>{arcCloses++;arcMode=null;}},
     HudUpdate: { refreshItemScroll() {} },
     HeldActionAnimations: {throwFlask:{durationS:.5,strikeFrac:.56}},
+    HeldItemActionInput:{isActive:()=>staleHeldInput,abort:()=>{staleHeldInput=false;heldAborts++;}},
     CharacterActionLocks: { isLocked: () => interactionLocked },
     TribalGreatCamps:{isSafeRoom:()=>safeRoom},
     InventoryWheelList:{invalidate:()=>{wheelInvalidations++;registrationPending=false;}},
@@ -72,9 +74,10 @@ const run = new Function('assert', `
       potionCategoryState:()=>({flasks:{items:Object.keys(inventory).filter(key=>key.startsWith('flask')).map(itemKey=>({itemKey}))}}),
     },
   };
-  function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0 && !(registrationPending&&key==='flask2')).map(key => ({key})); }
+  function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0 && key!==omittedKey && !(registrationPending&&key==='flask2')).map(key => ({key})); }
   ${selectedItem}
   function interruptBandagingForAction() { bandageCancels++; }
+  function abortHeldDrinkAnimation(){_heldDrinkPhase=null;}
   function updateHeldItemHolder(dt, item) { const shown=item||getActiveInventoryItem(); if(shown){_heldItemPlane ||= {visible:true};holderSamples.push({key:shown.key, aim:_heldThrowAimT, progress:_heldThrowAnimProgress});} }
   function cancelChargeAction() {}
   function cancelWeaponSwingHold() {}
@@ -305,6 +308,20 @@ const run = new Function('assert', `
   assert.equal(heldMode,'tool','A loading transition cancels the throw and restores equipment');
   assert.equal(inventory.flask0,1,'Transition cancellation never spends a bottle');
   loadingArea=false;
+  // A flask visible in the explicit loadout need not appear in the ordinary item wheel.
+  omittedKey='flask0'; staleHeldInput=true; _heldDrinkPhase='pausedAtWindup'; _heldThrowAimT=2;
+  assert.equal(F.throwSelectedRangedFlask(),true,'Owned flask remains drawable when wheel filtering omits it');
+  assert.equal(getActiveInventoryItem().key,'flask0');
+  assert.equal(lastQuickFlaskHandoff.wheelFallback,true);
+  assert.equal(lastQuickFlaskHandoff.stale.heldInput,true);
+  assert.equal(heldAborts,1);assert.equal(_heldDrinkPhase,null);
+  F.cancelQuickFlask('test');
+  assert.equal(heldMode,'tool');assert.equal(inventory.flask0,1);
+  omittedKey=null;
+  _quickHeldDrink={};
+  assert.equal(F.throwSelectedRangedFlask(),false,'A genuine quick drink is not cancelled by the fallback');
+  assert.equal(lastQuickFlaskHandoff.reason,'quick-drink-in-progress');
+  _quickHeldDrink=null;
   // Use the production router and pointer adapter to exercise exclusive cross-device ownership.
   const R=window.GameplayInputRouter, pointerEvents={};
   const button={addEventListener:(name,fn)=>{pointerEvents[name]=fn;}};
