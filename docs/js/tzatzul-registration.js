@@ -22,6 +22,7 @@
   const PECK_ANGLE_RAD = Math.PI * 0.29; // Hammer-like rotation about portrait Z, not a horizontal translation.
   const last = { registered: false, peckRegistered: false, rigLoaded: false, error: null }; // Mobile debug snapshot does not retain creature references.
   let rigPromise = null; // Coalesces fetch/image decoding across every bird and hatchling.
+  let readyRigAssets = null; // Already decoded source art supports synchronous remount after wildlife streaming.
   function hash(str) {
     let value = 2166136261 >>> 0; // Deterministic per-map palette offset; not tied to the gameplay RNG stream.
     for (const ch of String(str || '')) value = Math.imul(value ^ ch.charCodeAt(0), 16777619) >>> 0;
@@ -173,38 +174,51 @@
     ]).then(([settings, flying, perched, wings, eyes, blink]) => {
       const authored = window.FlyingAnimalRig.normalize(settings); // Validate the serialized talon/socket and seven-point perch spline.
       last.rigLoaded = true;
-      return { settings: authored, images: { flying, perched, wings, eyes, blink } };
+      return (readyRigAssets = { settings: authored, images: { flying, perched, wings, eyes, blink } });
     }).catch(error => { rigPromise = null; last.error = String(error); throw error; }); // Failed image fetches are retryable.
     return rigPromise;
   }
-  async function createRig(identity = null, options = {}) {
-    const { settings, images } = await loadRig();
+  function buildRig({ settings, images }, identity, options) {
     const instance = window.FlyingAnimalRig.create(settings, images);
     if (options.undeformedPerch) instance.setPerchSpline(null); // Hatchling uses flat perched art, oriented as flying.
     instance.talonCarry = settings.talonCarry; // Live actors use the same authored socket and payload poses as the editor.
     if (identity?.tintHex && window.THREE) {
-      const tintHex = identity.tintHex; // The assigned mother's individual coat color survives damage and visual refreshes.
-      const tintMaterials = new Set(); // Color only the body and wings, never the separately authored eyes.
+      const coat = new window.THREE.Color(identity.tintHex); // Individual pigment for the ordinary and combat poses.
+      const hit = coat.clone().multiply(new window.THREE.Color(0xff5050)); // Preserve the coat beneath native damage feedback.
+      const windup = coat.clone().multiply(new window.THREE.Color(0xffc23d)); // Existing telegraph multiplier.
+      const palettes = new Map(); // Deduplicate shared pose materials; eyes retain authored pigment.
       instance.root.traverse(node => {
-        if (node.isMesh && !node.userData?.flyingAnimalEyeOverlay && node.material?.color) tintMaterials.add(node.material);
+        const material = node.material;
+        if (!node.isMesh || !material?.color || palettes.has(material)) return;
+        const normal = node.userData?.flyingAnimalEyeOverlay ? material.color.clone() : coat;
+        palettes.set(material, node.userData?.flyingAnimalEyeOverlay
+          ? { normal, hit: normal, windup: normal } : { normal, hit, windup });
       });
-      instance.restoreTint = () => {
+      function applyPalette(mode) {
         let changed = false;
-        for (const material of tintMaterials) {
-          const current = typeof material.color.getHexString === 'function' ? material.color.getHexString() : null;
-          if (current?.toLowerCase() === tintHex.replace(/^#/, '').toLowerCase()) continue;
-          material.color.set(tintHex);
+        for (const [material, palette] of palettes) {
+          const expected = palette[mode]; // Precomputed once, without frame-time color allocations.
+          if (material.color.equals(expected)) continue;
+          material.color.copy(expected);
           changed = true;
         }
         return changed;
-      };
-      instance.restoreTint(); // Other material owners may reset white on hit; the live tick repairs this after the hit flash.
+      }
+      instance.restoreTint = () => applyPalette('normal');
+      instance.applyCombatTint = (flashing, telegraph) => applyPalette(flashing ? 'hit' : telegraph === 'windup' ? 'windup' : 'normal');
+      instance.restoreTint(); // Apply the identity before the first visible frame.
     }
     return instance;
+  }
+  async function createRig(identity = null, options = {}) {
+    return buildRig(await loadRig(), identity, options);
+  }
+  function createReadyRig(identity = null, options = {}) {
+    return readyRigAssets ? buildRig(readyRigAssets, identity, options) : null;
   }
   function debugSnapshot() { return { ...last, hatchlingScale: { ...HATCHLING_SCALE },
     exampleColors: Array.from({ length: 6 }, (_, i) => identityFor('map_northern_cliffs', i).tintHex) }; }
   window.TzatzulRegistration = Object.freeze({ KIND, HATCHLING_KIND, SPRITES, HATCHLING_SCALE,
-    identityFor, register, registerPeck, loadRig, createRig, debugSnapshot });
+    identityFor, register, registerPeck, loadRig, createRig, createReadyRig, debugSnapshot });
   registerPeck(); // Combat.animalAttacks exists at script load time, long before WildlifeSpawn.init.
 })();
