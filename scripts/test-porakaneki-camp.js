@@ -832,7 +832,81 @@ function hunterDebug(api, zoneId, campId, index) {
   assert.equal(easternAfter.chiefReserved, true, 'future chief-camp reservation is never sacrificed for bandit placement');
   assert.deepEqual(api.reservedCampChunks('map_eastern_mire'), easternChunks, 'bandit recovery preserves the occupied and reserved chunks');
 
-  console.log('Porakaneki distributed seasonal camp regression checks passed.');
+  {
+    // Exercise the real rescue planner during an ecology duel, including an interrupted hold.
+    const zone=api.ensureZoneState(currentArea), camp=zone.smallCamps[0];
+    camp.provokedUntilMs=0; relation.favor=5; hostileObjects.clear();
+    const player=combatDeps.player,T=combatDeps.TILE;
+    player.x=32*T;player.y=32*T;player.physicalFeetY=0;
+    let playerDown=true,petDown=true,revivals=0,petRevivals=0,cancellations=0;
+    const pet={stableId:'audit-pet',x:player.x+T,y:player.y,physicalFeetY:0,areaId:currentArea};
+    contextWindow.PlayerDowned={isDowned:()=>playerDown,secondWind(reason){assert.equal(reason,'tribal-rescue');playerDown=false;revivals++;return true;}};
+    contextWindow.CompanionDowned={hasDowned:()=>petDown,liveDownedActors:()=>petDown?[pet]:[],isDowned:actor=>actor===pet&&petDown,CONFIG:{reviveHoldSeconds:4},holdSecondsFor:()=>4,revive(id){assert.equal(id,pet.stableId);petDown=false;petRevivals++;return true;}};
+    contextWindow.Combat={cancelStagedForAttacker(){cancellations++;},isStaggered:e=>!!e.staggered};
+    const mk=(id,x)=>({id,x,y:player.y,physicalFeetY:0,health:20,maxHealth:20,areaId:currentArea,
+      isBandit:true,isTribeHunter:true,tribeId:'porakaneki',porakanekiCampId:camp.id,_porakanekiPlannerControlled:true,
+      avatarRef:{group:avatarGroup()},def:{aggroRangePx:0,moveSpeed:118,chaseSpeed:165},state:'chase'});
+    const a=mk('rescuer-a',player.x+.25*T),b=mk('rescuer-b',player.x+T);
+    const ha={id:a.id,entity:a,camp,x:a.x/T,y:a.y/T,activity:'camp'},hb={id:b.id,entity:b,camp,x:b.x/T,y:b.y/T,activity:'camp'};
+    const threat={id:'rescue-enemy',health:20,x:player.x+2*T,y:player.y,areaId:currentArea,isBandit:true,def:{}};
+    hostileObjects.add(a);hostileObjects.add(b);hostileObjects.add(threat);
+    a._chunkCombatTarget=threat;b._chunkCombatTarget=threat;
+    api.__test.refreshRescueAssignments();
+    assert.equal(api.__test.rescueAssignmentFor(a).target,player);
+    assert.equal(api.__test.rescueAssignmentFor(b).target,pet);
+    api.__test.updateChunkEcology();
+    assert.equal(a._chunkCombatTarget,null,'rescue outranks shared enemy');
+    for(let i=0;i<9;i++)assert.equal(api.__test.tryRescue(ha,.2),true);
+    assert.equal(revivals,0,'full hold required');
+    a.staggered=true;api.__test.tryRescue(ha,.2);a.staggered=false;
+    assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'stagger interrupts hold');
+    for(let i=0;i<10;i++)api.__test.tryRescue(ha,.2);
+    assert.equal(revivals,1);assert.equal(cancellations,1);
+    for(let i=0;i<20;i++)api.__test.tryRescue(hb,.2);
+    assert.equal(petRevivals,1);
+    api.__test.refreshRescueAssignments();api.__test.updateChunkEcology();
+    assert.equal(a._chunkCombatTarget,threat,'resume combat after rescue');
+    playerDown=true;player.physicalFeetY=3;
+    api.__test.refreshRescueAssignments();
+    for(let i=0;i<16;i++)api.__test.tryRescue(ha,.2);
+    assert.equal(revivals,1,'cannot revive through floor');
+    assert.equal(api.__test.rescueAssignmentFor(a),null,'blocked rescuer yields');
+    api.__test.refreshRescueAssignments();
+    assert.equal(api.__test.rescueAssignmentFor(b).target,player,'alternate hunter claims blocked rescue');
+    playerDown=false;api.__test.refreshRescueAssignments();
+  }
+  {
+    // Persistent destruction and reputation: real ignition entry point, fake render objects.
+    const relations=new Map([['porakaneki_chief',{favor:10,memory:[]}],['omgurku_chief',{favor:10,memory:[]}]]);
+    contextWindow.DialogueContent.getNpcDlgState=id=>relations.get(id);
+    contextWindow.__hobunjiPlayerProfile={worldId:'audit-world'};
+    let savedBurns=null;
+    contextWindow.WorldMetaStore={loadTribalTentBurns:()=>savedBurns,saveTribalTentBurns(_world,receipt){savedBurns=JSON.parse(JSON.stringify(receipt));return true;}};
+    const zone=api.ensureZoneState(currentArea),camp=zone.smallCamps[0],tents=camp.props.filter(p=>p.type==='tent');
+    const roots=tents.map(prop=>{
+      const root={visible:true,position:{x:prop.x,y:0,z:prop.y},parent:{remove(){}},traverse(){}};
+      camp.propMeshes.set(prop.id,{mesh:root});
+      zone.view.tiles[prop.y][prop.x].occupiedBy=prop.id;
+      return root;
+    });
+    assert.equal(api.igniteTorchMelee(currentArea,root=>root===roots[0]),true);
+    assert.equal(api.igniteTorchMelee(currentArea,root=>root===roots[0]),false,'no duplicate reward');
+    assert.equal(camp.spawnDisabled,false);
+    assert.equal(relations.get('porakaneki_chief').favor,5);
+    assert.equal(relations.get('omgurku_chief').favor,13);
+    api.__test.finishTribalTentBurn(camp,tents[0]);
+    assert.equal(zone.view.tiles[tents[0].y][tents[0].x].occupiedBy,null);
+    assert.equal(api.igniteTorchMelee(currentArea,()=>true,true),true);
+    assert.equal(camp.spawnDisabled,true);
+    assert.equal(savedBurns.tents.length,tents.length);
+    zoneLayouts.set(currentArea,makeLayout());
+    const rebuilt=api.ensureZoneState(currentArea).smallCamps[0];
+    assert.equal(rebuilt.spawnDisabled,true);
+    assert(rebuilt.props.filter(p=>p.type==='tent').every(p=>p.destroyed));
+    contextWindow.__hobunjiPlayerProfile.worldId='audit-other-world';savedBurns=null;
+    assert.equal(api.ensureZoneState(currentArea).smallCamps[0].spawnDisabled,false,'same-layout world switch clears old burn ledger');
+  }
+  console.log('Porakaneki distributed seasonal camp and tribal rescue/arson regression checks passed.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

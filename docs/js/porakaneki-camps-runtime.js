@@ -143,7 +143,7 @@
           if (distance < best) { closest=entity; best=distance; }
         }
       }
-      if (closest) rescueAssignments.set(closest,{target,progress:0,bestDistance:best,stalledS:0,lastX:closest.x,lastY:closest.y});
+      if (closest) rescueAssignments.set(closest,{target,progress:0,stalledS:0,approachS:0,lastX:closest.x,lastY:closest.y,started:false});
     }
   }
   function currentSeasonName() {
@@ -2554,8 +2554,23 @@
     if (!canRescue(entity) || !rescueTargetValid(target)) { rescueAssignments.delete(entity); return false; }
     const T = combatDeps.TILE, local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps.player;
     const playerTarget = target === local; // Existing player and pet revive APIs remain authoritative.
+    if (!assignment.started) {
+      assignment.started=true; // Cancel the actual staged attack owner before the first rescue movement.
+      window.Combat?.cancelStagedForAttacker?.(entity);
+      window.Combat?.telegraph?.cancel?.(entity);
+      window.RangedWeapons?.cancelBanditAction?.(entity);
+      window.BanditCombat?.cancelLunge?.(entity);
+      if (entity._banditAction) {
+        entity._banditAction.cancelled=true;
+        window.BanditCombat?.finishAction?.(entity);
+      }
+    }
     if (entity.prone || entity.knockbackT > 0 || window.Combat?.isStaggered?.(entity)) {
-      assignment.progress=0; return true; // Incapacitation interrupts the hold, not the assignment.
+      assignment.progress=0; assignment.stalledS+=dt; // Incapacitation interrupts the hold.
+      if (assignment.stalledS>=RESCUE_STALL_S) {
+        rescueRetries.set(entity,{target,until:nowMs()+4000}); rescueAssignments.delete(entity); return false;
+      }
+      return true;
     }
     entity._chunkCombatTarget = null;
     entity.targetPlayer = null;
@@ -2577,20 +2592,22 @@
     makeNeutral(entity,hunter,close ? {col:hunter.x,row:hunter.y} : goal);
     if (!close) {
       assignment.progress=0;
+      assignment.approachS+=dt;
       const moved = Math.hypot(entity.x-assignment.lastX,entity.y-assignment.lastY) >= T*.25;
-      if (moved && distance < assignment.bestDistance-T*.15) { assignment.bestDistance=distance; assignment.stalledS=0; assignment.lastX=entity.x; assignment.lastY=entity.y; }
+      if (moved) { assignment.stalledS=0; assignment.lastX=entity.x; assignment.lastY=entity.y; }
       else assignment.stalledS+=dt;
-      if (assignment.stalledS>=RESCUE_STALL_S) {
+      // Detours may temporarily travel away from a victim. A separate deadline bounds endless circling.
+      if (assignment.stalledS>=RESCUE_STALL_S || assignment.approachS>=14) {
         rescueRetries.set(entity,{target,until:nowMs()+4000}); rescueAssignments.delete(entity);
         state.lastReason=`rescue-approach-blocked:${hunter.id}`;
         return false; // Another reachable ally can now claim this target.
       }
       return true;
     }
-    assignment.stalledS=0; assignment.bestDistance=distance; assignment.lastX=entity.x; assignment.lastY=entity.y;
+    assignment.stalledS=0; assignment.approachS=0; assignment.lastX=entity.x; assignment.lastY=entity.y;
     assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted hold.
     const hold = playerTarget ? 2 : (window.CompanionDowned?.holdSecondsFor?.(target.stableId,window.CompanionDowned?.CONFIG?.reviveHoldSeconds ?? 4,entity) || 4);
-    if (assignment.progress >= hold) {
+    if (assignment.progress+1e-6 >= hold) {
       const success = playerTarget ? window.PlayerDowned?.secondWind?.('tribal-rescue') : window.CompanionDowned?.revive?.(target.stableId,{reason:'tribal-rescue'});
       rescueAssignments.delete(entity);
       if (success) {
@@ -2901,6 +2918,10 @@
       spawnDisabled: !!camp.spawnDisabled,
       burnedTents: camp.props.filter(prop => prop.destroyed || prop.burning).length,
       activeRescues: camp.hunters.filter(h => rescueAssignments.has(h.entity)).length,
+      rescueDetails: camp.hunters.flatMap(h => {
+        const a=rescueAssignments.get(h.entity);
+        return a?[{hunter:h.id,target:a.target.stableId||'player',holdS:Number(a.progress.toFixed(2)),approachS:Number(a.approachS.toFixed(2)),stallS:Number(a.stalledS.toFixed(2))}]:[];
+      }), // Mobile Pixel Probe exposes the current rescuer and progress.
       provoked: campProvoked(camp),
       tents: camp.props.filter(prop => prop.type === 'tent' && !prop.destroyed).length,
       bonfires: camp.props.filter(prop => prop.key === BONFIRE_KEY).length,
@@ -3089,7 +3110,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox, refreshRescueAssignments, tryRescue, updateSpawnDisabled, finishTribalTentBurn, restoreTentBurns, rescueAssignments }),
+    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox, refreshRescueAssignments, tryRescue, updateSpawnDisabled, finishTribalTentBurn, restoreTentBurns, rescueAssignmentFor: entity => rescueAssignments.get(entity) || null }),
   });
 
   tribeRuntimes.push(api);

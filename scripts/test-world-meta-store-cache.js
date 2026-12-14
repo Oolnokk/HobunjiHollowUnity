@@ -43,6 +43,12 @@ assert.equal(api.completeSeedSupplyOrder('w1', { id: 'o1', key: 'seed', qty: 2, 
 assert.equal(api.loadStorage('w1').seed, 9, 'compound write commits through to cached readers');
 assert.equal(plain(api.loadPendingSupplyOrders('w1')), '[]');
 
+const receipt={cycle:1,tents:['camp:tent']}; // Destruction and Favor share one transaction.
+assert.equal(api.saveTribalTentBurns('w1',receipt,meta=>{meta.worlds[0].members={hero:{favor:-5}};}),true);
+assert.equal(plain(api.loadTribalTentBurns('w1')),plain(receipt));
+assert.equal(JSON.parse(localStorage.getItem('hobunjiSaveMeta')).worlds[0].members.hero.favor,-5);
+assert.equal(api.saveTribalTentBurns('w1',{cycle:1,tents:['not-committed']},()=>{throw Error('capture rejected');}),false);
+assert.equal(plain(api.loadTribalTentBurns('w1')),plain(receipt),'failed capture does not consume a tent');
 localStorage.removeItem('hobunjiSaveMeta');
 assert.equal(plain(api.loadStorage('w1')), JSON.stringify({}), 'a cleared save reads as empty');
 // When the canonical storage guard supplies a trustworthy revision, repeated
