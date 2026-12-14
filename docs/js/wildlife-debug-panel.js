@@ -98,14 +98,15 @@
     const zoneId = deps.getCurrentArea?.();
     if (!zoneId || !deps._isZoneArea?.(zoneId)) return '';
     const census = window.WildlifeSpawn.roamingHerdCensus?.(zoneId);
-    if (!census?.configuredHerds) return '';
+    if (!census?.configuredHerds && !window.HerdMigration) return '';
     const shared=new Map((window.SharedHerdCombat?.snapshot?.()||[]).map(g=>[g.key,g])); // Shared combat and travel status in the existing mobile herd census.
     const rows = census.herds.map(herd =>
-      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}${shared.has(zoneId+'|'+herd.herdKey)?' · '+deps.esc(shared.get(zoneId+'|'+herd.herdKey).mode)+' · patch '+deps.esc(String(shared.get(zoneId+'|'+herd.herdKey).patchId??'none'))+' · '+shared.get(zoneId+'|'+herd.herdKey).living+'/'+shared.get(zoneId+'|'+herd.herdKey).initial:''}</div>`
+      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}${herd.migration?' · '+deps.esc(herd.migration):''}${shared.has(zoneId+'|'+herd.herdKey)?' · '+deps.esc(shared.get(zoneId+'|'+herd.herdKey).mode)+' · patch '+deps.esc(String(shared.get(zoneId+'|'+herd.herdKey).patchId??'none'))+' · '+shared.get(zoneId+'|'+herd.herdKey).living+'/'+shared.get(zoneId+'|'+herd.herdKey).initial:''}</div>`
     ).join('');
     return `<div style="padding:8px 10px;margin-bottom:8px;background:rgba(133,190,120,.08);border:1px solid rgba(133,190,120,.28);border-radius:6px;font-size:12px">
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Roaming Herd Census — ${deps.esc(zoneId)}</div>
       <div>Configured: <b>${census.configuredHerds}</b> herd(s) · species: ${census.species.map(deps.esc).join(', ') || 'none'}</div>
+      ${window.HerdMigration?'<label><input type="checkbox" class="herd-mire-toggle" '+(window.HerdMigration.getMire()?'checked':'')+'> Include Eastern Mire in Uumkao’ii migration</label>':''}
       ${rows || '<div style="opacity:.72">No living herd members spawned yet.</div>'}
     </div>`;
   }
@@ -250,6 +251,7 @@
     syncWildlifeTabVisibility();
     const container = document.getElementById('wildlifeDenList');
     if (!container) return;
+    if(!container._herdMireBound){container._herdMireBound=true;container.addEventListener('change',event=>{if(event.target?.classList?.contains('herd-mire-toggle'))window.HerdMigration?.setMire(event.target.checked);});} // Delegation survives census DOM refreshes.
     const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
     if (!window.WildlifeSpawn.getDenGenotypes().size) {
       container.innerHTML = censusHtml + '<div style="opacity:.6;padding:8px 0">No den-family genotypes generated yet this session. Roaming herds are reported separately above because they do not belong to caverns.</div>';
