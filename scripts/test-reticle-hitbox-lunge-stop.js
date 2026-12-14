@@ -459,6 +459,32 @@ delete target.knockbackT;
 delete target.knockbackVX;
 delete target.knockbackVY;
 
+// Grounded downward camera aim must not scale away a paid horizontal pursuit bonus.
+const savedGroundProfile = windowStub.Combat.meleeLungeProfile;
+const savedGroundRoster = deps.hostileObjects;
+windowStub.Combat.meleeLungeProfile = function(...args) {
+  const result = savedGroundProfile.apply(this, args);
+  if (args[1] < 0) result.distancePx = args[0] * (1 - Math.abs(args[1]) / (Math.PI / 2)); // Real core's grounded downward distance curve.
+  return result;
+};
+deps.hostileObjects = [];
+player.x = 0; player.y = 0; player.lunging = false;
+player.lungeLandingPending = false; player.lungeFlightWorldY = null;
+perspectivePointY = -9.45; // From the .55 body origin to x=10: -45 degrees.
+deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI, comboPursuit:true, comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx - 352) < 1e-6, 'only authored 64px is halved; all 320px earned travel survives');
+assert(Math.abs(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx - 160) < 1e-6);
+player.lunging = false;
+deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI});
+assert(Math.abs(player.lungeDistancePx - 192) < 1e-6, 'unearned downward travel retains the old profile');
+player.lunging = false; perspectivePointY = 10.55;
+deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI, comboPursuit:true, comboPursuitPx:320});
+assert(Math.abs(player.lungeDistancePx - 384*.75*Math.cos(Math.PI/4)) < 1e-6, 'upward pursuit retains its real 3D budget');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0);
+player.lunging = false; player.lungeFlightWorldY = null; player._cookieAirborne = false;
+deps.hostileObjects = savedGroundRoster;
+windowStub.Combat.meleeLungeProfile = savedGroundProfile;
+
 // Circular pursuit stays flat even with an elevated camera target. Neither
 // the travel reconstruction nor a swept sample may pitch the attack upward.
 const savedPursuitBox = targetBox;

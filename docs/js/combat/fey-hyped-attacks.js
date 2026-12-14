@@ -323,7 +323,7 @@
     const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
     const lunge = Math.max(0, numeric(context.lungePx) * ratio) + echoPursuitPx; // The second body's forward effect scales with Hyped strength, too.
     if (lunge > 0) deps.beginCombatLunge?.(lunge, duration, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true} : {}),
+      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx} : {}),
     });
 
     nativeStaged.call(combat, {

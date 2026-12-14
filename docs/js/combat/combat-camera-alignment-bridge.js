@@ -404,6 +404,7 @@
     function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
       const player = liveDeps?.player;
       const wasLunging = !!player?.lunging;
+      const wasAirborne = !!player?.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY); // Preserve true 3D pursuit when chaining in the air.
       const cookie = hitTest?.halfConeRad >= Math.PI; // Full-circle geometry has independent vertical travel.
       const inheritedFlightY = cookie && player?.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : null;
       const exactReticleTarget = player
@@ -507,7 +508,11 @@
 
         player.lungeDirX = dirX;
         player.lungeDirY = dirY;
-        player.lungeDistancePx = Math.max(0, Number(profile.distancePx) || 0);
+        const earnedPx = hitTest?.comboPursuit === true ? Math.min(Math.max(0, Number(hitTest.comboPursuitPx) || 0), Math.max(0, Number(distancePx) || 0)) : 0; // Portion of the requested lunge earned by a real prior hit, in horizontal world pixels.
+        const projectedPx = Math.max(0, Number(profile.distancePx) || 0); // Ordinary authored travel retains its existing pitch profile.
+        const earnedGroundPx = earnedPx > 0 && effectiveDistancePx > 0 && pitch < 0 && !wasAirborne && !vault && !(profile.directFlightStrength > 0)
+          ? earnedPx * mobility * Math.max(0, 1 - projectedPx / effectiveDistancePx) : 0; // Restore only the pitch loss on horizontal pursuit; never inflate aerial flight or ordinary lunges.
+        player.lungeDistancePx = projectedPx + earnedGroundPx;
         if (stagedCommit.momentum) stagedCommit.momentum.plannedPx = player.lungeDistancePx; // Match the final camera/mobility-adjusted horizontal budget.
         player.lungeHopUnits = Math.max(0, Number(profile.hopUnits) || 0);
         player.lungeAimPitch = Number.isFinite(Number(profile.pitch)) ? Number(profile.pitch) : pitch;
@@ -540,6 +545,9 @@
           pointErrorDeg: 0,
           pitchRad: player.lungeAimPitch,
           distancePx: player.lungeDistancePx,
+          requestedDistancePx: distancePx, // Diagnostics distinguish credit, pitch loss and later collision stops.
+          earnedPursuitPx: earnedPx,
+          restoredGroundPursuitPx: earnedGroundPx,
           verticalTravelUnits: player.lungeVerticalTravelUnits,
           directFlightStrength: player.lungeDirectFlightStrength,
           gravityBypassedForForwardOrUpwardAim: ungroundedByAim, // Mobile diagnostics expose the new pitch-only grounding rule directly.
