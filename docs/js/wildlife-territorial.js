@@ -430,6 +430,12 @@
 
   window.HobunjiTerritorialWildlife = {
     applyConfig, provoke,
+    yieldToHerd(creature) {
+      const state=creature?._territorialBehavior; // Shared herd owns combat now, not the warning's frozen movement/attack overrides.
+      if(!state||state.phase==='idle')return;
+      restoreTransientOverrides(creature);
+      state.phase='idle';state.elapsedS=0;state.rearmBlocked=true;
+    },
     tuning,
     get species() { return [...territorialSpecies]; },
     get patchedApi() { return patchedApi; },
