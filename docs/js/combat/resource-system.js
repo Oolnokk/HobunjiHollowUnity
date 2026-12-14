@@ -418,7 +418,7 @@
     let hasLive = false; // Tracks whether the object can stay attached without allocating Object.keys/Object.entries every frame.
     for (const id in store) {
       const entry = store[id]; // Current timed status checked against the shared monotonic combat clock.
-      if (!(Number(entry?.expiresAtMs) > atMs)) delete store[id];
+      if (!(Number(entry?.expiresAtMs) > atMs)) { delete store[id]; if(window.GpuMagicStatusVfx?.has(id)) window.StatusVfx?.changed?.(entity,id,0); }
       else hasLive = true;
     }
     if (!hasLive) {
@@ -459,6 +459,7 @@
       source: options.source || previous?.source || null,
     };
     store[id] = entry;
+    if (!previous && window.GpuMagicStatusVfx?.has(id)) window.StatusVfx?.changed?.(entity,id,stacks); // Refreshes keep the existing presentation owner.
     window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
@@ -499,6 +500,7 @@
     const store = timedDebuffStore(entity); // Respawn cleanup avoids carrying one life\'s knockdown into the next.
     if (!store || !Object.prototype.hasOwnProperty.call(store, id)) return false;
     delete store[id];
+    if(window.GpuMagicStatusVfx?.has(id)) window.StatusVfx?.changed?.(entity,id,0);
     cleanupTimedDebuffs(entity);
     return true;
   }
@@ -905,7 +907,7 @@
       const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
       entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
     } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
-    if (id === 'bleedingHealth' && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Only presentation start/stop, not every bleed tick.
+    if ((previousAmount > 0) !== (entity.afflictions[id] > 0) && (id === 'bleedingHealth' || window.GpuMagicStatusVfx?.has(id))) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Presentation start/stop only; never process per-point recovery.
     if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
