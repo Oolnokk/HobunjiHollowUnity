@@ -137,7 +137,7 @@
       let opaque=0;for(let py=y0;py<y1;py++)for(let px=x0;px<x1;px++)if(pixels[(py*width+px)*4+3]>=96)opaque++;
       if(opaque/(Math.max(1,(x1-x0)*(y1-y0)))>=.30&&x/cols<maxU&&(x+1)/cols>minU&&y/lines<v1&&(y+1)/lines>v0)mask[y*cols+x]=1;
     }
-    const points=[],indices=[],cornerMap=new Map(); // Shared corner pairs produce one connected extrusion without internal cell walls.
+    const points=[],indices=[],cornerMap=new Map(),boundary=new Map(); // Shared corner pairs produce one connected extrusion without internal cell walls.
     const has=(x,y)=>x>=0&&y>=0&&x<cols&&y<lines&&mask[y*cols+x]!==0;
     function corner(x,y){
       const key=y*(cols+1)+x;if(cornerMap.has(key))return cornerMap.get(key);
@@ -145,7 +145,7 @@
       const id=points.length;points.push({u:initialFlip?1-u:u,v});cornerMap.set(key,id);return id;
     }
     function tri(a,b,c){indices.push(a,b,c);}
-    function side(a,b){tri(a*2,b*2,b*2+1);tri(a*2,b*2+1,a*2+1);}
+    function side(a,b){tri(a*2,b*2,b*2+1);tri(a*2,b*2+1,a*2+1);if(!boundary.has(a))boundary.set(a,[]);if(!boundary.has(b))boundary.set(b,[]);boundary.get(a).push(b);boundary.get(b).push(a);}
     let cells=0;
     for(let y=0;y<lines;y++)for(let x=0;x<cols;x++){
       if(!has(x,y))continue;cells++;
@@ -154,10 +154,24 @@
       if(!has(x,y-1))side(a,b);if(!has(x+1,y))side(b,c);if(!has(x,y+1))side(c,d);if(!has(x-1,y))side(d,a);
     }
     if(!cells)return null;
+    // Round staircase corners in UV space before skinning. The connected
+    // boundary and hole topology stay intact; only sub-cell corner positions
+    // change. Limit displacement to prevent narrow opaque regions collapsing.
+    const original=points.map(p=>({...p}));
+    for(let pass=0;pass<3;pass++){
+      const next=points.map(p=>({...p}));
+      for(const [id,neighbors] of boundary){
+        if(neighbors.length!==2)continue;const a=points[neighbors[0]],b=points[neighbors[1]],p=points[id],o=original[id];
+        const u=p.u*.5+(a.u+b.u)*.25,v=p.v*.5+(a.v+b.v)*.25;
+        next[id].u=Math.max(u0,Math.min(u1,o.u+.46/cols,Math.max(o.u-.46/cols,u)));
+        next[id].v=Math.max(v0,Math.min(v1,o.v+.46/lines,Math.max(o.v-.46/lines,v)));
+      }
+      for(let i=0;i<points.length;i++){points[i].u=next[i].u;points[i].v=next[i].v;}
+    }
     const tracker=api.makePortraitAnchorTracker(T,source,points,initialFlip);if(!tracker)return null;
     const geometry=new T.BufferGeometry(),positions=new T.Float32BufferAttribute(new Float32Array(points.length*6),3);
     positions.setUsage(T.DynamicDrawUsage);geometry.setAttribute('position',positions);geometry.setIndex(indices);
-    geometry.userData.portraitAura={cells,corners:points.length,cols,rows:lines}; // In-editor geometry diagnostics.
+    geometry.userData.portraitAura={cells,corners:points.length,cols,rows:lines,smoothedBoundary:boundary.size}; // In-editor geometry diagnostics.
     const material=new T.MeshBasicMaterial(),mesh=new T.Mesh(geometry,material);
     mesh.name='portrait_aura_proxy';mesh.userData.auraPortrait=true;mesh.matrixAutoUpdate=false;
     const depth=modelHeight*.035; // Half-depth scales with the authored portrait rather than an arbitrary world-unit slab.
