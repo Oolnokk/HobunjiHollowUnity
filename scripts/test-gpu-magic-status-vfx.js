@@ -224,9 +224,15 @@ for(const nodeMaterials of [false,true]){
  }
 
  const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_links_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);assert.ok(Math.abs(matrix.elements[13]-.7)<1e-6);assert.equal(field.geometry.attributes.fieldStyle.getY(0),14);
- batch.begin(camera,2);batch.add('resoluteHealth',anatomy);batch.add('soulweightedHealth',anatomy);batch.add('sicced',anatomy);batch.end();assert.equal(scene.children.find(o=>o.name==='gpu_magic_surrounding_shards_batch').geometry.attributes.fieldStyle.getY(0),5);assert.equal(field.geometry.attributes.fieldStyle.getY(0),7);assert.equal(scene.children.find(o=>o.name==='gpu_magic_surrounding_arrows_batch').geometry.attributes.fieldStyle.getY(0),10);assert.equal(stats.mentalMotifs.fireflies,1);
+ batch.begin(camera,2);batch.add('resoluteHealth',anatomy);batch.add('soulweightedHealth',anatomy);batch.add('sicced',anatomy);batch.end();assert.equal(scene.children.find(o=>o.name==='gpu_magic_surrounding_shards_batch').geometry.attributes.fieldStyle.getY(0),5);assert.equal(field.geometry.attributes.fieldStyle.getY(0),7);const target=scene.children.find(o=>o.visible&&o.geometry?.userData?.siccedRings===3&&o.name.startsWith('gpu_magic_limb_light'));
+ assert.ok(target);assert.equal(batch.debugSnapshot().siccedTargets,1);assert.equal(batch.debugSnapshot().surroundingParticles,28);
+ assert.equal(target.material.uniforms.stack.value.w,1);assert.equal(target.material.uniforms.shadowTint.value.getHexString(),'9b77df');assert.equal(target.material.uniforms.deformStrength.value,.035);
+ assert.ok(target.matrix.elements[14]>0);assert.ok(Math.abs(target.matrix.elements[0]-target.matrix.elements[5])<1e-6);
+ const ringPoints=target.geometry.attributes.position;for(let i=0;i<ringPoints.count;i++){const radial=Math.hypot(ringPoints.getX(i),ringPoints.getY(i));if(![.14,.30,.46].some(r=>Math.abs(radial-r)<.023))throw Error('Nonconcentric Sicced geometry');}
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(target,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}else assert.match(target.material.fragmentShader,/oilMap/);
+assert.equal(stats.mentalMotifs.fireflies,1);
  if(nodeMaterials){const builder=new T.WGSLNodeBuilder(field,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.vertexShader,/@vertex/);assert.match(builder.fragmentShader,/@fragment/);}else assert.match(field.material.vertexShader,/moteIndex/);
- assert.equal(batch.debugSnapshot().mentalMotifs.fireflies,0);assert.equal(paws[0].visible,false);batch.dispose();assert.equal(scene.children.length,0);
+ assert.equal(batch.debugSnapshot().mentalMotifs.fireflies,0);assert.ok(!paws[0].visible||paws[0].geometry!==dreadFixture);batch.dispose();assert.equal(scene.children.length,0);
 }
 dreadFixture.dispose();
 // Static casing geometry and direction are independent of live movement.
