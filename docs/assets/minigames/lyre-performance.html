@@ -1539,6 +1539,7 @@
     pluckGeneration:0, // Invalidates older pluck timers whenever the stick mode or fret changes.
     pluckStep:0, // Advances through the current chord-melody fingerpicking pattern.
     pluckNextPulseAt:0, // Holds the absolute performance-time target for the next beat-corrected automatic pluck.
+    pluckLastQueuedAt:0, // Last dispatched subdivision; release recovery and legato reentry must not queue it twice.
     pluckLegatoHandoffs:0, // Counts seamless melody/held-fret changes in the mobile instrument debug display.
     autoPickCompatChannelIndex:0, // Rotates prepared mobile sample channels across note and strum attacks to preserve polyphonic tails.
     autoReleaseTail:null, // Keeps every tapped automatic pattern alive through the current beat boundary after release.
@@ -2773,6 +2774,7 @@
     state.pluckGeneration += 1;
     state.pluckStep = 0;
     state.pluckNextPulseAt = 0;
+    state.pluckLastQueuedAt = 0;
     log('Auto-pick release tail interrupted',`${label} · ${reason}`);
     return true;
   }
@@ -2817,7 +2819,7 @@
     const stopAt = Math.max(initialBeatStopAt,nextSharedBeatAt(releasedAt)); // A tap always gets its original beat fill; a longer hold finishes the beat in which it was released.
     state.autoReleaseTail = {fret,sourceId,releasedAt,stopAt};
     if (!state.pluckTimer) {
-      const nextSubdivisionAt = nextAutomaticSubdivisionAt(releasedAt); // A temporarily missing timer must not turn the whole remaining beat into silence.
+      const nextSubdivisionAt = nextAutomaticSubdivisionAt(Math.max(releasedAt,state.pluckLastQueuedAt || 0)); // Recover only subdivisions not already dispatched to audio.
       armAutomaticPulseAt(Math.min(nextSubdivisionAt,stopAt));
     } else if (state.pluckNextPulseAt >= stopAt - 2) {
       armAutomaticPulseAt(stopAt); // Preserve the queued subdivisions; never replay an attack already submitted to Web Audio.
@@ -4118,9 +4120,9 @@
 
   function automaticPulseTimerDelay(targetAt) {
     const silentTailEnd = state.autoReleaseTail && targetAt >= state.autoReleaseTail.stopAt - 2; // A cleanup cannot run early, or a last-moment legato press would restart the roll.
+    if (canUseCompatibilitySampler() || silentTailEnd) return Math.max(0,targetAt - nowMs());
     const beatBoundary = Math.abs(nextSharedBeatAt(targetAt - 3) - targetAt) < 2; // A held roll may cross this beat only if it is still held at the boundary, not at the lookahead deadline.
-    const lookahead = canUseCompatibilitySampler() || silentTailEnd || beatBoundary ? 0 : PULSE_LOOKAHEAD_MS;
-    return Math.max(0,targetAt - nowMs() - lookahead); // HTMLAudio starts on the subdivision; Web Audio plucks start precisely on their scheduled time.
+    return Math.max(0,targetAt - nowMs() - (beatBoundary ? 0 : PULSE_LOOKAHEAD_MS)); // HTMLAudio starts on the subdivision; Web Audio plucks start precisely on their scheduled time.
   }
 
   function pluckIntervalMs(mode) {
@@ -4170,6 +4172,7 @@
       updatePitchLabels();
       return;
     }
+    state.pluckLastQueuedAt = pulseTarget; // Record before awaiting audio so rapid releases and presses cannot dispatch this subdivision again.
     const definition = automaticPatternDefinition();
     const fretMidi = noteMidi(fret.noteIndex, fret.modeOffset);
     const pulseClock = sharedTransportData(pulseTarget); // Use the harmony that will sound at the scheduled subdivision, not the previous chord from audio look-ahead.
@@ -4233,6 +4236,7 @@
     state.pluckGeneration += 1;
     state.pluckStep = 0;
     state.pluckNextPulseAt = 0;
+    state.pluckLastQueuedAt = 0;
     state.autoReleaseTail = null;
     if (resetMode) state.pluckInputMode = null;
   }
@@ -4274,7 +4278,7 @@
     state.autoReleaseTail = null;
     if (resumedTail && state.pluckTimer) {
       const interval = pluckIntervalMs(state.pluckInputMode); // Detects a stranded silent cleanup timer rather than creating another roll.
-      const nextSubdivisionAt = nextAutomaticSubdivisionAt();
+      const nextSubdivisionAt = nextAutomaticSubdivisionAt(Math.max(nowMs(),state.pluckLastQueuedAt || 0)); // Web Audio may have already submitted the last subdivision before the boundary.
       if (interval > 0 && state.pluckNextPulseAt - nextSubdivisionAt > 2) {
         armAutomaticPulseAt(nextSubdivisionAt); // Rejoin the transport at its next subdivision while retaining the existing step index.
       }
@@ -4499,6 +4503,7 @@
           state.pluckGeneration += 1;
           state.pluckStep = 0;
           state.pluckNextPulseAt = 0;
+          state.pluckLastQueuedAt = 0;
           state.autoReleaseTail = null;
         }
       }
