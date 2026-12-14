@@ -139,6 +139,7 @@
     window.PingdortFlocks?.init?.(injectedDeps); // Native wild flock and companion attack owners use the shared combat/world clock.
     window.TzatzulNestEncounter?.init?.(injectedDeps); // Indoor boss encounter uses the same hostile roster and wildlife tick. // The canonical wildlife update tick will own bird-rig promotion, animation and disposal.
     deps = injectedDeps;
+    if(deps.herdMigrationEnabled)window.HerdMigration?.init(deps); // Production opts into the fixed population; isolated legacy tools retain their explicit fixtures.
     installDenTurnoverDeathHook();
   }
 
@@ -172,9 +173,12 @@
   const ROAMING_HERD_MOTHERS = Object.freeze({ // Single species-specific mapping used by wild mothers, their carried babies, and the nursery audit.
     [VOORG_ASS_SPECIES]: Object.freeze({ kind: VOORG_ASS_HERD_MOTHER_SPECIES, babyItemKey: VOORG_ASS_BABY_ITEM_KEY }),
     [MOOT_SPECIES]: Object.freeze({ kind: MOOT_HERD_MOTHER_SPECIES, babyItemKey: MOOT_BABY_ITEM_KEY }),
+    puktuk: Object.freeze({kind:'puktuk',babyItemKey:'puktukBaby'}),
+    'uumkaoii-wild': Object.freeze({kind:'uumkaoii-wild-den-mother',babyItemKey:'uumkaoiiEgg'}), // Reuse the authored mother rig and fertile egg type.
   });
   function roamingSpeciesFor(creature) { // Normalizes the variant only for renderer/rig lookup and herd census; keeps its corpse identity intact.
     const kind = creature?.creatureKey;
+    if(kind==='uumkaoii-wild-den-mother')return 'uumkaoii-wild';
     return kind === VOORG_ASS_HERD_MOTHER_SPECIES ? VOORG_ASS_SPECIES : kind === MOOT_HERD_MOTHER_SPECIES ? MOOT_SPECIES : kind;
   }
   const ROAMING_HERD_SIZE_MIN = 8;
@@ -938,7 +942,8 @@
     ensureDenTurnoverLoaded();
     const ordinal = Math.floor(Number(midnight)); // Civil midnight ordinal supplied by the shared day-review clock for natural and sleep/wait passage.
     if (!Number.isFinite(ordinal)) return [];
-    rotateRoamingHerdsAtMidnight(ordinal); // Daily herd species reroll is driven by real civil midnight, not the 06:00 den replenishment gate.
+    if(deps.herdMigrationEnabled&&window.HerdMigration)window.HerdMigration.sync(currentDenTurnoverIdentity().key,ordinal);
+    else rotateRoamingHerdsAtMidnight(ordinal); // Daily herd species reroll is driven by real civil midnight, not the 06:00 den replenishment gate.
     for (const record of denTurnoverByKey.values()) {
       if (record.reviewMidnight === ordinal) continue; // Repeated gate calls and reloads cannot charge another day.
       if (record.enteredCivilDay != null && ordinal >= record.firstMidnight) {
@@ -1466,7 +1471,7 @@
     return recovered;
   }
 
-  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null) {
+  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
     if (!pool.length && !speciesOverride) return 0; // Explicit Moot/Nazgraku forager slots need not depend on an unrelated herd pool.
@@ -1474,7 +1479,7 @@
     if (!speciesOverride) herdSpeciesBySlot.set(herdKey, speciesKey); // A wiped herd never silently changes species before the next midnight.
     const herdCount = Math.max(1, Math.floor(Number(totalSlotsOverride ?? zdef.roamingHerdCount) || 1));
     const anchor = roamingHerdAnchor(zoneId, herdIndex, herdCount);
-    const count = speciesOverride ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1))); // Large Moot/Voorg-Ass herds; only dedicated foragers (Nazgraku) use 3-5 actors.
+    const count = speciesOverride && !fixedHerd ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1))); // Large Moot/Voorg-Ass herds; only dedicated foragers (Nazgraku) use 3-5 actors.
     const zoneData = deps.zoneLayouts.get(zoneId);
     const waterTile = nearestWaterTile(zoneData, anchor.x, anchor.y);
     // Allocate nearby drinking slots once per herd. Keep the original nearest water body/locality rather than sending animals to distant rivers.
@@ -1509,6 +1514,8 @@
       const isMother = i === motherIndex;
       const creatureKey = isMother ? motherConfig.kind : speciesKey;
       const opts = {
+        ...(fixedHerd&&isMother ? {def:{...deps.CREATURE_DB[creatureKey],label:'Herd-Mother',hostile:false}} : {}),
+        ...(fixedHerd&&speciesKey==='uumkaoii-wild'&&!isMother ? {def:{...deps.CREATURE_DB[creatureKey],attackDamage:8,attackRangePx:deps.TILE*.85,attackStaminaCost:6,attackCooldownS:1.1,attackTag:'blunt',attackHalfConeRad:Math.PI/4,aggroRangePx:deps.TILE*6,leashRangePx:deps.TILE*9}} : {}), // Passive adults need a usable defensive attack when the herd rallies.
         homeX: anchor.x + Math.cos(formationAngle) * homeOffset,
         homeY: anchor.y + Math.sin(formationAngle) * homeOffset,
         state: 'idle',
@@ -1535,7 +1542,7 @@
       };
       const creature = deps.makeCreatureEntity(creatureKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(creatureKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (!creature) continue;
-      if (isMother) attachRoamingHerdBabiesToMother(creature, motherBabyCount);
+      if (isMother && speciesKey!=='uumkaoii-wild') attachRoamingHerdBabiesToMother(creature, motherBabyCount); // Egg-bearing Uumkao'ii do not display miniature adults as eggs.
       deps.hostileObjects.add(creature);
       spawned++;
     }
@@ -1595,7 +1602,9 @@
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     if (!zdef) return;
     if (!shelterOnly) deliverFestivalAnimalReleases(zoneId); // No festival release event during the march.
-    const normalSpecies = zdef.roamingHerdSpecies || []; // Moots and Voorg-Asses use the same daily rotating slots.
+    const migration=deps.herdMigrationEnabled?window.HerdMigration:null;
+    if(migration){migration.sync(currentDenTurnoverIdentity().key,caveCivilDay());migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly);}
+    const normalSpecies = migration?[]:(zdef.roamingHerdSpecies || []); // Moots and Voorg-Asses use the same daily rotating slots.
     const normalCount = normalSpecies.length ? Math.max(1, Math.floor(Number(zdef.roamingHerdCount) || 1)) : 0;
     const foragers = Array.isArray(zdef.roamingForagerSpecies) ? zdef.roamingForagerSpecies : []; // Separate authored slots so Nazgraku never crowds out Voorg-Ass.
     const foragerCount = foragers.length ? Math.max(1, Math.floor(Number(zdef.roamingForagerCount) || 1)) : 0;
@@ -2441,9 +2450,10 @@
     isOrdinaryGroundWildlife,
     resolveGroundSpawnPosition: herdSpawnPosition, // Used by den emergence and exceptional ground recovery, not airborne wildlife.
     updateTothalWildlifeShelter, // Mobile/manual diagnostic and regression hook for the shared return-to-den policy.
-    restoreHerdMotherVisuals: c => c?.isHerdMother ? attachRoamingHerdBabiesToMother(c, c.carriedBabyCount) : 0, // Rebuilds either species' babies after streamed visual promotion.
+    restoreHerdMotherVisuals: c => c?.isHerdMother && roamingSpeciesFor(c)!=='uumkaoii-wild' ? attachRoamingHerdBabiesToMother(c, c.carriedBabyCount) : 0, // Rebuilds either species' babies after streamed visual promotion.
     denNestCensus,
     roamingHerdCensus: (zoneId = deps.getCurrentArea()) => {
+      if(deps.herdMigrationEnabled&&window.HerdMigration)return window.HerdMigration.census(zoneId);
       const zdef = deps.EXTERIOR_ZONES?.[zoneId] || {};
       const herdCount = Math.max(0, Math.floor(Number(zdef.roamingHerdCount) || 0));
       const herds = [];
