@@ -43,7 +43,9 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
    hive and legacy tent), direct companion revival and chest interactions in combat.
    Unrelated holds, including Root Totem recall, retain their combat restrictions.
 7. `canContinueHold(kind, held)` latches combat interruptions only for restricted
-   holds. Loot timers retain their own hit, target and release checks.
+   holds. Corpse, nest, hive and revival timers capture the exact target on the
+   physical Interact press; actual damage, invalid aim, action locks or release
+   interrupt the attempt. A weapon hold or stale arch row cannot acquire loot.
    `beginContextPress` and `endContextPress` preserve the original owner across
    changes to the target, action arch and bindings.
 

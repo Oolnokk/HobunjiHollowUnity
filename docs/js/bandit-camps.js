@@ -2355,7 +2355,7 @@
         if (c.ruinNoLoot===true)return []; // Preserve the authored ruin no-loot contract and its existing regression guard.
         if (!canSearch())return []; // Closed, rising, spent, and stale catacomb bodies cannot be searched.
         if (trophyKey && c.corpseLooted === true)return []; // A claimed trophy must not leave a Collect prompt on a preserved corpse.
-        if (holdSeconds > 0) return [{ icon: c.lootIcon || '🦴', label: 'Hold to Search', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: c.avatarRef?.group || null }];
+        if (holdSeconds > 0) return [{ icon: c.lootIcon || '🦴', label: 'Hold to Search', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: 'corpse_' + c.id, promptRoot: c.avatarRef?.group || null }];
         return [{ icon: trophyKey === 'omgurkuHorn' ? '📯' : trophyKey === 'porakanekiQuill' ? '🪶' : '🪙',
           label: trophyKey ? 'Collect ' + (trophyKey === 'omgurkuHorn' ? 'Omgurku Horn' : 'Porakaneki Quill') : 'Loot ' + (c.name || c.def.label),
           action: 'obj_loot_corpse', style: 'primary', allowed: true }];

@@ -221,7 +221,8 @@
     const actor = findAimedDownedCompanion(col, row, holdTargetId);
     if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: `companion-revive:${actor.stableId}`, promptRoot: actor.avatarRef?.group || null };
     if (holdTargetId !== null) return null; // An invalid captured target cannot display another rescue or recall until release.
-    if (findAimedRootTotem(col, row)) return { icon: '🌳', label: 'Hold to Call Companion', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, combatRestricted: true, promptRoot: null };
+    const totem = findAimedRootTotem(col, row); // Capture the exact recall target, just as a direct rescue captures its pet.
+    if (totem) return { icon: '🌳', label: 'Hold to Call Companion', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, combatRestricted: true, holdTargetId: `companion-totem:${totem.x},${totem.y}`, promptRoot: null };
     return null;
   }
 
