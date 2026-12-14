@@ -238,7 +238,7 @@
   // must win over its own sack wherever the two overlap (hunched/curved planes
   // can otherwise poke the sack through the chest). Seen from behind, the sack
   // keeps ordinary depth and draws over the back plane. Same zero-cost technique
-  // as the former geometric pants/feet depth experiment:
+  // as the pants-covered feet (procedural-leg-animation.js installFootDepthPush):
   // during this mesh's own draw, scale its world matrix about the camera so every
   // projected pixel is unchanged but its depth moves back by the sack's thickness.
   // No extra pass, no material change, no per-frame scene scan.

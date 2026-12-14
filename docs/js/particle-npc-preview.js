@@ -31,7 +31,7 @@
   "js/npc-movement-head-target.js?v=20261202rigGaze1",
   "js/leg-bones.js?v=20261028a",
   "js/actor-body-sink.js?v=20261117hRigSink2",
-  "js/procedural-leg-animation.js?v=20261213geometricFootDepth1",
+  "js/procedural-leg-animation.js?v=20261213shinAngleMask1",
   "js/procedural-feet-outline-parity.js?v=20261127screenMaskParity1",
   "js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2",
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
