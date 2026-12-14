@@ -78,4 +78,16 @@ assert.equal(focus(first, 2, all, c=>c!==first),null,'occluded previous target c
 assert.equal(manualHudTarget([ground],null,rayAt(),all,point,all),null,'behind-camera enemy cannot acquire manual HUD');
 assert.ok(game.includes('cycleAutoTarget(rx, ry)'), 'controller forwards both stick axes');
 assert.ok(game.includes('window.AutoTargetCycle.manualHudTarget('), 'manual HUD uses independent focus helper');
+// Actual hitbox edges count even when the combat-center bearing misses the cone.
+const big = {x:0.8,y:0,z:-2};
+const box = {min:{x:-0.1,y:-1,z:-2.2},max:{x:1.7,y:1,z:-1.8}};
+assert.equal(manualHudTarget([big],null,rayAt(),all,point,all,()=>box),big,'direct body-edge aim acquires despite far-off center');
+assert.equal(manualHudTarget([big],null,rayAt(),all,point,all,()=>null),null,'missing hitbox falls back to center cone');
+assert.equal(manualHudTarget([big],null,rayAt(),all,point,()=>false,()=>box),null,'body edge cannot bypass visibility');
+const foreground = {x:0,y:0,z:-1}, background = {x:0,y:0,z:-4};
+const bodies = new Map([[foreground,{min:{x:-0.2,y:-0.2,z:-1.2},max:{x:0.2,y:0.2,z:-0.8}}],[background,{min:{x:-0.5,y:-0.5,z:-4.5},max:{x:0.5,y:0.5,z:-3.5}}]]);
+assert.equal(manualHudTarget([background,foreground],null,rayAt(),all,point,all,c=>bodies.get(c)),foreground,'direct overlap initially picks nearer body entry');
+assert.equal(manualHudTarget([background,foreground],background,rayAt(),all,point,all,c=>bodies.get(c)),background,'overlapping bodies do not steal retained focus');
+assert.equal(manualHudTarget([first,big],first,rayAt(),all,point,all,c=>c===big?box:null),big,'direct body hit wins over retained near miss');
+assert.equal(manualHudTarget([big],null,{origin:{x:0,y:0,z:0},direction:{x:0,y:0,z:3}},all,point,all,()=>box),null,'body behind ray cannot acquire');
 console.log('Auto-target cycle and manual vitals focus tests passed');
