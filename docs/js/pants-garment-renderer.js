@@ -33,7 +33,6 @@
   const DOUBLE_SIDE = 2;
   const MESH_NAME = 'PantsGarmentMesh';
   const handles = new Set(); // Live garments, for diagnostics.
-  const garmentsByAvatar = new WeakMap(); // Direct lookup by garment owner; aura rendering never scans the global handle list.
   const boundLegHandles = new WeakSet(); // A wardrobe swap reuses one leg update/dispose wrapper rather than stacking another.
   const REST_RECHECK_FRAMES = 30; // A still garment re-checks its legs' rest stance this often (any leg motion checks at once).
   const LEG_SIDES = Object.freeze(['left', 'right']), LEG_JOINTS = Object.freeze(['hip', 'knee', 'ankle']), BONE_NAMES = Object.freeze(['thigh', 'calf']); // Shared per-frame loop lists (no per-frame array literals).
@@ -727,37 +726,6 @@
       ox += shift.x * k; oy += shift.y * k; oz += shift.z * k;
     }
     out[0] = ox; out[1] = oy; out[2] = oz;
-  }
-
-  // Compile only the garment triangles touched by a low-resolution aura shell.
-  // The GPU path reuses the exact live skin, ankle-ring and spine inputs; the
-  // CPU path already owns the final posed vertex buffer.
-  function makeAuraTracker(THREE, handle, points) {
-    const segments=handle.segments, stride=segments+1, entries=new Map();
-    if(!(segments>0)||!handle.geometry?.attributes?.position)return null;
-    const vertex=i=>{let v=entries.get(i);if(!v){v={i,point:new THREE.Vector3()};entries.set(i,v);}return v;};
-    const compiled=points.map(({u,v})=>{
-      const x=Math.max(0,Math.min(1,u))*segments,y=Math.max(0,Math.min(1,v))*segments;
-      const col=Math.min(segments-1,Math.floor(x)),row=Math.min(segments-1,Math.floor(y)),fx=x-col,fy=y-row,a=row*stride+col,b=a+1,c=a+stride,d=c+1;
-      return fx+fy<=1?{verts:[vertex(a),vertex(c),vertex(b)],weights:[1-fx-fy,fy,fx]}:{verts:[vertex(b),vertex(c),vertex(d)],weights:[1-fy,1-fx,fx+fy-1]};
-    });
-    const frames=compiled.map(()=>({origin:new THREE.Vector3(),normal:new THREE.Vector3(),valid:false}));
-    const scratch=new Float32Array(3),edgeA=new THREE.Vector3(),edgeB=new THREE.Vector3();let previous=-1,previousVersion=-1,previousGpu=null;
-    function update(){
-      const position=handle.geometry.attributes.position,gpu=!!handle.gpuSkinActive,revision=handle.auraPoseRevision||0;
-      if(previous===revision&&previousVersion===position.version&&previousGpu===gpu)return false;
-      previous=revision;previousVersion=position.version;previousGpu=gpu;
-      for(const {i,point} of entries.values()){
-        if(gpu){skinVertexInto(handle,handle.scratch.transforms,i,scratch,handle.maskUniforms.uPantsRingShift.value,2);point.fromArray(scratch);if(handle.spineShift)point.x+=handle.spineShift[i*3],point.y+=handle.spineShift[i*3+1],point.z+=handle.spineShift[i*3+2];}
-        else point.fromBufferAttribute(position,i);
-      }
-      for(let i=0;i<compiled.length;i++){const {verts,weights}=compiled[i],frame=frames[i],a=verts[0].point,b=verts[1].point,c=verts[2].point;
-        frame.origin.copy(a).multiplyScalar(weights[0]).addScaledVector(b,weights[1]).addScaledVector(c,weights[2]);
-        frame.normal.crossVectors(edgeA.subVectors(b,a),edgeB.subVectors(c,a));if(frame.normal.lengthSq()<1e-14)frame.normal.set(0,0,1);else frame.normal.normalize();
-        frame.valid=Number.isFinite(frame.origin.x+frame.origin.y+frame.origin.z);
-      }return true;
-    }
-    return {frames,update};
   }
 
   function writeGpuSkinUniforms(handle, transforms, aim) {
@@ -1462,7 +1430,6 @@
       lastPoseComponents.set(poseComponents); // Record precisely the pose used for this GPU/CPU skin update.
       hasLastPose = true;
       handle.dirty = false;
-      handle.auraPoseRevision=(handle.auraPoseRevision||0)+1; // Notify only active aura samplers when the actual pose changes.
       const transforms = handle.scratch.transforms; // Channel order is Core.WEIGHT_CHANNELS: belt, leftThigh, leftCalf, rightThigh, rightCalf.
       transforms[0] = null; // Rigid relative to the legs; the separate portrait shift carries the waistband through neck/spine deformation.
       transforms[1] = boneTransform('left', 'hip', 'knee', aim);
@@ -1549,7 +1516,6 @@
       legHandle.setPantsFootOcclusion?.(null,handle); // Old garments cannot unbind replacements.
       handle.restorePriorityColor?.();
       handles.delete(handle);
-      if(garmentsByAvatar.get(handle.model)===handle)garmentsByAvatar.delete(handle.model);
       if (legHandle.pants === handle) { legHandle.pants = null; legHandle.setFootDepthPush?.(0); } // Removing the garment also removes its render-only foot displacement.
       handle.mesh?.parent?.remove?.(handle.mesh);
       handle.geometry?.dispose?.();
@@ -1705,8 +1671,7 @@
 
     };
     handle.alignToRest();
-    handles.add(handle);garmentsByAvatar.set(avatarGroup,handle);
-    handle.makeAuraTracker=points=>makeAuraTracker(THREE,handle,points);
+    handles.add(handle);
     handle.readyPromise = handle.setAppearance({}); // Hostile builders wait for the garment before applying ghost or mine-light materials.
     if (overlayMask) Promise.resolve(overlayMask).then(canvas => { if (!handle.disposed && !handle.maskRevision) handle.setOverlayMask(canvas); }).catch(() => {}); // Later wardrobe mask generations take priority.
     return handle;
@@ -1848,8 +1813,6 @@
     beginFootOcclusion, finishFootOcclusion,
     attach,
     attachToLegs,
-    makeAuraTracker, // Shared CPU/GPU pose sampler, also exercised by headless regression fixtures.
-    handleForAvatar: root=>{for(let node=root;node;node=node.parent){const handle=garmentsByAvatar.get(node);if(handle&&!handle.disposed)return handle;}return null;},
     syncPresentation,
     buildOverlayMask,
     appearanceFromItem,
