@@ -37,6 +37,18 @@
     // Limit total travel, not just clearance, to prevent a large lever arm.
     return z+clamp(shoulderDepth(z,planeZ,facing,clearance,grazing)-z,-maxShift,maxShift);
   }
+  function farWingDistance(d,facing,clearance,grazing,weight){
+    // Signed portrait-plane distance for one wing vertex. facing>0 means the
+    // camera is on the plane's +normal side. Fully weighted vertices always end
+    // on the far side (never drawn over the portrait). Near edge-on they flatten
+    // into the plane instead of flipping sides, so the transition is continuous.
+    const side=facing>0?Math.min(d,-clearance):Math.max(d,clearance);
+    const amount=smooth(clamp(Math.abs(facing)/Math.max(.0001,Math.sin(grazing*Math.PI/180)),0,1));
+    return d+(side*amount-d)*clamp(weight,0,1);
+  }
+  function farWingWeight(y,start,end){ // 0 at the exposed hand end, 1 across the far (portrait-covered) wing.
+    return end>start?smooth(clamp((y-start)/(end-start),0,1)):(y>=start?1:0);
+  }
   function mount({THREE,three,host,standalone}){
     if(!host)return null;
     host.hidden=!standalone;
@@ -55,6 +67,9 @@
       '<h2>Shoulder target experiment</h2><div class="lab-row"><label><input type="checkbox" id="labShoulder" checked> Behind portrait</label><label>Side <select id="labSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label></div>'+
       '<div class="lab-grid"><label>Clearance (rig units)<input id="labClearance" type="range" min="0" max=".06" step=".001" value=".012"><output id="labClearanceOut"></output></label><label>Grazing transition (°)<input id="labGrazing" type="range" min="1" max="45" value="15"><output id="labGrazingOut"></output></label><label>Maximum target travel (rig units)<input id="labMaxShift" type="range" min="0" max=".10" step=".001" value=".035"><output id="labMaxShiftOut"></output></label><label>Maximum hand tilt (°)<input id="labMaxTilt" type="range" min="0" max="30" step="1" value="10"><output id="labMaxTiltOut"></output></label></div>'+
       '<div class="small">Tilts the already-posed hand around its existing wrist toward the corrected shoulder direction. Does not reset hand height, grip, pose, or scale. Target travel and tilt are capped; the shoulder may remain visible when a cap is reached. At edge-on, it blends back to the authored target.</div>'+
+      '<h2>Far wing behind portrait</h2><div class="lab-row"><label><input type="checkbox" id="labWing" checked> Keep far wing behind portrait</label></div>'+
+      '<div class="lab-grid"><label>Clearance (world units)<input id="labWingClearance" type="range" min="0" max=".05" step=".001" value=".006"><output id="labWingClearanceOut"></output></label><label>Hand-to-wing blend (fraction of wing)<input id="labWingBand" type="range" min="0" max=".8" step=".01" value=".2"><output id="labWingBandOut"></output></label><label>Wing start offset (model Y)<input id="labWingStart" type="range" min="-.1" max=".2" step=".005" value="0"><output id="labWingStartOut"></output></label><label>Edge-on flatten band (°)<input id="labWingGrazing" type="range" min="1" max="45" value="12"><output id="labWingGrazingOut"></output></label></div>'+
+      '<div class="small">Moves only the body-coloured wing continuation of GLB hands (kenkari parrot hand) along the portrait normal, to the side of the portrait facing away from the camera. Beyond the blend band the far end is never in front of the portrait; it may still show where the portrait is transparent. Near edge-on it flattens into the plane rather than switching sides.</div>'+
       '<h2>Geometry keyframes</h2><label>Rig object<select id="labTarget"><option value="">Waiting for rig…</option></select></label>'+
       '<div class="lab-row"><label>Yaw key<select id="labYaw"><option value="0">Front 0°</option><option value="1">Side +90°</option><option value="2">Back 180°</option><option value="3">Side −90°</option></select></label><label>Elevation key<select id="labPitch"><option value="0">Below −60°</option><option value="1" selected>Level 0°</option><option value="2">Above +60°</option></select></label><button id="labJump" type="button">View key</button></div>'+
       '<div class="lab-grid" id="labFields"></div><div class="lab-row"><button id="labResetKey" type="button">Reset key</button><button id="labResetTarget" type="button">Reset target</button><button id="labExport" type="button">Export JSON</button><button id="labImport" type="button">Import JSON</button><input id="labFile" type="file" accept=".json,application/json" hidden></div>'+
@@ -76,7 +91,7 @@
     for(const id of ['labTarget','labYaw','labPitch'])el(id).onchange=readKey;
     el('labResetKey').onclick=()=>{const set=frames.get(selected());if(set)delete set[key()];readKey();};
     el('labResetTarget').onclick=()=>{frames.delete(selected());readKey();};
-    for(const id of ['labSpeed','labElevation','labYawDead','labPitchDead','labClearance','labGrazing','labMaxShift','labMaxTilt']){
+    for(const id of ['labSpeed','labElevation','labYawDead','labPitchDead','labClearance','labGrazing','labMaxShift','labMaxTilt','labWingClearance','labWingBand','labWingStart','labWingGrazing']){
       const update=()=>el(id+'Out').textContent=el(id).value;
       el(id).addEventListener('input',update);update();
     }
@@ -84,7 +99,8 @@
     el('labJump').onclick=()=>{el('labOrbit').checked=false;el('labSweep').checked=false;
       three.rotY=-YAWS[numeric('labYaw')]*Math.PI/180;three.rotX=PITCHES[numeric('labPitch')]*Math.PI/180;
       el('labElevation').value=PITCHES[numeric('labPitch')];el('labElevationOut').textContent=el('labElevation').value;};
-    function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value};}
+    function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value,
+      wing:el('labWing').checked,wingClearance:numeric('labWingClearance'),wingBand:numeric('labWingBand'),wingStart:numeric('labWingStart'),wingGrazing:numeric('labWingGrazing')};}
     el('labExport').onclick=()=>{
       const data={version:1,settings:settings(),targets:Object.fromEntries(frames)};
       const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
@@ -104,10 +120,11 @@
           }next.set(path,parsed);
         }
         const s=data.settings||{};
-        for(const [id,prop] of [['labYawDead','yawDead'],['labPitchDead','pitchDead'],['labClearance','clearance'],['labGrazing','grazing'],['labMaxShift','maxShift'],['labMaxTilt','maxTilt']]){
+        for(const [id,prop] of [['labYawDead','yawDead'],['labPitchDead','pitchDead'],['labClearance','clearance'],['labGrazing','grazing'],['labMaxShift','maxShift'],['labMaxTilt','maxTilt'],['labWingClearance','wingClearance'],['labWingBand','wingBand'],['labWingStart','wingStart'],['labWingGrazing','wingGrazing']]){
           if(Number.isFinite(s[prop])){const input=el(id);input.value=clamp(s[prop],+input.min,+input.max);el(id+'Out').textContent=input.value;}
         }
         if(typeof s.shoulder==='boolean')el('labShoulder').checked=s.shoulder;
+        if(typeof s.wing==='boolean')el('labWing').checked=s.wing;
         if(['both','left','right'].includes(s.side))el('labSide').value=s.side;
         frames.clear();for(const [p,set] of next)frames.set(p,set);readKey();el('labMessage').textContent='Imported experimental transforms. Unmatched object paths remain inactive.';
       }catch(e){el('labMessage').textContent='Import failed: '+e.message;}
@@ -149,12 +166,90 @@
       diagnostics.push(side+': target ΔZ '+dz.toFixed(3)+' · tilt '+(actualAngle*180/Math.PI).toFixed(1)+'° · wrist Y '+socket.position.y.toFixed(3)+' (unchanged)');
       return true;
     }
+    // Per wing mesh: untouched source positions and per-vertex far-end weights.
+    // Positions are rewritten from the source each frame, so nothing accumulates;
+    // disabling the experiment writes the source back once.
+    const wingStates=new Map(),wingMatrix=new THREE.Matrix4(),wingNormal=new THREE.Vector3(),wingOrigin=new THREE.Vector3(),wingLocalD=new THREE.Vector3(),wingLocalMove=new THREE.Vector3(),wingNormalMatrix=new THREE.Matrix3(),wingTransposed=new THREE.Matrix3();
+    let wingList=[]; // Refreshed by the throttled rig scan, never traversed per frame.
+    function keratinTopY(mesh){
+      // GLTFLoader splits the parrot hand into per-material meshes that share one
+      // vertex buffer, so bounding boxes cannot separate digits from wing. Use the
+      // highest vertex the keratin (digit) primitive's own index references.
+      let top=-Infinity;
+      for(const sibling of mesh.parent?.children||[]){
+        const materials=Array.isArray(sibling.material)?sibling.material:[sibling.material];
+        if(!sibling.isMesh||!materials.some(m=>m?.userData?.hobunjiHandRole==='keratin'))continue;
+        const pos=sibling.geometry?.getAttribute?.('position'),index=sibling.geometry?.getIndex?.();if(!pos)continue;
+        const count=index?index.count:pos.count;
+        for(let i=0;i<count;i++)top=Math.max(top,pos.getY(index?index.getX(i):i));
+      }
+      if(Number.isFinite(top))return top;
+      let trim=null;for(let n=mesh;n&&!trim;n=n.parent)trim=n.userData?.parrotBodyShellTrim||null;
+      return Number.isFinite(trim?.maxShellY)?trim.maxShellY:null;
+    }
+    function wingState(mesh,s){
+      const position=mesh.geometry.getAttribute('position');
+      let state=wingStates.get(mesh);
+      if(!state||state.position!==position){
+        const source=Float32Array.from(position.array);let maxY=-Infinity;
+        for(let i=0;i<position.count;i++)maxY=Math.max(maxY,source[i*3+1]);
+        state={mesh,position,source,maxY,baseStart:keratinTopY(mesh),weights:new Float32Array(position.count),settingsKey:'',dirty:false};
+        wingStates.set(mesh,state);
+      }
+      const key=s.wingStart+'|'+s.wingBand;
+      if(state.settingsKey!==key){
+        state.settingsKey=key;
+        const start=(state.baseStart??state.maxY)+s.wingStart, end=start+Math.max(0,state.maxY-start)*s.wingBand;
+        for(let i=0;i<position.count;i++)state.weights[i]=state.baseStart==null?0:farWingWeight(state.source[i*3+1],start,end);
+        state.start=start;
+      }
+      return state;
+    }
+    function restoreWing(state){
+      if(!state.dirty)return;
+      state.position.array.set(state.source);state.position.needsUpdate=true;state.dirty=false;
+    }
+    function farWingExperiment(plane,s,diagnostics){
+      const meshes=wingList;
+      if(!meshes.length)return 0;
+      // Plane normal and origin in world space; distances are measured in world
+      // units so portrait-local scale cannot change the clearance.
+      wingNormal.set(0,0,1).transformDirection(plane.matrixWorld);
+      plane.getWorldPosition(wingOrigin);
+      const facing=scratch.copy(cameraWorld).sub(wingOrigin).normalize().dot(wingNormal);
+      let moved=0,maxFront=-Infinity;
+      for(const mesh of meshes){
+        const state=wingState(mesh,s);if(state.baseStart==null)continue;
+        mesh.updateWorldMatrix(true,false);
+        // d(v)=dot(M·v-O,n)=dot(v,Mᵀn)+dot(M.t-O,n); move v by M⁻¹(n·Δd).
+        wingNormalMatrix.setFromMatrix4(mesh.matrixWorld);
+        wingLocalD.copy(wingNormal).applyMatrix3(wingTransposed.copy(wingNormalMatrix).transpose());
+        const e=mesh.matrixWorld.elements;
+        const offset=(e[12]-wingOrigin.x)*wingNormal.x+(e[13]-wingOrigin.y)*wingNormal.y+(e[14]-wingOrigin.z)*wingNormal.z;
+        wingMatrix.copy(mesh.matrixWorld).invert();wingNormalMatrix.setFromMatrix4(wingMatrix);
+        wingLocalMove.copy(wingNormal).applyMatrix3(wingNormalMatrix);
+        const src=state.source,out=state.position.array,w=state.weights;
+        out.set(src);
+        for(let i=0;i<w.length;i++){
+          if(!w[i])continue;
+          const j=i*3,d=src[j]*wingLocalD.x+src[j+1]*wingLocalD.y+src[j+2]*wingLocalD.z+offset;
+          const delta=farWingDistance(d,facing,s.wingClearance,s.wingGrazing,w[i])-d;
+          if(w[i]>=.999)maxFront=Math.max(maxFront,Math.sign(facing)*(d+delta));
+          if(!delta)continue;
+          out[j]+=wingLocalMove.x*delta;out[j+1]+=wingLocalMove.y*delta;out[j+2]+=wingLocalMove.z*delta;moved++;
+        }
+        state.position.needsUpdate=true;state.dirty=true;
+      }
+      diagnostics.push('far wing: '+meshes.length+' mesh(es) · '+moved+' vertices moved · facing '+facing.toFixed(2)+' · nearest far-end vertex '+(Number.isFinite(maxFront)?maxFront.toFixed(4):'n/a')+' (≤0 = behind portrait)');
+      return meshes.length;
+    }
     function scan(now){
       if(root!==three.rigRoot||rig!==three.avatarModel?.userData?.proceduralHandRig){root=three.rigRoot;rig=three.avatarModel?.userData?.proceduralHandRig;lastScan=-Infinity;}
       if(now-lastScan<750)return;lastScan=now;
-      const next=new Map();
+      const next=new Map(),wings=[];
       function visit(node,path){
         if(node!==root&&(node.isMesh||node.isGroup||node.isBone)&&node.name)next.set(path,node);
+        if(node.isMesh&&node.userData?.hobunjiPortraitOccludedWingLayer&&node.geometry?.getAttribute?.('position'))wings.push(node);
         const counts=new Map();
         for(const child of node.children||[]){
           const name=child.name||child.type||'object',i=counts.get(name)||0;counts.set(name,i+1);
@@ -163,6 +258,8 @@
       }
       if(root)visit(root,'');
       objects.clear();for(const [p,node] of next)objects.set(p,node);
+      wingList=wings;const live=new Set(wings);
+      for(const [mesh,state] of wingStates)if(!live.has(mesh)){restoreWing(state);wingStates.delete(mesh);}
       const current=[...next.keys()].join('\n');if(current===signature)return;signature=current;
       const old=selected();el('labTarget').replaceChildren(new Option('Select a rig object',''));
       for(const [path,node] of next)el('labTarget').append(new Option(node.name+'  ·  '+path.split('/').slice(-2,-1).join(''),path));
@@ -202,6 +299,9 @@
           euler.set(v[3]*Math.PI/180,v[4]*Math.PI/180,v[5]*Math.PI/180);
           node.quaternion.multiply(rotation.setFromEuler(euler));node.scale.multiplyScalar(v[6]);node.updateMatrix();geometryCount++;
         }
+        // Last: measure the wing against the final (tilted/keyframed) hand pose.
+        if(enabled&&s.wing){three.group.updateMatrixWorld(true);farWingExperiment(plane,s,diagnostics);}
+        else for(const state of wingStates.values())restoreWing(state);
         draw();
       }finally{
         for(let i=restore.length-1;i>=0;i--){const [node,p,q,scale]=restore[i];node.position.copy(p);node.quaternion.copy(q);node.scale.copy(scale);node.updateMatrix();}
@@ -214,7 +314,9 @@
         el('labStatus').textContent='Camera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Experiment active':'BASELINE (all experiments off)')+' · '+geometryCount+' transformed object(s)\nShoulder solver: '+(correctedCount?correctedCount+' target(s) adjusted':s.shoulder&&enabled?'waiting for shoulder rig / hook':'off')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
       }
     }
-    return {render};
+    const api={render,three,wingStates};
+    global.HobunjiCameraGeometryLab.active=api; // Headless/diagnostic access to the mounted preview.
+    return api;
   }
-  global.HobunjiCameraGeometryLab={mount,weights,blend,shoulderDepth,boundedShoulderDepth};
+  global.HobunjiCameraGeometryLab={mount,weights,blend,shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight};
 })(typeof window==='undefined'?globalThis:window);
