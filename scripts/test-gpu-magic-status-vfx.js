@@ -129,6 +129,40 @@ assert.equal(surfaceWarp.matrix.elements[12],surface.matrix.elements[12]);shaped
 layout.reset(key);
 limbRoot.visible=false;limbBatch.begin(camera,3);limbBatch.add('frostbittenStamina',limbAnatomy,0,null,0,null,'hands');limbBatch.end();assert.equal(limbBatch.debugSnapshot().limbAnchors,0);assert.equal(surface.visible,false);
 limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbRoot);limbGeo.dispose();sourceMesh.material.dispose();assert.equal(scene.children.length,0);
+// Detached bubbles/drops inherit the parent surface material per instance.
+const daughterRoot=new T.Group(),daughterSource=new T.Mesh(new T.BoxGeometry(.18,.25,.32),new T.MeshBasicMaterial());daughterRoot.add(daughterSource);scene.add(daughterRoot);
+const daughterAnatomy={resolve(id,out){return id==='leftHand'?out.set(-.3,0,0):null;},surfaceNode:id=>id==='leftHand'?daughterRoot:null};
+for(const nodeMaterials of [false,true]){
+ context.HobunjiRenderer={nodeMaterials};
+ const daughters=G.createBatch(scene,16),clock=3,cycle=.5,travel=(cycle-.25)/.73;
+ const cases=[['frostbittenStamina',0,2],['furiousStamina',1,3],['mirroredHealth',2,2],['unshackledStamina',3,3],['hypedStamina',4,2]];
+ daughters.begin(camera,clock);
+ for(const [id,family,variant] of cases){
+   const phase=(cycle-clock*(family>=3?.55:1)*.22-G.familySeeds[family]*.159)/.159;
+   daughters.add(id,daughterAnatomy,phase,null,variant,id==='hypedStamina'?'#33dd99':null,'hands');
+ }
+ daughters.end();assert.equal(daughters.debugSnapshot().daughterVolumes,5);
+ const expectedTint=new T.Color(),matrix=new T.Matrix4();
+ for(const variant of [2,3]){
+   const selected=cases.filter(c=>c[2]===variant),o=scene.children.find(x=>x.name===(variant===2?'gpu_magic_bubble_volumes':'gpu_magic_droplet_volumes'));
+   assert.ok(o?.visible&&o.isInstancedMesh);assert.equal(o.count,selected.length);
+   assert.equal(o.material.name,nodeMaterials?'gpu_magic_daughter_aura_tsl':'gpu_magic_daughter_aura_glsl');
+   const tintAttr=o.geometry.getAttribute('daughterTint'),style=o.geometry.getAttribute('daughterStyle');
+   for(let i=0;i<selected.length;i++){
+     const [id]=selected[i],profile=G.profiles[id];o.getMatrixAt(i,matrix);
+     const oldScale=profile.size*(.12+.12*Math.min(1,travel*3))*2;
+     assert.ok(Math.abs(matrix.elements[0]/oldScale-.15)<1e-5,'daughter diameter is exactly 15% of old diameter');
+     assert.equal(style.getX(i),profile.shape);assert.ok(Math.abs(style.getY(i)-profile.speed)<1e-5);
+     expectedTint.set(id==='hypedStamina'?'#33dd99':profile.tint);
+     assert.ok(Math.abs(tintAttr.getX(i)-expectedTint.r)<1e-5&&Math.abs(tintAttr.getY(i)-expectedTint.g)<1e-5&&Math.abs(tintAttr.getZ(i)-expectedTint.b)<1e-5);
+   }
+   if(nodeMaterials){const builder=new T.WGSLNodeBuilder(o,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/vDaughterTint/);assert.match(builder.fragmentShader,/vDaughterStyle/);}
+   else{assert.match(o.material.vertexShader,/instanceMatrix/);assert.match(o.material.fragmentShader,/vDaughterTint/);assert.match(o.material.fragmentShader,/spiritInk/);}
+ }
+ daughters.begin(camera,4);daughters.end();assert.equal(daughters.debugSnapshot().daughterVolumes,0);
+ daughters.dispose();
+}
+scene.remove(daughterRoot);daughterSource.geometry.dispose();daughterSource.material.dispose();assert.equal(scene.children.length,0);
 // Static casing geometry and direction are independent of live movement.
 const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
 const casingAnatomy={...anatomy,surfaceNode:()=>casingRoot};
@@ -136,8 +170,8 @@ context.HobunjiRenderer={nodeMaterials:false};
 const casingBatch=G.createBatch(scene,8);
 casingBatch.begin(camera,4);casingBatch.add('temperedFooting',casingAnatomy,0,{x:1,y:0});casingBatch.end();
 assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().pebbleAnchors,0);
-const stone=scene.children.find(o=>o.visible&&o.material?.vertexColors&&o.geometry?.userData?.iceFullPositions);assert.ok(stone);const stoneMatrix=stone.matrix.clone();
-casingBatch.begin(camera,5);casingBatch.add('temperedFooting',casingAnatomy,0,{x:-1,y:0});casingBatch.end();assert.ok(stoneMatrix.equals(stone.matrix));
+const stone=scene.children.find(o=>o.visible&&o.material?.vertexColors&&o.geometry?.userData?.crystalShell);assert.ok(stone);const stoneMatrix=stone.matrix.clone(),stoneGeometry=stone.geometry;assert.ok(stoneGeometry.userData.crystalShell.spikes>0);assert.equal(stoneGeometry.userData.crystalShell.direction.join(','),'0,0,-1');assert.equal(stoneGeometry.getAttribute('position').count/3,stoneGeometry.userData.crystalShell.sourceTriangles+14*stoneGeometry.userData.crystalShell.spikes);
+casingBatch.begin(camera,5);casingBatch.add('temperedFooting',casingAnatomy,0,{x:-1,y:0});casingBatch.end();assert.ok(stoneMatrix.equals(stone.matrix));assert.equal(stone.geometry,stoneGeometry);
 casingBatch.begin(camera,6);casingBatch.add('frostbittenStamina',casingAnatomy);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().limbWarpDraws,0);
 casingBatch.begin(camera,7);casingBatch.add('leadboundStamina',casingAnatomy,0,null,undefined,null,null,.5);casingBatch.end();assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(scene.children.find(o=>o.visible&&o.material?.name==='gpu_magic_lead_wrap_glsl').material.uniforms.progress.value,.5);
 casingBatch.dispose();scene.remove(casingRoot);assert.equal(scene.children.length,0);
