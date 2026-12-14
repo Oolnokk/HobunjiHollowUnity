@@ -1218,6 +1218,17 @@
       }
       return null;
     },
+    syncForRender(rig) {
+      // Runs a rig's render-time solve now (same sentinel hook, so the per-frame
+      // de-duplication still applies) for presentation that must see the final pose
+      // before three.js uploads geometry (js/camera-relative-hand-geometry.js).
+      for (const record of managed) {
+        if (record.rig !== rig) continue;
+        record.syncSentinel?.onBeforeRender?.();
+        return true;
+      }
+      return false;
+    },
     syncNow() {
       const results = [];
       for (const record of managed) {

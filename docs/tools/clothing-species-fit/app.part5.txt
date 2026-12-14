@@ -406,6 +406,7 @@ async function ensureRigRuntime(){
       'js/GLTFLoader.js',
       'js/portrait-utils.js',
       'js/npc-avatar-preview-utils.js',
+      'js/character-spine.js', // The portrait spline (spine nodes to the neck pivot); without it the nodes collapse and the head sits too high, unlike the game.
       'js/png-plane-avatar.js',
       'js/leg-bones.js',
       'js/procedural-leg-animation.js',
