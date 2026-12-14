@@ -57,6 +57,18 @@ for(const object of [main,warp,rocks]){const builder=new T.WGSLNodeBuilder(objec
 planar.begin(camera,2);planar.add('windblownStamina',anatomy,0,{x:-1,y:0});planar.end();main.getMatrixAt(0,b);assert.ok(a.elements[0]*b.elements[0]<0,'reversing imposed wind reverses streak direction');assert.equal(planar.debugSnapshot().canonicalFireAnchors,0);assert.equal(retired,8);
 planar.dispose();assert.equal(scene.children.length,0);
 delete context.AuthoredFurniture;
+// Pure refraction contributes no tinted instances, but counts against the
+// same admission cap and is lifted above the anatomical head.
+context.HobunjiRenderer={nodeMaterials:true};
+const halo=G.createBatch(scene,1);halo.begin(camera,1);halo.add('dementedStamina',anatomy);halo.add('guardianHealth',anatomy);halo.end();
+const h=halo.debugSnapshot();assert.equal(h.anchors,1);assert.equal(h.lightAnchors,0);assert.equal(h.pureHalos,1);assert.equal(h.warpAnchors,1);assert.equal(h.dropped,1);
+const haloMesh=scene.children.find(o=>o.name==='gpu_magic_warp_batch'),haloMatrix=new T.Matrix4();haloMesh.getMatrixAt(0,haloMatrix);
+assert.ok(haloMatrix.elements[13]>.7,'pure halo sits above the head');
+assert.equal(scene.children.find(o=>o.name==='gpu_magic_status_batch').visible,false);
+const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scene;hb.build();assert.match(hb.fragmentShader,/textureLoad|textureSample/);
+halo.dispose();assert.equal(scene.children.length,0);
+context.HobunjiRenderer={nodeMaterials:false};
+const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,0);noWarp.dispose();
 // Real status owner with real mesh and a synthetic rig/clock. Existing legacy
 // recipe tests separately cover blood/puffs and their reserved budgets.
 let tick,enabled=false,clock=0;

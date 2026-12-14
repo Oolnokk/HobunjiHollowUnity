@@ -7,7 +7,8 @@ const profile=(anchors,tint,shape,frequency,speed,size)=>Object.freeze({anchors,
 // Palette and anatomical metaphors originate in the existing editor recipes.
 // Shape 0: wind arcs; 1: seals; 2: sparks; 3: hanging/ascending threads;
 // 4: crystalline glints; 5: illusory double pulses; 6: directional wind;
-// 7: local blizzard; 8: Hronal forge/stone; 9: Kanthic inward shadow.
+// 7: contained storm volume; 8: Hronal forge/stone; 9: Kanthic inward shadow;
+// 10: pure refraction knockout halo (never submits a tinted aura).
 const profiles=Object.freeze({
  furiousStamina:profile(HANDS,0xff8850,8,7,2.8,.54),
  unshackledStamina:profile(HANDS,0xdac1ff,0,3,1.9,.57),
@@ -24,7 +25,7 @@ const profiles=Object.freeze({
  temperedFooting:profile(FEET,0xecae6c,8,6,.65,.58),
  pactHealth:profile(HEAD,0x976ec9,9,8,-.75,.73),
  guardianHealth:profile(HEAD,0xf4f0e7,1,4,-.4,.68),
- dementedStamina:profile(HEAD,0xc493de,5,3,-2.1,.80),
+ dementedStamina:profile(HEAD,0x000000,10,4,2.0,1.08),
  panickedStamina:profile(HEAD,0xffae55,2,9,3.9,.72),
  hypedStamina:profile(HANDS,0xffef9b,5,4,3.6,.63),
  entrancedHealth:profile(EYES,0xd2a0ee,5,6,.9,.57),
@@ -38,7 +39,7 @@ const profiles=Object.freeze({
  lingering:profile(FEET,0x91a4ba,3,4,.5,.55),
  aggravated:profile(HANDS,0xe77e83,2,5,1.75,.54)
 });
-const replacesLegacy=id=>profiles[id]?.shape>=6; // Only the revised planar families replace the old preview particles.
+const replacesLegacy=id=>profiles[id]?.shape>=6; // Planar volumes and the colorless Fey halo replace old preview particles.
 const ids=Object.freeze(Object.keys(profiles)),capacity=128; // One scene-wide draw, with player admission first.
 const vertexShader='attribute vec3 magicTint; attribute vec4 magicStyle; varying vec2 vMagicUv; varying vec3 vMagicTint; varying vec4 vMagicStyle; void main(){vMagicUv=uv;vMagicTint=magicTint;vMagicStyle=magicStyle;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}';
 const fragmentShader=`uniform float uTime;
@@ -58,21 +59,34 @@ void main(){
  float curveY=fract((p.y+1.0)*4.0)-.5-.24*sin(p.x*4.0+row*1.8);
  float taper=sin(u*3.14159);
  float wind=band(curveY,.115*max(.2,taper))*smoothstep(.05,.32,taper);
- float whirl=a*3.0+r*13.0-t*1.8;
- float snow=band(fract((a+3.14159)*2.7+t*.24)-.5,.13)*band(fract(r*7.0+t*.28+sin(a*7.0)*.22)-.5,.12);
- float blizzard=max(snow,band(sin(whirl),.20)*(.22+.32*sin(a*5.0-t)));
- float forge=sparks*.48+band(r-.60,.06)*smoothstep(.55,.96,sin(a*5.0-t))*.25;
- float shadow=exp(-r*r*5.2)*.75+band(sin(a*4.0-r*18.0-t*1.6),.28)*(.30+.18*sin(r*19.0+t));
+ // Analytic light-volume impostor: sphere chord, near/far surfaces and a
+ // soft finite boundary. The wind ribbons circulate around three latitudes.
+ float chord=sqrt(max(0.0,1.0-r*r));
+ float latitude=p.y*.92+p.x*.28;
+ float front=atan(p.x,max(.001,chord)),back=atan(p.x,-max(.001,chord));
+ float belts=band(sin(latitude*10.5),.19);
+ float frontFlow=pow(max(0.0,sin(front*2.0-t+latitude*3.0)),1.8);
+ float backFlow=pow(max(0.0,sin(back*2.0-t+latitude*3.0)),1.8);
+ float blizzard=belts*max(frontFlow,backFlow*.30);
+ float forge=band(sin(a*3.0+r*7.0-t*.65),.25)*.24;
+ float shadow=band(sin(a*4.0-r*16.0-t*1.6),.30)*.45;
+ float shell=1.0-smoothstep(.86,1.0,r);
+ float rim=band(r-.78,.16)*.30;
+ float volume=(.27+.30*chord+rim)*shell;
  float ink=style<.5?arcs:style<1.5?seals:style<2.5?sparks:style<3.5?threads:style<4.5?crystals:style<5.5?echoes:style<6.5?wind:style<7.5?blizzard:style<8.5?forge:shadow;
- float alpha=clamp(ink*(style>5.5?1.0:pulse)*(1.0-smoothstep(.72,1.0,r)),0.0,.88);
+ float legacyAlpha=ink*pulse*(1.0-smoothstep(.72,1.0,r));
+ float interior=ink*shell;
+ float alpha=clamp(style<5.5?legacyAlpha:volume+interior*.42,0.0,.94);
  vec3 rgb=mix(vMagicTint,vec3(1.0),min(1.0,ink)*.22);
- if(style>8.5)rgb=mix(vec3(.015,.009,.028),vMagicTint*.47,smoothstep(.24,.85,r)*.65);
+ if(style>5.5)rgb=mix(vMagicTint,vec3(1.0),clamp(.18*chord+.48*interior+rim,0.0,.86));
+ if(style>7.5&&style<8.5)rgb=mix(vMagicTint*.65,vec3(1.0,.85,.37),clamp(chord*.62+interior*.30,0.0,1.0));
+ if(style>8.5)rgb=mix(vec3(.012,.007,.023),vMagicTint*.62,clamp(rim*1.7+interior*.65,0.0,.85));
  gl_FragColor=vec4(rgb,alpha);
 }`;
 function makeMaterial(T){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,blending:T.NormalBlending,side:T.DoubleSide};
  if(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial){
-   const N=T.TSL,{uv,attribute,varying,uniform,vec3,vec4,length,atan,sin,cos,abs,pow,max,min,smoothstep,mix,clamp,step,fract,floor,exp}=N;
+   const N=T.TSL,{uv,attribute,varying,uniform,vec3,vec4,length,atan,sin,cos,abs,pow,max,min,smoothstep,mix,clamp,step,fract,floor,exp,sqrt}=N;
    const m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_status_tsl';
    const clock=uniform(0);m.uniforms={uTime:clock};
    const p=uv().mul(2).sub(1),r=length(p),a=atan(p.y,p.x);
@@ -88,17 +102,25 @@ function makeMaterial(T){
    const row=floor(p.y.add(1).mul(4)),u=fract(p.x.mul(.9).sub(t.mul(.35)).add(sin(row.mul(17)).mul(.49)));
    const curveY=fract(p.y.add(1).mul(4)).sub(.5).sub(sin(p.x.mul(4).add(row.mul(1.8))).mul(.24)),taper=sin(u.mul(Math.PI));
    const wind=smoothstep(max(.2,taper).mul(.04025),max(.2,taper).mul(.115),abs(curveY)).oneMinus().mul(smoothstep(.05,.32,taper));
-   const whirl=a.mul(3).add(r.mul(13)).sub(t.mul(1.8));
-   const snow=band(fract(a.add(Math.PI).mul(2.7).add(t.mul(.24))).sub(.5),.13).mul(band(fract(r.mul(7).add(t.mul(.28)).add(sin(a.mul(7)).mul(.22))).sub(.5),.12));
-   const blizzard=max(snow,band(sin(whirl),.20).mul(sin(a.mul(5).sub(t)).mul(.32).add(.22)));
-   const forge=sparks.mul(.48).add(band(r.sub(.60),.06).mul(smoothstep(.55,.96,sin(a.mul(5).sub(t)))).mul(.25));
-   const shadow=exp(r.mul(r).mul(-5.2)).mul(.75).add(band(sin(a.mul(4).sub(r.mul(18)).sub(t.mul(1.6))),.28).mul(sin(r.mul(19).add(t)).mul(.18).add(.30)));
+   const chord=sqrt(max(0,r.mul(r).oneMinus())),latitude=p.y.mul(.92).add(p.x.mul(.28));
+   const front=atan(p.x,max(.001,chord)),back=atan(p.x,max(.001,chord).negate());
+   const belts=band(sin(latitude.mul(10.5)),.19);
+   const frontFlow=pow(max(0,sin(front.mul(2).sub(t).add(latitude.mul(3)))),1.8),backFlow=pow(max(0,sin(back.mul(2).sub(t).add(latitude.mul(3)))),1.8);
+   const blizzard=belts.mul(max(frontFlow,backFlow.mul(.30)));
+   const forge=band(sin(a.mul(3).add(r.mul(7)).sub(t.mul(.65))),.25).mul(.24);
+   const shadow=band(sin(a.mul(4).sub(r.mul(16)).sub(t.mul(1.6))),.30).mul(.45);
+   const shell=smoothstep(.86,1,r).oneMinus(),rim=band(r.sub(.78),.16).mul(.30);
+   const volume=chord.mul(.30).add(.27).add(rim).mul(shell);
    // All planar and legacy styles share the same bounded quad batch.
    let ink=arcs;
    for(const [i,shape] of [seals,sparks,threads,crystals,echoes,wind,blizzard,forge,shadow].entries())ink=mix(ink,shape,step(i+.5,style.x));
-   const alpha=clamp(ink.mul(mix(pulse,1,step(5.5,style.x))).mul(smoothstep(.72,1,r).oneMinus()),0,.88);
-   const lit=mix(tint,vec3(1),min(1,ink).mul(.22)),dark=mix(vec3(.015,.009,.028),tint.mul(.47),smoothstep(.24,.85,r).mul(.65));
-   m.fragmentNode=vec4(mix(lit,dark,step(8.5,style.x)),alpha);
+   const interior=ink.mul(shell),legacyAlpha=ink.mul(pulse).mul(smoothstep(.72,1,r).oneMinus());
+   const alpha=clamp(mix(legacyAlpha,volume.add(interior.mul(.42)),step(5.5,style.x)),0,.94);
+   const lit=mix(tint,vec3(1),min(1,ink).mul(.22));
+   const glow=mix(tint,vec3(1),clamp(chord.mul(.18).add(interior.mul(.48)).add(rim),0,.86));
+   const hot=mix(tint.mul(.65),vec3(1,.85,.37),clamp(chord.mul(.62).add(interior.mul(.30)),0,1));
+   const dark=mix(vec3(.012,.007,.023),tint.mul(.62),clamp(rim.mul(1.7).add(interior.mul(.65)),0,.85));
+   m.fragmentNode=vec4(mix(mix(mix(lit,glow,step(5.5,style.x)),hot,step(7.5,style.x)),dark,step(8.5,style.x)),alpha);
    return m;
  }
  return new T.ShaderMaterial({...common,name:'gpu_magic_status_glsl',uniforms:{uTime:{value:0}},vertexShader,fragmentShader});
@@ -110,7 +132,7 @@ function makeMaterial(T){
 function warpMaterial(T,node){
  const common={transparent:true,depthTest:true,depthWrite:false,toneMapped:false,side:T.DoubleSide};
  if(node){
-   const N=T.TSL,{uv,attribute,varying,uniform,vec2,vec4,length,atan,sin,cos,exp,max,smoothstep,mix,step,clamp,screenUV,screenSize,viewportSharedTexture}=N;
+   const N=T.TSL,{uv,attribute,varying,uniform,vec2,vec4,length,atan,sin,cos,exp,max,min,abs,pow,smoothstep,mix,step,clamp,screenUV,screenSize,viewportSharedTexture}=N;
    const m=new T.NodeMaterial();Object.assign(m,common);m.name='gpu_magic_refraction_tsl';
    const time=uniform(0);m.uniforms={uTime:time};
    const p=uv().mul(2).sub(1),r=length(p),a=atan(p.y,p.x),style=varying(attribute('magicStyle','vec4'),'vMagicWarpStyle'),flow=varying(attribute('magicFlow','vec2'),'vMagicWarpFlow');
@@ -121,12 +143,23 @@ function warpMaterial(T,node){
    const pull=exp(r.mul(r).mul(-2.1)).mul(27).mul(smoothstep(.025,.18,r));
    let shift=mix(flow.mul(wind),radial.mul(blizzard).add(tangent.mul(3)),step(6.5,style.x));
    shift=mix(shift,radial.mul(pull).add(tangent.mul(4)),step(8.5,style.x)).mul(edge);
+   const haloP=vec2(p.x,p.y.mul(2.35)),haloR=length(haloP),ring=smoothstep(.025,.085,abs(haloR.sub(.62))).oneMinus();
+   let lens=ring,haloShift=haloP.div(max(.10,haloR)).mul(ring.mul(10));
+   for(let i=0;i<4;i++){
+     const orbit=t.add(i*Math.PI/2),center=vec2(cos(orbit).mul(.62),sin(orbit).mul(.62/2.35));
+     const d=p.sub(center),distance=length(d),angle=atan(d.y,d.x).sub(orbit.mul(.8));
+     const starRadius=cos(angle.mul(5)).mul(.045).add(.105);
+     const mask=smoothstep(.0,.025,distance.sub(starRadius)).oneMinus();
+     lens=max(lens,mask);haloShift=haloShift.add(d.div(max(.025,distance)).mul(mask.mul(18)));
+   }
+   const pure=step(9.5,style.x);
+   shift=mix(shift,haloShift,pure);
    const sample=viewportSharedTexture(clamp(screenUV.add(shift.mul(vec2(1,-1)).div(screenSize)),.001,.999)).rgb;
-   m.fragmentNode=vec4(sample,edge.mul(mix(.55,.9,step(8.5,style.x))));return m;
+   m.fragmentNode=vec4(sample,mix(edge.mul(mix(.55,.9,step(8.5,style.x))),lens,pure));return m;
  }
  return new T.ShaderMaterial({...common,depthTest:false,name:'gpu_magic_refraction_glsl',uniforms:{uTime:{value:0},sceneColor:{value:null},sceneDepth:{value:null},resolution:{value:new T.Vector2(1,1)}},
  vertexShader:'attribute vec4 magicStyle;attribute vec2 magicFlow;varying vec2 vUv;varying vec4 vStyle;varying vec2 vFlow;void main(){vUv=uv;vStyle=magicStyle;vFlow=magicFlow;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}',
- fragmentShader:'uniform sampler2D sceneColor,sceneDepth;uniform vec2 resolution;uniform float uTime;varying vec2 vUv,vFlow;varying vec4 vStyle;void main(){vec2 screen=gl_FragCoord.xy/resolution;if(gl_FragCoord.z>texture2D(sceneDepth,screen).x+.00015)discard;vec2 p=vUv*2.0-1.0;float r=length(p),a=atan(p.y,p.x),t=uTime*vStyle.z+vStyle.w;vec2 radial=p/max(.13,r),tangent=vec2(-radial.y,radial.x);float edge=1.0-smoothstep(.55,.99,r);vec2 shift=mix(vFlow*sin(p.x*8.0-t*2.0+sin(p.y*8.0)*.8)*8.0,radial*sin(a*4.0+r*14.0-t)*9.0+tangent*3.0,step(6.5,vStyle.x));shift=mix(shift,radial*exp(-r*r*2.1)*27.0*smoothstep(.025,.18,r)+tangent*4.0,step(8.5,vStyle.x))*edge;gl_FragColor=vec4(texture2D(sceneColor,clamp(screen+shift/resolution,vec2(.001),vec2(.999))).rgb,edge*mix(.55,.9,step(8.5,vStyle.x)));\n#include <encodings_fragment>\n}'});
+ fragmentShader:'uniform sampler2D sceneColor,sceneDepth;uniform vec2 resolution;uniform float uTime;varying vec2 vUv,vFlow;varying vec4 vStyle;void main(){vec2 screen=gl_FragCoord.xy/resolution;if(gl_FragCoord.z>texture2D(sceneDepth,screen).x+.00015)discard;vec2 p=vUv*2.0-1.0;float r=length(p),a=atan(p.y,p.x),t=uTime*vStyle.z+vStyle.w;vec2 radial=p/max(.13,r),tangent=vec2(-radial.y,radial.x);float edge=1.0-smoothstep(.55,.99,r);vec2 shift=mix(vFlow*sin(p.x*8.0-t*2.0+sin(p.y*8.0)*.8)*8.0,radial*sin(a*4.0+r*14.0-t)*9.0+tangent*3.0,step(6.5,vStyle.x));shift=mix(shift,radial*exp(-r*r*2.1)*27.0*smoothstep(.025,.18,r)+tangent*4.0,step(8.5,vStyle.x))*edge;float alpha=edge*mix(.55,.9,step(8.5,vStyle.x));if(vStyle.x>9.5){vec2 hp=vec2(p.x,p.y*2.35);float hr=length(hp),ring=1.0-smoothstep(.025,.085,abs(hr-.62));alpha=ring;shift=hp/max(.10,hr)*ring*10.0;for(int i=0;i<4;i++){float orbit=t+float(i)*1.5707963;vec2 d=p-vec2(cos(orbit)*.62,sin(orbit)*.62/2.35);float distance=length(d),angle=atan(d.y,d.x)-orbit*.8;float starRadius=.105+.045*cos(angle*5.0);float mask=1.0-smoothstep(0.0,.025,distance-starRadius);alpha=max(alpha,mask);shift+=d/max(.025,distance)*mask*18.0;}}if(alpha<.001)discard;gl_FragColor=vec4(texture2D(sceneColor,clamp(screen+shift/resolution,vec2(.001),vec2(.999))).rgb,alpha);\n#include <encodings_fragment>\n}'});
 }
 function makeAuxMesh(T,scene,geo,mat,cap,name){
  const mesh=new T.InstancedMesh(geo,mat,cap);mesh.name=name;mesh.count=0;mesh.visible=false;mesh.frustumCulled=false;mesh.raycast=()=>{};mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;mesh.userData.particleCompositor=true;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh);return mesh;
@@ -197,9 +230,9 @@ function createBatch(scene,limit=capacity,options={}){
    slot.anchor.position.copy(position);slot.anchor.visible=true;fireCount++;return true;
  }
  const slotProfiles=new Array(cap),slotPhases=new Float32Array(cap); // Palette/style buffers change only when slot ownership changes.
- let count=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
+ let count=0,admitted=0,pureHalos=0,dropped=0,ready=false,disposed=false,appearanceDirty=false,uploadBytes=0;
  function begin(camera,time){
-   count=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
+   count=0;admitted=0;pureHalos=0;dropped=0;warpCount=0;pebbleCount=0;fireCount=0;appearanceDirty=false;uploadBytes=0;ready=!!camera&&!disposed;
    fireDelta=previousTime===null?.05:Math.max(0,Math.min(.05,time-previousTime));previousTime=time;
    if(!ready)return;
    scene.updateWorldMatrix(true,false);inverse.copy(scene.matrixWorld).invert();
@@ -212,14 +245,20 @@ function createBatch(scene,limit=capacity,options={}){
    let localizedFire=false,fx=1,fy=0;billboardRotation.copy(cameraRotation);
    if(p.shape===6&&direction){flow.set(Number(direction.x)||0,0,Number(direction.y)||0).applyQuaternion(viewRotation);const angle=Math.atan2(flow.y,flow.x);if(flow.x*flow.x+flow.y*flow.y>1e-8){fx=Math.cos(angle);fy=Math.sin(angle);billboardRotation.multiply(roll.setFromAxisAngle(axis,angle));}}
    for(let i=0;i<p.anchors.length;i++){
-     if(count>=cap){dropped++;continue;}
+     if(admitted>=cap){dropped++;continue;}
      if(!anatomy.resolve(p.anchors[i],position)||!Number.isFinite(position.x+position.y+position.z))continue;
      // A tiny camera-facing offset avoids burying a cue inside the hand/portrait,
      // but normal world depth still occludes it behind walls and other actors.
-     position.addScaledVector(toward,.055).applyMatrix4(inverse);
+     position.addScaledVector(toward,.055);
+     if(p.shape===10)position.y+=.38; // Above the head, not painted on the face.
+     position.applyMatrix4(inverse);
      scale.set(p.size*(p.shape===6?1.55:1),p.size,p.size);matrix.compose(position,billboardRotation,scale);
-     mesh.setMatrixAt(count,matrix);
      const slotPhase=Math.fround(phase+i*.87);
+     if(p.shape===10){
+       if(node||warpContext?.canRefraction){warp??=aux('warp');addAux(warp,warpCount++,p,slotPhase,1,0);pureHalos++;admitted++;}
+       continue; // No tinted quad, not even on unsupported renderers.
+     }
+     admitted++;mesh.setMatrixAt(count,matrix);
      if(slotProfiles[count]!==p||slotPhases[count]!==slotPhase){
        slotProfiles[count]=p;slotPhases[count]=slotPhase;appearanceDirty=true;
        tint.setHex(p.tint);colors.setXYZ(count,tint.r,tint.g,tint.b);
@@ -241,7 +280,7 @@ function createBatch(scene,limit=capacity,options={}){
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-count,debugSnapshot:()=>({anchors:count,dropped,capacity:cap,uploadBytes,drawCalls:Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount,warpAnchors:warpCount,pebbleAnchors:pebbleCount,canonicalFireAnchors:fireCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount,warpAnchors:warpCount,pebbleAnchors:pebbleCount,canonicalFireAnchors:fireCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);

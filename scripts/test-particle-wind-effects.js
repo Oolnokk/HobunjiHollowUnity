@@ -38,9 +38,9 @@ const unsupported=A.create({version:1,layers:[A.preset('shout-distortion-cheap')
 load('docs/js/gpu-magic-status-vfx.js');
 const G=context.GpuMagicStatusVfx,batch=G.createBatch(scene,16,{refractionContext:wind});
 const anatomy={resolve(id,out){return out.set(0,.5,0);}};
-batch.begin(camera,1);batch.add('pactHealth',anatomy);batch.add('windblownStamina',anatomy,0,{x:1,y:0});batch.end();
+batch.begin(camera,1);batch.add('pactHealth',anatomy);batch.add('windblownStamina',anatomy,0,{x:1,y:0});batch.add('dementedStamina',anatomy);batch.end();
 const extra=make(['shout-distortion-cheap']);extra.update(.2,camera);draws.length=0;wind.render(camera);
-assert.equal(batch.debugSnapshot().warpAnchors,3);assert.equal(wind.debugSnapshot().captures,1);assert.equal(wind.debugSnapshot().draws,3);assert.equal(draws.length,3);
+assert.equal(batch.debugSnapshot().warpAnchors,4);assert.equal(batch.debugSnapshot().pureHalos,1);assert.equal(batch.debugSnapshot().lightAnchors,3);assert.equal(wind.debugSnapshot().captures,1);assert.equal(wind.debugSnapshot().draws,3);assert.equal(draws.length,3);
 batch.dispose();extra.dispose();draws.length=0;wind.render(camera);assert.equal(draws.length,1);assert.equal(wind.debugSnapshot().captures,0);
 wind.dispose();wind.dispose();
 assert.ok(W.refractionFragment('heavy').includes('uv+shift*chromatic'));assert.ok(!W.refractionFragment('cheap').includes('uv+shift*chromatic'));

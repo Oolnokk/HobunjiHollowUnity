@@ -74,7 +74,7 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "Tiny turbulent blizzards around frozen hands and feet",
+      "metaphor": "A continuous pale luminous storm volume with curved wind ribbons circling within it",
       "gameplayCycle": false
     },
     {
@@ -166,7 +166,7 @@
       "category": "enhanced",
       "recipe": "status-moralizedStamina",
       "path": "afflictions/moralizedStamina.json",
-      "metaphor": "Small pale rotating blizzard around the head",
+      "metaphor": "A continuous pale luminous storm volume with curved wind ribbons circling within it",
       "gameplayCycle": false
     },
     {
@@ -238,7 +238,7 @@
       "category": "enhanced",
       "recipe": "status-currentStamina",
       "path": "afflictions/currentStamina.json",
-      "metaphor": "Fast local blue blizzards around the feet",
+      "metaphor": "A continuous pale luminous storm volume with curved wind ribbons circling within it",
       "gameplayCycle": false
     },
     {
@@ -274,7 +274,7 @@
       "category": "affliction",
       "recipe": "status-dementedStamina",
       "path": "afflictions/dementedStamina.json",
-      "metaphor": "Unstable violet afterimages spiral around the head",
+      "metaphor": "Colorless knockout halo with four orbiting star-shaped refraction lenses above the head",
       "gameplayCycle": false
     },
     {
