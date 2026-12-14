@@ -85,6 +85,7 @@
     REFRESH_MS,
     init,
     getStackItems,
+    invalidate() { cache.frame=-1;cache.builtAt=-Infinity; }, // Rare late registration of an otherwise unchanged alchemy payload.
     crossFrameEnabled: () => crossFrame,
     setCrossFrameEnabled(value) { crossFrame = value !== false; return crossFrame; },
     // Counters for the item-sprite diagnostics (Pixel Probe) and the perf log.
