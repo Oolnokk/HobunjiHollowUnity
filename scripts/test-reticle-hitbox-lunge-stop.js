@@ -527,6 +527,7 @@ assert(Math.abs(player.lungeDistancePx-448)<1e-6,'large mobility cannot magnify 
 player.lunging=false;
 // Predict the fixed endpoint from a real prior victim, not the full historical credit.
 const predictedVictim={x:100,y:0,health:100,areaId:'test',knockbackT:.2,knockbackVX:75,knockbackVY:0};
+deps.hostileObjects=[predictedVictim];
 const predictionHitTest={rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320,comboPursuitContacts:new Map([[predictedVictim,320]])};
 deps.beginCombatLunge(384,.4,0,predictionHitTest);
 assert(Math.abs(player.lungeDistancePx-83)<1e-6,'fixed endpoint uses remaining 15px knockback and 32px stop margin');
@@ -540,6 +541,18 @@ predictedVictim.y=200;
 deps.beginCombatLunge(384,.4,0,predictionHitTest);
 assert(Math.abs(player.lungeDistancePx-128)<1e-6,'off-axis receipt cannot fund pursuit toward empty space');
 player.lunging=false;
+predictedVictim.y=0;deps.hostileObjects=[];
+deps.beginCombatLunge(384,.4,0,predictionHitTest);
+assert(Math.abs(player.lungeDistancePx-128)<1e-6,'despawned prior victim cannot fund a new lunge');
+assert(!('comboPursuitContacts' in player.lungeHitTest),'movement state never retains actor receipt maps');
+player.lunging=false;
+const farVictim={...predictedVictim,x:500};
+deps.hostileObjects=[predictedVictim,farVictim];
+predictedVictim.x=400;
+const perTargetTest={...predictionHitTest,comboPursuitContacts:new Map([[predictedVictim,10],[farVictim,320]])};
+deps.beginCombatLunge(384,.4,0,perTargetTest);
+assert(Math.abs(player.lungeDistancePx-138)<1e-6,'nearer victim cannot borrow the farther victim’s receipt');
+player.lunging=false;deps.hostileObjects=[];
 delete windowStub.ResourceSystem;
 player.lunging=false;
 deps.beginCombatLunge(384, .4, 0, {rangePx:64, halfConeRad:Math.PI});

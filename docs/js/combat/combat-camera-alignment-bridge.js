@@ -151,6 +151,7 @@
         rayDistance: interval.enter,
         source: 'screen-reticle-box3',
         targetId: target.id ?? target.creatureKey ?? target.def?.label ?? null,
+        actor: target, // Private identity, stripped from the published snapshot.
       }; // Nearest exact hostile Box3 on the centered camera ray wins; no angular approximation or actor-center homing is introduced.
     }
     return best;
@@ -393,27 +394,42 @@
     return true;
   }
 
-  // Predict only once per committed ground pursuit, in the existing reticle bearing.
-  // Receipts authorize a finite bonus; the victim's present position and remaining
-  // impulse determine how much of that budget can actually be useful at impact.
-  function predictGroundPursuitCap(contacts, liveDeps, player, dirX, dirY, durationS, rangePx) {
+  // Predict once per commitment. Each previous victim can fund only its own receipt.
+  function predictPursuit(contacts, liveDeps, player, direction, origin, durationS, hitTest, exactActor, rawEarnedPx, directFlight) {
     const area = liveDeps.getCurrentArea?.();
-    const reach = Math.max(0, Number(rangePx) || 0) * LUNGE_CANCEL_RANGE_MULTIPLIER;
-    let cap = Infinity; // Nearest reachable prior victim wins; do not chase a farther bystander.
-    for (const target of contacts.keys()) {
+    const roster = liveDeps.hostileObjects;
+    const tile = Number(liveDeps.TILE) || 64;
+    const reach = Math.max(0, Number(hitTest.rangePx) || 0) * LUNGE_CANCEL_RANGE_MULTIPLIER;
+    const sharedPx = Math.max(0, Number(hitTest.comboPursuitBasePx) || 0); // Shared one-use opener allowance.
+    const {x:dirX,y:dirY,z:dirZ} = direction;
+    let best = null;
+    for (const [target, receiptPx] of contacts) {
       if (!target || !(target.health > 0) || target.areaId !== area || target._downed || target._deathTransitionStarted || target._denHidden || target._inCutscene
+        || (typeof roster?.has === 'function' ? !roster.has(target) : typeof roster?.includes === 'function' && !roster.includes(target))
         || window.BattleTactics?.hookOwnsMovement?.(target)) continue;
+      if (exactActor && hitTest.halfConeRad < Math.PI && target !== exactActor) continue;
       const prone = target.prone && target.proneThrowT > 0;
       const remaining = Math.max(0, Number(prone ? target.proneThrowT : target.knockbackT) || 0);
       const dt = Math.min(remaining, Math.max(0, Number(durationS) || 0));
-      const x = target.x - player.x + (Number(prone ? target.proneThrowVX : target.knockbackVX) || 0) * dt;
-      const y = target.y - player.y + (Number(prone ? target.proneThrowVY : target.knockbackVY) || 0) * dt;
-      const along = x * dirX + y * dirY;
-      const lateral = Math.abs(x * dirY - y * dirX);
-      if (!Number.isFinite(along) || along < 0 || lateral > reach) continue;
-      cap = Math.min(cap, Math.max(0, along - Math.sqrt(Math.max(0, reach * reach - lateral * lateral))));
+      const offsetX = (Number(prone ? target.proneThrowVX : target.knockbackVX) || 0) * dt;
+      const offsetZ = (Number(prone ? target.proneThrowVY : target.knockbackVY) || 0) * dt;
+      let x = target.x-player.x+offsetX, z = target.y-player.y+offsetZ, y = 0;
+      if (directFlight) {
+        const hitbox = window.RangedWeapons?.actorHitbox?.(target);
+        const box = hitbox?.box;
+        const center = hitbox?.center || (finiteBox(box) ? {x:(box.min.x+box.max.x)/2,y:(box.min.y+box.max.y)/2,z:(box.min.z+box.max.z)/2} : null);
+        if (!center || ![center.x,center.y,center.z].every(Number.isFinite)) continue;
+        x = (center.x-origin.x)*tile+offsetX; y = (center.y-origin.y)*tile; z = (center.z-origin.z)*tile+offsetZ;
+      }
+      if (![x,y,z].every(Number.isFinite)) continue;
+      const along = x*dirX+y*dirY+z*dirZ;
+      const lateralSq = Math.max(0,x*x+y*y+z*z-along*along);
+      if (lateralSq > reach*reach || along < -reach || (along < 0 && x*x+y*y+z*z > reach*reach)) continue;
+      const capPx = Math.max(0,along-Math.sqrt(Math.max(0,reach*reach-lateralSq)));
+      const earnedPx = Math.min(rawEarnedPx,sharedPx+Math.max(0,Number(receiptPx)||0));
+      if (!best || (target===exactActor && best.target!==exactActor) || (best.target!==exactActor && capPx<best.capPx)) best={capPx,earnedPx,target,offsetX,offsetZ};
     }
-    return Number.isFinite(cap) ? cap : null; // No aligned victim: discard the bonus, never launch toward an empty horizon.
+    return best;
   }
 
   function installCameraAuthoredLunge(liveDeps, rawInteractionRay, rawAimRay) {
@@ -430,9 +446,9 @@
       const wasAirborne = (!!player?.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY)) || player?._freeJump?.phase === 'air'; // Preserve true 3D pursuit when chaining in the air.
       const cookie = hitTest?.halfConeRad >= Math.PI; // Full-circle geometry has independent vertical travel.
       const inheritedFlightY = cookie && player?.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY) ? player.lungeFlightWorldY : null;
-      const exactReticleTarget = player
-        ? nearestReticleHostileTarget(liveDeps, rawInteractionRay, rawAimRay)
-        : null; // Exact hostile Box3 point wins whenever the center reticle ray actually intersects one.
+      const exactMatch = player ? nearestReticleHostileTarget(liveDeps, rawInteractionRay, rawAimRay) : null;
+      const {actor: exactActor, ...exactSnapshot} = exactMatch || {}; // Do not expose actor references through aim diagnostics.
+      const exactReticleTarget = exactMatch ? exactSnapshot : null; // Exact hostile Box3 point wins whenever the center reticle ray actually intersects one.
       const fallbackPoint = exactReticleTarget ? null : perspectivePoint(liveDeps); // No-target attacks still freeze the same stable horizon point the old melee path used.
       const pendingReticleTarget = exactReticleTarget || (fallbackPoint ? {
         point: { ...fallbackPoint },
@@ -452,7 +468,8 @@
       }; // Handed to the staged strike created immediately after this lunge request, whether native movement starts or is denied.
       pendingStagedMeleeCommit = stagedCommit;
       queuePendingCommitExpiry(stagedCommit);
-      const result = rawLunge.apply(this, arguments);
+      const {comboPursuitContacts: pursuitContacts, ...nativeHitTest} = hitTest || {}; // Receipts are commit-only, not persistent movement state.
+      const result = rawLunge.call(this, distancePx, durationS, hopUnits, hitTest ? nativeHitTest : null, horizontalOnly);
       if (!wasLunging) {
         activePlayerAerial = null; // A denied lunge cannot borrow a previous attack's wall-impact record.
         activeLungeMomentum = null;
@@ -520,10 +537,12 @@
         const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // Apply the shared scalar exactly once, to authored travel only.
         const rawEarnedPx = hitTest?.comboPursuit === true ? Math.min(Math.max(0, Number(hitTest.comboPursuitPx) || 0), Math.max(0, Number(distancePx) || 0)) : 0;
         const authoredScaledPx = Math.max(0, distancePx - rawEarnedPx) * mobility; // Includes Weightless/Leadbound and Heavy, before adding displacement credit.
-        const contacts = hitTest?.comboPursuitContacts;
-        const groundPrediction = rawEarnedPx > 0 && pitch <= 0 && !wasAirborne && !window.BattleTactics?.hasTransferredVault?.(player) && typeof contacts?.keys === 'function';
-        const predictiveCapPx = groundPrediction ? predictGroundPursuitCap(contacts, liveDeps, player, dirX, dirY, durationS, hitTest.rangePx) : null;
-        const earnedPx = groundPrediction && predictiveCapPx === null ? 0 : rawEarnedPx; // Aiming away from all landed victims cannot spend their credit.
+        const directPrediction = pitch > 0 || (wasAirborne && pitch >= 0); // True direct flight uses all three axes; ground travel uses XZ.
+        const predict = rawEarnedPx > 0 && !window.BattleTactics?.hasTransferredVault?.(player) && typeof pursuitContacts?.entries === 'function' && (!wasAirborne || directPrediction);
+        const predictionDirection = directPrediction ? {x:nx,y:ny,z:nz} : {x:dirX,y:0,z:dirY};
+        const prediction = predict ? predictPursuit(pursuitContacts, liveDeps, player, predictionDirection, origin, durationS, hitTest, exactActor, rawEarnedPx, directPrediction) : null;
+        const predictiveCapPx = prediction ? prediction.capPx * (directPrediction ? horizontal : 1) : null;
+        const earnedPx = predict ? (prediction?.earnedPx ?? 0) : rawEarnedPx; // No live aligned receipt: no extra movement.
         const effectiveDistancePx = authoredScaledPx + earnedPx; // Earned world pixels are additive after all attacker mobility multipliers.
         const profile = window.Combat?.meleeLungeProfile?.(
           effectiveDistancePx,
@@ -546,7 +565,14 @@
         player.lungeHopUnits = Math.max(0, Number(profile.hopUnits) || 0);
         player.lungeAimPitch = Number.isFinite(Number(profile.pitch)) ? Number(profile.pitch) : pitch;
         player.lungeDirectFlightStrength = Math.max(0, Math.min(1, Number(profile.directFlightStrength) || 0));
-        player.lungeVerticalTravelUnits = Number(profile.verticalTravelUnits) || 0;
+        const pathScale = prediction && directPrediction && projectedPx > EPSILON ? Math.min(1,player.lungeDistancePx/projectedPx) : prediction && directPrediction && horizontal <= EPSILON ? Math.min(1,prediction.capPx/Math.max(EPSILON,Math.abs(Number(profile.verticalTravelUnits)||0)*tile)) : 1; // Cap both components of the direct flight.
+        player.lungeVerticalTravelUnits = (Number(profile.verticalTravelUnits) || 0) * pathScale;
+        if (prediction?.target === exactActor && exactActor && activeLungeReticleTarget?.point) {
+          const predictedPoint = {...activeLungeReticleTarget.point,x:activeLungeReticleTarget.point.x+prediction.offsetX/tile,z:activeLungeReticleTarget.point.z+prediction.offsetZ/tile}; // Freeze predicted aim once; never track the victim during movement.
+          activeLungeReticleTarget.point=predictedPoint;
+          committedMeleeReticleTarget.point={...predictedPoint};
+          stagedCommit.target=cloneReticleTarget(committedMeleeReticleTarget);
+        }
         player.lungeFlightStartWorldY = Number.isFinite(flightStart) ? flightStart : (Number.isFinite(baseY) ? baseY : (player.lungeFlightStartWorldY || 0));
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
         if (cookie) player._cookieAirborne = Number.isFinite(inheritedFlightY) || !!vault || Math.abs(player.lungeVerticalTravelUnits) > .01;
@@ -568,7 +594,7 @@
         lungeAuthorityCount++;
         lastLunge = {
           direction: { x: nx, y: ny, z: nz },
-          targetPoint: point ? { ...point } : null,
+          targetPoint: activeLungeReticleTarget?.point ? {...activeLungeReticleTarget.point} : point ? {...point} : null,
           targetSource: committedTarget?.source || (point ? 'shared-perspective-point' : 'camera-ray-fallback'),
           targetId: committedTarget?.targetId ?? null,
           pointErrorDeg: 0,
