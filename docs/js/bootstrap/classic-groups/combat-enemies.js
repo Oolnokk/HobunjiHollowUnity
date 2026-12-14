@@ -10,7 +10,7 @@
     "js/combat/npc-duel-staging.js?v=20261213comboCycle1",
     "js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
-    "js/combat/combat-bandit.js?v=20261213repeatBombs",
+    "js/combat/combat-bandit.js?v=20261214burst75",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261207quickFinish9",
@@ -19,7 +19,7 @@
     "js/combat/combat-enemy-dodge.js?v=20261210movementComposer3",
     "js/combat/combat-maskbound-headtaker.js?v=20261202rigCombatGrowth1",
     "js/combat/combat-lich.js?v=20261210afflictionMasteries3",
-    "js/combat/combat-special-liches.js?v=20261210ruinImpactHeight1"
+    "js/combat/combat-special-liches.js?v=20261214burst75"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.

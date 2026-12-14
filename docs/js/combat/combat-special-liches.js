@@ -392,7 +392,9 @@
     if(dist>=tile*4.7||actor._specialMeleeCooldown>0||!window.Combat?.beginStagedAction)return {aimAngle:angle,moving,handled:true};
     const combo=window.Combat?.comboData,steps=combo?.swingCombo||[];
     const index=(actor._specialComboStep||0)%Math.max(1,steps.length||3);
-    const step=steps[index]||{windupS:.345,strikeS:.07,holdS:.43,returnS:.18,rangeMul:1,lungeMul:2,halfConeDeg:30,anim:'sweep'};
+    const authoredStep=steps[index]||{windupS:.345,strikeS:.07,holdS:.43,returnS:.18,rangeMul:1,lungeMul:2,halfConeDeg:30,anim:'sweep'};
+    const burstScale=deps?.combatBurstSpeedScale??window.Combat?.deps?.combatBurstSpeedScale??1; // Keep Azgarlu's three-dimensional flight and hammer strike synchronized.
+    const step={...authoredStep,windupS:(Number(authoredStep.windupS)||.345)/burstScale,strikeS:(Number(authoredStep.strikeS)||.07)/burstScale};
     const rangePx=tile*2.35*(Number(step.rangeMul)||1); // Azgarlu's oversized warhammer retains its current reach across the shared combo steps.
     const halfConeRad=Math.max(.75,(Number(step.halfConeDeg)||30)*Math.PI/180); // Large hammer arc remains readable while using real pitched 3D hitboxes.
     const pose=window.Combat?.comboStepPose?.('swingCombo',step)||step.pose||null;

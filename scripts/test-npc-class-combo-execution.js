@@ -18,7 +18,8 @@ function run(read,assert) {
   const B=window.BanditCombat,loadout={tap1:'swingCombo',comboManeuvers:['comboRapidOpener','comboWhirl','comboFinalBarrage']};
   const def={banditAbilityLoadout:loadout,weaponKey:'hatchet',attackDamage:20,attackRangePx:100,attackStaminaCost:10,attackCooldownS:1,attackTag:'sharp',weaponShapeStats:{power:1,speed:1,range:1}};
   const c={def,health:100,stamina:100,banditRank:'lieutenant',x:0,y:0,areaId:'test',state:'chase',_banditComboIndex:0};
-  B.init({player,TILE:64,HOSTILE_BITE_KNOCKBACK_PX_S:100,TOOL_ITEM_DEFS:{hatchet:{animStyle:'sweep'}},JUMP_BACK_DUR_S:.4,clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),damagePlayer(d,x,y,k,o){if(ambiguousBlock)return undefined;if(rejected)return false;hits.push({d,k,o});if(receiptDistance!==null)victim._knockbackCollisionImpact={intendedPx:receiptDistance};if(c._banditAction?.data?.attackOutcome)c._banditAction.data.attackOutcome.contact=true;return true;}});
+  const banditDeps={player,TILE:64,HOSTILE_BITE_KNOCKBACK_PX_S:100,TOOL_ITEM_DEFS:{hatchet:{animStyle:'sweep'}},JUMP_BACK_DUR_S:.4,clamp:(n,a,b)=>Math.max(a,Math.min(b,n)),damagePlayer(d,x,y,k,o){if(ambiguousBlock)return undefined;if(rejected)return false;hits.push({d,k,o});if(receiptDistance!==null)victim._knockbackCollisionImpact={intendedPx:receiptDistance};if(c._banditAction?.data?.attackOutcome)c._banditAction.data.attackOutcome.contact=true;return true;}};
+  B.init(banditDeps);
   function tick(){const stage=pending.shift();assert.ok(stage);stage.onStrike(stage);if(!stage.cancelled){stage.phase='done';stage.onComplete(stage);}return stage;}
   assert.equal(B.fireComboStep(c,def,loadout,victim),true);
   assert.equal(payments.length,1);assert.equal(payments[0],5*1.15);assert.equal(c._banditComboIndex,1);
@@ -67,6 +68,22 @@ function run(read,assert) {
   assert.ok(rangeReads>reads,'config changes invalidate the compiled profile');
   const oldReads=rangeReads;loadout.comboManeuvers[0]='comboAdvancingStrike';B.engagementReachPx(c,def,loadout,victim);
   assert.ok(rangeReads>oldReads,'changing an equipped maneuver invalidates its cached geometry');
+  // With real live tuning, an NPC combo retains its distance but both physical and staged clocks expand equally.
+  function measureBurst(scale){
+    banditDeps.combatBurstSpeedScale=scale;
+    B.init(banditDeps);
+    victim.x=180;
+    const actor={...c,def,health:100,stamina:100,x:0,y:0,_banditComboIndex:0,_banditLunging:false,_banditAction:null,_banditComboPursuit:null,_banditComboOpenerPx:0};
+    assert.equal(B.fireComboStep(actor,def,loadout,victim),true);
+    const action=pending.shift();assert.ok(action);
+    const result={distance:actor._banditLungeDistancePx,duration:actor._banditLungeDur,staged:action.windupS+action.strikeS};
+    action.cancel();B.cancelLunge(actor);return result;
+  }
+  const normal=measureBurst(1),slow=measureBurst(.75);
+  assert(normal.distance>0&&normal.duration>0);
+  assert.equal(slow.distance,normal.distance);
+  assert(Math.abs(slow.duration-normal.duration/.75)<1e-8);
+  assert(Math.abs(slow.staged-slow.duration)<1e-8);
 }
 run(path=>fs.readFileSync(path,'utf8'),assert);
 console.log('NPC class combo execution: payment, sequence, finisher, split effects, cancellation and rejection OK');

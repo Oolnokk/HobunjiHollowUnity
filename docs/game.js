@@ -843,6 +843,7 @@
       const PRONE_THROW_CREATURE_MIN_PX_S = 480; // Gives animals/bandits a minimum throw at the existing hostile-bite scale.
 
       function applyKnockback(target, fromX, fromY, speedPxS, popupCredit = false) {
+        const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Actual ground shove speed; authored impulse remains the collision distance budget.
         // Public movement callers may supply source metadata instead of the direct hit's precomputed credit.
         popupCredit = popupCredit === true || window.WorldPopupText?.isLocalCombatSource?.(popupCredit?.attacker) === true;
         const reelingMul = window.ResourceSystem?.timedDebuffModifier?.(target, 'knockbackTaken') ?? 1; // Reeling scales the shared impulse before branch/free-plane collision handling diverges.
@@ -853,7 +854,7 @@
         if (target._knockbackLedgeFall || target._cliffClimb?.phase === 'fall') {
           // Already descending: damage still lands, but another hit must not rewind the fall.
           if (target.prone) window.ImpactRagdollPlayback?.triggerTumble?.(target,
-            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
         const hitAngle = Math.atan2(target.y - fromY, target.x - fromX);
@@ -864,7 +865,7 @@
           if (target.prone) {
             window.PlayerJump?.knockProne?.();
             window.ImpactRagdollPlayback?.triggerTumble?.(target,
-              hitDirectionRelativeToFacing(target.angle, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+              hitDirectionRelativeToFacing(target.angle, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           }
           return;
         }
@@ -885,13 +886,13 @@
           }
           // Prone is immune to additional Footing loss, not to being physically
           // thrown. The dedicated prone throw has the existing swept wall/ledge collisions.
-          target.knockbackVX = Math.cos(hitAngle) * speedPxS;
-          target.knockbackVY = Math.sin(hitAngle) * speedPxS;
+          target.knockbackVX = Math.cos(hitAngle) * speedPxS * speedScale;
+          target.knockbackVY = Math.sin(hitAngle) * speedPxS * speedScale;
           startProneThrow(target, target === player, target === player ? target.angle : target.facing,
             hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), popupCredit);
           target.knockbackT = 0;
           window.ImpactRagdollPlayback?.triggerTumble?.(target,
-            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S);
+            hitDirectionRelativeToFacing(target === player ? target.angle : target.facing, target.x, target.y, fromX, fromY), PRONE_THROW_DUR_S / speedScale);
           return;
         }
         if (target.onBranch) {
@@ -935,9 +936,9 @@
           return;
         }
         const ang = Math.atan2(target.y - fromY, target.x - fromX);
-        target.knockbackT = KNOCKBACK_DUR_S;
-        target.knockbackVX = Math.cos(ang) * speedPxS;
-        target.knockbackVY = Math.sin(ang) * speedPxS;
+        target.knockbackT = KNOCKBACK_DUR_S / speedScale;
+        target.knockbackVX = Math.cos(ang) * speedPxS * speedScale;
+        target.knockbackVY = Math.sin(ang) * speedPxS * speedScale;
         window.KnockbackCollisionImpact?.begin?.(target, speedPxS, KNOCKBACK_DUR_S, popupCredit);
         // Getting hit always interrupts an in-progress combat lunge — without
         // this, resuming the lunge after knockback would interpolate from its
@@ -958,7 +959,9 @@
       function startProneThrow(entity, isPlayer, facingAngle, direction, popupCredit = false) {
         let vx = Number(entity.knockbackVX) || 0;
         let vy = Number(entity.knockbackVY) || 0;
-        const minSpeed = isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S;
+        const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Existing knockback velocities already carry this scale; the throw floor must match.
+        const minSpeed = (isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S) * speedScale;
+        const throwDurationS = PRONE_THROW_DUR_S / speedScale; // Keeps the original minimum and inherited throw distances.
         const existingSpeed = Math.hypot(vx, vy);
         if (existingSpeed > 1e-6) {
           const speed = Math.max(existingSpeed, minSpeed);
@@ -975,11 +978,11 @@
           vx = Math.cos(awayAngle) * minSpeed;
           vy = Math.sin(awayAngle) * minSpeed;
         }
-        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),PRONE_THROW_DUR_S,entity.x-vx,entity.y-vy,popupCredit))return;
-        entity.proneThrowT = PRONE_THROW_DUR_S;
+        if(window.BattleTactics?.preventKnockback?.(entity,Math.hypot(vx,vy),throwDurationS,entity.x-vx,entity.y-vy,popupCredit))return;
+        entity.proneThrowT = throwDurationS;
         entity.proneThrowVX = vx;
         entity.proneThrowVY = vy;
-        window.KnockbackCollisionImpact?.begin?.(entity, Math.hypot(vx, vy), PRONE_THROW_DUR_S, popupCredit);
+        window.KnockbackCollisionImpact?.begin?.(entity, Math.hypot(vx, vy), throwDurationS, popupCredit);
       }
 
       // Classifies where a hit landed relative to the victim's own facing,
@@ -1203,14 +1206,15 @@
           entity.proneThrowT = 0; entity.proneThrowVX = 0; entity.proneThrowVY = 0;
           window.KnockbackCollisionImpact?.cancel?.(entity); // Airborne gravity owns motion; a stale ground impulse must never resume after landing.
         }
+        const throwPoseDurationMultiplier = entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1; // Only an active ground throw stretches its authored fall pose; gravity-owned falls stay unchanged.
         if (!isPlayer) {
-          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: 1 });
+          window.ImpactRagdollPlayback?.triggerCreature(entity, 'breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
           return true;
         }
         player.somersaultRecovering = false;
         player.vx = 0; player.vy = 0;
         window.Combat?.cancelAllStaged?.();
-        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 });
+        window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: throwPoseDurationMultiplier });
         return true;
       }
 
@@ -1262,7 +1266,7 @@
           player.somersaultRecovering = false; // The old get-up callback must no longer clear prone while Knockdown is active.
           player.vx = 0; player.vy = 0;
           window.Combat?.cancelAllStaged?.();
-          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
+          window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
           return true;
         }
         return enterPronePose(entity, isPlayer, direction, !(Number(entity.footing) <= 0)); // A victim already at 0 Footing keeps the stronger genuine prone source.
@@ -33606,6 +33610,7 @@
         player,
         players,
         TILE,
+        combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
         hostileObjects,
         companionObjects,
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
@@ -34107,6 +34112,7 @@
 
       const NON_PLAYER_TOOL_HOLDER = Object.freeze({ kind: 'non-player' }); // No mastery, fresh base metal unless the caller passes the real holder.
       window.BanditCombat?.init({
+        get combatBurstSpeedScale() { return window.Combat?.deps?.combatBurstSpeedScale ?? 1; }, // BanditCombat has its own dependency bundle; read the authoritative combat tuning.
         isPaused: worldPaused, // The commander-led army pauses its abstract planner with the world (not with one co-op player's menu).
         isGameStarted: () => window.__hobunjiGameStarted === true, // Prevent abstract marching while the title/creator owns the world.
         rnd,
