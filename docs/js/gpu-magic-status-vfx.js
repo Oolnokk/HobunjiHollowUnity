@@ -426,7 +426,23 @@ function createLimbPool(T,scene,node,warpContext,limit){
 
 // Cosmetic casings reuse the furniture editor's faceted ice/stone geometry.
 // Default rig-forward is +Z: stone tips are fixed toward local -Z, not velocity.
-function createCasingPool(T,scene,limit){
+function leadWrapMaterial(T,node){
+ const center=new T.Vector3(),extent=new T.Vector3(1,1,1);
+ const common={transparent:false,depthTest:true,depthWrite:true,side:T.DoubleSide,toneMapped:false};
+ if(node){
+   const N=T.TSL,{uniform,positionLocal,normalView,varying,vec3,vec4,atan,smoothstep,abs,clamp,normalize}=N;
+   const u={center:uniform(center),extent:uniform(extent),progress:uniform(1)},m=new T.NodeMaterial();Object.assign(m,common);m.uniforms=u;
+   const q=positionLocal.sub(u.center).div(u.extent),v=varying(q,'vLeadLocal'),a=atan(q.x,q.z).add(Math.PI).div(2*Math.PI),edge=a.sub(u.progress);
+   const curl=smoothstep(0,.13,abs(edge)).oneMinus().mul(smoothstep(0,.1,u.progress)).mul(smoothstep(0,.1,u.progress.oneMinus())).mul(.12);
+   m.positionNode=positionLocal.add(vec3(q.x,0,q.z).mul(u.extent).mul(curl));
+   const angle=atan(v.x,v.z).add(Math.PI).div(2*Math.PI),lighting=abs(normalize(normalView).z).mul(.30).add(.70);
+   m.fragmentNode=N.Fn(()=>{N.If(angle.greaterThan(u.progress),()=>N.Discard());return vec4(vec3(.47,.50,.55).mul(lighting),1);})();m.name='gpu_magic_lead_wrap_tsl';return m;
+ }
+ return new T.ShaderMaterial({...common,name:'gpu_magic_lead_wrap_glsl',uniforms:{center:{value:center},extent:{value:extent},progress:{value:1}},
+ vertexShader:'uniform vec3 center,extent;uniform float progress;varying vec3 vQ,vN;void main(){vQ=(position-center)/extent;vN=normalize(normalMatrix*normal);float a=(atan(vQ.x,vQ.z)+3.14159265)/6.2831853;float curl=(1.-smoothstep(0.,.13,abs(a-progress)))*smoothstep(0.,.1,progress)*smoothstep(0.,.1,1.-progress)*.12;vec3 p=position+vec3(vQ.x,0.,vQ.z)*extent*curl;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',
+ fragmentShader:'uniform float progress;varying vec3 vQ,vN;void main(){float a=(atan(vQ.x,vQ.z)+3.14159265)/6.2831853;if(a>progress)discard;gl_FragColor=vec4(vec3(.47,.50,.55)*(.7+.3*abs(normalize(vN).z)),1.);}'});
+}
+function createCasingPool(T,scene,limit,node){
  const slots=[],cap=Math.min(24,limit*2),geo=new T.SphereGeometry(.5,12,8),metal=new T.MeshStandardMaterial({color:0x777e88,metalness:.65,roughness:.55});
  const center=new T.Vector3(),extent=new T.Vector3(),matrix=new T.Matrix4(),offset=new T.Matrix4(),inv=new T.Matrix4(),local=new T.Matrix4(),rotation=new T.Matrix4(),fit=new T.Matrix4(),q=new T.Quaternion(),scale=new T.Vector3(),box=new T.Box3();
  const bounds=new WeakMap(),generated=new Map();let used=0; // Fit only once per actual foot root; never scan vertices in a frame.
@@ -442,19 +458,19 @@ function createCasingPool(T,scene,limit){
    root.traverse(o=>{if(!o.isMesh||!o.visible||!o.geometry?.attributes?.position)return;if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();if(!o.geometry.boundingBox)return;meshes.push(o);box.union(o.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(local,o.matrixWorld)));});
    if(box.isEmpty())return null;b={meshes,center:box.getCenter(new T.Vector3()),size:box.getSize(new T.Vector3())};bounds.set(root,b);return b;
  }
- function emit(g,m,world,sx,sy,sz,b){if(used>=cap)return;let o=slots[used++];if(!o){o=new T.Mesh(g,m);o.matrixAutoUpdate=false;o.frustumCulled=false;o.raycast=()=>{};o.userData.noOutline=true;scene.add(o);slots.push(o);}o.geometry=g;o.material=m;o.visible=true;offset.makeScale(sx,sy,sz);offset.setPosition(b.x*(1-sx),b.y*(1-sy),b.z*(1-sz));o.matrix.multiplyMatrices(world,offset);o.matrixWorldNeedsUpdate=true;}
+ function emit(g,m,world,sx,sy,sz,b,wrap=null){if(used>=cap)return;let o=slots[used++];if(!o){o=new T.Mesh(g,m);o.matrixAutoUpdate=false;o.frustumCulled=false;o.raycast=()=>{};o.userData.noOutline=true;scene.add(o);slots.push(o);}if(wrap!==null){const lead=o.userData.leadMaterial??=leadWrapMaterial(T,node);const u=lead.uniforms;u.progress.value=wrap;u.center.value.copy(b);if(!g.boundingBox)g.computeBoundingBox();g.boundingBox.getSize(u.extent.value).multiplyScalar(.5);u.extent.value.set(Math.max(.0001,u.extent.value.x),Math.max(.0001,u.extent.value.y),Math.max(.0001,u.extent.value.z));m=lead;}o.geometry=g;o.material=m;o.visible=true;offset.makeScale(sx,sy,sz);offset.setPosition(b.x*(1-sx),b.y*(1-sy),b.z*(1-sz));o.matrix.multiplyMatrices(world,offset);o.matrixWorldNeedsUpdate=true;}
  return {begin(){used=0;inv.copy(scene.matrixWorld).invert();},add(id,root,position,amount){
    if(used>=cap||!(amount>0))return;const t=Math.max(.001,Math.min(1,amount)),ease=t*t*(3-2*t),b=root&&binding(root);
    if(id==='leadboundStamina'){
-     if(b){root.updateWorldMatrix(true,true);for(const o of b.meshes){if(!o.visible)continue;matrix.multiplyMatrices(inv,o.matrixWorld);const c=o.geometry.boundingBox.getCenter(center);emit(o.geometry,metal,matrix,1.07,1.08*ease,1.07,c);}return;}
-     matrix.compose(position,q.identity(),scale.set(.36,.27,.42));emit(geo,metal,matrix,1,ease,1,center.set(0,0,0));return;
+     if(b){root.updateWorldMatrix(true,true);for(const o of b.meshes){if(!o.visible)continue;matrix.multiplyMatrices(inv,o.matrixWorld);const c=o.geometry.boundingBox.getCenter(center);emit(o.geometry,metal,matrix,1.07,1.08,1.07,c,ease);}return;}
+     matrix.compose(position,q.identity(),scale.set(.36,.27,.42));emit(geo,metal,matrix,1,1,1,center.set(0,0,0),ease);return;
    }
    const mesh=spike(id);if(!mesh)return;
    if(b){root.updateWorldMatrix(true,false);matrix.multiplyMatrices(inv,root.matrixWorld);center.copy(b.center);extent.copy(b.size);}else{matrix.makeTranslation(position.x,position.y,position.z);center.set(0,0,0);extent.set(.36,.27,.42);}
    fit.makeScale(Math.max(.08,extent.x),Math.max(.08,extent.y)*ease,Math.max(.08,extent.z));fit.setPosition(center.x,center.y,center.z);
    rotation.makeRotationX(id==='temperedFooting'?-Math.PI*.46:Math.PI);matrix.multiply(fit).multiply(rotation);
    emit(mesh.geometry,mesh.material,matrix,1,1,1,center.set(0,0,0));
- },end(){for(let i=used;i<slots.length;i++){slots[i].visible=false;slots[i].geometry=geo;slots[i].material=metal;}return used;},dispose(){for(const o of slots)scene.remove(o);for(const o of generated.values()){o.geometry.dispose();o.material.dispose();}geo.dispose();metal.dispose();}};
+ },end(){for(let i=used;i<slots.length;i++){slots[i].visible=false;slots[i].geometry=geo;slots[i].material=metal;}return used;},dispose(){for(const o of slots){scene.remove(o);o.userData.leadMaterial?.dispose();}for(const o of generated.values()){o.geometry.dispose();o.material.dispose();}geo.dispose();metal.dispose();}};
 }
 // A daughter remains a genuine small 3D volume after the parent neck separates.
 // Two lazy instanced meshes; no independent particle simulation or per-frame allocation.
@@ -468,7 +484,7 @@ function createMitosisPool(T,scene,limit){
    const travel=(cycle-.25)/.73,rad=size*(.12+.12*Math.min(1,travel*3))*(1-.7*Math.max(0,(travel-.75)*4));
    p.copy(origin);p.x+=Math.sin(seed*2.3)*size*.3*travel;p.z+=Math.cos(seed*2.3)*size*.3*travel;p.y+=(fall?-1:1)*size*(.32+(fall?travel*travel:travel)*1.65);
    scale.setScalar(Math.max(.0001,rad*2));matrix.compose(p,q,scale);const o=fall?(drops??=mesh(true)):(bubbles??=mesh(false));o.setMatrixAt(index,matrix);o.setColorAt(index,color.setHex(profile.tint));if(fall)d++;else n++;
- },end(){for(const [o,count] of [[bubbles,n],[drops,d]]){if(!o)continue;o.count=count;o.visible=count>0;if(count){o.instanceMatrix.needsUpdate=true;if(o.instanceColor)o.instanceColor.needsUpdate=true;}}return n+d;},dispose(){for(const o of [bubbles,drops]){if(!o)continue;scene.remove(o);o.material.dispose();o.dispose?.();}sphere?.dispose();drop?.dispose();}};
+ },end(){for(const [o,count] of [[bubbles,n],[drops,d]]){if(!o)continue;o.count=count;o.visible=count>0;if(count){o.instanceMatrix.needsUpdate=true;if(o.instanceColor)o.instanceColor.needsUpdate=true;}}return n+d;},drawCalls(){return Number(n>0)+Number(d>0);},dispose(){for(const o of [bubbles,drops]){if(!o)continue;scene.remove(o);o.material.dispose();o.dispose?.();}sphere?.dispose();drop?.dispose();}};
 }
 function createBatch(scene,limit=capacity,options={}){
  const T=global.THREE;if(!scene||!T?.InstancedMesh||!T?.InstancedBufferAttribute)return null;
@@ -490,7 +506,7 @@ function createBatch(scene,limit=capacity,options={}){
  const viewRotation=new T.Quaternion(),billboardRotation=new T.Quaternion(),roll=new T.Quaternion(),axis=new T.Vector3(0,0,1),flow=new T.Vector3(); // Project actual world movement direction into the camera-facing wind artwork.
  const node=!!(global.HobunjiRenderer?.nodeMaterials&&T.TSL&&T.NodeMaterial),warpContext=options.refractionContext;
  let warp=null,pebbles=null,warpCount=0,pebbleCount=0,fireCount=0,fireSource=options.fireTemplate||null,loadingFire=false,previousTime=null,fireDelta=0;
- const limbs=createLimbPool(T,scene,node,warpContext,cap),casings=createCasingPool(T,scene,cap),mitosis=createMitosisPool(T,scene,cap);let casingCount=0,daughterCount=0;let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
+ const limbs=createLimbPool(T,scene,node,warpContext,cap),casings=createCasingPool(T,scene,cap,node),mitosis=createMitosisPool(T,scene,cap);let casingCount=0,daughterCount=0;let limbStats={anchors:0,draws:0,warpDraws:0}; // Only admitted live limb meshes use the bounded surface pool.
  const fireSlots=[],MAX_FIRE_ANCHORS=8; // Canonical mini fire is capped separately; no extra ambient emitters for offscreen actors.
  function aux(kind){
    const isWarp=kind==='warp',g=isWarp?new T.PlaneGeometry(1,1):pebbleGeometry(T),m=isWarp?warpMaterial(T,node):pebbleMaterial(T,node),a=new T.InstancedBufferAttribute(new Float32Array(cap*4),4);
@@ -584,7 +600,7 @@ function createBatch(scene,limit=capacity,options={}){
    while(fireSlots.length>fireCount){const slot=fireSlots.pop();slot.visual.dispose?.();scene.remove(slot.anchor);}
  }
  function dispose(){if(disposed)return;disposed=true;scene.remove(mesh);mesh.dispose?.();geo.dispose();mat.dispose();destroyAux(warp);destroyAux(pebbles);limbs.dispose();casings.dispose();mitosis.dispose();eyeGeometry?.dispose();eyeMaterial?.dispose();for(const slot of fireSlots){slot.visual.dispose?.();scene.remove(slot.anchor);}fireSlots.length=0;}
- return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
+ return Object.freeze({scene,begin,add,end,dispose,remaining:()=>cap-admitted,debugSnapshot:()=>({anchors:admitted,lightAnchors:count+limbStats.anchors,limbAnchors:limbStats.anchors,stackedLimbs:limbStats.stacked||0,limbDraws:limbStats.draws,limbWarpDraws:limbStats.warpDraws,pureHalos,dropped,capacity:cap,uploadBytes,drawCalls:casingCount+mitosis.drawCalls()+Number(count>0)+Number(warpCount>0)+Number(pebbleCount>0)+fireCount+limbStats.draws+limbStats.warpDraws,warpAnchors:warpCount,pebbleAnchors:pebbleCount,pebbles:pebbleCount*PEBBLES_PER_AURA,pebblesPerAura:PEBBLES_PER_AURA,canonicalFireAnchors:fireCount,casings:casingCount,daughterVolumes:daughterCount,refractionBackend:node?'native-viewport':warpContext?.canRefraction?'editor-capture':'unavailable',backend:mat.isNodeMaterial?'webgpu-tsl':'webgl-glsl'})});
 }
 global.GpuMagicStatusVfx=Object.freeze({ids,profiles,deformationVariants,animations,familySeeds,targets,layoutKey,replacesLegacy,has:id=>Object.prototype.hasOwnProperty.call(profiles,id),createBatch});
 })(window);
