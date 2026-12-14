@@ -361,6 +361,37 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
     'rescuer status clears when no able-bodied ally remains');
 }
 
+// ---- live rescue navigation and telegraph are exclusively owned by the rider ----
+{
+  const w = world();
+  let moves = 0, tells = 0;
+  const pet = w.make({ x: 480, y: 400, isCompanion: true, master: w.player, stableRole: 'companion',
+    def: { attackDamage: 20, attackRangePx: 20, chaseSpeed: 80 } });
+  const swarm = w.make({ x: 405, y: 400 });
+  const other = w.make({ x: 405, y: 400 });
+  w.companionObjects.add(pet);
+  w.deps.travelRescueCompanion = (ally, x, y, speed, dt) => { moves++; ally.x -= speed * dt; };
+  w.context.Combat.telegraph = {
+    start(ally, opts) { tells++; ally._telegraph = { ...opts, t: 0, struck: false }; },
+    update(ally, dt) { const tg = ally._telegraph; tg.t += dt; if (tg.t >= tg.windupS) { tg.struck = true; tg.onStrike(); } },
+    isBusy: ally => !!ally._telegraph,
+    cancel(ally) { ally._telegraph = null; },
+  };
+  w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
+  w.Combat.animalAttacks.start(other, 'swarm', { target: w.player });
+  run(w, swarm, 0.25); run(w, other, 0.1);
+  assert(moves > 0, 'uses existing navigation to approach');
+  assert.equal(pet._honeyfuzzleRescueAttacker, swarm, 'another rider cannot steal the committed rescuer');
+  for (let i = 0; i < 30 && !tells; i++) w.Combat.animalAttacks.update(swarm, 0.05);
+  assert.equal(tells, 1, 'one native tell starts on contact');
+  assert.equal(w.calls.creature.filter(hit => hit.target === swarm).length, 0, 'no rescue hit before the tell');
+  run(w, swarm, 0.25);
+  assert.equal(w.Combat.attach.isAttached(swarm), false);
+  assert.equal(w.calls.creature.find(hit => hit.target === swarm).amount, 20);
+  assert.equal(w.calls.player.filter(hit => hit.opts.rescueHit)[0].amount, 5);
+  assert(!pet._honeyfuzzleRescueAttacker && !pet._honeyfuzzleRescueTarget, 'release exact claim after hit');
+}
+
 // ---- reusable: a second, different attach attack ------------------------------------------
 {
   const w = world();

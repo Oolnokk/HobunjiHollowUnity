@@ -44,6 +44,8 @@
   const RESCUE_SENSE_TILES = 10; // Search radius for pets and friendly NPCs responding to an attached swarm.
   const RESCUE_CONTACT_TILES = 0.95; // Minimum normal-melee reach needed to strike a swarmed ally.
   const RESCUE_EMERGENCY_COOLDOWN_MS = 450; // Companions may interrupt a normal attack cooldown, but cannot free every rider in one animation frame.
+  const RESCUE_WINDUP_S = 0.18; // Native bite tell for the emergency rescue.
+  const RESCUE_STRIKE_S = 0.12; // Brief native strike presentation.
   const RESCUE_KNOCKBACK_PX_S = 260; // Full-strength rescue impulse; the swarmed ally receives one quarter.
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -179,10 +181,24 @@
       .sort((a, b) => Math.hypot(a.x - host.x, a.y - host.y) - Math.hypot(b.x - host.x, b.y - host.y));
   }
 
+  function releaseRescuer(state, preserveStrike = false) {
+    const ally = state.rescuer; // Only this attachment's claim may clear its companion.
+    if (ally && ally._honeyfuzzleRescueAttacker === state.rescueAttacker) {
+      if (!preserveStrike && state.rescueTelegraph && ally._telegraph === state.rescueTelegraph) window.Combat.telegraph?.cancel?.(ally);
+      delete ally._honeyfuzzleRescueAttacker;
+      delete ally._honeyfuzzleRescueTarget;
+    }
+    state.rescuer = null;
+    state.rescueTelegraph = null;
+  }
+
   let rescueCount = 0; // Read by mobile diagnostics to verify rescues are actually landing.
   function tryRescueSwarm(c, host, state, dt) {
     const d = deps();
-    const candidates = rescueCandidates(host).filter(ally => !ally._banditAction); // An owner being swarmed outranks a companion's ordinary attack; don't permanently exclude a busy Nelk.
+    state.rescueAttacker = c; // A companion may only wind up for one attached swarm at a time.
+    const candidates = rescueCandidates(host).filter(ally => !ally._banditAction &&
+      (!ally._honeyfuzzleRescueAttacker || ally._honeyfuzzleRescueAttacker === c) &&
+      (!ally.isCompanion || !ally._followOwnerDownCliff)); // An owner being swarmed outranks a companion's ordinary attack; don't permanently exclude a busy Nelk.
     const isReady = ally => ally.isCompanion && !ally.banditCompanion
       ? !(Number(ally._honeyfuzzleRescueCooldownUntilMs) > performance.now()) // Emergency rescue has its own short recovery; an ordinary combat cooldown must not strand a swarmed owner.
       : !(Number(ally.attackCooldownT) > 0); // NPC rescue parties keep their ordinary attack cadence.
@@ -197,19 +213,29 @@
       const dist = Math.hypot(dx, dy);
       const reach = Math.max(RESCUE_CONTACT_TILES * d.TILE, Number(ally.def?.attackRangePx) || 0);
       if (dist <= reach && !isReady(ally)) continue; // Another ready ally may strike this frame.
-      if (state.rescuer && state.rescuer !== ally && state.rescuer._honeyfuzzleRescueTarget === host) {
-        delete state.rescuer._honeyfuzzleRescueTarget; // Rescuer changes cannot leave a stale friendly target in another pet's AI.
+      if (state.rescuer !== ally) {
+        releaseRescuer(state);
+        state.rescuer = ally;
+        ally._honeyfuzzleRescueAttacker = c;
+        if (window.Combat.animalAttacks?.isBusy?.(ally)) window.Combat.animalAttacks.cancel(ally);
+        if (window.Combat.telegraph?.isBusy?.(ally)) window.Combat.telegraph.cancel(ally);
+        if (ally.isCompanion) {
+          ally._stage = null;
+          ally._companionCombatTarget = null;
+        }
+        ally._honeyfuzzleRescueTarget = host; // Shared companion AI and mobile diagnostics read the claim.
       }
-      state.rescuer = ally;
-      if (window.Combat.animalAttacks?.isBusy?.(ally)) window.Combat.animalAttacks.cancel(ally); // Interrupt an ordinary lunge; otherwise fighting nearby honeyfuzzles can starve the owner's rescue.
-      if (window.Combat.telegraph?.isBusy?.(ally)) window.Combat.telegraph.cancel(ally);
-      if (ally.isCompanion) {
-        ally._stage = null; // Cancel the old backing-up beat when the rescuer changes to a friendly target.
-        ally._companionCombatTarget = null; // The next normal hostile scan must not retain an obsolete attack.
-      }
-      ally._honeyfuzzleRescueTarget = host; // Exposes the temporary ally target for debug/AI instrumentation.
-      if (dist > reach) {
-        const speed = Math.max(d.TILE * 2, Number(ally.def?.moveSpeed) || 0);
+      const clear = dist > reach || !ally.isCompanion || (window.CompanionCombatResponse?.canAttackThroughTerrain?.(ally, host) ?? true); // Query geometry only at contact.
+      if (dist > reach || !clear) {
+        if (state.rescueTelegraph) {
+          if (ally._telegraph === state.rescueTelegraph) window.Combat.telegraph?.cancel?.(ally);
+          state.rescueTelegraph = null; // Moving out of contact restarts the tell.
+        }
+        const speed = Math.max(d.TILE * 2, Number(ally.def?.chaseSpeed || ally.def?.moveSpeed) || 0);
+        if (ally.isCompanion && d.travelRescueCompanion) {
+          d.travelRescueCompanion(ally, host.x, host.y, speed, dt); // Shared terrain detours and cliff routes, not a raw straight-line walk.
+          return false;
+        }
         const step = Math.min(Math.max(0, dist - reach * 0.8), speed * dt);
         if (step > 0 && dist > 0) {
           const nx = ally.x + dx / dist * step, ny = ally.y + dy / dist * step;
@@ -220,6 +246,18 @@
         return false;
       }
       if (!isReady(ally)) continue;
+      const telegraph = window.Combat.telegraph; // Real companion bite animation; isolated legacy runtimes may omit it.
+      if (ally.isCompanion && !ally.banditCompanion && telegraph?.start && telegraph?.update) {
+        if (!state.rescueTelegraph || ally._telegraph !== state.rescueTelegraph) {
+          telegraph.start(ally, { windupS: RESCUE_WINDUP_S, strikeS: RESCUE_STRIKE_S, onStrike() {} });
+          state.rescueTelegraph = ally._telegraph; // This swarm owns this particular tell until impact or cancellation.
+          ally.facing = Math.atan2(dy, dx);
+          return false;
+        }
+        const tell = state.rescueTelegraph; // Retain the completed tell even if a large dt ends its strike phase.
+        telegraph.update(ally, dt);
+        if (!tell.struck) return false;
+      }
       const tag = ally.def?.attackTag || 'blunt';
       const baseOpts = { tag, attacker: ally, rescueHit: true, friendlyFire: true,
         afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag?.(tag) || null };
@@ -240,7 +278,6 @@
       ally.attackCooldownT = Math.max(Number(ally.attackCooldownT) || 0, Number(ally.def?.attackCooldownS) || 1.1);
       if (ally.isCompanion && !ally.banditCompanion) ally._honeyfuzzleRescueCooldownUntilMs = performance.now() + RESCUE_EMERGENCY_COOLDOWN_MS; // A second swarmer must wait briefly, without making the first rescue wait through normal attack recovery.
       ally.facing = Math.atan2(host.y - ally.y, host.x - ally.x);
-      ally._honeyfuzzleRescueTarget = null;
       window.AudioSystem?.playCreatureClawHit?.(ally);
       if (c.health <= 0) window.HoneyfuzzleHives?.recordDefeat?.(c);
       rescueCount++;
@@ -248,8 +285,7 @@
         ' rescued ' + (host.name || (isPlayer(host) ? 'player' : 'ally')) + ' (25% friendly hit, full swarm hit)', 'wildlife');
       return true;
     }
-    if (state.rescuer?._honeyfuzzleRescueTarget === host) delete state.rescuer._honeyfuzzleRescueTarget; // No eligible ally remains; surrender temporary rescue ownership.
-    state.rescuer = null;
+    releaseRescuer(state); // No eligible ally remains; release its movement and any pending tell.
     return false;
   }
 
@@ -282,7 +318,7 @@
     c._attachment = null;
     c._banditLungeHopCurrent = 0;
     c._attachVisualSpread = 1;
-    if (state.rescuer?._honeyfuzzleRescueTarget === host) delete state.rescuer._honeyfuzzleRescueTarget;
+    releaseRescuer(state, reason === 'rescued');
     if (att && host && Number.isFinite(host.x)) { // Set down beside the host, never inside it.
       const angle = Math.atan2(c.y - host.y, c.x - host.x) || Math.random() * Math.PI * 2;
       const away = d.TILE * 0.9;
