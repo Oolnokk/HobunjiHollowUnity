@@ -295,7 +295,8 @@ for(const nodeMaterials of [false,true]){
  batch.begin(camera,2);batch.add('frostbittenStamina',portraitAnatomy,0,null,0,null,'portrait');batch.add('hypedStamina',portraitAnatomy,0,null,4,'#ffdd99','portrait');batch.end();
  const stats=batch.debugSnapshot();assert.equal(stats.bodyFields,2);assert.equal(stats.surroundingParticles,28);assert.equal(stats.limbAnchors,0);assert.equal(stats.drawCalls,1);assert.equal(alphaReads,reads);
  const field=scene.children.find(o=>o.name==='gpu_magic_surrounding_batch'),matrix=new T.Matrix4();field.getMatrixAt(0,matrix);
- assert.ok(matrix.elements[5]>1.4);assert.ok(matrix.elements[13]<.2);assert.equal(field.geometry.attributes.moteIndex.count,14*24);
+ assert.ok(matrix.elements[5]>1.4);assert.ok(matrix.elements[13]<.2);assert.equal(Math.max(...field.geometry.attributes.moteIndex.array),13);assert.ok(field.geometry.index.count>14*24);assert.ok(field.geometry.attributes.position.count<field.geometry.index.count);assert.ok(field.material.uniforms.extent);
+ if(nodeMaterials){const builder=new T.WGSLNodeBuilder(field,renderer);builder.camera=camera;builder.scene=scene;builder.build();assert.match(builder.fragmentShader,/@fragment/);}else{assert.match(field.material.fragmentShader,/oilMap/);assert.match(field.material.fragmentShader,/pulseAlpha\*vFade/);}
  batch.begin(camera,3);batch.add('hypedStamina',portraitAnatomy,0,null,4,null,'portrait');batch.end();assert.equal(field.count,1);assert.equal(alphaReads,reads);
  batch.begin(camera,4);batch.end();assert.equal(batch.debugSnapshot().bodyFields,0);assert.equal(field.visible,false);
  batch.dispose();assert.equal(scene.children.length,1);
