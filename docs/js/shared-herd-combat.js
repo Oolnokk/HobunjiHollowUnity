@@ -42,14 +42,12 @@
   function retreat(g,tile,layout) {
     g.mode='retreat';g.remaining=RETREAT_S;g.target=null;g.opponent=null;
     const lead=g.members[0]; // Choose a different real grazing footprint, farthest from the encounter.
-    const patches=(layout?.foliagePatches||[]).filter(p=>p.tiles?.length&&p.centroid);
+    const patches=(layout?.foliagePatches||[]).filter(p=>p.id!=null&&p.id!==g.patchId&&p.tiles?.length&&p.centroid);
     let best=null,d=0;
     for(const p of patches){const n=distance2(lead,{x:(p.centroid.x+.5)*tile,y:(p.centroid.y+.5)*tile});if(n>d){best=p;d=n;}}
     g.destination=best?{x:(best.centroid.x+.5)*tile,y:(best.centroid.y+.5)*tile}:null;
     if(best)assignPatch(g,best,tile);
-    for(const c of g.members){clearCombat(c);c._animalSleeping=false;c.scaleY=1;c.state='return';
-      if(g.destination&&!best){c.homeX=g.destination.x;c.homeY=g.destination.y;}
-    }
+    for(const c of g.members){clearCombat(c);c._animalSleeping=false;c.scaleY=1;c.state='return';}
     window.__farmLog?.('[herd] '+g.herdKey+' retreated with '+g.members.length+'/'+g.initial,'wildlife');
   }
   function assignPatch(g,patch,tile) {
@@ -95,14 +93,14 @@
     const herdList=[...active.values()];
     for(const g of herdList){
       g.initial=Math.max(g.initial,g.members.length);
-      if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0)end(g);continue;}
+      if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
       if(g.mode==='fight'&&g.members.length<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){
         const other=active.get(area+'|'+g.opponent);
         if(!other||other.mode==='retreat'){end(g);continue;}
         g.target=choose(g.members[0],other.members,area);
       }
-      if(g.mode==='fight'&&(!live(g.target,area)||distance2(g.members[0],g.target)>(tile*16)**2))end(g);
+      if(g.mode==='fight'&&(!live(g.target,area)||(!g.opponent&&g.members.every(c=>distance2(c,g.target)>(tile*16)**2))))end(g);
       if(g.mode==='idle'){
         planGrazing(g,layout,tile,elapsed);
         const mother=g.members.find(c=>c.isHerdMother);
@@ -132,9 +130,10 @@
   }
   function apply(c,players) {
     const g=state(c);if(!g||g.mode==='idle')return false;
-    if(g.mode==='retreat'){if(c.state!=='return'&&c.state!=='idle'){clearCombat(c);c.state='return';}return true;}
+    window.HobunjiTerritorialWildlife?.yieldToHerd?.(c); // Remove any warning-only zero-speed and infinite-cost overrides before shared combat.
+    if(g.mode==='retreat'){if(c.state!=='return'){clearCombat(c);c.state='return';}return true;}
     if(!live(g.target,g.area))return false;
-    if(c.prone||c.knockbackT>0||window.Combat?.animalAttacks?.isBusy?.(c)||window.Combat?.telegraph?.isBusy?.(c))return true;
+    if(window.Combat?.animalAttacks?.isBusy?.(c)||window.Combat?.telegraph?.isBusy?.(c))return true;
     const other=g.opponent?groups.get(g.area+'|'+g.opponent):null;
     const target=other?choose(c,other.members,g.area):g.target;if(!target)return false;
     c._animalSleeping=false;c.scaleY=1;c._voorgRearKickThreat=null;
