@@ -132,6 +132,7 @@ limbBatch.dispose();assert.equal(sourceMesh.geometry,limbGeo);scene.remove(limbR
 // Static casing geometry and direction are independent of live movement.
 const casingRoot=new T.Group();casingRoot.add(new T.Mesh(new T.BoxGeometry(.2,.2,.3),new T.MeshBasicMaterial()));scene.add(casingRoot);
 const casingAnatomy={...anatomy,surfaceNode:()=>casingRoot};
+context.HobunjiRenderer={nodeMaterials:false};
 const casingBatch=G.createBatch(scene,8);
 casingBatch.begin(camera,4);casingBatch.add('temperedFooting',casingAnatomy,0,{x:1,y:0});casingBatch.end();
 assert.equal(casingBatch.debugSnapshot().casings,2);assert.equal(casingBatch.debugSnapshot().pebbleAnchors,0);
