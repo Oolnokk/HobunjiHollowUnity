@@ -105,8 +105,11 @@
     const propId=prop.id.startsWith(camp.id+'_')?campId+prop.id.slice(camp.id.length):prop.id;
     return campId+':'+propId;
   }
+  function isPlayerRescueTarget(target) {
+    return target === (window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player) || window.ActorRegistry?.isPlayer?.(target) === true;
+  }
   function rescueTargetValid(target) {
-    if (!target || target.tzatzulCapturedBy || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return false;
+    if (!target || target.tzatzulCapturedBy || target._inCutscene || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return false;
     const local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps?.player;
     if (target === local) return !!window.PlayerDowned?.isDowned?.();
     if (window.ActorRegistry?.isPlayer?.(target)) return !window.ActorRegistry.isElsewhere(target, currentArea()) && !!window.RemotePlayerState?.isDowned?.(target);
@@ -150,9 +153,9 @@
         if (distance < best) { closest=entity; best=distance; }
       }
       // An urgent player bleed-out outranks an existing pet rescue when no other hunter is available.
-      if (!closest && target === local) {
+      if (!closest && isPlayerRescueTarget(target)) {
         for (const [entity,assignment] of rescueAssignments) {
-          if (assignment.target === local || !canApproach(entity,target)) continue;
+          if (isPlayerRescueTarget(assignment.target) || !canApproach(entity,target)) continue;
           const distance = Math.hypot(entity.x-target.x,entity.y-target.y);
           if (distance < best) { closest=entity; best=distance; }
         }
@@ -2570,6 +2573,7 @@
     const entity = hunter.entity, assignment = rescueAssignments.get(entity);
     if (!assignment) return false;
     const target = assignment.target;
+    assignment.inContact = false; // Each planner step revalidates contact for a natural rally finishing in place.
     if (!canRescue(entity) || !rescueTargetValid(target)) { rescueAssignments.delete(entity); return false; }
     const T = combatDeps.TILE, local = window.ActorRegistry?.getLocalPlayer?.() || combatDeps.player;
     const playerTarget = target === local || window.ActorRegistry?.isPlayer?.(target); // Existing local/remote player and pet timers remain authoritative.
@@ -2627,7 +2631,10 @@
     }
     assignment.stalledS=0; assignment.approachS=0; assignment.lastX=entity.x; assignment.lastY=entity.y;
     if (tookDamage) assignment.progress=0;
-    else assignment.progress += Math.min(dt,TICK_INTERVAL_S); // A hitch cannot finish an uninterrupted pulse.
+    else {
+      assignment.inContact = true;
+      assignment.progress += Math.min(Math.max(0, Number(dt) || 0), TICK_INTERVAL_S * 2); // Include ordinary scheduler jitter, not long hitches.
+    }
     const interval = window.PlayerDowned?.CONFIG?.revivePulseSeconds ?? 0.5;
     const pulses = Math.floor((assignment.progress + 1e-9) / interval);
     if (pulses > 0) {
@@ -3240,6 +3247,12 @@
       return null;
     },
     hasSharedEnemyNearby: entity => hasSharedEnemyNearby(entity),
+    isActivelyRescuing(target) { // Consult existing assignments only on a pet's rally-completion edge.
+      for (const [entity, assignment] of rescueAssignments) {
+        if (assignment.target === target && assignment.inContact && entity.health > 0 && !entity.prone && !(entity.knockbackT > 0) && !window.Combat?.isStaggered?.(entity) && entity.health >= assignment.lastHealth && rescueTargetValid(target)) return true;
+      }
+      return false;
+    },
   });
 
   watchNamespace('BanditCombat', installBanditCombat);

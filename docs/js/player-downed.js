@@ -70,8 +70,8 @@
     const hasRanged = deps.forceRangedTool?.() === true;
     lastEvent = { type: 'down', reason, hasRanged, at: Date.now() };
     deps.showToast?.(hasRanged
-      ? '⚠️ You are down! Crawl and shoot — an enemy you or your companion damaged must die to get back up.'
-      : '⚠️ You are down with no ranged weapon! A wounded enemy dying or your companion fighting can save you.', false);
+      ? '⚠️ You are down! Crawl and shoot — get a kill or let an ally fill your revival bar.'
+      : '⚠️ You are down with no ranged weapon! A wounded enemy dying, your companion fighting, or an ally reviving you can save you.', false);
     return true;
   }
 
@@ -101,7 +101,7 @@
   function applyRevivePulses(pulses, reason = 'assisted-revive') {
     if (!state || state.remainingS <= 0 || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
     state.remainingS = Math.min(state.totalS, state.remainingS + pulses * CONFIG.reviveSecondsPerPulse);
-    if (state.remainingS >= state.totalS) return secondWind(reason);
+    if (state.remainingS >= state.totalS - 1e-9) return secondWind(reason); // Floating-point frame sums must not cost an extra pulse.
     refreshHud();
     return false;
   }
@@ -292,7 +292,7 @@
     const player = deps.player;
     player.health = CONFIG.downedHealth; // Regeneration and damage-over-time cannot move it while down.
     state.remainingS -= dt;
-    if (state.remainingS <= 0) { bleedOut(); return; }
+    if (state.remainingS <= 1e-9) { bleedOut(); return; }
     if (state.giveUpHeld && state.giveUpStartedAtMs !== null) {
       state.giveUpHoldS = Math.min(CONFIG.giveUpHoldSeconds, Math.max(0, (now() - state.giveUpStartedAtMs) / 1000));
       if (state.giveUpHoldS >= CONFIG.giveUpHoldSeconds) { giveUp(); return; }

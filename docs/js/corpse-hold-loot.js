@@ -16,6 +16,7 @@
   let deps = null; // { getActiveAction, getActionHeldDown, getAimedHoldCorpse, showToast }
   let holdT = 0; // Seconds held on the current target.
   let holdId = null; // World-object id being looted.
+  let holdEpisode = null; // Downed episode captured by the current rescue gesture.
   let interrupted = false; // Set by a hit; cleared once the button is released.
   let hud = null; // { root, label, fill } resolved lazily.
   let hudVisible = false; // Tracked so idle frames make no DOM writes.
@@ -52,6 +53,7 @@
   function reset() {
     holdT = 0;
     holdId = null;
+    holdEpisode = null;
     hideHud();
   }
 
@@ -83,12 +85,15 @@
       if (holdId !== null || hudVisible) reset(); return;
     }
     if (holdId !== target.id) {
-      holdId = target.id; holdT = 0; hideHud();
+      holdId = target.id; holdEpisode = target.reviveEpisode ?? null; holdT = 0; hideHud();
       target.onHoldStart?.(); // Optional one-shot hook: provoking a nighttime hive happens on the first attempt, before the hold completes.
     }
     // Direct rescue never owns a second progress timer. holdT measures only
     // gesture cadence, and the victim's countdown supplies the HUD percentage.
-    if (kind === REVIVE_KIND && typeof target.onRevivePulses === 'function') {
+    if (kind === REVIVE_KIND) {
+      if (typeof target.onRevivePulses !== 'function' || (target.reviveEpisode ?? null) !== holdEpisode) {
+        interrupted = true; reset(); return; // Never fall through to loot or transfer partial cadence to a fresh downing.
+      }
       const interval = window.PlayerDowned?.CONFIG?.revivePulseSeconds ?? 0.5;
       const prior = Math.floor((holdT + 1e-9) / interval);
       holdT += Math.max(0, Number.isFinite(dt) ? dt : 0);
@@ -110,6 +115,15 @@
     if (lastResult?.message) deps.showToast?.(lastResult.message, !!lastResult.ok);
   }
 
+  // Queried only at passive rally expiry. Revalidate the actual physical press and target.
+  function isActiveDirectRescue(targetId) {
+    const press = window.GameplayInputRouter?.getWorldContextPress?.(HOLD_ACTION);
+    if (!isDirectReviveTargetId(targetId) || press?.holdTargetId !== targetId || blockedRoutedPress === press || (routedPress === press && interrupted)) return false;
+    const target = deps?.getAimedHoldRevive?.(targetId);
+    return target?.id === targetId && typeof target.onRevivePulses === 'function' &&
+      (routedPress !== press || holdId === null || holdEpisode === (target.reviveEpisode ?? null));
+  }
+
   function interrupt() {
     const router = window.GameplayInputRouter;
     const corpse = router?.getWorldContextPress?.(HOLD_ACTION);
@@ -123,6 +137,7 @@
     HOLD_ACTION,
     HIVE_ACTION,
     isDirectReviveTargetId,
+    isActiveDirectRescue,
     init,
     update,
     interrupt,

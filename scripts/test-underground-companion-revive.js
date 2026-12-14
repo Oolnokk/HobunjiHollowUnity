@@ -15,7 +15,7 @@ const promptSource = between('function computeActionButtonsImpl(', '      // Fal
 const holdSource = between('getAimedHoldCorpse: () => {', '        showToast,\n      });');
 const reviveSource = between('getAimedHoldRevive: holdTargetId => {', '        getAimedHoldCorpse: () => {');
 const win = {};
-for (const path of ['docs/js/companion-downed.js', 'docs/js/corpse-hold-loot.js']) {
+for (const path of ['docs/js/companion-downed.js', 'docs/js/corpse-hold-loot.js', 'docs/js/remote-player-state.js', 'docs/js/actor-registry.js']) {
   new Function('window', 'performance', read(path))(win, { now: () => 1000 });
 }
 const TILE = 64;
@@ -36,6 +36,9 @@ let combat = false;
 let nearbyNpcWalker = null;
 let playerLocked = false;
 const companions = [companion];
+win.StableAnimalProgression = { findStableEntry: id => companions.find(pet => pet.stableId === id) || null };
+win.ActorRegistry.registerPlayer(player, { local: true });
+win.ActorRegistry.setLocalAreaResolver(() => area);
 win.PlayerDowned = { isDowned: () => playerDown };
 new Function('window', read('docs/js/world-action-input-claims.js'))(win);
 const router = win.GameplayInputRouter;
@@ -216,4 +219,59 @@ release('keyboard:E');
 assert(route('interactA', corpseButton, 'keyboard:E')); visibleAction = 'slash'; win.CorpseHoldLoot.update(2);
 assert.equal(corpseLoots, 1, 'real underground search completes during combat without the arch owning it');
 release('keyboard:E');
-console.log('Underground companion revive prompt and shared hold tests passed.');
+// A guest wins real Interact arbitration even with no downed pet.
+const guest = { name: 'Guest', x: player.x + 40, y: player.y, areaId: area, health: 100, maxHealth: 100, physicalFeetY: 0 };
+player.physicalFeetY = 0;
+const guestId = win.ActorRegistry.registerPlayer(guest);
+const guestRoot = { position: { y: 0 } };
+win.RemotePlayerAvatar = { getWalker: p => p === guest ? { root: guestRoot } : null };
+win.RemotePlayerState.applyHit(guest, 1000, 0, 0, 0, {});
+assert(!win.CompanionDowned.hasDowned());
+router.setClaims('npc-command-wheel', [{ actionId: 'interactA', label: 'Talk', onPress: () => { throw Error('NPC stole guest input'); } }]);
+assert.equal(prepare('interactA').holdTargetId, 'player-revive:' + guestId, 'guest gets the same press-time priority as a pet');
+assert.equal(buttons()[0].promptRoot, guestRoot, 'guest prompt anchors to actual rendered walker');
+router.clearClaims('npc-command-wheel');
+guest.areaId = 'other-area'; assert(!buttons().some(b => /Revive Guest/.test(b.label)));
+guest.areaId = area; guest.physicalFeetY = 2; assert(!buttons().some(b => /Revive Guest/.test(b.label)), 'no through-floor rescue');
+guest.physicalFeetY = 0;
+win.THREE = { Vector3: class { set(x,y,z) { Object.assign(this,{x,y,z}); return this; } } };
+let obstructed = true;
+win.NearbyVolumeCollision = { segmentSightHit: () => obstructed ? { t: .5 } : null };
+assert(!buttons().some(b => /Revive Guest/.test(b.label)), 'no through-wall rescue');
+obstructed = false;
+assert(route('interactA', buttons()[0], 'controller:X'));
+win.CorpseHoldLoot.update(.49); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), 10);
+win.CorpseHoldLoot.update(.01); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), 11);
+obstructed = true; win.CorpseHoldLoot.update(.5); obstructed = false;
+win.CorpseHoldLoot.update(.5); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), 11, 'obstruction cancels gesture without erasing completed pulses');
+release();
+assert(route('interactA', buttons()[0], 'controller:X'));
+for (let i=0; i<18 && win.RemotePlayerState.isDowned(guest); i++) {
+  win.RemotePlayerState.update(.5); win.CorpseHoldLoot.update(.5);
+}
+assert(!win.RemotePlayerState.isDowned(guest) && guest.health === 50, 'normal countdown and hold pulses complete together');
+release();
+
+// Natural rally reaching zero during valid assistance stands up in place.
+companion.x = player.x + 40; companion.y = player.y; companion.physicalFeetY = 0;
+companion.health = 0; assert(win.CompanionDowned.tryDown(companion));
+assert(route('interactA', buttons()[0], 'controller:X'));
+win.CorpseHoldLoot.update(.5);
+const petX = companion.x;
+win.CompanionDowned.update(59);
+assert(!companion._downed && companion.x === petX, 'passive finish during active assistance stays in place');
+assert.equal(win.CompanionDowned.debugSnapshot().lastEvent.reason, 'hold-revive');
+release();
+companion.health = 0; assert(win.CompanionDowned.tryDown(companion));
+const oldEpisode = reviveTarget('companion-revive:wolf');
+assert(route('interactA', buttons()[0], 'controller:X'));
+win.CorpseHoldLoot.update(.49);
+win.CompanionDowned.revive('wolf'); companion.health = 0; assert(win.CompanionDowned.tryDown(companion));
+assert(!oldEpisode.onRevivePulses(60), 'a stale callback cannot revive a newly downed pet');
+win.CorpseHoldLoot.update(.51);
+assert.equal(win.CompanionDowned.debugSnapshot().downed[0].remainingS, 60, 'a stale gesture cannot transfer cadence to a new downing');
+release();
+win.CompanionDowned.update(60);
+assert.equal(win.CompanionDowned.debugSnapshot().lastEvent.reason, 'auto-revive', 'unassisted expiry still recalls the pet');
+assert.notEqual(companion.x, petX);
+console.log('Underground companion and guest revive prompt and shared hold tests passed.');

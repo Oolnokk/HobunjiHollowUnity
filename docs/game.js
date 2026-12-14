@@ -31751,8 +31751,8 @@
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
         window.NpcCommandWheel?.refreshInputClaims?.();
         const router = window.GameplayInputRouter;
-        const claimed = router.isClaimed(actionId); // Keep the original fast path unless a downed companion can own the displayed Interact row.
-        if (claimed && !window.CompanionDowned?.hasDowned?.()) return true;
+        const claimed = router.isClaimed(actionId); // Keep the fast path unless a downed companion or guest can own the displayed Interact row.
+        if (claimed && !window.CompanionDowned?.hasDowned?.() && !window.RemotePlayerState?.hasDownedInArea?.(currentArea)) return true;
         const buttons = computeActionButtons({ worldOnly: true });
         const candidate = buttons.find(button => button.allowed !== false
           && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
@@ -35984,6 +35984,7 @@
       window.CompanionDowned?.init({
         player, companionObjects, TILE, showToast,
         getCurrentArea: () => currentArea,
+        getSurfaceY: activeSurfaceYAtWorld, // Rescue fallback for actors without physical feet height.
         updateCreatureMesh, updateCreatureAnimFrame,
         canOccupyAt,
         getRootTotems: () => (_isZoneArea(currentArea)

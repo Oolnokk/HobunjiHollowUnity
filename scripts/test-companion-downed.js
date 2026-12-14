@@ -346,6 +346,14 @@ for (let i = 0; i < 20 && PD.isDowned(); i++) { PD.update(0.5); PD.applyRevivePu
 assert.equal(PD.isDowned(), false, 'full timer revives');
 assert.equal(player.health, 50);
 
+// Floating-point frame sums must not strand a full bar just short of 20.
+player.health = 0; PD.tryDown('damage');
+for (let pulse=0; pulse<20 && PD.isDowned(); pulse++) {
+  for (let frame=0; frame<30; frame++) PD.update(1/60);
+  PD.applyRevivePulses(1);
+}
+assert.equal(PD.isDowned(), false, '20 elapsed seconds of normal assistance revive even with floating-point frame sums');
+
 // Vitals-tick deaths go down; scripted deaths do not.
 player.health = 0;
 assert.equal(PD.interceptDeath('kanthic-plasm'), false, 'scripted deaths still kill');

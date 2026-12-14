@@ -859,8 +859,10 @@ function hunterDebug(api, zoneId, campId, index) {
     assert.equal(a._chunkCombatTarget,null,'rescue outranks shared enemy');
     for(let i=0;i<9;i++)assert.equal(api.__test.tryRescue(ha,.2),true);
     assert.equal(revivals,0,'full bar required');assert.equal(playerRemaining,13,'three half-second pulses applied');
+    assert(contextWindow.TribeCamps.isActivelyRescuing(player),'valid contact is visible to the shared rally owner');
     a.staggered=true;api.__test.tryRescue(ha,.2);a.staggered=false;
     assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'stagger interrupts hold');
+    assert(!contextWindow.TribeCamps.isActivelyRescuing(player),'stagger clears valid contact');
     for(let i=0;i<5;i++)api.__test.tryRescue(ha,.2);
     a.health--;api.__test.tryRescue(ha,.2);
     assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'damage without stagger interrupts the hold too');
