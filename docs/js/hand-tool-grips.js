@@ -4065,7 +4065,8 @@
     };
   }
 
-  function inAttackEditor() { return /\/tools\/attack-animation-editor\//.test(global.location?.pathname || (typeof location !== 'undefined' ? location.pathname : '')); }
+  let attackEditorPage = null; // The page path cannot change without a reload; this ran several times per hand rig per frame.
+  function inAttackEditor() { return attackEditorPage ??= /\/tools\/attack-animation-editor\//.test(global.location?.pathname || (typeof location !== 'undefined' ? location.pathname : '')); }
 
   function editorAnimationGripState() {
     const progress = clamp01(document.getElementById('scrub')?.value ?? 0);

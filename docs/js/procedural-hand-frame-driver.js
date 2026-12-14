@@ -132,8 +132,9 @@
     return null;
   }
 
+  let attackEditorPage = null; // The page path cannot change without a reload; this ran several times per hand rig per frame.
   function inAttackEditor() {
-    return /\/tools\/attack-animation-editor\//.test(location.pathname);
+    return attackEditorPage ??= /\/tools\/attack-animation-editor\//.test(location.pathname);
   }
 
   function inHandCalibrationMode() {
@@ -994,6 +995,47 @@
     };
   }
 
+  // The render-time sync repeats the pre-render solve so hands follow anything that moved in between
+  // (the player's tool is posed by matrix hooks during the scene update, the Hook tactic poses after
+  // the checkpoint, ...). When neither the rig's frame nor the thing it holds has moved since this
+  // frame's pre-render solve, the repeat is a pure function of the same inputs and gives the same
+  // result (measured: no difference in ~1,750 such repeats across 16 enemies and town NPCs), so the
+  // sentinel keeps the pre-render pose. Only tool and free-hand (fallback) solves are fingerprinted;
+  // carried items (held-item reach lift), owned poses and calibration always re-solve.
+  function writeMatrix(target, object) {
+    const e = object?.matrixWorld?.elements;
+    if (!e) return false;
+    for (let i = 0; i < 16; i++) target[i] = e[i];
+    return true;
+  }
+  function sameMatrix(stored, object) {
+    const e = object?.matrixWorld?.elements;
+    if (!e) return false;
+    for (let i = 0; i < 16; i++) if (stored[i] !== e[i]) return false;
+    return true;
+  }
+  function recordPreRenderSync(record, frameId, holder) {
+    const fp = record._preRenderSync ||= { frameId: null, holder: null, parent: new Float64Array(16), target: new Float64Array(16) };
+    fp.frameId = null;
+    const parent = record.rig?.parent;
+    if (frameId == null) return;
+    parent?.updateWorldMatrix?.(true, false); // Record what the solve saw, never a stale matrix.
+    holder?.updateWorldMatrix?.(true, false);
+    if (!writeMatrix(fp.parent, parent)) return;
+    if (holder && !writeMatrix(fp.target, holder)) return;
+    fp.holder = holder || null;
+    fp.frameId = frameId;
+  }
+  function unchangedSincePreRender(record, frameId, holder) {
+    const fp = record._preRenderSync;
+    if (!fp || frameId == null || fp.frameId !== frameId || fp.holder !== (holder || null)) return false;
+    record.rig.parent.updateWorldMatrix?.(true, false);
+    if (!sameMatrix(fp.parent, record.rig.parent)) return false;
+    if (!holder) return true;
+    holder.updateWorldMatrix?.(true, false);
+    return sameMatrix(fp.target, holder);
+  }
+
   function disposeSyncSentinel(record) {
     restoreHeldItemReach(record); // Release any visual lift when an avatar is discarded.
     const sentinel = record?.syncSentinel;
@@ -1050,6 +1092,7 @@
       } else {
         const heldItem = heldItemTarget(record);
         const holder = heldItem ? null : currentToolHolder(record);
+        if (!heldItem && unchangedSincePreRender(record, frameId, holder)) return; // Same inputs as the pre-render solve: its pose and published bases stand.
         if (heldItem) syncRigToHeldItem(record, heldItem);
         else if (holder) syncRigToTool(record, holder);
         else applyFallbackBoth(record);
@@ -1106,6 +1149,7 @@
         record.fallback.lastSampleMs = null;
       }
       record._poseSyncSkipped = false;
+      if (record._preRenderSync) record._preRenderSync.frameId = null; // Set again below only for a solve the sentinel may reuse.
       updateFallbackMotion(record);
       if (record.rig.applyOwnedPose?.()) continue; // Explicit pose ownership precedes held-tool and idle fallback writers.
       if (inHandCalibrationMode()) {
@@ -1116,6 +1160,7 @@
         if (heldItem) syncRigToHeldItem(record, heldItem);
         else if (holder) syncRigToTool(record, holder);
         else applyFallbackBoth(record);
+        if (!heldItem) recordPreRenderSync(record, global.RuntimeFrameScheduler?.frameId?.(), holder);
       }
       publishHandSolvedBases(record); // Compose on the active rig only, after its actual grip/idle solver has finished.
     }
