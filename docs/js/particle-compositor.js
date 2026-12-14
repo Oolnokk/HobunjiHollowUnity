@@ -6,7 +6,7 @@
   const ID='particle-effect-compositor'; // Scheduler identity, active only during playback.
   const active=new Set(), definitions=new Map(); // World instances and normalized effect recipes.
   const anchorIds=['origin','source','target',...(global.ParticleAnatomy?.IDS||[])]; // Shared schema accepts actual anatomical IDs as well as legacy anchors.
-  const types=['geometry','magic','png','ring','beam','trail','ribbon','furniture','fire'];
+  const types=['geometry','magic','png','ring','beam','trail','ribbon','furniture','fire','refraction','wind-shader'];
   const num=(v,d,min,max)=>v!==null&&v!==''&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
   const int=(v,d,min,max)=>Math.round(num(v,d,min,max));
   const str=(v,d='')=>typeof v==='string'?v.slice(0,100):d;
@@ -46,6 +46,10 @@
       const f=r.furniture; // Only supported furniture fields, no foreign part references.
       l.furniture={id:str(f.id,'imported'),name:str(f.name,'Furniture emitter'),type:str(f.type,'sparkle'),enabled:true,position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0},size:l.size,rate:l.rate,lifetime:l.life,speed:l.speed,spread:l.spread,gravity:l.gravity,radius:l.radius,colorA:l.colorA,colorB:l.colorB};
     }
+    if(type==='refraction'||type==='wind-shader'){ // Shader parameters are persisted only on the new layer types.
+      Object.assign(l,{windMode:choice(r.windMode,['cheap','medium','heavy','pulse','directional','gust'],type==='refraction'?'cheap':'directional'),windDirectionMode:choice(r.windDirectionMode,['angle','target'],'angle'),windDirection:num(r.windDirection,0,-180,180),distortionStrength:num(r.distortionStrength,22,0,100),ringWidth:num(r.ringWidth,.16,.025,.5),turbulence:num(r.turbulence,.7,0,2),chromatic:num(r.chromatic,.25,0,1),lineCount:int(r.lineCount,6,1,12),lineLength:num(r.lineLength,.4,.08,.9),lineWidth:num(r.lineWidth,.014,.003,.06),curvature:num(r.curvature,.7,-2,2),scroll:num(r.scroll,.8,-4,4),burst:1,rate:0,lifeRandom:0,glow:0,outline2D:false});
+      l.windMode=choice(l.windMode,type==='refraction'?['cheap','medium','heavy','pulse']:['directional','gust'],type==='refraction'?'cheap':'directional');
+    }
     return l;
   }
   function normalize(raw) {
@@ -76,6 +80,11 @@
     if(key==='ribbon')return normalizeLayer({name:'Continuous ribbon',type:'ribbon',anchor:'source',burst:0,rate:48,duration:1.2,life:.45,lifeRandom:0,size:.16,sizeRandom:0,colorA:'#d7edff',colorB:'#688bff',blend:'additive',opacity:.85,glow:.35,sizeCurve:[1,1,.8,.4,0],opacityCurve:[1,1,.7,.3,0]});
     if(key==='trail')return normalizeLayer({name:'Moving magical trail',type:'trail',anchor:'source',burst:0,rate:32,duration:1.2,life:.6,lifeRandom:.1,size:.14,sizeRandom:.1,gravity:0,speed:.15,distribution:'point',blend:'additive',glow:.6,colorA:'#c4e8ff',colorB:'#83a7ff'});
     if(key==='png')return normalizeLayer({name:'Custom PNG',type:'png',burst:12,life:1.2,gravity:.3,speed:.6,distribution:'sphere'});
+    if(key.startsWith('shout-distortion-')){
+      const mode=key.slice('shout-distortion-'.length),styles={cheap:[18,.12,0,0,1.1,1.15],medium:[32,.18,.7,0,1.6,1.5],heavy:[48,.22,1.3,.45,1.9,1.65],pulse:[26,.2,0,0,0,1]};
+      if(Object.prototype.hasOwnProperty.call(styles,mode)){const [distortionStrength,ringWidth,turbulence,chromatic,speed,stretch]=styles[mode];return normalizeLayer({name:'Shout distortion · '+mode,type:'refraction',windMode:mode,anchor:'source',burst:1,life:.85,size:2.1,speed,stretch,distortionStrength,ringWidth,turbulence,chromatic,gravity:0,opacity:1,sizeCurve:[.55,.8,1,1.15,1.3],opacityCurve:[0,1,1,.75,0]});}
+    }
+    if(key==='wind-lines-directional'||key==='wind-lines-gust'){const gust=key.endsWith('gust');return normalizeLayer({name:gust?'Wind lines · gust burst':'Wind lines · directional',type:'wind-shader',windMode:gust?'gust':'directional',anchor:'source',space:gust?'released':'attached',duration:gust?0:1.8,life:gust?.75:.8,size:gust?1.25:1.5,stretch:gust?2.6:2.3,speed:gust?2.3:.08,scroll:gust?1.7:.65,lineCount:gust?8:6,lineLength:gust?.48:.35,lineWidth:gust?.025:.013,curvature:gust?.8:1.2,colorA:'#e7f5ff',opacity:.92,sizeCurve:[.8,1,1,1,1],opacityCurve:[0,1,1,.9,0]});}
     const m=magicPresets().find(p=>p.id===key);
     if(m)return normalizeLayer({name:m.label,type:'magic',magicId:m.id,burst:16,life:m.style.life,size:Math.max(.18,m.style.size*3),speed:m.style.speed*12,gravity:0,spread:1.4,distribution:'sphere',radius:.34,offset:[0,.65,0],motion:'authored',glow:m.style.blend==='additive'?.65:0,blend:m.style.blend,colorA:'#e7dbff',colorB:'#a6c7ff',opacityCurve:[.15,1,1,.65,0]});
     if(key==='geometry')return normalizeLayer(base);
@@ -288,7 +297,9 @@
       geometry.setDrawRange(0,used);mesh.visible=used>0;if(used){positions.needsUpdate=true;colors.needsUpdate=true;}return count;
     },dispose(){if(disposed)return;disposed=true;root.remove(mesh);geometry.dispose();material.dispose();}};
   }
+  const shaderLayer=l=>l.type==='refraction'||l.type==='wind-shader'; // Preview renderer explicitly provides the scene-capture capability.
   function makeLayer(T,root,l,seed,cap,options) {
+    if(shaderLayer(l))return options.windEffects.layer(root,l,options,resolveAnchor(options,l.anchor),resolveAnchor(options,l.targetAnchor),sampleCurve);
     if(l.type==='ribbon')return makeRibbon(T,root,l,cap,options);
     const anchor=new T.Group();root.add(anchor); // Disposable transform, never edits actor/furniture-owned groups.
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
@@ -388,7 +399,7 @@
     },dispose(){if(disposed)return;disposed=true;batch?.dispose();legacy?.dispose();root.remove(anchor);live.length=0;pool.length=0;}};
   }
   function layerCapacity(l){return Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+(l.rate>0?1:0));}
-  function capacityFor(def){let particles=0,sprites=0;for(const l of def.layers){if(!l.enabled)continue;const count=l.anchors.length||1,cap=layerCapacity(l)*count;particles+=cap;if(!['geometry','furniture','fire','ribbon'].includes(l.type))sprites+=cap*(l.glow>0?2:1);}return {particles,sprites};}
+  function capacityFor(def){let particles=0,sprites=0;for(const l of def.layers){if(!l.enabled)continue;const count=l.anchors.length||1,cap=layerCapacity(l)*count;particles+=cap;if(!shaderLayer(l)&&!['geometry','furniture','fire','ribbon'].includes(l.type))sprites+=cap*(l.glow>0?2:1);}return {particles,sprites};}
   function create(raw,options={}){return createNormalized(normalize(raw),options);}
   function createNormalized(def,options={}){
     const T=global.THREE;
@@ -398,8 +409,8 @@
     try{
       const expanded=def.layers.flatMap(l=>(l.anchors.length?l.anchors:[l.anchor]).map(anchor=>({...l,anchor}))); // Each selected joint owns an independent emitter under the same total budget.
       for(const [index,l] of expanded.entries()){
-        if(!l.enabled||remaining<=0)continue;
-        const native=!['geometry','furniture','fire','ribbon'].includes(l.type),cost=l.glow>0?2:1;
+        if(!l.enabled||remaining<=0||shaderLayer(l)&&!options.windEffects)continue;
+        const native=!shaderLayer(l)&&!['geometry','furniture','fire','ribbon'].includes(l.type),cost=l.glow>0?2:1;
         const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,layerCapacity(l));
         if(cap<=0||(l.type==='ribbon'&&cap<2))continue;
         if(native){spriteRemaining-=cap*cost;spriteCapacity+=cap*cost;}
@@ -473,7 +484,7 @@
       let used=0,sprites=0;for(const i of active){used+=i.capacity;sprites+=i.spriteCapacity;}
       const budget=Math.min(int(options.budget,LIMITS.particles,0,LIMITS.particles),LIMITS.totalParticles-used);if(budget<=0)return null;
       const spriteBudget=Math.min(int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),LIMITS.totalSprites-sprites);
-      if(options.requireComplete){const demand=capacityFor(def);if(demand.particles>budget||demand.sprites>spriteBudget)return null;}
+      if(options.requireComplete){if(def.layers.some(l=>l.enabled&&shaderLayer(l))&&!options.windEffects)return null;const demand=capacityFor(def);if(demand.particles>budget||demand.sprites>spriteBudget)return null;}
       instance=createNormalized(def,{...options,budget,spriteBudget});if(!instance.capacity){instance.dispose();return null;}
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
       const wasIdle=active.size===0;active.add(instance);if(wasIdle)global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;

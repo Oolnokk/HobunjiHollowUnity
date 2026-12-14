@@ -7,7 +7,7 @@
   const KEY='hobunji.particleCompositor.draft.v1',STEP=1/60; // Local draft and fixed preview simulation step.
   const assetBase=new URL('./',document.baseURI).href,history=[],future=[]; // Bounded undo/redo snapshots.
   let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=true,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
-  let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target;
+  let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target,windEffects; // One shared scene capture for all active refraction layers.
   let reference=null,npcReference=null,referenceGeneration=0,referenceLoading=false; // Generation guards asynchronous shared avatar builds.
   const anatomyIds=window.ParticleAnatomy.IDS,anchorIds=['origin','source','target',...anatomyIds];
   const markerNodes=new Map(),statusEntries=new Map();let markers=null,markerGeometry=null,markerMaterial=null,markerSelectedMaterial=null,markerScratch=null,pointerStart=null; // Optional authored preview asset, independent of the particle simulation. // One isolated preview scene and its movable anchors.
@@ -55,6 +55,17 @@
     const basic=makeSection(host,'Emitter',true);property(basic,'Name','name','text',{wide:true}).addEventListener('change',renderLayers);
     basic.append(el('small',l.type==='fire'?'Canonical campfire · color and scale only':l.type==='furniture'?'Imported furniture renderer · uses original emitter behavior':l.type+' particles','wide muted'));
     numbers(basic,[['Start (s)','start',0,30,.05],['Emit duration (s)','duration',0,30,.05]]);
+    if(l.type==='refraction'||l.type==='wind-shader'){
+      const shader=makeSection(host,'GPU wind / refraction',true),refract=l.type==='refraction';
+      shader.append(el('small',refract?'Preview-only true scene refraction. One shared color/depth capture; cheap/pulse/medium sample color once, heavy samples RGB separately.':'Preview-only stylized wind. One quad, no scene capture or CPU particle simulation.','wide muted'));
+      field(shader,'Style','select',l.windMode,{options:refract?['cheap','medium','heavy','pulse']:['directional','gust']},v=>change(d=>{const preset=A.preset(refract?'shout-distortion-'+v:'wind-lines-'+v);Object.assign(d.layers[selected],{...preset,name:d.layers[selected].name,start:d.layers[selected].start,anchor:d.layers[selected].anchor,anchors:d.layers[selected].anchors,targetAnchor:d.layers[selected].targetAnchor,windDirection:d.layers[selected].windDirection,windDirectionMode:d.layers[selected].windDirectionMode,offset:d.layers[selected].offset});}));
+      numbers(shader,[['Lifetime (s)','life',.05,8,.05],['Size (tiles)','size',.005,5,.05],['Stretch','stretch',.1,20,.1],['Travel speed','speed',0,20,.1],['Opacity','opacity',0,1,.05],['Direction ° (world XZ)','windDirection',-180,180,5]]);
+      select(shader,'Direction source','windDirectionMode',['angle','target']);
+      if(refract)numbers(shader,[['Distortion (pixels)','distortionStrength',0,100,1],['Wave width','ringWidth',.025,.5,.01],['Turbulence (medium/heavy)','turbulence',0,2,.05],['RGB separation (heavy)','chromatic',0,1,.05]]);
+      else{property(shader,'Wind color','colorA','color');numbers(shader,[['Line count','lineCount',1,12,1],['Line length','lineLength',.08,.9,.02],['Line thickness','lineWidth',.003,.06,.001],['Curvature','curvature',-2,2,.1],['Scroll speed','scroll',-4,4,.1]]);}
+      const anchors=makeSection(host,'Anchoring & placement',true);select(anchors,'Source anchor','anchor',anchorIds);select(anchors,'Target anchor','targetAnchor',anchorIds);select(anchors,'Simulation space','space',['released','attached']);vector(anchors,'Offset','offset');
+      const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);return;
+    }
     if(l.type!=='fire'){
       const emission=makeSection(host,'Emission',true);
       if(l.type!=='furniture')numbers(emission,[['Burst','burst',0,256,1]]);
@@ -146,7 +157,7 @@
   }
   function initScene(){
     renderer=new T.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.outputEncoding=T.sRGBEncoding;
-    $('viewport').append(renderer.domElement);scene=new T.Scene();scene.background=new T.Color(0x17252b);
+    $('viewport').append(renderer.domElement);scene=new T.Scene();scene.background=new T.Color(0x17252b);windEffects=window.ParticleWindEffects.create(T,renderer,scene);
     camera=new T.PerspectiveCamera(42,1,.03,40);camera.position.set(2.8,2.1,3.8);
     controls=T.OrbitControls?new T.OrbitControls(camera,renderer.domElement):null;
     if(controls){controls.target.set(0,.4,0);controls.update();controls.addEventListener('change',render);}else camera.lookAt(0,.4,0);
@@ -166,7 +177,7 @@
     if(window.IntersectionObserver)new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){lastFrame=0;if(playing)queue();else render();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0}).observe($('viewport'));
   }
   function updateMarkers(){if(!markers)return;markers.visible=$('showAnchors').checked&&!!npcReference;if(!markers.visible)return;const layer=def.layers[selected],active=new Set(layer?.anchors?.length?layer.anchors:[layer?.anchor]);for(const id of anatomyIds){if(id==='surface')continue;let node=markerNodes.get(id);if(!node){node=new T.Mesh(markerGeometry,markerMaterial);node.userData.anchorId=id;node.renderOrder=1000;markerNodes.set(id,node);markers.add(node);}node.visible=!!npcReference.anatomy.resolve(id,markerScratch);if(node.visible){node.position.copy(markerScratch);node.material=active.has(id)?markerSelectedMaterial:markerMaterial;}}}
-  function render(){if(renderer&&visible){updateMarkers();if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}renderer.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
+  function render(){if(renderer&&visible){updateMarkers();if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}windEffects.render(camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
   function removeReference(){surfaceGeneration++;surfaceRoot=null;surfaceSignature='';if(npcReference){window.ActorSurfaceEffects.clear(npcReference.root);npcReference.dispose();npcReference=null;}if(reference){reference.parent?.remove(reference);reference.geometry.dispose();reference.material.map?.dispose();reference.material.dispose();reference=null;}}
   async function populateNpcs(){const records=await window.ParticleNpcPreview.catalogue();const picker=$('npcPicker');if(picker.options.length>1)return records;picker.replaceChildren();for(const n of records){const option=el('option',n.name+' · '+n.appearance.speciesId);option.value=n.id;picker.append(option);}picker.value=records.find(n=>n.id==='garanki_gabu')?.id||records[0]?.id||'';picker.disabled=false;return records;}
   async function updateReference(){
@@ -246,7 +257,7 @@
   function rebuildPreview(showSample=true){
     if(!renderer)return;
     applySurfaces();preview?.dispose();preview=null;accumulator=0;lastFrame=0;updateAnchors(0);
-    try{const recipe=previewDef();preview=A.create(recipe,{scene,camera,assetBase,fireTemplate,anatomy:npcReference?.anatomy,anchors:{origin:[0,.03,0],source,target}});error('');if(!playing&&showSample){const sample=Math.min(recipe.duration*.35,.45);while(preview.time+STEP<=sample&&!preview.done)advance(STEP);}}
+    try{const recipe=previewDef();preview=A.create(recipe,{scene,camera,assetBase,fireTemplate,windEffects,anatomy:npcReference?.anatomy,anchors:{origin:[0,.03,0],source,target}});error('');if(!playing&&showSample){const sample=Math.min(recipe.duration*.35,.45);while(preview.time+STEP<=sample&&!preview.done)advance(STEP);}}
     catch(e){error(e);playing=false;}
     syncTransport();updateReadout(true);render();if(playing)queue();
   }
@@ -256,7 +267,7 @@
     $('scrub').value=Math.min(max,t);$('time').textContent=t.toFixed(2)+' / '+max.toFixed(2)+' s';
     $('timeline').querySelectorAll('b').forEach(b=>b.style.left=Math.min(100,t/max*100)+'%');
     const d=A.debugSnapshot(),info=renderer?.info;
-    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(npcReference?'\nRig: '+npcReference.record.name+' · '+npcReference.anatomy.available().length+' resolved anchors':referenceLoading?'\nLoading full NPC rig…':'')+(d.lastError?'\n'+d.lastError:'');
+    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(npcReference?'\nRig: '+npcReference.record.name+' · '+npcReference.anatomy.available().length+' resolved anchors':referenceLoading?'\nLoading full NPC rig…':'')+(d.lastError?'\n'+d.lastError:'')+(()=>{const w=windEffects?.debugSnapshot();return w?.captures?'\nRefraction: '+w.captures+' capture · '+w.draws+' extra draws · '+w.samples+' combined color samples/pixel across active layers · '+w.width+'×'+w.height:'';})();
   }
   function advance(dt){if(!preview||preview.done)return;updateAnchors(preview.time+dt);preview.update(dt,camera);}
   function scrub(t){
@@ -302,7 +313,7 @@
     populateStatuses().catch(e=>error(e));
     $('npcPicker').onchange=()=>{if($('reference').value==='npc')updateReference();};$('showAnchors').onchange=()=>render();
     $('repoRecipe').onchange=async()=>{const id=$('repoRecipe').value;if(!id)return;try{const response=await fetch(assetBase+'config/particle-effects/'+id+'.json',{cache:'no-cache'});if(!response.ok)throw new Error('Recipe unavailable: '+id);importJson(await response.json());playing=true;rebuildPreview();}catch(e){error(e);}finally{$('repoRecipe').value='';}};
-    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'scattershot',label:'Scattershot · sharp pain'},{value:'pulse-rays',label:'Pulsing pain rays'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
+    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'scattershot',label:'Scattershot · sharp pain'},{value:'pulse-rays',label:'Pulsing pain rays'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'shout-distortion-cheap',label:'Distortion · cheap radial shockwave'},{value:'shout-distortion-medium',label:'Distortion · directional pressure wave'},{value:'shout-distortion-heavy',label:'Distortion · heavy chromatic shockwave'},{value:'shout-distortion-pulse',label:'Distortion · spherical pulse'},{value:'wind-lines-directional',label:'Stylized wind · directional lines'},{value:'wind-lines-gust',label:'Stylized wind · gust burst'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}
     $('new').onclick=()=>{if(confirm('Start a new composition? You can undo this.'))replace({version:1,id:'new-effect',name:'New effect',seed:1,layers:[]},0);};
     $('undo').onclick=()=>undo();$('redo').onclick=()=>undo(true);
@@ -325,9 +336,9 @@
     $('play').onclick=play;$('restart').onclick=()=>{playing=true;rebuildPreview(false);playing=!!preview;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
     $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=()=>rebuildPreview();$('reference').onchange=updateReference;
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
-    window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();referenceGeneration++;removeReference();markerGeometry?.dispose();markerMaterial?.dispose();markerSelectedMaterial?.dispose();renderer?.dispose();});
+    window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();referenceGeneration++;removeReference();markerGeometry?.dispose();markerMaterial?.dispose();markerSelectedMaterial?.dispose();windEffects?.dispose();renderer?.dispose();});
   }
-  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugSnapshot:()=>({playing,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
+  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugSnapshot:()=>({playing,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),wind:windEffects?.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{
     fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;
     if(!fireTemplate){notice('Campfire source unavailable; other emitters still work.');return;}
