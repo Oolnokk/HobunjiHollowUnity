@@ -98,7 +98,7 @@ assert.ok(Math.abs(haloMatrix.elements[13]-.7)<1e-6,'fireflies surround the head
 const expectedFireflyTint=new T.Color('#32b4e5'),fireflyTint=haloMesh.geometry.attributes.fieldTint;
 assert.ok(Math.abs(fireflyTint.getX(0)-expectedFireflyTint.r)<1e-6);assert.ok(Math.abs(fireflyTint.getY(0)-expectedFireflyTint.g)<1e-6);assert.ok(Math.abs(fireflyTint.getZ(0)-expectedFireflyTint.b)<1e-6);
 const hb=new T.WGSLNodeBuilder(haloMesh,renderer);hb.camera=camera;hb.scene=scene;hb.build();assert.match(hb.fragmentShader,/@fragment/);
-const haloKey=G.layoutKey('dementedStamina','headParticles');context.HobunjiGpuAuraLayout.set(haloKey,{scale:[2,1,1],offset:[.1,.2,0]});halo.begin(camera,2);halo.add('dementedStamina',anatomy);halo.end();haloMesh.getMatrixAt(0,haloMatrix);assert.ok(Math.abs(haloMatrix.elements[12]-.1)<.01);assert.ok(Math.abs(haloMatrix.elements[13]-.9)<1e-6);assert.ok(haloMatrix.elements[0]>2);context.HobunjiGpuAuraLayout.reset(haloKey);
+const oldHaloWidth=haloMatrix.elements[0],haloKey=G.layoutKey('dementedStamina','headParticles');context.HobunjiGpuAuraLayout.set(haloKey,{scale:[2,1,1],offset:[.1,.2,0]});halo.begin(camera,2);halo.add('dementedStamina',anatomy);halo.end();haloMesh.getMatrixAt(0,haloMatrix);assert.ok(Math.abs(haloMatrix.elements[12]-.1)<.01);assert.ok(Math.abs(haloMatrix.elements[13]-.9)<1e-6);assert.ok(Math.abs(haloMatrix.elements[0]/oldHaloWidth-2)<1e-6);context.HobunjiGpuAuraLayout.reset(haloKey);
 halo.dispose();assert.equal(scene.children.length,0);
 context.HobunjiRenderer={nodeMaterials:false};
 const noWarp=G.createBatch(scene,1);noWarp.begin(camera,1);noWarp.add('dementedStamina',anatomy);noWarp.end();assert.equal(noWarp.debugSnapshot().anchors,1);noWarp.dispose();
