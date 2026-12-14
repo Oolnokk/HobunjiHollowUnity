@@ -340,7 +340,7 @@
         poseCharge,
       );
       const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * furiousTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * furiousTempo)));
-      const strikeS = STRIKE_S * timeScale;
+      const strikeS = STRIKE_S * timeScale / (mounted ? 1 : (deps.combatBurstSpeedScale ?? 1)); // The released pose and its physical lunge still finish together.
       deps.releaseWeaponSwingHold({ poseProgress: poseCharge, strikeS, holdS: HOLD_S * timeScale }); // Use the same remaining visual and gameplay release tempo.
       window.FeyIllusions?.setActionDuration?.(deps.player, strikeS); // Final paid pose slice follows the actual partial-Windup→Strike timeline.
 
@@ -360,6 +360,7 @@
         halfConeDeg: halfConeRad * 180 / Math.PI,
         knockbackPxS,
         lungePx,
+        lungeDurationS: mounted ? 0 : strikeS,
         pitchDistanceResistance,
         directFlightStrength,
         staminaCostCommitted: paidChargeBaseline,

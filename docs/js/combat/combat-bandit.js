@@ -1792,18 +1792,19 @@
       nextImpactPursuitPx=0;
       if(comboStep===0)c._banditComboOpenerPx+=authoredLungePx;
       let impactKnockbackPx=0; // Only the committed opponent funds pursuit.
-      const lungeDurationS=(step.windupS+step.strikeS)/shapeStats.speed;
+      const burstSpeed=shapeStats.speed*(deps.combatBurstSpeedScale??1); // Preserve reach and synchronize NPC combo motion with its staged hit.
+      const lungeDurationS=(step.windupS+step.strikeS)/burstSpeed;
       if(index>0&&c._banditLunging)cancelBanditLunge(c); // New impact owns its own swept movement.
       if(staged){
         const gapPx=Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)-rangePx*BANDIT_LUNGE_HALT_MARGIN;
         if(gapPx>0)beginBanditLunge(c,Math.min(lungeBudgetPx,gapPx),lungeDurationS,null,null);
-        window.NpcDuelStaging.maybeStageDodge(targetPlayer,c,step.windupS/shapeStats.speed);
+        window.NpcDuelStaging.maybeStageDodge(targetPlayer,c,step.windupS/burstSpeed);
       }else beginBanditLunge(c,lungeBudgetPx,lungeDurationS,{rangePx,halfConeRad,authoredLungePx,...(earnedPursuitPx>0?{comboPursuit:true}:{})},targetPlayer);
       const afflictions=staged?null:namedMasteryAfflictions(def,loadout.tap1),budget=impact?.effect??1;
       const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
       const action=beginBanditMeleeStage(c,{
         ...(!staged?{feyHypedComboLunge:{distancePx:authoredLungePx, durationS:lungeDurationS,hitTest:{rangePx,halfConeRad}},getFeyHypedNpcPursuitPx:()=>targetPlayer.health>0?impactKnockbackPx:0}:{}),
-        windupS:step.windupS/shapeStats.speed,strikeS:step.strikeS/shapeStats.speed,recoverS:0,
+        windupS:step.windupS/burstSpeed,strikeS:step.strikeS/burstSpeed,recoverS:0,
         data: {
           isBandit: true, attacker: c, comboId: loadout.tap1, comboStep,
           isComboFinisher: isFinalStep && finalImpact, sfxPitch,
@@ -1872,10 +1873,11 @@
     c._banditSwingDirSign = c._banditSwingPose?.dirSign ?? 1; c._banditSwingPower = 1;
     c._banditSwingPoseScale = 1; c._banditSwingWindupCurve = null;
     c._banditSwingHoldS = (qa.HOLD_S || 0) / shapeStats.speed; c._banditSwingReturnS = 0; // Same post-strike pause the player's quick attack swing visual gets.
-    beginBanditLunge(c, deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul'), (qa.WINDUP_S + qa.STRIKE_S) / shapeStats.speed, { rangePx, halfConeRad }, targetPlayer);
+    const burstSpeed = shapeStats.speed * (deps.combatBurstSpeedScale ?? 1); // Match player quick-attack movement and staged tempo.
+    beginBanditLunge(c, deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul'), (qa.WINDUP_S + qa.STRIKE_S) / burstSpeed, { rangePx, halfConeRad }, targetPlayer);
     let techHit = false;
     c._banditAction = beginBanditMeleeStage(c, {
-      windupS: qa.WINDUP_S / shapeStats.speed, strikeS: qa.STRIKE_S / shapeStats.speed, recoverS: 0,
+      windupS: qa.WINDUP_S / burstSpeed, strikeS: qa.STRIKE_S / burstSpeed, recoverS: 0,
       data: { isBandit: true, attacker: c, voiceCategory: 'quickAttack', voiceAbilityId: loadout.tap2 }, // Shared vocal owner gives NPC quick attacks the same release grunt as the player.
       onStrike: () => {
         c.telegraphState = 'strike';
@@ -1941,7 +1943,7 @@
       if(index>=limit||c.stamina<cost){finish();return;}
       const tempo=window.ResourceSystem?.attackTempoMultiplier?.(c,'offensiveHeldFlurry')??1;
       window.ResourceSystem?.spendStamina(c,cost,'Accelerating Flurry',{actionKind:'combatNpcMelee',abilityId:'npcMelee',tempoActionKind:'offensiveHeldFlurry'});
-      const speed=Math.max(.01,(shape.speed||1)*tempo),windup=f.WINDUP_S/speed,strikeS=f.STRIKE_S/speed;
+      const speed=Math.max(.01,(shape.speed||1)*tempo*(deps.combatBurstSpeedScale??1)),windup=f.WINDUP_S/speed,strikeS=f.STRIKE_S/speed;
       const delay=Math.max(f.NEXT_STRIKE_MIN_S,f.NEXT_STRIKE_BASE_S-(index+1)*f.NEXT_STRIKE_DECAY_PER_STRIKE)/speed;
       const duration=Math.min(windup+strikeS,delay),windupS=Math.min(duration,windup);
       const rangePx=base.rangePx*namedMasteryScale(def,'acceleratingFlurry','rangeMul');
@@ -2005,7 +2007,8 @@
     const pitchDistanceResistance = cb.LUNGE_GRAVITY_RESIST_MIN
       + (cb.LUNGE_GRAVITY_RESIST_MAX - cb.LUNGE_GRAVITY_RESIST_MIN) * chargeT;
     const rawWindupS = (cb.holdSecondsForPoseCharge?.(chargeT) ?? (cb.WINDUP_S * chargeT)) / shapeStats.speed;
-    const windupS = prepared ? Math.min(0.12, rawWindupS) : rawWindupS; // After the separate visible charge, a short committed release allows the original swept lunge to catch up before the hit.
+    const burstScale = deps.combatBurstSpeedScale ?? 1; // Lengthen the actual committed release, including its lunge, without changing the prepared charge.
+    const windupS = (prepared ? Math.min(0.12, rawWindupS) : rawWindupS) / burstScale; // After the separate visible charge, a short committed release allows the original swept lunge to catch up before the hit.
     const aimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
     c.facing = aimAngle;
     c._banditAimPitch = window.Combat?.meleeAimSolution?.(c, targetPlayer, aimAngle, 0)?.pitch || 0;
@@ -2020,7 +2023,7 @@
     // shorter windup. windupS is already divided by speed, so speed goes back in to find how much of the curve it covers.
     const fullChargeS = Number(cb.MAX_CHARGE_S ?? cb.WINDUP_S) || 0;
     c._banditSwingWindupCurve = !prepared && fullChargeS > 0 && cb.WINDUP_SLOWDOWN > 0
-      ? { slowdown: cb.WINDUP_SLOWDOWN, span: Math.min(1, windupS * shapeStats.speed / fullChargeS) }
+      ? { slowdown: cb.WINDUP_SLOWDOWN, span: Math.min(1, windupS * burstScale * shapeStats.speed / fullChargeS) }
       : null;
     c._banditSwingHoldS = (cb.HOLD_S || 0) / shapeStats.speed; c._banditSwingReturnS = 0; // Same post-strike pause the player's Charged Breaker release gets.
     // Bandit AI has no literal held input, so it samples a pose charge and
@@ -2028,14 +2031,14 @@
     beginBanditLunge(
       c,
       deps.TILE * lungeTileMul * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,'chargedBreaker','lungeMul'),
-      windupS + cb.STRIKE_S / shapeStats.speed,
+      windupS + cb.STRIKE_S / (shapeStats.speed * burstScale),
       { rangePx, halfConeRad, pitchDistanceResistance },
       targetPlayer,
     );
     let techHit = false;
     c._banditAction = beginBanditMeleeStage(c, {
       windupS,
-      strikeS: cb.STRIKE_S / shapeStats.speed,
+      strikeS: cb.STRIKE_S / (shapeStats.speed * burstScale),
       recoverS: 0,
       data: { isBandit: true, attacker: c, voiceCategory: 'offensiveHold', voiceAbilityId: 'chargedBreaker' },
       onStrike: () => {
