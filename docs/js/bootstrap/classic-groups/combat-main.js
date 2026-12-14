@@ -12,7 +12,7 @@
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261213hookThrow1",
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
-    "js/combat/combat-animal-attacks.js?v=20261213trapLunge3",
+    "js/combat/combat-animal-attacks.js?v=20261214wildlifePhase1",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261207quickFinish8",
     "js/combat/combat-attach.js?v=20261213swarmRescue4",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
