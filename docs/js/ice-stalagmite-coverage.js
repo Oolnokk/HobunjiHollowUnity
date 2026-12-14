@@ -360,6 +360,10 @@
       }
     }
     const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.computeVertexNormals();geometry.computeBoundingBox();
+    // Cylindrical mapping in local shell space, including the extruded facets.
+    const uv=[],p=geometry.attributes.position,center=bounds.getCenter(new T.Vector3());
+    for(let i=0;i<p.count;i++)uv.push(Math.atan2(p.getZ(i)-center.z,p.getX(i)-center.x)/(2*Math.PI)+.5,(p.getY(i)-bounds.min.y)/Math.max(.0001,size.y));
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
     geometry.userData.crystalShell={sourceTriangles:triangles,spikes:spikes.size,baseRadius,direction:direction?.toArray()||null};return geometry;
   }
 
