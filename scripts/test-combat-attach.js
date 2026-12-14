@@ -406,6 +406,65 @@ const run = (w, c, seconds, dt = 0.05) => { for (let t = 0; t < seconds; t += dt
   assert(!pet._honeyfuzzleRescueAttacker && !pet._honeyfuzzleRescueTarget, 'release exact claim after hit');
 }
 
+// ---- cliff routing, moving owner, interruption, removal and strike recovery ----
+{
+  const w = world();
+  const pet = w.make({ x: 405, y: 400, isCompanion: true, master: w.player, stableRole: 'companion',
+    def: { attackDamage: 20, attackRangePx: 20, chaseSpeed: 80 } });
+  const swarm = w.make({ x: 405, y: 400 });
+  w.companionObjects.add(pet);
+  vm.runInContext(read('docs/js/combat/combat-enemy-telegraph.js').split('})();')[0] + '})();', w.context);
+  vm.runInContext(read('docs/js/companion-combat-response.js'), w.context);
+  let clear = true, routeTicks = 0;
+  w.context.RangedWeapons = { hasLineOfSight: () => clear };
+  w.deps.travelRescueCompanion = (ally, x, y, speed, dt) => {
+    routeTicks++;
+    if (ally._cliffRouteTravel) { ally._cliffRouteTravel = null; return true; }
+    const delta = Math.min(speed * dt, Math.abs(x - ally.x));
+    ally.x += Math.sign(x - ally.x) * delta; return delta > 0;
+  };
+  pet._cliffRouteTravel = { active: true }; // A current crossing must finish, not be reset or advanced by the swarm.
+  w.Combat.animalAttacks.start(swarm, 'swarm', { target: w.player });
+  w.Combat.animalAttacks.update(swarm, .05);
+  w.Combat.animalAttacks.update(swarm, .05);
+  assert.equal(routeTicks, 0);
+  assert(pet._cliffRouteTravel, 'claim preserves current cliff crossing');
+  frame(w, swarm, .05);
+  assert.equal(routeTicks, 1, 'one navigation tick from the companion loop');
+  assert(!pet._telegraph, 'no strike while still traversing a route');
+  frame(w, swarm, .05);
+  assert.equal(pet.telegraphState, 'windup');
+  w.player.x = 480; // Owner escapes the reach while windup is active.
+  frame(w, swarm, .05);
+  assert(!pet._telegraph, 'moving out of reach cancels the pending tell');
+  assert.equal(w.calls.player.filter(hit => hit.opts.rescueHit).length, 0);
+  w.player.x = pet.x;
+  clear = false; w.advanceClock(150);
+  frame(w, swarm, .05);
+  assert(!pet._telegraph, 'blocked terrain prevents strike');
+  clear = true; w.advanceClock(150);
+  frame(w, swarm, .05);
+  assert.equal(pet.telegraphState, 'windup');
+  pet.prone = true;
+  frame(w, swarm, .05);
+  assert(!pet._honeyfuzzleRescueState && !pet._telegraph, 'interruption drops both claim and tell');
+  pet.prone = false;
+  run(w, swarm, .2);
+  assert(pet._honeyfuzzleRescueState, 'valid rescuer can reacquire');
+  pet._honeyfuzzleRescueTarget = null; // Same field cleared by off-screen recovery/relocation.
+  w.Combat.animalAttacks.update(swarm, .05);
+  assert(!pet._telegraph, 'relocation cancels the prior tell');
+  w.companionObjects.delete(pet);
+  w.Combat.animalAttacks.update(swarm, .05);
+  assert(!pet._honeyfuzzleRescueState && !pet._honeyfuzzleRescueAttacker, 'removed companion releases claim');
+  w.companionObjects.add(pet);
+  run(w, swarm, .45);
+  assert(!w.Combat.attach.isAttached(swarm), 'reacquired rescuer completes rescue');
+  assert.equal(w.calls.player.filter(hit => hit.opts.rescueHit).length, 1, 'one actual owner hit despite interrupted tells');
+  run(w, swarm, .2);
+  assert(!pet._honeyfuzzleRescueRecovery && !pet._telegraph, 'strike recovery completes and releases telegraph');
+}
+
 // ---- reusable: a second, different attach attack ------------------------------------------
 {
   const w = world();

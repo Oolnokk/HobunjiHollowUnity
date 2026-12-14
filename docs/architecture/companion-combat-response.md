@@ -18,7 +18,7 @@
 - Unmigrated companions without explicit `master` still qualify for their owner's Furious attack; another owner's pets do not.
 
 ## Swarm rescue coordination
-`Combat.attach` owns temporary rescue movement and impact. Companions with an active `_honeyfuzzleRescueTarget` do **not** run follow/chase movement over it. The temporary target is dropped when the swarm detaches. Friendly fire is restricted to this explicit rescue path; the companion's ordinary targeting still excludes the player.
+`Combat.attach` owns the temporary rescue claim and damage; the companion's ordinary update loop exclusively advances navigation and the bite telegraph, including the short strike recovery. Companions with an active `_honeyfuzzleRescueTarget` do **not** run follow/chase movement over it. A valid claim persists until the swarm detaches, the rescuer becomes invalid or navigation stalls; relocation and roster removal invalidate the claim. Friendly fire is restricted to this explicit rescue path; the companion's ordinary targeting still excludes the player.
 
 ## Diagnostics
 `window.CompanionCombatResponse.debugSnapshot(companion)` returns current target, priority score, active rescue target, backup state and cooldown for mobile diagnostics. Target acquisition/change also emits `__farmLog` entries in the `combat` category.

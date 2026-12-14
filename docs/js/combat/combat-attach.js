@@ -185,6 +185,13 @@
   }
 
   function eligibleRescuer(ally, host, state) {
+    const d = deps();
+    // A dismissed, relocated or map-transferred pet cannot hold an old swarm claim.
+    if (state.rescuer === ally) {
+      const roster = ally.isCompanion ? d.companionObjects : d.hostileObjects;
+      if (ally._honeyfuzzleRescueTarget !== host || !(roster?.has?.(ally) ?? roster?.includes?.(ally) ?? false)) return false;
+    }
+    if (ally.areaId && state.rescueAttacker?.areaId && ally.areaId !== state.rescueAttacker.areaId) return false;
     return isRescueAlly(host, ally) && !ally._banditAction && !ally._followOwnerDownCliff &&
       (!ally._honeyfuzzleRescueAttacker || ally._honeyfuzzleRescueAttacker === state.rescueAttacker) &&
       !(state.rescueBlocked?.get(ally) > state.t) &&
@@ -235,6 +242,10 @@
       ally._stage = null;
       ally._companionCombatTarget = null;
       ally._companionBiteTarget = null; // Retired ordinary bite cannot cancel the rescue tell.
+      if (!ally._cliffClimb && !ally._cliffRouteTravel) {
+        ally._travelPath = null; ally._travelPathTarget = null;
+        ally._travelPathFailure = null; ally._travelStuckT = 0; // Do not follow an obsolete enemy route to the owner.
+      }
       delete ally._honeyfuzzleRescueRecovery;
     }
     ally._honeyfuzzleRescueTarget = host;
@@ -251,7 +262,7 @@
 
   let rescueCount = 0; // Mobile diagnostics.
   function strikeRescue(c, host, state, ally) {
-    if (state.ended || state.rescuer !== ally || !isAttached(c) || !hostAlive(host) ||
+    if (state.ended || state.rescuer !== ally || !isAttached(c) || !(c.health > 0) || !hostAlive(host) ||
         !eligibleRescuer(ally, host, state) || rescueDistanceSq(ally, host) > rescueReach(ally) ** 2) return false;
     const d = deps();
     const tag = ally.def?.attackTag || 'blunt';
@@ -286,7 +297,7 @@
 
   function stepRescuer(ally, state, dt, travel, swimming = false) {
     const c = state.rescueAttacker, host = state.host;
-    if (!isAttached(c) || !hostAlive(host) || !eligibleRescuer(ally, host, state) || !rescueReady(ally)) {
+    if (!isAttached(c) || !(c.health > 0) || !hostAlive(host) || !eligibleRescuer(ally, host, state) || !rescueReady(ally)) {
       releaseRescuer(state);
       return false;
     }
