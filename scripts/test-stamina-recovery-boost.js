@@ -181,22 +181,23 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   const id = 'windblownStamina';
   const tick = (actor, dt) => ResourceSystem.tick(actor, dt, { staminaRegenPerSec: 0, healthRegenPerSec: 0, footingRegenPerSec: 0 });
   for (let i = 0; i < 60; i++) tick(player, 1 / 60);
-  assert.equal(ResourceSystem.getAffliction(player, id), 8, 'sub-tenth gust grants accumulate at the authored rate');
+  assert.equal(ResourceSystem.getAffliction(player, id), 24, 'sub-tenth gust grants accumulate at the authored rate');
   assert.equal(playerApplications, 1, 'continuous buildup does not restart sound every frame');
   const direction = ResourceSystem.movementDebug(player).windYawDeg;
   tick(enemy, 1);
-  assert.equal(ResourceSystem.getAffliction(enemy, id), 8, 'the same storm authority applies to enemies');
+  assert.equal(ResourceSystem.getAffliction(enemy, id), 24, 'the same storm authority applies to enemies');
   assert.equal(fireReads, 1, 'nearby actor ticks share one physical-fire snapshot');
   tick(remote, 1);
   assert.equal(ResourceSystem.getAffliction(remote, id), 0, 'off-area actors do not inherit local weather');
   tick(player, 3);
-  assert.equal(ResourceSystem.getAffliction(player, id), 32);
+  assert.equal(ResourceSystem.getAffliction(player, id), 96);
   assert.equal(ResourceSystem.movementDebug(player).windYawDeg, direction, 'one gust keeps its direction');
   tick(player, .5);
-  assert.equal(ResourceSystem.getAffliction(player, id), 29.8, 'lull allows normal recovery');
+  assert.equal(ResourceSystem.getAffliction(player, id), 93.8, 'lull allows normal recovery');
   assert.equal(playerApplications, 1);
   tick(player, .5);
   assert.equal(playerApplications, 2, 'next gust is one fresh application');
+  assert.equal(ResourceSystem.getAffliction(player, id), 100, 'five seconds at peak exposure reach the existing 100-point cap even across a lull');
   assert.notEqual(ResourceSystem.movementDebug(player).windYawDeg, direction);
   ResourceSystem.addAffliction(player, id, 1);
   assert.equal(playerApplications, 3, 'combat applications still restart immediately during a storm');
@@ -227,15 +228,29 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
     for (let i = 0; i < fps; i++) tick(actor, 1 / fps);
     amounts.push(ResourceSystem.getAffliction(actor, id));
   }
-  assert(amounts.every(amount => amount === 10.1), 'incoming affliction modifiers are accumulated before quantization at every tick rate');
+  assert(amounts.every(amount => amount === 30.4), 'incoming affliction modifiers are accumulated before quantization at every tick rate');
   unregister();
+  // Quiet actors recover twice as fast. Exposure must still build across whole gust/lull cycles.
+  for (const fps of [10, 60, 144]) {
+    const actor = makeEntity({ stamina: 100, x: 64, y: 64, lastAttackAttemptAt: nowMs - 4000, lastAttackReceivedAt: nowMs - 4000 });
+    windowStub.Combat.deps.player = actor;
+    strength = .12; // Authored storm onset intensity.
+    for (let i = 0; i < fps * 9; i++) tick(actor, 1 / fps);
+    assert(ResourceSystem.getAffliction(actor, id) >= 13.9, 'even the first mild storm stage builds across two complete gust/lull cycles while rested');
+    strength = .5;
+    for (let i = 0; i < fps * 10; i++) tick(actor, 1 / fps);
+    assert(ResourceSystem.getAffliction(actor, id) >= 90, 'sustained half-strength wind reaches severe buildup while rested');
+    strength = 1;
+    for (let i = 0; i < fps * 5; i++) tick(actor, 1 / fps);
+    assert(ResourceSystem.getAffliction(actor, id) >= 95, 'peak storm drives rested actors to the cap or its brief lull dip');
+  }
   windowStub.Combat.deps.player = player;
   const offFloor = makeEntity({ stamina: 100, x: 64, y: 64, physicalFeetY: 3 });
   windowStub.Combat.deps.player = offFloor;
   fireSources = [{ x: 1, z: 1, y: 0, radius: 1.5 }];
   nowMs += 151;
   tick(offFloor, 1);
-  assert.equal(ResourceSystem.getAffliction(offFloor, id), 8, 'fires on other elevations cannot shelter an actor');
+  assert.equal(ResourceSystem.getAffliction(offFloor, id), 24, 'fires on other elevations cannot shelter an actor');
   fireSources = [];
   nowMs += 151;
   ResourceSystem.addAffliction(offFloor, id, 100);
