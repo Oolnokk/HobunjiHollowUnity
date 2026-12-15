@@ -11,6 +11,39 @@
 (() => {
   'use strict';
 
+  // Authored companion-only profiles. These are absolute values, not owner-relative
+  // calculations. Wild definitions and hostile Beastmaster variants keep their own tuning.
+  // Design target: see docs/architecture/animal-combat-balance.md.
+  const COMPANION_STATS = Object.freeze({
+    'dabinggi-hound': {maxHealth:50,maxStamina:50,attackDamage:5,attackPower:6},
+    uumkaoii: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:6},
+    nelk: {maxHealth:45,maxStamina:45,attackDamage:4,attackPower:6},
+    nazgraku: {maxHealth:55,maxStamina:50,attackDamage:5,attackPower:6},
+    honeyfuzzle: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:5},
+    'gar-wolf': {maxHealth:45,maxStamina:45,attackDamage:6,attackPower:6},
+    grehlr: {maxHealth:55,maxStamina:50,attackDamage:6,attackPower:6,stinkWindedAmount:12},
+    drenkirra: {maxHealth:45,maxStamina:45,attackDamage:6,attackPower:6},
+    'gar-wolf-alpha': {maxHealth:60,maxStamina:50,attackDamage:6,attackPower:7},
+    'uumkaoii-wild': {maxHealth:40,maxStamina:40,attackDamage:4,attackPower:5},
+    'gar-wolf-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7},
+    'uumkaoii-wild-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7},
+    'grehlr-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7,stinkWindedAmount:12},
+    'drenkirra-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7},
+    moot: {maxHealth:55,maxStamina:50,attackDamage:6,attackPower:6,guardChargeDamage:6},
+    'moot-herd-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7,guardChargeDamage:6},
+    'voorg-ass': {maxHealth:55,maxStamina:50,attackDamage:1,attackPower:6},
+    'voorg-ass-herd-mother': {maxHealth:60,maxStamina:60,attackDamage:1,attackPower:7},
+    pingdort: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:5,boulderDamage:9},
+    tzatzul: {maxHealth:55,maxStamina:50,attackDamage:6,attackPower:6},
+    'tzatzul-hatchling': {maxHealth:40,maxStamina:40,attackDamage:4,attackPower:5},
+    skeeri: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:5},
+  }); // Explicit species profiles are selected once at spawn, independent of owner stats.
+  const DEFAULT_COMPANION_STATS = Object.freeze({maxHealth:50,maxStamina:50,attackDamage:5,attackPower:6}); // New species should receive a deliberately authored profile.
+  function authoredDefinition(kind, def, opts) {
+    if (!def || !opts?.isCompanion || opts.banditCompanion || opts.stableRole === 'shoulderPet') return def;
+    return {...def,...DEFAULT_COMPANION_STATS,...(COMPANION_STATS[kind] || {})};
+  }
+
   const providers = new Map(); // id -> provider(companion, target) => { damage?, footing?, affliction? } multipliers.
 
   function registerProvider(id, provider) {
@@ -90,6 +123,7 @@
   }
 
   window.CompanionOffense = Object.freeze({
+    authoredDefinition,
     registerProvider,
     getModifiers,
     scaleHit,
