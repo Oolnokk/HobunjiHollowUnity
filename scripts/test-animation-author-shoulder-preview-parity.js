@@ -150,7 +150,7 @@ for(const [kind,retired,expected] of [['grehlr',.2,.25],['grehlr',.3,.25],['moot
   input.creatures[kind].sizeScalePercentages.small={x:29,y:31};
   const custom=api.normalizedRigProfileLibrary(input).creatures[kind];
   assert.deepEqual(clone(custom.sizeScales.small),{x:.29,y:.31},kind+' intentional nonuniform Small survives legacy normalization');
-  assert.deepEqual(clone(custom.sizeScalePercentages.small),{x:29,y:31},kind+' intentional Small percentages survive');
+  assert(Math.abs(custom.sizeScalePercentages.small.x - 29) < 1e-10 && Math.abs(custom.sizeScalePercentages.small.y - 31) < 1e-10,kind+' intentional Small percentages survive floating-point conversion');
 }
 const invalidSmall=library();
 invalidSmall.creatures.grehlr.sizeScales={small:{x:-3,y:100}};
