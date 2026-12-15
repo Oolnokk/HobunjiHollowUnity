@@ -153,6 +153,108 @@
     playerLegsRef.pants?.update?.(); // legs.update() normally drives the pants; it is skipped while a recorded pose owns the legs, which left the garment on the old stance.
   }
 
+  // Positive visual-only correction from the final transformed portrait footprint.
+  const CARD_GROUND_MARGIN = 0.012; // World-space separation from opaque terrain.
+  const cardClearanceDebug = { solves: 0, lifts: 0, lastLift: 0, maxLift: 0 }; // Existing mobile impact diagnostics.
+  const cardVertexSamples = new WeakMap(); // Geometry-generation cache; released with streamed-out portrait geometry.
+  function skinnedCardSamples(geometry, bounds) {
+    if (cardVertexSamples.has(geometry)) return cardVertexSamples.get(geometry);
+    const attr = geometry.attributes?.position; // Actual authored grid, including cropped portrait bounds.
+    if (!attr?.count) return [];
+    const samples = new Set();
+    for (let iy=0;iy<5;iy++) for (let ix=0;ix<3;ix++) {
+      const x=bounds.min.x+(bounds.max.x-bounds.min.x)*ix/2;
+      const y=bounds.min.y+(bounds.max.y-bounds.min.y)*iy/4;
+      let best=-1, distance=Infinity;
+      for (let i=0;i<attr.count;i++) {
+        const dx=attr.getX(i)-x,dy=attr.getY(i)-y,d=dx*dx+dy*dy;
+        if(d<distance){distance=d;best=i;}
+      }
+      if(best>=0)samples.add(best);
+    }
+    const indices=[...samples]; // At most fifteen points per skinned card, reused between frames.
+    cardVertexSamples.set(geometry,indices);
+    return indices;
+  }
+  function correctCardClearance(root, carriers, surfaceAt, blend = 1) {
+    if (!root?.position || !Array.isArray(carriers) || typeof surfaceAt !== 'function' || !(blend > 0)) return 0;
+    let required = 0; // Maximum positive penetration across all sampled faces.
+    const seen = new Set(); // Shared front/back carriers are sampled only once.
+    function sample(mesh) {
+      if (!mesh?.isMesh || seen.has(mesh) || mesh.visible === false || !mesh.geometry) return;
+      for(let node=mesh;node&&node!==root;node=node.parent) if(node.visible===false)return;
+      seen.add(mesh);
+      const geometry = mesh.geometry; // Only the portrait card, not equipment/shadow bounds.
+      if (!geometry.boundingBox) geometry.computeBoundingBox?.();
+      const bounds = geometry.boundingBox;
+      if (!bounds) return;
+      mesh.updateWorldMatrix?.(true, false);
+      const m = mesh.matrixWorld?.elements; // World transform after species scale and authored pose.
+      if (!m || m.length !== 16) return;
+      const { min, max } = bounds;
+      if (![min.x,min.y,min.z,max.x,max.y,max.z].every(Number.isFinite)) return;
+      function samplePoint(x,y,z) {
+        const wx = m[0]*x + m[4]*y + m[8]*z + m[12];
+        const wy = m[1]*x + m[5]*y + m[9]*z + m[13];
+        const wz = m[2]*x + m[6]*y + m[10]*z + m[14];
+        const floor = surfaceAt(wx,wz);
+        if (Number.isFinite(floor) && Number.isFinite(wy)) required = Math.max(required, floor + CARD_GROUND_MARGIN - wy);
+      }
+      const skinVertex = mesh.getVertexPosition || mesh.applyBoneTransform || mesh.boneTransform; // Current WebGPU Three and legacy WebGL Three expose different methods.
+      if (mesh.isSkinnedMesh && geometry.attributes?.position && typeof skinVertex === 'function' && typeof THREE !== 'undefined' && THREE.Vector3) {
+        mesh.updateMatrixWorld?.(true); // SkinnedMesh's own update refreshes its attached bind-matrix inverse.
+        const vertex = new THREE.Vector3(); // Reused across this card's bounded skin samples.
+        const attr = geometry.attributes.position;
+        const indices = skinnedCardSamples(geometry,bounds);
+        if(indices.length){
+          for(const i of indices){
+            vertex.set(attr.getX(i),attr.getY(i),attr.getZ(i));
+            skinVertex.call(mesh,i,vertex);
+            samplePoint(vertex.x,vertex.y,vertex.z);
+          }
+          return;
+        }
+      }
+      const depthCount = max.z - min.z > 1e-5 ? 2 : 1; // Nine samples per rigid depth face.
+      for (let iz = 0; iz < depthCount; iz++) {
+        const z = iz === 0 ? min.z : max.z;
+        for (let iy = 0; iy < 3; iy++) {
+          const y = min.y + (max.y - min.y) * iy * 0.5;
+          for (let ix = 0; ix < 3; ix++) {
+            const x = min.x + (max.x - min.x) * ix * 0.5;
+            samplePoint(x,y,z);
+          }
+        }
+      }
+    }
+    for (const carrier of carriers) {
+      if (!carrier) continue;
+      if (carrier.isMesh) sample(carrier);
+      else carrier.traverseVisible?.(sample);
+    }
+    const lift = required * Math.min(1, blend); // Release during the authored get-up blend.
+    cardClearanceDebug.solves++;
+    cardClearanceDebug.lastLift = lift;
+    if (lift > 0) {
+      root.position.y += lift; // Scene-root visual Y, not physical feet or loot coordinates.
+      cardClearanceDebug.lifts++;
+      cardClearanceDebug.maxLift = Math.max(cardClearanceDebug.maxLift, lift);
+    }
+    return lift;
+  }
+
+  // The exact sampler is area-aware and returns the actual terrain, without a
+  // furniture or render offset. Guard the footprint against unrelated cliff tiers.
+  function cardSurfaceSampler(x, z, fallbackFloor, terrainAt, renderLift = 0) {
+    const center = terrainAt(x,z); // Same continuous heightfield that built the substrate.
+    const floor = Number.isFinite(center) ? center : fallbackFloor;
+    return (wx,wz) => {
+      const value = terrainAt(wx,wz);
+      const surface = Number.isFinite(value) && Math.abs(value-floor) <= 0.6 ? value : floor;
+      return surface - renderLift; // Animal render lift is already applied later to every point of this card.
+    };
+  }
+
   function holdHumanoidProne(walker, direction = 'front', blend = 1) {
     blend = Math.max(0, Math.min(1, Number(blend) || 0));
     if (!walker?.avatarGroup || !walker?.root) return;
@@ -906,12 +1008,14 @@
       activeCreatureReactions: creatureStates.size,
       activeCreaturePronePoses: [...creatureStates].filter(state => state.entity?.prone).length, // Requested only by the existing on-device debug snapshot.
       pronePoseRescue: { ...pronePoseDiagnostics },
+      cardClearance: { ...cardClearanceDebug },
     };
   }
 
   window.ImpactRagdollPlayback = {
     attach,
     holdHumanoidProne, clearHumanoidProne,
+    correctCardClearance, cardSurfaceSampler,
     trigger,
     triggerTumble,
     update,
