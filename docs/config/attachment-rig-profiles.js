@@ -59,7 +59,7 @@
   // 1 × sqrt((portraitWidth × portraitHeight) / (Mao-ao male width × height)).
   // Plane width/height = 0.9 × anatomy.portraitScale × whole-rig X/Y.
   // Head, feet, hands, pose orbit, vertical placement and opaque bounds excluded.
-  // Mao-ao male retains his originally authored 1x perch; no runtime derivation.
+  // These are the legacy adult reference values; live shoulder-pet sizing follows the current portrait via shared rig math.
   const characterRecords = [
     ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.957582], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [59.09264957264957,108.5], 0.85,0.645,0.85,0.9,1,6],
     ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.896974], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
@@ -442,7 +442,36 @@
     },
     attachmentSemantics: { mount: { carrierAnchor:'creature.saddle', riderAnchor:'character.posterior', keyedObject:'intermediateParent' }, shoulderPet: { carrierAnchor:'character.shoulderPerch', riderAnchor:'creature.shoulderGrip', keyedObject:'intermediateParent' } },
   });
+  // Legacy fixed adult values serve only as the reference for interpreting existing
+  // authored grip edits. A stock grip is now 1x relative to the live portrait.
+  const derivedPerchScaleReferences = Object.freeze({
+    'nuhongan::male': 0.667566, 'nuhongan::female': 0.708730,
+    'longoran::male': 1.776533, 'longoran::female': 1.996992,
+    'harlyao::male': 1.242271, 'harlyao::female': 1.212465,
+    'harlyao-skeleton::male': 1.242271, 'harlyao-skeleton::female': 1.212465,
+    'mammakhbuur::male': 1.992045, 'mammakhbuur::female': 1.819486,
+  }); // Converts existing fixed-scale authoring to relative multipliers without rewriting exports.
+  const shoulderPerchReferenceSize = 0.9 * 0.8 * Math.sqrt(0.8168 * 1.089); // Frozen original adult Mao-ao male world portrait size; changing Mao-ao later must not resize everybody else.
+  function shoulderPerchReferenceScale(species, gender, profile) {
+    const donorSpecies = ({ porakaneki: 'kenkari', omgurku: 'engh-sho', 'mao-ao-skeleton': 'mao-ao' })[species]
+      || characterTransformAliases[species] || species; // Resolves legacy inherited grip authoring, not the live body's dimensions.
+    return derivedPerchScaleReferences[`${species}::${gender}`]
+      ?? masterCharacters[`${donorSpecies}::${gender}`]?.anchors?.shoulderPerch?.scale?.x
+      ?? masterCharacters[`${profile?.species}::${gender}`]?.anchors?.shoulderPerch?.scale?.x
+      ?? 1;
+  }
   window.HOBUNJI_ATTACHMENT_RIG_MATH = Object.freeze({
+    shoulderPerchScale(profile, species, gender, portraitWidth, portraitHeight, authoredScale = profile?.anchors?.shoulderPerch?.scale) {
+      const width = Number(portraitWidth), height = Number(portraitHeight); // Actual model dimensions before the stable whole-character X/Y transform.
+      const rig = window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species, gender); // Excludes transient breathing, pose orbit, head and limb transforms.
+      const valid = value => Number.isFinite(Number(value)) && Number(value) > 0;
+      const reference = shoulderPerchReferenceScale(species, gender, profile);
+      const worldFactor = valid(width) && valid(height) && valid(rig?.x) && valid(rig?.y)
+        ? Math.sqrt(width * height * rig.x * rig.y) / shoulderPerchReferenceSize / reference
+        : 1; // Legacy or incompletely loaded rigs keep their authored size.
+      const axis = key => (valid(authoredScale?.[key]) ? Number(authoredScale[key]) : 1) * worldFactor;
+      return { x: axis('x'), y: axis('y'), z: axis('z') }; // Pure calculation; never mutates or accumulates on the authored anchor.
+    },
     characterPosteriorY(posteriorRule, modelHeight, legacyHandAttachY) {
       const height = Number(modelHeight);
       const safeHeight = Number.isFinite(height) && height > 0 ? height : 0.9;
