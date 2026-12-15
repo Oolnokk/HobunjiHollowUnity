@@ -4945,6 +4945,45 @@ function buildTwoSidedSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckL
   return geometry;
 }
 
+// Coordinate authoring uses gameplay's real skin; the custom normalized mesh
+// remains available to the separate animation authoring modes.
+async function rigGameplayHeadCanvas(avatar) {
+  if (!avatar.gameplayHeadCanvas) {
+    const canvas = makePortraitCanvas(avatar.front.width); // Same base-head alpha used by game.js.
+    canvas.height = avatar.front.height;
+    await renderPortraitSerial(canvas, avatar.profile, { onlyHeadSprite: true, forceEyesOpen: true });
+    avatar.gameplayHeadCanvas = canvas;
+  }
+  return avatar.gameplayHeadCanvas;
+}
+
+function bindGameplayNeckRig(model, avatar, npc, THREE) {
+  const rig = model.userData.neckRig;
+  if (!rig?.available || !rig.neckJoint || !rig.skinnedPlane) return rig || null; // No substitute neck for a runtime-rigid species.
+  const pivotPx = rig.pivotPx || rig.headCentroidPx;
+  if (!pivotPx) return rig;
+  const detected = detectNeckAndEyePixels(avatar.gameplayHeadCanvas, avatar.front); // Editor eye marker only, not a new neck.
+  const eyePx = detected.eyePx || rig.headCentroidPx || pivotPx;
+  const eyeMarker = new THREE.Object3D();
+  eyeMarker.name = model.name + '_editor_eye_target';
+  eyeMarker.position.set((eyePx.x - pivotPx.x) / avatar.front.width * model.userData.portraitModelWidth,
+    (pivotPx.y - eyePx.y) / avatar.front.height * model.userData.portraitModelHeight, .006);
+  (rig.headScaleJoint || rig.neckJoint).add(eyeMarker);
+  const neckAxes = new THREE.AxesHelper(.22);
+  neckAxes.visible = false;
+  rig.neckJoint.add(neckAxes);
+  const geometry = rig.skinnedPlane.geometry.userData;
+  Object.assign(rig, {
+    implementation: 'gameplay-native-spine', eyeMarker, neckAxes,
+    skeleton: rig.skinnedPlane.skeleton,
+    detected: { ...detected, pivotPx, eyePx, detectionMethod: rig.detectionMethod || 'gameplay-native' },
+    mesh: { segmentsX: geometry.segmentsX, segmentsY: geometry.segmentsY, blendHeight: geometry.blendHeight },
+    baseRotationDeg: { x: 0, y: 0, z: 0 },
+  });
+  log('Bound ' + (npc.name || npc.id) + ' to its actual gameplay portrait skeleton (' + (rig.skeleton?.bones?.length || 0) + ' bones).');
+  return rig;
+}
+
 async function buildNpcNeckRig(model, avatar, npc) {
   const THREE = state.three.THREE;
   if (model.userData?.bipedalMonster) {
@@ -4973,6 +5012,7 @@ async function buildNpcNeckRig(model, avatar, npc) {
     log('Bound ' + (npc.name || npc.id) + ' to its existing painted creature neck (no extra portrait mesh).');
     return rig;
   }
+  if (model.userData.rigGameplayNativePreview) return bindGameplayNeckRig(model, avatar, npc, THREE);
   const size = avatar.front.width || 200;
   const baseHead = makePortraitCanvas(size);
   baseHead.height = avatar.front.height || size;
@@ -5165,9 +5205,15 @@ async function addNpcAnimationActor(npcId, options = {}) {
   showOverlay(`Adding ${npc.name || npc.id}`, 'Building a repository-backed two-sided skinned portrait plane.', true);
   try {
     const avatar = await buildAvatarRender(npc);
+    const useGameplayRig = animationAuthor.mode === 'rig'; // Coordinates use the game rig, not the legacy animation canvas.
+    const headCanvas = useGameplayRig ? await rigGameplayHeadCanvas(avatar) : null;
     const previewBaseWidth = animationAuthorAvatarBaseWidthV1536(); // Prevents rig coordinates from being authored against the builder's wider 1.0 default while gameplay uses 0.9.
     const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(state.three.THREE, avatar.front, {
       backCanvas: avatar.back,
+      headCanvas,
+      neckRig: useGameplayRig,
+      meshBudget: useGameplayRig ? 'npc' : undefined,
+      alphaTest: useGameplayRig ? (window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.worldAlphaTest ?? .01) : undefined,
       profile: avatar.profile,
       appearance: avatar.exportNpc.appearance,
       speciesId: avatar.exportNpc.appearance.speciesId, // Keep the builder's limb/neck identity identical to the portrait and rig profile.
@@ -5178,10 +5224,12 @@ async function addNpcAnimationActor(npcId, options = {}) {
       name: `AnimationNPC_${safeFilename(npc.id || npc.name, 'avatar')}`,
       userData: { source: 'multi-avatar-animation-author', npcId: npc.id || null, repositoryCommit: state.resolvedSha },
     });
+    model.userData.rigGameplayNativePreview = useGameplayRig; // Gates the old skeleton and retired hat x-ray paths.
     try {
       await buildNpcNeckRig(model, avatar, npc);
     } catch (rigError) {
-      model.userData.neckRig = null;
+      if (!useGameplayRig) model.userData.neckRig = null;
+      else { window.PNGPlaneAvatar.disposeAvatarModel(model); throw rigError; } // Never silently substitute an inaccurate rig.
       log(`Skinned neck rig could not be built for ${npc.name || npc.id}; using the original rigid plane: ${rigError.stack || rigError.message}`, 'warn');
     }
     const id = options.id || `actor_${animationAuthor.actorSerial++}`;
@@ -8482,7 +8530,8 @@ function portraitModelMetrics(actor) {
   const modelWidth = Math.max(.001, finiteNumber(model?.userData?.portraitModelWidth, 1));
   const modelHeight = Math.max(.001, finiteNumber(model?.userData?.portraitModelHeight, modelWidth * pixelHeight / pixelWidth));
   const placementRatio = finiteNumber(model?.userData?.portraitVerticalPlacementRatio, .5);
-  const groundLiftY = modelHeight / 2;
+  const authoredLift = model?.userData?.avatarGroundLift;
+  const groundLiftY = model?.userData?.rigGameplayNativePreview && Number.isFinite(authoredLift) ? authoredLift : modelHeight / 2; // Compound NPCs can author their own floor origin.
   return {
     sourceCanvas,
     pixelWidth,
@@ -9789,7 +9838,7 @@ addNpcAnimationActor = async function(npcId, options = {}) {
 const basePortraitModelMetricsV1514 = portraitModelMetrics;
 portraitModelMetrics = function(actor) {
   const metrics = basePortraitModelMetricsV1514(actor); // Used as the repository model dimensions before applying the appearance-specific vertical placement ratio.
-  if (actor?.source?.type !== 'npc') return metrics;
+  if (actor?.source?.type !== 'npc' || actor.model?.userData?.rigGameplayNativePreview) return metrics; // Use the constructed assembly's placement, not a second lookup.
   const appearance = animationActorAppearanceV1514(actor);
   const options = {
     speciesId: appearance.speciesId,
@@ -11660,7 +11709,7 @@ buildNpcNeckRig = async function(model, avatar, npc) {
 async function buildLazyHatOverlayV1521(carrier) {
   const rig = carrier?.neckRig;
   const source = rig?.lazyHatXraySource;
-  if (!rig?.available || rig.implementation === 'creature-painted-neck' || !source || !portraitOptionIsPresentV1521(source.profile?.hat)) return null;
+  if (carrier?.model?.userData?.rigGameplayNativePreview || !rig?.available || rig.implementation === 'creature-painted-neck' || !source || !portraitOptionIsPresentV1521(source.profile?.hat)) return null; // Gameplay retired shoulder-pet hat x-ray.
   if (rig.hatXrayOverlay) return rig.hatXrayOverlay;
   if (rig.hatXrayOverlayPromise) return rig.hatXrayOverlayPromise;
 
@@ -12605,6 +12654,7 @@ createAnimationActorShell = function(args) {
   const actor = baseCreateAnimationActorShellV1525(args);
   if (actor.source?.type !== 'npc') return actor;
   actor.model.userData.proceduralHandParent = actor.visualOffset; // Keeps preview hand sockets in the exact floor-relative space used by posterior and shoulder rig anchors.
+  if (actor.model.userData.rigGameplayNativePreview) actor.visualOffset.userData.hobunjiCharacterRigScaleRoot = true; // Same explicit owner as the NPC walker.
   const THREE = state.three.THREE; // Creates the same axes-helper carriers used by all existing attachment coordinates.
   for (const name of HAND_SHOULDER_ANCHORS_V1525) {
     if (actor.rigAnchors?.[name]) continue;
@@ -12767,6 +12817,8 @@ function installShoulderRigFeetPreviewV1529(actor) {
     name: `${actor.id}_character_preview_rig`,
     profile,
     portraitSize: metrics.pixelWidth,
+    spine: actor.model?.userData?.hobunjiSpine, // Shared spine stance, including aged NPCs.
+    portraitRig: actor.model?.userData?.neckRig,
   });
   installRigPantsPreviewV1546(actor); // Pants/skirt use the same procedural leg handle and therefore deform with the rig preview.
   actor.rigFeetPreview?.update?.(0, 0, false, null);
@@ -12855,6 +12907,10 @@ function configuredCharacterAnatomyV1530(species, gender, source = {}) {
     handScaleAxes: configuredPartScaleAxes(Number(sourceAnatomy.version) >= 2 ? sourceAnatomy.handScaleAxes : null, staticAnatomy.handScaleAxes || window.HobunjiCharacterRigScaleDefaults?.partAxesFor?.(species, gender, 'hand')),
     footScaleAxes: configuredPartScaleAxes(Number(sourceAnatomy.version) >= 2 ? sourceAnatomy.footScaleAxes : null, staticAnatomy.footScaleAxes || window.HobunjiCharacterRigScaleDefaults?.partAxesFor?.(species, gender, 'foot')),
     armLengthHeightPercentOffset: clampCharacterAnatomyV1530(sourceAnatomy.armLengthHeightPercentOffset, -100, 100, Number(staticAnatomy.armLengthHeightPercentOffset) || 0),
+    ...Object.fromEntries(['rigScale', 'rigScaleX', 'rigScaleY', 'headScale', 'headOffsetY', 'legLengthScale'].flatMap(key => {
+      const value = sourceAnatomy[key] ?? staticAnatomy[key]; // Preserve shared whole-rig anatomy rather than stripping it during editor normalization.
+      return value != null && Number.isFinite(Number(value)) ? [[key, Number(value)]] : [];
+    })),
     version: CHARACTER_ANATOMY_VERSION_V1530,
   };
 }
@@ -12927,7 +12983,8 @@ function applyCharacterPortraitPlacementV1530(actor, ratio) {
   for (const child of model.children || []) {
     if (String(child.name || '').includes('single_plane_assembly')) child.position.y = assemblyY;
   }
-  if (model.userData?.neckRig?.skinnedPlane) model.userData.neckRig.skinnedPlane.position.y = assemblyY;
+  if (model.userData?.rigGameplayNativePreview && model.userData.portraitAssembly) model.userData.portraitAssembly.position.y = assemblyY;
+  else if (model.userData?.neckRig?.skinnedPlane) model.userData.neckRig.skinnedPlane.position.y = assemblyY; // Gameplay owns the offset on the assembly, not the mesh.
   model.userData.portraitVerticalPlacementRatio = ratio;
   model.userData.handAttachY = Number(model.userData.handAttachY || 0) + (ratio - oldRatio) * modelHeight;
   installCharacterRuntimePreviewLift(actor);
@@ -13088,6 +13145,8 @@ function rememberRigActorBodyScaleV1531(actor) {
   const builtMultiplier = Number(actor.model.userData?.portraitScaleMultiplier); // Exact gameplay builder output, including age.
   actor.rigBuiltAvatarScaleV1533 = Number.isFinite(builtMultiplier) && builtMultiplier > 0 ? builtMultiplier : builtModelHeight / baseModelWidth;
   actor.rigBodyVisualOffsetBaseScaleV1535 = actor.visualOffset?.scale?.clone?.() || null; // Used to scale the common portrait, hand, foot, anchor, and rig-box parent without touching runtime-managed children.
+  const runtimeBase = actor.visualOffset?.userData?.hobunjiCharacterRigScaleState?.base;
+  if (actor.model.userData.rigGameplayNativePreview && runtimeBase && actor.rigBodyVisualOffsetBaseScaleV1535) actor.rigBodyVisualOffsetBaseScaleV1535.copy(runtimeBase); // Capture unscaled parent, not already applied species factors.
 }
 
 function requestedRigActorAvatarScaleV1534(actor, portraitScale = 1) {
@@ -13125,7 +13184,15 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
   const scaleRoot = actor?.visualOffset; // Common parent for the portrait, procedural hands, procedural feet, attachment anchors, and preview box.
   if (!scaleRoot || !actor.rigBodyVisualOffsetBaseScaleV1535 || !Number.isFinite(builtScale) || builtScale <= 0 || !Number.isFinite(targetScale) || targetScale <= 0) return false;
   const ratio = targetScale / builtScale;
-  scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
+  const scaleApi = actor.model?.userData?.rigGameplayNativePreview ? window.HobunjiCharacterRigScale : null;
+  if (scaleApi?.applyToParent) {
+    const prior = scaleRoot.userData?.hobunjiCharacterRigScaleState;
+    if (prior && !scaleApi.clearFromParent(scaleRoot)) return false;
+    scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
+    const profile = attachmentRigProfileForActor(actor);
+    const age = scaleApi.ageFor({ avatarRoot: actor.model, appearance: actor.source.appearance });
+    scaleApi.applyToParent(scaleRoot, actor.source.species, actor.source.gender, scaleApi.scaleFor(actor.source.species, actor.source.gender, profile), age); // Exact whole-rig transform, including independent head and leg reach.
+  } else scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
   if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
   positionRigReferenceNpcV1532(actor);
@@ -13167,7 +13234,7 @@ function positionRigReferenceNpcV1532(actor = selectedAnimationActor()) {
   if (!reference?.group || !actor?.root || !actor?.model) return false;
   const actorScaleX = Math.abs(Number(actor.visualOffset?.scale?.x)) || 1; // Keeps reference spacing outside the editable character's live whole-root scale.
   const actorWidth = (Number(actor.model.userData?.portraitModelWidth) || 1) * actorScaleX;
-  const referenceWidth = Number(reference.model?.userData?.portraitModelWidth) || 1;
+  const referenceWidth = (Number(reference.model?.userData?.portraitModelWidth) || 1) * (Math.abs(Number(reference.group.scale?.x)) || 1);
   reference.group.position.x = actor.root.position.x + actorWidth / 2 + referenceWidth / 2 + .35;
   reference.group.position.z = actor.root.position.z;
   reference.group.updateMatrixWorld?.(true);
@@ -13194,9 +13261,17 @@ async function showRigReferenceNpcV1531(npcId = null) {
     const group = new THREE.Group(); // Comparison carrier is deliberately absent from animationAuthor.actors, selection, gizmos, and exports.
     group.name = `RigReferenceNPC_${safeFilename(npc.id || npc.name)}`;
     group.userData.rigReferenceOnly = true;
+    group.userData.hobunjiCharacterRigScaleRoot = true; // The complete comparison body is the scale owner.
+    const useGameplayRig = true; // The reference also uses the actual gameplay skeleton.
+    const headCanvas = await rigGameplayHeadCanvas(avatar);
+    if (generation !== rigReferenceBuildGenerationV1531) return null;
     const previewBaseWidth = animationAuthorAvatarBaseWidthV1536(); // Gives the comparison NPC the same game-space base width as the editable NPC.
     const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, avatar.front, {
       backCanvas: avatar.back,
+      headCanvas,
+      neckRig: useGameplayRig,
+      meshBudget: useGameplayRig ? 'npc' : undefined,
+      alphaTest: useGameplayRig ? (window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.worldAlphaTest ?? .01) : undefined,
       profile: avatar.profile,
       appearance: avatar.exportNpc.appearance,
       speciesId: avatar.exportNpc.appearance.speciesId, // Keep the builder's limb/neck identity identical to the portrait and rig profile.
@@ -13211,7 +13286,7 @@ async function showRigReferenceNpcV1531(npcId = null) {
     group.add(model);
     const modelHeight = Number(model.userData.portraitModelHeight) || 1;
     const modelWidth = Number(model.userData.portraitModelWidth) || modelHeight;
-    model.position.y = modelHeight / 2;
+    model.position.y = Number.isFinite(model.userData.avatarGroundLift) ? model.userData.avatarGroundLift : modelHeight / 2;
     animationAuthor.modeRoots.rig.add(group);
     const profile = avatar.profile || null;
     const feet = window.ProceduralLegAnimation?.attach?.(THREE, group, {
@@ -13225,7 +13300,11 @@ async function showRigReferenceNpcV1531(npcId = null) {
       name: `${group.name}_reference`,
       profile,
       portraitSize: avatar.front.width || 200,
+      spine: window.HobunjiCharacterSpine?.resolve({ profile, npcRecord: npc, appearance: avatar.exportNpc.appearance }),
+      portraitRig: model.userData.neckRig,
     }) || null;
+    const scaleApi = window.HobunjiCharacterRigScale; // Apply shared scale before framing or asynchronous hand attachment.
+    scaleApi?.applyToParent(group, avatar.exportNpc.appearance.speciesId, avatar.exportNpc.appearance.gender, null, scaleApi.ageFor({ avatarRoot: model, npcRecord: npc, profile }));
     feet?.update?.(0, 0, false, null);
     animationAuthor.rig.referenceNpcV1531 = {
       npcId: npc.id || npc.name,
@@ -13502,7 +13581,7 @@ function rigVerticalParityV1538(actor = selectedAnimationActor()) {
     const value = Number(profile?.anchors?.[name]?.position?.y);
     shoulderY[name] = Number.isFinite(value) ? value : null;
   }
-  const expectedLiftY = metrics.modelHeight / 2;
+  const expectedLiftY = metrics.groundLiftY; // Gameplay's authored lift, including compound rigs.
   const actualLiftY = Number(actor.avatarPresentation?.position?.y);
   const footBottoms = [feet?.left?.bottomY, feet?.right?.bottomY].filter(Number.isFinite);
   const maximumFootFloorDelta = footBottoms.length ? Math.max(...footBottoms.map(value => Math.abs(value))) : null;
@@ -13605,7 +13684,9 @@ function animationAuthorRigTransformReportV1540(actor = selectedAnimationActor()
   const dumpApi = window.HobunjiTransformDump;
   if (!dumpApi?.snapshotObject || !actor || actor.source?.type !== 'npc') return '';
   const entries = [
-    dumpApi.snapshotObject('portrait', actor.avatarPresentation || actor.model, { source: 'RepositoryAvatarBox Object3D' }),
+    dumpApi.snapshotObject('portrait', actor.model, { source: 'Actual gameplay-built avatar root' }),
+    dumpApi.snapshotObject('whole rig scale', actor.visualOffset, { source: 'Floor-relative scale owner' }),
+    dumpApi.snapshotObject('head scale', actor.neckRig?.headScaleJoint, { source: 'Native head compensation joint' }),
     dumpApi.snapshotObject('ground', state.three.grid, { source: 'rigger GridHelper' }),
     dumpApi.snapshotObject('posterior', actor.rigAnchors?.posterior, { source: 'RigAnchor_posterior Object3D' }),
     dumpApi.snapshotObject('left hand shoulder', actor.rigAnchors?.leftHandShoulder, { source: 'RigAnchor_leftHandShoulder Object3D' }),
