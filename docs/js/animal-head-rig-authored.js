@@ -103,7 +103,7 @@
   }
 
   window.HobunjiAuthoredAnimalHeadRigs = Object.freeze({
-    version: '2026-11-26-ten-authored-rigs1',
+    version: '2026-12-15-skeeri-starter1',
     rigs: AUTHORED_HEAD_RIGS,
     get: kind => AUTHORED_HEAD_RIGS[baseSpeciesFor(kind)] || null,
   });
