@@ -241,7 +241,7 @@
       const comboIgnitionReceipt = impacts.length > 1 ? {} : null; // At most one spontaneous self-ignition across a maneuver.
       let slotSpecials = 0, slotVegetation = 0, slotMasteryGranted = false; // One slot-wide reward and notification.
       let slotTempo = null; // Freeze the funded attack tempo across the committed maneuver.
-      let vaultCommitment = null; // Active only when a vault funds a multi-impact or echo-backed combo.
+      let vaultCommitment = null; // Shared descending-attack receipt across multi-impact or echo-backed combos.
       const isFinisher = comboStep === steps.length - 1; // Used for explicit power-hit vulnerability consumption and its conditional huge impact cue.
       const qualifiedTargets = new Set();
       if (isFinisher) for (const target of firstHits) if (secondHits.has(target) && target.health > 0 && target.areaId === area) qualifiedTargets.add(target); // Dead/area-transferred enemies cannot empower a new finisher.
@@ -380,7 +380,7 @@
       // instead of always covering the full lunge distance (see
       // game.js's beginCombatLunge/updateMovement).
       const lungeOriginX = deps.player.x, lungeOriginY = deps.player.y; // Report actual distance at the impact without adding a movement tick.
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitBasePx: comboStep > 0 && impactIndex === 0 ? openerLungePx : 0, comboPursuitContacts: earnedPursuitContacts } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(vaultCommitment ? { vaultComboCommitment: vaultCommitment } : {}), ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitBasePx: comboStep > 0 && impactIndex === 0 ? openerLungePx : 0, comboPursuitContacts: earnedPursuitContacts } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
 
       const plannedLungePx = lungeAccepted && Number.isFinite(deps.player.lungeDistancePx) ? deps.player.lungeDistancePx : null; // Camera-adjusted movement budget at acceptance.
 

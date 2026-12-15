@@ -517,6 +517,19 @@ player._freeJump={phase:'air'};
 deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:.2,comboPursuit:true,comboPursuitPx:320});
 assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.restoredGroundPursuitPx,0,'native free jump is not grounded');
 player.lunging=false;delete player._freeJump;
+// A native descending receipt must survive camera reprojection for narrow cones.
+const descentReceipt={downward:true};
+windowStub.BattleTactics={activeLungeReceipt:()=>descentReceipt,hasTransferredVault:()=>true};
+player.lungeFlightStartWorldY=3;
+perspectivePointY=-6.45; // Physical origin 3.55 to x=10: -45 degrees.
+deps.beginCombatLunge(128,.4,0,{rangePx:64,halfConeRad:.2});
+assert.equal(player.lungeDirectFlightStrength,1,'narrow descending lunges retain full direct flight');
+assert.equal(player.lungeFlightWorldY,3,'camera bridge preserves native physical takeoff');
+assert(Math.abs(player.lungeVerticalTravelUnits+Math.SQRT2)<1e-6,'downward component follows the 3D vector');
+assert(Math.abs(player.lungeDistancePx-128/Math.SQRT2)<1e-6,'horizontal component follows the same vector');
+delete windowStub.BattleTactics;
+player.lunging=false;player.lungeFlightWorldY=null;player.lungeLandingPending=false;
+perspectivePointY=-9.45;
 windowStub.ResourceSystem={movementMultiplier:()=>.5};
 deps.beginCombatLunge(384,.4,0,{rangePx:64,halfConeRad:Math.PI,comboPursuit:true,comboPursuitPx:320});
 assert(Math.abs(player.lungeDistancePx-336)<1e-6,'mobility scales only the authored component, never the 320px earned credit');
