@@ -118,7 +118,7 @@ const api = rangedContext.RangedWeapons;
 const channels = ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'];
 const values = p => channels.map(k => p[k]);
 const ready = [0, .12, .18, -8, 0, 0, 0];
-const empty = [.23, .08, .14, 16, 65, -52, 11];
+const empty = [.23, .08, .14 + (0.21415597061790578 - .12), 16, 65, -52, 11]; // Unloaded rest inherits the fire Strike translation delta.
 const same = (actual, expected, message) => {
   assert.equal(actual.length, expected.length, message);
   actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-8, message + ': ' + channels[i]));
@@ -138,6 +138,20 @@ for (const key of ['crossbow', 'scatterbow']) {
     const preset = editorSource.match(new RegExp("id: '" + key + "_" + kind + "'[^\\n]*\\n\\s*neutral: \\{ \\.\\.\\.defaultPose\\(([^)]+)\\)"));
     assert.ok(preset, key + ' ' + kind + ' editor preset exists');
     same(preset[1].split(',').map(Number), start, key + ' ' + kind + ' editor neutral matches runtime');
+  }
+  same(values(def.firePose.windup), [.34, .14, 0.23675161136369383, -9, 86, -76, 12], key + ' exported fire windup');
+  same(values(def.firePose.strike), [.33, .11, 0.21415597061790578, -9, 84, -109, 9], key + ' exported fire strike');
+  same(values(def.loadPose.windup), [0, -.17, .09, 77, 0, -10, 0], key + ' unchanged reload windup');
+  same(values(def.loadPose.strike), [0, .18, .08, -11, 0, 7, 0], key + ' unchanged reload strike');
+  for (const kind of ['load', 'fire']) {
+    const header = editorSource.split('\n').findIndex(line => line.includes("{ id: '" + key + "_" + kind + "', label:"));
+    assert.ok(header >= 0);
+    const line = editorSource.split('\n')[header + 1];
+    for (const phase of ['windup', 'strike']) {
+      const args = line.match(new RegExp(phase + ': \\{ \\.\\.\\.defaultPose\\(([^)]+)\\)'));
+      assert.ok(args, key + ' ' + kind + ' editor ' + phase);
+      same(args[1].split(',').map(Number), values(def[kind + 'Pose'][phase]), key + ' ' + kind + ' ' + phase + ' editor/runtime parity');
+    }
   }
   assert.equal(def.firePose.windup.yaw, 86, 'fire windup preserved');
   assert.equal(def.firePose.strike.yaw, 84, 'fire strike preserved');
