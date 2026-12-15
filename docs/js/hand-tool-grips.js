@@ -95,9 +95,8 @@
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
-      // Crossbow-type weapons are ranged-only and two-handed. Positions come from the top-down sprite
-      // (1400px art over 0.5 item units, z = (row / 1400 - 0.5) * 0.5): the trigger hand wraps the
-      // wooden stock just behind the latch (row ~380), the offhand cups the rail ahead of it (rows ~840-900).
+      // Crossbow-type weapons are ranged-only and single-handed. The exported trigger-hand grip
+      // wraps the wooden stock behind the latch; the free hand uses the ordinary idle fallback.
       crossbow: {
         toolScale: 1,
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
@@ -105,7 +104,7 @@
         primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
-        rangedSecondaryGripSpan: { enabled: true, startZ: 0.04, endZ: 0.07 },
+        rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
       scatterbow: {
@@ -115,7 +114,7 @@
         primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.1 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
-        rangedSecondaryGripSpan: { enabled: true, startZ: 0.03, endZ: 0.06 },
+        rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
       bshuakauitl: {
@@ -360,16 +359,19 @@
     if (key.includes('fishingspear') || key.includes('fishing-spear')) return 'fishingspear';
     if (key.includes('fishingmace') || key.includes('fishing-mace')) return 'fishingmace';
     if (key.includes('flask')) return 'throwingflask'; // Alchemy recipe stack ids and the Attack Editor tool share one neck-grip profile.
+    if (key === 'crossbowloaded' || key === 'crossbow-loaded') return 'crossbow'; // Loaded editor sprites use the same authored hand grip.
+    if (key === 'scatterbowloaded' || key === 'scatterbow-loaded') return 'scatterbow';
     if (key === 'dagger-sword') return 'daggersword';
     if (key === 'war-cleaver') return 'warcleaver';
     return key;
   }
 
+  const SINGLE_HAND_BOWS = new Set(['crossbow', 'scatterbow']); // Shared by hand-mode lookup and the one-time grip migration.
   const DUAL_WIELD_WEAPONS = new Set(['dagger', 'daggersword', 'kylie', 'warcleaver', 'fishingmace']);
   function isDualWieldWeapon(value) { return DUAL_WIELD_WEAPONS.has(toolKeyFor(value)); }
   function weaponHandModeForTool(value) {
     const key = toolKeyFor(value); // Resolves the applicable pose flag in editor previews and gameplay.
-    return key === 'throwingflask' ? 'single' : (isDualWieldWeapon(key) ? 'dual' : 'two-hand');
+    return key === 'throwingflask' || SINGLE_HAND_BOWS.has(key) ? 'single' : (isDualWieldWeapon(key) ? 'dual' : 'two-hand');
   }
 
   function numberOrZero(value) {
@@ -3477,6 +3479,7 @@
   const WEAPON_HEIGHT_PRESET='weapon-height-inactive-20261126-v1'; // Reset existing weapon settings once; later explicit edits remain authorable.
   const KYLIE_SCALE_PRESET = 'kylie-scale-20261128-v1'; // One-time Kylie-only migration for saved grip drafts.
   function defaultHeightMultiplier(key){return key==='kylie'?DEFAULT_DATA.tools.kylie.heightMultiplier:isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
+  const SINGLE_HAND_BOW_PRESET = 'one-hand-bow-grips-20261215-v1'; // Migrates older saved/ imported bow grips once without resetting other tools.
   function normalizeData(raw) {
     const next = clone(raw || DEFAULT_DATA);
     const previousPrimaryRotationPreset = next.primaryRotationPreset; // Missing/older marker means saved grip rotations need the new authoritative weapon table once.
@@ -3502,6 +3505,15 @@
     const rawTools = next.tools && typeof next.tools === 'object' ? next.tools : {}; // Saved drafts override defaults, while newly added weapon defaults still appear after upgrades.
     next.tools = { ...clone(DEFAULT_DATA.tools), ...rawTools };
     next.tools.harlyaobroadsword ||= clone(AUTHORED_BROADSWORD);
+    if (next.singleHandBowPreset !== SINGLE_HAND_BOW_PRESET) {
+      for (const key of SINGLE_HAND_BOWS) {
+        const authored = DEFAULT_DATA.tools[key]; // Exported primary positions/rotations; both loaded and unloaded share them.
+        const entry = next.tools[key] ||= {};
+        for (const field of ['primaryGrip', 'rangedPrimaryGrip', 'primaryGripSpan', 'secondaryGripSpan', 'rangedSecondaryGripSpan', 'gripMode', 'rangedGripMode']) entry[field] = clone(authored[field]);
+        entry.customGripAxis = normalizeCustomGripAxis(null); // Remove any old custom axis that would override the fixed authored grip.
+      }
+    }
+    next.singleHandBowPreset = SINGLE_HAND_BOW_PRESET;
     if (next.kylieScalePreset !== KYLIE_SCALE_PRESET && next.tools.kylie) {
       next.tools.kylie.toolScale = DEFAULT_DATA.tools.kylie.toolScale;
       next.tools.kylie.heightMultiplier = DEFAULT_DATA.tools.kylie.heightMultiplier;
@@ -3944,7 +3956,7 @@
     return span?.enabled ? { enabled: true, startZ: numberOrZero(span.startZ), endZ: numberOrZero(span.endZ) } : null;
   }
 
-  // A ranged weapon held in both hands (crossbow, scatterbow) authors an enabled rangedSecondaryGripSpan: its offhand
+  // A ranged weapon intentionally held in both hands authors an enabled rangedSecondaryGripSpan: its offhand
   // always holds the fore-stock at the span's midpoint. Ranged poses have no 2H blend channel, so the state is constant.
   const RANGED_TWO_HAND_STATE = Object.freeze({ enabled: true, influence: 1, percent: 50, primaryPercent: 50 });
   function twoHandGripStateForTool(value, context = currentGripContext(), identity = null) {

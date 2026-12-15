@@ -195,10 +195,9 @@
   }
   global.setInterval?.(captureLoop, 250); // Polls only for global.Combat.deps to become available; the post-install check is a cheap no-op, so no per-frame cadence is needed.
 
-  function rangedWeights(freeLeft) {
-    const action = global.RangedWeapons?.playerActionState?.() || null;
-    if (!action?.itemKey || !action?.kind || !(Number(action.durationS) > 0)) return null;
-    const def = global.RangedWeapons?.config?.[action.itemKey] || null;
+  function rangedWeights(freeLeft, action = global.RangedWeapons?.playerActionState?.() || null, itemKey = action?.itemKey) {
+    if (!itemKey || !action?.kind || !(Number(action.durationS) > 0)) return null;
+    const def = global.RangedWeapons?.config?.[itemKey] || null;
     if (!def) return null;
     const kind = action.kind === 'load' ? 'load' : 'fire';
     const progress = clamp01(Number(action.t) / Number(action.durationS));
@@ -212,12 +211,21 @@
       holdFrac: def.fireHoldFrac ?? (def.fireAtFrac ?? 0.18),
     };
     const sequence = kind === 'load' ? (def.reloadSequence || 'attack') : (def.fireSequence || 'fire');
-    const key = `ranged:${action.itemKey}:${kind}`;
+    const key = `ranged:${itemKey}:${kind}`;
     const configuredPose = kind === 'load' ? def.loadPose : def.firePose;
     const authored = hasAuthoredPoseAim(configuredPose)
       ? configuredPose
       : (global.HobunjiHandShoulderPoseProfiles?.forKey?.(key) || {});
-    return applyLeftIdleRule(freeLeft, action.itemKey, weightsAt(progress, timing, authored, sequence));
+    return applyLeftIdleRule(freeLeft, itemKey, weightsAt(progress, timing, authored, sequence));
+  }
+
+  function isSingleHandBow(itemKey) {
+    return itemKey === 'crossbow' || itemKey === 'scatterbow'; // Restrict the resting override to these authored weapon shapes.
+  }
+
+  function restingBowWeights(freeLeft, itemKey) {
+    const profile = global.HobunjiHandShoulderPoseProfiles?.forKey?.(`ranged:${itemKey}:fire`);
+    return applyLeftIdleRule(freeLeft, itemKey, normalize(profile?.neutral?.shoulderAim, IDLE));
   }
 
   function restingTorchPose(avatarRoot, snapshot) {
@@ -235,6 +243,10 @@
     const active = snapshot?.combatNeutralInjected === true && Number.isFinite(Number(snapshot?.combatProgress));
     if (!active) {
       capturedMelee = null;
+      const player = global.Combat?.deps?.playerMesh || global.PlayerBodyTransformComposer?.getPlayerMesh?.();
+      if (snapshot?.activeSlot === 'ranged' && isSingleHandBow(snapshot.itemKey) && (!avatarRoot || avatarRoot === player || avatarRoot.parent === player)) {
+        return restingBowWeights(freeLeft, snapshot.itemKey);
+      }
       const torch = restingTorchPose(avatarRoot, snapshot); // Apply the exported idle shoulder target even when combat is not playing.
       return torch ? applyLeftIdleRule(freeLeft, 'torch', normalize(torch.shoulderAim, IDLE)) : { ...IDLE };
     }
@@ -297,6 +309,11 @@
     const editor = global.HobunjiAttackEditorHandShoulderControls;
     if (editor?.currentWeights) return normalize(editor.currentWeights(), IDLE);
     const freeLeft = side === 'left' && !handAttached; // Only a free offhand may use the gameplay idle fallback.
+    const owned = avatarRoot?.userData; // NPC bow rigs use their own action clock, never the player's ranged action.
+    if (owned?.proceduralHandGripContext === 'ranged' && isSingleHandBow(owned.proceduralHandToolKey)) {
+      const itemKey = owned.proceduralHandToolKey;
+      return rangedWeights(freeLeft, owned.proceduralHandRangedAction || null, itemKey) || restingBowWeights(freeLeft, itemKey);
+    }
     const instrument = playingInstrumentFor(avatarRoot);
     if (instrument) return applyLeftIdleRule(freeLeft, instrument.key,
       weightsAt(instrument.progress, instrument.action, instrument.action.poses, instrument.action.sequence)); // No weapon/throw stance override while playing.

@@ -3402,6 +3402,7 @@
       handDriverRoot.userData.proceduralHandToolKey = flaskActive ? BANDIT_FLASK_TOOL_KEY : (useRanged ? c.def?.rangedWeaponKey : c.def?.weaponKey);
       handDriverRoot.userData.proceduralHandGripContext = (flaskActive || useRanged) ? 'ranged' : 'melee';
       if (useRanged) handDriverRoot.userData.proceduralHandAnimationGrip = null; // Ordinary ranged poses never opt into the melee 2H ranges; Flaskers intentionally keep throw animation grip metadata.
+      handDriverRoot.userData.proceduralHandRangedAction = useRanged ? c._rangedAction || null : null; // Borrow the owner's live timeline for the ranged hand-follow profile.
     }
     syncBanditWeaponScale(c, c._banditToolHolder, c.def?.weaponKey);
     syncBanditWeaponScale(c, c._banditRangedToolHolder, c.def?.rangedWeaponKey, 'ranged');

@@ -1,21 +1,81 @@
-// Crossbow-type ranged weapons are held in both hands: the default grip data gives them a trigger-hand grip on
-// the stock and an enabled ranged offhand span on the rail, and the ranged context turns that span into a
-// constant two-hand state (ranged poses have no 2H blend channel, so without this the offhand never attaches).
+// Both crossbow shapes share their exported fixed trigger grip across loaded/unloaded variants.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-
-const source = fs.readFileSync('docs/js/hand-tool-grips.js', 'utf8');
-
-for (const key of ['crossbow', 'scatterbow']) {
-  const entry = source.match(new RegExp(`\\n      ${key}: \\{([\\s\\S]*?)\\n      \\},`));
-  assert.ok(entry, `${key} has a default grip entry`);
-  assert.match(entry[1], /rangedSecondaryGripSpan: \{ enabled: true, startZ: 0\.0\d+, endZ: 0\.0\d+ \}/, `${key} offhand cups the rail ahead of the latch`);
-  assert.match(entry[1], /rangedPrimaryGrip: \{ position: \{ x: -0\.04, y: -0\.04, z: -0\.1\d* \}/, `${key} trigger hand wraps the stock behind the latch`);
+const vm = require('node:vm');
+const read = path => fs.readFileSync(path, 'utf8');
+const plain = value => JSON.parse(JSON.stringify(value));
+const playerMesh = {};
+const snapshot = { activeSlot: 'ranged', itemKey: 'crossbow' };
+let action = null;
+const window = {
+  location: { pathname: '/index.html' },
+  RuntimeFrameScheduler: { register() {} },
+  Combat: { deps: { playerMesh } },
+  WeaponToolStances: { getRuntimeState: () => snapshot },
+  RangedWeapons: { config: { crossbow: {}, scatterbow: {} }, playerActionState: () => action },
+};
+const context = vm.createContext({
+  window, document: { getElementById() { return null; } },
+  localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+  performance: { now() { return 0; } },
+});
+for (const path of ['docs/js/hand-tool-grips.js', 'docs/config/hand-shoulder-pose-profiles.js', 'docs/js/hand-shoulder-pose-runtime.js']) {
+  vm.runInContext(read(path), context);
 }
-
-assert.match(source, /const RANGED_TWO_HAND_STATE = Object\.freeze\(\{ enabled: true, influence: 1, percent: 50, primaryPercent: 50 \}\);/);
-assert.match(source, /if \(normalizeGripContext\(context\) === 'ranged'\) return secondaryGripSpanForTool\(value, context\) \? RANGED_TWO_HAND_STATE : null;/,
-  'an enabled ranged offhand span yields a two-hand state in the ranged context');
-
-console.log('crossbow two-hand grip: ok');
+const grips = window.HobunjiHandToolGrips;
+const runtime = window.HobunjiHandShoulderPoseRuntime;
+const profiles = window.HobunjiHandShoulderPoseProfiles;
+const root = { parent: playerMesh };
+const old = grips.clone(); // Simulate an older local draft with the legacy rail attachment and wrong trigger position.
+delete old.singleHandBowPreset;
+old.tools.hatchet.primaryGrip.position.z = 0.123;
+for (const key of ['crossbow', 'scatterbow']) {
+  old.tools[key].rangedPrimaryGrip.position.z = 0.9;
+  old.tools[key].rangedSecondaryGripSpan = { enabled: true, startZ: 0.04, endZ: 0.07 };
+}
+grips.replace(old);
+assert.equal(grips.data.tools.hatchet.primaryGrip.position.z, 0.123, 'migration does not reset unrelated weapons');
+for (const [key, z] of [['crossbow', -0.11], ['scatterbow', -0.1]]) {
+  for (const alias of [key, key + 'Loaded', key + '-loaded', key + '-bronze']) {
+    for (const contextName of ['melee', 'ranged']) {
+      const grip = grips.authoredPrimaryGripForTool(alias, contextName);
+      assert.deepEqual(plain(grip.position), { x: -0.04, y: -0.04, z });
+      assert.deepEqual(plain(grip.rotationDeg), { pitch: 90, yaw: -90, roll: 0 });
+      assert.equal(grips.secondaryGripForTool(alias, contextName), null, alias + ' has no offhand rail grip');
+      assert.equal(grips.twoHandGripStateForTool(alias, contextName), null);
+      assert.equal(grips.weaponHandModeForTool(alias), 'single');
+    }
+  }
+  snapshot.itemKey = key;
+  const idle = { grip: 1, palmNormal: 0 };
+  const active = { grip: 0, palmNormal: 1 };
+  action = null;
+  assert.deepEqual(plain(runtime.currentWeights('right', root, true)), idle);
+  assert.deepEqual(plain(runtime.currentWeights('left', root, false)), { grip: 1, palmNormal: 1 });
+  for (const kind of ['load', 'fire']) {
+    const p = profiles.forKey('ranged:' + key + ':' + kind);
+    assert.deepEqual(plain(p.neutral.shoulderAim), { grip: true, palmNormal: false });
+    assert.deepEqual(plain(p.windup.shoulderAim), { grip: false, palmNormal: true });
+    assert.deepEqual(plain(p.strike.shoulderAim), { grip: false, palmNormal: true });
+    for (const t of [0, 1]) {
+      action = { itemKey: key, kind, durationS: 1, t };
+      assert.deepEqual(plain(runtime.currentWeights('right', root, true)), idle);
+    }
+    action = { itemKey: key, kind, durationS: 1, t: kind === 'load' ? 0.56 : 0.18 };
+    assert.deepEqual(plain(runtime.currentWeights('right', root, true)), active);
+    const npc = { userData: { proceduralHandGripContext: 'ranged', proceduralHandToolKey: key, proceduralHandRangedAction: { kind, durationS: 1, t: 0 } } };
+    assert.deepEqual(plain(runtime.currentWeights('right', npc, true)), idle, 'NPC has independent timeline');
+    npc.userData.proceduralHandRangedAction.t = action.t;
+    assert.deepEqual(plain(runtime.currentWeights('right', npc, true)), active);
+    npc.userData.proceduralHandRangedAction = null;
+    assert.deepEqual(plain(runtime.currentWeights('right', npc, true)), idle);
+  }
+}
+action = null;
+snapshot.activeSlot = 'weapon';
+assert.deepEqual(plain(runtime.currentWeights('right', root, true)), { grip: 1, palmNormal: 1 });
+assert.deepEqual(plain(profiles.forKey('melee:thrust').neutral.shoulderAim), { grip: true, palmNormal: true });
+grips.mutate(draft => { draft.tools.crossbow.rangedPrimaryGrip.position.z = -0.12; });
+assert.equal(grips.data.tools.crossbow.rangedPrimaryGrip.position.z, -0.12, 'current revision remains authorable');
+console.log('one-handed crossbow and scatterbow grips and Neutral hand follow: ok');
