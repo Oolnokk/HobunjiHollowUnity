@@ -29,6 +29,9 @@ window.addEventListener("error",function(event){
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
+<script src="../../js/species-pose-scaling.js?v=20261213hrefrad1"></script>
+<script src="../../js/tool-world-upright.js?v=20261114torchTipMinusY1"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261215bowShoulderAudit3"></script>
 <!-- The game's hand/rig script list, in the order js/held-action-animations.js loads it (includes the authored-rig snapshot bootstrap). -->
 <script src="../../config/hand-model-profiles.js?v=20260919handreview1"></script>
 <script src="../../config/hand-shoulder-points.js?v=20260818b"></script>
@@ -68,6 +71,10 @@ window.addEventListener("error",function(event){
     <div class="field"><label for="overwear">Overwear</label><select id="overwear"></select></div>
     <div class="field"><label for="pauldron">Pauldrons</label><select id="pauldron"></select></div>
     <div class="field"><label for="torso">Torso clothing</label><select id="torso"></select></div>
+    <div class="field"><label for="labStance">Stance preview</label><select id="labStance"></select></div>
+    <div class="field"><label for="labStanceTool">Held weapon / tool</label><select id="labStanceTool"></select></div>
+    <label class="small"><input type="checkbox" id="labHideWeapon"> Hide weapon sprite (keep grip)</label>
+    <div id="labStanceStatus" class="small" role="status">Loading authored stances…</div>
     <div id="status" class="small" role="status" aria-live="polite">Loading runtime…</div>
     <section id="cameraGeometryLab" class="camera-geometry-lab"></section>
   </aside>
@@ -77,6 +84,7 @@ window.addEventListener("error",function(event){
   </main>
 </div>
 <script src="camera-geometry-lab.js?v=20261215stencilRestore1"></script>
-<script src="app.js?v=20261215startupFix1"></script>
+<script src="stance-preview.js?v=20261215stancePreview1"></script>
+<script src="app.js?v=20261215stancePreview1"></script>
 </body>
 </html>

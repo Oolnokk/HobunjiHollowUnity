@@ -11,7 +11,7 @@
   const NONE={id:'none',label:'None',tintSlot:null,layers:[]};
 
   const THREE=window.THREE;
-  const required=['THREE','NpcAvatarPreview','PNGPlaneAvatar','ProceduralHandAttachments','HobunjiCameraGeometryLab']; // Report missing scripts before constructing the scene.
+  const required=['THREE','NpcAvatarPreview','PNGPlaneAvatar','ProceduralHandAttachments','HobunjiCameraGeometryLab','HobunjiGeometryStancePreview','SharedAttackPose','HobunjiSpeciesPoseScale','HobunjiHandToolGrips']; // Report missing scripts before constructing the scene.
   const missing=required.filter(name=>!window[name]);
   if(missing.length){status('Runtime failed to load: '+missing.join(', ')+'. Reload the page.');return;}
   status('Starting WebGL renderer…');
@@ -40,13 +40,15 @@
   const endDrag=e=>{three.drag=null;if(e?.pointerId!=null&&canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);};
   canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
   canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
+  const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon')}); // Own the weapon, never write socket poses directly.
+  void stancePreview.init();
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
-  const draw=()=>renderer.render(scene,camera),checkpoint=()=>scheduler.checkpoint('pre-render');
+  const draw=()=>renderer.render(scene,camera),checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
-  else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw);})(performance.now());
+  else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
 
   // --- Runtime data: the game's cosmetics catalog and species list. ---
   status('Loading portrait configuration…');
@@ -88,10 +90,11 @@
     return {npc,profile};
   }
   function dispose(){
+    stancePreview.unbind();
     try{three.feet?.dispose?.();}catch{}
     if(three.avatarModel)try{window.PNGPlaneAvatar.disposeAvatarModel?.(three.avatarModel);}catch{}
     three.rigRoot?.traverse?.(o=>{o.geometry?.dispose?.();for(const m of [].concat(o.material||[])){m?.map?.dispose?.();m?.dispose?.();}});
-    three.rigRoot?.parent?.remove(three.rigRoot);
+    three.stanceFrame?.removeFromParent();three.stanceFrame=null;
     three.rigRoot=three.avatarModel=three.feet=null;
   }
   let framed=null;
@@ -134,9 +137,11 @@
       const feet=window.ProceduralLegAnimation?.attach?.(THREE,rig,{speciesId,gender,bodyColors:profile.bodyColors||npc.appearance.bodyColors,modelWidth,modelHeight,
         handAttachY:model.userData.handAttachY,name:'CameraGeometryLabFeet',profile,portraitSize:front.width})||null;
       feet?.update?.(0,0,false,null);
-      group.add(rig);three.rigRoot=rig;three.avatarModel=model;three.feet=feet;
+      const stanceFrame=new THREE.Group();stanceFrame.name='GeometryLabStanceFrame'; // Unscaled weapon/body-yaw parent, matching the attack editor.
+      stanceFrame.add(rig);group.add(stanceFrame);three.stanceFrame=stanceFrame;three.rigRoot=rig;three.avatarModel=model;three.feet=feet;
       const scale=window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)||null;
       window.HobunjiCharacterRigScale?.applyToParent?.(rig,speciesId,gender,scale,0);
+      stancePreview.bind(model,rig,stanceFrame,speciesId,gender);
       window.ProceduralHandFrameDriver?.syncNow?.();
       rig.updateMatrixWorld(true);frame(true);
       status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig?'':' (hands loading…)'}.`);
