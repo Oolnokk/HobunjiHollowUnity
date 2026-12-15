@@ -162,4 +162,57 @@ PD.recordDamageContribution(freshDrenkirra, { attacker: player }, 1);
 kill(freshDrenkirra);
 assert.equal(PD.isDowned(), true, 'fresh passive territorial spawn does not inherit combat eligibility');
 PD.reset();
+
+// Real shared-herd combat also keeps passive species definitions unchanged.
+// Group defense must qualify a credited member during combat and after retreat.
+vm.runInContext(fs.readFileSync('docs/js/shared-herd-combat.js', 'utf8'), context);
+const herdApi = context.SharedHerdCombat;
+player.areaId = 'zone';
+player.health = 100;
+const herd = [0, 1, 2].map(i => actor('puktuk-' + i, {
+  creatureKey: 'puktuk', herdKey: 'puktuk-test', areaId: 'zone',
+  x: 10 + i, homeX: 10 + i, homeY: 0, isHerdMother: i === 0, def: { hostile: false },
+}));
+const herdTick = () => herdApi.tick(.25, herd, [player], [], 'zone', context.TILE, null, 'second-wind-herds');
+herdTick();
+assert(herdApi.fighting(herd[1]), 'approaching the mother makes the normally passive herd fight');
+assert.equal(herd[1].def.hostile, false, 'herd combat does not alter ordinary auto-aggro');
+PD.recordDamageContribution(herd[1], { attacker: player }, 1);
+PD.tryDown('damage');
+assert.equal(kill(herd[1]), true);
+assert.equal(PD.isDowned(), false, 'credited shared-herd defender grants Second Wind');
+assert.equal(PD.debugSnapshot().lastKillDecision.herdCombatant, true);
+assert.equal(player.health, 50);
+
+herd[0].health = 0; // Another casualty forces the final surviving member to retreat.
+herdTick();
+assert(herdApi.controlled(herd[2]) && !herdApi.fighting(herd[2]), 'survivor is retreating, no longer fighting');
+PD.recordDamageContribution(herd[2], { attacker: { isCompanion: true, master: player } }, 1);
+PD.tryDown('damage');
+assert.equal(kill(herd[2]), true);
+assert.equal(PD.isDowned(), false, 'retreat does not revoke previously established combat eligibility');
+
+const freshHerd = actor('fresh-puktuk', { creatureKey: 'puktuk', herdKey: 'puktuk-test', areaId: 'zone', def: { hostile: false } });
+PD.recordDamageContribution(freshHerd, { attacker: player }, 1);
+PD.tryDown('damage');
+assert.equal(kill(freshHerd), true);
+assert.equal(PD.isDowned(), true, 'passive wildlife and a reused herd ID do not grant Second Wind');
+PD.reset();
+
+const untouched = actor('untouched-defender', { def: { hostile: false } });
+PD.noteHerdCombatant(untouched);
+PD.tryDown('damage');
+assert.equal(kill(untouched), true);
+assert.equal(PD.isDowned(), true, 'combat eligibility without team contribution never grants Second Wind');
+PD.reset();
+
+const reused = actor('reused-defender', { def: { hostile: false } });
+PD.noteHerdCombatant(reused);
+PD.recordDamageContribution(reused, { attacker: player }, 1);
+PD.clearTeamParticipation(reused);
+PD.recordDamageContribution(reused, { attacker: player }, 1);
+PD.tryDown('damage');
+assert.equal(kill(reused), true);
+assert.equal(PD.isDowned(), true, 'fresh resource initialization removes old herd combat eligibility');
+PD.reset();
 console.log('Kill attribution checks passed.');
