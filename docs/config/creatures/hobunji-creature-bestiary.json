@@ -22510,6 +22510,22 @@
         },
         "babyAbdomenEnabled": false
       }
+    },
+    {
+      "id": "skeeri",
+      "label": "Skeeri",
+      "modelWidth": 0.65,
+      "spriteAspect": 0.6184291898577613,
+      "tint": "#ffffff",
+      "diet": "carnivore",
+      "hostile": false,
+      "sprites": {
+        "idle": "assets/creaturesprites/skeeri_planebent_perched.png",
+        "run": [
+          "assets/creaturesprites/skeeri_planebent_flying.png",
+          "assets/creaturesprites/skeeri_planebent_flying.png"
+        ]
+      }
     }
   ]
 }
