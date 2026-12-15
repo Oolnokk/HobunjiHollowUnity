@@ -480,6 +480,7 @@
     if (!companion?.registerPanel) return false;
     companion.registerPanel({
       id: 'xray-hierarchy',
+      tab: 'visual', // Reuse the original live compositor controls in the visual workspace.
       title: '🩻 X-ray and layer compositing',
       order: 30,
       when: () => window.__hobunjiGameStarted === true,

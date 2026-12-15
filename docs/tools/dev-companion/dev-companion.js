@@ -684,13 +684,19 @@
       const focused = document.activeElement;
       const editing = state.connected && previous?.node.contains(focused) && focused?.matches?.('select, input, textarea');
       if (previous && (previous.signature === signature || editing)) return previous.node;
-      const node = el('div', { class: 'card' },
+      const contents = el('div', { class: 'card' },
         el('div', { class: 'card-title' }, panel.title, el('span', { class: 'spacer' }),
           panel.summary ? el('span', { class: 'muted small-text', text: panel.summary }) : null),
         panel.rows?.length ? el('dl', { class: 'kv small-text' }, ...panel.rows.flatMap(([label, value]) =>
           [el('dt', { text: label }), el('dd', { text: value })])) : null,
         ...renderPanelGroups(panel),
         panel.note ? el('div', { class: 'muted small-text', text: panel.note }) : null);
+      const sectionKey = panel.id + '|__section'; // Keep collapsed visual categories stable during state polling.
+      const node = panel.tab === 'visual' && panel.id !== 'visual-configs'
+        ? el('details', { class: 'panel-branch', open: expandedPanelPaths.get(sectionKey) === true,
+          ontoggle: event => expandedPanelPaths.set(sectionKey, event.currentTarget.open) },
+          el('summary', { class: 'group-label', text: panel.title }), contents)
+        : contents;
       previous?.node.replaceWith(node);
       panelCards.set(panel.id, { node, signature });
       return node;

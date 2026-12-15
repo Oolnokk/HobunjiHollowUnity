@@ -115,8 +115,8 @@
         if (rig().applyToParent(parent, species, gender, scale, prior?.ageFraction ?? rig().ageFor({ npcRecord: walker.rec, profile: walker.profile }))) npcCount++;
         else deferred++;
       } else if (field === 'handScale') {
-        // Hand model profile notifications own existing hand GLB rebuilds.
-        npcCount++;
+        // The hand registry owns async GLB refreshes; do not claim a completed NPC rebuild.
+        deferred++;
       } else deferred++; // Texture-only NPC refresh cannot rebuild portrait geometry or cached NPC attachments.
     }
     return 'Player rebuilt: ' + playerCount + '; NPC live updates: ' + npcCount + '; NPCs requiring a fresh rig: ' + deferred + '.';
@@ -140,6 +140,8 @@
       write(key, field, before, true);
       syncConfig(key, field);
       if (first) changes.delete(id);
+      // A partially completed rebuild may have already changed a live actor.
+      try { await refresh(key, field); } catch (_) { /* Keep the original failure visible. */ }
       throw error;
     }
   }
