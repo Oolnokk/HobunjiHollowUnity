@@ -12,6 +12,7 @@
   'use strict';
 
   const BASE_STRENGTH = 0.5; // Owner-relative combat baseline; not an additional mastery multiplier.
+  const BASE_FOOTING = 0.75; // Companion maximum Footing uses its own owner-relative baseline.
   const positive = (value, fallback) => Number.isFinite(value) && value > 0 ? value : fallback;
   const speciesFactor = (value, reference) => Math.max(0.8, Math.min(1.2, positive(value, reference) / reference)); // Retain authored differences within 40–60% of owner base.
 
@@ -28,7 +29,7 @@
       ...def,
       maxHealth: ownerHealth * BASE_STRENGTH * speciesFactor(def.maxHealth, 50),
       maxStamina: ownerStamina * BASE_STRENGTH * speciesFactor(def.maxStamina, 40),
-      maxFooting: ownerFooting * BASE_STRENGTH * speciesFactor(def.maxFooting, defaultFooting),
+      maxFooting: ownerFooting * BASE_FOOTING,
       attackPower: ownerPower * BASE_STRENGTH,
       _companionBaseDamageScale: ownerDamage * BASE_STRENGTH * speciesFactor(def.attackDamage, neutralDamage) / speciesDamage, // Applied once at the shared accepted-hit boundary, including fixed-damage specials.
       _companionBaseStrength: BASE_STRENGTH, // Independent flat buildup, knockback and instant mastery effects.
