@@ -124,13 +124,13 @@
   }
 
   function blockedDodge(entity) {
-    return !entity || entity.health <= 0 || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+    return !entity || entity.health <= 0 || entity._battleTrapHeld || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
   }
 
-  function beginDodge(entity, threat) {
+  function beginDodge(entity, threat, directed=null) {
     entity._enemyDodgePending = null; // A rejected pending reaction cannot retry every frame.
     if (blockedDodge(entity)) return false;
-    const direction = chooseDodgeDirection(entity, threat); // Chosen immediately before movement so current obstructions are authoritative.
+    const direction = directed || chooseDodgeDirection(entity, threat); // Chosen immediately before movement so current obstructions are authoritative.
     if (!direction) {
       lastEvent = { at: Date.now(), enemy: entity.id, threat: threat.source, result: 'blocked' };
       return false;
@@ -283,6 +283,20 @@
       : clamp01(tuning.chanceByRank[entity?.banditRank] ?? tuning.chanceByRank.grunt);
     return baseChance * facingChanceMultiplier(entity, attacker);
   }
+  function tryTrapDodge(entity, x, y, radiusPx) {
+    if(!deps||blockedDodge(entity)||entity._battleTrapHeld||entity.dodging||entity._enemyDodge||entity._enemyDodgePending||entity._enemyDodgeCooldownT>0||entity.knockbackT>0||entity.proneThrowT>0||entity.lunging||entity._banditLunging||entity._banditAction||entity._banditPreparedCharge||entity._rangedAction||entity._animalSleeping||window.Combat?.isStaggered?.(entity)||window.Combat?.animalAttacks?.isBusy?.(entity)||window.Combat?.telegraph?.isBusy?.(entity))return false;
+    if(Number.isFinite(entity.stamina)&&entity.stamina<tuning.staminaCost)return false;
+    const dx=x-entity.x,dy=y-entity.y,distance=Math.hypot(dx,dy); // Roll toward and completely beyond the trap.
+    if(!(distance>0)||!(radiusPx>0))return false;
+    const direction=window.ResourceSystem?.movementIntent?.(entity,dx/distance,dy/distance)||{x:dx/distance,y:dy/distance};
+    const efficacy=Math.max(0,Number(armorStats(entity)?.dodgeEfficacy)||1);
+    const travel=tuning.speedPxS*tuning.durationS*efficacy*(window.ResourceSystem?.timedDebuffModifier?.(entity,'dodgeLungeDistance')??1);
+    const motion=window.ResourceSystem?.composeMovement?.(entity,direction.x*travel,direction.y*travel,{mode:'dodge',scalarApplied:true,rotationApplied:true,reference:travel});
+    const swept=deps.sweptMove(entity.x,entity.y,entity.x+(motion?.x??direction.x*travel),entity.y+(motion?.y??direction.y*travel),(px,py)=>deps.canOccupyAt(px,py,deps.TILE*.32));
+    // A legal roll must actually cross the opposite edge, not merely end inside the jaws.
+    if((swept.x-x)*dx/distance+(swept.y-y)*dy/distance<radiusPx+deps.TILE*.04)return false;
+    return beginDodge(entity,{id:-(++stagedThreatSerial),source:'beast-trap'},direction);
+  }
   function stageDodge(entity, attacker, timeToImpactS) {
     if (!attacker || !deps || blockedDodge(entity)) return false; // Staged NPC duels cannot queue a fresh airborne escape roll.
     if (entity.state !== 'chase') return false; // A pending reaction only advances inside the chase AI; outside it, it would fire late.
@@ -341,6 +355,6 @@
     return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank } }, dodgeCount, lastEvent, enemies };
   }
 
-  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, facingChanceMultiplier, stageDodge, update: maybeReact });
+  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, facingChanceMultiplier, stageDodge, tryTrapDodge, update: maybeReact });
   window.__enemyDodgeDebug = debugSnapshot;
 })();
