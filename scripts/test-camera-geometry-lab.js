@@ -65,7 +65,7 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   const group=new THREE.Group();root.add(group);
   const sockets={};
   for(const [side,x] of [['left',-.3],['right',.3]]){const s=new THREE.Group();s.name=side+'_hand_socket';s.position.set(x,.2,.05);s.rotation.set(.3,.2,.1);group.add(s);sockets[side]=s;}
-  const rig={group,handSideIsFree:side=>side==='left',copySolvedShoulderForPreview:(side,out)=>out.set(side==='left'?-.25:.25,.6,.08)};
+  const rig={group,handModelKey:'parrot',handSideIsFree:side=>side==='left',copySolvedShoulderForPreview:(side,out)=>out.set(side==='left'?-.25:.25,.6,.08)};
   const owner=geo.create(THREE,{root,rig});
   const keratin=new THREE.BufferGeometry(),wingGeo=new THREE.BufferGeometry();
   const pts=[];for(let i=0;i<40;i++)pts.push(0,i*.01,.04); // y 0..0.39 in socket space, 4cm in front of the hand
@@ -110,6 +110,18 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'no overwear: the wing keeps its modelled shape');
   geo.configure({wing:{mode:'band'}});scene.onBeforeRender(null,scene,camera,null);
   assert(attr.getZ(39)!==Math.fround(.04),'band mode still flattens the whole far end');
+  // The developer switch restores original wing vertices and bypasses only parrot tilt.
+  ctx.DevTestingSwitchbox={flags:{noKenkariSpecials:true}};
+  scene.onBeforeRender(null,scene,camera,null);
+  assert.equal(geo.beforeHandDraw(wingMesh,rig,'left',camera,scene),false);
+  assert.equal(geo.geometricOverwearOcclusion(root),false);
+  for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'dev bypass restores source vertices');
+  rig.handModelKey='human';
+  assert.equal(geo.beforeHandDraw(wingMesh,rig,'left',camera,scene),true,'non-parrot camera tilt is unchanged');
+  geo.afterHandDraw(wingMesh);
+  rig.handModelKey='parrot';delete ctx.DevTestingSwitchbox;
+  scene.onBeforeRender(null,scene,camera,null);
+  assert(attr.getZ(39)!==Math.fround(.04),'normal wing flattening resumes');
   geo.configure({enabled:false});scene.onBeforeRender(null,scene,camera,null);
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'disabling restores the source vertices');
   owner.dispose();geo.resetSettings();

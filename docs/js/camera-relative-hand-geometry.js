@@ -135,6 +135,7 @@
     cache.valid=false;cache.camera=camera;cache.revision=revision;cache.angle=0;cache.dz=0;
     const s=settings.shoulder;
     if(!settings.enabled||!s.enabled||(s.side!=='both'&&s.side!==side)||!camera)return cache;
+    if(global.DevTestingSwitchbox?.flags?.noKenkariSpecials&&owner.rig.handModelKey==='parrot')return cache; // Keep other hand models' camera tilt.
     const rig=owner.rig;
     if(rig.handSideIsFree&&!rig.handSideIsFree(side))return cache; // Gripping hands stay exactly on their tool.
     const socket=socketFor(owner,side),plane=planeFor(owner);
@@ -365,7 +366,7 @@
     for(const owner of owners){
       if(!owner.wings.length||owner.disposed)continue;
       const w=settings.wing;
-      if(!settings.enabled||!w.enabled){for(const state of owner.wings)restoreWing(state);continue;}
+      if(!settings.enabled||!w.enabled||global.DevTestingSwitchbox?.flags?.noKenkariSpecials){for(const state of owner.wings)restoreWing(state);continue;}
       if(!visibleIn(owner.rig.group||owner.root,scene))continue;
       const plane=planeFor(owner);if(!plane)continue;
       stats.wingPasses++;
@@ -491,7 +492,7 @@
     // pixels over the overwear even when the hand is in front of it (an x-ray look).
     geometricOverwearOcclusion(root){
       const owner=root?ownerByRoot.get(root):null;
-      if(!owner||owner.disposed||!owner.wings.length||!settings.enabled||!settings.wing.enabled)return false;
+      if(!owner||owner.disposed||!owner.wings.length||!settings.enabled||!settings.wing.enabled||global.DevTestingSwitchbox?.flags?.noKenkariSpecials)return false;
       return settings.wing.mode==='band'||owner.overwear.status==='ready'; // Until the mask bakes, the stencil keeps covering.
     },
     debugOwners(){return [...owners].map(o=>({root:o.root,rig:o.rig,wingMeshes:o.wings.map(w=>w.mesh)}));}, // Headless/diagnostic access only.

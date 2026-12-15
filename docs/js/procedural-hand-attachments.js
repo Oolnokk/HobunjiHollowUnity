@@ -591,7 +591,7 @@
     let overwearOcclusion = null, overwearProfile = options.profile; // Own the current outfit across live hand-model profile edits.
     let cameraGeometry = null; // Camera-relative shoulder tilt + far-wing flattening owner (js/camera-relative-hand-geometry.js), created with the api below.
     function syncOverwearOcclusion(modelKey) {
-      if (modelKey === 'parrot') {
+      if (modelKey === 'parrot' && !global.DevTestingSwitchbox?.flags?.noKenkariSpecials) {
         if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile) || null;
       } else if (overwearOcclusion) { overwearOcclusion.dispose(); overwearOcclusion = null; }
     }
@@ -889,6 +889,7 @@
       avatarRoot: options.avatarRoot || null,
       speciesId,
       gender,
+      get handModelKey() { return state.modelKey; }, // Current model for species-scoped camera geometry bypass, including live profile swaps.
       armLengthForSide(side) {
         const anatomy = options.avatarRoot?.userData; // Cached rendered reach shared by player and NPC dance poses.
         const reach = Number(anatomy?.armLengthBySide?.[side] ?? anatomy?.scaledArmLength); // Already in the sockets' local units; never multiply by portrait height again.
