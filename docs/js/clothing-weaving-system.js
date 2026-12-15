@@ -149,7 +149,7 @@
   }
   const wovenIconDataUrlPromises = new Map(); // Caches fully dyed + patterned inventory sprites by their visual state; rebuilt only when dyes/weaving/species/gender change.
   const pendingPatternCanvasPromises = new Map(); // Cache key -> in-flight compositor promise; lets overlapping portrait renders wait on the same build instead of each committing a plain fallback frame.
-  const portraitPatternStats = { renderScopes: 0, patternedTintCalls: 0, compatibilityTintCalls: 0, serializedRenders: 0, cacheHits: 0, cacheMisses: 0, retryRenders: 0, hookRepairAttempts: 0, hookRepairs: 0, gearPreparePasses: 0, sessionReadyEvents: 0, sessionRefreshAttempts: 0, sessionRefreshes: 0 }; // Exposed by debugSnapshot so woven portrait ownership/cache behavior is diagnosable without a console.
+  const portraitPatternStats = { renderScopes: 0, patternedTintCalls: 0, compatibilityTintCalls: 0, serializedRenders: 0, cacheHits: 0, cacheMisses: 0, foregroundBakes: 0, retryRenders: 0, hookRepairAttempts: 0, hookRepairs: 0, gearPreparePasses: 0, sessionReadyEvents: 0, sessionRefreshAttempts: 0, sessionRefreshes: 0 }; // Exposed by debugSnapshot so woven portrait ownership/cache behavior is diagnosable without a console.
   let activePortraitPatternMap = null; // Compatibility-only URL -> woven descriptor map; non-null only while one exclusive woven portrait owns the legacy global tint path.
   let activePortraitPixelPriority = 0; // Foreground priority belongs only to the exclusive portrait writer.
   let activePortraitPendingBuilds = null; // Compatibility-only pending set paired with activePortraitPatternMap so global tint fallbacks still participate in the owning render's cache-warm redraw.
@@ -3540,7 +3540,7 @@
     let pending = pendingPatternCanvasPromises.get(fullKey);
     if (!pending) {
       const rasterOptions = { pixelPriority }; // Scheduling only; identical pixels and cache keys for menu and gameplay consumers.
-      if (pixelPriority > 0) portraitPatternStats.foregroundBakes = (portraitPatternStats.foregroundBakes || 0) + 1;
+      if (pixelPriority > 0) portraitPatternStats.foregroundBakes++;
       const pendingEpoch = patternedCanvasEpoch; // Woven garments obey the same appearance-reset epoch as animal surface paint.
       pending = (async () => {
         let decorated = tinted;
@@ -3679,7 +3679,7 @@
       const settled = await Promise.allSettled([...pendingBuilds]); // Wait until every cache miss observed by either tint path finishes.
       if (!settled.some(result => result.status === 'fulfilled')) return firstResult;
       portraitPatternStats.retryRenders++;
-      return renderer(canvas, profile, renderOptions); // Cache is warm; redraw before WorldPortraitLife/NpcAvatarPreview uploads the canvas.
+      return await renderer(canvas, profile, renderOptions); // Cache is warm; redraw before WorldPortraitLife/NpcAvatarPreview uploads the canvas.
     } finally {
       activePortraitPatternMap = previousMap;
       activePortraitPixelPriority = previousPriority;

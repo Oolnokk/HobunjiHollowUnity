@@ -537,7 +537,7 @@
     "function": "scheduleRefresh",
     "reason": "Single RAF defers one refresh() call (invoked from a MutationObserver callback) to the next paint, guarded by a 'scheduled' flag that refresh() itself resets; no self-rescheduling.",
     "migrationStage": "not-planned",
-    "line": 517
+    "line": 522
   },
   {
     "file": "docs/js/shipping-panel.js",

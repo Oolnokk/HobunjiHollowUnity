@@ -100,13 +100,26 @@ async function verifySaveSelectPixels(browser){
         ['wood-missing','mask',{...woodMask,weaving:{layers:{trim:{pattern:{...customPattern,customMotifId:'missing-file'}}}}}],
       ];
       localStorage.setItem('hobunjiSaveMeta',JSON.stringify({characters:cases.map(([id,slot,item])=>({id,appearance,gearInventory:{clothing:{[slot]:item}}}))}));
-      const raster={};
+      const raster={}, preparedProfiles={};
       const descriptorCounts={}, traces={};
-      for(const [id] of cases){
+      const actualRanks=[]; // Observe priority at the actual pixel-work boundary, not just the adapter's requested option.
+      const rank=value=>typeof value==='function'?value():value||0;
+      const readPixels=window.PixelWorkYield.readCanvasPixels;
+      window.PixelWorkYield.readCanvasPixels=(canvas,fallback,options={})=>{
+        actualRanks.push(rank(options.priority));
+        return readPixels(canvas,fallback,options);
+      };
+      const processPixels=window.PixelWorkYield.processPixels;
+      window.PixelWorkYield.processPixels=(kind,data,args,fallback,options={})=>{
+        if(kind.startsWith('weaving-'))actualRanks.push(rank(options.priority));
+        return processPixels(kind,data,args,fallback,options);
+      };
+      await Promise.all(cases.map(async ([id])=>{
         const frame=document.createElement('div');frame.className='sl-char-portrait-wrap';
         const canvas=document.createElement('canvas');canvas.className='sl-portrait-canvas';canvas.dataset.charId=id;
         frame.append(canvas);document.body.append(frame);
-        await window.HobunjiSaveSelectPortraits.render(canvas,profile(),{forceEyesOpen:true});
+        const prepared=profile();preparedProfiles[id]=prepared;
+        await window.HobunjiSaveSelectPortraits.render(canvas,prepared,{forceEyesOpen:true});
         const image=frame.querySelector('img');
         if(!image?.src)throw Error('No saved portrait for '+id);
         await image.decode();
@@ -116,11 +129,20 @@ async function verifySaveSelectPixels(browser){
         descriptorCounts[id]=Number(image.dataset.wovenDescriptors);
         traces[id]=JSON.parse(image.dataset.maskTrace);
         frame.remove();
-      }
+      }));
+      const saveRanks=actualRanks.splice(0);
+      const customDescriptor=preparedProfiles['wood-custom'].bodyColors.__hobunjiWovenClothing.find(item=>item.slot==='mask');
+      const customReference=customDescriptor.weaving.layers.trim.pattern;
+      // Cold gameplay bake of the exact same profile must produce identical pixels, at default priority.
+      window.ClothingWeavingSystem.__test.clearPatternedCanvases();
+      const gameplayCanvas=document.createElement('canvas');gameplayCanvas.width=200;gameplayCanvas.height=200;
+      await window.ClothingWeavingSystem.renderProfileWithWovenPatterns(window.renderPortraitProfile,gameplayCanvas,preparedProfiles['mask-woven'],{forceEyesOpen:true});
+      const gameplayRaster=gameplayCanvas.getContext('2d').getImageData(0,0,200,200).data;
+      const gameplayRanks=actualRanks.slice();
       const differences=(a,b)=>{let count=0;for(let i=0;i<a.length;i+=4){
         if(a[i+3]&&b[i+3]&&(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>12))count++;
       }return count;};
-      return{furPixels:differences(raster['hood-raw'],raster['hood-fur']),maskPixels:differences(raster['mask-plain'],raster['mask-woven']),woodCustomPixels:differences(raster['wood-plain'],raster['wood-custom']),woodRepoPixels:differences(raster['wood-plain'],raster['wood-repo']),missingTrace:traces['wood-missing'],customTrace:traces['wood-custom'],descriptorCounts,
+      return{saveRanks,gameplayRanks,gameplayPixelDifferences:differences(raster['mask-woven'],gameplayRaster),customIdPreserved:customReference.customMotifId===customMotifId&&!customReference.motifDataUrl,furPixels:differences(raster['hood-raw'],raster['hood-fur']),maskPixels:differences(raster['mask-plain'],raster['mask-woven']),woodCustomPixels:differences(raster['wood-plain'],raster['wood-custom']),woodRepoPixels:differences(raster['wood-plain'],raster['wood-repo']),missingTrace:traces['wood-missing'],customTrace:traces['wood-custom'],descriptorCounts,
         weaving:window.ClothingWeavingSystem.debugSnapshot().portraitPatterns};
     });
     assert.equal(result.descriptorCounts['hood-fur'],1,'Saved fur trim descriptor present');
@@ -129,6 +151,10 @@ async function verifySaveSelectPixels(browser){
     assert(result.maskPixels>10,'Winding Roots motif must change actual mask pixels: '+JSON.stringify(result));
     assert(result.weaving.patternedTintCalls>0,'Weaving must reach the raster tint resolver');
     assert(result.weaving.foregroundBakes>0,'Actual cold save-card raster bakes receive foreground priority');
+    assert(result.saveRanks.length>0&&result.saveRanks.every(rank=>rank===3),'Visible portrait passes rank 3 to real readback and worker jobs: '+JSON.stringify(result.saveRanks));
+    assert(result.gameplayRanks.length>0&&result.gameplayRanks.every(rank=>rank===0),'Default gameplay raster remains rank 0: '+JSON.stringify(result.gameplayRanks));
+    assert.equal(result.gameplayPixelDifferences,0,'Priority must not affect rendered pixels');
+    assert(result.customIdPreserved,'Custom motif keeps its compact ID and shares the normal renderer cache key');
     assert.equal(result.customTrace.weavingPriority,3,'Save-select requests foreground priority');
     assert(result.woodCustomPixels>10,'Custom dye motif on the Gar-wolf varnished wood layer must change actual pixels: '+JSON.stringify(result));
     assert(result.woodRepoPixels>10,'Cold repository reference on the varnished wood must resolve: '+JSON.stringify(result));

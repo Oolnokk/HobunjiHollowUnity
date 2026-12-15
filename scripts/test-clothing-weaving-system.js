@@ -626,6 +626,38 @@ const compatibilityRuntimeRegression = (async () => {
   await Promise.all([wovenJob, ordinaryJob]);
   assert.equal(ordinaryEnteredDuringWoven, true, 'blocked ordinary portrait resumes immediately after woven compatibility ownership is released');
 
+  // A warm redraw is itself asynchronous. The exclusive compatibility map must
+  // survive until it finishes, not merely until the renderer returns a promise.
+  const redrawProfile = JSON.parse(JSON.stringify(probeProfile));
+  redrawProfile.bodyColors.__hobunjiWovenClothing[0].colorC.hex = '#123abc';
+  let redrawCalls = 0, enterRedraw, releaseRedraw, ordinaryDuringRedraw = false;
+  const redrawEntered = new Promise(resolve => { enterRedraw = resolve; });
+  const redrawHold = new Promise(resolve => { releaseRedraw = resolve; });
+  const priorityBefore = api.debugSnapshot().portraitPatterns.foregroundBakes;
+  const redrawJob = api.renderProfileWithWovenPatterns(async () => {
+    redrawCalls++;
+    windowStub._imageForTint(fakeImage, 'cosmetics/runtime_probe_cloth.png', { mode: 'none' });
+    if (redrawCalls === 2) { enterRedraw(); await redrawHold; }
+    return true;
+  }, {}, redrawProfile, { weavingPixelPriority: 3 });
+  await Promise.race([redrawEntered, redrawJob.then(() => { throw new Error('Expected cold bake followed by warm redraw'); })]);
+  const queuedDuringRedraw = api.renderProfileWithWovenPatterns(async () => { ordinaryDuringRedraw = true; return true; }, {}, plainProfile);
+  try {
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(ordinaryDuringRedraw, false, 'ordinary renderer cannot run while the asynchronous warm redraw still owns weaving');
+    assert.equal(api.debugSnapshot().portraitPatterns.gateWriterActive, true, 'exclusive ownership survives the warm redraw await');
+    assert(api.debugSnapshot().portraitPatterns.foregroundBakes > priorityBefore, 'foreground compatibility calls retain the save-card priority');
+  } finally {
+    releaseRedraw();
+    await Promise.all([redrawJob, queuedDuringRedraw]);
+  }
+  const gameplayProfile = JSON.parse(JSON.stringify(redrawProfile));
+  gameplayProfile.bodyColors.__hobunjiWovenClothing[0].colorC.hex = '#456def';
+  const foregroundCount = api.debugSnapshot().portraitPatterns.foregroundBakes;
+  await api.renderProfileWithWovenPatterns(rendererIgnoringRenderOptions, {}, gameplayProfile);
+  assert.equal(api.debugSnapshot().portraitPatterns.foregroundBakes, foregroundCount, 'ordinary gameplay portrait does not inherit the preceding menu priority');
+
   let releaseFirstWriter;
   const firstWriterHold = new Promise(resolve => { releaseFirstWriter = resolve; });
   let firstWriterEnteredResolve;
@@ -736,7 +768,7 @@ assert.match(source, /await Promise\.allSettled\(\[\.\.\.pendingBuilds\]\)/, 'wo
 assert.match(source, /if \(!patternMap\?\.size\)[\s\S]*?acquirePortraitReadGate\(\)/, 'ordinary portraits acquire the shared side of the portrait gate');
 assert.match(source, /const releaseWrite = await acquirePortraitWriteGate\(\)/, 'woven portraits acquire exclusive ownership before exposing the compatibility map');
 assert.match(source, /activePortraitPatternMap = patternMap[\s\S]*?activePortraitPatternMap = previousMap[\s\S]*?releaseWrite\(\)/, 'woven render restores compatibility state before releasing exclusive ownership');
-assert.match(source, /return renderer\(canvas, profile, renderOptions\); \/\/ Cache is warm/, 'a cache-miss portrait redraws the same canvas with the warmed pattern cache before callers can upload it');
+assert.match(source, /return await renderer\(canvas, profile, renderOptions\); \/\/ Cache is warm/, 'a cache-miss portrait redraws the same canvas with the warmed pattern cache before callers can upload it');
 assert.match(source, /activePortraitPixelPriority = pixelPriority[\s\S]*?activePortraitPixelPriority = previousPriority/, 'foreground priority is scoped to one portrait writer');
 assert.match(source, /'woven-motif', rasterOptions\)/, 'runtime pattern stack inherits foreground scheduling');
 assert.match(source, /activePortraitPendingBuilds\?\.add\(pending\)/, 'global compatibility tint cache misses join the owning render\'s pending set instead of scheduling a later unsynchronized refresh');

@@ -209,31 +209,30 @@
     return clothing;
   }
 
-  // Save-screen masks may carry custom motif file IDs or old repository references.
+  // Saved woven garments may carry custom motif file IDs or old repository references.
   // Resolve those before the compositor sees the garment, without initializing the
   // active character's PatternLibrary or touching the actual owned item.
-  async function hydrateSaveMaskPatterns(item, diagnostics) {
+  async function hydrateSaveClothingPatterns(item, diagnostics, sourceLoads) {
     if (!item?.weaving) return item;
     const resolved = { ...item, weaving: { ...item.weaving } }; // Render-only copy of the physical mask and its pattern settings.
-    const sourceLoads = new Map(); // Deduplicate custom/repository lookups within this mask.
     async function loadSource(key, load) {
       if (!sourceLoads.has(key)) sourceLoads.set(key, Promise.resolve().then(load).catch(() => null));
       return sourceLoads.get(key);
     }
     async function hydrate(pattern, role, libraryId = null) {
       let value = pattern;
-      const repoId = value?.repoPatternId || (!value && libraryId && !String(libraryId).startsWith('lib_') ? libraryId : null);
+      const repoId = value?.repoPatternId || (libraryId && !String(libraryId).startsWith('lib_') ? libraryId : null); // Recover legacy reference-only entries without consulting another character's library.
       if (repoId && !value?.motifUrl && !value?.motifDataUrl && !value?.customMotifId) {
         const definition = await loadSource('repo:' + repoId, () => window.RepoPatternLibrary?.getById?.(repoId));
         if (definition) value = { ...definition, ...value, motifUrl: definition.motifUrl, motifDataUrl: definition.motifDataUrl };
       }
+      let customReady = false; // MotifStore caches the file in memory; preserve its compact ID and the gameplay raster cache identity.
       if (value?.customMotifId && !value.motifDataUrl && !value.motifUrl) {
-        const data = await loadSource('custom:' + value.customMotifId, () => window.MotifStore?.loadMotif?.(value.customMotifId));
-        if (data) value = { ...value, motifDataUrl: data }; // Do not let a missing cold-store read poison the shared raster cache with plain art.
+        customReady = !!await loadSource('custom:' + value.customMotifId, () => window.MotifStore?.loadMotif?.(value.customMotifId));
       }
-      const source = value?.motifDataUrl ? 'embedded/custom loaded' : value?.motifUrl ? 'image URL' : value?.customMotifId ? 'CUSTOM FILE MISSING' : 'NO MOTIF SOURCE';
-      diagnostics?.push({ role, source, ...(value?.repoPatternId || libraryId ? { library: value?.repoPatternId || libraryId } : {}) });
-      return value?.motifUrl || value?.motifDataUrl ? value : null;
+      const source = value?.motifDataUrl || customReady ? 'embedded/custom loaded' : value?.motifUrl ? 'image URL' : value?.customMotifId ? 'CUSTOM FILE MISSING' : 'NO MOTIF SOURCE';
+      diagnostics?.push({ slot: item.slot, role, source, ...(value?.repoPatternId || libraryId ? { library: value?.repoPatternId || libraryId } : {}) });
+      return value?.motifUrl || value?.motifDataUrl || customReady ? value : null;
     }
     const data = resolved.weaving; // Covers legacy single-pattern saves and current per-layer/overpass saves.
     if (data.layers) {
@@ -291,7 +290,10 @@
         gearClothing.mask ||= { ...gearClothing.hood, slot: 'mask' }; // Legacy hood-slot masks must use the mask descriptor, without mutating saved gear.
         gearClothing.hood = null;
       }
-      if (gearClothing.mask?.weaving) gearClothing.mask = await hydrateSaveMaskPatterns(gearClothing.mask, diagnostics?.sources); // Only masks need this cold-source repair; ordinary garments retain their existing path.
+      const sourceLoads = new Map(); // Share cold motif lookups across all worn garments on this card.
+      await Promise.all(Object.entries(gearClothing).map(async ([slot, item]) => {
+        if (item?.weaving) gearClothing[slot] = await hydrateSaveClothingPatterns(item, diagnostics?.sources, sourceLoads);
+      }));
       if (diagnostics) {
         const mask = gearClothing.mask; // Compact trace deliberately excludes raw image data and other save data.
         diagnostics.mask = mask ? { id: mask.baseCosmeticId || mask.cosmeticId, dyes: ['colorA','colorB','colorC'].map(key => mask[key]?.dyeId || mask[key]?.hex || null), crossDye: !!mask.weaving?.crossDyePatterns, roles: Object.keys(mask.weaving?.layers || {}) } : null;
@@ -350,6 +352,8 @@
       if (canvas.dataset.charId) image.dataset.charId = canvas.dataset.charId;
       frame.appendChild(image);
     }
+    const renderToken = {}; // Only the newest render for this card may publish pixels or diagnostics.
+    image.__savePortraitRenderToken = renderToken;
     const renderCanvas = document.createElement('canvas'); // Render off-DOM at canonical resolution, then publish only after all motif raster jobs finish.
     renderCanvas.width = SAVE_PORTRAIT_BACKING_SIZE;
     renderCanvas.height = SAVE_PORTRAIT_BACKING_SIZE;
@@ -357,6 +361,7 @@
     const renderStarted = Date.now(); // Per-card cold-start wall time, available in mobile diagnostics.
     const diagnostics = { sources: [], raster: [], weavingPriority: 3 }; // Save-card-only trace, not a gameplay-frame allocation.
     await syncSaveSelectPortraitProfile(canvas, profile, diagnostics); // MUST happen before any weaving wrapper acquires a read/write gate.
+    if (!image.isConnected || image.__savePortraitRenderToken !== renderToken) return false; // Skip cards removed or superseded while gear was loading.
     const weaving = window.ClothingWeavingSystem; // Explicit stable entry, not dependent on global wrapper installation order.
     const descriptors = profile.bodyColors?.__hobunjiWovenClothing || [];
     image.dataset.wovenDescriptors = String(descriptors.length); // Save-card diagnostics distinguish absent metadata from absent rasterization.
@@ -381,7 +386,7 @@
       try { diagnostics.lastWeavingError = weaving?.debugSnapshot?.()?.lastError || null; } catch (_) { /* Diagnostics must not prevent a portrait from being published. */ }
     }
     diagnostics.renderMs = Date.now() - renderStarted - diagnostics.gearPreparationMs; // Includes gate wait, pattern raster and redraw.
-    if (image.isConnected) {
+    if (image.isConnected && image.__savePortraitRenderToken === renderToken) {
       image.src = renderCanvas.toDataURL('image/png');
       diagnostics.totalMs = Date.now() - renderStarted;
       image.dataset.maskTrace = JSON.stringify(diagnostics); // Existing save startup debug report can recover the actual mask's source/ink/raster trace.
