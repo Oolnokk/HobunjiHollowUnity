@@ -1410,7 +1410,10 @@
   };
 
   RS.addAffliction = function drunkenAwareAddAffliction(entity, id, amount, options) {
-    if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) return addDrunk(entity, id, amount);
+    if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) {
+      const accepted = addDrunk(entity, id, amount); // Preserve the alcohol adapter's special precision and cap.
+      return round1(accepted + (RS.consumePoisonForBuildup?.(entity, id, accepted, bonus => addDrunk(entity, id, bonus)) || 0));
+    }
     return original.addAffliction(entity, id, amount, options);
   };
 
@@ -1479,11 +1482,7 @@
     RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;
     if (opts.heavy) {
-      const bonus = Math.min(RS.getAffliction(entity, "bruisedHealth"), finalDamage);
-      if (bonus > 0) {
-        RS.removeAffliction(entity, "bruisedHealth", bonus);
-        finalDamage += bonus;
-      }
+      finalDamage += RS.spendVulnerability(entity, "bruisedHealth", finalDamage); // Same payoff even if the corrosion wrapper has not loaded yet.
     }
 
     finalDamage *= RS.exhaustionIncomingMultiplier?.(entity) ?? 1; // Apply before Drunken Health conversion and enhanced Health absorption, once.
@@ -1993,8 +1992,8 @@
     const maxFooting = Math.max(0, Number(entity.maxFooting) || 0);
     const before = getDrunk(entity, DRUNK_FOOTING_ID);
     const attempted = before + Math.max(0, Number(footingAmount) || 0);
-    const footingAdded = addDrunk(entity, DRUNK_FOOTING_ID, footingAmount);
-    const healthAdded = addDrunk(entity, DRUNK_HEALTH_ID, healthAmount);
+    const footingAdded = RS.addAffliction(entity, DRUNK_FOOTING_ID, footingAmount); // Honor constitution vulnerability for direct alcohol consumption too.
+    const healthAdded = RS.addAffliction(entity, DRUNK_HEALTH_ID, healthAmount);
     enforceDrunkenCaps(entity);
     const overflowPoints = Math.max(0, attempted - maxFooting);
     const reachedFull = maxFooting > 0 && before < maxFooting && getDrunk(entity, DRUNK_FOOTING_ID) >= maxFooting;

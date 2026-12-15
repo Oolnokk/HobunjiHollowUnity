@@ -1265,7 +1265,8 @@
               "debuff_durationS_12_id_lingering",
               "debuff_durationS_12_id_aggravated",
               "stat_damageMul_0p15",
-              "stat_zipDistanceMul_0p15"
+              "stat_zipDistanceMul_0p15",
+              "aff_poisonedFooting_0p42"
             ],
             "blunt": [
               "aff_windedStamina_0p63",
@@ -1277,7 +1278,8 @@
             "sharp": [
               "aff_poisonedHealth_0p336",
               "debuff_durationS_12_id_sluggish",
-              "stat_zipDistanceMul_0p15"
+              "stat_zipDistanceMul_0p15",
+              "aff_poisonedFooting_0p42"
             ],
             "blunt": [
               "aff_windedStamina_0p54",
@@ -1332,7 +1334,8 @@
               "aff_poisonedHealth_0p378",
               "debuff_durationS_12_id_sluggish",
               "stat_idleDrainMul_p0p2",
-              "stat_zipDistanceMul_0p2"
+              "stat_zipDistanceMul_0p2",
+              "aff_poisonedFooting_0p42"
             ],
             "blunt": [
               "aff_bruisedHealth_0p44999999999999996",
@@ -1676,7 +1679,8 @@
           "2": {
             "sharp": [
               "aff_poisonedHealth_0p42",
-              "instant_amount_6_id_bleedout"
+              "instant_amount_6_id_bleedout",
+              "aff_poisonedStamina_0p42"
             ],
             "blunt": [
               "debuff_durationS_12_id_enfeebled"
@@ -1720,7 +1724,8 @@
               "debuff_durationS_12_id_inhibited",
               "debuff_durationS_12_id_lingering",
               "debuff_durationS_12_id_aggravated",
-              "debuff_durationS_12_id_taxed"
+              "debuff_durationS_12_id_taxed",
+              "aff_poisonedStamina_0p42"
             ],
             "blunt": [
               "debuff_durationS_12_id_enfeebled",
@@ -1743,7 +1748,8 @@
               "aff_woundedStamina_0p65",
               "debuff_durationS_12_id_heavy",
               "debuff_durationS_12_id_sapped",
-              "instant_amount_6_id_bleedout"
+              "instant_amount_6_id_bleedout",
+              "aff_poisonedFooting_0p42"
             ],
             "blunt": [
               "debuff_durationS_12_id_enfeebled",
@@ -1779,7 +1785,8 @@
               "debuff_durationS_12_id_inhibited",
               "debuff_durationS_12_id_lingering",
               "debuff_durationS_12_id_aggravated",
-              "debuff_durationS_12_id_taxed"
+              "debuff_durationS_12_id_taxed",
+              "aff_poisonedStamina_0p42"
             ],
             "blunt": [
               "debuff_durationS_12_id_heavy",
@@ -1896,7 +1903,8 @@
               "debuff_durationS_12_id_sapped",
               "stat_drainMul_p0p2",
               "stat_zipDistanceMul_0p18",
-              "aff_scentMarkedHealth_0p55"
+              "aff_scentMarkedHealth_0p55",
+              "aff_poisonedStamina_0p42"
             ],
             "blunt": [
               "aff_bruisedHealth_0p375",
@@ -1920,7 +1928,8 @@
               "instant_amount_6_id_bleedout",
               "stat_zipCooldownMul_p0p2",
               "stat_zipDistanceMul_0p18",
-              "aff_scentMarkedHealth_0p55"
+              "aff_scentMarkedHealth_0p55",
+              "aff_poisonedFooting_0p42"
             ],
             "blunt": [
               "aff_bruisedHealth_0p375",
@@ -1998,7 +2007,8 @@
               "aff_poisonedHealth_0p378",
               "debuff_durationS_12_id_reeling",
               "stat_drainMul_p0p2",
-              "stat_zipDistanceMul_0p2"
+              "stat_zipDistanceMul_0p2",
+              "aff_poisonedStamina_0p42"
             ],
             "blunt": [
               "debuff_durationS_12_id_brittle",

@@ -18,7 +18,7 @@
   const WELL_RESTED_BENEFIT = Object.freeze({ label: 'Well Rested', durationHours: WELL_RESTED_DURATION_HOURS, description: WELL_RESTED_DESCRIPTION, previewDescription: WELL_RESTED_PREVIEW_DESCRIPTION }); // Bed-exclusive buff details stay with their gameplay owner.
   const ACTION_ID = 'temple_pray'; // Used by Action 3 while the player is seated in a temple pew on Anan.
   const ACTION_BUTTON_ID = 'btnAction3'; // Leaves Action 1 Stand and Action 2 Wait untouched while seated.
-  const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'poisonedHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
+  const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
   const CHANGE_SUMMARY = 'Anan prayer recognizes long pews and transformed seat handoffs. Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
 
   const PRAYERS = Object.freeze({

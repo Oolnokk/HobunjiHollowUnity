@@ -29,7 +29,7 @@ async function main() {
     for (const [rankIndex, row] of api.getTree(ability, type).entries()) {
       for (const id of ['lingering', 'aggravated']) {
         const option = row.find(entry => entry.quickBonusDebuff?.id === id);
-        assert(option && row.indexOf(option) >= row.length - 2, 'new masteries append without shifting saved indexes');
+        assert(option && row.indexOf(option) >= row.length - (type === 'sharp' ? 4 : 2), 'new masteries append without shifting saved indexes');
         assert(items.ITEM_DEFS[api.itemKey(type, rankIndex + 1, option.effectId, 'scroll')], 'new mastery lesson registered');
       }
     }
