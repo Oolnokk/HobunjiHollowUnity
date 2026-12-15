@@ -389,6 +389,21 @@ fertilityPermission = true;
 // A size potion must consume exactly one bottle only when applied to an owned, valid animal.
 const gigantismKey = A.ensureRecipeItemDef('breedingGigantism', 0);
 const pygmationKey = A.ensureRecipeItemDef('breedingPygmation', 0);
+// Use real authored alchemy definitions and the production wheel eligibility provider.
+require(path.join(root, 'docs/js/item-processing.js'));
+window.ItemProcessing.init({ ITEM_DEFS, PROCESSING_METHODS: [], getInventoryItems: () => [] });
+for (const recipeId of ['potionOfFertility', 'breedingGigantism', 'breedingPygmation']) {
+  for (let tier = 0; tier <= 4; tier++) {
+    const key = A.ensureRecipeItemDef(recipeId, tier); // Every potency tier must be selectable on the ordinary item arch.
+    assert.equal(window.ItemProcessing.isWheelEligible(key), true, key + ' belongs on the item arch');
+  }
+}
+const olderLivestockDef = ITEM_DEFS[gigantismKey]; // Check legacy saved item metadata without mutating the live recipe payload.
+ITEM_DEFS[gigantismKey] = { ...olderLivestockDef };
+delete ITEM_DEFS[gigantismKey].useMode;
+assert.equal(window.ItemProcessing.isWheelEligible(gigantismKey), true, 'registered livestock recipes remain selectable even without useMode on the item definition');
+ITEM_DEFS[gigantismKey] = olderLivestockDef;
+
 inventory[gigantismKey] = 1;
 inventory[pygmationKey] = 1;
 fertilityPermission = false;

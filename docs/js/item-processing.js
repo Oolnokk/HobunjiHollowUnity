@@ -423,6 +423,7 @@
     const def = deps.ITEM_DEFS[key];
     if (!def) return false;
     if (def.useMode === 'gift') return false; // Perfumes must be held with the Inventory Hold action for NPC gifting, not mistaken for edible wheel items.
+    if (def.useMode === 'livestock') return true; // Livestock potions are selectable on the ordinary item arch for contextual administration.
     if (def.trinketId) return false; // Collection articles are not wheel-use ingredients.
     if (def.masteryUnlock || def.battleTacticUnlock) return false; // Mastery tablets/scrolls are readable lessons, never wheel ingredients; skip processor discovery on Pack selection.
     if (def.isCookedFood || def.isInstrument) return true;
@@ -432,7 +433,7 @@
     const potionPayload = window.AlchemySystem?.POTION_ITEMS?.[key];
     if (potionPayload) {
       const recipe = window.AlchemySystem?.RECIPE_DEFS?.[potionPayload.recipeId];
-      if (recipe?.useMode === 'throw' || recipe?.useMode === 'drink' || potionPayload.legacyEffects) return true;
+      if (recipe?.useMode === 'throw' || recipe?.useMode === 'drink' || recipe?.useMode === 'livestock' || potionPayload.legacyEffects) return true; // Registered recipes also cover older definitions without useMode metadata.
     }
     const bridge = window.HobunjiDrunkGameplayBridge;
     if (bridge?.isFood?.(def) || bridge?.isPotionOrDrink?.(key, def)) return true;

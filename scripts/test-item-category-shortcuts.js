@@ -82,6 +82,27 @@ context._arcOpen = 'tool'; stacks.length = 0;
 assert.equal(jumpCategory(1), false, 'empty inventory leaves the tool selector open');
 assert.equal(context._arcOpen, 'tool');
 
+// Restore the original Livestock Potions group, including category shortcuts in either direction.
+Object.assign(definitions, {
+  flaskA:{alchemyRecipeId:'venomFlask',useMode:'throw',tags:['Alchemy','Flask']},
+  sizeA:{alchemyRecipeId:'breedingGigantism',useMode:'livestock',tags:['Alchemy','Livestock','greaten']},
+  sizeB:{alchemyRecipeId:'breedingPygmation',useMode:'livestock',tags:['Alchemy','Livestock','lighten']},
+  fertility:{alchemyRecipeId:'potionOfFertility',useMode:'livestock',tags:['Alchemy','Livestock','lighten']},
+});
+const categoryFor = vm.runInContext('categoryForDefinition', context);
+for (const key of ['sizeA','sizeB','fertility']) {
+  assert.equal(categoryFor(key, definitions[key]), 'breedingPotion', key + ' belongs to Livestock Potions');
+}
+assert.equal(vm.runInContext('CATEGORY_STYLES.breedingPotion.label', context), 'Livestock Potions');
+stacks.splice(0, stacks.length, ...['flaskA','sizeA','sizeB','fertility','seedA'].map(key => ({key})));
+context._arcOpen = 'item'; index = 0;
+assert.equal(jumpCategory(1), true, 'next category enters Livestock Potions from Flasks');
+assert.equal(index, 1);
+assert.equal(jumpCategory(1), true, 'next category skips all three livestock potion stacks');
+assert.equal(index, 4);
+assert.equal(jumpCategory(-1), true, 'previous category returns to the first livestock potion');
+assert.equal(index, 1);
+
 const buttonsSource = between(controllerSource, '  function stepItemCategoryButtons(', '  function updateArch(frame, pad, now) {'); // Real held-controller press-edge owner.
 const controllerCalls = []; // Records only navigations that should reach the item-category API.
 const controllerState = {kind:'item',openerCode:'Button4',lastArchDirection:1,nextRepeatAt:999,lastInput:''}; // A held default Item Select gesture.
