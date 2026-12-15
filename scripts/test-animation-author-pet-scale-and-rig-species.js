@@ -201,6 +201,7 @@ const previewScope = {
   },
   removeAnimationActor: id => { scene.actors = scene.actors.filter(actor => actor.id !== id); },
   shoulderGripPosePreviewForActorV1549: () => null,
+  syncShoulderPetPreviewFacingV1548() {},
   selectAnimationActor: id => { scene.selected = id; },
 };
 const previewRandom = vm.runInNewContext(author.slice(previewStart, previewEnd) + '\npreviewRandomRigShoulderPet;', previewScope);
@@ -213,6 +214,7 @@ const previewRandom = vm.runInNewContext(author.slice(previewStart, previewEnd) 
   assert.strictEqual(scene.actors[0], npc);
   assert.equal(scene.selected, npc.id);
   assert.equal(scene.rig.selectedAnchor, 'shoulderPerch');
+  assert.equal(await previewRandom({ id: 'removed', source: { type: 'npc' } }), null, 'detached owner cannot start another preview');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
