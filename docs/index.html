@@ -266,7 +266,7 @@
   <script src="js/den-nest-system.js?v=20261213combatLoot2"></script>
   <script src="js/corpse-hold-loot.js?v=20261214reviveClock3"></script>
   <script src="js/companion-downed.js?v=20261214reviveClock3"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
-  <script src="js/player-downed.js?v=20261214reviveClock3"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
+  <script src="js/player-downed.js?v=20261215herdSecondWind1"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
   <script src="js/player-crawl.js?v=20261124babyFollowRebase1"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD
        refresh, extracted out of game.js; uses window.FormatUtils.
@@ -878,7 +878,7 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/shared-herd-combat.js?v=20261214wildlifeCpu19"></script>
+  <script src="js/shared-herd-combat.js?v=20261215herdSecondWind1"></script>
   <script src="js/herd-offarea-simulation.js?v=20261214wildlifeCpu19"></script>
   <script src="js/herd-migration.js?v=20261214wildlifeCpu20"></script>
   <script src="js/wildlife-spawn.js?v=20261214wildlifeFinal13"></script>
