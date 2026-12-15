@@ -472,7 +472,7 @@
       pendingStagedMeleeCommit = stagedCommit;
       queuePendingCommitExpiry(stagedCommit);
       const {comboPursuitContacts: pursuitContacts, ...nativeHitTest} = hitTest || {}; // Receipts are commit-only, not persistent movement state.
-      const result = rawLunge.call(this, distancePx, durationS, hopUnits, hitTest ? nativeHitTest : null, horizontalOnly);
+      const result = rawLunge.call(this, distancePx, durationS, hopUnits, hitTest ? nativeHitTest : null, horizontalOnly, {actor:exactActor,point:exactReticleTarget?.point,pursuitContacts});
       if (!wasLunging) {
         activePlayerAerial = null; // A denied lunge cannot borrow a previous attack's wall-impact record.
         activeLungeMomentum = null;
@@ -540,13 +540,14 @@
           : (hitTest?.directFlightStrength || 0); // Direct=1 completely bypasses the old diminished-vertical/hop blend for ordinary forward/upward player attacks.
         const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // Apply the shared scalar exactly once, to authored travel only.
         const rawEarnedPx = hitTest?.comboPursuit === true ? Math.min(Math.max(0, Number(hitTest.comboPursuitPx) || 0), Math.max(0, Number(distancePx) || 0)) : 0;
-        const authoredScaledPx = Math.max(0, distancePx - rawEarnedPx) * mobility; // Includes Weightless/Leadbound and Heavy, before adding displacement credit.
+        const distanceCapPx = Number.isFinite(player._combatLungeDistanceCapPx) ? player._combatLungeDistanceCapPx : Infinity; // Native commit captured combat state before any camera projection.
+        const authoredScaledPx = Math.min(distanceCapPx, Math.max(0, distancePx - rawEarnedPx) * mobility); // Positive mobility bonuses cannot bypass the out-of-combat ceiling.
         const directPrediction = pitch > 0 || (wasAirborne && pitch >= 0); // True direct flight uses all three axes; ground travel uses XZ.
-        const predict = rawEarnedPx > 0 && !window.BattleTactics?.hasTransferredVault?.(player) && typeof pursuitContacts?.entries === 'function' && (!wasAirborne || directPrediction);
+        const predict = !Number.isFinite(distanceCapPx) && rawEarnedPx > 0 && !window.BattleTactics?.hasTransferredVault?.(player) && typeof pursuitContacts?.entries === 'function' && (!wasAirborne || directPrediction);
         const predictionDirection = directPrediction ? {x:nx,y:ny,z:nz} : {x:dirX,y:0,z:dirY};
         const prediction = predict ? predictPursuit(pursuitContacts, liveDeps, player, predictionDirection, origin, durationS, hitTest, exactActor, exactReticleTarget?.point, rawEarnedPx, directPrediction) : null;
         const predictiveCapPx = prediction ? prediction.capPx * (directPrediction ? horizontal : 1) : null;
-        const earnedPx = predict ? (prediction?.earnedPx ?? 0) : rawEarnedPx; // No live aligned receipt: no extra movement.
+        const earnedPx = Number.isFinite(distanceCapPx) ? 0 : (predict ? (prediction?.earnedPx ?? 0) : rawEarnedPx); // Pursuit displacement cannot extend an out-of-combat lunge.
         const effectiveDistancePx = authoredScaledPx + earnedPx; // Earned world pixels are additive after all attacker mobility multipliers.
         const profile = window.Combat?.meleeLungeProfile?.(
           effectiveDistancePx,
@@ -605,6 +606,7 @@
           pitchRad: player.lungeAimPitch,
           distancePx: player.lungeDistancePx,
           requestedDistancePx: distancePx, // Diagnostics distinguish credit, pitch loss and later collision stops.
+          outOfCombatCapPx: Number.isFinite(distanceCapPx) ? distanceCapPx : null,
           earnedPursuitPx: rawEarnedPx,
           authoredScaledPx, appliedPursuitBudgetPx: earnedPx, predictiveCapPx, // Mobile capture distinguishes raw credit, multiplied base and fixed prediction.
           restoredGroundPursuitPx: earnedGroundPx,
@@ -1045,6 +1047,7 @@
     noteHostileLungeStop,
     takeLungeMomentumKnockback,
     debugSnapshot: () => ({
+      attackReach: window.Combat?.playerAttackReach?.debugSnapshot?.(), // Mobile-readable cache rebuild count and latest lunge eligibility.
       version: VERSION,
       rangedInitWrapped,
       combatInitWrapped,

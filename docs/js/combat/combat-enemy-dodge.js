@@ -6,7 +6,7 @@
 
   const VERSION = 1;
   const DEFAULTS = Object.freeze({
-    chanceByRank: Object.freeze({ grunt: 0.34, flasker: 0.44, lieutenant: 0.52, captain: 0.70 }),
+    chanceByRank: Object.freeze({ grunt: 0.17, flasker: 0.22, lieutenant: 0.26, captain: 0.35 }),
     reactionDelayS: 0.055,
     cooldownS: 1.15,
     staminaCost: 18,
@@ -124,7 +124,7 @@
   }
 
   function blockedDodge(entity) {
-    return !entity || entity.health <= 0 || entity.prone || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+    return !entity || entity.health <= 0 || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
   }
 
   function beginDodge(entity, threat) {
@@ -137,7 +137,6 @@
     }
     const efficacy = Math.max(0, Number(armorStats(entity)?.dodgeEfficacy) || 1); // Outfit weight shortens travel and invulnerability together.
     const durationS = tuning.durationS * efficacy; // Remaining movement time consumed by updateActiveDodge.
-    window.Combat?.escapeStaggerByDodge?.(entity);
     window.ResourceSystem?.spendStamina?.(entity, tuning.staminaCost, 'enemy dodge');
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
@@ -228,22 +227,12 @@
   function maybeReact(entity, dt, targetPlayer, allowThreat = true) {
     if (!deps || !entity) return null;
     const hasDodge = !!(entity._enemyDodge || entity._enemyDodgePending); // Idle distant wildlife needs no threat or status queries.
-    const mayEscape = !!entity.staggered?.active;
-    if (!hasDodge && !mayEscape && !allowThreat && !(entity._enemyDodgeCooldownT > 0)) return null;
+    if (!hasDodge && !allowThreat && !(entity._enemyDodgeCooldownT > 0)) return null;
     if (blockedDodge(entity)) { if (hasDodge) cancel(entity); return null; }
     if (entity._enemyDodgeCooldownT > 0) entity._enemyDodgeCooldownT = Math.max(0, entity._enemyDodgeCooldownT - dt);
     const active = updateActiveDodge(entity, dt, targetPlayer);
     if (active) return active;
 
-    const stagger = window.Combat?.isStaggered?.(entity) === true; // A new stagger may be escaped even while ordinary dodge cooldown is active.
-    if (stagger && entity._lastDodgeStagger !== entity.staggered) {
-      entity._lastDodgeStagger = entity.staggered; // One decision per hit, not one random roll per frame.
-      const chance = dodgeChance(entity);
-      if (targetPlayer && (deps.rnd?.() ?? Math.random()) < chance) {
-        const threat = { id: -(++stagedThreatSerial), attacker: targetPlayer, source: 'stagger-escape' };
-        if (beginDodge(entity, threat)) return { handled: true, moving: true, aimAngle: entity.facing || 0 };
-      }
-    }
     const pending = entity._enemyDodgePending; // A short committed delay makes the response readable instead of instantaneous.
     if (pending) {
       const attacker = pending.threat.attacker; // A delayed reaction cannot outlive the attacker or its actual windup.
@@ -257,13 +246,13 @@
       return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
     }
 
-    if (!allowThreat || stagger || entity._enemyDodgeCooldownT > 0 || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return null;
+    if (!allowThreat || entity._enemyDodgeCooldownT > 0 || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return null;
     const threat = window.Combat?.currentPlayerMeleeThreat?.(); // Shared player windup metadata; absent outside a real authored melee attack.
     if (!threat || !threat.attacker || (threat.attacker.areaId && entity.areaId && threat.attacker.areaId !== entity.areaId) || threat.id === entity._enemyDodgeLastThreatId) return null;
     const status = threatStatus(entity, threat); // Range+cone gate prevents off-axis or distant enemies reacting psychically.
     if (!status.exposed) return null;
     entity._enemyDodgeLastThreatId = threat.id;
-    const chance = dodgeChance(entity); // Veteran and humanoid rank share the same reaction path; outfit weight still controls efficacy.
+    const chance = dodgeChance(entity, threat.attacker); // Rank and the defender’s facing determine reaction probability; armor still controls efficacy.
     if ((deps.rnd?.() ?? Math.random()) >= chance) {
       lastEvent = { at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'declined', chance };
       return null;
@@ -278,10 +267,21 @@
   // threat to react to; this queues the same readable roll against another
   // actor's swing, through the same pending -> beginDodge path.
   let stagedThreatSerial = 0;
-  function dodgeChance(entity) {
-    const veteran = window.VeteranWildlife?.valid?.(entity?.veteran); // Rank-specific wandering-boss defense, shared by windup and stagger escape.
-    if (veteran) return Math.max(clamp01(tuning.chanceByRank.grunt), Math.min(.85, .55 + (veteran.rank - 1) * .10));
-    return clamp01(tuning.chanceByRank[entity?.banditRank] ?? tuning.chanceByRank.grunt);
+  function facingChanceMultiplier(entity, attacker) {
+    // A frontal threat is fully visible; perpendicular attacks get 25% of
+    // the rank's chance, and a directly rearward attack cannot be anticipated.
+    const facing = entity?.facing; // Actual defender body yaw, not attacker aim or the attack cone.
+    const dx = Number(attacker?.x) - Number(entity?.x), dy = Number(attacker?.y) - Number(entity?.y);
+    if (!Number.isFinite(facing) || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return 1;
+    const alignment = clamp01((1 + Math.cos(signedAngleDelta(Math.atan2(dy, dx), facing))) * 0.5);
+    return alignment * alignment;
+  }
+  function dodgeChance(entity, attacker) {
+    const veteran = window.VeteranWildlife?.valid?.(entity?.veteran); // Rank-specific wandering-boss defense, halved like every other baseline.
+    const baseChance = veteran
+      ? Math.max(clamp01(tuning.chanceByRank.grunt), Math.min(.425, .275 + (veteran.rank - 1) * .05))
+      : clamp01(tuning.chanceByRank[entity?.banditRank] ?? tuning.chanceByRank.grunt);
+    return baseChance * facingChanceMultiplier(entity, attacker);
   }
   function stageDodge(entity, attacker, timeToImpactS) {
     if (!attacker || !deps || blockedDodge(entity)) return false; // Staged NPC duels cannot queue a fresh airborne escape roll.
@@ -329,7 +329,7 @@
   };
 
   function debugSnapshot() {
-    const enemies = deps?.hostileObjects ? [...deps.hostileObjects].filter(entity => entity?.isBandit || entity?._enemyDodge || entity?._enemyDodgeLastThreatId || entity?._lastDodgeStagger).map(entity => ({
+    const enemies = deps?.hostileObjects ? [...deps.hostileObjects].filter(entity => entity?.isBandit || entity?._enemyDodge || entity?._enemyDodgeLastThreatId).map(entity => ({
       id: entity.id,
       rank: entity.banditRank,
       weightUnits: armorStats(entity).weightUnits,
@@ -341,6 +341,6 @@
     return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank } }, dodgeCount, lastEvent, enemies };
   }
 
-  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, stageDodge, update: maybeReact });
+  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, facingChanceMultiplier, stageDodge, update: maybeReact });
   window.__enemyDodgeDebug = debugSnapshot;
 })();

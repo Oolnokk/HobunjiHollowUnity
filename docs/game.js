@@ -1038,7 +1038,7 @@
       // ability module's own isStaggered guard).
       //
       // Duration starts at the configured tiny baseline and rises
-      // quadratically toward one second as Footing approaches 1% remaining.
+      // quadratically toward 75 ms as Footing approaches 1% remaining.
       // Scaling from the post-hit Footing value makes a punch-drunk fighter's
       // stagger visibly drag without making ordinary hits one-second stuns.
       // The player's direction-matched visual clip is retimed to that exact
@@ -1068,6 +1068,20 @@
         const lossRange = 1 - maxDurationAtFootingFrac;
         const staggerProgress = lossRange > 0 ? window.FormatUtils.clamp((1 - footingFrac) / lossRange, 0, 1) : 1;
         const durationS = baseDurationS + (maxDurationS - baseDurationS) * staggerProgress * staggerProgress;
+
+        // A tiny combo shove must not outlast the stagger by another 165ms.
+        // Compress only small standing impulses, preserving their exact distance
+        // and the original collision receipt. Heavy throws and ledge falls keep
+        // their existing physical duration and collision counterplay.
+        const lightShoveBudgetS = maxDurationS; // Same maximum as ordinary standing stagger.
+        if (lightShoveBudgetS > 0 && entity.knockbackT > lightShoveBudgetS &&
+            !entity._knockbackLedgeAir && !entity._knockbackLedgeFall &&
+            Math.hypot(entity.knockbackVX, entity.knockbackVY) * entity.knockbackT <= TILE * 0.25) {
+          const timeRatio = entity.knockbackT / lightShoveBudgetS; // Retain the entire displacement with a shorter swept impulse.
+          entity.knockbackVX *= timeRatio;
+          entity.knockbackVY *= timeRatio;
+          entity.knockbackT = lightShoveBudgetS;
+        }
 
         const visualMinDurationS = Math.max(0, Number(staggerCfg.visualMinDurationSeconds) || 0);
         const visualDurationS = Math.max(durationS, visualMinDurationS);
@@ -8708,7 +8722,7 @@
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           const facingBeforeAi = c.facing; // Detect a turn already applied by an attack/behavior owner this tick.
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
-          // Humanoids retain their ordinary chase wrapper; all other ground actors and staggered humanoids share this early dodge seam.
+          // Humanoids retain their chase wrapper; the early seam also cancels pending rolls on interrupted ground actors.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
           const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c)));
           const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
@@ -11728,8 +11742,8 @@
         // the exact eligible frame never starts an ordinary moving dodge.
         if (player.prone) return backwardWhenIdle === true ? false : beginSomersaultRecovery();
         if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
-        const escapingStagger = window.Combat?.isStaggered?.(player) === true; // A stagger escape bypasses only the ordinary cooldown.
-        if (player.dodging || (!escapingStagger && player.dodgeCooldownT > 0)) return false;
+        if (window.Combat?.isStaggered?.(player) || player.knockbackT > 0) return false; // No roll, Stamina payment, or i-frames before standing recovery.
+        if (player.dodging || player.dodgeCooldownT > 0) return false;
         let dirX, dirY;
         if (player.inputStrength > 0.001) {
           dirX = player.inputX;
@@ -11750,7 +11764,6 @@
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
           : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
-        window.Combat?.escapeStaggerByDodge?.(player);
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
@@ -11794,9 +11807,9 @@
         }
         if (window.Fishing?.state?.active) { window.Fishing.close(); return; } // Dodge dismisses every fishing phase through the shared camera/pose cleanup.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
+        if (!player.prone && window.Combat?.isStaggered?.(player)) return; // No cliff or ground dodge can bypass a standing stagger.
         if (window.ClimbSystem?.cliffDodge?.()) return; // On a cliff face or ledge, Dodge is a projectile-dodging sidestep and never lets go; leaving the rock is the Jump action.
         if (player.climbing || player.dodging) return;
-        if (!player.prone && window.Combat?.isStaggered?.(player)) { performDodge(); return; } // Stagger escape outranks a nearby door/exit.
         performDodge();
       }
 
@@ -11827,17 +11840,20 @@
         return window.PlayerJump?.lungeSupportAt?.(x/TILE,y/TILE,ceiling+0.005)?.y ?? null;
       }
 
-      function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
+      function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false, reticle = null) {
         if (durationS <= 0 || distancePx <= 0) return false;
+        if (player.lunging) return false; // Reject overlap before querying live combat state.
+        const distanceCapPx = window.Combat?.deps?.getCombatLungeDistanceCap?.(distancePx, hitTest, window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1, horizontalOnly, reticle) ?? Infinity; // Snapshot one cap for native and camera-authored movement.
+        const pursuitPx = Number.isFinite(distanceCapPx) && hitTest?.comboPursuit === true ? Math.min(distancePx, Math.max(0, Number(hitTest.comboPursuitPx) || 0)) : 0;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
-        distancePx *= heavyDistanceMul;
+        distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul);
+        if (!(distancePx > 0)) return false;
         // Each combo/quick-attack/charged-breaker module tracks its own
         // "busy" gate independently, so tapping a *different* attack slot
         // while an earlier one's lunge is still in flight isn't blocked by
         // that earlier module's busyAction — without this guard, the new
         // call would blow away the in-progress lunge's start point/progress
         // and restart from wherever the player happened to be that frame.
-        if (player.lunging) return false;
         const nowMs = performance.now();
         const airborneBetweenLunges = !!player.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY); // Explicit post-lunge airborne state; avoids guessing from terrain/mesh smoothing.
         if (airborneBetweenLunges) {
@@ -11850,6 +11866,7 @@
         player._cookieFinalSweep = false; // One-frame handoff to Combat.update, never a cancelled attack.
         player._comboPursuitFinalSweep = false; // Separate grounded cone completion receipt; cannot survive a new lunge.
         player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
+        player._combatLungeDistanceCapPx = Number.isFinite(distanceCapPx) ? distanceCapPx : null; // Camera bridge consumes this same commitment; null means combat has no ceiling.
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
@@ -33903,6 +33920,16 @@
         players,
         TILE,
         combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
+        getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle) => {
+          if (isPlayerInCombat()) return Infinity;
+          if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return TILE * (window.Combat?.comboData?.LUNGE_SCALE ?? 1.5);
+          const reach = window.Combat?.playerAttackReach; // Only the triggered attack may authorize uncapped travel.
+          if (reach?.canReachReticleEnemy(window.Combat.deps,distancePx,hitTest,mobility,{
+            horizontalOnly,reticle,isAttackable: target => autoTargetCandidatePresent(target),
+            isVisible: target => computeAutoTargetVisible(target)
+          })) return Infinity;
+          return TILE * (window.Combat?.comboData?.LUNGE_SCALE ?? 1.5);
+        }, // One ordinary undoubled combo step; queried only when starting a lunge.
         hostileObjects,
         companionObjects,
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.

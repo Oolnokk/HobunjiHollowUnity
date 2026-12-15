@@ -333,7 +333,7 @@
   <script src="debug.js?v=20261213holsterAudit1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261214constitutionAudit2"></script>
-  <script src="config/scratchbones-config.js?v=20261214h4e25c30"></script>
+  <script src="config/scratchbones-config.js?v=20261215reactableStagger1"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261211hd4123d6"></script>
   <script src="js/gpu-color-fill.js?v=20261211gpu1"></script>
@@ -579,9 +579,9 @@
        adapters to game.js. -->
   <script src="js/effect-buff-bar.js?v=20261212targetDebuffsAudit3"></script>
   <script src="js/skill-system.js?v=20261206worldSkillsAudit2"></script>
-  <script src="js/perk-system.js?v=20261214constitutionCredit4"></script>
+  <script src="js/perk-system.js?v=20261215reticleReach1"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
-  <script src="js/trinket-system.js?v=20261214constitutionAudit2"></script>
+  <script src="js/trinket-system.js?v=20261215reticleReach1"></script>
   <script src="js/particle-anatomy.js?v=20261210statusVfxAudit4"></script>
   <script src="js/particle-compositor.js?v=20261210statusVfxAudit4"></script>
   <script src="js/status-vfx-recipes.js?v=20261210statusVfxAudit4"></script> <!-- Seven tiny canonical recipes; no combat-time network requests. -->
@@ -3159,7 +3159,7 @@
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
        registers in RuntimeFrameScheduler's pre-game phase. -->
-  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261211quickConditionAudit2"></script>
+  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261215reticleAudit4"></script>
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
@@ -3304,7 +3304,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261215mootCharge4"></script>
+  <script src="game.js?v=20261215reticleReach2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

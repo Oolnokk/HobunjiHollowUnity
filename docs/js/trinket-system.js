@@ -475,6 +475,7 @@
   }
 
   function equip(uid) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     const check = canEquip(uid);
     if (!check.ok) {
       if (check.reason === 'insufficient-attunement') {
@@ -492,6 +493,7 @@
   }
 
   function unequip(uid) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     const g = gear();
     const index = g.equippedTrinkets.indexOf(uid);
     if (index < 0) return false;

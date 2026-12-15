@@ -97,9 +97,10 @@ load('docs/js/combat/combat-combo.js');
 registrations.pokeCombo.onTap();
 assert(staged && visual && lunge, 'real dagger combo starts gameplay, visual, and lunge together');
 close(costPaid, 6.5 / 1.4, 'dagger stamina efficiency');
-close(staged.windupS, (0.144 + 0.072) / 2, 'dagger impact speed');
-close(visual.durationS, (0.144 + 0.072) / 2, 'dagger animation speed');
-close(visual.opts.holdS, 0.376 / 2, 'dagger strike hold speed');
+const daggerTempo = Math.min(2, window.Combat.comboData.standardComboTempoLimit(window.Combat.comboData.pokeCombo)); // Standard combo cap preserves the intended reaction window.
+close(staged.windupS, (0.144 + 0.072) / daggerTempo, 'dagger impact speed');
+close(visual.durationS, (0.144 + 0.072) / daggerTempo, 'dagger animation speed');
+close(visual.opts.holdS, 0.376 / daggerTempo, 'dagger strike hold speed');
 close(visual.opts.coneRangePx, 64 * 1.15 * 0.6 * 0.25, 'dagger cone radial size');
 close(visual.opts.coneHalfConeRad, 9 * Math.PI / 180 * 0.25, 'dagger cone angle');
 close(lunge.distancePx, 32 * 2 * 1.5, 'dagger range leaves lunge distance unchanged');

@@ -429,6 +429,7 @@
   }
 
   function persist() {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!worldBuild) return deps?.savePerkProgress?.(serialize());
     const desiredRanks = {}; // Keep the old rank-map field compatible without truncating the future build.
     for (const key of Object.keys(TREES)) {
@@ -454,6 +455,7 @@
   }
 
   function reconcileTree(skillKey) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!TREES[skillKey]) return;
     ranks[skillKey] = {};
     activeOrder[skillKey] = [];
@@ -490,6 +492,7 @@
   // Raw rank restoration remains available for standalone simulation/test fixtures.
   // Live world loading always calls restorePreferredBuild instead.
   function restore(playerData = {}) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     worldBuild = false;
     const saved = playerData.perkRanks && typeof playerData.perkRanks === 'object' ? playerData.perkRanks : {};
     for (const skillKey of Object.keys(TREES)) {

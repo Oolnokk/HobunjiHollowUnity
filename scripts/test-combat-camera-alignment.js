@@ -379,4 +379,23 @@ for (const mobility of [2, 0.5]) {
   assert(Math.abs(player.lungeDistancePx - 128 * mobility * expectedUpwardDistanceScale * Math.cos(expectedPitch)) < 1e-9);
   assert(Math.abs(player.lungeVerticalTravelUnits - 2 * mobility * expectedUpwardDistanceScale * Math.sin(expectedPitch)) < 1e-9);
 }
+// Native movement's committed ceiling must survive camera projection and mobility.
+player._combatLungeDistanceCapPx = 96;
+windowStub.ResourceSystem = { movementMultiplier: () => 2 };
+player.lunging = false;
+windowStub.Combat.deps.beginCombatLunge(400, .4, .3, {rangePx:96,comboPursuit:true,comboPursuitPx:100});
+assert.equal(windowStub._lastProfile.distancePx,96,'out of combat: boosted pursuit cannot exceed one base step');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.outOfCombatCapPx,96);
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.appliedPursuitBudgetPx,0);
+windowStub.ResourceSystem = {movementMultiplier:()=>.5};
+player.lunging=false;
+windowStub.Combat.deps.beginCombatLunge(64,.4,0,{rangePx:96});
+assert.equal(windowStub._lastProfile.distancePx,32,'shorter lunges and mobility penalties are preserved');
+player._combatLungeDistanceCapPx=null;
+player.lunging=false;
+windowStub.ResourceSystem={movementMultiplier:()=>2};
+windowStub.Combat.deps.beginCombatLunge(128,.4,0,{rangePx:96});
+assert.equal(windowStub._lastProfile.distancePx,256,'combat still permits boosted lunges');
+assert(game.includes('getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle)'));
+assert(game.includes('if (isPlayerInCombat()) return Infinity;'));
 console.log('Shared perspective-point movement/combat alignment checks passed.');

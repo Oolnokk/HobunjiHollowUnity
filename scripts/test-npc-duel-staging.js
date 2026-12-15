@@ -162,8 +162,10 @@ dodgeWindow.BanditCombat.init({
   sweptMove(_x, _y, x, y) { return { x, y }; },
 });
 windowStub.EnemyDodge = dodgeWindow.EnemyDodge;
-const defender = fighter('def', 100, 0, { outfitArmorStats: { weightUnits: 0, dodgeEfficacy: 1, combatMoveMul: 1 } });
+const defender = fighter('def', 100, 0, { facing: Math.PI, outfitArmorStats: { weightUnits: 0, dodgeEfficacy: 1, combatMoveMul: 1 } });
 const attacker = fighter('atk2', 40, 0);
+const rearDefender = fighter('rear-def',100,0);
+assert.equal(staging.maybeStageDodge(rearDefender,attacker,0.2),false,'rear attacks cannot be anticipated even with roll zero');
 assert.equal(staging.maybeStageDodge(defender, attacker, 0.2), true, 'roll 0 < dodge chance -> defender queues a dodge');
 assert.ok(defender._enemyDodgePending, 'pending reaction like a dodge of the player');
 for (let n = 0; n < 5 && !defender.dodging; n++) dodgeWindow.BanditCombat.updateCombatAI(defender, 0.03, attacker, 60);

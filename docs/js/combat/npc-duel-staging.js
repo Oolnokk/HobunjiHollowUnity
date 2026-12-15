@@ -220,7 +220,7 @@
   // same as a dodge of the player's attack.
   function maybeStageDodge(defender, attacker, timeToImpactS) {
     if (!defender?.isBandit || !window.EnemyDodge?.stageDodge) return false;
-    const chance = (window.EnemyDodge.dodgeChance?.(defender) ?? 0.34) * DUEL_DODGE_CHANCE_MUL;
+    const chance = (window.EnemyDodge.dodgeChance?.(defender, attacker) ?? 0.17) * DUEL_DODGE_CHANCE_MUL;
     if (rnd() >= chance) return false;
     const started = window.EnemyDodge.stageDodge(defender, attacker, timeToImpactS);
     if (started) stats.stagedDodges++;
