@@ -496,6 +496,18 @@
       return point.copy(spineScratch);
     }
 
+    // Keep the heavy-rest neutral reference in the uncomposed body frame.
+    // Use the actual live sampled point (including neck/spine skinning), but
+    // strip the independent portrait branch transform from this reference.
+    rig.copyUncomposedShoulderBodyPoint = (body, pixel, worldPoint, out) => {
+      const frame = pixel?.rigidFrame;
+      if (!pixel?.compositorBound || !frame?.parent ||
+          !global.ActorRigCompositor?.copyRelativeAnchorFrame?.(frame, body, anchorFrame, anchorFrameScratch)) return false;
+      frame.worldToLocal(out.copy(worldPoint));
+      out.applyMatrix4(anchorFrame);
+      return true;
+    };
+
     rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; }; // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
     rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;if(parrotElbowValid[side]&&aimsAtArmAnchor(side))return out.copy(parrotElbowBySide[side]);const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
     rig.idlePositionLocal = (side, out) => { // Read-only neutral wrist for Koma/food; no temporary tool or hand-pose ownership.

@@ -336,6 +336,28 @@
     const burden=global.Shattercasks?.getBurden?.(info.id);
     return normalizeElbowPoint(burden?.data?.carryable?.elbows?.[side]);
   }
+  function rangedElbow(side, action, itemKey) {
+    if (itemKey && action?.kind && Number(action.durationS) > 0) {
+      const def = global.RangedWeapons?.config?.[itemKey] || null;
+      if (def) {
+        const kind = action.kind === 'load' ? 'load' : 'fire';
+        const progress = clamp01(Number(action.t) / Number(action.durationS));
+        const timing = kind === 'load'
+          ? { windupFrac: def.reloadWindupFrac ?? 0.55, strikeFrac: def.reloadStrikeFrac ?? 0.56, holdFrac: def.reloadHoldFrac ?? 0.57 }
+          : { windupFrac: global.RangedWeapons?.fireWindupFrac?.(def) ?? def.fireWindupFrac ?? 0.02, strikeFrac: global.RangedWeapons?.fireReleaseFrac?.(def) ?? def.fireAtFrac ?? 0.18, holdFrac: def.fireHoldFrac ?? (def.fireAtFrac ?? 0.18) };
+        const sequence = kind === 'load' ? (def.reloadSequence || 'attack') : (def.fireSequence || 'fire');
+        const configuredPose = kind === 'load' ? def.loadPose : def.firePose;
+        const key = `ranged:${itemKey}:${kind}`;
+        const authored = hasAuthoredPoseAim(configuredPose)
+          ? configuredPose
+          : (global.HobunjiHandShoulderPoseProfiles?.forKey?.(key) || {});
+        return elbowAt(progress, timing, authored, sequence, side);
+      }
+    }
+
+    return null;
+  }
+
   function currentElbow(side, avatarRoot = null) {
     const editor = global.HobunjiAttackEditorHandShoulderControls;
     if (editor?.currentElbow) return normalizeElbowPoint(editor.currentElbow(side));
@@ -348,25 +370,20 @@
     const instrument = playingInstrumentFor(avatarRoot);
     if (instrument) return elbowAt(instrument.progress, instrument.action,
       instrument.action.poses, instrument.action.sequence, side); // Authored plucking/flute elbow targets drive the same timeline as the holder and right hand.
-    const action = global.RangedWeapons?.playerActionState?.() || null;
-    if (action?.itemKey && action?.kind && Number(action.durationS) > 0) {
-      const def = global.RangedWeapons?.config?.[action.itemKey] || null;
-      if (def) {
-        const kind = action.kind === 'load' ? 'load' : 'fire';
-        const progress = clamp01(Number(action.t) / Number(action.durationS));
-        const timing = kind === 'load'
-          ? { windupFrac: def.reloadWindupFrac ?? 0.55, strikeFrac: def.reloadStrikeFrac ?? 0.56, holdFrac: def.reloadHoldFrac ?? 0.57 }
-          : { windupFrac: global.RangedWeapons?.fireWindupFrac?.(def) ?? def.fireWindupFrac ?? 0.02, strikeFrac: global.RangedWeapons?.fireReleaseFrac?.(def) ?? def.fireAtFrac ?? 0.18, holdFrac: def.fireHoldFrac ?? (def.fireAtFrac ?? 0.18) };
-        const sequence = kind === 'load' ? (def.reloadSequence || 'attack') : (def.fireSequence || 'fire');
-        const configuredPose = kind === 'load' ? def.loadPose : def.firePose;
-        const key = `ranged:${action.itemKey}:${kind}`;
-        const authored = hasAuthoredPoseAim(configuredPose)
-          ? configuredPose
-          : (global.HobunjiHandShoulderPoseProfiles?.forKey?.(key) || {});
-        return elbowAt(progress, timing, authored, sequence, side);
-      }
+    const owned = avatarRoot?.userData;
+    if (owned?.proceduralHandGripContext === 'ranged' && isSingleHandBow(owned.proceduralHandToolKey)) {
+      const key = owned.proceduralHandToolKey; // The bow's own timeline owns both its hinges and elbow offsets.
+      const action = owned.proceduralHandRangedAction;
+      return action ? rangedElbow(side, action, key) : null;
     }
-
+    const action = global.RangedWeapons?.playerActionState?.() || null;
+    if (isSingleHandBow(action?.itemKey) && avatarRoot) {
+      const player = global.Combat?.deps?.playerMesh || global.PlayerBodyTransformComposer?.getPlayerMesh?.();
+      if (avatarRoot !== player && avatarRoot.parent !== player) return null;
+    }
+    if (action?.itemKey && action?.kind && Number(action.durationS) > 0 && global.RangedWeapons?.config?.[action.itemKey]) {
+      return rangedElbow(side, action, action.itemKey);
+    }
     const snapshot = global.WeaponToolStances?.getRuntimeState?.() || null;
     const active = snapshot?.combatNeutralInjected === true && Number.isFinite(Number(snapshot?.combatProgress));
     if (!active) return elbowPointFromPose(restingTorchPose(avatarRoot, snapshot), side); // Live idle elbow is distinct from torch attack endpoints.

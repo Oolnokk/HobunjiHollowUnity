@@ -164,3 +164,28 @@ for(let i=0;i<parityCases.length;i++){
   assert.equal(actual.debug.haftBinds,gameplayBinds,'turning or walking does not recalibrate the haft');
 }
 console.log('shoulder rest editor/game scene-parent parity: PASS');
+
+// Independently composed portrait motion must never become the heavy rest's neutral reference.
+{
+  body.rotation.set(0,0,0);body.position.set(0,0,0);
+  const shift = new THREE.Vector3(.04,.03,.02);
+  let tilted = false;
+  const rig = avatar.userData.proceduralHandRig;
+  rig.shoulderRestWorldPoints=(fraction,neutral,live,pixel)=>{
+    body.localToWorld(neutral.copy(shoulder));
+    live.copy(shoulder);if(tilted)live.add(shift);body.localToWorld(live);
+    pixel.x=50;pixel.y=90;pixel.source='test-composed-translation';return true;
+  };
+  rig.copyUncomposedShoulderBodyPoint=(body,pixel,worldPoint,out)=>{
+    body.worldToLocal(out.copy(worldPoint));if(tilted)out.sub(shift);return true;
+  };
+  SAP.invalidateShoulderRest(holder);
+  tilted=true; // Bind while a temporary portrait contribution is active.
+  const initial=parityFrame(false,0,0,0);
+  assert.ok(initial.position.distanceTo(authoredP.clone().add(shift))<1e-6,'first tilted bind carries the translation');
+  tilted=false;
+  assert.ok(parityFrame(false,0,0,0).position.distanceTo(authoredP)<1e-6,'neutral reference is restored without drift');
+  tilted=true;
+  assert.ok(parityFrame(false,0,0,0).position.distanceTo(initial.position)<1e-6,'repeated portrait tilt remains translational');
+  assert.ok(angle(parityFrame(false,0,0,0).quaternion,authoredQ)<1e-6,'translation does not rotate the weapon');
+}

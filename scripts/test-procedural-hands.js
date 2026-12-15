@@ -1252,6 +1252,9 @@ console.log('procedural hands: per-pose shoulder lerp + manual/fallback shoulder
     assert.ok(rig.shoulderRestWorldPoints(.75, neutral, live, pixel));
     close(live, frame.localToWorld(leftMaterial.clone().lerp(rightMaterial,.75)), 'interpolated shoulder pivot');
     const bindCount = pixel.bindCount;
+    const cleanBodyPoint = new THREE.Vector3();
+    assert.ok(rig.copyUncomposedShoulderBodyPoint(parent,pixel,live,cleanBodyPoint));
+    close(cleanBodyPoint,left.clone().lerp(right,.75),'neutral reference excludes independent composed tilts');
     undo.pop()();
     ledger.clear(tilt, 'wind'); ledger.clear(tilt, 'run');
     close(rig.shoulderPositionLocal('left', output), left, 'no drift after clear');

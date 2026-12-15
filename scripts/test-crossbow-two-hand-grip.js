@@ -79,6 +79,23 @@ for (const [key, z] of [['crossbow', -0.01], ['scatterbow', -0.04]]) {
     assert.deepEqual(plain(runtime.currentWeights('right', npc, true)), idle);
   }
 }
+// An authored elbow offset on the player's bow must not affect a different actor.
+window.RangedWeapons.config.crossbow.firePose = {
+  neutral: { elbows: { right: { x: 1, y: 2, z: 3 } } },
+  strike: { elbows: { right: { x: 2, y: 3, z: 4 } } }
+};
+window.RangedWeapons.config.scatterbow.firePose = {
+  neutral: { elbows: { right: { x: 4, y: 5, z: 6 } } }
+};
+action = { itemKey: 'crossbow', kind: 'fire', durationS: 1, t: 0 };
+assert.deepEqual(plain(runtime.currentElbow('right',root)),{x:1,y:2,z:3});
+assert.equal(runtime.currentElbow('right',{parent:{}}),null);
+const otherBow = {userData:{proceduralHandGripContext:'ranged',proceduralHandToolKey:'scatterbow',proceduralHandRangedAction:{kind:'fire',durationS:1,t:0}}};
+assert.deepEqual(plain(runtime.currentElbow('right',otherBow)),{x:4,y:5,z:6});
+otherBow.userData.proceduralHandRangedAction=null;
+assert.equal(runtime.currentElbow('right',otherBow),null);
+delete window.RangedWeapons.config.crossbow.firePose;
+delete window.RangedWeapons.config.scatterbow.firePose;
 action = null;
 snapshot.activeSlot = 'weapon';
 assert.deepEqual(plain(runtime.currentWeights('right', root, true)), { grip: 1, palmNormal: 1 });

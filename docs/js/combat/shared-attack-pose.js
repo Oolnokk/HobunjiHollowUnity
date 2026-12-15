@@ -1382,6 +1382,13 @@
     const s=shoulderRestCache.get(holder);
     return s?.pinActive ? {pivot:s.pivot,reference:s.reference,point:s.pinPoint,material:s.pinMaterial,fraction:s.pinFraction} : null;
   }
+  function storeNeutralShoulderBodyPoint(rig, body, pixel, worldPoint, out) {
+    // Do not bake a transient portrait-only tilt into the resting baseline.
+    // A shared ancestor motion still cancels in the body's own frame.
+    if (!rig?.copyUncomposedShoulderBodyPoint?.(body, pixel, worldPoint, out)) {
+      body.worldToLocal(out.copy(worldPoint));
+    }
+  }
   // Use the editor's unturned-head reference even when gameplay equips while looking away.
   // Only a new binding needs this temporary sample; no additional per-frame sampling.
   function sampleShoulderRestNeutral(THREE,s,avatar,body,neck,neutralYaw,fraction,worldQ) {
@@ -1395,7 +1402,7 @@
     try {
       neck.quaternion.copy(n.target);neck.updateMatrixWorld(true);
       if(!rig.shoulderRestWorldPoints(fraction,n.raw,n.live,n.pixel))return false;
-      body.worldToLocal(s.neutralLiveBody.copy(n.live));
+      storeNeutralShoulderBodyPoint(rig,body,n.pixel,n.live,s.neutralLiveBody);
       return true;
     } finally { neck.quaternion.copy(n.saved);neck.updateMatrixWorld(true); }
   }
@@ -1494,10 +1501,10 @@
       body.updateWorldMatrix?.(true,false);
       if(s.neutralLiveFor!==s.pinKey){
         const sampled=!headNeutral&&sampleShoulderRestNeutral(THREE,s,avatar,body,neck,neutralYaw,percent/100,worldQ);
-        if(!sampled)body.worldToLocal(holder.parent.localToWorld(s.neutralLiveBody.copy(s.pivot)));
+        if(!sampled)storeNeutralShoulderBodyPoint(avatar.userData.proceduralHandRig,body,s.pinPixel,s.liveRest,s.neutralLiveBody);
         s.neutralLiveFor=s.pinKey;
         s.neutralReferenceSource=sampled?'sampled-authored-neutral':'live-neutral-or-legacy';
-      }else if(headNeutral){body.worldToLocal(holder.parent.localToWorld(s.neutralLiveBody.copy(s.pivot)));}
+      }else if(headNeutral){storeNeutralShoulderBodyPoint(avatar.userData.proceduralHandRig,body,s.pinPixel,s.liveRest,s.neutralLiveBody);}
       shoulderRestStats.neutralReferenceSource=s.neutralReferenceSource;
       shoulderRestStats.correctionAxisSpace='body-relative';
       holder.parent.worldToLocal(body.localToWorld(s.neutralLive.copy(s.neutralLiveBody)));
