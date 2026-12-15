@@ -45,6 +45,82 @@ const server=http.createServer((request,response)=>{
     response.end(bytes);
   });
 });
+// Small boot fixture uses shipping classic scripts and PNGs, without initializing the world.
+async function verifySaveSelectPixels(browser){
+  const page=await browser.newPage();
+  page.on('pageerror',error=>statusErrors.push('save portrait JS: '+(error.stack||error.message)));
+  try{
+    await page.route('**/docs/__save-select-pixel-test.html',route=>route.fulfill({
+      contentType:'text/html',
+      body:`<!doctype html><html><head>
+      <script src="config/config.js"></script><script src="config/scratchbones-config.js"></script>
+      <script src="js/color-fill.js"></script><script src="js/pixel-work-yield.js"></script>
+      <script src="js/portrait-utils.js"></script></head>
+      <body data-hobunji-boot-shell="1">
+      <script src="js/save-startup-gate.js"></script>
+      <script src="js/clothing-weaving-system.js"></script>
+      <script src="js/fur-hood-leatherworking.js"></script>
+      </body></html>`
+    }));
+    await page.goto(origin+'/docs/__save-select-pixel-test.html',{waitUntil:'domcontentloaded'});
+    const result=await page.evaluate(async()=>{
+      window.setPortraitAssetBase('./assets/');
+      const read=async url=>{const response=await fetch(url);if(!response.ok)throw Error(url+' '+response.status);return response.json();};
+      // Use the real option conversion and actual two cosmetic configs; other unrelated options are unnecessary.
+      const index=await read('config/cosmetics/index.json');
+      const optionCache=new Map();
+      for(const id of ['fur_lined_hood','festivalmask_grehlr']){
+        const entry=index.entries.find(item=>item.id===id);
+        if(!entry)throw Error('Missing '+id);
+        optionCache.set(id,portraitOptionFromJson(entry,await read('config/cosmetics/'+entry.path.replace(/^\.\//,''))));
+      }
+      window.loadPortraitCosmetics=async()=>({optionCache});
+      const fighter=window.getPortraitFighters().find(item=>String(item.speciesId).replace(/_/g,'-')==='tletingan'&&item.gender==='male');
+      if(!fighter)throw Error('Tletingan male fighter unavailable');
+      const none={id:'none',layers:[],tintSlot:null};
+      const profile=()=>({fighter,hairFront:none,hairBack:none,hairSide:none,hairSideL:none,eyes:none,upperFace:none,facialHair:none,bodyColors:{}});
+      const appearance={speciesId:fighter.speciesId,gender:fighter.gender,bodyColors:{}};
+      const hood={uid:'hood',cosmeticId:'fur_lined_hood#loom:hood',baseCosmeticId:'fur_lined_hood',slot:'hood',colorA:{hex:'#775533'}};
+      const mask={uid:'mask',cosmeticId:'festivalmask_grehlr',slot:'mask',colorA:{hex:'#885522'},colorB:{hex:'#553311'},colorC:{hex:'#f0dfaa'}};
+      const motif=await read('config/patterns/pattern_winding_roots.json');
+      const pattern={...motif.settings,repoPatternId:motif.id,motifUrl:motif.motifPng,inkColorHex:'#e8f4ff'};
+      const cases=[
+        ['hood-raw','hood',hood],
+        ['hood-fur','hood',{...hood,furTrimColorName:'Pale Cream'}],
+        ['mask-plain','mask',mask],
+        ['mask-woven','mask',{...mask,weaving:{layers:{base:{patterns:[pattern]}}}}],
+      ];
+      localStorage.setItem('hobunjiSaveMeta',JSON.stringify({characters:cases.map(([id,slot,item])=>({id,appearance,gearInventory:{clothing:{[slot]:item}}}))}));
+      const raster={};
+      const descriptorCounts={};
+      for(const [id] of cases){
+        const frame=document.createElement('div');frame.className='sl-char-portrait-wrap';
+        const canvas=document.createElement('canvas');canvas.className='sl-portrait-canvas';canvas.dataset.charId=id;
+        frame.append(canvas);document.body.append(frame);
+        await window.HobunjiSaveSelectPortraits.render(canvas,profile(),{forceEyesOpen:true});
+        const image=frame.querySelector('img');
+        if(!image?.src)throw Error('No saved portrait for '+id);
+        await image.decode();
+        const output=document.createElement('canvas');output.width=200;output.height=200;
+        const ctx=output.getContext('2d');ctx.drawImage(image,0,0);
+        raster[id]=ctx.getImageData(0,0,200,200).data;
+        descriptorCounts[id]=Number(image.dataset.wovenDescriptors);
+        frame.remove();
+      }
+      const differences=(a,b)=>{let count=0;for(let i=0;i<a.length;i+=4){
+        if(a[i+3]&&b[i+3]&&(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>12))count++;
+      }return count;};
+      return{furPixels:differences(raster['hood-raw'],raster['hood-fur']),maskPixels:differences(raster['mask-plain'],raster['mask-woven']),descriptorCounts,
+        weaving:window.ClothingWeavingSystem.debugSnapshot().portraitPatterns};
+    });
+    assert.equal(result.descriptorCounts['hood-fur'],1,'Saved fur trim descriptor present');
+    assert.equal(result.descriptorCounts['mask-woven'],1,'Saved mask pattern descriptor present');
+    assert(result.furPixels>10,'Natural fur trim must change actual portrait pixels: '+JSON.stringify(result));
+    assert(result.maskPixels>10,'Winding Roots motif must change actual mask pixels: '+JSON.stringify(result));
+    assert(result.weaving.patternedTintCalls>0,'Weaving must reach the raster tint resolver');
+    console.log('PASS: actual save-select fur trim and mask motif pixels',JSON.stringify(result));
+  }finally{await page.close();}
+}
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   origin='http://127.0.0.1:'+server.address().port;
@@ -105,6 +181,7 @@ const server=http.createServer((request,response)=>{
     assert.match(result.debug,/head\.layers\.front \[front\]/, 'The fitted Fine Hood base material is present');
     assert.match(result.debug,/head\.layers\.front_trim \[front\]/, 'The separately authored trim material is present');
     console.log('PASS: real Chromium Tletingan Fine Hood 3D rig, canonical game renderer, headwear layers, and matched 2D pixels');
+    await verifySaveSelectPixels(browser);
   }catch(error){
     console.error('Browser errors:',statusErrors.slice(-15).join('\n'));
     throw error;
