@@ -108,3 +108,40 @@ assert.equal(dz.getDebug().reason, 'vertical-axis');
 console.log('ranged authored pitch sweeps:', corrected, 'corrected frames');
 
 console.log('ranged held view deadzone: ok');
+
+ // Load and Fire keep their gestures, but their neutral endpoints must match
+ // the actual unloaded/loaded states for both player and NPC playback.
+const rangedContext = vm.createContext({ console, Math, Number, Object, Array, Map, Set, WeakMap, JSON, THREE });
+rangedContext.window = rangedContext;
+vm.runInContext(rangedSource.replace(/\}\)\(\);\s*$/, 'window.__testPoseAtAction = poseAtAction; window.__testIdlePose = idlePose; })();'), rangedContext);
+const api = rangedContext.RangedWeapons;
+const channels = ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'];
+const values = p => channels.map(k => p[k]);
+const ready = [0, .12, .18, -8, 0, 0, 0];
+const empty = [.23, .08, .14, 16, 65, -52, 11];
+const same = (actual, expected, message) => {
+  assert.equal(actual.length, expected.length, message);
+  actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-8, message + ': ' + channels[i]));
+};
+const editorSource = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
+for (const key of ['crossbow', 'scatterbow']) {
+  const def = api.config[key];
+  api.setLoaded(key, true);
+  same(values(api.playerIdlePose(key)), ready, key + ' loaded player aim');
+  api.setLoaded(key, false);
+  same(values(api.playerIdlePose(key)), empty, key + ' unloaded player rest');
+  same(values(rangedContext.__testIdlePose(key, {_rangedLoaded: true})), ready, key + ' loaded NPC aim');
+  same(values(rangedContext.__testIdlePose(key, {_rangedLoaded: false})), empty, key + ' unloaded NPC rest');
+  for (const [kind, start, end] of [['fire', ready, empty], ['load', empty, ready]]) {
+    same(values(rangedContext.__testPoseAtAction(def, kind, 0)), start, key + ' ' + kind + ' starts at correct state');
+    same(values(rangedContext.__testPoseAtAction(def, kind, 1)), end, key + ' ' + kind + ' ends at correct state');
+    const preset = editorSource.match(new RegExp("id: '" + key + "_" + kind + "'[^\\n]*\\n\\s*neutral: \\{ \\.\\.\\.defaultPose\\(([^)]+)\\)"));
+    assert.ok(preset, key + ' ' + kind + ' editor preset exists');
+    same(preset[1].split(',').map(Number), start, key + ' ' + kind + ' editor neutral matches runtime');
+  }
+  assert.equal(def.firePose.windup.yaw, 86, 'fire windup preserved');
+  assert.equal(def.firePose.strike.yaw, 84, 'fire strike preserved');
+  assert.equal(def.loadPose.windup.pitch, 77, 'reload windup preserved');
+  assert.equal(def.loadPose.strike.pitch, -11, 'reload strike preserved');
+}
+console.log('ranged loaded/unloaded neutral state and recovery: ok');
