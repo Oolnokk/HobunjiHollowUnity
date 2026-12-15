@@ -28,6 +28,7 @@
   if(global.HobunjiCameraRelativeHandGeometry)return;
   const DEFAULTS={
     enabled:true,
+    bicepThresholdRatio:.15, // Suppress parrot geometry above 15% of its solved palm-to-cap bone length.
     shoulder:{enabled:true,side:'both',clearance:.012,grazing:15,maxShift:.035,maxTilt:10},
     wing:{enabled:true,mode:'overwear',pauldron:true,clearance:.006,band:.2,start:0,grazing:12,margin:2,feather:4},
   };
@@ -97,6 +98,11 @@
   const stats={owners:0,tiltDraws:0,wingPasses:0,wingRewrites:0,wingSkipped:0,lastMoved:0,lastCovered:0,lastFacing:0,lastNearest:null,lastMode:'',overwearStatus:''};
 
   function ownerFor(rig){return rig?ownerByRig.get(rig)||null:null;}
+  function bicepSuppressesGeometry(rig,side){
+    if(!side||rig.handModelKey!=='parrot')return false;
+    const ratio=rig.retractingBicepRatio?.(side);
+    return Number.isFinite(ratio)&&ratio>Math.max(0,settings.bicepThresholdRatio);
+  }
   function socketFor(owner,side){
     let socket=owner.sockets[side];
     if(socket?.parent)return socket;
@@ -137,6 +143,7 @@
     if(!settings.enabled||!s.enabled||(s.side!=='both'&&s.side!==side)||!camera)return cache;
     if(global.DevTestingSwitchbox?.flags?.noKenkariSpecials&&owner.rig.handModelKey==='parrot')return cache; // Keep other hand models' camera tilt.
     const rig=owner.rig;
+    if(bicepSuppressesGeometry(rig,side))return cache; // The generated upper arm already bridges this hand to its shoulder.
     if(rig.handSideIsFree&&!rig.handSideIsFree(side))return cache; // Gripping hands stay exactly on their tool.
     const socket=socketFor(owner,side),plane=planeFor(owner);
     if(!socket?.parent||!plane||!rig.copySolvedShoulderForPreview?.(side,S.v0))return cache;
@@ -394,6 +401,7 @@
       let moved=0,covered=0,nearest=-Infinity;
       for(const state of owner.wings){
         const mesh=state.mesh;
+        if(bicepSuppressesGeometry(owner.rig,state.side)){restoreWing(state);continue;}
         refreshWeights(state);
         if(!state.indices.length){restoreWing(state);continue;}
         mesh.updateWorldMatrix(true,false);
@@ -473,7 +481,9 @@
       debug(){
         return {status:owner.overwear.status,wings:owner.wings.length,weighted:owner.wings.reduce((n,s)=>n+s.indices.length,0),
           tilt:{left:+(owner.tilt.left.angle*180/Math.PI).toFixed(2),right:+(owner.tilt.right.angle*180/Math.PI).toFixed(2)},
-          free:{left:rig.handSideIsFree?.('left')??null,right:rig.handSideIsFree?.('right')??null}};
+          free:{left:rig.handSideIsFree?.('left')??null,right:rig.handSideIsFree?.('right')??null},
+          retractingBicepRatio:{left:rig.retractingBicepRatio?.('left')??null,right:rig.retractingBicepRatio?.('right')??null},
+          bicepSuppressed:{left:bicepSuppressesGeometry(rig,'left'),right:bicepSuppressesGeometry(rig,'right')}};
       },
       owner,
     };
@@ -490,9 +500,14 @@
     // really sits behind the portrait), so the older screen-space overwear stencil in
     // js/overwear-hand-occlusion.js must not also cut the hand: that mask hides hand
     // pixels over the overwear even when the hand is in front of it (an x-ray look).
-    geometricOverwearOcclusion(root){
+    geometricOverwearOcclusion(root,mesh){
       const owner=root?ownerByRoot.get(root):null;
       if(!owner||owner.disposed||!owner.wings.length||!settings.enabled||!settings.wing.enabled||global.DevTestingSwitchbox?.flags?.noKenkariSpecials)return false;
+      if(mesh){
+        let side=owner.meshSide.get(mesh);
+        if(side===undefined){side=sideOf(owner,mesh);owner.meshSide.set(mesh,side);}
+        if(bicepSuppressesGeometry(owner.rig,side))return false; // Only this hand falls back to ordinary stencil coverage.
+      }
       return settings.wing.mode==='band'||owner.overwear.status==='ready'; // Until the mask bakes, the stencil keeps covering.
     },
     debugOwners(){return [...owners].map(o=>({root:o.root,rig:o.rig,wingMeshes:o.wings.map(w=>w.mesh)}));}, // Headless/diagnostic access only.

@@ -95,9 +95,9 @@
       }
       return draws;
     }
-    function begin(renderer,scene,camera,material){
+    function begin(renderer,scene,camera,material,mesh){
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
-      if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
+      if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root,mesh)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
       finish();
       global.PantsGarmentRenderer?.finishFootOcclusion?.(); // The scratch bit is never shared by overlapping draws.
       if(material.colorWrite===false&&material.depthWrite===false)return; // Nothing to occlude in this submission.
@@ -153,7 +153,7 @@
       const before=mesh.onBeforeRender,after=mesh.onAfterRender;
       mesh.onBeforeRender=function(renderer,scene,camera,geometry,material,group){
         before?.call(this,renderer,scene,camera,geometry,material,group);
-        begin(renderer,scene,camera,material);
+        begin(renderer,scene,camera,material,this);
       };
       mesh.onAfterRender=function(...args){try{finish();}finally{after?.apply(this,args);}};
     }
