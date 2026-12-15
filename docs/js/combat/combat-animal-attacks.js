@@ -243,6 +243,7 @@
       c._lastHypedCreatureAttack = { id: aa.id, used: hype.used, ratio: hype.ratio, stage: status, hits: hype.hits };
       hype.deps = null; // Release the actor-local damage wrappers when the attack's final state completes.
     }
+    if (aa?.state?.acceleratingCharge && !c.isCompanion) c._mootChargeNeedsSpace = true; // Hit, miss, block, or cancellation all require a new run-up.
     finishFuriousSpecial(c);
     c._animalAttack = null;
     c.scaleY = 1;
@@ -604,6 +605,7 @@
       probe.halfConeRad = state.lungeHalfConeRad;
       probe.yaw = state.lungeAngle;
       probe.pitch = state.aimPitch || 0;
+      probe.liveAttackerPosition = state.acceleratingCharge === true; // Ground charge collision follows each physical substep, not the previous rendered pose.
       return window.Combat.meleeHit(c, target, probe);
     };
   }
@@ -720,6 +722,7 @@
     const targetDistancePx = Math.hypot(ctx.target.x - c.x, ctx.target.y - c.y); // Checks whether an extended-range companion charge should commit directly toward its enemy.
     const extendingCharge = c.isCompanion && targetDistancePx > (Number(c.def.attackRangePx) || 0); // Preserves the old master-defensive blend for attacks already within melee reach.
     state.acceleratingCharge = c.def.acceleratingCharge === true; // Snapshot the running profile for this committed attack.
+    if (state.acceleratingCharge && !c.isCompanion) c._mootChargeNeedsSpace = false; // A newly committed run consumes the recovery latch.
     state.angle = state.acceleratingCharge || !c.isCompanion || extendingCharge ? directAngle : Math.atan2(
       Math.sin(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.sin(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
       Math.cos(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.cos(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
@@ -758,8 +761,13 @@
       if (stepS > 0) state.lungeSpeedPxS = state.chargeMaxSpeedPxS * (mootChargeDistanceFactor(nextT) - mootChargeDistanceFactor(state.t)) / stepS;
       state.t = nextT;
     } else state.t += dt;
+    if (state.acceleratingCharge && (!(state.chargeMaxSpeedPxS > 0) || !Number.isFinite(state.chargeMaxSpeedPxS))) {
+      state.cancelled = true; // A disabled or invalid movement budget must not leave an immortal busy charge.
+      return false;
+    }
     const stopReason = advanceConeLunge(c, state, dt, deps);
     if (!stopReason) return true;
+    if (state.acceleratingCharge) window.__farmLog?.('[moot-charge] ' + (c.id || c.creatureKey) + ' stopped: ' + stopReason + ' after ' + (state.lungeTraveledPx / Math.max(1, deps.TILE)).toFixed(2) + ' tiles', 'wildlife'); // One terminal diagnostic per charge; no per-frame logging.
     const ref = stopReason === 'target' ? state.lungeContact : null;
     if (!ref) return false; // Covered its distance or hit terrain.
     const dmgTag = state.acceleratingCharge ? 'blunt' : (window.AnimalAttackMastery?.typeFor(c.creatureKey, 'guardCharge') || 'sharp'); // Resolve the actual impact even on untrained animals.

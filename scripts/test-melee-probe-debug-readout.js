@@ -42,3 +42,23 @@ assert.equal(Combat.meleeHit(player, decoy, swing), false);
 assert.equal(runtime.window.__melee3DDebug.lastResult.target, 'decoy', 'the next real swing replaces it');
 
 console.log('melee probe debug readout: debug:false probes keep the last real swing readout');
+
+ // A running Moot can travel between portrait updates: the probe must use the
+ // simulation position horizontally while preserving its authored vertical center.
+const runner = { id: 'moot', x: 96, y: 32, angle: 0 };
+const staleCenter = new Vector3(0, 1, 0);
+const solution = { origin: staleCenter, direction: new Vector3(1, 0, 0), yaw: 0, pitch: 0 };
+const ordinary = Combat.meleeColliderVolume(runner, swing, solution);
+assert.equal(ordinary.origin.x, 0, 'ordinary attacks retain their portrait origin');
+const moving = Combat.meleeColliderVolume(runner, { ...swing, liveAttackerPosition: true }, solution);
+assert.equal(moving.origin.x, 1.5, 'running charge follows live X');
+assert.equal(moving.origin.z, 0.5, 'running charge follows live Z');
+assert.equal(moving.origin.y, 1, 'running charge retains vertical center');
+assert.equal(staleCenter.x, 0, 'charge probe does not mutate the rendered center');
+const scratch = { origin: new Vector3(), direction: new Vector3() };
+Combat.meleeColliderVolume(runner, { ...swing, liveAttackerPosition: true }, solution, scratch);
+assert.equal(scratch.origin.x, 1.5, 'reusable substep collider follows live position');
+runner.x = 128;
+Combat.meleeColliderVolume(runner, { ...swing, liveAttackerPosition: true }, solution, scratch);
+assert.equal(scratch.origin.x, 2, 'successive substeps update the reusable collider');
+console.log('running charge live collider regression passed');
