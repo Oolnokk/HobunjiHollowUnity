@@ -155,17 +155,26 @@
   function modifyHit(actor,amount,knockback,opts){
     if(!actor||opts?.animalMasteryApplied||opts?.environmental||opts?.environmentalImpact||!actor.creatureKey||(!actor._animalMasteries&&!actor.isCompanion))return null;
     const id=attackId(actor,opts),e=effects(actor,id);
-    if(e===empty)return null;
+    const balanced=Number.isFinite(actor.def?._companionBaseDamageScale)&&actor.isCompanion; // Spawn-local flag; no impact on wild animals or presentation pets.
+    if(e===empty&&!balanced)return null;
     const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its family, not the animal's default tag.
-    const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
+    const next={...opts,tag:e===empty?opts?.tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
     next.afflictionBonuses={...opts?.afflictionBonuses};
     for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value;
-    return {amount:amount*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
+    const base=balanced?actor.def._companionBaseDamageScale:1; // Scale the base and all proportional damage ranks together, not twice.
+    const strength=balanced?actor.def._companionBaseStrength:1;
+    if(balanced){
+      if(Number.isFinite(next.attackPower))next.attackPower*=strength; // Explicit overrides bypass the already-scaled definition.
+      if(next.fixedAfflictionBuildup)next.fixedAfflictionBuildup=Object.fromEntries(Object.entries(next.fixedAfflictionBuildup).map(([key,value])=>[key,Number(value)*strength]));
+    }
+    return {amount:amount*base*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*strength*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
   }
   const quickCooldowns=new WeakMap(); // Per attacking animal/target/attack; rapid swarm ticks cannot spam conditional bonuses.
   function applyAccepted(target,opts,amount){
     const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
-    const res=window.ResourceSystem,power=Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
+    const res=window.ResourceSystem,power=Number.isFinite(actor.def?._companionBaseDamageScale)
+      ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) // Use the same half-strength Attack Power as ordinary landed hits.
+      : Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
     if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
     let targets=quickCooldowns.get(actor);if(!targets){targets=new WeakMap();quickCooldowns.set(actor,targets);}
@@ -174,12 +183,13 @@
     if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
     for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul);
     for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:8,source:'Animal mastery'});
-    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount,{source:'Animal mastery'});
+    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount*(actor.def?._companionBaseStrength??1),{source:'Animal mastery'});
   }
   function applyDirect(actor,target,id,power){
     const e=effects(actor,id),res=window.ResourceSystem;
-    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,power*mul);
-    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e},power);
+    const effectivePower=Number.isFinite(actor.def?._companionBaseDamageScale)?(res?.attackPowerForAttack?.({attacker:actor})??actor.def.attackPower):power; // Direct-contact specials share the normal companion Attack Power.
+    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,effectivePower*mul);
+    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e},effectivePower);
   }
   function appendUI(panel,entry,abilities,progression,def){
     const box=document.createElement('div'); // Shared Stable and Loadout editor; no frame callbacks.

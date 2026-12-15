@@ -181,3 +181,43 @@ console.log('Animal attack mastery policy passed');
   assert.deepEqual(effectSnapshot(),complete,'reloading the repaired build preserves effects');
 }
 console.log('Retired companion mastery migration passed.');
+
+// Owner-relative base and mastery scaling, with no global wildlife mutation.
+{
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/companion-offense.js','utf8'),{window:w});
+  const base={maxHealth:50,maxStamina:40,attackDamage:10};
+  const owner={maxHealth:100,maxStamina:100,maxFooting:100};
+  const opts={isCompanion:true,stableRole:'companion',master:owner};
+  const balanced=w.CompanionOffense.balanceDefinition(base,opts);
+  assert.equal(balanced.maxHealth,50);
+  assert.equal(balanced.maxStamina,50);
+  assert.equal(balanced.maxFooting,50);
+  assert.equal(balanced.attackPower,6);
+  assert.equal(balanced._companionBaseDamageScale,.5);
+  assert.equal(base.maxStamina,40,'species catalog is unchanged');
+  assert.equal(w.CompanionOffense.balanceDefinition(base,{}),base);
+  assert.equal(w.CompanionOffense.balanceDefinition(base,{...opts,stableRole:'shoulderPet'}),base);
+  assert.equal(w.CompanionOffense.balanceDefinition(balanced,opts),balanced);
+  const larger=w.CompanionOffense.balanceDefinition({maxHealth:240,maxStamina:90,attackDamage:24},opts);
+  assert.equal(larger.maxHealth,60);
+  assert.equal(larger.attackDamage*larger._companionBaseDamageScale,6);
+  const pet={...dog,master:owner,def:balanced};
+  const bite=m.modifyHit(pet,10,100,{attacker:pet,animalAttackId:'basic',tag:'sharp',fixedAfflictionBuildup:{bleedingHealth:8}});
+  assert.equal(bite.amount,5);
+  assert.equal(bite.knockback,50);
+  assert.equal(bite.opts.tag,'sharp');
+  assert.equal(bite.opts.fixedAfflictionBuildup.bleedingHealth,4);
+  assert.equal(m.modifyHit(pet,bite.amount,bite.knockback,bite.opts),null,'no second scaling on a forwarded hit');
+  const npcOwner={maxHealth:200,maxStamina:80,maxFooting:120,def:{attackDamage:20,attackPower:16}};
+  const npcPet=w.CompanionOffense.balanceDefinition(base,{...opts,master:npcOwner,banditCompanion:true});
+  assert.equal(npcPet.maxHealth,100);
+  assert.equal(npcPet.maxStamina,40);
+  assert.equal(npcPet.maxFooting,60);
+  assert.equal(npcPet.attackPower,8);
+  assert.equal(npcPet._companionBaseDamageScale,1);
+  const trained={...pet,creatureKey:'wolf',_animalMasteryRank:1,_animalMasteries:{pounce:{1:'learned'}}};
+  w.StableAnimalProgression.findStableEntry=()=>null;
+  const trainedHit=m.modifyHit(trained,10,100,{attacker:trained,animalAttackId:'pounce'});
+  assert.equal(trainedHit.amount,5*1.15,'mastery damage increment is half of equivalent owner increment');
+}
+console.log('Owner-relative companion baseline passed.');

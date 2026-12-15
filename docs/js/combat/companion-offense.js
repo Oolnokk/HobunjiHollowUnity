@@ -11,6 +11,30 @@
 (() => {
   'use strict';
 
+  const BASE_STRENGTH = 0.5; // Owner-relative combat baseline; not an additional mastery multiplier.
+  const positive = (value, fallback) => Number.isFinite(value) && value > 0 ? value : fallback;
+  const speciesFactor = (value, reference) => Math.max(0.8, Math.min(1.2, positive(value, reference) / reference)); // Retain authored differences within 40–60% of owner base.
+
+  function balanceDefinition(def, opts, neutralDamage = 10, defaultFooting = 100) {
+    const owner = opts?.master;
+    if (!def || !opts?.isCompanion || !owner || opts.stableRole === 'shoulderPet' || def._companionBaseDamageScale != null) return def;
+    const ownerHealth = positive(owner.maxHealth, positive(owner.def?.maxHealth, 100));
+    const ownerStamina = positive(owner.maxStamina, positive(owner.def?.maxStamina, 100));
+    const ownerFooting = positive(owner.maxFooting, positive(owner.def?.maxFooting, defaultFooting));
+    const ownerDamage = positive(owner.def?.attackDamage, neutralDamage);
+    const speciesDamage = positive(def.attackDamage, neutralDamage);
+    const ownerPower = positive(owner.def?.attackPower, positive(owner.def?.weaponShapeStats?.attackPower, 12));
+    return {
+      ...def,
+      maxHealth: ownerHealth * BASE_STRENGTH * speciesFactor(def.maxHealth, 50),
+      maxStamina: ownerStamina * BASE_STRENGTH * speciesFactor(def.maxStamina, 40),
+      maxFooting: ownerFooting * BASE_STRENGTH * speciesFactor(def.maxFooting, defaultFooting),
+      attackPower: ownerPower * BASE_STRENGTH,
+      _companionBaseDamageScale: ownerDamage * BASE_STRENGTH * speciesFactor(def.attackDamage, neutralDamage) / speciesDamage, // Applied once at the shared accepted-hit boundary, including fixed-damage specials.
+      _companionBaseStrength: BASE_STRENGTH, // Independent flat buildup, knockback and instant mastery effects.
+    };
+  }
+
   const providers = new Map(); // id -> provider(companion, target) => { damage?, footing?, affliction? } multipliers.
 
   function registerProvider(id, provider) {
@@ -90,6 +114,7 @@
   }
 
   window.CompanionOffense = Object.freeze({
+    balanceDefinition,
     registerProvider,
     getModifiers,
     scaleHit,

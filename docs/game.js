@@ -5678,8 +5678,10 @@
         const sourceDef = opts.def || CREATURE_DB[creatureKey];
         const originalDef = window.HipGrip?.withDefinition(creatureKey,sourceDef)||sourceDef; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
-        const def = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
-        if (!def) return null;
+        const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
+        if (!wildlifeDef) return null;
+        const neutralDamage = Number((window.__attackValuesConfig?.weaponAbilities?.slash || combatConfig().weaponAbilities?.slash)?.damage) || 10; // Unmodified reference; never inherit the owner's equipped metal or transient buffs.
+        const def = window.CompanionOffense?.balanceDefinition(wildlifeDef, opts, neutralDamage, Number(combatConfig().resourceSystem?.footingMax) || 100) || wildlifeDef;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
         const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, logicalOffArea, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
@@ -5722,6 +5724,7 @@
           visualModelWidth: modelWidth * sizeScale.x, // Keeps shadows, rings, and combat reach aligned with visible width.
           health: def.maxHealth, maxHealth: def.maxHealth,
           stamina: def.maxStamina, maxStamina: def.maxStamina,
+          ...(Number.isFinite(def._companionBaseDamageScale) ? { maxFooting: def.maxFooting, footing: def.maxFooting } : {}), // Owner-relative combat footing starts full.
           facing: 0, groupRot: 0, pngRot: 0, perpState: {},
           scaleY: 1,
           attackCooldownT: 0, retreatT: 0, hitFlashT: 0,
